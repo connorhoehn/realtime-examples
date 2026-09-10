@@ -66,10 +66,10 @@ import {
   Avatar,
   Banner,
   Button,
-  Card,
   Chip,
   ConsultCard,
-  EmptyState,
+  InboxSection,
+  InboxSectionRow,
   Inline,
   InlineAlert,
   LiveRegion,
@@ -142,7 +142,9 @@ function StalenessChip({ decision }: { decision: InboxDecision }) {
 }
 
 // ---------------------------------------------------------------------------
-// A person's decision — answerable, right here
+// Rows. Each is an `InboxSectionRow` — the lane draws the frame and the rule
+// between rows, so none of these carries a card of its own. A card inside a
+// card is the shape this replaced.
 // ---------------------------------------------------------------------------
 
 function PersonDecisionCard({
@@ -165,18 +167,12 @@ function PersonDecisionCard({
     setFailure(null);
     const outcome = await onAnswer(choiceId, comment);
     setBusy(null);
-    // Only a real success clears the card. A failure keeps the typed comment
-    // and says why — the alternative is a button that looks like it worked.
     if (!outcome.ok) setFailure(outcome.message ?? 'Could not record the answer.');
   };
 
   return (
-    <Card
-      padding="md"
+    <InboxSectionRow
       data-testid={`inbox-decision-${decision.id}`}
-      // The card is one unit of work, and naming it is what stops a screen
-      // reader from reading a page of "Open document, Approve, Reject" with no
-      // way to tell which decision any of them belongs to.
       role="group"
       aria-label={`Decision from ${decision.askedByName} in ${where}: ${decision.question}`}
       aria-busy={busy !== null}
@@ -191,7 +187,9 @@ function PersonDecisionCard({
             <Chip tone="neutral" size="xs" uppercase>advisory</Chip>
           )}
           <StalenessChip decision={decision} />
-          <Chip tone="neutral" size="xs">{where}</Chip>
+          <Chip tone="neutral" size="xs" mono>{where}</Chip>
+          <span className="flex-1" />
+          <MetaLine items={[relativeTime(decision.createdAt)]} />
         </Inline>
 
         <p className="m-0 text-[13.5px] font-medium text-text-primary leading-snug">
@@ -203,8 +201,6 @@ function PersonDecisionCard({
           <MetaLine
             items={[
               `${decision.askedByName} asked`,
-              relativeTime(decision.createdAt),
-              // Named only when true. "Nothing is blocked" is not worth a line.
               decision.blocking ? `blocks ${decision.blockingWhat}` : null,
             ]}
           />
@@ -226,43 +222,34 @@ function PersonDecisionCard({
         />
 
         {/* Every one of these labels DEPENDS on the visible text being a
-            prefix of the accessible name. A card list has a dozen buttons all
+            prefix of the accessible name. A list has a dozen buttons all
             reading "Open document", so the name has to say which — but a name
             that replaced the visible words ("Open Q3 Plan") would break voice
             control, where the user says what they can see. Prefix, never
             substitute. */}
-        <Inline gap="sm" align="center" justify="end">
-          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
+        <Inline gap="sm" align="center" justify="between" wrap>
+          <Button variant="secondary" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
-          <span className="flex-1" />
-          {decision.choices.map((choice) => (
-            <Button
-              key={choice.id}
-              size="sm"
-              variant={choice.tone === 'danger' ? 'danger' : choice.tone === 'primary' ? 'primary' : 'secondary'}
-              // `aria-disabled`, not `disabled`. A real `disabled` on the
-              // button you have just pressed removes it from the tab order
-              // while it holds focus, so the browser drops focus to <body> —
-              // and if the answer then fails, the error is announced to
-              // somebody whose next Tab restarts at the top of the page. This
-              // keeps focus where the user put it; `answer` refuses re-entry.
-              aria-disabled={busy !== null}
-              className={busy !== null ? 'opacity-50' : undefined}
-              onClick={() => void answer(choice.id)}
-            >
-              {busy === choice.id ? 'Sending…' : choice.label}
-            </Button>
-          ))}
+          <Inline gap="sm" align="center">
+            {decision.choices.map((choice) => (
+              <Button
+                key={choice.id}
+                size="sm"
+                variant={choice.tone === 'danger' ? 'danger' : choice.tone === 'primary' ? 'primary' : 'secondary'}
+                aria-disabled={busy !== null}
+                className={busy !== null ? 'opacity-50' : undefined}
+                onClick={() => void answer(choice.id)}
+              >
+                {busy === choice.id ? 'Sending…' : choice.label}
+              </Button>
+            ))}
+          </Inline>
         </Inline>
       </Stack>
-    </Card>
+    </InboxSectionRow>
   );
 }
-
-// ---------------------------------------------------------------------------
-// An agent's callout — NOT answerable from here, and it says so
-// ---------------------------------------------------------------------------
 
 function AgentDecisionCard({
   decision,
@@ -282,10 +269,6 @@ function AgentDecisionCard({
   const staleness = decisionStaleness(decision);
   const where = docName(decision.documentTitle);
 
-  // The gate, in one place, and it is `answerable` rather than "did somebody
-  // pass a handler": the model is the half that knows whether a write path
-  // exists for THIS decision, and a card that checked only for a callback
-  // would draw a composer the day someone wired one optimistically.
   const answer = decision.answerable && onAnswer
     ? async (text: string) => {
         if (busy) return;
@@ -293,80 +276,52 @@ function AgentDecisionCard({
         setFailure(null);
         const outcome = await onAnswer(text);
         setBusy(false);
-        // Only a real success retires the card — the refetch does that. A
-        // failure says why and leaves the question where it was.
         if (!outcome.ok) setFailure(outcome.message ?? 'Could not record the answer.');
       }
     : undefined;
 
   return (
-    <Stack
-      gap="xs"
-      as="section"
-      // `ConsultCard`'s own root is an unnamed <section>, so without this the
-      // page grows a run of anonymous landmarks a screen reader cannot tell
-      // apart. Reported upstream; named from out here in the meantime.
+    <InboxSectionRow
+      role="group"
       aria-label={`Agent question in ${where}: ${decision.question}`}
       aria-busy={busy}
     >
-      <ConsultCard
-        data-testid={`inbox-callout-${decision.id}`}
-        question={decision.question}
-        context={decision.context}
-        origin={[docName(decision.documentTitle)]}
-        askedAt={relativeTime(decision.createdAt)}
-        status={staleness === 'expired' ? 'expired' : 'pending'}
-        busy={busy}
-        // FREE PROSE, and never a row of named buttons.
-        //
-        // The mirror row carries the question, the addressee and the answer.
-        // It cannot carry the callout's declared OPTIONS — a section item has
-        // no field for a choice list — so this surface genuinely does not know
-        // them, and `decision.choices` is empty by construction. Drawing
-        // "Approve / Reject" from a row that never carried them would be
-        // inventing the ask, and the person picking one would believe they had
-        // answered the question the agent actually asked.
-        //
-        // The composer matches what the endpoint accepts: any non-empty
-        // string. Someone who needs the declared choices opens the document,
-        // where the block draws them.
-        {...(answer ? { onAnswer: (text: string) => void answer(text) } : {})}
-      />
-      {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
-      {/*
-        The link sits BESIDE the card rather than in its `footer` prop,
-        because `ConsultCard` renders `footer` only when the card is not
-        pending or when `onAnswer` was passed — so a pending, unanswerable
-        consult drops it silently. That is backwards for exactly this case:
-        when there is no composer, the link to the source is the ONLY
-        affordance the card has, and it is the one state where the footer
-        must render. Reported upstream; composed around here rather than
-        losing the only way to act on the row.
-      */}
-      <Inline gap="sm" justify="end">
-        <Button
-          variant="secondary"
-          size="sm"
-          // The words change with what the card can do, because they are the
-          // only thing telling the reader why they might go there. Without a
-          // composer the link is the ONLY way to act; with one it is where the
-          // declared choices and the context live, which this row does not
-          // have — see the `onAnswer` note above.
-          aria-label={
-            answer ? `Open the callout in document: ${where}` : `Answer in document: ${where}`
+      <Stack gap="xs">
+        {/*
+          `flush`: the lane supplies the frame. The link to the source rides
+          in the card's own footer — beside "Send answer" when there is a
+          composer, on its own row when there is not — rather than floating
+          under the card at the right, which is where it sat when a pending,
+          unanswerable consult dropped its footer (fixed in uic).
+        */}
+        <ConsultCard
+          data-testid={`inbox-callout-${decision.id}`}
+          flush
+          question={decision.question}
+          context={decision.context}
+          origin={[where]}
+          askedAt={relativeTime(decision.createdAt)}
+          status={staleness === 'expired' ? 'expired' : 'pending'}
+          busy={busy}
+          {...(answer ? { onAnswer: (text: string) => void answer(text) } : {})}
+          footer={
+            <Button
+              variant="secondary"
+              size="sm"
+              aria-label={
+                answer ? `Open the callout in document: ${where}` : `Answer in document: ${where}`
+              }
+              onClick={onOpen}
+            >
+              {answer ? 'Open the callout' : 'Answer in document'}
+            </Button>
           }
-          onClick={onOpen}
-        >
-          {answer ? 'Open the callout' : 'Answer in document'}
-        </Button>
-      </Inline>
-    </Stack>
+        />
+        {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
+      </Stack>
+    </InboxSectionRow>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Tasks and mentions
-// ---------------------------------------------------------------------------
 
 function TaskCard({
   task,
@@ -391,8 +346,7 @@ function TaskCard({
   };
 
   return (
-    <Card
-      padding="md"
+    <InboxSectionRow
       data-testid={`inbox-task-${task.id}`}
       role="group"
       aria-label={`${task.priority} priority action item in ${where}: ${task.text}`}
@@ -404,26 +358,23 @@ function TaskCard({
             {task.priority}
           </Chip>
           {task.status === 'acked' && <Chip tone="info" size="xs" uppercase>acked</Chip>}
-          <Chip tone="neutral" size="xs">{where}</Chip>
+          <Chip tone="neutral" size="xs" mono>{where}</Chip>
+          <span className="flex-1" />
+          <MetaLine items={[task.dueDate ? `due ${task.dueDate}` : null, relativeTime(task.createdAt)]} />
         </Inline>
 
         <p className="m-0 text-[13.5px] text-text-primary leading-snug">{task.text}</p>
 
-        <MetaLine items={[task.dueDate ? `due ${task.dueDate}` : null, relativeTime(task.createdAt)]} />
-
         {failure && <InlineAlert tone="error">{failure}</InlineAlert>}
 
-        <Inline gap="sm" align="center" justify="end">
-          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
+        <Inline gap="sm" align="center" justify="between" wrap>
+          <Button variant="secondary" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
-          <span className="flex-1" />
           {task.status !== 'acked' && (
             <Button
               size="sm"
               aria-label={`Acknowledge: ${task.text}`}
-              // See PersonDecisionCard: `disabled` here drops focus to <body>
-              // at the exact moment an error may be about to be announced.
               aria-disabled={busy}
               className={busy ? 'opacity-50' : undefined}
               onClick={() => void ack()}
@@ -433,15 +384,14 @@ function TaskCard({
           )}
         </Inline>
       </Stack>
-    </Card>
+    </InboxSectionRow>
   );
 }
 
 function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () => void }) {
   const where = docName(mention.documentTitle);
   return (
-    <Card
-      padding="md"
+    <InboxSectionRow
       data-testid={`inbox-mention-${mention.id}`}
       role="group"
       aria-label={`${mention.authorName} mentioned you in ${where}`}
@@ -452,29 +402,28 @@ function MentionCard({ mention, onOpen }: { mention: InboxMention; onOpen: () =>
           <MetaLine
             items={[
               `${mention.authorName} mentioned you`,
-              // A canvas document has no sections, so this is absent on most
-              // pages now — and an empty separator is worse than no field.
               mention.sectionTitle || null,
-              where,
-              relativeTime(mention.createdAt),
             ]}
           />
+          <Chip tone="neutral" size="xs" mono>{where}</Chip>
+          <span className="flex-1" />
+          <MetaLine items={[relativeTime(mention.createdAt)]} />
         </Inline>
         {mention.excerpt && (
           <p className="m-0 text-[13px] text-text-secondary leading-snug">{mention.excerpt}</p>
         )}
-        <Inline gap="sm" justify="end">
-          <Button variant="ghost" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
+        <Inline gap="sm" justify="start">
+          <Button variant="secondary" size="sm" aria-label={`Open document: ${where}`} onClick={onOpen}>
             Open document
           </Button>
         </Inline>
       </Stack>
-    </Card>
+    </InboxSectionRow>
   );
 }
 
 // ---------------------------------------------------------------------------
-// Page
+// The page
 // ---------------------------------------------------------------------------
 
 export interface InboxPageProps {
@@ -492,56 +441,10 @@ export interface InboxPageProps {
   macroCallouts?: readonly MacroCalloutInput[];
 }
 
-// `notices` is decisions + mentions: the things a PERSON or an agent asked of
-// you, as against tasks, which are work you were given. It is the lane the
-// explorer's Notices row lands on, and the split the accelerator's explorer
-// draws between "notices" and "documents".
 type Lane = 'all' | 'notices' | 'decisions' | 'tasks' | 'mentions';
-
-/**
- * A lane with nothing in it.
- *
- * Two renderings, and which one you get depends on the REST of the inbox.
- *
- * When the whole inbox is empty, the full `EmptyState` earns its space: this
- * is someone's first look at a surface they have never used, and "review
- * requests addressed to you appear here" is the only thing that explains what
- * the lane is for.
- *
- * When something IS waiting, that same panel is ~250px of "nothing here"
- * standing between the reader and the thing they came for. Measured on a
- * 1728x876 viewport with a single mention in the inbox: the two empty lanes
- * pushed the mention's own "Open document" button to y=843, its bottom below
- * the fold — the only action on the page, behind two announcements of
- * absence. A lane that is empty while its neighbours are not needs one line,
- * not a panel.
- */
-function EmptyLane({
-  title,
-  body,
-  testId,
-  compact,
-}: {
-  title: string;
-  body: string;
-  testId: string;
-  compact: boolean;
-}) {
-  if (!compact) return <EmptyState title={title} body={body} testId={testId} />;
-  return (
-    <p
-      data-testid={testId}
-      className="m-0 px-0.5 text-[12px] leading-snug text-text-tertiary"
-    >
-      {title}
-    </p>
-  );
-}
 
 export default function InboxPage(props: InboxPageProps) {
   const navigate = useNavigate();
-  // `?lane=decisions` opens on a lane — the explorer's "Notices" row lands
-  // here. Anything else, or nothing, is the whole inbox.
   const [searchParams] = useSearchParams();
   const requestedLane = searchParams.get('lane');
   const [lane, setLane] = useState<Lane>(
@@ -564,10 +467,6 @@ export default function InboxPage(props: InboxPageProps) {
 
   const { counts } = inbox;
 
-  // No deep link: `scrollToDocumentTarget` only runs inside an open document,
-  // and DocumentEditorPage reads no section/comment search param. Appending
-  // one nothing consumes would be the same class of lie as a dead button —
-  // so this lands on the page and the reader takes it from there.
   const open = useCallback(
     (documentId: string) => navigate(`/documents/${documentId}`),
     [navigate],
@@ -588,24 +487,17 @@ export default function InboxPage(props: InboxPageProps) {
   const showTasks = lane === 'all' || lane === 'tasks';
   const showMentions = lane === 'all' || lane === 'notices' || lane === 'mentions';
 
-  // Picking a lane silently rewrites everything below the control, and the
-  // control itself only reports the lane's own pressed state — so a screen
-  // reader hears "Tasks, pressed" and learns nothing about what is now on the
-  // page. `SegmentedControl` is a group of `aria-pressed` buttons rather than a
-  // tablist, so there is no tab/panel relationship to lean on; this says out
-  // loud what changed. It fires on lane change only, never while typing.
-  // Does anything at all want the reader's attention? An empty lane only
-  // earns a full explanatory panel when the answer is no — see `EmptyLane`.
-  const anythingWaiting =
-    inbox.decisions.length > 0 || inbox.tasks.length > 0 || inbox.mentions.length > 0;
-
   const laneNotice = useMemo(() => {
     const label = laneOptions.find((o) => o.value === lane)?.label ?? 'All';
     return `Showing ${label}`;
   }, [lane, laneOptions]);
 
+  // Same gutter as `DocumentListPage` (`px-4`), so the header band, the
+  // filter row and the lanes all share one left edge with the documents table
+  // in the pane next door. The explorer pane itself is `panePadding="none"`
+  // — the frame owns the rail, the page owns its gutters.
   return (
-    <div className="flex flex-col h-full overflow-hidden" data-testid="inbox-page">
+    <Stack gap="lg" className="px-4 py-4" data-testid="inbox-page">
       <PageHeader
         title="Inbox"
         description="Decisions, action items and mentions waiting on you, across every document."
@@ -623,133 +515,135 @@ export default function InboxPage(props: InboxPageProps) {
         }
       />
 
-      <div className="flex-1 overflow-y-auto p-5">
-        <div className="mx-auto w-full max-w-3xl">
-          <Stack gap="lg">
-            {inbox.error && (
-              <Banner variant="error" title="Some of your inbox could not load" layout="stacked">
-                {inbox.error}
-              </Banner>
-            )}
+      {inbox.error && (
+        <Banner variant="error" title="Some of your inbox could not load" layout="stacked">
+          {inbox.error}
+        </Banner>
+      )}
 
-            <SegmentedControl
-              options={laneOptions}
-              value={lane}
-              onChange={(value) => setLane(value as Lane)}
-              size="sm"
+      <Inline justify="between" align="center" wrap>
+        <SegmentedControl
+          options={laneOptions}
+          value={lane}
+          onChange={(value) => setLane(value as Lane)}
+          size="sm"
+        />
+        <SectionLabel data-testid="inbox-total">
+          {counts.total === 0 ? 'Nothing waiting' : `${counts.total} waiting`}
+        </SectionLabel>
+      </Inline>
+      <LiveRegion data-testid="inbox-lane-live" message={laneNotice} />
+
+      {/* Each lane is an `InboxSection`: a real <section> named by a real
+          <h2>, so the page can be navigated by landmark and by heading; the
+          count lives in the header; and an empty lane says what would appear
+          there instead of a bare grey line. */}
+      {/* ---- Decisions --------------------------------------------------- */}
+      {showDecisions && (
+        <InboxSection
+          title="Decisions"
+          count={inbox.decisions.length}
+          countTone={counts.blocking > 0 ? 'warning' : 'neutral'}
+          data-testid="inbox-decisions"
+          empty={{
+            icon: '⚖️',
+            title: 'No decisions waiting',
+            body: 'Review requests addressed to you appear here, newest blockage first.',
+            testId: 'inbox-decisions-empty',
+          }}
+        >
+          {inbox.decisions.map((decision) =>
+            decision.askedBy === 'agent' ? (
+              <AgentDecisionCard
+                key={decision.id}
+                decision={decision}
+                onOpen={() => open(decision.documentId)}
+                onAnswer={(text) => inbox.answerDecision(decision, '', text)}
+              />
+            ) : (
+              <PersonDecisionCard
+                key={decision.id}
+                decision={decision}
+                onOpen={() => open(decision.documentId)}
+                onAnswer={(choiceId, comment) =>
+                  inbox.answerDecision(decision, choiceId, comment)
+                }
+              />
+            ),
+          )}
+        </InboxSection>
+      )}
+
+      {/* ---- Tasks ------------------------------------------------------- */}
+      {showTasks && (
+        <InboxSection
+          title="Action items"
+          count={inbox.tasks.length}
+          data-testid="inbox-tasks"
+          {...(inbox.tasksUnreportable
+            ? {}
+            : {
+                empty: {
+                  icon: '☑️',
+                  title: 'Nothing assigned to you',
+                  body: 'Action items assigned to you across every document appear here.',
+                  testId: 'inbox-tasks-empty',
+                },
+              })}
+        >
+          {/*
+            The empty state is only allowed to say "nothing assigned to you"
+            when the query actually answered. An empty state drawn over a
+            query that returned nothing because it FAILED — or, as it did
+            until the assignee id landed, because it structurally could not
+            match anybody — is the exact failure this surface exists to
+            avoid: it teaches the reader they are clear when nobody knows
+            whether they are. So with `tasksUnreportable` the lane gets no
+            `empty` at all, and this alert is its only row.
+          */}
+          {inbox.tasksUnreportable ? (
+            <InboxSectionRow>
+              <InlineAlert tone="warning">
+                Action items could not be listed, so this lane is reporting nothing
+                rather than reporting zero. It is not saying you are clear.
+              </InlineAlert>
+            </InboxSectionRow>
+          ) : (
+            inbox.tasks.map((task) => (
+              <TaskCard
+                key={task.id}
+                task={task}
+                onOpen={() => open(task.documentId)}
+                onAck={() => inbox.ackTask(task)}
+              />
+            ))
+          )}
+        </InboxSection>
+      )}
+
+      {/* ---- Mentions ---------------------------------------------------- */}
+      {showMentions && (
+        <InboxSection
+          title="Mentions"
+          count={inbox.mentions.length}
+          data-testid="inbox-mentions"
+          empty={{
+            icon: '@',
+            title: 'No recent mentions',
+            body: MENTION_HORIZON_NOTE,
+            testId: 'inbox-mentions-empty',
+          }}
+          footer={MENTION_HORIZON_NOTE}
+        >
+          {inbox.mentions.map((mention) => (
+            <MentionCard
+              key={mention.id}
+              mention={mention}
+              onOpen={() => open(mention.documentId)}
             />
-            <LiveRegion data-testid="inbox-lane-live" message={laneNotice} />
-
-            {/* Each lane is a real <section> with a real <h2>, so the page can
-                be navigated by landmark and by heading. It had neither: the
-                lane captions were styled divs, which look like headings and
-                are not, and the only heading on the route was the page title.
-                `SectionLabel` takes an `as`, so this costs no markup of its
-                own. */}
-            {/* ---- Decisions ------------------------------------------- */}
-            {showDecisions && (
-              <Stack gap="sm" as="section" aria-label="Decisions">
-                <SectionLabel as="h2">Decisions</SectionLabel>
-                {inbox.decisions.length === 0 ? (
-                  <EmptyLane
-                    title="No decisions waiting"
-                    body="Review requests addressed to you appear here, newest blockage first."
-                    testId="inbox-decisions-empty"
-                    compact={anythingWaiting}
-                  />
-                ) : (
-                  inbox.decisions.map((decision) =>
-                    decision.askedBy === 'agent' ? (
-                      <AgentDecisionCard
-                        key={decision.id}
-                        decision={decision}
-                        onOpen={() => open(decision.documentId)}
-                        // The answer IS the prose for a callout with no
-                        // choices, so it goes in as the comment — see
-                        // `answerDecision`.
-                        onAnswer={(text) => inbox.answerDecision(decision, '', text)}
-                      />
-                    ) : (
-                      <PersonDecisionCard
-                        key={decision.id}
-                        decision={decision}
-                        onOpen={() => open(decision.documentId)}
-                        onAnswer={(choiceId, comment) =>
-                          inbox.answerDecision(decision, choiceId, comment)
-                        }
-                      />
-                    ),
-                  )
-                )}
-              </Stack>
-            )}
-
-            {/* ---- Tasks ----------------------------------------------- */}
-            {showTasks && (
-              <Stack gap="sm" as="section" aria-label="Action items">
-                <SectionLabel as="h2">Action items</SectionLabel>
-                {/*
-                  The empty state is only allowed to say "nothing assigned to
-                  you" when the query actually answered. An empty state drawn
-                  over a query that returned nothing because it FAILED — or,
-                  as it did until the assignee id landed, because it
-                  structurally could not match anybody — is the exact failure
-                  this surface exists to avoid: it teaches the reader they are
-                  clear when nobody knows whether they are.
-                */}
-                {inbox.tasksUnreportable ? (
-                  <InlineAlert tone="warning">
-                    Action items could not be listed, so this lane is reporting nothing
-                    rather than reporting zero. It is not saying you are clear.
-                  </InlineAlert>
-                ) : inbox.tasks.length === 0 ? (
-                  <EmptyLane
-                    title="Nothing assigned to you"
-                    body="Action items assigned to you across every document appear here."
-                    testId="inbox-tasks-empty"
-                    compact={anythingWaiting}
-                  />
-                ) : (
-                  inbox.tasks.map((task) => (
-                    <TaskCard
-                      key={task.id}
-                      task={task}
-                      onOpen={() => open(task.documentId)}
-                      onAck={() => inbox.ackTask(task)}
-                    />
-                  ))
-                )}
-              </Stack>
-            )}
-
-            {/* ---- Mentions -------------------------------------------- */}
-            {showMentions && (
-              <Stack gap="sm" as="section" aria-label="Mentions">
-                <SectionLabel as="h2">Mentions</SectionLabel>
-                {inbox.mentions.length === 0 ? (
-                  <EmptyLane
-                    title="No recent mentions"
-                    body={MENTION_HORIZON_NOTE}
-                    testId="inbox-mentions-empty"
-                    compact={anythingWaiting}
-                  />
-                ) : (
-                  <>
-                    {inbox.mentions.map((mention) => (
-                      <MentionCard
-                        key={mention.id}
-                        mention={mention}
-                        onOpen={() => open(mention.documentId)}
-                      />
-                    ))}
-                    <MetaLine items={[MENTION_HORIZON_NOTE]} />
-                  </>
-                )}
-              </Stack>
-            )}
-          </Stack>
-        </div>
-      </div>
-    </div>
+          ))}
+        </InboxSection>
+      )}
+    </Stack>
   );
 }
