@@ -30,7 +30,7 @@ import {
   CallParticipantStrip,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Banner, Button, IconButton } from '@connorhoehn/ui-components';
+import { Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { constraintsFor, readDevicePreferences } from '../../hooks/useDevicePreferences';
 import { useRecordingState } from '../../hooks/useRecordingState';
@@ -133,6 +133,14 @@ interface HangoutSessionProps {
    *     else's session). Inbound `call.ended` matching lobbyName is
    *     IGNORED; only callId-match closes our local overlay. */
   mode?: 'dm' | 'room';
+  /**
+   * Recording is ON for this call — it will record once under way (a DM
+   * waits for the second person). platform-api's decision for the session,
+   * or the room's own setting when that is known first. Drives the armed
+   * state of the REC chip; the active state comes from LVS via
+   * useRecordingState.
+   */
+  recordingArmed?: boolean;
   stageToken: string;
   participantId: string;
   /** platform-api session id (DDB sort key). Used by useRecordingState as
@@ -315,6 +323,7 @@ function HangoutSessionBody({
   isJoiner = false,
   audioOnly = false,
   mode = 'dm',
+  recordingArmed = false,
   stageToken,
   participantId,
   sessionId,
@@ -1568,6 +1577,14 @@ function HangoutSessionBody({
     participantId,
     enabled: !minimized && !!sessionId,
   });
+  // The one REC chip, in both chromes. ACTIVE only once we are live and
+  // somebody else is here — a recording with one leg never composes (the
+  // compose job wants >= 2), so a red chip while the callee is still ringing
+  // promises a recording that will not exist. ARMED whenever recording is on
+  // for the call: the promise itself, shown still and neutral, so the person
+  // can see the decision before it starts writing.
+  const recordingActive = phase === 'live' && recordingState.isRecording && remoteMembers.length > 0;
+  const recordingChip = { armed: recordingArmed || recordingActive, active: recordingActive };
   // Track the latest subscriber transition for the dev panel's "last
   // WHEP outcome" line. We approximate phase by watching:
   //   - error from the hook → 'error: <msg>'
@@ -1973,6 +1990,7 @@ function HangoutSessionBody({
           title={isRoom ? roomSlug : ringingLabel}
           subtitle={`${widgetRemote.length + 1} in call`}
           durationSeconds={duration}
+          recording={recordingChip}
           stage={widgetMode === 'audio' ? 'audio' : 'video'}
           onPopOut={() => onDockTo?.(null)}
           controls={
@@ -2240,18 +2258,14 @@ function HangoutSessionBody({
                 >= 2 — so a REC badge painted while the callee is still
                 ringing promises a recording that will not exist. Waiting for
                 the second leg makes the badge mean what it says. */}
-            {phase === 'live' && recordingState.isRecording && remoteMembers.length > 0 && (
-              <div
-                data-testid="hangout-recording-pill"
-                className="pointer-events-none absolute right-2 top-3 z-20 flex items-center gap-1.5 rounded-full px-2.5 py-1 font-semibold uppercase text-white shadow-lg"
-                style={{ background: 'rgba(220, 38, 38, 0.95)', fontSize: 11, letterSpacing: '0.05em' }}
-                role="status"
-                aria-live="polite"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden="true" />
-                REC
-              </div>
-            )}
+            {/* Same chip the embedded panel and the room header use; armed
+                shows the decision, active shows the writing. */}
+            <RecordingChip
+              armed={recordingChip.armed}
+              active={recordingChip.active}
+              className="pointer-events-none absolute right-2 top-3 z-20 shadow-lg"
+              data-testid="hangout-recording-pill"
+            />
             {/* W9 — PiP button in the top-right corner. Floats the
                 spotlight slot into an OS-level Picture-in-Picture
                 window so the call follows the user across tabs.
@@ -2425,6 +2439,12 @@ export interface HangoutOverlayProps {
    *   - 'room': persistent multi-party room (no invite broadcast, no
    *     lobby-wide `call.ended` on leave, ignore inbound ended-by-lobby). */
   mode?: 'dm' | 'room';
+  /**
+   * The room's own recording setting, when the caller knows it before the
+   * session exists (apiJoinRoom returns it). Otherwise the armed state comes
+   * from the decision platform-api returns when the session is created.
+   */
+  recordingEnabled?: boolean;
   /** Relays the live session phase up — see HangoutSessionProps.onPhaseChange. */
   onPhaseChange?: (phase: HangoutPhase) => void;
   /** Dock wiring — see HangoutSessionProps for why dockElement is a portal. */
@@ -2472,6 +2492,7 @@ export function HangoutOverlay({
   audioOnly = false,
   isJoiner = false,
   mode = 'dm',
+  recordingEnabled,
   onPhaseChange,
   dockTargets,
   activeDockId,
@@ -2506,6 +2527,7 @@ export function HangoutOverlay({
     // routing we need identityUserId (cognitoSub) so callerId aligns with
     // what the gateway's userContext.userId and presence broadcast use.
     userId: sfuUserId,
+    recordingDecision,
     error,
     startCall,
     endCall,
@@ -2888,6 +2910,7 @@ export function HangoutOverlay({
         onDockTo={onDockTo}
         dockElement={dockElement}
         mode={mode}
+        recordingArmed={recordingEnabled ?? recordingDecision?.enabled ?? false}
         stageToken={stageToken}
         participantId={participantId}
         sessionId={sessionId}

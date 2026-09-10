@@ -27,6 +27,10 @@ vi.mock('../../hooks/useChat', () => ({
 }));
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
+  // The one-line call notices (failed / stalled): stubbed to their contract —
+  // shown iff `show`, with message and actions reachable under the testid.
+  CallNoticePill: ({ show, message, actions, 'data-testid': testId }: { show: boolean; message?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
+    (show ? <div data-testid={testId}>{message}{actions}</div> : null),
   CircularIconToggle: () => null,
   SparklesIcon: () => null,
   CallSettingsDialog: () => null,
@@ -52,6 +56,11 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 // Banner/Button are NOT stubbed to null here — the banner's own text and its
 // Rejoin affordance are the thing under test.
 vi.mock('@connorhoehn/ui-components', () => ({
+  // The REC chip (uic 2.234.0): HangoutOverlay renders it from this module in
+  // both chromes. Stubbed to its contract — present iff armed or active — so
+  // the pill-gating assertions below keep testing the overlay, not the chip.
+  RecordingChip: ({ armed, active, 'data-testid': testId }: { armed: boolean; active: boolean; 'data-testid'?: string }) =>
+    (armed || active ? <div data-testid={testId ?? 'recording-chip'} data-active={active ? 'true' : 'false'} /> : null),
   useToastOptional: () => null,
   Avatar: () => null,
   InviteToCallDialog: () => null,

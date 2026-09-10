@@ -16,6 +16,8 @@ export interface ProfileItem {
   displayName: string;
   bio?: string;
   avatarUrl?: string;
+  /** Consent to record DM calls; a DM records only when both people have it on. */
+  recordCalls?: boolean;
   visibility: 'public' | 'private';
   createdAt: string;
   updatedAt: string;

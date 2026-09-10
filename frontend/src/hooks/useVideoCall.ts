@@ -48,8 +48,21 @@ export type CallState = 'idle' | 'creating' | 'joining' | 'active' | 'error';
  */
 export type RecordingProfile = 'hangout' | 'broadcast' | 'dm' | 'none';
 
+/**
+ * platform-api's decision on whether this call records, made when the session
+ * was created (POST /api/video/sessions → `recording`). `reason` is its closed
+ * vocabulary: room-setting-on/off, dm-both-opted-in, dm-not-opted-in:<ids>,
+ * default-on. Null until a session exists or when an older server sent none.
+ */
+export interface RecordingDecision {
+  enabled: boolean;
+  reason: string;
+}
+
 export interface UseVideoCallReturn {
   callState: CallState;
+  /** Whether the session we made or joined records — see RecordingDecision. */
+  recordingDecision: RecordingDecision | null;
   sessionId: string | null;
   stageToken: string | null;
   participantId: string | null;
@@ -80,6 +93,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
 
   const [callState, setCallState] = useState<CallState>('idle');
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [recordingDecision, setRecordingDecision] = useState<RecordingDecision | null>(null);
   const [stageToken, setStageToken] = useState<string | null>(null);
   const [participantId, setParticipantId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -212,8 +226,11 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
         const body = await createRes.json().catch(() => ({ error: 'Create failed' }));
         throw new Error((body as { error: string }).error);
       }
-      const createData = (await createRes.json()) as { sessionId: string; reused?: boolean };
+      const createData = (await createRes.json()) as { sessionId: string; reused?: boolean; recording?: RecordingDecision | null };
       const newSessionId = createData.sessionId;
+      setRecordingDecision(
+        createData.recording && typeof createData.recording.enabled === 'boolean' ? createData.recording : null,
+      );
 
       // Join FIRST — only persist activeCallSessionId after successful join
       // (prevents phantom calls if join fails due to permissions/network)
@@ -270,6 +287,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     });
 
     setSessionId(null);
+    setRecordingDecision(null);
     setStageToken(null);
     setParticipantId(null);
     setUserId(null);
@@ -279,6 +297,7 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
 
   return {
     callState,
+    recordingDecision,
     sessionId,
     stageToken,
     participantId,

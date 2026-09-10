@@ -15,6 +15,7 @@ import {
   Chip,
   EmptyState,
   FormField,
+  Switch,
   Input,
   SegmentedControl,
   TabPanel,
@@ -41,6 +42,8 @@ interface UserProfile {
   bio: string;
   avatarUrl: string | null;
   visibility: Visibility;
+  /** Consent to record DM calls — own profile only; never shown for others. */
+  recordCalls?: boolean;
   followersCount?: number;
   followingCount?: number;
   friendsCount?: number;
@@ -74,6 +77,7 @@ function profileItemToUserProfile(p: ProfileItem): UserProfile {
     bio: p.bio ?? '',
     avatarUrl: p.avatarUrl ?? null,
     visibility: p.visibility,
+    recordCalls: p.recordCalls === true,
   };
 }
 
@@ -172,12 +176,13 @@ interface ProfileCardProps {
   startEditing?: boolean;
 }
 
-function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: ProfileCardProps) {
+export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: ProfileCardProps) {
   const [editing, setEditing] = useState(startEditing);
   const [displayName, setDisplayName] = useState(user.displayName);
   const [bio, setBio] = useState(user.bio);
   const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl ?? '');
   const [visibility, setVisibility] = useState<Visibility>(user.visibility);
+  const [recordCalls, setRecordCalls] = useState(user.recordCalls === true);
   const [saving, setSaving] = useState(false);
 
   // Reset form fields when user prop changes
@@ -186,12 +191,13 @@ function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: Profi
     setBio(user.bio);
     setAvatarUrl(user.avatarUrl ?? '');
     setVisibility(user.visibility);
+    setRecordCalls(user.recordCalls === true);
   }, [user]);
 
   const handleSave = async () => {
     setSaving(true);
     try {
-      await onSave({ displayName, bio, avatarUrl: avatarUrl || undefined, visibility });
+      await onSave({ displayName, bio, avatarUrl: avatarUrl || undefined, visibility, recordCalls });
       setEditing(false);
     } finally {
       setSaving(false);
@@ -245,6 +251,24 @@ function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: Profi
             ]}
           />
         </div>
+        {/* Consent, not a preference: a DM records only when BOTH people have
+            this on, so one person's switch never records the other. Rooms are
+            governed by their own setting (Manage #room). */}
+        <FormField
+          label="Record my DM calls"
+          hint="Both people must turn this on for a DM call to be recorded."
+          layout="inline"
+          className="mb-4"
+        >
+          {(p) => (
+            <Switch
+              checked={recordCalls}
+              onChange={setRecordCalls}
+              aria-labelledby={p.labelId}
+              data-testid="profile-record-calls"
+            />
+          )}
+        </FormField>
         <div className="flex items-center gap-3">
           <Button fullWidth onClick={() => { void handleSave(); }} disabled={saving}>
             {saving ? 'Saving…' : 'Save Changes'}
@@ -272,6 +296,11 @@ function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }: Profi
             <Chip tone={user.visibility === 'public' ? 'success' : 'neutral'} size="sm">
               {user.visibility === 'public' ? 'Public' : 'Private'}
             </Chip>
+            {isOwnProfile && (
+              <Chip tone={user.recordCalls ? 'danger' : 'neutral'} size="sm" data-testid="profile-record-calls-state">
+                {user.recordCalls ? 'Records DM calls' : 'DM calls not recorded'}
+              </Chip>
+            )}
           </div>
           <p className="m-0 line-clamp-3 text-base text-text-secondary">
             {user.bio}

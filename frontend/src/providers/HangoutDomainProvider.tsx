@@ -81,6 +81,8 @@ interface HangoutState {
   mode: 'dm' | 'room';
   /** Server-issued participant id from apiJoinRoom (room mode only). */
   participantId: string | null;
+  /** The room's recording setting when known before the session exists (room mode). */
+  recordingEnabled?: boolean;
 }
 
 export type OpenHangout = (
@@ -91,6 +93,7 @@ export type OpenHangout = (
   isJoiner?: boolean,
   mode?: 'dm' | 'room',
   participantId?: string | null,
+  recordingEnabled?: boolean,
 ) => void;
 
 export interface HangoutDomainValue {
@@ -270,7 +273,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     isJoiner = false,
     mode = 'dm',
     participantId = null,
-  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId }), []);
+    recordingEnabled,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId, recordingEnabled }), []);
 
   // Stable so HangoutOverlay's error/auto-close useEffect doesn't re-fire
   // on every parent re-render (B2 — hub#968).
@@ -325,6 +329,9 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
             true /* isJoiner — no invite ring for room joins */,
             'room',
             result.participantId,
+            // The room's own decision, known before the session exists, so
+            // the REC chip can show "armed" from the first frame.
+            result.room.settings.recordingEnabled === true,
           );
         })
         .catch((err) => {
@@ -1082,6 +1089,7 @@ export function HangoutDomainOverlays() {
           toast(friendly, { type: 'error' });
         }}
         {...({ mode: hangout.mode } as { mode?: 'dm' | 'room' })}
+        recordingEnabled={hangout.recordingEnabled}
       />
 
       <VoicemailRecorder
