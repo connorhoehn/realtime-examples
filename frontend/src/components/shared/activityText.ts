@@ -107,3 +107,19 @@ export function activityPhrase(eventType: string, detail: Record<string, unknown
   if (detail.description) return String(detail.description);
   return humanize(eventType);
 }
+
+/**
+ * The raw failure text an event carries, for the lines that deserve it: a
+ * failed pipeline run, a rejected approval, a transcription error. Empty for
+ * everything else so a caller can append it only when there is something to say.
+ */
+export function activityFailureDetail(eventType: string, detail: Record<string, unknown> = {}): string | undefined {
+  const failed = /(failed|error|rejected|denied|cancelled)/i.test(eventType) || detail.status === 'failed';
+  if (!failed) return undefined;
+  const candidates = [detail.error, detail.message, detail.reason, detail.errorMessage];
+  for (const c of candidates) {
+    if (typeof c === 'string' && c.trim()) return c.trim().slice(0, 300);
+    if (c && typeof c === 'object' && typeof (c as { message?: unknown }).message === 'string') return String((c as { message: string }).message).trim().slice(0, 300);
+  }
+  return undefined;
+}
