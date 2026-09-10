@@ -10,7 +10,7 @@
 // keeps going on the left. Same live editor, same macros, same collaboration;
 // only the frame around it is different (see `DocumentEditorPage.embedded`).
 
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, Inline } from '@connorhoehn/ui-components';
 import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
@@ -21,12 +21,20 @@ import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvi
 export interface ChatSideDocumentProps {
   documentId: string;
   onClose: () => void;
+  /**
+   * Render only the editor. The header (title, Open full page, close) is then
+   * the host's — ui-components' `ChatSidePanel` frame draws one around every
+   * side panel kind, and two headers on one pane read as a bug.
+   */
+  frameless?: boolean;
+  /** The live title, once the editor knows it — a frameless host puts it in ITS header. */
+  onTitleChange?: (title: string | null) => void;
 }
 
 const noopPublish = () => {};
 const noEvents: never[] = [];
 
-export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps) {
+export function ChatSideDocument({ documentId, onClose, frameless = false, onTitleChange }: ChatSideDocumentProps) {
   const navigate = useNavigate();
   const { ws, onMessage } = useWebSocketContext();
   const { userId, displayName } = useIdentityContext();
@@ -35,10 +43,12 @@ export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps)
   // The editor reports the live Y title; the list is only the first guess.
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
+  const shownTitle = liveTitle || doc?.title || null;
+  useEffect(() => { onTitleChange?.(shownTitle); }, [onTitleChange, shownTitle]);
 
   return (
-    <div data-testid="chat-side-document" className="flex h-full min-h-0 flex-col border-l border-border bg-surface">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
+    <div data-testid="chat-side-document" className={frameless ? 'flex h-full min-h-0 flex-col' : 'flex h-full min-h-0 flex-col border-l border-border bg-surface'}>
+      {!frameless && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
         <span className="truncate text-[12px] font-semibold text-text-secondary" data-testid="chat-side-document-title">
           {liveTitle || doc?.title || 'Document'}
         </span>
@@ -46,7 +56,7 @@ export function ChatSideDocument({ documentId, onClose }: ChatSideDocumentProps)
           <Button variant="ghost" size="sm" onClick={openFull} data-testid="chat-side-document-open-full">Open full page</Button>
           <Button variant="ghost" size="sm" aria-label="Close document" onClick={onClose} data-testid="chat-side-document-close">✕</Button>
         </Inline>
-      </div>
+      </div>}
       <div className="min-h-0 flex-1">
         <DocumentEditorPage
           key={documentId}

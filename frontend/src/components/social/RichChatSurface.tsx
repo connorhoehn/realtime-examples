@@ -39,6 +39,7 @@ import type { ComponentProps } from 'react';
 
 /** The composer's own command shape; the subpath does not re-export the type. */
 type ComposerCommand = NonNullable<ComponentProps<typeof RichChatComposer>['commands']>[number];
+type ComposerArgumentItem = NonNullable<ComposedMessage['command']>['argument'];
 import { useFileUpload } from '@connorhoehn/realtime-modules/client';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { useIdentityContext } from '../../contexts/IdentityContext';
@@ -46,8 +47,17 @@ import { useIdentityContext } from '../../contexts/IdentityContext';
 export interface RichChatSurfaceProps {
   /** Chat channel this composer sends into. Also scopes the upload session. */
   channel: string;
-  /** Sends the message. `extraMetadata` rides the wire verbatim. */
-  onSend: (text: string, extraMetadata?: Record<string, unknown>) => void;
+  /**
+   * Sends the message. `extraMetadata` rides the wire verbatim. `command` is
+   * set when the draft addressed a slash command — the trigger, and the row
+   * picked from its argument menu when the label is still in the text.
+   */
+  onSend: (text: string, extraMetadata?: Record<string, unknown>, command?: ComposedMessage['command']) => void;
+  /**
+   * An argument pick that IS the message (`onPick → 'execute'`): the composer
+   * has already cleared the draft and nothing goes through `onSend`.
+   */
+  onCommand?: (command: ComposerCommand, argument: NonNullable<ComposerArgumentItem>) => void;
   disabled?: boolean;
   placeholder?: string;
   /**
@@ -90,6 +100,7 @@ export function RichChatSurface({
   allowEmoji = true,
   allowMentions = true,
   commands,
+  onCommand,
   className,
   'data-testid': testId = 'rich-chat-surface',
 }: RichChatSurfaceProps) {
@@ -186,7 +197,7 @@ export function RichChatSurface({
       if (msg.html) metadata.html = msg.html;
 
       if (msg.files.length === 0) {
-        onSend(msg.text, Object.keys(metadata).length ? metadata : undefined);
+        onSend(msg.text, Object.keys(metadata).length ? metadata : undefined, msg.command);
         return;
       }
 
@@ -196,7 +207,7 @@ export function RichChatSurface({
         metadata.attachments = attachments;
         // Sent once, AFTER the files land — a message promising a file that
         // failed to upload is worse than a slightly later message.
-        onSend(msg.text, metadata);
+        onSend(msg.text, metadata, msg.command);
       } finally {
         setBusy(false);
       }
@@ -214,10 +225,11 @@ export function RichChatSurface({
         disabled={disabled || busy}
         placeholder={placeholder}
         commands={commands}
+        onCommand={onCommand}
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands],
+    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;

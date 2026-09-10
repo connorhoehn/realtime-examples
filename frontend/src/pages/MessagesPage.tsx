@@ -26,8 +26,30 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
-import { approveRun, requestAgentEdit, useAgentRunStatus, type AgentRunDecision } from '../hooks/useAgentRunStatus';
+import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
 import { useToastOptional } from '@connorhoehn/ui-components';
+import {
+  ChatCommandProvider,
+  ChatSidePanel,
+  ChatSidePanelProvider,
+  chatCommandsToComposer,
+  parseChatCommand,
+  sidePanelFromSearch,
+  sidePanelToSearch,
+  useChatCommands,
+  useRegisterChatCommands,
+  useRunChatCommand,
+  type AgentRunResult,
+  type ChatCommandOutcome,
+  type ChatCommandScopeContext,
+  type ChatSidePanelRef,
+  type ChatSidePanelRenderers,
+  type ComposerArgumentItem,
+  type ComposerCommand,
+} from '@connorhoehn/ui-components/social';
+import { buildAppChatCommands } from '../chat/commands';
+import { loadTypes } from '../hooks/useDocumentTypes';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
 } from '@connorhoehn/ui-components';
@@ -224,7 +246,36 @@ export function conversationPath(channel: string, me: string): string {
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
 
+/**
+ * What can open BESIDE the conversation, by kind. `document` is the app's;
+ * an embedding project nests its own `ChatSidePanelProvider` to add kinds
+ * (a search graph, a run trace) and its commands open them the same way.
+ * The frame — title, Open full page, close — is the library's, so the body
+ * renders frameless and reports its live title into the frame.
+ */
+const SIDE_PANEL_RENDERERS: ChatSidePanelRenderers = {
+  document: (panel, api) => (
+    <ChatSideDocument documentId={panel.id} onClose={api.close} frameless onTitleChange={api.setTitle} />
+  ),
+};
+
+/**
+ * The conversation page, under the two registries its body reads: the slash
+ * commands (`useChatCommands` / `useRunChatCommand`) and the side-panel
+ * renderers. The body registers the app's own commands into this layer; a
+ * host mounting the page under providers of its own adds to both.
+ */
 export function MessagesPage() {
+  return (
+    <ChatCommandProvider>
+      <ChatSidePanelProvider renderers={SIDE_PANEL_RENDERERS}>
+        <MessagesPageBody />
+      </ChatSidePanelProvider>
+    </ChatCommandProvider>
+  );
+}
+
+function MessagesPageBody() {
   const identity = useIdentityContext();
   const gateway = useGateway();
   const people = usePeopleDirectory();
@@ -704,9 +755,11 @@ export function MessagesPage() {
   // conversation something you have left, with no visible way back beyond the
   // browser button — and the half-written reply goes with it. Opening
   // alongside keeps the thread where it was.
-  // Beside, not away. `?doc=<id>` is the whole state, so a link to a
-  // conversation can carry the document it is about, and Back closes it.
-  const sideDocumentId = searchParams.get('doc');
+  // Beside, not away. The URL is the whole state — `?doc=<id>` for a
+  // document (links people already hold keep working), `?panel=<kind>:<id>`
+  // for anything else a command opens — so a link to a conversation can carry
+  // what it is about, and Back closes it.
+  const sidePanel = useMemo<ChatSidePanelRef | null>(() => sidePanelFromSearch(searchParams), [searchParams]);
 
   // ── The call, in the conversation it belongs to ─────────────────────
   //
@@ -722,7 +775,7 @@ export function MessagesPage() {
     !!activeChannel
     && channelForLobby(dockSession.lobbyName ?? null) === activeChannel
     && dockSession.phase !== 'idle' && dockSession.phase !== 'ended';
-  const showChatCanvas = callIsThisConversation && !sideDocumentId;
+  const showChatCanvas = callIsThisConversation && !sidePanel;
   const [chatDockHost] = useState<HTMLDivElement | null>(() => {
     if (typeof document === 'undefined') return null;
     const el = document.createElement('div');
@@ -766,16 +819,22 @@ export function MessagesPage() {
       <div ref={setChatSlotBody} className="h-full w-full" />
     </VideoDockSlot>
   ) : null;
-  const openDocument = useCallback((documentId: string) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('doc', documentId);
-    setSearchParams(next);
-  }, [searchParams, setSearchParams]);
-  const closeSideDocument = useCallback(() => {
-    const next = new URLSearchParams(searchParams);
-    next.delete('doc');
-    setSearchParams(next);
-  }, [searchParams, setSearchParams]);
+  // Functional updates, not a captured `searchParams`: commands open a panel
+  // AFTER a fetch, and a snapshot taken when the command was sent would put
+  // back whatever the URL said then.
+  const openSidePanel = useCallback((panel: ChatSidePanelRef) => {
+    setSearchParams((prev) => sidePanelToSearch(panel, prev));
+  }, [setSearchParams]);
+  const closeSidePanel = useCallback(() => {
+    setSearchParams((prev) => sidePanelToSearch(null, prev));
+  }, [setSearchParams]);
+  const openDocument = useCallback((documentId: string) => openSidePanel({ kind: 'document', id: documentId }), [openSidePanel]);
+  /** A finished run's "Open": a panel opens beside, a document opens as one, a link leaves. */
+  const openRunResult = useCallback((result: AgentRunResult) => {
+    if (result.kind === 'panel') openSidePanel(result.panel);
+    else if (result.kind === 'document') openDocument(result.documentId);
+    else window.open(result.href, '_blank', 'noopener,noreferrer');
+  }, [openSidePanel, openDocument]);
   // The split the person last chose, per browser: a chat wants a column and a
   // page wants width, and where the line goes is theirs to decide once.
   const [splitRatio, setSplitRatio] = useState<number>(() => {
@@ -1218,31 +1277,55 @@ export function MessagesPage() {
     [toggle, identity.userId],
   );
 
-  const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>) => {
-    // "/doc <instruction>" with a document open beside the chat is not a
-    // message to the room: it is a command to the document, carried out by a
-    // pipeline run. The command still lands in the thread — as a card that
-    // shows the run moving — so everyone here can see what was asked and
-    // what happened, the way they would a shared document or a call.
-    const command = /^\/(doc|edit)\s+(.+)$/is.exec(content.trim());
-    if (command) {
-      const instruction = command[2]!.trim();
-      if (!sideDocumentId) {
-        toast('Open a document beside the chat first — /doc edits the document you are looking at.', { type: 'info', durationMs: 6000 });
+  // ── Slash commands ───────────────────────────────────────────────────
+  //
+  // A draft that names a registered command is not a message to the room: it
+  // is a command, and the registry (ui-components' ChatCommandProvider) says
+  // what it does. The page only decides what to do with the OUTCOME: a run
+  // lands in the thread as a card that shows the run moving, a panel opens
+  // beside the conversation, a message is sent as one. The vocabulary itself
+  // is registered below (`buildAppChatCommands`) and any provider above adds
+  // to it — an embedding project's `/search` sits beside the app's `/doc`.
+  const commands = useChatCommands();
+  const runCommand = useRunChatCommand();
+  const commandScopeCtx = useMemo<ChatCommandScopeContext>(() => ({
+    channel: activeChannel ?? '',
+    channelKind: activeChannel && isDmChatChannel(activeChannel) ? 'dm' : 'room',
+    user: { id: identity.userId, displayName: identity.displayName },
+    idToken: identity.idToken,
+    sidePanel: { current: sidePanel, open: openSidePanel, close: closeSidePanel },
+    toast,
+    navigate,
+  }), [activeChannel, identity.userId, identity.displayName, identity.idToken, sidePanel, openSidePanel, closeSidePanel, toast, navigate]);
+
+  const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>) => {
+    switch (outcome.kind) {
+      case 'run':
+        // The command still lands in the thread — as the run's card — so
+        // everyone here sees what was asked and what happened, the way they
+        // would a shared document or a call.
+        chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
+        window.setTimeout(refresh, 800);
         return;
-      }
-      if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
-      void requestAgentEdit(identity.idToken, { documentId: sideDocumentId, instruction, chatChannel: activeChannel ?? undefined, requestedByName: identity.displayName })
-        .then((run) => {
-          chat.send(`/doc ${instruction}`, {
-            ...(extra ?? {}),
-            kind: 'agent-run', runId: run.runId, pipelineId: run.pipelineId, documentId: run.documentId,
-            instruction, agentName: run.agent.displayName, agentUserId: run.agent.userId,
-          });
-          window.setTimeout(refresh, 800);
-        })
-        .catch((err: unknown) => toast(err instanceof Error ? err.message : 'Could not start the edit', { type: 'error' }));
+      case 'panel':
+        openSidePanel(outcome.panel);
+        if (outcome.echo) { chat.send(outcome.echo, extra); window.setTimeout(refresh, 800); }
+        return;
+      case 'message':
+        chat.send(outcome.text, { ...(extra ?? {}), ...(outcome.metadata ?? {}) });
+        window.setTimeout(refresh, 800);
+        return;
+      default:
+        return;
+    }
+  }, [chat, refresh, openSidePanel]);
+
+  const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
+    if (parseChatCommand(content, commands)) {
       setReplyTo(null);
+      void runCommand(content, { ...commandScopeCtx, ...(command?.argument ? { argument: command.argument } : {}) })
+        .then((outcome) => { if (outcome) postOutcome(outcome, content, extra); })
+        .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
       return;
     }
     // The quote rides `metadata.replyTo`, which DdbChatStore persists and
@@ -1251,14 +1334,29 @@ export function MessagesPage() {
     chat.send(content, replyTo ? { ...(extra ?? {}), replyTo } : extra);
     setReplyTo(null);
     window.setTimeout(refresh, 800);
-  }, [chat, refresh, replyTo, sideDocumentId, identity.idToken, identity.displayName, activeChannel, toast]);
+  }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast]);
 
-  // The runs the thread mentions, so their cards can move.
+  // An argument pick that IS the command (`/open <document>`): the composer
+  // has cleared the draft and nothing goes through `onSend`.
+  const runPickedCommand = useCallback((command: ComposerCommand, argument: ComposerArgumentItem) => {
+    const text = `${command.trigger} ${argument.label}`;
+    void runCommand(text, { ...commandScopeCtx, argument })
+      .then((outcome) => { if (outcome) postOutcome(outcome, text); })
+      .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
+  }, [runCommand, commandScopeCtx, postOutcome, toast]);
+
+  // The runs the thread mentions, so their cards can move. The card's
+  // document rides along: a suggestion review needs the document the
+  // suggestions live in, and the run's own record does not always say.
   const agentRuns = useMemo(
     () => chat.messages
       .map((m) => m.metadata as Record<string, unknown> | undefined)
       .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string')
-      .map((md) => ({ runId: md.runId as string, pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit' })),
+      .map((md) => ({
+        runId: md.runId as string,
+        pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit',
+        ...(typeof md.documentId === 'string' ? { documentId: md.documentId } : {}),
+      })),
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
@@ -1271,18 +1369,32 @@ export function MessagesPage() {
     void approveRun(identity.idToken, { runId, stepId, decision })
       .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, identity.idToken, toast]);
-  // TODO(uic ≥ 2.233): the installed ui-components predates `awaiting_approval` / `onDecideRun`; drop these once repinned.
-  const agentRunProps = { agentRunStatus, onDecideRun: decideRun } as Record<string, unknown>;
-  // Stable across renders, or the composer bar would flicker with every message.
-  const composerCommands = useMemo(() => [{
-    trigger: '/doc',
-    label: 'Edit the open document with Haiku',
-    hint: sideDocumentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'Open a document beside the chat first',
-    description: sideDocumentId
-      ? 'What happens: the pipeline reads the open document, Haiku decides the smallest block edits that satisfy your instruction, and the change is applied as a collaborator — you will see Haiku appear in the document and this message turn into the run’s status.'
-      : '/doc edits the document you are looking at. Open one beside the chat (Share a document → Open, or the Documents tab) and try again.',
-    disabled: !sideDocumentId,
-  }], [sideDocumentId]);
+  // Accept / Reject on a card whose run SUGGESTED its edit rather than
+  // applying it. platform-api applies the decision to the document as a
+  // second run (`applyServerSide`), and the `pipeline.run.reviewed` frame
+  // settles the card — nothing is set optimistically here either.
+  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: AgentRunSuggestion) => {
+    if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
+    const run = agentRuns.find((r) => r.runId === runId);
+    const documentId = suggestion.documentId ?? run?.documentId;
+    if (!run || !documentId) { toast('This run’s document is not known, so its suggestions cannot be reviewed from here.', { type: 'error' }); return; }
+    void reviewRun(identity.idToken, { pipelineId: run.pipelineId, runId, decision, suggestionKey: suggestion.key, documentId, byName: identity.displayName, applyServerSide: true })
+      .then(() => toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
+      .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
+  }, [agentRuns, identity.idToken, identity.displayName, toast]);
+  // TODO(uic ≥ 2.235): pass as `onReviewRun` to ChatPanel once the installed ChatPanel has the prop (2.234.0 does not).
+  void reviewRunDecision;
+  // The composer's view of the registry: every command, out-of-scope ones
+  // listed disabled with the reason as their hint. Memoised on the scope, or
+  // the command bar would flicker with every message.
+  const canCall = !!hangout && (callTargets.length > 0 || !!roomSlug);
+  const composerCommands = useMemo(
+    () => chatCommandsToComposer(commands, commandScopeCtx),
+    // `canCall` is read by /call's scope through a ref; it has to be a dep for
+    // the bar to notice the call becoming possible.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [commands, commandScopeCtx, canCall],
+  );
 
   // ── Going live on purpose (prototype, off by default) ────────────────────
   //
@@ -1544,6 +1656,33 @@ export function MessagesPage() {
     },
     [docsDomain?.documents, sendAndRefresh, resolveCreator],
   );
+
+  // ── The app's slash commands, registered into the provider above ─────
+  //
+  // Built ONCE per page (per "documents exist here"), with every volatile
+  // capability read through a ref: a command list rebuilt on each document
+  // change would re-register on each and the composer bar would flicker.
+  const docsRef = useRef(docsDomain); docsRef.current = docsDomain;
+  const startCallRef = useRef(startCall); startCallRef.current = startCall;
+  const canCallRef = useRef(canCall); canCallRef.current = canCall;
+  const shareRef = useRef(shareDocumentHere); shareRef.current = shareDocumentHere;
+  const conversationNameRef = useRef(conversationName); conversationNameRef.current = conversationName;
+  const hasDocuments = !!docsDomain;
+  const appCommands = useMemo(() => buildAppChatCommands({
+    apiBaseUrl: PLATFORM_API_URL,
+    docsDomain: hasDocuments
+      ? {
+          get documents() { return docsRef.current?.documents ?? []; },
+          createDocument: (meta) => docsRef.current?.createDocument(meta),
+        }
+      : null,
+    loadTypes,
+    startCall: (audioOnly) => startCallRef.current(audioOnly),
+    canCall: () => canCallRef.current,
+    shareDocument: (documentId) => shareRef.current(documentId),
+    conversationName: () => conversationNameRef.current,
+  }), [hasDocuments]);
+  useRegisterChatCommands(appCommands);
 
   // A chat notification for some other thread means new activity — bump
   // the list so previews/ordering stay fresh without waiting for the poll.
@@ -1882,7 +2021,9 @@ export function MessagesPage() {
                 >
                   <ChatPanel
                     fill
-                    {...agentRunProps}
+                    agentRunStatus={agentRunStatus}
+                    onDecideRun={decideRun}
+                    onOpenResult={openRunResult}
                     onOpenRun={(runId) => {
                       const run = agentRuns.find((r) => r.runId === runId);
                       navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
@@ -2021,6 +2162,7 @@ export function MessagesPage() {
                         <RichChatSurface
                           channel={activeChannel ?? ''}
                           commands={composerCommands}
+                          onCommand={runPickedCommand}
                           onSend={sendAndRefresh}
                         />
                         {/* Referring to a page that already exists is a message,
@@ -2046,7 +2188,16 @@ export function MessagesPage() {
               </WrappedConversationSurface>
               </>
                 }
-            secondary={sideDocumentId ? <ChatSideDocument documentId={sideDocumentId} onClose={closeSideDocument} /> : null}
+            secondary={
+              sidePanel ? (
+                <ChatSidePanel
+                  panel={sidePanel}
+                  onClose={closeSidePanel}
+                  onOpenFullPage={sidePanel.kind === 'document' ? (p) => navigate(`/documents/${p.id}`) : undefined}
+                  data-testid="chat-side-panel"
+                />
+              ) : null
+            }
           />
         ) : (
           <div

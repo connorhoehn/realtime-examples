@@ -62,8 +62,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import {
+  ChatCommandProvider,
+  chatCommandsToComposer,
+  parseChatCommand,
+  useChatCommands,
+  useRunChatCommand,
+  type AgentRunResult,
+  type ChatCommand,
+  type ChatCommandScopeContext,
+  type ChatSidePanelRef,
+  type ComposerArgumentItem,
+} from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
-import { approveRun, requestAgentEdit, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
+import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
+import { docCommand } from '../../chat/commands';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
@@ -74,6 +88,21 @@ import type { ConnectionState, GatewayMessage } from '../../types/gateway';
 // Same two constants MessagesPage uses, for the same reason.
 const JOIN_HISTORY_LIMIT = 20;
 const HISTORY_PAGE = 50;
+
+/**
+ * This panel's command layer. The same `/doc` the Messages page registers,
+ * with one word changed: here the "open document" is the page this panel
+ * sits inside, so the out-of-scope hint names the real reason. Merged over
+ * whatever a provider above registered — an app-level `/search` stays
+ * available in the editor's chat.
+ */
+const DOC_PANEL_COMMANDS: ChatCommand[] = [
+  {
+    ...docCommand({ apiBaseUrl: PLATFORM_API_URL }),
+    label: 'Edit this document with Haiku',
+    disabledHint: 'This conversation is not attached to a document',
+  },
+];
 
 /**
  * Open a document referenced in this thread.
@@ -305,7 +334,11 @@ function RoomChatThread({
     () => chat.messages
       .map((m) => m.metadata as Record<string, unknown> | undefined)
       .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string')
-      .map((md) => ({ runId: md.runId as string, pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit' })),
+      .map((md) => ({
+        runId: md.runId as string,
+        pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit',
+        ...(typeof md.documentId === 'string' ? { documentId: md.documentId } : {}),
+      })),
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
@@ -316,27 +349,66 @@ function RoomChatThread({
     void approveRun(idToken, { runId, stepId, decision })
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, idToken, toastApi]);
-  // TODO(uic ≥ 2.233): the installed ui-components predates `awaiting_approval` / `onDecideRun`; drop these once repinned.
-  const agentRunProps = { agentRunStatus, onDecideRun: decideRun } as Record<string, unknown>;
-  const composerCommands = useMemo(() => [{
-    trigger: '/doc',
-    label: 'Edit this document with Haiku',
-    hint: documentId ? 'Runs as a pipeline; the edit lands as a collaborator' : 'This conversation is not attached to a document',
-    description: 'What happens: the pipeline reads this document, Haiku decides the smallest block edits that satisfy your instruction, and applies them as a collaborator — you will see Haiku appear in the document and this message turn into the run’s status.',
-    disabled: !documentId,
-  }], [documentId]);
-  const handleSend = useCallback((content: string, extra?: Record<string, unknown>) => {
-    const command = /^\/(doc|edit)\s+(.+)$/is.exec(content.trim());
-    if (command) {
-      const instruction = command[2]!.trim();
-      if (!documentId || !idToken) { toastApi?.toast('This conversation is not attached to a document.', { type: 'info' }); return; }
-      void requestAgentEdit(idToken, { documentId, instruction, chatChannel: channel, requestedByName: displayName })
-        .then((run) => chat.send(`/doc ${instruction}`, { ...(extra ?? {}), kind: 'agent-run', runId: run.runId, pipelineId: run.pipelineId, documentId: run.documentId, instruction, agentName: run.agent.displayName, agentUserId: run.agent.userId }))
-        .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not start the edit', { type: 'error' }));
+  // Accept / Reject the suggestions a completed run left in THIS document;
+  // platform-api applies the decision as a second run and the reviewed frame
+  // settles the card.
+  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: AgentRunSuggestion) => {
+    if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
+    const run = agentRuns.find((r) => r.runId === runId);
+    const targetDocumentId = suggestion.documentId ?? run?.documentId ?? documentId;
+    if (!run || !targetDocumentId) { toastApi?.toast('This run’s document is not known, so its suggestions cannot be reviewed from here.', { type: 'error' }); return; }
+    void reviewRun(idToken, { pipelineId: run.pipelineId, runId, decision, suggestionKey: suggestion.key, documentId: targetDocumentId, byName: displayName, applyServerSide: true })
+      .then(() => toastApi?.toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
+      .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
+  }, [agentRuns, idToken, displayName, documentId, toastApi]);
+  // TODO(uic ≥ 2.235): pass as `onReviewRun` to ChatPanel once the installed ChatPanel has the prop (2.234.0 does not).
+  void reviewRunDecision;
+
+  // ── Slash commands ───────────────────────────────────────────────────
+  //
+  // The registry (ChatCommandProvider, above) says what a command does; this
+  // panel says what it sees. There is no side pane here — the document beside
+  // the conversation IS the document this panel sits inside — so the page is
+  // presented to the registry as the open document (`/doc` targets it through
+  // the library's own `document-open` scope), and a command that would open a
+  // panel navigates to the document instead.
+  const commands = useChatCommands();
+  const runCommand = useRunChatCommand();
+  const openPanel = useCallback((panel: ChatSidePanelRef) => {
+    if (panel.kind === 'document') navigate(`/documents/${panel.id}`);
+  }, [navigate]);
+  const scopeCtx = useMemo<ChatCommandScopeContext>(() => ({
+    channel,
+    user: { id: userId ?? '', displayName },
+    idToken: idToken ?? null,
+    sidePanel: {
+      current: documentId ? { kind: 'document', id: documentId } : null,
+      open: openPanel,
+      close: () => {},
+    },
+    toast: toastApi ? (message, opts) => toastApi.toast(message, opts) : undefined,
+    navigate: (path) => navigate(path),
+  }), [channel, userId, displayName, idToken, documentId, openPanel, toastApi, navigate]);
+  const composerCommands = useMemo(() => chatCommandsToComposer(commands, scopeCtx), [commands, scopeCtx]);
+  const openRunResult = useCallback((result: AgentRunResult) => {
+    if (result.kind === 'document') navigate(`/documents/${result.documentId}`);
+    else if (result.kind === 'panel') openPanel(result.panel);
+    else window.open(result.href, '_blank', 'noopener,noreferrer');
+  }, [navigate, openPanel]);
+  const handleSend = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
+    if (parseChatCommand(content, commands)) {
+      void runCommand(content, { ...scopeCtx, ...(command?.argument ? { argument: command.argument } : {}) })
+        .then((outcome) => {
+          if (!outcome) return;
+          if (outcome.kind === 'run') chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
+          else if (outcome.kind === 'message') chat.send(outcome.text, { ...(extra ?? {}), ...(outcome.metadata ?? {}) });
+          else if (outcome.kind === 'panel') openPanel(outcome.panel);
+        })
+        .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'That command failed', { type: 'error' }));
       return;
     }
     chat.send(content, extra);
-  }, [chat, channel, documentId, idToken, displayName, toastApi]);
+  }, [chat, commands, runCommand, scopeCtx, openPanel, toastApi]);
 
   // A join this connection was refused. The thread below it would be empty
   // (the join is what delivers the messages) and its composer would accept
@@ -375,7 +447,9 @@ function RoomChatThread({
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
-        {...agentRunProps}
+        agentRunStatus={agentRunStatus}
+        onDecideRun={decideRun}
+        onOpenResult={openRunResult}
         onOpenRun={(runId) => {
           const run = agentRuns.find((r) => r.runId === runId);
           navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);
@@ -445,17 +519,19 @@ export default function DocumentChatPanel({
         </div>
       )}
       {channel ? (
-        <RoomChatThread
-          channel={channel}
-          sendMessage={sendMessage}
-          onMessage={onMessage}
-          connectionState={connectionState}
-          displayName={displayName}
-          userId={userId}
-          avatarUrl={avatarUrl}
-          documentId={documentId}
-          idToken={idToken}
-        />
+        <ChatCommandProvider commands={DOC_PANEL_COMMANDS}>
+          <RoomChatThread
+            channel={channel}
+            sendMessage={sendMessage}
+            onMessage={onMessage}
+            connectionState={connectionState}
+            displayName={displayName}
+            userId={userId}
+            avatarUrl={avatarUrl}
+            documentId={documentId}
+            idToken={idToken}
+          />
+        </ChatCommandProvider>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center p-4" data-testid="document-chat-no-room">
           <EmptyState

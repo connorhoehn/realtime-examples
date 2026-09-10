@@ -11,7 +11,7 @@
 //   3. typing a message reaches the composite but never the transport.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react';
 import DocumentChatPanel from '../DocumentChatPanel';
 import type { GatewayMessage } from '../../../types/gateway';
 
@@ -189,6 +189,43 @@ describe('DocumentChatPanel', () => {
     fireEvent.click(screen.getByTestId('composer-stub-send'));
 
     expect(h.send).toHaveBeenCalledWith('thursday', undefined);
+  });
+
+  it('turns "/doc …" into a run against THIS document, posted as the run\'s card', async () => {
+    // Through the command registry: the panel presents the page it sits
+    // inside as the open document, so the app's `/doc` targets it with no
+    // panel-specific interception.
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response(JSON.stringify({
+      runId: 'r-9', pipelineId: 'document-agent-edit',
+      card: { kind: 'agent-run', command: '/doc', instruction: 'tighten the intro', runId: 'r-9', pipelineId: 'document-agent-edit', documentId: 'doc-7', agent: { userId: 'agent:haiku', displayName: 'Haiku' } },
+    }), { status: 202 }));
+
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" documentId="doc-7" idToken="tok" />);
+    const input = screen.getByTestId('composer-stub-input');
+    fireEvent.change(input, { target: { value: '/doc tighten the intro' } });
+    fireEvent.click(screen.getByTestId('composer-stub-send'));
+
+    await waitFor(() => expect(h.send).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/chat\/commands\/doc\/run$/);
+    expect(JSON.parse(String(init.body))).toMatchObject({ channel: 'room:design', text: 'tighten the intro', documentId: 'doc-7', requestedByName: 'Ada' });
+    expect(h.send).toHaveBeenCalledWith('/doc tighten the intro', expect.objectContaining({
+      kind: 'agent-run', runId: 'r-9', pipelineId: 'document-agent-edit', documentId: 'doc-7', instruction: 'tighten the intro', agentName: 'Haiku',
+    }));
+    fetchMock.mockRestore();
+  });
+
+  it('does not post "/doc …" into a room when the page is not attached to a document', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" idToken="tok" />);
+    fireEvent.change(screen.getByTestId('composer-stub-input'), { target: { value: '/doc anything' } });
+    fireEvent.click(screen.getByTestId('composer-stub-send'));
+    await act(async () => { await Promise.resolve(); });
+    // Out of scope: the registry refuses it (a toast, where there is a
+    // provider) and neither the room nor platform-api hears about it.
+    expect(h.send).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
   });
 
   it('disables the composer rather than hiding it when the socket is down', () => {

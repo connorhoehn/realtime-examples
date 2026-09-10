@@ -56,6 +56,14 @@ vi.mock('../../hooks/useChat', () => ({
 vi.mock('../../components/social/RichChatSurface', () => ({
   RichChatSurface: () => <div data-testid="composer" />,
 }));
+// The document beside the chat is a full editor; here only WHICH document the
+// side panel was asked to show matters, and that it renders frameless inside
+// the library's panel frame.
+vi.mock('../../components/social/ChatSideDocument', () => ({
+  ChatSideDocument: (p: { documentId: string; frameless?: boolean }) => (
+    <div data-testid="chat-side-document" data-document-id={p.documentId} data-frameless={p.frameless ? 'true' : 'false'} />
+  ),
+}));
 
 import MessagesPage from '../MessagesPage';
 
@@ -93,5 +101,33 @@ describe('opening from the URL', () => {
     await waitFor(() =>
       expect(screen.getByTestId('dm-rail-list')).toHaveTextContent('general'),
     );
+  });
+});
+
+describe('the side panel from the URL', () => {
+  // `?doc=<id>` predates the generic panel and links to it exist; it has to
+  // keep opening the document, now through the panel registry.
+  it('keeps ?doc=<id> opening the document beside the chat, inside the panel frame', async () => {
+    renderAt('/social/chat?channel=general&doc=doc-9');
+    await waitFor(() => expect(screen.getByTestId('chat-side-panel')).toBeInTheDocument());
+    const body = screen.getByTestId('chat-side-document');
+    expect(body.getAttribute('data-document-id')).toBe('doc-9');
+    expect(body.getAttribute('data-frameless')).toBe('true');
+    // One header, the frame's — the document body draws none of its own.
+    expect(screen.getByTestId('chat-side-panel-close')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-side-document-close')).toBeNull();
+  });
+
+  it('opens a generic ?panel=<kind>:<id> and says so when nothing renders that kind', async () => {
+    renderAt('/social/chat?channel=general&panel=graph:g-1');
+    await waitFor(() => expect(screen.getByTestId('chat-side-panel')).toBeInTheDocument());
+    expect(screen.getByTestId('chat-side-panel-empty')).toHaveTextContent('graph');
+    expect(screen.queryByTestId('chat-side-document')).toBeNull();
+  });
+
+  it('shows no panel when the URL names none', async () => {
+    renderAt('/social/chat?channel=general');
+    await waitFor(() => expect(screen.getByTestId('dm-thread-header')).toBeInTheDocument());
+    expect(screen.queryByTestId('chat-side-panel')).toBeNull();
   });
 });
