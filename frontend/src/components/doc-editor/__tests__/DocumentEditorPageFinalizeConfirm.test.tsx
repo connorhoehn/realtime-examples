@@ -125,6 +125,7 @@ vi.mock('../useDocumentActions', () => ({
 vi.mock('../../../lib/captureContext', () => ({ reportFocusedSection: vi.fn() }));
 vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
   SuggestionModeProvider: ({ children }: { children: React.ReactNode }) => children,
+  useDocumentSuggestions: () => [],
 }));
 vi.mock('../VideoCallPanel', () => ({ default: () => null }));
 vi.mock('../SectionList', () => ({ default: () => null }));

@@ -79,7 +79,7 @@ import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
-import { SuggestionModeProvider } from '../../editor/suggestions/SuggestionModeContext';
+import { SuggestionModeProvider, useDocumentSuggestions } from '../../editor/suggestions/SuggestionModeContext';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
@@ -510,7 +510,13 @@ function getInitialMode(): ViewMode {
 // Component
 // ---------------------------------------------------------------------------
 
-export default function DocumentEditorPage({
+// The page body. `DocumentEditorPage` (the default export, at the bottom of
+// this file) mounts `SuggestionModeProvider` ABOVE it so the body can read the
+// document's suggestions itself — see `hasSuggestions` and the `gutterLead`
+// it gates. With the provider rendered inside this component, as it used to
+// be, the page could not know whether the review pane had anything to say and
+// had to pass a lead on the off-chance, which is what reserved the margin.
+function DocumentEditorPageBody({
   documentId,
   embedded = false,
   onTitleChange,
@@ -543,6 +549,11 @@ export default function DocumentEditorPage({
     closePanel,
   } = useSidebarPanels();
   const [showVideoCall, setShowVideoCall] = useState(isVideoDocked ?? false);
+  // Whether the review pane in the margin would render anything. It draws
+  // nothing when no change is proposed, but its PRESENCE in `gutterLead` is
+  // what opens the 280px margin column — so the page has to know before it
+  // decides to pass one.
+  const hasSuggestions = useDocumentSuggestions().length > 0;
 
   // Track window width for responsive TOC/video hiding
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1400);
@@ -1924,7 +1935,6 @@ export default function DocumentEditorPage({
     // editor came up with the extension absent. Mounting it here is what makes
     // an AI prose proposal expressible at all: the marks it stages are the
     // proposal, and without the extension there is nowhere to stage them.
-    <SuggestionModeProvider user={{ id: userId, name: displayName }}>
     <div data-testid="document-editor-page" className="flex flex-col h-full">
       {videoPortal}
       {/* Embedded beside a chat the host frames the document (title, open full
@@ -2176,8 +2186,21 @@ export default function DocumentEditorPage({
               />
             ) : undefined}
             // Beside a chat there is no margin column: the sheet takes the pane.
+            //
+            // Passed ONLY when something will actually stand in it.
+            // CanvasDocumentView opens the 280px margin column on the lead's
+            // PRESENCE, and `mode === 'editor'` used to be one of the reasons
+            // to pass one — for the suggestions pane, which renders nothing
+            // until a change is proposed. So every canvas in Editing mode
+            // reserved a column for an empty fragment: the paper sat left of
+            // centre with a blank band beside it (measured on a 1440px window:
+            // 55px to the left of the sheet, 328px to the right) for a reader
+            // with My Items, chat and comments all closed. The column now
+            // exists exactly when a panel, a call or a proposal is there to
+            // fill it, and the sheet recentres the moment the last one goes.
             gutterLead={embedded ? undefined : (
-              callCouldDockHere || showMyItems || showWorkItems || showVideoCall || mode === 'editor' ? (
+              callCouldDockHere || showMyItems || showChat || showWorkItems || showVideoCall
+                || (mode === 'editor' && hasSuggestions) ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
                   {/* The page's OWN video panel — the thing the Call button
@@ -2633,6 +2656,13 @@ export default function DocumentEditorPage({
       )}
 
     </div>
+  );
+}
+
+export default function DocumentEditorPage(props: DocumentEditorPageProps) {
+  return (
+    <SuggestionModeProvider user={{ id: props.userId, name: props.displayName }}>
+      <DocumentEditorPageBody {...props} />
     </SuggestionModeProvider>
   );
 }
