@@ -21,7 +21,12 @@ export interface ServerChatCommandInfo {
   /** `/search` — with the slash; the dispatcher's path takes it without. */
   trigger: string;
   pipelineId: string;
+  /** The long form; the menu's footer, and the row's fallback words. */
   description?: string;
+  /** What the row says — "Find people". */
+  label?: string;
+  /** The row's second clause — "by what they know". */
+  hint?: string;
   requires?: {
     /** The command edits or reads the document open beside the conversation. */
     document?: boolean;
@@ -64,16 +69,24 @@ export function parseServerChatCommands(body: unknown): ServerChatCommandInfo[] 
     !!r && typeof r === 'object' && typeof (r as { trigger?: unknown }).trigger === 'string' && typeof (r as { pipelineId?: unknown }).pipelineId === 'string');
 }
 
-/** A generic command for one server row: the trigger is the label, the server's words are the hint. */
+/**
+ * A generic command for one server row. The server's `label`/`hint` are the
+ * row's words when it sent them; a row that only sent a description shows
+ * that in the label slot (once — not repeated as the hint), and one that sent
+ * nothing but a trigger shows the trigger.
+ */
 export function serverChatCommand(info: ServerChatCommandInfo, apiBaseUrl: string): ChatCommand {
   const trigger = key(info.trigger);
   const requires = info.requires ?? {};
   const needsDocument = requires.document === true;
   const needsText = requires.argumentText === true || requires.argument === true;
+  const label = info.label?.trim() || info.description?.trim() || trigger;
+  const hint = info.hint?.trim() || (label === info.description?.trim() ? undefined : info.description?.trim());
   return {
     trigger,
-    label: trigger,
-    ...(info.description ? { hint: info.description, description: info.description } : {}),
+    label,
+    ...(hint ? { hint } : {}),
+    ...(info.description ? { description: info.description } : {}),
     scope: needsDocument ? 'document-open' : 'always',
     ...(needsDocument ? { disabledHint: `Open a document beside the chat first — ${trigger} works on the document you are looking at` } : {}),
     async run(ctx) {

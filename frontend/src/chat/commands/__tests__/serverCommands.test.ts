@@ -28,14 +28,25 @@ function stubList(body: unknown, status = 200) {
 describe('serverChatCommands', () => {
   const existing = [docCommand(makeDeps().deps)];
 
-  it('offers every listed trigger the app does not define, with the server\'s words as the hint', () => {
+  it('offers every listed trigger the app does not define; a row with only a description shows it once, as the label', () => {
     const cmds = serverChatCommands(LISTED, { apiBaseUrl: 'http://api.test', existing });
     expect(cmds.map((c) => c.trigger)).toEqual(['/search', '/audit']);
     const search = cmds[0]!;
-    expect(search.label).toBe('/search');
-    expect(search.hint).toBe('Find people who know about something');
+    expect(search.label).toBe('Find people who know about something');
+    expect(search.hint).toBeUndefined();
+    expect(search.description).toBe('Find people who know about something');
     expect(search.scope).toBe('always');
     expect(cmds[1]!.scope).toBe('document-open');
+  });
+
+  it('uses the server\'s label and hint when it sent them, and the bare trigger when it sent nothing else', () => {
+    const [labelled, bare] = serverChatCommands([
+      { trigger: '/search', pipelineId: 'people-search', label: 'Find people', hint: 'by what they know', description: 'Find people by what they know' },
+      { trigger: '/ping', pipelineId: 'ping' },
+    ], { apiBaseUrl: 'http://api.test', existing: [] });
+    expect(labelled).toMatchObject({ label: 'Find people', hint: 'by what they know', description: 'Find people by what they know' });
+    expect(bare!.label).toBe('/ping');
+    expect(bare!.hint).toBeUndefined();
   });
 
   it('never duplicates a trigger the app already registers, whatever its case', () => {

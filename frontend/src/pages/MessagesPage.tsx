@@ -1466,10 +1466,18 @@ function MessagesPageBody() {
   // listed disabled with the reason as their hint. Memoised on the scope, or
   // the command bar would flicker with every message.
   const canCall = !!hangout && (callTargets.length > 0 || !!roomSlug);
+  // `/call`'s scope reads this ref (see `buildAppChatCommands` below). It is
+  // written HERE, before the memo that evaluates the scope, and not down with
+  // the other refs: written after the memo, the render in which a call first
+  // became possible (the peer's row arriving, the hangout provider mounting)
+  // re-evaluated the scope against the PREVIOUS render's `false`, and since
+  // `canCall` then stayed true nothing ever re-evaluated it — a DM with
+  // someone online never listed `/call`.
+  const canCallRef = useRef(canCall); canCallRef.current = canCall;
   const composerCommands = useMemo(
     () => chatCommandsToComposer(commands, commandScopeCtx),
-    // `canCall` is read by /call's scope through a ref; it has to be a dep for
-    // the bar to notice the call becoming possible.
+    // `canCall` is read by /call's scope through the ref; it has to be a dep
+    // for the bar to notice the call becoming possible.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [commands, commandScopeCtx, canCall],
   );
@@ -1742,7 +1750,7 @@ function MessagesPageBody() {
   // change would re-register on each and the composer bar would flicker.
   const docsRef = useRef(docsDomain); docsRef.current = docsDomain;
   const startCallRef = useRef(startCall); startCallRef.current = startCall;
-  const canCallRef = useRef(canCall); canCallRef.current = canCall;
+  // `canCallRef` is declared beside `composerCommands`, which reads it.
   const shareRef = useRef(shareDocumentHere); shareRef.current = shareDocumentHere;
   const conversationNameRef = useRef(conversationName); conversationNameRef.current = conversationName;
   const hasDocuments = !!docsDomain;

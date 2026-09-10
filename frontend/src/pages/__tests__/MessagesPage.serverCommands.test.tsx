@@ -120,7 +120,9 @@ describe('server-listed commands', () => {
     expect(triggers.filter((t) => t === '/search')).toHaveLength(1);
     // The app's /doc, not the server's generic one: it keeps the app's label.
     expect(h.composerCommands.find((c) => c.trigger === '/doc')!.label).toMatch(/haiku/i);
-    expect(h.composerCommands.find((c) => c.trigger === '/search')!.hint).toBe('Find people who know about something');
+    // No server label: the description is the row's words, once.
+    expect(h.composerCommands.find((c) => c.trigger === '/search')).toMatchObject({ label: 'Find people who know about something' });
+    expect(h.composerCommands.find((c) => c.trigger === '/search')!.hint).toBeUndefined();
     const listUrl = fetchMock.mock.calls.map((c) => String(c[0])).find((u) => u.endsWith('/api/chat/commands'));
     expect(listUrl).toBe(`${PLATFORM_API_URL}/api/chat/commands`);
   });
