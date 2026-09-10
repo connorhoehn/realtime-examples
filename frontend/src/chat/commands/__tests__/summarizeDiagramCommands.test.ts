@@ -7,15 +7,18 @@ import { makeCtx, makeDeps, stubDispatch } from './fixtures';
 afterEach(() => vi.restoreAllMocks());
 
 describe('/summarize', () => {
-  it('creates an empty page named for the conversation and dispatches with it', async () => {
+  it('creates an empty page named for the conversation and dispatches with it, as a PRIVATE outcome', async () => {
     const stubs = makeDeps();
     const dispatch = stubDispatch();
     const outcome = await summarizeCommand(stubs.deps).run(makeCtx('/summarize').ctx);
-    expect(stubs.created[0]).toMatchObject({ title: 'Summary of #design', type: 'custom', shape: 'page', bodyless: true, channel: 'room:design' });
+    expect(stubs.created[0]).toMatchObject({ title: 'Summary of #design', type: 'custom', shape: 'page', bodyless: true });
+    // NOT bound to the channel: the page joins the channel's Documents tab only once the card is posted.
+    expect(stubs.created[0]).not.toHaveProperty('channel');
     const req = dispatch.request();
     expect(req.url).toBe('http://api.test/api/chat/commands/summarize/run');
     expect(req.body).toEqual({ channel: 'room:design', text: '/summarize', documentId: 'new-1', requestedByName: 'Ada', clientPostsCard: true });
-    expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'summarize-pipeline', echo: '/summarize' });
+    // Only the person who asked sees the card until they post it.
+    expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'summarize-pipeline', echo: '/summarize', visibility: 'private' });
     // The card carries the page, so its "Open" has somewhere to go once the run has written it.
     expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', agentName: 'Haiku' });
   });

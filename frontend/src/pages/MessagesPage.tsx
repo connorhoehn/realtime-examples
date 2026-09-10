@@ -105,6 +105,22 @@ import {
 import type { ConnectionState } from '../types/gateway';
 
 /**
+ * A card only this viewer sees — a `visibility: 'private'` command outcome
+ * waiting for its owner to post or dismiss it. Mirrors ui-components'
+ * `LocalChatMessage` (ChatPanel's `localMessages`).
+ * TODO(uic ≥ 2.236): import the type from `@connorhoehn/ui-components/social` once the installed build exports it (2.235.0 does not).
+ */
+interface LocalChatMessage {
+  id: string;
+  timestamp: string;
+  displayName: string;
+  content: string;
+  metadata: Record<string, unknown>;
+  actions?: Array<{ id: string; label: string; onSelect: () => void; primary?: boolean }>;
+  note?: string;
+}
+
+/**
  * The four `GoLiveButton` props this page needs, declared here until the pin
  * catches up.
  *
@@ -1297,9 +1313,80 @@ function MessagesPageBody() {
     navigate,
   }), [activeChannel, identity.userId, identity.displayName, identity.idToken, sidePanel, openSidePanel, closeSidePanel, toast, navigate]);
 
+  // ── Private run cards ──────────────────────────────────────────────────
+  //
+  // A command whose outcome says `visibility: 'private'` (/summarize) is shown
+  // to the person who ran it and nobody else, as a card in their own thread
+  // with "Post to conversation" and "Dismiss" under it. Posting sends the
+  // card's metadata as a real message through the normal send path, so from
+  // then on it is an ordinary agent-run card for everyone.
+  //
+  // IN MEMORY ONLY, keyed by channel. Nothing here is sent or stored: a page
+  // reload loses every unposted card (the run itself keeps going, and its
+  // page still exists — only the private card is gone). That is the point of
+  // "private", not a gap to close.
+  const [privateRuns, setPrivateRuns] = useState<Map<string, LocalChatMessage[]>>(() => new Map());
+  const removePrivateRun = useCallback((channel: string, id: string) => {
+    setPrivateRuns((prev) => {
+      const list = prev.get(channel);
+      if (!list || !list.some((m) => m.id === id)) return prev;
+      const next = new Map(prev);
+      const rest = list.filter((m) => m.id !== id);
+      if (rest.length) next.set(channel, rest); else next.delete(channel);
+      return next;
+    });
+  }, []);
+  // The card's actions run long after the render that created them; they read
+  // the send path and the documents domain through refs so a stale closure
+  // cannot post through a torn-down chat or a null domain.
+  const chatSendRef = useRef(chat.send); chatSendRef.current = chat.send;
+  const docsDomainRef = useRef(docsDomain); docsDomainRef.current = docsDomain;
+  const refreshRef = useRef(refresh); refreshRef.current = refresh;
+  const holdPrivateRun = useCallback((channel: string, outcome: Extract<ChatCommandOutcome, { kind: 'run' }>, content: string, extra?: Record<string, unknown>) => {
+    const metadata: Record<string, unknown> = { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId };
+    const text = outcome.echo ?? content;
+    const id = `private:${outcome.runId}`;
+    const post = () => {
+      chatSendRef.current(text, metadata);
+      // The page the run writes joins THIS conversation only now: bound at
+      // creation it would have shown in the channel's Documents tab while
+      // its owner was still deciding whether to share it.
+      const documentId = typeof metadata.documentId === 'string' ? metadata.documentId : null;
+      if (documentId) docsDomainRef.current?.updateDocumentMeta(documentId, { channel });
+      removePrivateRun(channel, id);
+      window.setTimeout(refreshRef.current, 800);
+    };
+    const local: LocalChatMessage = {
+      id,
+      timestamp: new Date().toISOString(),
+      displayName: identity.displayName,
+      content: text,
+      metadata,
+      note: 'Only you can see this — post it when it is ready.',
+      actions: [
+        { id: 'post', label: 'Post to conversation', onSelect: post, primary: true },
+        { id: 'dismiss', label: 'Dismiss', onSelect: () => removePrivateRun(channel, id) },
+      ],
+    };
+    setPrivateRuns((prev) => {
+      const next = new Map(prev);
+      next.set(channel, [...(prev.get(channel) ?? []), local]);
+      return next;
+    });
+  }, [identity.displayName, removePrivateRun]);
+  const localMessages = useMemo<LocalChatMessage[]>(
+    () => (activeChannel ? privateRuns.get(activeChannel) ?? [] : []),
+    [privateRuns, activeChannel],
+  );
+
   const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>) => {
     switch (outcome.kind) {
       case 'run':
+        // TODO(uic ≥ 2.236): read `outcome.visibility` directly once the installed ChatCommandOutcome carries it (2.235.0 does not).
+        if ((outcome as { visibility?: 'shared' | 'private' }).visibility === 'private' && activeChannel) {
+          holdPrivateRun(activeChannel, outcome, content, extra);
+          return;
+        }
         // The command still lands in the thread — as the run's card — so
         // everyone here sees what was asked and what happened, the way they
         // would a shared document or a call.
@@ -1317,7 +1404,7 @@ function MessagesPageBody() {
       default:
         return;
     }
-  }, [chat, refresh, openSidePanel]);
+  }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
 
   const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
     if (parseChatCommand(content, commands)) {
@@ -1347,16 +1434,21 @@ function MessagesPageBody() {
   // The runs the thread mentions, so their cards can move. The card's
   // document rides along: a suggestion review needs the document the
   // suggestions live in, and the run's own record does not always say.
+  //
+  // The viewer's unposted private cards count too: their run is moving whether
+  // or not anyone else can see it, and the card has to say so.
   const agentRuns = useMemo(
-    () => chat.messages
-      .map((m) => m.metadata as Record<string, unknown> | undefined)
+    () => [
+      ...chat.messages.map((m) => m.metadata as Record<string, unknown> | undefined),
+      ...localMessages.map((m) => m.metadata),
+    ]
       .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string')
       .map((md) => ({
         runId: md.runId as string,
         pipelineId: typeof md.pipelineId === 'string' ? md.pipelineId : 'document-agent-edit',
         ...(typeof md.documentId === 'string' ? { documentId: md.documentId } : {}),
       })),
-    [chat.messages],
+    [chat.messages, localMessages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
   // Approve / Reject on a card whose run paused for a big edit. The status
@@ -2025,6 +2117,8 @@ function MessagesPageBody() {
                 >
                   <ChatPanel
                     fill
+                    // TODO(uic ≥ 2.236): drop the cast once the installed ChatPanel has `localMessages` (2.235.0 does not).
+                    {...({ localMessages } as Record<string, unknown>)}
                     agentRunStatus={agentRunStatus}
                     onDecideRun={decideRun}
                     onReviewRun={reviewRunDecision}
