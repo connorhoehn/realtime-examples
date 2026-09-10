@@ -25,6 +25,8 @@ export function formatNames(value: unknown): string {
   return `${names[0]}, ${names[1]} and ${names.length - 2} other${names.length === 3 ? '' : 's'}`;
 }
 
+import { explainErrorSummary } from './errorText';
+
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
 
 /** Last-resort rendering: "doc.share_to_room" reads better as "share to room" than as an id. */
@@ -85,7 +87,8 @@ export function activityPhrase(eventType: string, detail: Record<string, unknown
         ? `pipeline run completed in ${detail.durationMs}ms`
         : 'pipeline run completed';
     case 'pipeline.run.failed':
-      return `pipeline run failed: ${str(detail.error) || 'unknown error'}`;
+      // A recognised cause becomes a sentence; CLI stderr never reaches the rail raw.
+      return `pipeline run failed: ${explainErrorSummary(str(detail.error) || null)}`;
     case 'pipeline.approval.requested':
       return 'approval requested';
 
@@ -113,13 +116,13 @@ export function activityPhrase(eventType: string, detail: Record<string, unknown
  * failed pipeline run, a rejected approval, a transcription error. Empty for
  * everything else so a caller can append it only when there is something to say.
  */
-export function activityFailureDetail(eventType: string, detail: Record<string, unknown> = {}): string | undefined {
+export function activityFailureDetail(eventType: string, detail: Record<string, unknown> = {}): string | null {
   const failed = /(failed|error|rejected|denied|cancelled)/i.test(eventType) || detail.status === 'failed';
-  if (!failed) return undefined;
+  if (!failed) return null;
   const candidates = [detail.error, detail.message, detail.reason, detail.errorMessage];
   for (const c of candidates) {
-    if (typeof c === 'string' && c.trim()) return c.trim().slice(0, 300);
-    if (c && typeof c === 'object' && typeof (c as { message?: unknown }).message === 'string') return String((c as { message: string }).message).trim().slice(0, 300);
+    if (typeof c === 'string' && c.trim()) return c.trim();
+    if (c && typeof c === 'object' && typeof (c as { message?: unknown }).message === 'string') return String((c as { message: string }).message).trim();
   }
-  return undefined;
+  return null;
 }
