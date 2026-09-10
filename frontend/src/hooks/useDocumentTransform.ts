@@ -7,8 +7,7 @@
 // comes back and is parsed into the canvas model a new page opens with. The
 // source document is never touched.
 
-import { useCallback, useState } from 'react';
-import { parseDocument, type DocModel } from 'distributed-core/applications/document';
+import { useCallback } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import type { DocumentType } from '../types/documentType';
 
@@ -21,8 +20,6 @@ export interface TransformInput {
 export interface TransformRunReceipt { runId: string; pipelineId: string; documentId: string; sourceDocumentId: string; agent: { userId: string; displayName: string } }
 
 export interface UseDocumentTransform {
-  /** Legacy: markdown in, markdown out, applied client-side. */
-  transform: (input: TransformInput) => Promise<DocModel>;
   /**
    * The pipeline: read `sourceDocumentId`, plan the target under the type's
    * fields, write `documentId` as a collaborator. Resolves once the run is
@@ -30,47 +27,9 @@ export interface UseDocumentTransform {
    */
   transformRun: (input: { documentId: string; sourceDocumentId: string; target: DocumentType; requestedByName?: string }) => Promise<TransformRunReceipt>;
   /** True from the request until the parsed model is back. */
-  busy: boolean;
-  error: string | null;
 }
 
 export function useDocumentTransform(idToken: string | null): UseDocumentTransform {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const transform = useCallback(async (input: TransformInput): Promise<DocModel> => {
-    if (!idToken) throw new Error('Not signed in.');
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await fetch(`${PLATFORM_API_URL}/api/documents/transform`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-        body: JSON.stringify({
-          markdown: input.markdown,
-          ...(input.sourceType ? { sourceType: input.sourceType } : {}),
-          target: {
-            name: input.target.name,
-            fields: input.target.fields.map((f) => ({ name: f.name, sectionType: f.sectionType })),
-          },
-        }),
-      });
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
-        throw new Error(body.error || body.message || `Transform failed (${res.status})`);
-      }
-      const { markdown } = (await res.json()) as { markdown: string };
-      // The chassis parser: macro fences come back as macro blocks, so every
-      // citizen the source had is a live block on the new page.
-      return parseDocument(markdown);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Transform failed';
-      setError(message);
-      throw err;
-    } finally {
-      setBusy(false);
-    }
-  }, [idToken]);
 
   const transformRun = useCallback(async (input: { documentId: string; sourceDocumentId: string; target: DocumentType; requestedByName?: string }): Promise<TransformRunReceipt> => {
     if (!idToken) throw new Error('Not signed in.');
@@ -90,7 +49,7 @@ export function useDocumentTransform(idToken: string | null): UseDocumentTransfo
     return (await res.json()) as TransformRunReceipt;
   }, [idToken]);
 
-  return { transform, transformRun, busy, error };
+  return { transformRun };
 }
 
 export default useDocumentTransform;
