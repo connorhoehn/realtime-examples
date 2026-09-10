@@ -16,6 +16,8 @@ export interface ServerCommandBody {
   argumentText?: string;
   argument?: { id: string; label: string };
   documentId?: string;
+  /** True when the caller posts the returned card itself; the pipeline then skips its own. */
+  clientPostsCard?: boolean;
   requestedByName?: string;
   extra?: Record<string, unknown>;
 }
@@ -65,6 +67,9 @@ export async function dispatchServerCommand(
     ...(body.argument ? { argument: body.argument } : {}),
     ...(body.documentId ? { documentId: body.documentId } : {}),
     requestedByName: ctx.user.displayName,
+    // The app posts the dispatcher's card itself (so it updates live); a
+    // pipeline's publish step must not post a second one.
+    clientPostsCard: true,
     ...(body.extra ? { extra: body.extra } : {}),
   } satisfies ServerCommandBody);
   return {

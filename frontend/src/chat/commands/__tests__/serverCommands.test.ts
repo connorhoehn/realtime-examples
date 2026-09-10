@@ -61,7 +61,7 @@ describe('serverChatCommands', () => {
     const req = dispatch.request();
     expect(req.url).toBe('http://api.test/api/chat/commands/search/run');
     expect(req.headers.Authorization).toBe('Bearer tok');
-    expect(req.body).toEqual({ channel: 'room:design', text: '/search who knows redis', argumentText: 'who knows redis', requestedByName: 'Ada' });
+    expect(req.body).toEqual({ channel: 'room:design', text: '/search who knows redis', argumentText: 'who knows redis', requestedByName: 'Ada', clientPostsCard: true });
     expect(outcome).toMatchObject({ kind: 'run', runId: 'r-1', pipelineId: 'search-pipeline', echo: '/search who knows redis' });
     expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ kind: 'agent-run', command: '/search', agentName: 'Haiku' });
   });

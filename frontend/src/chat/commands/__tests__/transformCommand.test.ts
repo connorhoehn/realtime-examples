@@ -33,7 +33,7 @@ describe('/transform', () => {
       argumentText: 'Decision record',
       argument: { id: 't-adr', label: 'Decision record' },
       documentId: 'new-1',
-      requestedByName: 'Ada',
+      requestedByName: 'Ada', clientPostsCard: true,
       extra: { sourceDocumentId: 'd-road' },
     });
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'transform-pipeline', echo: '/transform Decision record' });

@@ -25,7 +25,7 @@ describe('/doc', () => {
     const req = dispatch.request();
     expect(req.url).toBe('http://api.test/api/chat/commands/doc/run');
     expect(req.headers.Authorization).toBe('Bearer tok');
-    expect(req.body).toEqual({ channel: 'room:design', text: 'make the intro shorter', argumentText: 'make the intro shorter', documentId: 'd-road', requestedByName: 'Ada' });
+    expect(req.body).toEqual({ channel: 'room:design', text: 'make the intro shorter', argumentText: 'make the intro shorter', documentId: 'd-road', requestedByName: 'Ada', clientPostsCard: true });
     expect(outcome).toMatchObject({ kind: 'run', runId: 'r-1', pipelineId: 'doc-pipeline', echo: '/doc make the intro shorter' });
     // The card is what the thread renders: the server's `agent` is lifted to the name the card reads.
     expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ kind: 'agent-run', command: '/doc', documentId: 'd-road', agentName: 'Haiku', agentUserId: 'agent:haiku', runId: 'r-1' });

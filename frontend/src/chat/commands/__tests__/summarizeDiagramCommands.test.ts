@@ -14,7 +14,7 @@ describe('/summarize', () => {
     expect(stubs.created[0]).toMatchObject({ title: 'Summary of #design', type: 'custom', shape: 'page', bodyless: true, channel: 'room:design' });
     const req = dispatch.request();
     expect(req.url).toBe('http://api.test/api/chat/commands/summarize/run');
-    expect(req.body).toEqual({ channel: 'room:design', text: '/summarize', documentId: 'new-1', requestedByName: 'Ada' });
+    expect(req.body).toEqual({ channel: 'room:design', text: '/summarize', documentId: 'new-1', requestedByName: 'Ada', clientPostsCard: true });
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'summarize-pipeline', echo: '/summarize' });
     // The card carries the page, so its "Open" has somewhere to go once the run has written it.
     expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', agentName: 'Haiku' });
@@ -42,7 +42,7 @@ describe('/diagram', () => {
     expect(stubs.created[0]).toMatchObject({ title: 'Auth flow', shape: 'diagram', channel: 'room:design' });
     const req = dispatch.request();
     expect(req.url).toBe('http://api.test/api/chat/commands/diagram/run');
-    expect(req.body).toEqual({ channel: 'room:design', text: 'login, MFA, session', argumentText: 'login, MFA, session', documentId: 'new-1', requestedByName: 'Ada', extra: { title: 'Auth flow' } });
+    expect(req.body).toEqual({ channel: 'room:design', text: 'login, MFA, session', argumentText: 'login, MFA, session', documentId: 'new-1', requestedByName: 'Ada', clientPostsCard: true, extra: { title: 'Auth flow' } });
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'diagram-pipeline', echo: '/diagram Auth flow — login, MFA, session' });
     expect(opened).toEqual([{ kind: 'document', id: 'new-1', title: 'Auth flow' }]);
   });
