@@ -151,6 +151,11 @@ const { CallService } = require('./realtime-fanout/call/CallService') as { CallS
 const { channelForLobby } = require('@connorhoehn/realtime-modules/call') as {
     channelForLobby: (lobby: string | null | undefined) => string | null;
 };
+import {
+    callCardRecordingFields,
+    channelForCallCard,
+    fetchRecordingDecision,
+} from './call/recording-decision';
 // RoomService: slug-addressed room-occupancy WS service. Separate from
 // CallService — `subscribe`/`subscribe-index` surface, plus a thin
 // membership-ingress hook called from CallService for `room:*` lobbies
@@ -1425,8 +1430,21 @@ class DistributedWebSocketServer {
                     // realtime-modules/call/lobbyChannel. A lobby that maps to
                     // no channel (an ad-hoc lobby with no conversation behind
                     // it) has nowhere to post, which is an answer, not an error.
-                    const channel = channelForLobby(summary.lobbyName);
-                    if (!channel) return;
+                    // A document call's lobby is the document's UUID, which the
+                    // shared rule does not know; channelForCallCard adds it.
+                    const channel = channelForCallCard(summary.lobbyName, channelForLobby);
+                    if (!channel) {
+                        this.logger.info(`[call→chat] no conversation for lobby ${summary.lobbyName}; call ${summary.callId} leaves no card`);
+                        return;
+                    }
+
+                    // Whether it was recorded is platform-api's decision, made
+                    // when the session was created; ask for it now so the card
+                    // can say why there is no recording. Best-effort with a
+                    // short timeout — absent means the card says nothing.
+                    const recordingFields = callCardRecordingFields(
+                        await fetchRecordingDecision(summary.lobbyName),
+                    );
 
                     // participantClientIds are CONNECTIONS: the same person
                     // on two tabs is two entries, and a clientId is not a
@@ -1472,6 +1490,7 @@ class DistributedWebSocketServer {
                                     : {}),
                                 participants,
                                 displayName: starter,
+                                ...recordingFields,
                             },
                         );
                     } catch (e: any) {
