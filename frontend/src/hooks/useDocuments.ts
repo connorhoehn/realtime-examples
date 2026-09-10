@@ -82,6 +82,8 @@ export interface CreateDocumentMeta {
   bodyless?: boolean;
   /** Called once with the created document, when the gateway reports it. */
   onCreated?: (doc: DocumentInfo) => void;
+  /** Default true: the creating page's `onCreatedHere` opens the document. False when the caller opens it (or nothing) itself. */
+  open?: boolean;
   /**
    * Bind the new document to a conversation. Set by surfaces that create a
    * document FROM a thread; absent everywhere else, because a document made
@@ -331,7 +333,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   // ---- Actions --------------------------------------------------------------
 
   const createDocument = useCallback((meta: CreateDocumentMeta) => {
-    const { shape, seedModel: _seedModel, bodyless, onCreated, ...wire } = meta;
+    const { shape, seedModel: _seedModel, bodyless, onCreated, open = true, ...wire } = meta;
     const title = wire.title.trim();
     if (onCreated) pendingCreatedCallbacksRef.current.push({ title, cb: onCreated });
     // Stripped rather than forwarded: the shape is not document metadata and
@@ -351,7 +353,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         ...(bodyless ? { bodyless: true } : {}),
       });
     }
-    pendingOpenTitlesRef.current.push(title);
+    if (open) pendingOpenTitlesRef.current.push(title);
     sendMessageRef.current({
       service: 'crdt',
       action: 'createDocument',

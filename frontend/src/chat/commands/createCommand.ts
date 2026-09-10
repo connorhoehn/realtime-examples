@@ -31,6 +31,8 @@ export function createCommand(deps: AppChatCommandDeps): ChatCommand {
         ...(type ? { documentTypeId: type.id } : {}),
         shape: 'page',
         channel: ctx.channel || undefined,
+        // The command opens the page beside the chat itself; the domain must not navigate away.
+        open: false,
         onCreated: (doc) => panel.open({ kind: 'document', id: doc.id, title: doc.title }),
       });
       ctx.toast?.(`Creating “${title}”${type ? ` as ${type.name}` : ''}…`, { type: 'info' });

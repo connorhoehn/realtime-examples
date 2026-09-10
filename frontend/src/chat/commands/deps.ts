@@ -61,6 +61,9 @@ export function createDocumentAndWait(deps: AppChatCommandDeps, meta: Omit<Creat
       reject(new Error(`The document "${meta.title}" was not created in time`));
     }, timeoutMs);
     domain.createDocument({
+      // Every command decides itself what to open (a side panel, or nothing for a
+      // private summary); the domain's created-here navigation must stay out of it.
+      open: false,
       ...meta,
       onCreated: (doc) => {
         if (settled) return;
