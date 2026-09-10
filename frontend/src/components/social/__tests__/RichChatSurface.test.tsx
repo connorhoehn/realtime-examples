@@ -1,0 +1,104 @@
+// The surface's `#` document references: candidates come from the documents
+// domain (title contains, most recent first, top 8), and the chips a person
+// picked travel as `metadata.documents` — the key ChatPanel renders.
+//
+// The composer itself is stubbed: it is a Tiptap surface whose behaviour is
+// ui-components' business. What THIS surface owns is the props it hands the
+// composer and what it does with the ComposedMessage it gets back.
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { RichChatSurface } from '../RichChatSurface';
+import type { DocumentInfo } from '../../../hooks/useDocuments';
+
+type ComposerProps = ComponentProps<typeof RichChatComposer>;
+
+const h = vi.hoisted(() => ({
+  composerProps: null as ComposerProps | null,
+  documents: null as DocumentInfo[] | null,
+}));
+
+vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
+  RichChatComposer: (p: ComposerProps) => { h.composerProps = p; return <div data-testid={p['data-testid']} />; },
+}));
+vi.mock('../../../contexts/IdentityContext', () => ({
+  useIdentityContext: () => ({ userId: 'u-ada', displayName: 'Ada', userEmail: null, idToken: 'tok', onSignOut: vi.fn() }),
+}));
+vi.mock('../../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => [] }));
+vi.mock('@connorhoehn/realtime-modules/client', () => ({
+  useFileUpload: () => ({ upload: vi.fn(), transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn() }),
+}));
+vi.mock('../../../providers/DocumentsDomainProvider', () => ({
+  useDocumentsDomainOptional: () => (h.documents ? { documents: h.documents, createDocument: vi.fn(), presence: {}, updateDocumentMeta: vi.fn() } : null),
+}));
+
+const doc = (id: string, title: string, updatedAt: string, extra: Partial<DocumentInfo> = {}): DocumentInfo => ({
+  id, title, type: 'custom', status: 'active', createdBy: 'u-ada', createdAt: updatedAt, updatedAt, icon: '📄', ...extra,
+});
+
+const DOCS: DocumentInfo[] = [
+  doc('d-old', 'Retro notes', '2026-08-02T00:00:00Z', { icon: '📝' }),
+  doc('d-road', 'Roadmap', '2026-09-08T00:00:00Z', { type: 'Spec', icon: '🗺️' }),
+  doc('d-plan', 'Roadmap review plan', '2026-09-07T00:00:00Z'),
+  doc('d-rm2', 'Old roadmap', '2026-01-01T00:00:00Z'),
+];
+
+afterEach(() => { h.composerProps = null; h.documents = null; });
+
+const composed = (over: Partial<Parameters<ComposerProps['onSend']>[0]>) => ({ html: '', text: '', mentions: [], files: [], ...over });
+
+describe('RichChatSurface # document references', () => {
+  it('searches the domain\'s documents by title, case-insensitively, most recently updated first, with the type or day as the hint', async () => {
+    h.documents = DOCS;
+    render(<RichChatSurface channel="room:design" onSend={vi.fn()} />);
+    const rows = await h.composerProps!.onSearchDocuments!('ROADMAP');
+    expect(rows.map((r) => r.id)).toEqual(['d-road', 'd-plan', 'd-rm2']);
+    expect(rows[0]).toMatchObject({ id: 'd-road', label: 'Roadmap', icon: '🗺️' });
+    expect(rows[0]!.hint).toMatch(/^Spec · /);
+    // An untyped page's hint is just when it was touched.
+    expect(rows[1]!.hint).not.toMatch(/custom/);
+    expect(await h.composerProps!.onSearchDocuments!('nothing like this')).toEqual([]);
+  });
+
+  it('caps the menu at eight, newest first', async () => {
+    h.documents = Array.from({ length: 12 }, (_, i) => doc(`d-${i}`, `Note ${i}`, `2026-09-${String(i + 1).padStart(2, '0')}T00:00:00Z`));
+    render(<RichChatSurface channel="room:design" onSend={vi.fn()} />);
+    const rows = await h.composerProps!.onSearchDocuments!('note');
+    expect(rows).toHaveLength(8);
+    expect(rows[0]!.id).toBe('d-11');
+  });
+
+  it('offers no # search without a documents domain, so an embedded chat-only host has no dead trigger', () => {
+    h.documents = null;
+    render(<RichChatSurface channel="room:design" onSend={vi.fn()} />);
+    expect(h.composerProps!.onSearchDocuments).toBeUndefined();
+  });
+
+  it('sends the referenced documents as metadata.documents, beside mentions and the command', async () => {
+    h.documents = DOCS;
+    const onSend = vi.fn();
+    render(<RichChatSurface channel="room:design" onSend={onSend} />);
+    const command = { trigger: '/open', argument: { id: 'd-road', label: 'Roadmap' } };
+    await h.composerProps!.onSend(composed({
+      text: 'see #Roadmap and @Bob',
+      html: '<p>see #Roadmap</p>',
+      mentions: [{ id: 'u-bob', label: 'Bob' }],
+      documents: [{ id: 'd-road', label: 'Roadmap' }],
+      command,
+    }));
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const [text, metadata, cmd] = onSend.mock.calls[0] as [string, Record<string, unknown>, unknown];
+    expect(text).toBe('see #Roadmap and @Bob');
+    expect(metadata).toEqual({ mentions: [{ id: 'u-bob', label: 'Bob' }], documents: [{ id: 'd-road', label: 'Roadmap' }], html: '<p>see #Roadmap</p>' });
+    expect(cmd).toBe(command);
+  });
+
+  it('leaves metadata off entirely for a plain message with no references', async () => {
+    h.documents = DOCS;
+    const onSend = vi.fn();
+    render(<RichChatSurface channel="room:design" onSend={onSend} />);
+    await h.composerProps!.onSend(composed({ text: 'hi', documents: [] }));
+    expect(onSend).toHaveBeenCalledWith('hi', undefined, undefined);
+  });
+});

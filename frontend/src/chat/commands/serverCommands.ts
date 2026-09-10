@@ -11,9 +11,10 @@
 // here, so the richer client-side command — argument menus, a title the
 // command mints — is the one the composer offers.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatCommand } from '@connorhoehn/ui-components/social';
-import { openDocumentId } from './deps';
+import type { DocumentInfo } from '../../hooks/useDocuments';
+import { type ChatCommandDocsDomain, documentTitleFor, openDocumentId } from './deps';
 import { dispatchServerCommand } from './dispatch';
 
 /** One row of `GET /api/chat/commands`. */
@@ -50,12 +51,22 @@ export interface ServerChatCommandsOptions {
    * a promise, not a hint. Default true.
    */
   documentsAvailable?: boolean;
+  /**
+   * The documents the host knows, read at RUN time (a getter, so the command
+   * list is not rebuilt as documents change). A command that runs on the open
+   * document stamps its title on the card — `metadata.documentTitle` — since
+   * the server only knows the id.
+   */
+  documents?: () => readonly DocumentInfo[];
 }
 
 export interface UseServerChatCommandsOptions {
   apiBaseUrl: string;
   idToken: string | null;
-  deps: Pick<ServerChatCommandsOptions, 'existing' | 'documentsAvailable'>;
+  deps: Pick<ServerChatCommandsOptions, 'existing' | 'documentsAvailable'> & {
+    /** The page's documents domain, when it has one. Held in a ref: its identity churns with every document change and must not rebuild the list. */
+    docsDomain?: ChatCommandDocsDomain | null;
+  };
 }
 
 /** `/Doc` and `/doc` are the same trigger to the registry. */
@@ -75,7 +86,7 @@ export function parseServerChatCommands(body: unknown): ServerChatCommandInfo[] 
  * that in the label slot (once — not repeated as the hint), and one that sent
  * nothing but a trigger shows the trigger.
  */
-export function serverChatCommand(info: ServerChatCommandInfo, apiBaseUrl: string): ChatCommand {
+export function serverChatCommand(info: ServerChatCommandInfo, apiBaseUrl: string, documents?: () => readonly DocumentInfo[]): ChatCommand {
   const trigger = key(info.trigger);
   const requires = info.requires ?? {};
   const needsDocument = requires.document === true;
@@ -93,10 +104,12 @@ export function serverChatCommand(info: ServerChatCommandInfo, apiBaseUrl: strin
       const documentId = needsDocument ? openDocumentId(ctx) : null;
       if (needsDocument && !documentId) throw new Error(`Open a document beside the chat first — ${trigger} works on the document you are looking at.`);
       if (needsText && !ctx.argumentText.trim() && !ctx.argument) throw new Error(`Say what to ${trigger.slice(1)}: ${trigger} <text>`);
+      const documentTitle = documentId ? documentTitleFor(documents?.(), documentId, ctx) : undefined;
       return dispatchServerCommand(apiBaseUrl, ctx, trigger, {
         text: ctx.text,
         ...(ctx.argument ? { argument: { id: ctx.argument.id, label: ctx.argument.label } } : {}),
         ...(documentId ? { documentId } : {}),
+        ...(documentTitle ? { documentTitle } : {}),
         ...(requires.extra && typeof requires.extra === 'object' ? { extra: requires.extra } : {}),
       }, ctx.text);
     },
@@ -113,7 +126,7 @@ export function serverChatCommands(rows: readonly ServerChatCommandInfo[], opts:
     if (taken.has(k)) continue;
     if (!documentsAvailable && row.requires?.document === true) continue;
     taken.add(k);
-    out.push(serverChatCommand(row, opts.apiBaseUrl));
+    out.push(serverChatCommand(row, opts.apiBaseUrl, opts.documents));
   }
   return out;
 }
@@ -141,8 +154,12 @@ export function useServerChatCommands({ apiBaseUrl, idToken, deps }: UseServerCh
       .catch(() => { if (!ctrl.signal.aborted) setRows([]); });
     return () => ctrl.abort();
   }, [apiBaseUrl, idToken]);
-  const { existing, documentsAvailable } = deps;
-  return useMemo(() => serverChatCommands(rows, { apiBaseUrl, existing, documentsAvailable }), [rows, apiBaseUrl, existing, documentsAvailable]);
+  const { existing, documentsAvailable, docsDomain } = deps;
+  const docsDomainRef = useRef(docsDomain); docsDomainRef.current = docsDomain;
+  return useMemo(
+    () => serverChatCommands(rows, { apiBaseUrl, existing, documentsAvailable, documents: () => docsDomainRef.current?.documents ?? [] }),
+    [rows, apiBaseUrl, existing, documentsAvailable],
+  );
 }
 
 export default useServerChatCommands;

@@ -20,7 +20,7 @@ describe('/summarize', () => {
     // Only the person who asked sees the card until they post it.
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'summarize-pipeline', echo: '/summarize', visibility: 'private' });
     // The card carries the page, so its "Open" has somewhere to go once the run has written it.
-    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', agentName: 'Haiku' });
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', documentTitle: 'Summary of #design', agentName: 'Haiku' });
   });
 
   it('is out of scope without documents', () => {
@@ -47,6 +47,7 @@ describe('/diagram', () => {
     expect(req.url).toBe('http://api.test/api/chat/commands/diagram/run');
     expect(req.body).toEqual({ channel: 'room:design', text: 'login, MFA, session', argumentText: 'login, MFA, session', documentId: 'new-1', requestedByName: 'Ada', clientPostsCard: true, extra: { title: 'Auth flow' } });
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'diagram-pipeline', echo: '/diagram Auth flow — login, MFA, session' });
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', documentTitle: 'Auth flow' });
     expect(opened).toEqual([{ kind: 'document', id: 'new-1', title: 'Auth flow' }]);
   });
 

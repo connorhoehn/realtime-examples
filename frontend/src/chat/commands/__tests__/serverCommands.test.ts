@@ -6,7 +6,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { isChatCommandInScope } from '@connorhoehn/ui-components/social';
 import { serverChatCommands, useServerChatCommands, type ServerChatCommandInfo } from '../serverCommands';
 import { docCommand } from '../docCommand';
-import { makeCtx, makeDeps, stubDispatch } from './fixtures';
+import { DOCS, makeCtx, makeDeps, stubDispatch } from './fixtures';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -85,6 +85,18 @@ describe('serverChatCommands', () => {
     expect(dispatch.request().body).toMatchObject({ documentId: 'd-road', text: '/audit' });
   });
 
+  it('stamps the open document\'s title on the card from the host\'s documents, read at run time — never on the wire', async () => {
+    const dispatch = stubDispatch();
+    const audit = serverChatCommands(LISTED, { apiBaseUrl: 'http://api.test', existing, documents: () => DOCS }).find((c) => c.trigger === '/audit')!;
+    const outcome = await audit.run(makeCtx('/audit', { sidePanel: { current: { kind: 'document', id: 'd-road' }, open: () => {}, close: () => {} } }).ctx);
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'd-road', documentTitle: 'Roadmap' });
+    expect(dispatch.request().body).not.toHaveProperty('documentTitle');
+    // Without a documents getter the side panel's own header is the fallback.
+    const bare = serverChatCommands(LISTED, { apiBaseUrl: 'http://api.test', existing }).find((c) => c.trigger === '/audit')!;
+    const fromPanel = await bare.run(makeCtx('/audit', { sidePanel: { current: { kind: 'document', id: 'd-road', title: 'Roadmap (panel)' }, open: () => {}, close: () => {} } }).ctx);
+    expect((fromPanel as { card: Record<string, unknown> }).card).toMatchObject({ documentTitle: 'Roadmap (panel)' });
+  });
+
   it('asks for text when the server requires it', async () => {
     const search = serverChatCommands(LISTED, { apiBaseUrl: 'http://api.test', existing })[0]!;
     await expect(search.run(makeCtx('/search').ctx)).rejects.toThrow(/say what to search/i);
@@ -105,6 +117,21 @@ describe('useServerChatCommands', () => {
     rerender();
     rerender();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads the documents domain through a ref: a new domain identity neither refetches nor rebuilds the list, yet the run sees the latest documents', async () => {
+    stubList({ commands: LISTED });
+    let docsDomain = { documents: DOCS.slice(0, 1), createDocument: () => {} };
+    const { result, rerender } = renderHook(() => useServerChatCommands({ apiBaseUrl: 'http://api.test', idToken: 'tok', deps: { existing, docsDomain } }));
+    await waitFor(() => expect(result.current.map((c) => c.trigger)).toEqual(['/search', '/audit']));
+    const first = result.current;
+    docsDomain = { documents: DOCS, createDocument: () => {} };
+    rerender();
+    expect(result.current).toBe(first);
+    vi.restoreAllMocks();
+    stubDispatch();
+    const outcome = await result.current[1]!.run(makeCtx('/audit', { sidePanel: { current: { kind: 'document', id: 'd-road' }, open: () => {}, close: () => {} } }).ctx);
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentTitle: 'Roadmap' });
   });
 
   it('offers nothing without a token, and nothing when the list cannot be read', async () => {

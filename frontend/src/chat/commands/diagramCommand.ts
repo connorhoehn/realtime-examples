@@ -40,6 +40,7 @@ export function diagramCommand(deps: AppChatCommandDeps): ChatCommand {
         text: prompt,
         argumentText: prompt,
         documentId: created.id,
+        documentTitle: created.title,
         extra: { title },
       }, `/diagram ${ctx.argumentText.trim()}`);
       ctx.sidePanel.open({ kind: 'document', id: created.id, title: created.title });

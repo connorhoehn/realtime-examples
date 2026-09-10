@@ -37,6 +37,8 @@ describe('/transform', () => {
       extra: { sourceDocumentId: 'd-road' },
     });
     expect(outcome).toMatchObject({ kind: 'run', pipelineId: 'transform-pipeline', echo: '/transform Decision record' });
+    // The card names the NEW page (the wire body above carries only its id).
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'new-1', documentTitle: 'Roadmap — Decision record' });
     expect(opened).toEqual([{ kind: 'document', id: 'new-1', title: 'Roadmap — Decision record' }]);
   });
 

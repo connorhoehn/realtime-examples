@@ -13,6 +13,10 @@
 //   mentions   → message `metadata.mentions`. The gateway's
 //                MentionNotifyingChatStore reads exactly this key and turns
 //                each entry into a notification for that user.
+//   documents  → message `metadata.documents` — the `#Roadmap` chips, as
+//                `[{ id, label }]`. ChatPanel renders them as chips and opens
+//                one through its `onOpenDocument`. The candidates come from the
+//                documents domain when the page has one; without it `#` is off.
 //   files      → NOT the message. They go over HTTP first (the gateway brokers
 //                a presigned PUT; see useFileUpload), and only once they land
 //                does the message get sent, carrying their descriptors in
@@ -43,6 +47,8 @@ type ComposerArgumentItem = NonNullable<ComposedMessage['command']>['argument'];
 import { useFileUpload } from '@connorhoehn/realtime-modules/client';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
+import { documentArgumentItem, searchDocuments } from '../../chat/commands/deps';
 
 export interface RichChatSurfaceProps {
   /** Chat channel this composer sends into. Also scopes the upload session. */
@@ -106,6 +112,9 @@ export function RichChatSurface({
 }: RichChatSurfaceProps) {
   const people = usePeopleDirectory();
   const identity = useIdentityContext();
+  // Undefined without a provider: an embedded chat-only host has no documents
+  // to reference, and the composer takes a missing search as "no `#` here".
+  const documents = useDocumentsDomainOptional()?.documents;
   const [busy, setBusy] = useState(false);
 
   // Completions arrive on EVERY participant's client. The sender's own are the
@@ -163,6 +172,15 @@ export function RichChatSurface({
     [people],
   );
 
+  // Same top-k, title-contains, most-recent-first search the `/open` argument
+  // menu uses, so `#` and `/open` agree on which "Roadmap" comes first. The
+  // composer reads this through a ref, so a new identity per document change
+  // costs nothing.
+  const searchDocs = useCallback(
+    (query: string) => searchDocuments(documents ?? [], query).map(documentArgumentItem),
+    [documents],
+  );
+
   /** Uploads one file and resolves once the gateway confirms it landed. */
   const uploadOne = useCallback(
     async (file: File): Promise<ChatAttachmentDescriptor> => {
@@ -194,6 +212,7 @@ export function RichChatSurface({
       if (disabled || busy) return;
       const metadata: Record<string, unknown> = {};
       if (msg.mentions.length > 0) metadata.mentions = msg.mentions;
+      if (msg.documents && msg.documents.length > 0) metadata.documents = msg.documents;
       if (msg.html) metadata.html = msg.html;
 
       if (msg.files.length === 0) {
@@ -220,6 +239,7 @@ export function RichChatSurface({
       <RichChatComposer
         onSend={(m) => void handleSend(m)}
         onSearchPeople={allowMentions ? searchPeople : undefined}
+        onSearchDocuments={documents ? searchDocs : undefined}
         allowAttachments={allowAttachments}
         allowEmoji={allowEmoji}
         disabled={disabled || busy}
@@ -229,7 +249,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands, onCommand],
+    [handleSend, searchPeople, searchDocs, documents, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;

@@ -28,7 +28,17 @@ describe('/doc', () => {
     expect(req.body).toEqual({ channel: 'room:design', text: 'make the intro shorter', argumentText: 'make the intro shorter', documentId: 'd-road', requestedByName: 'Ada', clientPostsCard: true });
     expect(outcome).toMatchObject({ kind: 'run', runId: 'r-1', pipelineId: 'doc-pipeline', echo: '/doc make the intro shorter' });
     // The card is what the thread renders: the server's `agent` is lifted to the name the card reads.
-    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ kind: 'agent-run', command: '/doc', documentId: 'd-road', agentName: 'Haiku', agentUserId: 'agent:haiku', runId: 'r-1' });
+    // …and the document's TITLE, which the server never had: the expanded card's Document row reads it.
+    expect((outcome as { card: Record<string, unknown> }).card).toMatchObject({ kind: 'agent-run', command: '/doc', documentId: 'd-road', documentTitle: 'Roadmap', agentName: 'Haiku', agentUserId: 'agent:haiku', runId: 'r-1' });
+  });
+
+  it('names the document from the side panel when there is no documents domain (the editor\'s own chat), and leaves the title off when nobody knows it', async () => {
+    stubDispatch();
+    const panelOnly = docCommand({ apiBaseUrl: 'http://api.test' });
+    const titled = await panelOnly.run(makeCtx('/doc x', { sidePanel: { current: { kind: 'document', id: 'd-road', title: 'Roadmap (panel)' }, open: () => {}, close: () => {} } }).ctx);
+    expect((titled as { card: Record<string, unknown> }).card).toMatchObject({ documentId: 'd-road', documentTitle: 'Roadmap (panel)' });
+    const unknown = await panelOnly.run(makeCtx('/doc x', { sidePanel: { current: { kind: 'document', id: 'd-road' }, open: () => {}, close: () => {} } }).ctx);
+    expect((unknown as { card: Record<string, unknown> }).card).not.toHaveProperty('documentTitle');
   });
 
   it('refuses an empty instruction and a missing token in words the toast can show', async () => {

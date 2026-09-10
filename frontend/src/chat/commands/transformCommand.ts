@@ -43,6 +43,7 @@ export function transformCommand(deps: AppChatCommandDeps): ChatCommand {
         text: `/transform ${type.name}`,
         argumentText: type.name,
         documentId: created.id,
+        documentTitle: created.title,
         argument: { id: type.id, label: type.name },
         extra: { sourceDocumentId },
       }, `/transform ${type.name}`);

@@ -51,15 +51,27 @@ export function normalizeCard(card: Record<string, unknown>, res: Pick<ServerCom
   };
 }
 
+/**
+ * What a command may add to the CARD without it going over the wire. The
+ * document's title is the one so far: the server knows the id it was handed,
+ * not the name; the card's expanded "Document" row reads
+ * `metadata.documentTitle` (uic `agentRunRefFromMetadata`) until the run's
+ * live details carry one.
+ */
+export interface ServerCommandCardExtras {
+  documentTitle?: string;
+}
+
 /** Starts `trigger` on the server and shapes the answer as a `run` outcome. */
 export async function dispatchServerCommand(
   apiBaseUrl: string,
   ctx: Pick<ChatCommandContext, 'idToken' | 'channel' | 'text' | 'argumentText' | 'user'>,
   trigger: string,
-  body: Omit<ServerCommandBody, 'channel' | 'text' | 'requestedByName'> & Partial<Pick<ServerCommandBody, 'text'>>,
+  body: Omit<ServerCommandBody, 'channel' | 'text' | 'requestedByName'> & Partial<Pick<ServerCommandBody, 'text'>> & ServerCommandCardExtras,
   echo?: string,
 ): Promise<ChatCommandOutcome> {
   if (!ctx.idToken) throw new Error('Not signed in.');
+  const documentTitle = body.documentTitle?.trim();
   const res = await requestPipelineRun<ServerCommandResponse>(apiBaseUrl, ctx.idToken, `/api/chat/commands/${encodeURIComponent(triggerSlug(trigger))}/run`, {
     channel: ctx.channel,
     text: body.text ?? ctx.text,
@@ -76,7 +88,7 @@ export async function dispatchServerCommand(
     kind: 'run',
     runId: res.runId,
     pipelineId: res.pipelineId,
-    card: normalizeCard(res.card ?? {}, res),
+    card: normalizeCard({ ...(res.card ?? {}), ...(documentTitle ? { documentTitle } : {}) }, res),
     ...(echo ? { echo } : {}),
   };
 }

@@ -4,10 +4,10 @@
 // pipeline run that lands in the thread as the run's card.
 
 import type { ChatCommand } from '@connorhoehn/ui-components/social';
-import { type AppChatCommandDeps, openDocumentId } from './deps';
+import { type AppChatCommandDeps, documentTitleFor, openDocumentId } from './deps';
 import { dispatchServerCommand } from './dispatch';
 
-export function docCommand(deps: Pick<AppChatCommandDeps, 'apiBaseUrl'>): ChatCommand {
+export function docCommand(deps: Pick<AppChatCommandDeps, 'apiBaseUrl'> & Partial<Pick<AppChatCommandDeps, 'docsDomain'>>): ChatCommand {
   return {
     trigger: '/doc',
     label: 'Edit the open document with Haiku',
@@ -20,7 +20,9 @@ export function docCommand(deps: Pick<AppChatCommandDeps, 'apiBaseUrl'>): ChatCo
       if (!documentId) throw new Error('Open a document beside the chat first — /doc edits the document you are looking at.');
       const instruction = ctx.argumentText.trim();
       if (!instruction) throw new Error('Say what to change: /doc <instruction>');
-      return dispatchServerCommand(deps.apiBaseUrl, ctx, '/doc', { text: instruction, argumentText: instruction, documentId }, `/doc ${instruction}`);
+      // The card names the document; the server only knows its id.
+      const documentTitle = documentTitleFor(deps.docsDomain?.documents, documentId, ctx);
+      return dispatchServerCommand(deps.apiBaseUrl, ctx, '/doc', { text: instruction, argumentText: instruction, documentId, documentTitle }, `/doc ${instruction}`);
     },
   };
 }

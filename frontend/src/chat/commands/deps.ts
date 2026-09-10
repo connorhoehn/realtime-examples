@@ -75,6 +75,25 @@ export function createDocumentAndWait(deps: AppChatCommandDeps, meta: Omit<Creat
   });
 }
 
+/**
+ * The title to stamp on a run card for `documentId`: the domain's copy of the
+ * document first, else the side panel's header when the open panel IS that
+ * document (the editor's own chat has no documents domain, but its panel is
+ * titled). Undefined when neither knows — the card then waits for the run's
+ * live details.
+ */
+export function documentTitleFor(
+  documents: readonly Pick<DocumentInfo, 'id' | 'title'>[] | undefined,
+  documentId: string,
+  ctx?: Pick<ChatCommandContext, 'sidePanel'>,
+): string | undefined {
+  const known = documents?.find((d) => d.id === documentId)?.title?.trim();
+  if (known) return known;
+  const current = ctx?.sidePanel.current;
+  const fromPanel = current?.kind === 'document' && current.id === documentId ? current.title?.trim() : undefined;
+  return fromPanel || undefined;
+}
+
 /** Top-k documents whose title contains `query`, most recently updated first. */
 export function searchDocuments(documents: readonly DocumentInfo[], query: string, limit = 8): DocumentInfo[] {
   const q = query.trim().toLowerCase();

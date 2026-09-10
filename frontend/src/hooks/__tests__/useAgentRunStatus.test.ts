@@ -70,6 +70,25 @@ describe('toAgentRunStatus', () => {
     expect(toAgentRunStatus(undefined)).toBeUndefined();
   });
 
+  it('passes the expanded card\'s details and a no-op flag straight through', () => {
+    const details = {
+      steps: [{ id: 'read', label: 'Reading the document', status: 'completed' as const }, { id: 'plan', label: 'Planning the edit', status: 'running' as const }],
+      ops: [{ op: 'setTitle', text: 'Roadmap v2' }],
+      document: { id: 'doc-1', title: 'Roadmap', snippet: 'Q3 goals…' },
+      startedAt: '2026-09-10T10:00:00Z',
+      completedAt: '2026-09-10T10:00:04Z',
+      error: undefined,
+    };
+    const status = toAgentRunStatus({ phase: 'completed', detail: 'Nothing to change', noop: true, details, result: { kind: 'document', documentId: 'doc-1' } });
+    expect(status?.noop).toBe(true);
+    expect(status?.details).toBe(details);
+    expect(status?.result).toEqual({ kind: 'document', documentId: 'doc-1' });
+    // A run that reports neither leaves both off, so the card's two-line default stands.
+    const bare = toAgentRunStatus({ phase: 'running', stepLabel: 'Reading…' });
+    expect(bare).not.toHaveProperty('noop');
+    expect(bare).not.toHaveProperty('details');
+  });
+
   it('reads panel and link results', () => {
     expect(toAgentRunStatus({ phase: 'completed', result: { kind: 'panel', panel: { kind: 'graph', id: 'g1', title: 'Experts' } } })?.result)
       .toEqual({ kind: 'panel', panel: { kind: 'graph', id: 'g1', title: 'Experts' } });

@@ -34,6 +34,7 @@ export function summarizeCommand(deps: AppChatCommandDeps): ChatCommand {
       const outcome = await dispatchServerCommand(deps.apiBaseUrl, ctx, '/summarize', {
         text: ctx.text,
         documentId: created.id,
+        documentTitle: created.title,
       }, ctx.text.trim() || '/summarize');
       // Private by default: the card is the requester's until they post it.
       return { ...outcome, visibility: 'private' };
