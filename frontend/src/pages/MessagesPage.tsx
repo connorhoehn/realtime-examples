@@ -106,19 +106,9 @@ import type { ConnectionState } from '../types/gateway';
 
 /**
  * A card only this viewer sees — a `visibility: 'private'` command outcome
- * waiting for its owner to post or dismiss it. Mirrors ui-components'
- * `LocalChatMessage` (ChatPanel's `localMessages`).
- * TODO(uic ≥ 2.236): import the type from `@connorhoehn/ui-components/social` once the installed build exports it (2.235.0 does not).
+ * waiting for its owner to post or dismiss it (ChatPanel's `localMessages`).
  */
-interface LocalChatMessage {
-  id: string;
-  timestamp: string;
-  displayName: string;
-  content: string;
-  metadata: Record<string, unknown>;
-  actions?: Array<{ id: string; label: string; onSelect: () => void; primary?: boolean }>;
-  note?: string;
-}
+type LocalChatMessage = import('@connorhoehn/ui-components/social').LocalChatMessage;
 
 /**
  * The four `GoLiveButton` props this page needs, declared here until the pin
@@ -1382,8 +1372,7 @@ function MessagesPageBody() {
   const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>) => {
     switch (outcome.kind) {
       case 'run':
-        // TODO(uic ≥ 2.236): read `outcome.visibility` directly once the installed ChatCommandOutcome carries it (2.235.0 does not).
-        if ((outcome as { visibility?: 'shared' | 'private' }).visibility === 'private' && activeChannel) {
+        if (outcome.visibility === 'private' && activeChannel) {
           holdPrivateRun(activeChannel, outcome, content, extra);
           return;
         }
@@ -2117,8 +2106,7 @@ function MessagesPageBody() {
                 >
                   <ChatPanel
                     fill
-                    // TODO(uic ≥ 2.236): drop the cast once the installed ChatPanel has `localMessages` (2.235.0 does not).
-                    {...({ localMessages } as Record<string, unknown>)}
+                    localMessages={localMessages}
                     agentRunStatus={agentRunStatus}
                     onDecideRun={decideRun}
                     onReviewRun={reviewRunDecision}

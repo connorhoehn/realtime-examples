@@ -11,7 +11,7 @@
 // channel's Documents tab — so `channel` is left off here and stamped on the
 // page when the card is posted.
 
-import type { ChatCommand, ChatCommandOutcome } from '@connorhoehn/ui-components/social';
+import type { ChatCommand } from '@connorhoehn/ui-components/social';
 import { type AppChatCommandDeps, createDocumentAndWait } from './deps';
 import { dispatchServerCommand } from './dispatch';
 
@@ -35,8 +35,8 @@ export function summarizeCommand(deps: AppChatCommandDeps): ChatCommand {
         text: ctx.text,
         documentId: created.id,
       }, ctx.text.trim() || '/summarize');
-      // TODO(uic ≥ 2.236): drop the cast once the installed ChatCommandOutcome carries `visibility` (2.235.0 does not).
-      return { ...outcome, visibility: 'private' } as unknown as ChatCommandOutcome;
+      // Private by default: the card is the requester's until they post it.
+      return { ...outcome, visibility: 'private' };
     },
   };
 }
