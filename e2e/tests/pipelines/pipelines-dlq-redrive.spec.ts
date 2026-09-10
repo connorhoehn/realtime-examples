@@ -15,19 +15,20 @@
 //   1. the redrive CONTRACT, driven through POST /api/pipelines/dlq/redrive —
 //      the entry leaves the queue, a run with `redriveOf` starts, the
 //      original records `redrivenBy`. Green.
-//   2. the same click on /pipelines/dlq. Marked `test.fail()` because the
-//      inspector is currently broken against the list endpoint: it renders
-//      `entry.messageId` / `entry.eventType` / `entry.failedAt` but the API
-//      sends `envelope.id` / `envelope.body.type` / `failedAtMs`, so the row
-//      shows an empty type and "NaNd ago", and "Redrive" POSTs `ids:[null]`
-//      and gets a 400 ("Redrive failed" toast). When the inspector is fixed
-//      this test will report "expected to fail but passed" — drop the
-//      annotation then.
+//   2. the same click on /pipelines/dlq: the row renders the event type and
+//      the failing step, and its Redrive button POSTs the envelope id. (This
+//      used to be a `test.fail()`: the inspector read `messageId` /
+//      `eventType` / `failedAt` off a shape the API never sent, so the row
+//      showed an empty type and "NaNd ago" and Redrive POSTed `ids:[null]`.
+//      `toDlqEntry` in frontend/src/api/pipelineDLQ.ts now maps the wire
+//      shape in one place.)
 //
 // Shared-state note: the DLQ is one queue for the whole dev stack, and every
 // redriven `retry-demo-1` run fails again for the same reason ~15s later, so
-// each test purges stale `retry-demo-1` entries first. That also makes "the
-// row whose error is 'no composed file'" unambiguous — rows carry no runId.
+// each test purges stale `retry-demo-1` entries first. A late arrival can
+// still slip in after the purge (test 1's redriven run failing during test
+// 2), so the row is located by its envelope id (`dlq-row-run-failed:<runId>`),
+// never by error text alone.
 
 import { expect, test } from '@playwright/test';
 import { api, getRun, listDlq, listRuns, pollUntil, purgeDlq, type DlqItem } from '../../helpers/pipelines';
@@ -99,14 +100,14 @@ test.describe('pipelines/dlq-redrive', () => {
   test('a failed transcription run reaches the DLQ; redrive starts a run with redriveOf and links redrivenBy', async ({ page }) => {
     const { failedRunId, dlqId } = await forceFailedRun();
 
-    // The inspector lists it (by error text — see the header for what the
-    // row does NOT render correctly today).
+    // The inspector lists it.
     await page.goto('/pipelines/dlq?as=grace');
     const table = page.getByTestId('dlq-table');
     await expect(table).toBeVisible({ timeout: 20_000 });
-    const rows = table.locator('tbody tr').filter({ hasText: ERROR_TEXT });
-    await expect(rows, 'expected exactly the one row this spec produced').toHaveCount(1, { timeout: 20_000 });
-    await expect(rows.first()).toContainText('PipelineRunFailed');
+    const row = table.getByTestId(`dlq-row-${dlqId}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText(ERROR_TEXT);
+    await expect(row).toContainText('PipelineRunFailed');
 
     // Redrive through the endpoint the button is supposed to call.
     // Response is `{ redriven: <count>, failed: [] }` — a count, not the ids
@@ -126,18 +127,21 @@ test.describe('pipelines/dlq-redrive', () => {
     await expectRedriven(failedRunId, dlqId);
   });
 
-  test('the row\'s Redrive button redrives it (inspector is mis-mapped against the list endpoint)', async ({ page }) => {
-    test.fail(true, 'DLQInspector reads messageId/eventType/failedAt; the API sends envelope.id/envelope.body.type/failedAtMs → Redrive POSTs ids:[null] → 400');
+  test('the row\'s Redrive button redrives it and the row names the failing step', async ({ page }) => {
     const { failedRunId, dlqId } = await forceFailedRun();
 
     await page.goto('/pipelines/dlq?as=grace');
     const table = page.getByTestId('dlq-table');
     await expect(table).toBeVisible({ timeout: 20_000 });
-    const rows = table.locator('tbody tr').filter({ hasText: ERROR_TEXT });
-    await expect(rows).toHaveCount(1, { timeout: 20_000 });
-    await expect(rows.first()).toContainText('pipeline:run:retrigger');
+    const row = table.getByTestId(`dlq-row-${dlqId}`);
+    await expect(row).toBeVisible({ timeout: 20_000 });
+    await expect(row).toContainText(ERROR_TEXT);
+    await expect(row).toContainText('pipeline:run:retrigger');
+    await expect(row).toContainText(PIPELINE);
+    await expect(row.getByTestId('dlq-failing-step')).toHaveText('transcribe');
+    await expect(row).not.toContainText('NaN');
 
-    await rows.first().getByRole('button', { name: 'Redrive' }).click();
+    await row.getByRole('button', { name: 'Redrive', exact: true }).click();
     await expect(page.getByText(/Redrove 1 entry/)).toBeVisible({ timeout: 15_000 });
 
     await expectRedriven(failedRunId, dlqId);

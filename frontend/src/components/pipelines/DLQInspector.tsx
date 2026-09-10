@@ -1,28 +1,56 @@
 // frontend/src/components/pipelines/DLQInspector.tsx
 //
-// Dead Letter Queue inspector panel. Shows failed pipeline events with
-// filtering by error kind, sorting by age, and redrive/purge actions.
-// Mounted at /pipelines/dlq and accessible from the pipeline editor toolbar.
+// Dead Letter Queue inspector. Lists failed pipeline events with filtering by
+// error kind, an expandable detail row per entry, and redrive/purge actions.
+// Mounted at /pipelines/dlq; reached from the Pipelines page toolbar.
+//
+// A failed pipeline run is filed as a `pipeline:run:retrigger` entry whose
+// payload names the pipeline, the failed run and the step that threw. Those
+// rows get a "Failing step" cell, a link to the failed run, and — after a
+// redrive — a toast naming the NEW run once the original records
+// `redrivenBy` (the redriven run starts asynchronously, so it is polled).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import {
+  Banner,
+  Button,
+  Checkbox,
+  Chip,
+  CodeBlock,
+  ConfirmDialog,
+  EmptyState,
+  LoadingState,
+  PageHeader,
+  SearchInput,
+  Select,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+  Toolbar,
+} from '@connorhoehn/ui-components/shared';
+import {
+  awaitRedrivenBy,
+  getRunRedrivenBy,
   listDLQEntries,
-  redriveDLQEntries,
   purgeDLQEntries,
+  redriveDLQEntries,
+  runRetriggerPayload,
 } from '../../api/pipelineDLQ';
 import type { DLQEntry } from '../../api/pipelineDLQ';
-import Modal from '../shared/Modal';
 import { useToast } from '../shared/ToastProvider';
-import { colors, chipStyle, fieldStyle, saveBtnStyle, cancelBtnStyle } from '../../constants/styles';
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 function relativeTime(iso: string): string {
-  const d = Date.now() - new Date(iso).getTime();
+  const t = new Date(iso).getTime();
+  if (!Number.isFinite(t)) return 'unknown';
+  const d = Date.now() - t;
   if (d < 0) return 'just now';
   if (d < 60_000) return `${Math.floor(d / 1000)}s ago`;
   if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
@@ -35,7 +63,15 @@ function truncate(s: string, max: number): string {
   return s.slice(0, max) + '...';
 }
 
-/** Extract distinct error kinds from entries for the filter dropdown. */
+function prettyJson(value: unknown): string {
+  try {
+    return JSON.stringify(value ?? null, null, 2);
+  } catch {
+    return String(value);
+  }
+}
+
+/** Distinct error kinds from entries, for the filter dropdown. */
 function extractErrorKinds(entries: DLQEntry[]): string[] {
   const kinds = new Set<string>();
   for (const e of entries) {
@@ -44,96 +80,62 @@ function extractErrorKinds(entries: DLQEntry[]): string[] {
   return Array.from(kinds).sort();
 }
 
+function runPath(pipelineId: string, runId: string): string {
+  return `/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`;
+}
+
+const plural = (n: number) => (n === 1 ? 'entry' : 'entries');
+
 // ---------------------------------------------------------------------------
-// Styles
+// Detail row
 // ---------------------------------------------------------------------------
 
-const pageStyle: CSSProperties = {
-  padding: '24px 32px',
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-  maxWidth: 1200,
-  margin: '0 auto',
-};
-
-const headerStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 12,
-  marginBottom: 20,
-};
-
-const titleStyle: CSSProperties = {
-  fontSize: 18,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  margin: 0,
-};
-
-const badgeStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minWidth: 22,
-  height: 22,
-  padding: '0 6px',
-  borderRadius: 11,
-  fontSize: 12,
-  fontWeight: 700,
-  background: '#fef2f2',
-  color: '#dc2626',
-};
-
-const toolbarStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  marginBottom: 16,
-  flexWrap: 'wrap',
-};
-
-const tableStyle: CSSProperties = {
-  width: '100%',
-  borderCollapse: 'collapse',
-  fontSize: 13,
-};
-
-const thStyle: CSSProperties = {
-  textAlign: 'left',
-  padding: '8px 10px',
-  borderBottom: `2px solid ${colors.border}`,
-  fontSize: 11,
-  fontWeight: 700,
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
-  color: colors.textSecondary,
-  whiteSpace: 'nowrap',
-};
-
-const tdStyle: CSSProperties = {
-  padding: '10px 10px',
-  borderBottom: `1px solid ${colors.border}`,
-  verticalAlign: 'top',
-};
-
-const rowHoverBg = colors.surfaceHover;
-
-const actionBtnStyle: CSSProperties = {
-  padding: '4px 10px',
-  fontSize: 12,
-  fontWeight: 600,
-  border: 'none',
-  borderRadius: 5,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const emptyStyle: CSSProperties = {
-  textAlign: 'center',
-  padding: '48px 24px',
-  color: colors.textTertiary,
-  fontSize: 14,
-};
+function DLQEntryDetail({ entry }: { entry: DLQEntry }) {
+  const run = runRetriggerPayload(entry);
+  return (
+    <div className="flex flex-col gap-3 py-1" data-testid={`dlq-detail-${entry.id}`}>
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">Error</span>
+        <p className="m-0 whitespace-pre-wrap break-words font-mono text-xs text-danger-fg" data-testid="dlq-detail-error">
+          {run?.error?.message ?? entry.lastError}
+        </p>
+      </div>
+      {run && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-secondary">
+          <span>
+            Pipeline <span className="font-mono text-text-primary">{run.pipelineId}</span>
+          </span>
+          {run.error?.nodeId && (
+            <span>
+              Failing step <span className="font-mono text-text-primary">{run.error.nodeId}</span>
+            </span>
+          )}
+          <Link
+            to={runPath(run.pipelineId, run.failedRunId)}
+            className="font-mono text-accent-fg underline-offset-2 hover:underline"
+            data-testid="dlq-detail-run-link"
+          >
+            Failed run {run.failedRunId}
+          </Link>
+        </div>
+      )}
+      <div className="flex flex-col gap-1">
+        <span className="text-xs font-semibold uppercase tracking-wide text-text-tertiary">
+          {run ? 'Trigger payload' : 'Payload'}
+        </span>
+        <CodeBlock
+          language="json"
+          code={prettyJson(run ? run.triggerPayload ?? {} : entry.payload)}
+          data-testid="dlq-detail-payload"
+          ariaLabel="Trigger payload"
+        />
+      </div>
+      <div className="text-xs text-text-tertiary">
+        Entry <span className="font-mono">{entry.id}</span>
+      </div>
+    </div>
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -156,11 +158,11 @@ export default function DLQInspector() {
   // Selection state for bulk actions
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
+  // Expanded detail rows
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+
   // Purge confirmation modal
   const [purgeTarget, setPurgeTarget] = useState<string[] | null>(null);
-
-  // Hover state for row highlight
-  const [hoveredRow, setHoveredRow] = useState<string | null>(null);
 
   // Auto-refresh interval
   const refreshRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -181,8 +183,8 @@ export default function DLQInspector() {
       } else {
         setEntries(res.items);
       }
-      setCursor(res.cursor);
-      setHasMore(!!res.cursor);
+      setCursor(res.nextCursor);
+      setHasMore(!!res.nextCursor);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -211,20 +213,25 @@ export default function DLQInspector() {
 
   const errorKinds = useMemo(() => extractErrorKinds(entries), [entries]);
 
-  // Client-side text filter (regex on lastError)
+  const kindOptions = useMemo(
+    () => [{ value: '', label: 'All error kinds' }, ...errorKinds.map((k) => ({ value: k, label: k }))],
+    [errorKinds],
+  );
+
+  // Client-side text filter (regex on lastError / event type / failing step)
   const filtered = useMemo(() => {
     if (!filterText.trim()) return entries;
+    const haystack = (e: DLQEntry) => {
+      const run = runRetriggerPayload(e);
+      return [e.lastError, e.eventType, run?.pipelineId ?? '', run?.error?.nodeId ?? ''];
+    };
     try {
       const re = new RegExp(filterText, 'i');
-      return entries.filter((e) => re.test(e.lastError) || re.test(e.eventType));
+      return entries.filter((e) => haystack(e).some((s) => re.test(s)));
     } catch {
       // Invalid regex — fall back to substring match
       const lower = filterText.toLowerCase();
-      return entries.filter(
-        (e) =>
-          e.lastError.toLowerCase().includes(lower) ||
-          e.eventType.toLowerCase().includes(lower),
-      );
+      return entries.filter((e) => haystack(e).some((s) => s.toLowerCase().includes(lower)));
     }
   }, [entries, filterText]);
 
@@ -235,26 +242,61 @@ export default function DLQInspector() {
     );
   }, [filtered]);
 
+  const byId = useMemo(() => new Map(entries.map((e) => [e.id, e])), [entries]);
+
+  const purgeEntries = useMemo(
+    () => (purgeTarget ?? []).map((id) => byId.get(id)).filter((e): e is DLQEntry => !!e),
+    [purgeTarget, byId],
+  );
+
   // ── Actions ───────────────────────────────────────────────────────────
 
   const handleRedrive = useCallback(async (ids: string[]) => {
+    // When exactly one failed-run entry is being redriven, remember how many
+    // redrives its original run already had so the follow-up can spot the
+    // one this click starts.
+    const runs = ids
+      .map((id) => byId.get(id))
+      .map((e) => (e ? runRetriggerPayload(e) : null))
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+    const followUp = runs.length === 1 ? runs[0] : null;
+    let priorCount = 0;
+    if (followUp) {
+      priorCount = (await getRunRedrivenBy(followUp.pipelineId, followUp.failedRunId).catch(() => [])).length;
+    }
+
     try {
       const res = await redriveDLQEntries(ids, { resetAttempts: true });
-      const count = res.redriven?.length ?? ids.length;
-      toast(`Redrove ${count} entr${count === 1 ? 'y' : 'ies'}`, { type: 'success' });
+      const count = res.redriven;
+      toast(`Redrove ${count} ${plural(count)}`, { type: count > 0 ? 'success' : 'warning' });
+      if (res.failed.length > 0) {
+        const detail = res.failed.map((f) => `${f.id} (${f.reason})`).join(', ');
+        toast(`${res.failed.length} could not be redriven: ${detail}`, { type: 'error' });
+      }
       setSelected(new Set());
       void fetchEntries(false);
+
+      if (followUp && count > 0) {
+        const { pipelineId, failedRunId } = followUp;
+        void awaitRedrivenBy(pipelineId, failedRunId, priorCount).then((newRunId) => {
+          if (!newRunId) return;
+          toast(`Redriven — run ${newRunId}`, {
+            type: 'success',
+            actionLabel: 'Open run',
+            onAction: () => navigate(runPath(pipelineId, newRunId)),
+          });
+        });
+      }
     } catch (err) {
       toast(`Redrive failed: ${err instanceof Error ? err.message : String(err)}`, { type: 'error' });
     }
-  }, [toast, fetchEntries]);
+  }, [byId, toast, fetchEntries, navigate]);
 
   const handlePurgeConfirm = useCallback(async () => {
     if (!purgeTarget) return;
     try {
       const res = await purgeDLQEntries(purgeTarget);
-      const count = res.purged?.length ?? purgeTarget.length;
-      toast(`Purged ${count} entr${count === 1 ? 'y' : 'ies'}`, { type: 'success' });
+      toast(`Purged ${res.purged} ${plural(res.purged)}`, { type: 'success' });
       setSelected(new Set());
       setPurgeTarget(null);
       void fetchEntries(false);
@@ -277,336 +319,280 @@ export default function DLQInspector() {
     if (selected.size === sorted.length) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(sorted.map((e) => e.messageId)));
+      setSelected(new Set(sorted.map((e) => e.id)));
     }
   }, [selected, sorted]);
 
+  const toggleExpanded = useCallback((id: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
   // ── Render ────────────────────────────────────────────────────────────
 
-  return (
-    <div style={pageStyle}>
-      {/* Header */}
-      <div style={headerStyle}>
-        <button
-          type="button"
-          onClick={() => navigate('/pipelines')}
-          style={{
-            background: 'none',
-            border: 'none',
-            fontSize: 16,
-            cursor: 'pointer',
-            color: colors.textSecondary,
-            padding: '4px 8px',
-          }}
-          aria-label="Back to pipelines"
-          title="Back to pipelines"
-        >
-          ←
-        </button>
-        <h1 style={titleStyle}>Dead Letter Queue</h1>
-        <span style={badgeStyle} data-testid="dlq-depth-badge">
-          {entries.length}
-        </span>
-        <div style={{ flex: 1 }} />
-        <button
-          type="button"
-          onClick={() => void fetchEntries(false)}
-          style={{
-            ...actionBtnStyle,
-            background: colors.surfaceHover,
-            color: colors.textSecondary,
-            border: `1px solid ${colors.border}`,
-          }}
-          title="Refresh"
-        >
-          Refresh
-        </button>
-      </div>
+  const allSelected = sorted.length > 0 && selected.size === sorted.length;
+  const COLUMNS = 9;
 
-      {/* Toolbar: filters + bulk actions */}
-      <div style={toolbarStyle}>
-        <input
-          type="text"
-          placeholder="Filter by error text or event type..."
+  return (
+    <div data-testid="dlq-page" className="flex h-full flex-col gap-4 overflow-y-auto p-6">
+      <PageHeader
+        title="Dead Letter Queue"
+        description="Pipeline events whose subscribers kept failing. Redrive re-publishes an entry; a failed run is retried as a new run of the same pipeline."
+        back={{ label: 'Pipelines', to: '/pipelines' }}
+        badge={
+          <Chip tone="danger" size="sm" data-testid="dlq-depth-badge">
+            {entries.length}
+          </Chip>
+        }
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => void fetchEntries(false)} data-testid="dlq-refresh">
+            Refresh
+          </Button>
+        }
+      />
+
+      <Toolbar
+        aria-label="Dead letter queue filters"
+        wrap
+        end={
+          selected.size > 0 ? (
+            <>
+              <span className="text-xs text-text-secondary">{selected.size} selected</span>
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void handleRedrive(Array.from(selected))}
+                data-testid="dlq-bulk-redrive"
+              >
+                Redrive Selected
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setPurgeTarget(Array.from(selected))}
+                data-testid="dlq-bulk-purge"
+              >
+                Purge Selected
+              </Button>
+            </>
+          ) : sorted.length > 0 ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => void handleRedrive(sorted.map((e) => e.id))}
+              data-testid="dlq-redrive-all"
+            >
+              Redrive All ({sorted.length})
+            </Button>
+          ) : null
+        }
+      >
+        <SearchInput
           value={filterText}
-          onChange={(e) => setFilterText(e.target.value)}
-          style={{ ...fieldStyle, maxWidth: 300 }}
+          onChange={setFilterText}
+          placeholder="Filter by error, event type or step..."
+          aria-label="Filter entries"
+          className="w-72"
           data-testid="dlq-filter-text"
         />
-
-        <select
+        <Select
+          aria-label="Error kind"
+          size="sm"
           value={filterKind}
+          options={kindOptions}
           onChange={(e) => setFilterKind(e.target.value)}
-          style={{
-            ...fieldStyle,
-            maxWidth: 200,
-            flex: 'none',
-            cursor: 'pointer',
-          }}
           data-testid="dlq-filter-kind"
-        >
-          <option value="">All error kinds</option>
-          {errorKinds.map((kind) => (
-            <option key={kind} value={kind}>
-              {kind}
-            </option>
-          ))}
-        </select>
+        />
+      </Toolbar>
 
-        <div style={{ flex: 1 }} />
-
-        {selected.size > 0 && (
-          <>
-            <span style={{ fontSize: 12, color: colors.textSecondary }}>
-              {selected.size} selected
-            </span>
-            <button
-              type="button"
-              onClick={() => void handleRedrive(Array.from(selected))}
-              style={{
-                ...actionBtnStyle,
-                background: colors.primary,
-                color: '#fff',
-              }}
-              data-testid="dlq-bulk-redrive"
-            >
-              Redrive Selected
-            </button>
-            <button
-              type="button"
-              onClick={() => setPurgeTarget(Array.from(selected))}
-              style={{
-                ...actionBtnStyle,
-                background: '#fef2f2',
-                color: '#dc2626',
-              }}
-              data-testid="dlq-bulk-purge"
-            >
-              Purge Selected
-            </button>
-          </>
-        )}
-
-        {entries.length > 0 && selected.size === 0 && (
-          <button
-            type="button"
-            onClick={() => void handleRedrive(sorted.map((e) => e.messageId))}
-            style={{
-              ...actionBtnStyle,
-              background: colors.primary,
-              color: '#fff',
-            }}
-            data-testid="dlq-redrive-all"
-          >
-            Redrive All ({sorted.length})
-          </button>
-        )}
-      </div>
-
-      {/* Error state */}
       {error && (
-        <div
-          style={{
-            padding: '10px 14px',
-            marginBottom: 16,
-            background: '#fef2f2',
-            border: '1px solid #fecaca',
-            borderRadius: 6,
-            fontSize: 13,
-            color: '#dc2626',
-          }}
-        >
+        <Banner variant="error" data-testid="dlq-error">
           {error}
-        </div>
+        </Banner>
       )}
 
-      {/* Loading state */}
       {loading && entries.length === 0 && (
-        <div style={emptyStyle}>Loading DLQ entries...</div>
+        <LoadingState label="Loading DLQ entries..." testId="dlq-loading" />
       )}
 
-      {/* Empty state */}
       {!loading && entries.length === 0 && !error && (
-        <div style={emptyStyle}>
-          <div style={{ fontSize: 32, marginBottom: 8 }}>--</div>
-          <div>No dead-letter entries.</div>
-          <div style={{ marginTop: 4, fontSize: 12 }}>
-            Failed events will appear here when pipeline subscribers throw errors.
-          </div>
-        </div>
+        <EmptyState
+          title="No dead-letter entries."
+          body="Failed events will appear here when pipeline subscribers throw errors."
+          testId="dlq-empty"
+        />
       )}
 
-      {/* Table */}
       {sorted.length > 0 && (
         <>
-          <table style={tableStyle} data-testid="dlq-table">
-            <thead>
-              <tr>
-                <th style={{ ...thStyle, width: 32 }}>
-                  <input
-                    type="checkbox"
-                    checked={selected.size === sorted.length && sorted.length > 0}
+          <Table data-testid="dlq-table">
+            <TableHead>
+              <TableRow>
+                <TableTh className="w-8">
+                  <Checkbox
+                    checked={allSelected}
+                    indeterminate={selected.size > 0 && !allSelected}
                     onChange={toggleSelectAll}
-                    title="Select all"
+                    aria-label="Select all"
                   />
-                </th>
-                <th style={thStyle}>Event Type</th>
-                <th style={thStyle}>Error</th>
-                <th style={{ ...thStyle, width: 100 }}>Kind</th>
-                <th style={{ ...thStyle, width: 80 }}>Attempts</th>
-                <th style={{ ...thStyle, width: 100 }}>Failed</th>
-                <th style={{ ...thStyle, width: 140 }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.map((entry) => (
-                <tr
-                  key={entry.messageId}
-                  onMouseEnter={() => setHoveredRow(entry.messageId)}
-                  onMouseLeave={() => setHoveredRow(null)}
-                  style={{
-                    background:
-                      hoveredRow === entry.messageId ? rowHoverBg : 'transparent',
-                    transition: 'background 0.1s',
-                  }}
-                >
-                  <td style={tdStyle}>
-                    <input
-                      type="checkbox"
-                      checked={selected.has(entry.messageId)}
-                      onChange={() => toggleSelect(entry.messageId)}
-                    />
-                  </td>
-                  <td style={tdStyle}>
-                    <span
-                      style={{
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        color: colors.textPrimary,
-                      }}
-                    >
-                      {entry.eventType}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>
-                    <span
-                      style={{ fontSize: 12, color: colors.textSecondary }}
-                      title={entry.lastError}
-                    >
-                      {truncate(entry.lastError, 80)}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>
-                    {entry.errorKind ? (
-                      <span style={chipStyle('danger')}>{entry.errorKind}</span>
-                    ) : (
-                      <span style={{ fontSize: 11, color: colors.textTertiary }}>
-                        unknown
+                </TableTh>
+                <TableTh>Event Type</TableTh>
+                <TableTh>Failing step</TableTh>
+                <TableTh>Error</TableTh>
+                <TableTh>Kind</TableTh>
+                <TableTh className="text-center">Attempts</TableTh>
+                <TableTh>Failed</TableTh>
+                <TableTh aria-label="Details" />
+                <TableTh aria-label="Actions" />
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {sorted.map((entry) => {
+                const run = runRetriggerPayload(entry);
+                const isOpen = expanded.has(entry.id);
+                return [
+                  <TableRow key={entry.id} data-testid={`dlq-row-${entry.id}`}>
+                    <TableTd>
+                      <Checkbox
+                        checked={selected.has(entry.id)}
+                        onChange={() => toggleSelect(entry.id)}
+                        aria-label={`Select ${entry.id}`}
+                      />
+                    </TableTd>
+                    <TableTd>
+                      <div className="flex flex-col gap-1">
+                        <Chip mono size="xs" tone="neutral" data-testid="dlq-event-type">
+                          {entry.eventType || 'unknown'}
+                        </Chip>
+                        {run && (
+                          <span className="font-mono text-xs text-text-secondary" data-testid="dlq-pipeline-id">
+                            {run.pipelineId}
+                          </span>
+                        )}
+                      </div>
+                    </TableTd>
+                    <TableTd>
+                      {run?.error?.nodeId ? (
+                        <span className="font-mono text-xs text-text-primary" data-testid="dlq-failing-step">
+                          {run.error.nodeId}
+                        </span>
+                      ) : (
+                        <span className="text-xs text-text-tertiary">—</span>
+                      )}
+                    </TableTd>
+                    <TableTd>
+                      <span className="text-xs text-text-secondary" title={entry.lastError}>
+                        {truncate(entry.lastError, 80)}
                       </span>
-                    )}
-                  </td>
-                  <td style={{ ...tdStyle, textAlign: 'center' }}>
-                    <span
-                      style={{
-                        ...chipStyle('neutral'),
-                        fontVariantNumeric: 'tabular-nums',
-                      }}
-                    >
-                      {entry.totalAttempts}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>
-                    <span
-                      style={{ fontSize: 12, color: colors.textSecondary }}
-                      title={new Date(entry.failedAt).toLocaleString()}
-                    >
-                      {relativeTime(entry.failedAt)}
-                    </span>
-                  </td>
-                  <td style={tdStyle}>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      <button
-                        type="button"
-                        onClick={() => void handleRedrive([entry.messageId])}
-                        style={{
-                          ...actionBtnStyle,
-                          background: '#eff6ff',
-                          color: '#2563eb',
-                        }}
-                        title="Redrive this entry"
+                    </TableTd>
+                    <TableTd>
+                      {entry.errorKind ? (
+                        <Chip tone="danger" size="xs">{entry.errorKind}</Chip>
+                      ) : (
+                        <span className="text-xs text-text-tertiary">unknown</span>
+                      )}
+                    </TableTd>
+                    <TableTd className="text-center">
+                      <Chip tone="neutral" size="xs" className="tabular-nums">{entry.attempts}</Chip>
+                    </TableTd>
+                    <TableTd>
+                      <span className="text-xs text-text-secondary" title={new Date(entry.failedAt).toLocaleString()}>
+                        {relativeTime(entry.failedAt)}
+                      </span>
+                    </TableTd>
+                    <TableTd>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => toggleExpanded(entry.id)}
+                        aria-expanded={isOpen}
+                        aria-controls={`dlq-detail-${entry.id}`}
+                        data-testid="dlq-toggle-detail"
                       >
-                        Redrive
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setPurgeTarget([entry.messageId])}
-                        style={{
-                          ...actionBtnStyle,
-                          background: '#fef2f2',
-                          color: '#dc2626',
-                        }}
-                        title="Purge this entry"
-                      >
-                        Purge
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                        {isOpen ? 'Hide' : 'Details'}
+                      </Button>
+                    </TableTd>
+                    <TableTd>
+                      <div className="flex gap-1">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void handleRedrive([entry.id])}
+                          title="Redrive this entry"
+                        >
+                          Redrive
+                        </Button>
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => setPurgeTarget([entry.id])}
+                          title="Purge this entry"
+                        >
+                          Purge
+                        </Button>
+                      </div>
+                    </TableTd>
+                  </TableRow>,
+                  isOpen ? (
+                    <TableRow key={`${entry.id}:detail`} data-testid={`dlq-detail-row-${entry.id}`}>
+                      <TableTd colSpan={COLUMNS} id={`dlq-detail-${entry.id}`} className="bg-surface-inset">
+                        <DLQEntryDetail entry={entry} />
+                      </TableTd>
+                    </TableRow>
+                  ) : null,
+                ];
+              })}
+            </TableBody>
+          </Table>
 
-          {/* Load more */}
           {hasMore && (
-            <div style={{ textAlign: 'center', marginTop: 16 }}>
-              <button
-                type="button"
-                onClick={() => void fetchEntries(true)}
-                style={{
-                  ...actionBtnStyle,
-                  background: colors.surfaceHover,
-                  color: colors.textSecondary,
-                  border: `1px solid ${colors.border}`,
-                  padding: '8px 16px',
-                }}
-              >
+            <div className="flex justify-center">
+              <Button variant="secondary" size="sm" onClick={() => void fetchEntries(true)}>
                 Load more
-              </button>
+              </Button>
             </div>
           )}
         </>
       )}
 
-      {/* Purge confirmation modal */}
-      <Modal
+      <ConfirmDialog
         open={purgeTarget !== null}
-        onClose={() => setPurgeTarget(null)}
+        onCancel={() => setPurgeTarget(null)}
+        onConfirm={() => void handlePurgeConfirm()}
         title="Purge DLQ entries?"
-        maxWidth={420}
-        footer={
-          <>
-            <button
-              onClick={() => setPurgeTarget(null)}
-              style={cancelBtnStyle}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={() => void handlePurgeConfirm()}
-              style={saveBtnStyle(false)}
-            >
-              Purge
-            </button>
-          </>
-        }
+        tone="destructive"
+        confirmLabel="Purge"
+        body={`This permanently deletes ${purgeTarget?.length ?? 0} ${plural(purgeTarget?.length ?? 0)} from the dead letter queue. The events will not be reprocessed.`}
       >
-        <p style={{ margin: 0 }}>
-          This will permanently delete{' '}
-          <strong>{purgeTarget?.length ?? 0}</strong> entr
-          {purgeTarget?.length === 1 ? 'y' : 'ies'} from the dead letter queue.
-          This action cannot be undone. The events will not be reprocessed.
-        </p>
-      </Modal>
+        {purgeEntries.length > 0 && (
+          <div className="mt-3 flex max-h-72 flex-col gap-3 overflow-y-auto" data-testid="dlq-purge-preview">
+            {purgeEntries.slice(0, 5).map((entry) => {
+              const run = runRetriggerPayload(entry);
+              return (
+                <div key={entry.id} className="flex flex-col gap-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
+                    <Chip mono size="xs" tone="neutral">{entry.eventType || 'unknown'}</Chip>
+                    {run && <span className="font-mono">{run.pipelineId}</span>}
+                    {run?.error?.nodeId && <span className="font-mono">step {run.error.nodeId}</span>}
+                  </div>
+                  <CodeBlock
+                    language="json"
+                    code={prettyJson(run ? run.triggerPayload ?? {} : entry.payload)}
+                    ariaLabel={`Payload of ${entry.id}`}
+                  />
+                </div>
+              );
+            })}
+            {purgeEntries.length > 5 && (
+              <span className="text-xs text-text-tertiary">and {purgeEntries.length - 5} more</span>
+            )}
+          </div>
+        )}
+      </ConfirmDialog>
     </div>
   );
 }
