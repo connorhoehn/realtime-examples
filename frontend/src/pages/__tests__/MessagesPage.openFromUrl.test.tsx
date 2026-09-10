@@ -119,10 +119,31 @@ describe('the side panel from the URL', () => {
   });
 
   it('opens a generic ?panel=<kind>:<id> and says so when nothing renders that kind', async () => {
-    renderAt('/social/chat?channel=general&panel=graph:g-1');
+    renderAt('/social/chat?channel=general&panel=trace:t-1');
     await waitFor(() => expect(screen.getByTestId('chat-side-panel')).toBeInTheDocument());
-    expect(screen.getByTestId('chat-side-panel-empty')).toHaveTextContent('graph');
+    expect(screen.getByTestId('chat-side-panel-empty')).toHaveTextContent('trace');
     expect(screen.queryByTestId('chat-side-document')).toBeNull();
+  });
+
+  // A server command's `result: { kind: 'panel', panel: { kind: 'graph', id } }`
+  // lands here as `?panel=graph:<id>`; the graph kind has a renderer, fed by
+  // platform-api's panels route with the panel id in the path.
+  it('renders ?panel=graph:<id> through the graph renderer, loaded from platform-api by id', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (String(input).includes('/api/chat/panels/graph/')) {
+        return new Response(JSON.stringify({ title: 'Experts', query: 'redis', people: [{ id: 'dev-frank', name: 'Frank Davis', tags: ['redis'] }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    try {
+      renderAt('/social/chat?channel=general&panel=graph:g-1');
+      await waitFor(() => expect(screen.getByTestId('chat-graph-panel-people')).toBeInTheDocument());
+      expect(screen.queryByTestId('chat-side-panel-empty')).toBeNull();
+      const urls = fetchMock.mock.calls.map((c) => String(c[0]));
+      expect(urls.some((u) => u.endsWith('/api/chat/panels/graph/g-1'))).toBe(true);
+    } finally {
+      fetchMock.mockRestore();
+    }
   });
 
   it('shows no panel when the URL names none', async () => {

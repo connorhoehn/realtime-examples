@@ -43,11 +43,12 @@ import {
   type ChatCommandOutcome,
   type ChatCommandScopeContext,
   type ChatSidePanelRef,
-  type ChatSidePanelRenderers,
   type ComposerArgumentItem,
   type ComposerCommand,
 } from '@connorhoehn/ui-components/social';
 import { buildAppChatCommands } from '../chat/commands';
+import { useServerChatCommands } from '../chat/commands/serverCommands';
+import { buildAppSidePanelRenderers } from '../chat/sidePanels';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
@@ -83,7 +84,6 @@ import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { SplitPane } from '@connorhoehn/ui-components';
-import { ChatSideDocument } from '../components/social/ChatSideDocument';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -247,28 +247,27 @@ export function conversationPath(channel: string, me: string): string {
 const CHAT_DOCK_ID = 'chat-canvas';
 
 /**
- * What can open BESIDE the conversation, by kind. `document` is the app's;
- * an embedding project nests its own `ChatSidePanelProvider` to add kinds
- * (a search graph, a run trace) and its commands open them the same way.
- * The frame — title, Open full page, close — is the library's, so the body
- * renders frameless and reports its live title into the frame.
- */
-const SIDE_PANEL_RENDERERS: ChatSidePanelRenderers = {
-  document: (panel, api) => (
-    <ChatSideDocument documentId={panel.id} onClose={api.close} frameless onTitleChange={api.setTitle} />
-  ),
-};
-
-/**
  * The conversation page, under the two registries its body reads: the slash
  * commands (`useChatCommands` / `useRunChatCommand`) and the side-panel
  * renderers. The body registers the app's own commands into this layer; a
  * host mounting the page under providers of its own adds to both.
+ *
+ * What can open BESIDE the conversation, by kind, is `buildAppSidePanelRenderers`
+ * (src/chat/sidePanels.tsx): the app's document, and the library's graph fed
+ * by platform-api — so a run whose result is `{ kind: 'panel', panel: { kind:
+ * 'graph', id } }` opens as a picture through `?panel=graph:<id>`. An
+ * embedding project nests its own `ChatSidePanelProvider` to add kinds.
  */
 export function MessagesPage() {
+  const identity = useIdentityContext();
+  const navigate = useNavigate();
+  const renderers = useMemo(
+    () => buildAppSidePanelRenderers({ apiBaseUrl: PLATFORM_API_URL, idToken: identity.idToken, navigate: (path) => navigate(path) }),
+    [identity.idToken, navigate],
+  );
   return (
     <ChatCommandProvider>
-      <ChatSidePanelProvider renderers={SIDE_PANEL_RENDERERS}>
+      <ChatSidePanelProvider renderers={renderers}>
         <MessagesPageBody />
       </ChatSidePanelProvider>
     </ChatCommandProvider>
@@ -1373,7 +1372,7 @@ function MessagesPageBody() {
   // applying it. platform-api applies the decision to the document as a
   // second run (`applyServerSide`), and the `pipeline.run.reviewed` frame
   // settles the card — nothing is set optimistically here either.
-  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: AgentRunSuggestion) => {
+  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: Pick<AgentRunSuggestion, 'key' | 'documentId'>) => {
     if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
     const run = agentRuns.find((r) => r.runId === runId);
     const documentId = suggestion.documentId ?? run?.documentId;
@@ -1382,8 +1381,6 @@ function MessagesPageBody() {
       .then(() => toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
       .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
   }, [agentRuns, identity.idToken, identity.displayName, toast]);
-  // TODO(uic ≥ 2.235): pass as `onReviewRun` to ChatPanel once the installed ChatPanel has the prop (2.234.0 does not).
-  void reviewRunDecision;
   // The composer's view of the registry: every command, out-of-scope ones
   // listed disabled with the reason as their hint. Memoised on the scope, or
   // the command bar would flicker with every message.
@@ -1683,6 +1680,13 @@ function MessagesPageBody() {
     conversationName: () => conversationNameRef.current,
   }), [hasDocuments]);
   useRegisterChatCommands(appCommands);
+  // The second layer, beneath the app's: every command platform-api lists
+  // that the app does not already spell (`/search` from a server plugin) gets
+  // a generic command whose run posts to the same dispatcher. A project that
+  // only ships a server plugin sees its trigger in the composer with no
+  // client code.
+  const serverCommands = useServerChatCommands({ apiBaseUrl: PLATFORM_API_URL, idToken: identity.idToken, deps: { existing: appCommands, documentsAvailable: hasDocuments } });
+  useRegisterChatCommands(serverCommands);
 
   // A chat notification for some other thread means new activity — bump
   // the list so previews/ordering stay fresh without waiting for the poll.
@@ -2023,6 +2027,7 @@ function MessagesPageBody() {
                     fill
                     agentRunStatus={agentRunStatus}
                     onDecideRun={decideRun}
+                    onReviewRun={reviewRunDecision}
                     onOpenResult={openRunResult}
                     onOpenRun={(runId) => {
                       const run = agentRuns.find((r) => r.runId === runId);

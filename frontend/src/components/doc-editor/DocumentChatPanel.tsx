@@ -352,7 +352,7 @@ function RoomChatThread({
   // Accept / Reject the suggestions a completed run left in THIS document;
   // platform-api applies the decision as a second run and the reviewed frame
   // settles the card.
-  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: AgentRunSuggestion) => {
+  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: Pick<AgentRunSuggestion, 'key' | 'documentId'>) => {
     if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
     const run = agentRuns.find((r) => r.runId === runId);
     const targetDocumentId = suggestion.documentId ?? run?.documentId ?? documentId;
@@ -361,8 +361,6 @@ function RoomChatThread({
       .then(() => toastApi?.toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
   }, [agentRuns, idToken, displayName, documentId, toastApi]);
-  // TODO(uic ≥ 2.235): pass as `onReviewRun` to ChatPanel once the installed ChatPanel has the prop (2.234.0 does not).
-  void reviewRunDecision;
 
   // ── Slash commands ───────────────────────────────────────────────────
   //
@@ -449,6 +447,7 @@ function RoomChatThread({
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
         agentRunStatus={agentRunStatus}
         onDecideRun={decideRun}
+        onReviewRun={reviewRunDecision}
         onOpenResult={openRunResult}
         onOpenRun={(runId) => {
           const run = agentRuns.find((r) => r.runId === runId);

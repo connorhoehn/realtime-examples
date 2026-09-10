@@ -21,6 +21,8 @@ import { diagramCommand } from './diagramCommand';
 export type { AppChatCommandDeps, ChatCommandDocsDomain } from './deps';
 export { openDocumentId } from './deps';
 export { dispatchServerCommand, normalizeCard, triggerSlug } from './dispatch';
+export { useServerChatCommands, serverChatCommands, serverChatCommand, fetchServerChatCommands, parseServerChatCommands } from './serverCommands';
+export type { ServerChatCommandInfo, UseServerChatCommandsOptions } from './serverCommands';
 export { docCommand, openCommand, createCommand, shareCommand, callCommand, transformCommand, summarizeCommand, diagramCommand };
 export { parseDiagramText } from './diagramCommand';
 

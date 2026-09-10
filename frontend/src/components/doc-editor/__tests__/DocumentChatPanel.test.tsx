@@ -26,6 +26,16 @@ const h = vi.hoisted(() => ({
   send: vi.fn(),
   loadHistory: vi.fn(),
   messages: [] as Array<Record<string, unknown>>,
+  /** What the run-status hook reports per run; the library's own suite covers how it gets there. */
+  runStatus: {} as Record<string, unknown>,
+}));
+
+// The card's status comes from realtime-modules' usePipelineRunStatus through
+// the app's adapter; here it is set directly so the card can be put into the
+// "suggested, awaiting review" state without a socket.
+vi.mock('@connorhoehn/realtime-modules/client/pipelines', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  usePipelineRunStatus: () => (runId: string) => h.runStatus[runId],
 }));
 
 vi.mock('../../../hooks/useChat', () => ({
@@ -89,6 +99,7 @@ const base = {
 beforeEach(() => {
   h.calls.length = 0;
   h.messages = [];
+  h.runStatus = {};
   h.send.mockClear();
   h.loadHistory.mockClear();
 });
@@ -225,6 +236,37 @@ describe('DocumentChatPanel', () => {
     // provider) and neither the room nor platform-api hears about it.
     expect(h.send).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockRestore();
+  });
+
+  // A run that SUGGESTED its edit: the card says how many changes and offers
+  // Accept / Reject; the decision goes to the run's review route with the
+  // document the suggestions live in and server-side apply asked for. Once
+  // the review lands the card names the reviewer and the buttons are gone.
+  it('reviews a suggested edit from the card: "N changes suggested" → Accept → the review route, then "Rejected by Grace"', async () => {
+    h.messages = [{
+      id: 'm-run', clientId: 'c-2', displayName: 'Ada', content: '/doc tighten the intro', timestamp: '',
+      metadata: { kind: 'agent-run', command: '/doc', instruction: 'tighten the intro', runId: 'r-9', pipelineId: 'document-agent-edit', documentId: 'doc-7', agentName: 'Haiku' },
+    }];
+    h.runStatus = { 'r-9': { phase: 'completed', suggestion: { key: 'agent:haiku@r-9', documentId: 'doc-7', applied: 3 } } };
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      runId: 'r-9', pipelineId: 'document-agent-edit', review: { decision: 'accept', by: 'u-ada', byName: 'Ada', at: 't', suggestionKey: 'agent:haiku@r-9', documentId: 'doc-7' },
+    }), { status: 200 }));
+
+    const view = render(<DocumentChatPanel {...base} channel="room:design" roomName="design" documentId="doc-7" idToken="tok" />);
+    expect(screen.getByTestId('agent-run-card-detail')).toHaveTextContent('3 changes suggested');
+    fireEvent.click(screen.getByTestId('agent-run-card-accept'));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/api\/pipelines\/document-agent-edit\/runs\/r-9\/review$/);
+    expect(JSON.parse(String(init.body))).toEqual({ decision: 'accept', suggestionKey: 'agent:haiku@r-9', documentId: 'doc-7', byName: 'Ada', applyServerSide: true });
+
+    // The reviewed frame settles the card: the status now carries the review.
+    h.runStatus = { 'r-9': { phase: 'completed', suggestion: { key: 'agent:haiku@r-9', documentId: 'doc-7', applied: 3 }, review: { decision: 'reject', by: 'u-grace', byName: 'Grace', at: 't' } } };
+    view.rerender(<DocumentChatPanel {...base} channel="room:design" roomName="design" documentId="doc-7" idToken="tok" />);
+    expect(screen.getByTestId('agent-run-card-detail')).toHaveTextContent(/rejected by grace/i);
+    expect(screen.queryByTestId('agent-run-card-accept')).toBeNull();
     fetchMock.mockRestore();
   });
 
