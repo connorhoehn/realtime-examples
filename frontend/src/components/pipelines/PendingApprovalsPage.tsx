@@ -22,6 +22,7 @@ import {
 } from './hooks/usePendingApprovals';
 import { loadPipeline } from './persistence/pipelineStorage';
 import { getPipelineRun } from '../../api/pipelineRuns';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
 import {
@@ -567,7 +568,7 @@ export default function PendingApprovalsPage() {
       // the gateway doesn't bridge through to platform-api's PipelineModule —
       // approvals never actually persisted. Fire-and-forget; if it fails the
       // optimistic card snaps back via the next pendingApprovals refresh.
-      void fetch(`/api/pipelines/${encodeURIComponent(runId)}/approvals`, {
+      void fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(runId)}/approvals`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },

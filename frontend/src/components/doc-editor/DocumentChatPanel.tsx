@@ -63,7 +63,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { RichChatSurface } from '../social/RichChatSurface';
-import { requestAgentEdit, useAgentRunStatus } from '../../hooks/useAgentRunStatus';
+import { approveRun, requestAgentEdit, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
@@ -309,6 +309,15 @@ function RoomChatThread({
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
+  // Approve / Reject on a card whose run paused for a big edit; the frames confirm the decision.
+  const decideRun = useCallback((runId: string, decision: AgentRunDecision) => {
+    if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
+    const stepId = agentRunStatus(runId)?.approvalStepId ?? 'approve';
+    void approveRun(idToken, { runId, stepId, decision })
+      .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
+  }, [agentRunStatus, idToken, toastApi]);
+  // TODO(uic ≥ 2.233): the installed ui-components predates `awaiting_approval` / `onDecideRun`; drop these once repinned.
+  const agentRunProps = { agentRunStatus, onDecideRun: decideRun } as Record<string, unknown>;
   const composerCommands = useMemo(() => [{
     trigger: '/doc',
     label: 'Edit this document with Haiku',
@@ -366,7 +375,7 @@ function RoomChatThread({
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
-        agentRunStatus={agentRunStatus}
+        {...agentRunProps}
         onOpenRun={(runId) => {
           const run = agentRuns.find((r) => r.runId === runId);
           navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);

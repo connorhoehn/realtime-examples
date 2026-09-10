@@ -4,17 +4,34 @@
 // Live from the gateway's `pipeline:event` frames (subscribed per run), and
 // once from platform-api on mount so a reader who opens the conversation
 // after the fact still sees "Updated" rather than a card stuck on "Received".
+// A run that paused for approval says so, names the step a decision goes to,
+// and a step that is retrying is narrated as one.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AgentRunStatus } from '@connorhoehn/ui-components/social';
+import type { AgentRunStatus as UicAgentRunStatus } from '@connorhoehn/ui-components/social';
 import { useWebSocketContextOptional } from '../contexts/WebSocketContext';
 import type { GatewayMessage } from '../types/gateway';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
+/**
+ * The card's status, with the two phases and the approval step that landed
+ * in ui-components after 2.231.0. Structurally the library's type once the
+ * repin lands; until then the call sites cast.
+ * TODO(uic ≥ 2.232): replace with the library's `AgentRunStatus`.
+ */
+export interface AgentRunStatus extends Omit<UicAgentRunStatus, 'phase'> {
+  phase: UicAgentRunStatus['phase'] | 'awaiting_approval' | 'rejected';
+  approvalStepId?: string;
+}
+
+export type AgentRunDecision = 'approve' | 'reject';
+
 const STEP_LABELS: Record<string, string> = {
-  // document-agent-edit — the narration people see while it runs
+  // document-agent-edit / document-transform — the narration people see while it runs
   read: 'Reading the document…',
   plan: 'Deciding what to change (Haiku)…',
+  review: 'Checking the plan',
+  approve: 'Waiting for approval',
   apply: 'Applying the edit as a collaborator…',
   // recording-finalize
   resolve: 'Finding the call',
@@ -26,8 +43,27 @@ const STEP_LABELS: Record<string, string> = {
   transcribe: 'Transcribing the audio',
   'merge-reactions': 'Merging reactions',
   store: 'Storing the transcript',
+  summarize: 'Summarising the call (Haiku)…',
+  'store-summary': 'Storing the summary',
   publish: 'Publishing the transcript',
+  // conversation-summarize
+  'read-history': 'Reading the conversation',
 };
+
+/** Steps whose ids collide across pipelines read differently per pipeline. */
+const PIPELINE_STEP_LABELS: Record<string, Record<string, string>> = {
+  'conversation-summarize': { plan: 'Writing the summary (Haiku)…', apply: 'Writing the page as a collaborator…', publish: 'Posting to the conversation' },
+  'diagram-generate': { plan: 'Sketching the diagram (Haiku)…', apply: 'Drawing the board', publish: 'Posting to the conversation' },
+};
+
+export function stepLabelFor(stepId: string, pipelineId?: string): string {
+  return (pipelineId ? PIPELINE_STEP_LABELS[pipelineId]?.[stepId] : undefined) ?? STEP_LABELS[stepId] ?? stepId;
+}
+
+/** "Retrying — attempt 2 of 3", or without the "of 3" when the budget is not known. */
+export function retryLabel(attemptNumber: number, maxAttempts?: number): string {
+  return `Retrying — attempt ${attemptNumber}${typeof maxAttempts === 'number' && maxAttempts > 0 ? ` of ${maxAttempts}` : ''}`;
+}
 
 export interface AgentRunRef { runId: string; pipelineId: string }
 
@@ -43,6 +79,19 @@ export async function requestAgentEdit(idToken: string, input: { documentId: str
     throw new Error(body.error || body.message || `Could not start the edit (${res.status})`);
   }
   return (await res.json()) as { runId: string; pipelineId: string; documentId: string; agent: { userId: string; displayName: string } };
+}
+
+/** Approve or reject the step a run is waiting on. Resolves when platform-api has recorded it. */
+export async function approveRun(idToken: string, input: { runId: string; stepId: string; decision: AgentRunDecision; comment?: string }): Promise<void> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(input.runId)}/approvals`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+    body: JSON.stringify({ stepId: input.stepId, decision: input.decision, ...(input.comment ? { comment: input.comment } : {}) }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw new Error(body.error || body.message || `Could not ${input.decision} the run (${res.status})`);
+  }
 }
 
 /**
@@ -69,6 +118,93 @@ function outputsOfContext(output: unknown): Record<string, unknown> | undefined 
   return (o.steps as Record<string, unknown> | undefined) ?? o;
 }
 
+/** Why the run paused, as the review step said it. */
+function approvalReason(context: Record<string, unknown> | undefined, outputs: Record<string, unknown> | undefined): string | undefined {
+  const review = ((outputs?.review ?? {}) as Record<string, unknown>);
+  if (typeof review.reason === 'string' && review.reason) return review.reason;
+  return typeof context?.reason === 'string' && context.reason ? context.reason : undefined;
+}
+
+/** "Rejected by Grace" when the decision names someone; a timeout or a nameless record is just "Rejected". */
+function rejectedDetail(rejection: unknown): string {
+  const r = (rejection ?? {}) as { userId?: unknown; displayName?: unknown; comment?: unknown };
+  const who = typeof r.displayName === 'string' && r.displayName ? r.displayName : (typeof r.userId === 'string' && r.userId && r.userId !== 'system:timeout' ? r.userId : undefined);
+  const base = who ? `Rejected by ${who}` : (r.userId === 'system:timeout' ? 'Rejected — nobody approved in time' : 'Rejected');
+  return typeof r.comment === 'string' && r.comment ? `${base} — ${r.comment}` : base;
+}
+
+const TERMINAL = new Set<AgentRunStatus['phase']>(['completed', 'failed', 'rejected']);
+
+type Step = { stepId?: string; nodeId?: string; status?: string; output?: unknown; attempts?: Array<{ attemptNumber?: number; error?: string }> };
+type Snapshot = {
+  status?: string;
+  currentStepIds?: string[];
+  steps?: Step[] | Record<string, Step>;
+  error?: { message?: string } | string;
+  context?: Record<string, unknown>;
+  rejection?: unknown;
+  pipelineDefinitionSnapshot?: { nodes?: Array<{ id: string; data?: { retryPolicy?: { maxAttempts?: number } } }> };
+};
+
+/** The card's status from a run snapshot; `undefined` when the snapshot says nothing new (pending). */
+export function statusFromSnapshot(snap: Snapshot, prev?: AgentRunStatus, pipelineId?: string): AgentRunStatus | undefined {
+  const status = String(snap.status ?? '');
+  // The snapshot keys steps by node id; older shapes carried an array.
+  const stepList: Step[] = Array.isArray(snap.steps) ? snap.steps : Object.entries(snap.steps ?? {}).map(([id, st]) => ({ stepId: id, ...st }));
+  const outputs = Object.fromEntries(stepList.map((s) => [s.stepId ?? s.nodeId ?? '', s.output]));
+  if (status === 'completed') return { phase: 'completed', detail: detailFor(outputs) ?? 'Done' };
+  if (status === 'rejected') return { phase: 'rejected', detail: rejectedDetail(snap.rejection) };
+  if (status === 'failed' || status === 'cancelled') return { phase: 'failed', detail: typeof snap.error === 'string' ? snap.error : snap.error?.message ?? 'The run failed' };
+  if (status === 'awaiting_approval') {
+    const step = stepList.find((s) => s.status === 'awaiting') ?? stepList.find((s) => (s.stepId ?? s.nodeId) === 'approve');
+    return { phase: 'awaiting_approval', approvalStepId: step?.stepId ?? step?.nodeId ?? 'approve', detail: approvalReason(snap.context, outputs) };
+  }
+  if (status === 'running') {
+    // The run store knows which step is in flight — narrate it, and a retry as a retry.
+    const currentId = snap.currentStepIds?.[0] ?? stepList.find((s) => s.status === 'running')?.stepId;
+    const current = currentId ? stepList.find((s) => (s.stepId ?? s.nodeId) === currentId) : undefined;
+    const attempts = current?.attempts ?? [];
+    const latest = attempts.length > 0 ? attempts[attempts.length - 1]?.attemptNumber ?? attempts.length : 0;
+    if (currentId && latest > 1) {
+      const max = snap.pipelineDefinitionSnapshot?.nodes?.find((n) => n.id === currentId)?.data?.retryPolicy?.maxAttempts;
+      return { phase: 'running', stepLabel: `${stepLabelFor(currentId, pipelineId)} · ${retryLabel(latest, max)}` };
+    }
+    return { phase: 'running', stepLabel: currentId ? stepLabelFor(currentId, pipelineId) : prev?.stepLabel };
+  }
+  return undefined;
+}
+
+/** The card's status after one live frame; `undefined` when the frame is not about the card. */
+export function statusFromEvent(eventType: string | undefined, p: Record<string, unknown>, prev: AgentRunStatus | undefined, pipelineId?: string): AgentRunStatus | undefined {
+  const stepId = typeof p.stepId === 'string' ? p.stepId : '';
+  switch (eventType) {
+    case 'pipeline.run.started': return { phase: 'running' };
+    case 'pipeline.step.started': return { phase: 'running', stepLabel: stepLabelFor(stepId, pipelineId) };
+    case 'pipeline.step.attempt.started': {
+      const n = typeof p.attemptNumber === 'number' ? p.attemptNumber : 1;
+      if (n <= 1) return undefined;
+      return { phase: 'running', stepLabel: `${stepLabelFor(stepId, pipelineId)} · ${retryLabel(n, typeof p.maxAttempts === 'number' ? p.maxAttempts : undefined)}` };
+    }
+    case 'pipeline.approval.requested':
+      return { phase: 'awaiting_approval', approvalStepId: stepId || 'approve', detail: prev?.detail };
+    case 'pipeline.step.completed': {
+      if (stepId === 'review') {
+        const out = (p.output ?? {}) as Record<string, unknown>;
+        // The review's reason is what the approval card will say; keep it around for the request frame.
+        return out.needsApproval === true ? { phase: 'running', stepLabel: stepLabelFor('approve', pipelineId), detail: typeof out.reason === 'string' ? out.reason : undefined } : undefined;
+      }
+      if (stepId === 'apply' || stepId === 'publish' || stepId === 'announce') return { phase: 'running', stepLabel: 'Finishing', detail: detailFor({ [stepId]: p.output }) };
+      return undefined;
+    }
+    case 'pipeline.run.completed':
+      if (p.status === 'rejected') return { phase: 'rejected', detail: rejectedDetail(p.rejection) };
+      return { phase: 'completed', detail: (prev?.phase === 'running' ? prev.detail : undefined) ?? detailFor(outputsOfContext(p.output)) ?? 'Done' };
+    case 'pipeline.run.failed':
+    case 'pipeline.step.failed': return { phase: 'failed', detail: typeof p.error === 'string' ? p.error : 'The run failed' };
+    default: return undefined;
+  }
+}
+
 export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string | null): (runId: string) => AgentRunStatus | undefined {
   const socket = useWebSocketContextOptional();
   const sendMessage = socket?.sendMessage;
@@ -91,20 +227,11 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
       const m = msg as GatewayMessage & { eventType?: string; payload?: Record<string, unknown> };
       const p = m.payload ?? {};
       const runId = typeof p.runId === 'string' ? p.runId : null;
-      if (!runId || !runs.some((r) => r.runId === runId)) return;
+      const run = runId ? runs.find((r) => r.runId === runId) : undefined;
+      if (!runId || !run) return;
       setStatuses((prev) => {
-        const cur = prev[runId];
-        switch (m.eventType) {
-          case 'pipeline.run.started': return { ...prev, [runId]: { phase: 'running' } };
-          case 'pipeline.step.started': return { ...prev, [runId]: { phase: 'running', stepLabel: STEP_LABELS[String(p.stepId)] ?? String(p.stepId) } };
-          case 'pipeline.step.completed':
-            if (p.stepId === 'apply' || p.stepId === 'publish' || p.stepId === 'announce') return { ...prev, [runId]: { phase: 'running', stepLabel: 'Finishing', detail: detailFor({ [String(p.stepId)]: p.output }) } };
-            return prev;
-          case 'pipeline.run.completed': return { ...prev, [runId]: { phase: 'completed', detail: cur?.detail ?? detailFor(outputsOfContext(p.output)) ?? 'Done' } };
-          case 'pipeline.run.failed':
-          case 'pipeline.step.failed': return { ...prev, [runId]: { phase: 'failed', detail: typeof p.error === 'string' ? p.error : 'The run failed' } };
-          default: return prev;
-        }
+        const next = statusFromEvent(m.eventType, p, prev[runId], run.pipelineId);
+        return next ? { ...prev, [runId]: next } : prev;
       });
     });
     return () => {
@@ -124,22 +251,11 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
         try {
           const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(r.pipelineId)}/runs/${encodeURIComponent(r.runId)}`, { headers: { Authorization: `Bearer ${idToken}` } });
           if (!res.ok) return;
-          type Step = { stepId?: string; nodeId?: string; status?: string; output?: unknown };
-          const snap = (await res.json()) as { status?: string; currentStepIds?: string[]; steps?: Step[] | Record<string, Step>; error?: { message?: string } | string };
-          const status = String(snap.status ?? '');
-          // The snapshot keys steps by node id; older shapes carried an array.
-          const stepList: Step[] = Array.isArray(snap.steps) ? snap.steps : Object.entries(snap.steps ?? {}).map(([id, st]) => ({ stepId: id, ...st }));
-          const outputs = Object.fromEntries(stepList.map((s) => [s.stepId ?? s.nodeId ?? '', s.output]));
+          const snap = (await res.json()) as Snapshot;
           setStatuses((prev) => {
-            if (prev[r.runId]?.phase === 'completed' || prev[r.runId]?.phase === 'failed') return prev;
-            if (status === 'completed') return { ...prev, [r.runId]: { phase: 'completed', detail: detailFor(outputs) ?? 'Done' } };
-            if (status === 'failed' || status === 'cancelled') return { ...prev, [r.runId]: { phase: 'failed', detail: typeof snap.error === 'string' ? snap.error : snap.error?.message ?? 'The run failed' } };
-            if (status === 'running') {
-              // The run store knows which step is in flight — narrate it.
-              const current = snap.currentStepIds?.[0] ?? stepList.find((s) => s.status === 'running')?.stepId;
-              return { ...prev, [r.runId]: { phase: 'running', stepLabel: current ? (STEP_LABELS[current] ?? current) : prev[r.runId]?.stepLabel } };
-            }
-            return prev;
+            if (TERMINAL.has(prev[r.runId]?.phase as AgentRunStatus['phase'])) return prev;
+            const next = statusFromSnapshot(snap, prev[r.runId], r.pipelineId);
+            return next ? { ...prev, [r.runId]: next } : prev;
           });
         } catch { /* the live frames still tell the story */ }
       })();
@@ -152,7 +268,7 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
   // has started, a reconnect drops one), and the run store is the truth.
   useEffect(() => {
     if (!idToken) return;
-    const pending = runs.filter((r) => { const p = statuses[r.runId]?.phase; return p !== 'completed' && p !== 'failed'; });
+    const pending = runs.filter((r) => !TERMINAL.has(statuses[r.runId]?.phase as AgentRunStatus['phase']));
     if (pending.length === 0) return;
     const timer = setInterval(() => {
       for (const r of pending) fetched.current.delete(r.runId);

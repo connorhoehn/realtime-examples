@@ -1,5 +1,6 @@
 // frontend/src/api/__tests__/pipelineDLQ.test.ts
 
+import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { listDLQEntries, redriveDLQEntries, purgeDLQEntries } from '../pipelineDLQ';
 
@@ -25,7 +26,7 @@ describe('listDLQEntries()', () => {
     );
     await listDLQEntries();
     const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/pipelines/dlq');
+    expect(url).toBe(`${PLATFORM_API_URL}/api/pipelines/dlq`);
   });
 
   it('appends limit and cursor query params', async () => {
@@ -75,7 +76,7 @@ describe('redriveDLQEntries()', () => {
     );
     await redriveDLQEntries(['m1']);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/pipelines/dlq/redrive');
+    expect(url).toBe(`${PLATFORM_API_URL}/api/pipelines/dlq/redrive`);
     expect(init.method).toBe('POST');
   });
 
@@ -147,7 +148,7 @@ describe('purgeDLQEntries()', () => {
     );
     await purgeDLQEntries(['m1']);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/pipelines/dlq/purge');
+    expect(url).toBe(`${PLATFORM_API_URL}/api/pipelines/dlq/purge`);
     expect(init.method).toBe('POST');
   });
 

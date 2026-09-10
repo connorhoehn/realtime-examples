@@ -4,6 +4,8 @@
 // Backend: GET /api/pipelines/dlq, POST /api/pipelines/dlq/redrive,
 // POST /api/pipelines/dlq/purge
 
+import { PLATFORM_API_URL } from '../utils/platformApi';
+
 export interface DLQEntry {
   messageId: string;
   eventType: string;
@@ -44,7 +46,7 @@ export async function listDLQEntries(options?: {
   if (options?.errorKind) params.set('errorKind', options.errorKind);
   if (options?.sinceMs) params.set('sinceMs', String(options.sinceMs));
 
-  const url = `/api/pipelines/dlq${params.toString() ? `?${params}` : ''}`;
+  const url = `${PLATFORM_API_URL}/api/pipelines/dlq${params.toString() ? `?${params}` : ''}`;
 
   const res = await fetch(url, {
     headers: { 'Content-Type': 'application/json' },
@@ -70,7 +72,7 @@ export async function redriveDLQEntries(
   ids: string[],
   options?: { resetAttempts?: boolean; preview?: boolean },
 ): Promise<DLQRedriveResponse> {
-  const res = await fetch('/api/pipelines/dlq/redrive', {
+  const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/dlq/redrive`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',
@@ -96,7 +98,7 @@ export async function purgeDLQEntries(
   ids: string[],
   options?: { preview?: boolean },
 ): Promise<DLQPurgeResponse> {
-  const res = await fetch('/api/pipelines/dlq/purge', {
+  const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/dlq/purge`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     credentials: 'include',

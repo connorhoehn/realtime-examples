@@ -26,7 +26,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
-import { requestAgentEdit, useAgentRunStatus } from '../hooks/useAgentRunStatus';
+import { approveRun, requestAgentEdit, useAgentRunStatus, type AgentRunDecision } from '../hooks/useAgentRunStatus';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
   ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
@@ -1262,6 +1262,17 @@ export function MessagesPage() {
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
+  // Approve / Reject on a card whose run paused for a big edit. The status
+  // names the approval step; the run store confirms the decision through the
+  // same frames that move the card, so nothing is set optimistically here.
+  const decideRun = useCallback((runId: string, decision: AgentRunDecision) => {
+    if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
+    const stepId = agentRunStatus(runId)?.approvalStepId ?? 'approve';
+    void approveRun(identity.idToken, { runId, stepId, decision })
+      .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
+  }, [agentRunStatus, identity.idToken, toast]);
+  // TODO(uic ≥ 2.233): the installed ui-components predates `awaiting_approval` / `onDecideRun`; drop these once repinned.
+  const agentRunProps = { agentRunStatus, onDecideRun: decideRun } as Record<string, unknown>;
   // Stable across renders, or the composer bar would flicker with every message.
   const composerCommands = useMemo(() => [{
     trigger: '/doc',
@@ -1871,7 +1882,7 @@ export function MessagesPage() {
                 >
                   <ChatPanel
                     fill
-                    agentRunStatus={agentRunStatus}
+                    {...agentRunProps}
                     onOpenRun={(runId) => {
                       const run = agentRuns.find((r) => r.runId === runId);
                       navigate(`/pipelines/${encodeURIComponent(run?.pipelineId ?? 'document-agent-edit')}/runs/${encodeURIComponent(runId)}`);

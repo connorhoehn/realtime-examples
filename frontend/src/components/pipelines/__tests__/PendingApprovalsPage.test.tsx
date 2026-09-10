@@ -13,6 +13,7 @@
 //     (runId / stepId / explanatory note) when there's nothing to
 //     review yet.
 
+import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import type { ReactNode } from 'react';
 import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
@@ -144,7 +145,7 @@ describe('PendingApprovalsPage submit path', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/pipelines/run-1/approvals');
+    expect(url).toBe(`${PLATFORM_API_URL}/api/pipelines/run-1/approvals`);
     expect(init.method).toBe('POST');
     expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
     expect(JSON.parse(init.body as string)).toEqual({
@@ -167,7 +168,7 @@ describe('PendingApprovalsPage submit path', () => {
 
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe('/api/pipelines/run-2/approvals');
+    expect(url).toBe(`${PLATFORM_API_URL}/api/pipelines/run-2/approvals`);
     expect(JSON.parse(init.body as string)).toEqual({
       stepId: 'approval-1',
       decision: 'reject',
