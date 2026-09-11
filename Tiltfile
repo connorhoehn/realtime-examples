@@ -517,10 +517,15 @@ k8s_yaml(helm(
         # configmaps render env keys from `.{gateway,platformApi}.env`.
         'gateway.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
         'platformApi.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
-        # Vision steps default to the Anthropic SDK transport, which needs
-        # ANTHROPIC_API_KEY. Local-dev pods have no API key — only the
-        # mounted Claude CLI creds — so pin the CLI-spawn transport.
-        'platformApi.env.VISION_CLIENT=cli',
+        # Vision steps use the Anthropic SDK transport against the local
+        # Anthropic-compatible model server on the host (qwen3.6-35b,
+        # multimodal). The SDK honours ANTHROPIC_BASE_URL; the key is a
+        # placeholder the local server ignores. host.docker.internal is the
+        # same hop the SFU and FLUX endpoints use. Set VISION_CLIENT=cli to
+        # fall back to the Claude CLI spawn when that server is down.
+        'platformApi.env.VISION_CLIENT=anthropic',
+        'platformApi.env.ANTHROPIC_BASE_URL=http://host.docker.internal:8080',
+        'platformApi.env.ANTHROPIC_API_KEY=local',
         # image:generate → self-hosted FLUX.2-klein server (Bedrock has no
         # active image-output model). The SSM port-forward lands on the
         # host's loopback:22002; the pod reaches the host via
