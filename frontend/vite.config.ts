@@ -76,6 +76,20 @@ export default defineConfig(() => {
       // import graph from the scanner; anything only it reaches must be
       // named explicitly.
       '@excalidraw/excalidraw',
+      // recharts is imported directly (Chart.tsx, PipelineMetrics.tsx) AND
+      // through ui-components' dist (excluded). Its es6 build default-imports
+      // several es-toolkit COMPAT entries — `import get from 'es-toolkit/compat/get'`
+      // in util/DataUtils.js is the one that crashed — and es-toolkit's compat
+      // dir is CommonJS (`module.exports = require('../dist/...').get`, no
+      // "type":"module"). Served raw as ESM the browser throws
+      //   does not provide an export named 'default' (at DataUtils.js)
+      // Pinning recharts here forces the optimizer to bundle its whole graph,
+      // which generates the CJS→ESM default-interop wrap for the compat
+      // entries. es-toolkit is named too so the compat subpaths it reaches
+      // ONLY through recharts are covered even when the scanner races.
+      'recharts',
+      'es-toolkit',
+      'es-toolkit/compat',
     ],
     exclude: [
       '@connorhoehn/ui-components',
