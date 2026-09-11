@@ -19,6 +19,18 @@
 # --- Configuration ---
 allow_k8s_contexts('colima')
 
+# Build one image at a time. The gateway and platform-api images are both
+# full `npm ci` + `tsc` builds; run concurrently inside an 8 GiB colima VM
+# they exhaust it (measured 2026-09-11: 67 MB free, load 125 on 4 CPUs) and
+# the kernel OOM-kills dockerd. Docker surfaces that as the *misleading*
+# `getDigestFromBuildOutput: Docker is not responding. Maybe Docker is out
+# of disk space?` — it is memory, not disk. Recovery needs a colima restart
+# because the host docker.sock forward does not survive dockerd dying.
+# Serializing costs wall-clock on a cold `tilt up` and nothing after that,
+# since incremental rebuilds touch one image. Raise this only alongside
+# `colima start --memory` (24 GiB was enough for two concurrent builds).
+update_settings(max_parallel_updates=1)
+
 # All workloads land in the `realtime-examples` namespace so multiple
 # project Tilts can coexist on one colima cluster without collisions.
 # Sibling projects (vnl-ads, live-streaming, etc.) own their own namespaces.
@@ -411,8 +423,12 @@ docker_build(
     '../message-queue',
     dockerfile='../message-queue/Dockerfile',
     ssh=['default'],
+    # node_modules is NOT ignored: ../message-queue/Dockerfile is a
+    # prebuilt-artifacts image (`COPY dist` + `COPY node_modules`), so
+    # excluding it from the context fails the build with
+    # `"/node_modules": not found`. Same contract as managed-nosql-store
+    # above. Operator must `npm install` in ../message-queue first.
     ignore=[
-        'node_modules',
         'dist/admin',
         '.git',
         'coverage',
