@@ -9,11 +9,10 @@
 // its own provider to add kinds; these are the two every deployment has.
 
 import { createGraphPanelRenderer, type GraphPanelData } from '@connorhoehn/ui-components/graph';
-import { InlineAlert } from '@connorhoehn/ui-components';
-import { sidePanelToSearch, type AgentRunResult, type ChatSidePanelRef, type ChatSidePanelRenderer, type ChatSidePanelRenderers } from '@connorhoehn/ui-components/social';
+import { createRunPanelRenderer, parseRunPanelId, sidePanelToSearch, type AgentRunResult, type ChatSidePanelRef, type ChatSidePanelRenderers } from '@connorhoehn/ui-components/social';
 import { ChatSideDocument } from '../components/social/ChatSideDocument';
 import { conversationPath } from './conversationPath';
-import { libraryRunPanelRenderer, loadRunPanel, parseRunPanelId, readableSearch, runPagePath, type CreateRunPanelRendererOptions } from './runPanel';
+import { loadRunPanel, readableSearch, runPagePath } from './runPanel';
 
 export interface AppSidePanelRendererOptions {
   /** platform-api origin. */
@@ -72,7 +71,7 @@ export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me =
     // link open THIS rather than leaving for the pipeline page. "Open full
     // run" is the page; "Open chat" is the conversation the run's card was
     // posted in, with the run still beside it.
-    run: runPanelRenderer({
+    run: createRunPanelRenderer({
       load: loadRunPanel({ apiBaseUrl, idToken, commandFor }),
       onOpenFull: (panel) => {
         const ref = parseRunPanelId(panel.id);
@@ -95,23 +94,6 @@ export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me =
 export function runPanelFullPagePath(panel: ChatSidePanelRef): string | null {
   const ref = parseRunPanelId(panel.id);
   return ref ? runPagePath(ref.pipelineId, ref.runId) : null;
-}
-
-// TODO(uic ≥ 2.239): call `createRunPanelRenderer` from `@connorhoehn/ui-components/social`
-// directly once the installed build exports it (2.238.0 does not). Until the
-// repin, a build without it still registers the kind — with a body that says
-// so — rather than an "No view registered for run" empty state.
-function runPanelRenderer(options: CreateRunPanelRendererOptions): ChatSidePanelRenderer {
-  const create = libraryRunPanelRenderer();
-  if (create) return create(options);
-  return (panel) => {
-    const ref = parseRunPanelId(panel.id);
-    return (
-      <div className="p-3" data-testid="chat-run-panel-unavailable" data-pipeline-id={ref?.pipelineId} data-run-id={ref?.runId}>
-        <InlineAlert tone="info">This build cannot show a run beside the chat yet — open it in full instead.</InlineAlert>
-      </div>
-    );
-  };
 }
 
 export default buildAppSidePanelRenderers;

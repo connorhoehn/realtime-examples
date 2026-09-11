@@ -35,6 +35,7 @@ import {
   chatCommandsToComposer,
   parseChatCommand,
   sidePanelFromSearch,
+  parseRunPanelId,
   sidePanelToSearch,
   useChatCommands,
   useRegisterChatCommands,
@@ -50,7 +51,7 @@ import { buildAppChatCommands } from '../chat/commands';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import { buildAppSidePanelRenderers, runPanelFullPagePath } from '../chat/sidePanels';
 import { conversationPath } from '../chat/conversationPath';
-import { parseRunPanelId, runPanelRef } from '../chat/runPanel';
+import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {

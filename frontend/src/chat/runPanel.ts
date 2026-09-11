@@ -23,63 +23,15 @@ import {
   type StepLabelTables,
 } from '@connorhoehn/realtime-modules/client/pipelines';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
-import { agentRunResultFromMetadata, sidePanelToSearch, type ChatSidePanelRef } from '@connorhoehn/ui-components/social';
-import * as social from '@connorhoehn/ui-components/social';
-import type { AgentRunStep } from '@connorhoehn/ui-components/social';
+import {
+  agentRunResultFromMetadata,
+  parseRunPanelId,
+  runPanelId,
+  sidePanelToSearch,
+  type ChatSidePanelRef,
+  type RunPanelData,
+} from '@connorhoehn/ui-components/social';
 import { APP_PIPELINE_STEP_LABELS } from '../hooks/useAgentRunStatus';
-
-// TODO(uic ≥ 2.239): import `RunPanelData`, `CreateRunPanelRendererOptions`,
-// `createRunPanelRenderer`, `parseRunPanelId` and `runPanelId` from
-// `@connorhoehn/ui-components/social` once the installed build exports them
-// (2.238.0 does not). Until the repin these are the library's shapes, spelled
-// here, and the factory is read off the module at runtime.
-export interface RunPanelData {
-  pipelineId: string;
-  runId: string;
-  pipelineName?: string;
-  command?: string;
-  instruction?: string;
-  status: 'received' | 'running' | 'awaiting_approval' | 'completed' | 'rejected' | 'failed';
-  startedAt?: string;
-  completedAt?: string;
-  error?: string;
-  steps: AgentRunStep[];
-  ops?: social.AgentRunOp[];
-  document?: { id: string; title?: string; snippet?: string };
-  result?: social.AgentRunResult;
-  channel?: string;
-  messageId?: string;
-}
-
-export interface CreateRunPanelRendererOptions {
-  load: (panel: ChatSidePanelRef) => Promise<RunPanelData>;
-  onOpenFull: (panel: ChatSidePanelRef, data: RunPanelData) => void;
-  onOpenChat?: (panel: ChatSidePanelRef, data: RunPanelData) => void;
-  onOpenDocument?: (documentId: string) => void;
-  onOpenResult?: (result: social.AgentRunResult) => void;
-  refreshMs?: number;
-  'data-testid'?: string;
-}
-
-type CreateRunPanelRenderer = (options: CreateRunPanelRendererOptions) => social.ChatSidePanelRenderer;
-
-/** The library's factory when the installed build has it; null before the repin. */
-export function libraryRunPanelRenderer(): CreateRunPanelRenderer | null {
-  const fn = (social as unknown as { createRunPanelRenderer?: CreateRunPanelRenderer }).createRunPanelRenderer;
-  return typeof fn === 'function' ? fn : null;
-}
-
-/** `<pipelineId>:<runId>` — the panel id for a run. */
-export function runPanelId(pipelineId: string, runId: string): string {
-  return `${pipelineId}:${runId}`;
-}
-
-/** The two halves of a run panel id, split at the first `:`; null when either half is missing. */
-export function parseRunPanelId(id: string): { pipelineId: string; runId: string } | null {
-  const at = id.indexOf(':');
-  if (at <= 0 || at === id.length - 1) return null;
-  return { pipelineId: id.slice(0, at), runId: id.slice(at + 1) };
-}
 
 /** The full pipeline page for a run. */
 export function runPagePath(pipelineId: string, runId: string): string {

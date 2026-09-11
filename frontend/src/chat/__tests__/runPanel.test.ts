@@ -5,12 +5,10 @@ import type { PipelineRunSnapshot } from '@connorhoehn/realtime-modules/client/p
 import {
   channelFromRunSnapshot,
   loadRunPanel,
-  parseRunPanelId,
   pipelineDefinitionUrl,
   runPagePath,
   runPanelDataFromSnapshot,
   runPanelHref,
-  runPanelId,
   runSnapshotUrl,
 } from '../runPanel';
 
@@ -19,13 +17,6 @@ afterEach(() => vi.restoreAllMocks());
 const conversationPath = (c: string) => `/social/chat/c/${c}`;
 
 describe('run addresses', () => {
-  it('spell the panel id as <pipelineId>:<runId> and read it back at the first colon', () => {
-    expect(runPanelId('call-transcription', 'run-9')).toBe('call-transcription:run-9');
-    expect(parseRunPanelId('call-transcription:run-9')).toEqual({ pipelineId: 'call-transcription', runId: 'run-9' });
-    expect(parseRunPanelId('call-transcription:a:b')).toEqual({ pipelineId: 'call-transcription', runId: 'a:b' });
-    expect(parseRunPanelId('nope')).toBeNull();
-  });
-
   it('open beside the Activity feed when the conversation is not known, and in the conversation when it is', () => {
     expect(runPanelHref('call-transcription', 'run-9')).toBe('/social/chat?panel=run:call-transcription:run-9');
     expect(runPanelHref('call-transcription', 'run-9', { channel: 'room:design', conversationPath }))
@@ -124,6 +115,28 @@ describe('runPanelDataFromSnapshot', () => {
     expect(pending.status).toBe('received');
     expect(pending.steps).toEqual([]);
     expect(pending.pipelineName).toBeUndefined();
+  });
+
+  it('shows the document as the library reads it — no macro YAML, no title heading — and keeps each op\'s block kind', () => {
+    const outline = 'title: Q3 audit plan\n#0 heading(h1): Q3 audit plan\n#1 macro(attachment): name: brief.txt\nsize: 1520\ntype: text/plain\nurl: https://x/brief.txt\n#2 paragraph: The audit covers three offices.\n#3 paragraph: (empty)';
+    const data = runPanelDataFromSnapshot('document-agent-edit', 'r-3', snapshot({
+      trigger: { documentId: 'doc-1', instruction: 'add a divider' },
+      steps: {
+        read: { stepId: 'read', status: 'completed', output: { documentId: 'doc-1', documentTitle: 'Q3 audit plan', documentOutline: outline } },
+        apply: { stepId: 'apply', status: 'completed', output: { documentId: 'doc-1', applied: 3, ops: [
+          { op: 'appendBlock', kind: 'horizontalRule' },
+          { op: 'appendBlock', kind: 'heading', level: 2, text: 'Next steps' },
+          { op: 'insertBlock', index: 1, kind: 'paragraph', text: 'Book the rooms.' },
+        ] } },
+      },
+    }));
+    expect(data.document).toEqual({ id: 'doc-1', title: 'Q3 audit plan', snippet: 'The audit covers three offices.' });
+    expect(data.document?.snippet).not.toMatch(/size: 1520|text\/plain|Q3 audit plan/);
+    expect(data.ops).toEqual([
+      { op: 'appendBlock', kind: 'horizontalRule' },
+      { op: 'appendBlock', kind: 'heading', level: 2, text: 'Next steps' },
+      { op: 'insertBlock', index: 1, kind: 'paragraph', text: 'Book the rooms.' },
+    ]);
   });
 });
 
