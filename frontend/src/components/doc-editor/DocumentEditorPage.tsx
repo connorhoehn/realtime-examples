@@ -681,6 +681,15 @@ function DocumentEditorPageBody({
    * as "not a diagram" renders the page surface and swaps it a moment later.
    */
   const isDiagramDoc = meta?.docShape === 'diagram';
+  // Whether the page has a margin column to dock a panel INTO. Only the
+  // canvas page does (`gutterLead` below). A diagram is schemaVersion 2 too,
+  // so `isCanvas` is true for it — but it is its own surface with no margin,
+  // and gating the floating panels on `!isCanvas` alone left a diagram with
+  // NO form of either: the header's "Chat · #room" and "My Items" buttons
+  // flipped state and rendered nothing. Seen live in a room call: the
+  // document shared into the call was a diagram, and its chat button did
+  // nothing at all.
+  const hasMarginColumn = isCanvas && !isDiagramDoc;
 
   // Where a document can be sent.
   //
@@ -2587,9 +2596,9 @@ function DocumentEditorPageBody({
 
       {/* My mentions & tasks. On a CANVAS this is docked into the margin
           column beside the page (see `gutterLead` above); the floating form
-          survives only for legacy section documents, which have no margin to
-          dock into. */}
-      {showMyItems && !isCanvas && (
+          is for a surface with no margin to dock into — a legacy section
+          document, or a diagram (see `hasMarginColumn`). */}
+      {showMyItems && !hasMarginColumn && (
         <MyMentionsPanel
           items={myItems}
           onNavigateToSection={handleNavigateToSection}
@@ -2599,11 +2608,11 @@ function DocumentEditorPageBody({
 
       {/* The room's conversation. On a CANVAS this is docked into the margin
           column beside the page (see `gutterLead` above); the floating form
-          survives only for legacy section documents, which have no margin to
-          dock into. Floating, it is `position: fixed` at z-60 down the right
+          is for a surface with no margin to dock into — a legacy section
+          document, or a diagram (see `hasMarginColumn`). Floating, it is `position: fixed` at z-60 down the right
           edge and covers the document header's own buttons — including the
           one that opened it. */}
-      {showChat && !isCanvas && (
+      {showChat && !hasMarginColumn && (
         <DocumentChatPanel
           channel={docRoomChannel}
           roomName={docRoomLabel}

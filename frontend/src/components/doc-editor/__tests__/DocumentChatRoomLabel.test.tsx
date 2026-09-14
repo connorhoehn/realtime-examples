@@ -103,6 +103,17 @@ vi.mock('../../../hooks/useDocumentLifecycle', () => ({
   }),
 }));
 
+// The document's SHAPE, settable per test. A diagram is `docShape: 'diagram'`
+// AND reads as a canvas (schemaVersion 2), which is the pair that lost the
+// chat panel — see the last describe.
+const shape = vi.hoisted(() => ({ docShape: undefined as string | undefined, isCanvas: false }));
+vi.mock('../canvas/useIsCanvasDocument', () => ({
+  useIsCanvasDocument: () => shape.isCanvas,
+}));
+// Rendered only with a ydoc, which these tests never have; mocked so the
+// import does not drag Excalidraw into a suite about a chat heading.
+vi.mock('../canvas/DiagramDocumentPane', () => ({ default: () => null }));
+
 vi.mock('../../../hooks/useCollaborativeDoc', () => ({
   useCollaborativeDoc: () => ({
     meta: {
@@ -110,6 +121,7 @@ vi.mock('../../../hooks/useCollaborativeDoc', () => ({
       createdBy: 'u-1', createdAt: '', aiModel: '', status: 'draft',
       // What the document REMEMBERS. Not the room the call is in.
       roomLobby: 'room:design',
+      ...(shape.docShape ? { docShape: shape.docShape } : {}),
     },
     sections: [], synced: true, updateMeta: vi.fn(), addSection: vi.fn(),
     updateSection: vi.fn(), addItem: vi.fn(), updateItem: vi.fn(), removeItem: vi.fn(),
@@ -202,7 +214,11 @@ function renderPage() {
 }
 
 beforeEach(() => { chat.calls.length = 0; });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  shape.docShape = undefined;
+  shape.isCanvas = false;
+});
 
 describe('the chat panel names the room its thread belongs to', () => {
   it('names the remembered room, not the room the call is in', () => {
@@ -251,5 +267,25 @@ describe('the chat panel names the room its thread belongs to', () => {
     fireEvent.click(screen.getByTestId('document-chat-toggle'));
 
     expect(chat.calls[0].avatarUrl).toBe(AVATAR);
+  });
+});
+
+describe('a diagram has the conversation too', () => {
+  it('opens the floating panel on a diagram, which has no margin to dock into', () => {
+    // A diagram is schemaVersion 2, so it reads as a canvas — and the canvas
+    // page docks the chat into its margin column. A diagram has no such
+    // column, and the floating form was gated on `!isCanvas`, so a diagram
+    // had NEITHER: the header's "Chat · #room" flipped state and rendered
+    // nothing. Seen live: the document shared into a room call was a
+    // diagram, and its chat button did nothing at all.
+    shape.docShape = 'diagram';
+    shape.isCanvas = true;
+    renderPage();
+
+    expect(screen.queryByTestId('document-chat-header')).toBeNull();
+    fireEvent.click(screen.getByTestId('document-chat-toggle'));
+
+    expect(screen.getByTestId('document-chat-header')).toBeTruthy();
+    expect(chat.calls[0].currentChannel).toBe(roomFeedChannel('room:design'));
   });
 });
