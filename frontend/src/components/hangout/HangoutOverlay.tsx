@@ -1988,6 +1988,7 @@ function HangoutSessionBody({
     // when it moves between a column and the bottom edge.
     const rowControls = (
       <MediaControlsBar
+        size="sm"
         audioOn={!isMuted}
         videoOn={isCameraOn}
         screenSharing={isScreenSharing}
