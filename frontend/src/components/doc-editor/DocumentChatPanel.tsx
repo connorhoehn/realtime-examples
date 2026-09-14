@@ -165,6 +165,8 @@ export interface DocumentChatPanelProps {
    * This is the same split MyMentionsPanel makes.
    */
   docked?: boolean;
+  /** Docked into a column that hands it the height (the explorer's aside): fill it rather than the fixed 32rem. */
+  fill?: boolean;
 }
 
 /**
@@ -490,6 +492,7 @@ export default function DocumentChatPanel({
   avatarUrl,
   onClose,
   docked = false,
+  fill = false,
   documentId,
   idToken,
   participants,
@@ -554,7 +557,10 @@ export default function DocumentChatPanel({
   return docked ? (
     <div
       data-testid="document-chat-docked"
-      className="flex h-[32rem] w-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-panel"
+      className={fill
+        ? 'flex min-h-0 flex-1 w-full flex-col overflow-hidden border-b border-border bg-surface-panel'
+        : 'flex h-[32rem] w-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-panel'}
+      data-fill={fill ? 'true' : 'false'}
     >
       {body}
     </div>

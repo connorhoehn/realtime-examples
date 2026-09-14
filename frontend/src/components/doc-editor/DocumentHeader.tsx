@@ -603,7 +603,9 @@ export default function DocumentHeader({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                  // Borderless inside the pill: the pill is the border. A
+                  // ghost button brings its own and the two read as a double.
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap border-0"
                   data-testid="document-chat-toggle"
                   onClick={onToggleChat}
                   title={chatRoomName ? `Open the conversation in ${chatRoomName}` : 'Open this page\u2019s conversation'}
@@ -625,6 +627,7 @@ export default function DocumentHeader({
                   title={shareRoomName ? `Post a link to this page in #${shareRoomName}` : 'Post a link to this page in the room'}
                   variant="ghost"
                   size="sm"
+                  className="border-0"
                   data-testid="share-to-room-btn"
                   data-sharing={sharingToRoom ? 'true' : 'false'}
                   disabled={sharingToRoom}

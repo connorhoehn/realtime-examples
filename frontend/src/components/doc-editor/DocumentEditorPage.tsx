@@ -58,6 +58,7 @@ import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvi
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
+import { useDocumentAsideOptional } from './explorer/documentAside';
 import DocumentHeader from './DocumentHeader';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
@@ -754,6 +755,18 @@ function DocumentEditorPageBody({
   // document shared into the call was a diagram, and its chat button did
   // nothing at all.
   const hasMarginColumn = isCanvas && !isDiagramDoc;
+  // Where the conversation goes when there is no margin column: the
+  // explorer's right-hand column, stacked above the activity feed, rather
+  // than floating over the page. Outside the explorer there is no column and
+  // the floating form stands.
+  const documentAside = useDocumentAsideOptional();
+  const chatInAside = showChat && !hasMarginColumn && !embedded && documentAside !== null;
+  const occupyAside = documentAside?.occupy;
+  useEffect(() => {
+    if (!occupyAside) return;
+    occupyAside(chatInAside);
+    return () => occupyAside(false);
+  }, [occupyAside, chatInAside]);
 
   // Where a document can be sent.
   //
@@ -2693,7 +2706,27 @@ function DocumentEditorPageBody({
           document, or a diagram (see `hasMarginColumn`). Floating, it is `position: fixed` at z-60 down the right
           edge and covers the document header's own buttons — including the
           one that opened it. */}
-      {showChat && !hasMarginColumn && (
+      {chatInAside && documentAside?.host && createPortal(
+        <DocumentChatPanel
+          docked
+          fill
+          channel={docRoomChannel}
+          roomName={docRoomLabel}
+          homeRoomNotice={docRoomHomeNotice}
+          sendMessage={ws.sendMessage}
+          onMessage={onMessage}
+          connectionState={ws.connectionState}
+          displayName={displayName}
+          userId={userId}
+          avatarUrl={viewerAvatarUrl}
+          onClose={closePanel}
+          documentId={documentId}
+          idToken={idToken}
+          participants={participants}
+        />,
+        documentAside.host,
+      )}
+      {showChat && !hasMarginColumn && !chatInAside && (
         <DocumentChatPanel
           channel={docRoomChannel}
           roomName={docRoomLabel}

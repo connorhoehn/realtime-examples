@@ -81,6 +81,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { useFullBleedRoute } from '../../AppLayout';
+import { DocumentAsideContext, type DocumentAsideApi } from './documentAside';
 import {
   ActivityFeed,
   Banner,
@@ -595,21 +596,37 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     </>
   );
 
+  // The page inside can claim the column — see documentAside.ts. Claimed, the
+  // column exists even with nothing in the feed, and whatever the page portals
+  // in stacks ABOVE the feed: the conversation takes the room, the activity
+  // keeps its natural height beneath.
+  const [asideHost, setAsideHost] = useState<HTMLElement | null>(null);
+  const [asideClaimed, setAsideClaimed] = useState(false);
+  const asideApi = useMemo<DocumentAsideApi>(() => ({ host: asideHost, occupy: setAsideClaimed }), [asideHost]);
+
   // No aside at all when there is nothing to put in it. A 256px column
   // reading "Nothing yet." beside a document that is already short of width
   // is the wrong trade (measured: the paper had 430px and every macro card
-  // header wrapped); the column appears when activity does.
+  // header wrapped); the column appears when activity does — or when the
+  // page claims it.
   const aside =
-    feed.length === 0 ? undefined : (
-      <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
-        <ActivityFeed items={feed} visibleCount={8} rotateMs={0} />
-      </RailSection>
+    feed.length === 0 && !asideClaimed ? undefined : (
+      <div className="flex h-full min-h-0 flex-col" data-testid="document-aside-stack">
+        <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col empty:hidden" data-testid="document-aside-dock" />
+        {feed.length > 0 && (
+          <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
+            <ActivityFeed items={feed} visibleCount={8} rotateMs={0} />
+          </RailSection>
+        )}
+      </div>
     );
 
   return (
     <ViewportFillRegion data-testid="document-explorer">
       <ExplorerLayout rail={rail} {...(aside ? { aside } : {})} panePadding="none" className="document-explorer" data-testid="document-explorer-frame">
-        <Outlet context={chrome} />
+        <DocumentAsideContext.Provider value={asideApi}>
+          <Outlet context={chrome} />
+        </DocumentAsideContext.Provider>
       </ExplorerLayout>
     </ViewportFillRegion>
   );
