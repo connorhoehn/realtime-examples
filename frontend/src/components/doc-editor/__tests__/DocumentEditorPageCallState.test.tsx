@@ -354,7 +354,7 @@ vi.mock('../TableOfContents', () => ({ default: () => null }));
 vi.mock('../WorkItemsPanel', () => ({ default: () => null }));
 
 describe('DocumentEditorPage without any session context', () => {
-  it('renders, and shows exactly one call button reading "Call"', () => {
+  it('renders, and offers no call control outside a room', () => {
     hookImpl = undefined;
     render(
       <DocumentEditorPage
@@ -372,9 +372,10 @@ describe('DocumentEditorPage without any session context', () => {
     );
 
     expect(screen.getByTestId('document-editor-page')).toBeInTheDocument();
-    // One control, not two: the header's own Call button is suppressed so the
-    // page cannot show two disagreeing answers to "are you on a call?".
-    expect(screen.getAllByRole('button', { name: /call/i })).toHaveLength(1);
-    expect(screen.getByTestId('doc-call-button')).toHaveTextContent('Call');
+    // No call control at all: starting a call is the app header's job, and a
+    // page outside any room has no room call to join. The header offers one
+    // only when the document's room has a call going ("Join …") or the reader
+    // is on one ("In call").
+    expect(screen.queryByTestId('doc-call-button')).toBeNull();
   });
 });

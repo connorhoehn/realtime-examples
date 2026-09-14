@@ -382,7 +382,6 @@ export default function DocumentHeader({
   onToggleHistory,
   onToggleVideoCall,
   onToggleVideoHistory,
-  isCallActive,
   callVariant,
   callLabel,
   onClearDocument,
@@ -581,86 +580,94 @@ export default function DocumentHeader({
             My Items{myItemCount ? ` (${myItemCount})` : ''}
           </Button>
 
-          {/* The way back to the conversation. The page could already PUSH
-              itself into a room ("Share to #room", and the per-room rows in
-              ⋯), but there was no way to read or answer that room from here —
-              so a document and the discussion about it were one-way
-              neighbours. The label names the room for the same reason the
-              share button does: "Chat" alone does not say which one. */}
-          {onToggleChat && (
-            <Button
-              variant="secondary"
-              size="sm"
-              data-testid="document-chat-toggle"
-              onClick={onToggleChat}
-              title={chatRoomName ? `Open the conversation in ${chatRoomName}` : 'Open this page\u2019s conversation'}
+          {/* The room this page lives in — ONE control, not three.
+
+              This row used to carry "Chat · #room", "Share to #room" and a
+              "Call" button side by side, and read as three unrelated actions
+              that happened to name the same place. They are one thing: the
+              conversation this document belongs to. So it is drawn once, as
+              a pill named after the room, and the things you do with that
+              room hang off it — read it (the name itself, with what is
+              unread), post this page into it (the share glyph), and, when the
+              room has a call going that you are not on, join it. There is no
+              "start a call" here any more: starting calls is the app header's
+              job, and a call that already exists reaches this page by being
+              dragged onto it. */}
+          {(onToggleChat || onShareToRoom || (onToggleVideoCall && (callVariant === 'available' || callVariant === 'active'))) && (
+            <div
+              className="flex h-8 items-center gap-0.5 rounded-md border border-border bg-surface pl-0.5 pr-0.5"
+              data-testid="document-room-pill"
+              data-room={chatRoomName ?? shareRoomName ?? ''}
             >
-              {chatRoomName ? `Chat \u00b7 #${chatRoomName}` : 'Chat'}
-              {chatUnreadCount ? ` (${chatUnreadCount})` : ''}
-            </Button>
-          )}
-
-          {/* Share into the room's feed.
-
-              WHY absent rather than disabled when there is no room: a greyed
-              "Share" is a promise the page cannot keep — the reader has to
-              guess whether it is broken, still loading, or needs a permission
-              they don't have. Off a document opened outside any room the
-              honest answer is that this action does not apply here, and the
-              way a toolbar says that is by not showing it. The page therefore
-              passes no handler at all when `canShare` is false.
-
-              The label names the destination for the same reason: "Share"
-              alone doesn't say where the page is about to be posted, and the
-              room is the whole point of the action. */}
-          {onShareToRoom && (
-            <div className="flex items-center gap-1.5">
-              <Button
-                variant="secondary"
-                size="sm"
-                data-testid="share-to-room-btn"
-                disabled={sharingToRoom}
-                onClick={onShareToRoom}
-                title={shareRoomName ? `Post a link to this document in ${shareRoomName}` : 'Post a link to this document in the room'}
-              >
-                {/* `sharing` is mirrored here as well as guarded in the hook:
-                    the ref stops a double post, but only the label stops the
-                    user believing the first click missed. */}
-                {sharingToRoom ? 'Sharing…' : `Share to #${shareRoomName ?? 'room'}`}
-              </Button>
-              {shareStatus && (
-                <span
-                  role="status"
-                  data-testid="share-to-room-status"
-                  data-tone={shareStatus.tone}
-                  className={`inline-flex items-center gap-1 text-[12px] ${
-                    shareStatus.tone === 'error' ? 'text-danger-fg' : 'text-success-fg'
-                  }`}
+              {onToggleChat ? (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="inline-flex items-center gap-1.5 whitespace-nowrap"
+                  data-testid="document-chat-toggle"
+                  onClick={onToggleChat}
+                  title={chatRoomName ? `Open the conversation in ${chatRoomName}` : 'Open this page\u2019s conversation'}
                 >
-                  {shareStatus.text}
-                  {shareStatus.tone === 'error' && onDismissShareStatus && (
-                    <IconButton
-                      aria-label="Dismiss share error"
-                      variant="ghost"
-                      size="sm"
-                      onClick={onDismissShareStatus}
-                      className="border-none p-0 text-[12px] text-current"
-                    >
-                      ✕
-                    </IconButton>
-                  )}
-                </span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                  <span>{chatRoomName ? `#${chatRoomName}` : 'Conversation'}</span>
+                  {chatUnreadCount ? (
+                    <Chip tone="accent" size="xs" mono data-testid="document-chat-unread">{chatUnreadCount}</Chip>
+                  ) : null}
+                </Button>
+              ) : (chatRoomName ?? shareRoomName) ? (
+                <span className="px-1.5 text-xs font-medium text-text-primary">#{chatRoomName ?? shareRoomName}</span>
+              ) : null}
+              {onShareToRoom && (
+                <IconButton
+                  aria-label={sharingToRoom ? 'Sharing…' : `Share to #${shareRoomName ?? 'room'}`}
+                  title={shareRoomName ? `Post a link to this page in #${shareRoomName}` : 'Post a link to this page in the room'}
+                  variant="ghost"
+                  size="sm"
+                  data-testid="share-to-room-btn"
+                  data-sharing={sharingToRoom ? 'true' : 'false'}
+                  disabled={sharingToRoom}
+                  onClick={onShareToRoom}
+                  icon={
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7" />
+                      <path d="M16 6l-4-4-4 4M12 2v13" />
+                    </svg>
+                  }
+                />
+              )}
+              {onToggleVideoCall && callVariant === 'available' && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={onToggleVideoCall}
+                  data-call-variant="available"
+                  data-testid="doc-call-button"
+                  title="This room has a call going — join it"
+                >
+                  {callLabel ?? 'Join call'}
+                </Button>
+              )}
+              {onToggleVideoCall && callVariant === 'active' && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  className={CALL_VARIANT_CLASS.active}
+                  onClick={onToggleVideoCall}
+                  aria-pressed
+                  data-call-variant="active"
+                  data-testid="doc-call-button"
+                >
+                  {callLabel ?? 'In call'}
+                </Button>
               )}
             </div>
           )}
-
-          {/* The same status, for a share that did NOT come from that button.
-              A document can be sent to any conversation from the ⋯ menu, and
-              the button is only present when you happen to be in a room — so
-              the receipt used to render nowhere for exactly the shares that
-              needed it most. Sharing puts something in a place you are not
-              looking; saying nothing at all is the one unacceptable answer. */}
-          {!onShareToRoom && shareStatus && (
+          {/* The receipt of a share — success or failure — beside the pill.
+              Sharing puts something in a place you are not looking; saying
+              nothing at all is the one unacceptable answer. */}
+          {shareStatus && (
             <span
               role="status"
               data-testid="share-to-room-status"
@@ -683,30 +690,6 @@ export default function DocumentHeader({
               )}
             </span>
           )}
-
-          {/* Call control. Lives HERE rather than on its own row beneath the
-              header: a lone full-width row left a band of dead space between
-              the header and the document and read as a stray control instead
-              of part of this action group. */}
-          {onToggleVideoCall && (() => {
-            // Default from the legacy boolean so callers that pass only
-            // `isCallActive` are byte-identical to before.
-            const variant = callVariant ?? (isCallActive ? 'active' : 'idle');
-            return (
-              <Button
-                variant="secondary"
-                size="sm"
-                className={CALL_VARIANT_CLASS[variant]}
-                onClick={onToggleVideoCall}
-                aria-pressed={variant === 'active'}
-                data-call-variant={variant}
-                data-testid="doc-call-button"
-              >
-                {callLabel ?? (variant === 'active' ? 'In Call' : 'Call')}
-              </Button>
-            );
-          })()}
-
           {/* Server-enforced lifecycle actions — the ONLY status controls.
 
               Every button here exists because the server named it in

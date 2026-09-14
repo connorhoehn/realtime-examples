@@ -215,7 +215,8 @@ describe('sharing a document into the room feed', () => {
     renderPage();
 
     // "Share" alone never says where the page is about to go.
-    expect(shareBtn()).toHaveTextContent('Share to #design');
+    // The share is a glyph on the room pill now; the destination is its accessible name.
+    expect(shareBtn()).toHaveAttribute('aria-label', 'Share to #design');
   });
 
   it('hands the hook the document title and a link that works off this origin', async () => {
@@ -265,7 +266,7 @@ describe('sharing a document into the room feed', () => {
     renderPage();
 
     fireEvent.click(shareBtn()!);
-    expect(shareBtn()).toHaveTextContent('Sharing…');
+    expect(shareBtn()).toHaveAttribute('aria-label', 'Sharing…');
     fireEvent.click(shareBtn()!);
 
     expect(h.share).toHaveBeenCalledTimes(1);

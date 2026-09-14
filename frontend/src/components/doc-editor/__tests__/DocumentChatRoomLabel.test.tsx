@@ -232,7 +232,8 @@ describe('the chat panel names the room its thread belongs to', () => {
     fireEvent.click(screen.getByTestId('document-chat-toggle'));
 
     // The heading over the thread agrees with the channel under it.
-    expect(screen.getByText('#Design Guild')).toBeTruthy();
+    // The heading over the thread — the room pill in the header names it too.
+    expect(screen.getByTestId('document-chat-header').textContent).toContain('#Design Guild');
     expect(chat.calls[0].currentChannel).toBe(roomFeedChannel('room:design'));
   });
 
@@ -243,7 +244,8 @@ describe('the chat panel names the room its thread belongs to', () => {
     fireEvent.click(screen.getByTestId('document-chat-toggle'));
 
     expect(screen.queryByText('#design')).toBeNull();
-    expect(screen.getByText('#Design Guild')).toBeTruthy();
+    // The heading over the thread — the room pill in the header names it too.
+    expect(screen.getByTestId('document-chat-header').textContent).toContain('#Design Guild');
   });
 
   it('says out loud that the thread is not the room you came from', () => {
