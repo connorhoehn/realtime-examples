@@ -1806,6 +1806,20 @@ function MessagesPageBody() {
   // test mount) there is no context and the view simply has no events.
   const chrome = useOutletContext<AppChromeContext | undefined>();
   const activityEvents = chrome?.activityEvents ?? NO_ACTIVITY;
+  // The rail sits against the sidebar, not 32px off it. The route container
+  // pads every page by 2rem so text has a margin from the chrome, but this
+  // page is chrome: a rail, a pane, a divider — three columns that read as
+  // one surface with the sidebar beside them, and a band of empty panel
+  // colour between the sidebar's border and the rail's border made the rail
+  // look like a card that had been dropped in, not a column of the app. Only
+  // the padding half of full-bleed — the sidebar stays as the user has it;
+  // `useFullBleedRoute` would collapse it, which is for an infinite canvas.
+  const setFullBleed = chrome?.setFullBleed;
+  useEffect(() => {
+    if (!setFullBleed) return;
+    setFullBleed(true);
+    return () => setFullBleed(false);
+  }, [setFullBleed]);
   const pipelinesDomain = usePipelinesDomainOptional();
   const pipelineIndex = pipelinesDomain?.pipelineIndex;
   const nameFor = useCallback(

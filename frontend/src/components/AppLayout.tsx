@@ -882,18 +882,26 @@ function AppLayoutInner({
         >
           {sidebarOpen ? (
             <>
-              {/* Collapse, at the TOP of the column rather than buried between
-                  sections. It used to sit in a row of connection controls under
-                  ROOMS; with those gone it was a lone ✕ floating mid-sidebar,
-                  attached to nothing. */}
-              <div className="flex justify-end">
+              {/* The column's header: what this column is, and the control
+                  that folds it. The collapse used to be a lone ✕ at the top
+                  right — first in a row of connection controls under ROOMS,
+                  then, with those gone, by itself above the first section,
+                  attached to nothing, and reading as "close" when nothing
+                  closes (the 56px strip stays). A header row gives it a place:
+                  the label is set like the section headers below it
+                  (CHANNELS, ACTIVITY), and the glyph is the fold direction
+                  rather than a dismiss. */}
+              <div className="mb-3 flex h-6 items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
+                  Workspace
+                </span>
                 <IconButton
                   aria-label="Collapse sidebar"
                   title="Collapse sidebar"
                   variant="ghost"
                   size="sm"
                   onClick={() => setSidebarOpen(false)}
-                  icon={'\u2715'}
+                  icon={'\u00AB'}
                 />
               </div>
               {/* Persistent hangout rooms — sourced from platform-api room
