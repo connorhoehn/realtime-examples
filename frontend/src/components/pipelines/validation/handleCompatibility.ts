@@ -116,15 +116,35 @@ export function isValidHandleConnection(
 // Internals
 // ---------------------------------------------------------------------------
 
+// A node type this table has never heard of.
+//
+// The tables above are exhaustive over `NodeType`, but a definition does not
+// have to be: platform-api registers its own step kinds with the executor and
+// writes them straight into `node.type` — `recording:resolve`,
+// `transcription:transcribe`, `document:apply` — and ships those definitions
+// to this editor. Indexing the table with one of them gave `undefined`, and
+// `.includes` on that threw inside `validatePipeline`, which runs on every
+// render of the editor frame. So OPENING the built-in recording pipelines
+// crashed the whole editor to its error boundary before a single node drew.
+//
+// A custom step is a plain step: one input, a success and a failure output.
+// That is what every consumer-registered kind in platform-api looks like, and
+// it is what the executor assumes of them too. A kind that wants more than
+// that belongs in `NodeType` and in the tables.
+const CUSTOM_KIND_OUTPUTS: readonly string[] = ['out', 'error'];
+const CUSTOM_KIND_INPUTS: readonly string[] = ['in'];
+
 function isValidOutputHandle(type: NodeType, handle: string): boolean {
-  const spec = OUTPUT_HANDLES[type];
+  const spec = (OUTPUT_HANDLES as Partial<Record<string, readonly string[] | 'fork'>>)[type]
+    ?? CUSTOM_KIND_OUTPUTS;
   if (spec === 'fork') return isForkBranchHandle(handle);
   return spec.includes(handle);
 }
 
 function isValidInputHandle(type: NodeType, handle: string): boolean {
-  const spec = INPUT_HANDLES[type];
+  const spec = (INPUT_HANDLES as Partial<Record<string, readonly string[] | 'join' | null>>)[type];
   if (spec === null) return false; // Trigger — no inputs
+  if (spec === undefined) return CUSTOM_KIND_INPUTS.includes(handle);
   if (spec === 'join') return isJoinInputHandle(handle);
   return spec.includes(handle);
 }

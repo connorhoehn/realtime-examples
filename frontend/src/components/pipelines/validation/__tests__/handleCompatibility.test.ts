@@ -149,3 +149,30 @@ describe('isValidHandleConnection — invalid target handles', () => {
     expect(isValidHandleConnection('transform', 'out', 'action', 'xyz')).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Consumer-registered kinds
+// ---------------------------------------------------------------------------
+
+describe('isValidHandleConnection — kinds the table has never heard of', () => {
+  // platform-api writes its own step kinds into `node.type` and ships those
+  // definitions here. Opening the built-in recording pipelines threw
+  // `Cannot read properties of undefined (reading 'includes')` out of this
+  // function and took the editor to its error boundary.
+  const custom = 'transcription:transcribe' as unknown as Parameters<typeof isValidHandleConnection>[0];
+
+  it('a custom step is a plain step: trigger(out) → custom(in)', () => {
+    expect(isValidHandleConnection('trigger', 'out', custom, 'in')).toBe(true);
+  });
+
+  it('custom(out) → custom(in), and custom(error) → action(in)', () => {
+    expect(isValidHandleConnection(custom, 'out', custom, 'in')).toBe(true);
+    expect(isValidHandleConnection(custom, 'error', 'action', 'in')).toBe(true);
+  });
+
+  it('still refuses handles a plain step does not have — and never throws', () => {
+    expect(isValidHandleConnection(custom, 'true', 'action', 'in')).toBe(false);
+    expect(isValidHandleConnection('trigger', 'out', custom, 'in-0')).toBe(false);
+  });
+});
+
