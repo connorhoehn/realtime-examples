@@ -322,6 +322,7 @@ function AppLayoutInner({
   // on the way to Social.
   const activeView: AppView =
     location.pathname.startsWith('/pipelines') ? 'pipelines' :
+    location.pathname.startsWith('/media') ? 'media' :
     location.pathname.startsWith('/social/recordings') ? 'recordings' :
     location.pathname.startsWith('/social/inbox') ? 'messages' :
     location.pathname.startsWith('/social') ? 'social' :
@@ -374,6 +375,7 @@ function AppLayoutInner({
       },
       { label: 'Documents', to: '/documents' },
       { label: 'Pipelines', to: '/pipelines' },
+      { label: 'Media', to: '/media' },
     ],
     [socialBadge],
   );

@@ -45,6 +45,7 @@ import type { UseAuthReturn } from '../hooks/useAuth';
 // Must run after the built-in renderer barrel so base types are already registered.
 import '../renderers';
 import { registerCustomFieldTypes } from '../hooks/useCustomFieldTypes';
+import { MediaCatalogPage } from '../pages/MediaCatalogPage';
 registerCustomFieldTypes();
 
 // Dev-only: expose a pipeline demo data seeder on `window.__pipelineDemo` so
@@ -700,6 +701,12 @@ function GatewayDemo({
               <Route path="/pipelines/metrics" element={
                 <ErrorBoundary name="PipelineMetrics">
                   <PipelineMetrics />
+                </ErrorBoundary>
+              } />
+              {/* The media catalog: what the drive walker has catalogued, one frame per burst. */}
+              <Route path="/media" element={
+                <ErrorBoundary name="MediaCatalog">
+                  <MediaCatalogPage />
                 </ErrorBoundary>
               } />
               <Route path="/pipelines/:pipelineId" element={

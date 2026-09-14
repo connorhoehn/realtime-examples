@@ -15,7 +15,7 @@ import {
 export type AppView =
   | 'panels' | 'social' | 'dashboard' | 'doc-editor' | 'doc-types'
   | 'field-types' | 'pipelines' | 'recordings'
-  | 'messages';
+  | 'messages' | 'media';
 
 export function AppMenu({
   activeView,

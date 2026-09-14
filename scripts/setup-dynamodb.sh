@@ -344,6 +344,14 @@ ct --table-name "${PREFIX}pipeline-vision-results" \
    --key-schema AttributeName=visionId,KeyType=HASH \
    --global-secondary-indexes '[{"IndexName":"pipeline-time-index","KeySchema":[{"AttributeName":"pipelineId","KeyType":"HASH"},{"AttributeName":"analyzedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"run-time-index","KeySchema":[{"AttributeName":"runId","KeyType":"HASH"},{"AttributeName":"analyzedAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# Media catalog — MediaCatalogRepository (platform-api). One row per file the
+# host walker has seen, keyed by CONTENT hash; `time-index` browses newest
+# first (every row shares the 'all' bucket), `burst-index` lists one burst.
+ct --table-name "${PREFIX}media-catalog" \
+   --attribute-definitions AttributeName=fileId,AttributeType=S AttributeName=bucket,AttributeType=S AttributeName=shotAt,AttributeType=S AttributeName=burstId,AttributeType=S \
+   --key-schema AttributeName=fileId,KeyType=HASH \
+   --global-secondary-indexes '[{"IndexName":"time-index","KeySchema":[{"AttributeName":"bucket","KeyType":"HASH"},{"AttributeName":"shotAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"burst-index","KeySchema":[{"AttributeName":"burstId","KeyType":"HASH"},{"AttributeName":"shotAt","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 # LLM-as-judge results — JudgmentRepository (+ rawtext spillover + day
 # aggregates). Mirrors the vision tables' shape.
 ct --table-name "${PREFIX}pipeline-judgments" \

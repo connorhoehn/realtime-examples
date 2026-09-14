@@ -797,6 +797,28 @@ local_resource(
     resource_deps=['mq-message-queue'],
 )
 
+# --- Media walker as a host process (manual) ---
+# The catalog's host half: the drive is on the host and platform-api is in a
+# pod, so hashing, EXIF, dhash and thumbnails happen here and only probes
+# cross into the cluster. Manual: it walks whatever MEDIA_ROOT names, and a
+# 4 TB walk is not something to start on every `tilt up`. Resumable via its
+# state file, so re-triggering continues rather than restarts.
+#   MEDIA_ROOT=/Volumes/nvme/Photos tilt trigger media-walker-host
+MEDIA_ROOT = os.getenv('MEDIA_ROOT', '')
+local_resource(
+    'media-walker-host',
+    cmd=' '.join([
+        'cd', os.getenv('HOME', '/root') + '/Projects/platform-api',
+        '&&', 'node scripts/media-walker.mjs',
+        '--root', '"' + MEDIA_ROOT + '"' if MEDIA_ROOT else '',
+        '--api', 'http://127.0.0.1:' + str(HOST_PORT_PLATFORM_API),
+    ]),
+    resource_deps=['wsg-realtime-examples-platform-api'],
+    labels=['app'],
+    trigger_mode=TRIGGER_MODE_MANUAL,
+    auto_init=False,
+)
+
 # --- Frontend dev server (runs locally, not in K8s) ---
 local_resource(
     'frontend-dev',
