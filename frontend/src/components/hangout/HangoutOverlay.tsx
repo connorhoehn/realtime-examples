@@ -18,6 +18,7 @@ import {
   CallWidget,
   ExpandableCallWidget,
   EmbeddedCallPanel,
+  CallTileRow,
   CallNoticePill,
   HangoutLayout,
   MediaControlsBar,
@@ -28,6 +29,7 @@ import {
   type CallWidgetMode,
   type HangoutLayoutParticipant,
   CallParticipantStrip,
+  PopOutIcon,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
@@ -241,6 +243,8 @@ interface HangoutSessionProps {
    * it; see DocumentEditorPage's portal host.
    */
   dockElement?: HTMLElement | null;
+  /** How the dock wants the call drawn — see VideoDockTarget.layout. */
+  dockLayout?: 'panel' | 'row';
 }
 
 /**
@@ -350,6 +354,7 @@ function HangoutSessionBody({
   activeDockId,
   onDockTo,
   dockElement,
+  dockLayout,
 }: HangoutSessionProps) {
   const isRoom = mode === 'room';
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
@@ -1977,7 +1982,55 @@ function HangoutSessionBody({
     // Through the same portal host as every other chrome — the host is what
     // the dock re-parents, so a tree returned directly here would render at
     // the overlay's own position and leave the slot holding an empty host.
-    const embeddedTree = (
+    // The dock asked for a row: the people along the page's edge, the call's
+    // controls at the end, and no stage. Same participants, same controls,
+    // same portal — only the shape differs, so nothing about the call changes
+    // when it moves between a column and the bottom edge.
+    const rowControls = (
+      <MediaControlsBar
+        audioOn={!isMuted}
+        videoOn={isCameraOn}
+        screenSharing={isScreenSharing}
+        onToggleAudio={handleToggleMute}
+        onToggleVideo={handleToggleCamera}
+        onToggleScreenShare={handleToggleScreenShare}
+        onLeave={handleEnd}
+        extras={
+          <>
+            {reactionsTrigger}
+            <IconButton
+              aria-label="Pop the call back out"
+              title="Pop the call back out"
+              size="sm"
+              variant="ghost"
+              tone="code"
+              icon={<PopOutIcon size={16} />}
+              onClick={() => onDockTo?.(null)}
+              data-testid="call-row-pop-out"
+            />
+          </>
+        }
+      />
+    );
+    const rowTree = (
+      <div
+        data-testid="hangout-overlay"
+        data-chrome="row"
+        data-mode={mode}
+        data-call-id={callId}
+        data-lobby-name={lobbyName}
+        className="contents"
+      >
+        <CallTileRow
+          title={isRoom ? roomSlug : ringingLabel}
+          participants={layoutRemotes}
+          localParticipant={layoutLocal}
+          activeSpeakerId={activeSpeakerId}
+          controls={rowControls}
+        />
+      </div>
+    );
+    const embeddedTree = dockLayout === 'row' ? rowTree : (
       <div
         data-testid="hangout-overlay"
         data-chrome="embedded"
@@ -2452,6 +2505,8 @@ export interface HangoutOverlayProps {
   activeDockId?: string | null;
   onDockTo?: (id: string | null) => void;
   dockElement?: HTMLElement | null;
+  /** How the dock wants the call drawn — see VideoDockTarget.layout. */
+  dockLayout?: 'panel' | 'row';
   /** A participant left the call we're in (see HangoutSessionProps). */
   onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
   /** Someone joined a call we were already in. */
@@ -2498,6 +2553,7 @@ export function HangoutOverlay({
   activeDockId,
   onDockTo,
   dockElement,
+  dockLayout,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const isRoom = mode === 'room';
@@ -2909,6 +2965,7 @@ export function HangoutOverlay({
         activeDockId={activeDockId}
         onDockTo={onDockTo}
         dockElement={dockElement}
+        dockLayout={dockLayout}
         mode={mode}
         recordingArmed={recordingEnabled ?? recordingDecision?.enabled ?? false}
         stageToken={stageToken}

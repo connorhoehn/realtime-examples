@@ -941,7 +941,9 @@ export function HangoutDomainOverlays() {
     call && call.targetUserIds.length === 1
       ? { actionLabel: 'Leave voicemail', onAction: () => setVoicemailFor({ toUserId: call.targetUserIds[0]!, name: label, call }) }
       : {};
-  const dockElement = dockTargets.find((t) => t.id === activeDockId)?.element ?? null;
+  const activeDock = dockTargets.find((t) => t.id === activeDockId);
+  const dockElement = activeDock?.element ?? null;
+  const dockLayout = activeDock?.layout ?? 'panel';
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
@@ -1037,6 +1039,7 @@ export function HangoutDomainOverlays() {
         activeDockId={activeDockId}
         onDockTo={dockTo}
         dockElement={dockElement}
+        dockLayout={dockLayout}
         sendMessage={sendMessage}
         onMessage={onMessage}
         lobbyName={hangout.lobbyName}

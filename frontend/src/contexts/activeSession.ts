@@ -84,6 +84,13 @@ export interface VideoDockTarget {
   label: string;
   /** The element the video should be portaled into. */
   element: HTMLElement | null;
+  /**
+   * How the call should draw itself once it is here. `panel` (default) is
+   * the embedded panel — stage, spotlight, filmstrip — for a column that
+   * holds the call. `row` is every participant side by side in one strip,
+   * for a surface the call only visits: a document's bottom edge.
+   */
+  layout?: 'panel' | 'row';
 }
 
 /** What a page contributes to, and reads from, the session. */

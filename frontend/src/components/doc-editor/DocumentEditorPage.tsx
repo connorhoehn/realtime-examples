@@ -6,7 +6,7 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
+import { VideoDockSlot, FloatingDockBar } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import type { ViewMode, DocumentMeta, Participant, CommentAnchor } from '../../types/document';
 import type { UseWebSocketReturn } from '../../hooks/useWebSocket';
@@ -149,6 +149,8 @@ function avatarUrlFromToken(idToken: string | null): string | undefined {
 
 /** Id this page registers its gutter under; also how it recognises "docked here". */
 const DOC_VIDEO_DOCK_ID = 'doc-editor-gutter';
+/** The second home a document offers the call: a row along its bottom edge. */
+export const DOC_BOTTOM_ROW_DOCK_ID = 'doc-editor-bottom-row';
 
 export type CallIntent =
   /** Nothing is running anywhere — mounting the panel is what starts a call. */
@@ -509,6 +511,56 @@ function getInitialMode(): ViewMode {
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
+
+/**
+ * The document's SECOND dock: a row along the bottom edge.
+ *
+ * The gutter dock holds the call in a column beside the text — right when the
+ * call is what you are doing. When the document is what you are doing and the
+ * call is company, the people belong along the bottom, out of the page's
+ * width. So the page offers both; the widget's "move to…" lists both; the
+ * reader chooses. A diagram has no gutter at all, so for it this is the one
+ * dock there is.
+ *
+ * Nothing renders until the call is docked here — no dashed prompt, no
+ * reserved band. The offer is in the widget's menu, not on the page.
+ */
+export function DocumentBottomRowDock() {
+  const { session, registerDockTarget, activeDockId, dockTo } = useActiveSessionSafe();
+  const dockedHere = activeDockId === DOC_BOTTOM_ROW_DOCK_ID;
+
+  const [dockHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.style.width = '100%';
+    return el;
+  });
+
+  useEffect(() => {
+    if (!dockHost) return;
+    return registerDockTarget({ id: DOC_BOTTOM_ROW_DOCK_ID, label: 'Bottom of this document', element: dockHost, layout: 'row' });
+  }, [registerDockTarget, dockHost]);
+
+  const [slotBody, setSlotBody] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!dockHost) return;
+    if (slotBody) slotBody.appendChild(dockHost);
+    else dockHost.parentNode?.removeChild(dockHost);
+  }, [dockHost, slotBody]);
+  useEffect(() => () => { dockHost?.parentNode?.removeChild(dockHost); }, [dockHost]);
+
+  // The call ended while it was down here: nothing to show, so stop claiming it.
+  useEffect(() => {
+    if (dockedHere && !isCallInFlight(session.phase)) dockTo(null);
+  }, [dockedHere, session.phase, dockTo]);
+
+  return (
+    <FloatingDockBar docked={dockedHere} label="Call, along the bottom of this document" data-testid="doc-bottom-row-dock">
+      {/* Landing pad for the live row — see `dockHost`. */}
+      <div ref={setSlotBody} className="w-full" />
+    </FloatingDockBar>
+  );
+}
 
 // The page body. `DocumentEditorPage` (the default export, at the bottom of
 // this file) mounts `SuggestionModeProvider` ABOVE it so the body can read the
@@ -2086,6 +2138,9 @@ function DocumentEditorPageBody({
           page above the toolbar. Sectioned documents have no gutter, so they
           keep it here. */}
       {!isCanvas && !embedded && <DocumentCallAffordance />}
+      {/* The bottom row is offered by every document — page, canvas, diagram.
+          A diagram has no gutter, so this is the only dock it has. */}
+      {!embedded && <DocumentBottomRowDock />}
       <FollowModeBar
         followingUserId={followingUserId}
         participants={participants}
