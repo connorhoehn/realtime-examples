@@ -249,6 +249,7 @@ export function isDocumentLocked(status: DocumentLifecycleStatus): boolean {
 /** What a page gets when nobody is answering: the contract's honest zero. */
 const NO_SESSION_API: ActiveSessionApi = {
   session: NO_ACTIVE_SESSION,
+  dockDragging: false,
   registerDockTarget: () => () => {},
   activeDockId: null,
   dockTo: () => {},
@@ -526,7 +527,7 @@ function getInitialMode(): ViewMode {
  * reserved band. The offer is in the widget's menu, not on the page.
  */
 export function DocumentBottomRowDock() {
-  const { session, registerDockTarget, activeDockId, dockTo } = useActiveSessionSafe();
+  const { session, registerDockTarget, activeDockId, dockTo, dockDragging } = useActiveSessionSafe();
   const dockedHere = activeDockId === DOC_BOTTOM_ROW_DOCK_ID;
 
   const [dockHost] = useState<HTMLDivElement | null>(() => {
@@ -555,7 +556,16 @@ export function DocumentBottomRowDock() {
   }, [dockedHere, session.phase, dockTo]);
 
   return (
-    <FloatingDockBar docked={dockedHere} label="Call, along the bottom of this document" data-testid="doc-bottom-row-dock">
+    <FloatingDockBar
+      docked={dockedHere}
+      // The ghost: only while the call is being dragged, only while there is
+      // a call to drop. The widget's pointer-drag lands on `dockId`.
+      ghost={dockDragging && session.inCall}
+      dockId={DOC_BOTTOM_ROW_DOCK_ID}
+      ghostLabel="Drop the call here — people along the bottom of this page"
+      label="Call, along the bottom of this document"
+      data-testid="doc-bottom-row-dock"
+    >
       {/* Landing pad for the live row — see `dockHost`. */}
       <div ref={setSlotBody} className="w-full" />
     </FloatingDockBar>

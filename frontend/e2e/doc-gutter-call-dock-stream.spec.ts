@@ -531,18 +531,23 @@ test.describe('a live call docked into the document gutter', () => {
     const beforeVideo = primaryRemote(before2)!;
     expect(beforeVideo.inGutter, 'video should start OUTSIDE the gutter').toBe(false);
 
-    // ── The dock, through the real affordance: the widget's "Move call to…"
-    // menu, which is what a user has.
-    const dockMenu = page.getByTestId('call-dock-menu-button');
-    await expect(
-      dockMenu,
-      `the widget is not offering a "Move call to…" affordance. Chrome: ${await widgetChrome(page)}`,
-    ).toBeVisible({ timeout: 15_000 });
-    await dockMenu.click();
-    await page
-      .getByRole('menu', { name: /move call to/i })
-      .getByRole('menuitem', { name: /this document/i })
-      .click();
+    // ── The dock, through the real affordance: DRAG the widget by its
+    // header onto the slot, which is what a user has. (The "Move call to…"
+    // menu that used to be here is gone: the places a call can go are on the
+    // page, and the widget's pointer-drag hit-tests the slot on release.)
+    const grip = page.getByTestId('call-widget-title');
+    await expect(grip, `the widget has no header to drag. Chrome: ${await widgetChrome(page)}`).toBeVisible({ timeout: 15_000 });
+    const slot = page.getByTestId('doc-call-dock');
+    await expect(slot).toBeVisible();
+    const from = (await grip.boundingBox())!;
+    const to = (await slot.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    // Two moves: the first arms the drag, the second lands the widget's box
+    // over the slot so the hit-test sees the overlap.
+    await page.mouse.move(from.x + 20, from.y + 20, { steps: 4 });
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+    await page.mouse.up();
 
     await expect(page.getByTestId('doc-call-dock')).toHaveAttribute('data-docked', 'true', {
       timeout: 10_000,
@@ -644,8 +649,8 @@ test.describe('a live call docked into the document gutter', () => {
     console.log(fmt('UNDOCK-BEFORE', before));
     expect(primaryRemote(before)!.inGutter).toBe(true);
 
-    await page.getByTestId('call-dock-menu-button').click();
-    await page.getByTestId('call-dock-pop-out').click();
+    // The slot's own undock control — the one the reader sees over the video.
+    await page.getByTestId('doc-call-dock-undock').click();
 
     await expect(page.getByTestId('doc-call-dock')).toHaveAttribute('data-docked', 'false', {
       timeout: 10_000,

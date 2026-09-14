@@ -106,4 +106,10 @@ export interface ActiveSessionApi {
   activeDockId: string | null;
   /** Moves the video into a registered dock, or back to floating with null. */
   dockTo: (id: string | null) => void;
+  /**
+   * True while the reader is dragging the call widget. A dock shows a ghost
+   * of itself for exactly this long — the places the call could land appear
+   * when the reader starts moving it and vanish when they let go.
+   */
+  dockDragging: boolean;
 }

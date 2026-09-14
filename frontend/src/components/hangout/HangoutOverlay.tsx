@@ -245,6 +245,8 @@ interface HangoutSessionProps {
   dockElement?: HTMLElement | null;
   /** How the dock wants the call drawn — see VideoDockTarget.layout. */
   dockLayout?: 'panel' | 'row';
+  /** The widget's free-drag, relayed up so docks can show their ghosts. */
+  onDockDragStateChange?: (dragging: boolean) => void;
 }
 
 /**
@@ -355,6 +357,7 @@ function HangoutSessionBody({
   onDockTo,
   dockElement,
   dockLayout,
+  onDockDragStateChange,
 }: HangoutSessionProps) {
   const isRoom = mode === 'room';
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
@@ -2141,6 +2144,7 @@ function HangoutSessionBody({
       state={widgetState}
       mode={widgetMode}
       dockTargets={dockTargets}
+      onDragStateChange={onDockDragStateChange}
       activeDockId={activeDockId ?? null}
       onDockTo={onDockTo}
       participants={widgetRemote}
@@ -2508,6 +2512,8 @@ export interface HangoutOverlayProps {
   dockElement?: HTMLElement | null;
   /** How the dock wants the call drawn — see VideoDockTarget.layout. */
   dockLayout?: 'panel' | 'row';
+  /** The widget's free-drag, relayed up so docks can show their ghosts. */
+  onDockDragStateChange?: (dragging: boolean) => void;
   /** A participant left the call we're in (see HangoutSessionProps). */
   onPeerLeft?: (info: { userId: string; name: string; reason: string }) => void;
   /** Someone joined a call we were already in. */
@@ -2555,6 +2561,7 @@ export function HangoutOverlay({
   onDockTo,
   dockElement,
   dockLayout,
+  onDockDragStateChange,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
   const isRoom = mode === 'room';
@@ -2967,6 +2974,7 @@ export function HangoutOverlay({
         onDockTo={onDockTo}
         dockElement={dockElement}
         dockLayout={dockLayout}
+        onDockDragStateChange={onDockDragStateChange}
         mode={mode}
         recordingArmed={recordingEnabled ?? recordingDecision?.enabled ?? false}
         stageToken={stageToken}

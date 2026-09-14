@@ -160,6 +160,9 @@ export interface HangoutDomainValue {
   registerDockTarget: (target: VideoDockTarget) => () => void;
   activeDockId: string | null;
   dockTo: (id: string | null) => void;
+  /** The widget's free-drag, as reported by the overlay; docks show their ghosts while true. */
+  dockDragging: boolean;
+  setDockDragging: (dragging: boolean) => void;
   /** Where this person's calls go (profile `callForwarding`); applied by
    *  the incoming-call toast, edited from the Calls page. */
   callForwarding: CallForwarding;
@@ -196,6 +199,7 @@ const NO_ACTIVE_SESSION_API: ActiveSessionApi = {
   registerDockTarget: () => () => { /* nothing owns the video here */ },
   activeDockId: null,
   dockTo: () => { /* nothing owns the video here */ },
+  dockDragging: false,
 };
 
 export function useActiveSession(): ActiveSessionApi {
@@ -851,12 +855,14 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const dockTo = useCallback((id: string | null) => setActiveDockId(id), []);
+  // The widget reports its free-drag; docks read it to show their ghosts.
+  const [dockDragging, setDockDragging] = useState(false);
 
   const dockTargetList = useMemo(() => Array.from(dockTargets.values()), [dockTargets]);
 
   const sessionApi = useMemo<ActiveSessionApi>(
-    () => ({ session: activeSession, registerDockTarget, activeDockId, dockTo }),
-    [activeSession, registerDockTarget, activeDockId, dockTo],
+    () => ({ session: activeSession, registerDockTarget, activeDockId, dockTo, dockDragging }),
+    [activeSession, registerDockTarget, activeDockId, dockTo, dockDragging],
   );
 
   const bridge = useMemo<HangoutDomainValue>(() => ({
@@ -877,6 +883,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     registerDockTarget,
     activeDockId,
     dockTo,
+    dockDragging,
+    setDockDragging,
     callForwarding,
     setCallForwarding,
   }), [
@@ -897,7 +905,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     registerDockTarget,
     activeDockId,
     dockTo,
-      callForwarding,
+    dockDragging,
+    callForwarding,
     setCallForwarding,
   ]);
 
@@ -933,7 +942,7 @@ export function HangoutDomainOverlays() {
   const { hangout, closeHangout, openHangout, endSignal, reportSessionPhase } = internal;
   // The dock registry lives on the public bridge (pages register into it);
   // the overlay is its only consumer, since it owns the widget.
-  const { dockTargets, activeDockId, dockTo, callForwarding, callUser } = useHangoutDomain();
+  const { dockTargets, activeDockId, dockTo, setDockDragging, callForwarding, callUser } = useHangoutDomain();
   // Who a voicemail is for, once a 1:1 ring went unanswered. Group rings get
   // no offer — a message to three people is a chat post, not a voicemail.
   const [voicemailFor, setVoicemailFor] = useState<{ toUserId: string; name: string; call: CallRef } | null>(null);
@@ -1040,6 +1049,7 @@ export function HangoutDomainOverlays() {
         onDockTo={dockTo}
         dockElement={dockElement}
         dockLayout={dockLayout}
+        onDockDragStateChange={setDockDragging}
         sendMessage={sendMessage}
         onMessage={onMessage}
         lobbyName={hangout.lobbyName}

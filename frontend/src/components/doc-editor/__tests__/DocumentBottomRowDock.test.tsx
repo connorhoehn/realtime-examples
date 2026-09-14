@@ -11,6 +11,7 @@ const api = vi.hoisted(() => ({
   unregistered: [] as string[],
   activeDockId: null as string | null,
   phase: 'active' as string,
+  dragging: false,
   dockTo: vi.fn(),
 }));
 
@@ -20,6 +21,7 @@ vi.mock('../../../providers/HangoutDomainProvider', () => ({
     registerDockTarget: (t) => { api.registered.push(t); return () => { api.unregistered.push(t.id); }; },
     activeDockId: api.activeDockId,
     dockTo: api.dockTo,
+    dockDragging: api.dragging,
   }),
   HangoutDomainProvider: ({ children }: { children: React.ReactNode }) => children,
   HangoutDomainOverlays: () => null,
@@ -29,7 +31,7 @@ vi.mock('../../../providers/HangoutDomainProvider', () => ({
 
 import { DocumentBottomRowDock, DOC_BOTTOM_ROW_DOCK_ID } from '../DocumentEditorPage';
 
-afterEach(() => { cleanup(); api.registered.length = 0; api.unregistered.length = 0; api.activeDockId = null; api.phase = 'active'; api.dockTo.mockClear(); });
+afterEach(() => { cleanup(); api.registered.length = 0; api.unregistered.length = 0; api.activeDockId = null; api.phase = 'active'; api.dragging = false; api.dockTo.mockClear(); });
 
 describe('DocumentBottomRowDock', () => {
   it('offers the bottom edge as a row, and draws nothing until the call is docked there', () => {
@@ -57,5 +59,15 @@ describe('DocumentBottomRowDock', () => {
     unmount();
     // The mocked registrar is a new function per render, so the effect re-registers; what matters is that unmount released it.
     expect(api.unregistered).toContain(DOC_BOTTOM_ROW_DOCK_ID);
+  });
+
+  it('shows a ghost of itself only while the call is being dragged', () => {
+    api.dragging = true;
+    const { rerender } = render(<DocumentBottomRowDock />);
+    const ghost = screen.getByTestId('doc-bottom-row-dock-ghost');
+    expect(ghost.querySelector(`[data-call-dock-target="${DOC_BOTTOM_ROW_DOCK_ID}"]`)).not.toBeNull();
+    api.dragging = false;
+    rerender(<DocumentBottomRowDock />);
+    expect(screen.queryByTestId('doc-bottom-row-dock-ghost')).toBeNull();
   });
 });
