@@ -26,7 +26,7 @@ import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
-import { ConnectionPill, Chip } from '@connorhoehn/ui-components/shared';
+import { ConnectionPill } from '@connorhoehn/ui-components/shared';
 import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
@@ -167,7 +167,8 @@ export interface AppLayoutProps {
   // Channel routing
   currentChannel: string;
   onSwitchChannel: (channel: string) => void;
-  onDisconnect: () => void;
+  /** No longer rendered — the header offers only the way back (Reconnect). Kept so callers need not change. */
+  onDisconnect?: () => void;
   onReconnect: () => void;
 
   // Reactions overlay
@@ -217,7 +218,6 @@ const SIDEBAR_STORAGE_KEY = 'gw:shell:sidebar';
 
 function AppLayoutInner({
   currentChannel,
-  onDisconnect,
   onReconnect,
   activeReactions,
   logEntries,
@@ -710,21 +710,20 @@ function AppLayoutInner({
             state={connectionState}
             className="text-xs"
             data-testid={connectionState === 'connected' ? 'connected-indicator' : 'connection-status'}
-            // Drop and restore the socket from the one place that shows its
-            // state. These handlers used to reach a hand-rolled panel that a
-            // sidebar refactor left rendered nowhere, so the app threaded a
-            // disconnect capability from App.tsx down to nothing. Mid-flight
-            // states get no action: there is nothing useful to ask for while
-            // the socket is already changing its mind.
+            // Only the way BACK. "Disconnect" was a developer's lever from the
+            // days this was a socket demo — nobody reading a document wants to
+            // drop the socket, and the link sat beside "Connected" on every
+            // page as if it were part of the status. The channel chip that
+            // followed it ("general") went for the same reason: a page's
+            // conversations are its own now, and a single global channel name
+            // in the header described nothing the reader could see. Mid-flight
+            // states get no action: the socket is already changing its mind.
             action={
-              connectionState === 'connected'
-                ? { label: 'Disconnect', onClick: onDisconnect, 'data-testid': 'ws-disconnect' }
-                : connectionState === 'disconnected' || connectionState === 'idle'
-                  ? { label: 'Reconnect', onClick: onReconnect, 'data-testid': 'ws-reconnect' }
-                  : undefined
+              connectionState === 'disconnected' || connectionState === 'idle'
+                ? { label: 'Reconnect', onClick: onReconnect, 'data-testid': 'ws-reconnect' }
+                : undefined
             }
           />
-          <Chip size="xs" mono>{currentChannel}</Chip>
         </div>
 
         {/* Right: user email + sign out + hamburger menu */}
