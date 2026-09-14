@@ -25,7 +25,7 @@ import '@xyflow/react/dist/style.css';
 import type { NodeType, PipelineDefinition, PipelineNode } from '../../../types/pipeline';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { isValidHandleConnection } from '../validation/handleCompatibility';
-import { nodeTypes as registeredNodeTypes } from '../nodes';
+import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
 import { payloadForEdge } from './edgePayload';
@@ -150,10 +150,25 @@ const controlsStyleOverrides = `
 
 const resolvedNodeTypes = registeredNodeTypes as unknown as NodeTypes;
 
+/**
+ * The React Flow type a definition node draws as.
+ *
+ * platform-api registers its own step kinds with the executor and writes them
+ * into `node.type` — `recording:resolve`, `transcription:transcribe`,
+ * `document:apply`. Nothing in `nodeTypes` answers to those, and React Flow's
+ * fallback for an unknown type is its bare `default` card: no ports, so every
+ * edge into or out of the step failed to resolve and a published, running
+ * pipeline drew as a row of disconnected boxes. Those kinds draw as the
+ * server-step card instead; the real kind stays in `data.type` / `data.nodeType`.
+ */
+export function rfTypeFor(type: string): string {
+  return type in registeredNodeTypes ? type : SERVER_STEP_RF_TYPE;
+}
+
 function toRFNode(n: PipelineNode): Node {
   return {
     id: n.id,
-    type: n.type,
+    type: rfTypeFor(n.type),
     position: n.position,
     data: { ...n.data, nodeType: n.type } as CanvasNodeData,
   };

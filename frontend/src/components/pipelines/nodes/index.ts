@@ -53,6 +53,7 @@ import {
   EditPromptNode,
   DimensionsNode,
   UpscaleNode,
+  ServerStepNode,
 } from '@connorhoehn/ui-components/pipelines';
 
 export {
@@ -88,7 +89,16 @@ export {
   UpscaleNode,
 };
 
-export { BaseNode, type NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
+export { BaseNode, ServerStepNode, type NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
+
+/**
+ * The registry key the canvas draws consumer-registered kinds under. A
+ * definition node whose `type` is not a key of `nodeTypes` — platform-api's
+ * `recording:resolve`, `transcription:transcribe`, `document:apply` — maps to
+ * this on the way onto the canvas (`rfTypeFor` in PipelineCanvas). Namespaced
+ * so no kind a host could register collides with it.
+ */
+export const SERVER_STEP_RF_TYPE = '__server-step' as const;
 
 export const nodeTypes = {
   trigger:                      TriggerNode,
@@ -125,4 +135,5 @@ export const nodeTypes = {
   'image:edit-prompt':          EditPromptNode,
   'image:dimensions':           DimensionsNode,
   'image:upscale':              UpscaleNode,
+  [SERVER_STEP_RF_TYPE]:        ServerStepNode,
 } as const;

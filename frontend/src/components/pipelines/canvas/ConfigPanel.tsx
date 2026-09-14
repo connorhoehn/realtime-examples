@@ -35,6 +35,7 @@ import ActionConfig from '../nodes/action/ActionConfig';
 import ForkConfig from '../nodes/fork/ForkConfig';
 import JoinConfig from '../nodes/join/JoinConfig';
 import ApprovalConfig from '../nodes/approval/ApprovalConfig';
+import ServerStepConfig from '../nodes/server-step/ServerStepConfig';
 import {
   VisionConfig,
   ScatterConfig,
@@ -463,11 +464,28 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   'image-source': ImageSourceConfig as unknown as AnyConfig,
 };
 
+// A kind neither table knows: platform-api's consumer-registered step kinds
+// (`recording:resolve`, `transcription:transcribe`, `document:apply`) arrive
+// in `node.type` and are not `NodeType`. Both lookups came back undefined and
+// the panel blanked on selection. They get the server-step pane and a
+// server-step header instead.
+const SERVER_STEP_META = (kind: string) => ({
+  icon: '⚙',
+  name: kind,
+  docs: 'A step the server registered with the executor. Its inputs and outputs are fixed; the name, retries and whether it may be skipped are configurable here.',
+});
+
+function metaFor(type: NodeType): { icon: string; name: string; docs: string } {
+  return (TYPE_META as Partial<Record<string, { icon: string; name: string; docs: string }>>)[type]
+    ?? SERVER_STEP_META(type);
+}
+
 function renderConfig(
   node: PipelineNode,
   onChange: (patch: Partial<NodeData>) => void,
 ): ReactElement {
-  const Config = CONFIGS[node.type];
+  const Config = (CONFIGS as Partial<Record<string, AnyConfig>>)[node.type]
+    ?? (ServerStepConfig as unknown as AnyConfig);
   return <Config data={node.data} onChange={onChange} />;
 }
 
@@ -573,7 +591,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
 
   // If nothing selected, render the collapsed frame (still in the DOM so the
   // CSS transition can animate).
-  const meta = selectedNode ? TYPE_META[selectedNode.type] : null;
+  const meta = selectedNode ? metaFor(selectedNode.type) : null;
 
   const handleDelete = () => {
     if (isMulti) {

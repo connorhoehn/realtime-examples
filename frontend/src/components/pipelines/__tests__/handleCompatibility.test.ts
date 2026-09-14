@@ -97,28 +97,16 @@ describe('isValidHandleConnection', () => {
     }
   });
 
-  test('rejects unknown node types', () => {
-    // Safety check: an unknown source type must not throw; it should simply
-    // return false. (We cast via `unknown` to bypass the TS enum.)
-    const bogus = 'not-a-type' as unknown as NodeType;
-    // Current implementation indexes the handle map by type, so an unknown
-    // type will throw. Keep the expectation defensive: either false or
-    // throws — both indicate rejection. Assert it's at least "not valid".
-    let result: boolean | 'throws' = 'throws';
-    try {
-      result = isValidHandleConnection(bogus, 'out', 'action', 'in');
-    } catch {
-      result = 'throws';
-    }
-    expect(result === false || result === 'throws').toBe(true);
-
-    let result2: boolean | 'throws' = 'throws';
-    try {
-      result2 = isValidHandleConnection('trigger', 'out', bogus, 'in');
-    } catch {
-      result2 = 'throws';
-    }
-    expect(result2 === false || result2 === 'throws').toBe(true);
+  test('a kind the table has never heard of is a plain step', () => {
+    // platform-api registers its own step kinds with the executor and writes
+    // them into `node.type` (`transcription:transcribe`, `document:apply`).
+    // This used to throw out of the handle lookup and take the editor to its
+    // error boundary; such a kind now validates as one input, `out` + `error`.
+    const custom = 'not-a-type' as unknown as NodeType;
+    expect(isValidHandleConnection(custom, 'out', 'action', 'in')).toBe(true);
+    expect(isValidHandleConnection(custom, 'error', 'action', 'in')).toBe(true);
+    expect(isValidHandleConnection('trigger', 'out', custom, 'in')).toBe(true);
+    expect(isValidHandleConnection(custom, 'true', 'action', 'in')).toBe(false);
   });
 
   test('Transform.out and Action.out/error -> any.in is valid', () => {

@@ -129,6 +129,14 @@ export function useFullBleedRoute(enabled: boolean = true): AppChromeContext {
   // itself set — so the restore would put back the collapsed state, not the
   // state the user arrived with.
   const restoreSidebarTo = useRef(chrome.sidebarOpen);
+  // Same for the padding. Claims NEST: the document explorer claims the frame
+  // for every document route, and a diagram opened inside it claims it again.
+  // Restoring to `false` here — rather than to what it was — meant leaving the
+  // diagram for the inbox put the shell's 2rem padding back around a rail the
+  // explorer had asked to be flush, and opening the diagram again took it
+  // away. The padding jumped with every hop between the two, for no reason a
+  // reader could see.
+  const restoreFullBleedTo = useRef(chrome.fullBleed);
 
   useEffect(() => {
     // `enabled` rather than a conditional call: a page decides whether it wants
@@ -138,9 +146,10 @@ export function useFullBleedRoute(enabled: boolean = true): AppChromeContext {
     setSidebarOpen(false);
     setFullBleed(true);
     const restore = restoreSidebarTo.current;
+    const restoreBleed = restoreFullBleedTo.current;
     return () => {
       setSidebarOpen(restore);
-      setFullBleed(false);
+      setFullBleed(restoreBleed);
     };
     // Setters only: re-running this when `sidebarOpen` changes would fight the
     // user every time they expanded it from the icon strip.
