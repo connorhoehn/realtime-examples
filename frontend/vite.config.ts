@@ -281,7 +281,9 @@ export default defineConfig(() => {
       },
       '/api': {
         // Project-prefixed port — see Tiltfile HOST_PORT_PLATFORM_API.
-        target: 'http://localhost:13001',
+        // Override with PLATFORM_API_PROXY_TARGET when running platform-api
+        // host-side (`npm run dev` binds 3001) instead of under Tilt.
+        target: process.env.PLATFORM_API_PROXY_TARGET ?? 'http://localhost:13001',
         changeOrigin: true,
       },
     },
