@@ -57,6 +57,7 @@ import { useDocumentTransform } from '../../hooks/useDocumentTransform';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
+import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import DocumentHeader from './DocumentHeader';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
@@ -72,6 +73,7 @@ import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
 import CanvasDocumentPane from './canvas/CanvasDocumentPane';
 import DiagramDocumentPane from './canvas/DiagramDocumentPane';
+import type { DiagramPresenceActions } from '@connorhoehn/ui-components/diagram';
 import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
 import { scrollToDocumentTarget } from './canvas/scrollToDocumentTarget';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
@@ -1024,6 +1026,19 @@ function DocumentEditorPageBody({
     const targetId = participant.userId || participant.clientId;
     setFollowingUserId((prev) => (prev === targetId ? null : targetId));
   }, []);
+
+  // The people on a diagram's presence pill, and what you can do with them
+  // from there. Message and Call are the same two things Contacts offers;
+  // Follow is this page's own viewport-following, toggled. Each is offered
+  // only when the page can back it — no hangout domain, no Call.
+  const navigateTo = useNavigateOptional();
+  const diagramPresenceActions = useMemo<DiagramPresenceActions>(() => ({
+    onMessage: (p) => navigateTo(`/social/chat?dm=${encodeURIComponent(p.userId)}`),
+    ...(hangoutDomain
+      ? { onCall: (p: { userId: string; displayName: string }) => hangoutDomain.openHangout(undefined, [p.userId], [p.displayName], false) }
+      : {}),
+    onFollow: (p) => setFollowingUserId((prev) => (prev === p.userId ? null : p.userId)),
+  }), [navigateTo, hangoutDomain]);
 
   // Auto-scroll to the followed user's current section when it changes
   const followedSectionRef = useRef<string | null>(null);
@@ -2208,6 +2223,7 @@ function DocumentEditorPageBody({
             user={{ userId, displayName, color }}
             editable={canvasEditable}
             followUserId={followingUserId}
+            presenceActions={diagramPresenceActions}
           />
         )}
 

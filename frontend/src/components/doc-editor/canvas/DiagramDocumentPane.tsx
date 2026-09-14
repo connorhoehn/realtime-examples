@@ -31,7 +31,7 @@
 
 import { useMemo } from 'react';
 import type * as Y from 'yjs';
-import { CollaborativeExcalidraw } from '@connorhoehn/ui-components/diagram';
+import { CollaborativeExcalidraw, type DiagramPresenceActions } from '@connorhoehn/ui-components/diagram';
 import { useFullBleedRoute } from '../../AppLayout';
 
 export interface DiagramDocumentPaneProps {
@@ -65,6 +65,8 @@ export interface DiagramDocumentPaneProps {
    * "match their scroll and zoom" here or it does nothing at all.
    */
   followUserId?: string | null;
+  /** What the reader can do with the people on the presence pill. See DiagramPresenceActions. */
+  presenceActions?: DiagramPresenceActions;
 }
 
 export default function DiagramDocumentPane({
@@ -73,6 +75,7 @@ export default function DiagramDocumentPane({
   user,
   editable,
   followUserId = null,
+  presenceActions,
 }: DiagramDocumentPaneProps) {
   // Claim the frame: collapse the sidebar, drop the route padding, keep the
   // toolbar, and restore both on the way out. An infinite canvas is the one
@@ -97,6 +100,7 @@ export default function DiagramDocumentPane({
         user={user}
         editable={editable}
         followUserId={followUserId}
+        presenceActions={presenceActions}
         className="flex-1 min-h-0"
       />
     </div>
