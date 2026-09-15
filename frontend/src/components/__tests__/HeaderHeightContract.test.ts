@@ -31,40 +31,24 @@ const HEADER_H = 53;
 describe('the 53px header contract', () => {
   const appLayout = read('../AppLayout.tsx');
 
-  it('pins the header height instead of deriving it from its padding', () => {
-    expect(appLayout).toContain(`height: ${HEADER_H},`);
-    // Vertical padding would make the height a consequence of the tallest
-    // control again, which is the drift this guards.
-    expect(appLayout).toContain("padding: '0 1.5rem',");
-  });
-
-  it('anchors the fixed sidebar and the body column to the whole chrome, not just the header', () => {
-    // These two used to be literal 53s. They are not any more, and the reason
-    // is the section band moving out of the content column (see the second
-    // describe below): the band now spans the window, so the sidebar starts
-    // below BOTH rows and the body column is short by both. One derived
-    // number, so a change to either row moves them together.
+  it('hands the shell ONE header height, and the shell pins the row to it', () => {
+    // The row's height is a prop of ui-components' AppShell, which draws the
+    // row at exactly that height and derives the sidebar's top and the body's
+    // minimum height from it (`--app-shell-chrome-h`). The shell used to be
+    // hand-rolled here, with the same 53 written into four places by hand.
     expect(appLayout).toContain(`const HEADER_H = ${HEADER_H};`);
-    expect(appLayout).toContain('const chromeH = HEADER_H + (sectionNav ? SUBNAV_H : 0);');
-    expect(appLayout).toContain('top: chromeH,');
-    expect(appLayout).toContain('minHeight: `calc(100vh - ${chromeH}px)`');
+    expect(appLayout).toContain('headerHeight={HEADER_H}');
+    expect(appLayout).toContain('subheaderHeight={SUBNAV_H}');
   });
 
-  it('leaves no other header-height literal in the shell to drift away from it', () => {
-    // Every two-digit number the shell anchors to the header must be 53. A
-    // stale 49 or 57 left behind by a redesign is the failure mode.
-    const anchors = [
-      ...appLayout.matchAll(/(?:top:\s*|calc\(100vh\s*-\s*)(\d+)/g),
-    ].map((m) => Number(m[1]));
-    // `top: 0` on the header itself is the only numeric anchor left — the
-    // sidebar and body column derive theirs — so this no longer requires a
-    // non-empty list, only that anything still literal is the right number.
-    expect(anchors.length).toBeGreaterThanOrEqual(0);
-    for (const value of anchors) {
-      // `top: 0` is a legitimate sticky-to-the-window anchor, not a header one.
-      if (value === 0) continue;
-      expect(value).toBe(HEADER_H);
-    }
+  it('leaves no chrome offset written by hand in the shell', () => {
+    // No `top: <n>`, no `calc(100vh - …)`, no `position: 'sticky'|'fixed'`:
+    // those were the four anchors that drifted apart. Any one of them coming
+    // back means the page is positioning chrome the shell already positions.
+    expect(appLayout).not.toMatch(/\btop:\s*\d+/);
+    expect(appLayout).not.toMatch(/calc\(100vh/);
+    expect(appLayout).not.toMatch(/position:\s*'(sticky|fixed)'/);
+    expect(appLayout).not.toContain('chromeH');
   });
 
   it('declares the height as the variable the app stylesheet offsets from', () => {
@@ -124,34 +108,17 @@ describe('the two nav rows share a left edge', () => {
   const appLayout = read('../AppLayout.tsx');
 
   it('anchors the section band to the global nav’s left edge, unconditionally', () => {
+    // The shell's `subheaderInset` is a window-anchored inset, not a function
+    // of the sidebar width — collapsing the sidebar must not move the band.
     expect(appLayout).toContain('const GLOBAL_NAV_LEFT = 196;');
-    expect(appLayout).toContain('paddingLeft: GLOBAL_NAV_LEFT,');
-  });
-
-  it('no longer derives the band’s inset from the sidebar width', () => {
-    // The specific shape of the old fix. If it comes back, the band is in the
-    // content column again and the rows have drifted apart at one of the two
-    // sidebar widths — which is exactly the bug that kept getting reported.
+    expect(appLayout).toContain('subheaderInset={GLOBAL_NAV_LEFT}');
     expect(appLayout).not.toContain('GLOBAL_NAV_LEFT - SIDEBAR_WIDTH');
   });
 
-  it('keeps the band OUT of the sidebar-offset column', () => {
-    // The band must render before the body row, not inside it. Source order is
-    // the only thing a jsdom test can see here, and it is the property that
-    // matters: once it is inside the flex row it inherits the offset again.
-    const band = appLayout.indexOf('data-testid="section-nav-band"');
-    const bodyRow = appLayout.indexOf('minHeight: `calc(100vh - ${chromeH}px)`');
-    expect(band).toBeGreaterThan(-1);
-    expect(bodyRow).toBeGreaterThan(-1);
-    expect(band).toBeLessThan(bodyRow);
-  });
-
   it('measures the band at 36px total, border included', () => {
-    // Written after getting this wrong. "36px of tabs plus the 1px rule" is
-    // the intuitive reading and it is off by one: the tabs are `h-9` and the
-    // rule sits INSIDE that box, so the whole band is 36. Measured in the
-    // browser — band bottom 89, sidebar top 89, seam 0. At 37 the sidebar
-    // started a pixel below the band and left a visible hairline gap.
+    // "36px of tabs plus the 1px rule" is the intuitive reading and it is off
+    // by one: the tabs are `h-9` and the rule sits INSIDE that box, so the
+    // whole band is 36. Measured — band bottom 89, sidebar top 89, seam 0.
     expect(appLayout).toContain('const SUBNAV_H = 36;');
     // The same number the document header's sticky offset reads. If these two
     // drift, the doc header sticks at the wrong place and loses its top row of
@@ -159,11 +126,10 @@ describe('the two nav rows share a left edge', () => {
     expect(read('../../index.css')).toContain('--app-subnav-h: 36px;');
   });
 
-  it('leaves the sidebar hanging below both rows rather than beside one', () => {
-    // The consequence of the move. If the sidebar went back to `top: HEADER_H`
-    // it would sit beside the band and overlap the tabs it is meant to be
-    // under.
-    expect(appLayout).toContain('top: chromeH,');
-    expect(appLayout).not.toMatch(/top:\s*53,/);
+  it('gives the band to the shell as its subheader, not to the content column', () => {
+    // Inside the content column the band inherited the sidebar's offset and
+    // its left edge moved with every toggle. As the shell's subheader it is
+    // window-anchored and the sidebar hangs beneath it.
+    expect(appLayout).toContain('subheader={sectionNav ? (');
   });
 });

@@ -27,7 +27,7 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { useToast } from './shared/ToastProvider';
@@ -568,7 +568,6 @@ function AppLayoutInner({
     if (activeView === 'pipelines') return { label: 'Pipelines', items: pipelineNavItems, activeHref: pipelineNavActiveHref };
     return null;
   })();
-  const chromeH = HEADER_H + (sectionNav ? SUBNAV_H : 0);
 
   /**
    * The chat page lists conversations itself, so the shell must not.
@@ -606,16 +605,7 @@ function AppLayoutInner({
   }, []);
 
   return (
-    <div
-      style={{
-        position: 'relative',
-        minHeight: '100vh',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        background: 'var(--color-surface-panel)',
-        color: 'var(--color-text-primary)',
-        transition: 'background 200ms ease, color 200ms ease',
-      }}
-    >
+    <>
       {/* Reactions overlay — fixed-position, sits above everything */}
       <ReactionsOverlay reactions={activeReactions} />
 
@@ -638,31 +628,30 @@ function AppLayoutInner({
 
           Pinning the height instead of the padding means a taller control in
           this row can never silently re-break the four anchors again. */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          height: 53,
-          padding: '0 1.5rem',
-          background: 'var(--color-surface)',
-          borderBottom: `1px solid var(--color-border)`,
-          gap: '1rem',
-          position: 'sticky',
-          top: 0,
-          zIndex: 50,
-          transition: 'background 200ms ease, border-color 200ms ease',
-        }}
-      >
+      {/* The frame is ui-components' AppShell: a header row pinned to
+          HEADER_H, the section band under it when a section is open, the
+          sidebar hanging below both, the page offset by the sidebar's width.
+          Every offset derives from the one chrome height the shell computes,
+          so nothing here hard-codes a pixel of chrome — the drift the
+          header-height contract test used to police across four literals. */}
+      <AppShell
+        toastRegion={null}
+        headerHeight={HEADER_H}
+        subheaderHeight={SUBNAV_H}
+        // The band's tabs share a left edge with the header's own nav — the
+        // only alignment that holds at every sidebar width (see the note on
+        // NavTabs below).
+        subheaderInset={GLOBAL_NAV_LEFT}
+        sidebarWidth={SIDEBAR_WIDTH}
+        sidebarClassName={sidebarOpen ? 'p-4' : 'py-2'}
+        // Full-bleed drops the padding and the stack gap: an infinite canvas
+        // has no width it wants, so every reserved pixel is drawing surface
+        // the user does not get.
+        contentPadding={fullBleed ? 'none' : 'md'}
+        header={
+          <>
         {/* Left: app title */}
-        <span
-          style={{
-            fontSize: '1rem',
-            fontWeight: 600,
-            color: 'var(--color-text-primary)',
-            flexShrink: 0,
-          }}
-        >
+        <span className="shrink-0 text-base font-semibold text-text-primary">
           WebSocket Gateway
         </span>
 
@@ -789,64 +778,12 @@ function AppLayoutInner({
             onToggleDevTools={() => setShowDevTools(v => !v)}
           />
         </div>
-      </div>
-
-      {/* Body — sidebar + main */}
-
-      {/* Section sub-navigation — ONE band, whichever section is open.
-          Renders nothing on a route with no section (a preview, the dashboard)
-          rather than an empty bordered strip.
-
-          ## Why this is window-anchored, and why it used to not be
-          
-          It used to live INSIDE the content column, which is offset by the
-          sidebar's width. That made its left edge move with the sidebar:
-          collapsed it landed at 88 (out-denting its own parent by 108px, which
-          reads as broken), expanded at 292 against the global nav's 196. A
-          floor of `max(32, 196 - sidebarWidth)` fixed the collapsed case by
-          construction — 56 + 140 = 196, exactly aligned — but could do nothing
-          for the expanded one, where the arithmetic goes negative. The comment
-          it replaced concluded the two rows "can never share a left edge",
-          because both candidate fixes move the global nav and make it jump
-          ~200px on a sidebar toggle.
-
-          There was a third option: move THIS row instead. The section band is
-          chrome, not page content — it names the section, the same thing the
-          global tab above it names — so it belongs in the window, not in the
-          column. Anchored here at `GLOBAL_NAV_LEFT` it shares an exact left
-          edge with the global nav at every sidebar width, and neither row
-          moves when the sidebar toggles. The sidebar hangs below both, which
-          is also what it looks like in every app that has this shape.
-
-          It used to render three DIFFERENT bands. Documents wrapped its
-          NavTabs in a full-width bordered row; Social and Pipelines handed the
-          job to NavTabs itself, which is `inline-flex`, so their rule
-          shrink-wrapped the tabs and stopped dead after the last one — about
-          150px of hairline in a 1400px column. Collapsing them into a single
-          descriptor is what stops that drifting apart again. */}
-      {sectionNav && (
-        <div
-          data-testid="section-nav-band"
-          style={{
-            position: 'sticky',
-            top: HEADER_H,
-            zIndex: 33,
-            // Chrome colour, not page colour, and a rule that runs the full
-            // window width. The header above is the same surface with the same
-            // rule, so the two nav rows read as one block of chrome sitting on
-            // the page rather than as a header plus a stray strip of page
-            // furniture.
-            background: 'var(--color-surface)',
-            borderBottom: '1px solid var(--color-border)',
-            paddingLeft: GLOBAL_NAV_LEFT,
-            paddingRight: '1.5rem',
-            transition: 'background 200ms ease',
-          }}
-        >
-          {/* `border-b-0`: the rule the active tab's 2px indicator completes is
-              the container's, one line lower — the tabs must not draw a second
-              one above it. */}
-          <div className="flex items-center gap-1">
+          </>
+        }
+        subheader={sectionNav ? (
+          // `border-b-0`: the rule the active tab's 2px indicator completes is
+          // the band's, one line lower — the tabs must not draw a second one.
+          <div className="flex h-full items-center gap-1">
             <NavTabs
               items={sectionNav.items}
               activeHref={sectionNav.activeHref}
@@ -855,44 +792,9 @@ function AppLayoutInner({
               renderLink={renderNavLink}
             />
           </div>
-        </div>
-      )}
-
-      <div style={{ display: 'flex', minHeight: `calc(100vh - ${chromeH}px)` }}>
-
-        {/* Sidebar — full when open; 56px icon strip when collapsed.
-            Always visible, full-height, persistent. Replaces the previous
-            display:none + overlay hamburger pattern.
-            role="navigation" + aria-label expose this column to a11y +
-            the e2e suite (so RoomsSidebar's `nav, [role="navigation"]`
-            query lands on the outer sidebar, not the inner CollapsibleSidebar
-            <nav>). */}
-        <div
-          role="navigation"
-          aria-label="App sidebar"
-          data-testid="app-sidebar"
-          style={{
-            width: SIDEBAR_WIDTH,
-            flexShrink: 0,
-            padding: sidebarOpen ? '1rem' : '0.5rem 0',
-            borderRight: `1px solid var(--color-border)`,
-            background: 'var(--color-surface)',
-            display: 'flex',
-            flexDirection: 'column',
-            position: 'fixed',
-            // Below the chrome, not just below the header. The section band is
-            // window-anchored now (see the band's own comment), so it spans the
-            // full width and the sidebar hangs beneath it.
-            top: chromeH,
-            left: 0,
-            bottom: 0,
-            overflowY: 'auto',
-            overflowX: 'hidden',
-            zIndex: 40,
-            boxSizing: 'border-box',
-            transition: 'width 0.18s ease, padding 0.18s ease, background 200ms ease',
-          }}
-        >
+        ) : undefined}
+        sidebar={
+          <>
           {sidebarOpen ? (
             <>
               {/* The column's header: what this column is, and the control
@@ -976,45 +878,15 @@ function AppLayoutInner({
               onDocuments={() => navigate('/documents')}
             />
           )}
-        </div>
-
-        {/* Main content — offset by fixed sidebar width */}
-        <div
-          style={{
-            marginLeft: SIDEBAR_WIDTH,
-            width: `calc(100% - ${SIDEBAR_WIDTH}px)`,
-            padding: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 0,
-            minHeight: 0,
-            background: 'var(--color-surface-panel)',
-            position: 'relative',
-            zIndex: 1,
-            transition: 'background 200ms ease',
-          }}
-        >
-
-
-          {/* Route content — rendered by React Router. Wrapped in a
-              padded container so the tab bar above stays flush to the
-              header but the page content below has breathing room. */}
-          {/* Full-bleed drops the padding and the stack gap. An infinite canvas
-              has no width it wants, so every reserved pixel is drawing surface
-              the user does not get. */}
-          <div style={{
-            padding: fullBleed ? 0 : '1rem 2rem 1.5rem',
-            display: 'flex', flexDirection: 'column',
-            gap: fullBleed ? 0 : '1rem',
-            flex: 1, minHeight: 0,
-          }}>
+          </>
+        }
+      >
             <ApiDegradedBanner health={apiHealth} />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
                 <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents, openNewDocument } satisfies AppChromeContext} />
               </Suspense>
             </ErrorBoundary>
-          </div>
 
           {/* Docked-video document — stays mounted across navigation to preserve IVS connection.
               Only rendered when user is NOT on the docked doc's route; otherwise the primary
@@ -1041,8 +913,7 @@ function AppLayoutInner({
             </ErrorBoundary>
           )}
 
-        </div>
-      </div>
+      </AppShell>
 
       {/* Dev Tools slide-out panel */}
       {showDevTools && (
@@ -1076,6 +947,6 @@ function AppLayoutInner({
           state and handlers live in HangoutDomainProvider; mounted here so
           DOM placement matches the pre-C3 layout. */}
       <HangoutDomainOverlays />
-    </div>
+    </>
   );
 }
