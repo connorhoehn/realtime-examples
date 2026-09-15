@@ -163,9 +163,9 @@ describe('DocumentChatPanel', () => {
     );
     expect(screen.getByTestId('document-chat-no-room')).toBeInTheDocument();
     expect(screen.queryByTestId('document-chat-thread')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
+    fireEvent.click(screen.getByRole('button', { name: /Start a conversation/ }));
     expect(onStart).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('button', { name: 'Add to a room' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Add to a room/ })).toBeInTheDocument();
   });
 
   it('says so — and offers nothing — when the document has no room', () => {

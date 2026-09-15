@@ -129,6 +129,7 @@ vi.mock('../../../lib/captureContext', () => ({ reportFocusedSection: vi.fn() })
 vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
   SuggestionModeProvider: ({ children }: { children: React.ReactNode }) => children,
   useDocumentSuggestions: () => [],
+  useSuggestionModeOptional: () => null,
 }));
 // The room's bubbles subscribe to the channel on their own; not what these
 // tests are about, and they would need the gateway provider.

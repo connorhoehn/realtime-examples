@@ -31,6 +31,15 @@ interface DocumentHeaderProps {
   meta: DocumentMeta;
   mode: ViewMode;
   onModeChange: (mode: ViewMode) => void;
+  /**
+   * Suggestion mode is on: edits are proposals. Given together with
+   * `onSuggestingChange`, the mode row shows Editing / Suggesting / Review /
+   * Read — one row for one choice. The toolbar used to carry its own
+   * Editing / Suggesting / Viewing pill beside this row's Editor / Review /
+   * Read, two controls over the same two axes a reader could not tell apart.
+   */
+  suggesting?: boolean;
+  onSuggestingChange?: (on: boolean) => void;
   participants: Participant[];
   onUpdateMeta: (patch: Partial<DocumentMeta>) => void;
   onExport: (format: DocumentExportFormat) => void;
@@ -243,10 +252,13 @@ const DROPDOWN_SEPARATOR_CLASS = 'my-1 border-t border-border-subtle';
 // server's status through ui-components' StatusPill, and there is no second
 // status left to paint.
 
-const modeLabels: { mode: ViewMode; label: string }[] = [
-  { mode: 'editor', label: 'Editor' },
-  { mode: 'ack', label: 'Review' },
-  { mode: 'reader', label: 'Read' },
+/** One row, one choice: which surface, and — on the editor — whether edits are proposals. */
+type ModeChoice = { id: string; mode: ViewMode; suggesting: boolean; label: string };
+const modeChoices = (withSuggesting: boolean): ModeChoice[] => [
+  { id: 'editor', mode: 'editor', suggesting: false, label: withSuggesting ? 'Editing' : 'Editor' },
+  ...(withSuggesting ? [{ id: 'suggesting', mode: 'editor' as ViewMode, suggesting: true, label: 'Suggesting' }] : []),
+  { id: 'ack', mode: 'ack', suggesting: false, label: 'Review' },
+  { id: 'reader', mode: 'reader', suggesting: false, label: 'Read' },
 ];
 
 /**
@@ -375,6 +387,8 @@ export default function DocumentHeader({
   meta,
   mode,
   onModeChange,
+  suggesting = false,
+  onSuggestingChange,
   participants,
   onUpdateMeta,
   onExport,
@@ -553,18 +567,28 @@ export default function DocumentHeader({
 
       {/* Row 2: mode selector + actions */}
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <div className="flex gap-1">
-          {modeLabels.map(({ mode: m, label }) => (
-            <Button
-              key={m}
-              size="sm"
-              variant={mode === m ? 'primary' : 'secondary'}
-              data-testid={`mode-btn-${m}`}
-              onClick={() => onModeChange(m)}
-            >
-              {label}
-            </Button>
-          ))}
+        <div className="flex gap-1" role="group" aria-label="Document mode">
+          {modeChoices(Boolean(onSuggestingChange)).map((c) => {
+            const active = mode === c.mode && (c.mode !== 'editor' || suggesting === c.suggesting);
+            return (
+              <Button
+                key={c.id}
+                size="sm"
+                variant={active ? 'primary' : 'secondary'}
+                aria-pressed={active}
+                data-testid={`mode-btn-${c.id}`}
+                onClick={() => {
+                  // Surface first, then tracking: the other order flips
+                  // suggestion mode on editors about to unmount, and the ones
+                  // that mount in their place read it at registration.
+                  if (mode !== c.mode) onModeChange(c.mode);
+                  if (onSuggestingChange && suggesting !== c.suggesting) onSuggestingChange(c.suggesting);
+                }}
+              >
+                {c.label}
+              </Button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-2">
 

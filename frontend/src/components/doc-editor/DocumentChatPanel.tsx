@@ -507,20 +507,31 @@ export default function DocumentChatPanel({
 }: DocumentChatPanelProps) {
   const body = (
     <>
-      <ChannelHeader
-        name={roomName ? `#${roomName}` : 'Conversation'}
-        description="This document’s conversation — say something here, or /doc to edit the page"
-        online={(participants?.length ?? 0) > 0}
-        actions={
-          <>
-            {participants && participants.length > 0 && (
-              <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
-            )}
-            <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<span aria-hidden="true">✕</span>} />
-          </>
-        }
-        data-testid="document-chat-header"
-      />
+      {/* In the explorer's column (`fill`) the column's own tab already names
+          the conversation and its strip has the collapse control, so the
+          header is the compact one and carries no close of its own — a second
+          ✕ under the tabs wrapped onto a line by itself at column width. With
+          no channel there is nothing to head: the start choices carry their
+          own title. */}
+      {(channel || !start) && (
+        <ChannelHeader
+          name={roomName ? `#${roomName}` : 'Conversation'}
+          description="This document’s conversation — say something here, or /doc to edit the page"
+          online={(participants?.length ?? 0) > 0}
+          size={fill ? 'sm' : 'md'}
+          actions={
+            <>
+              {participants && participants.length > 0 && (
+                <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
+              )}
+              {!fill && (
+                <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<span aria-hidden="true">✕</span>} />
+              )}
+            </>
+          }
+          data-testid="document-chat-header"
+        />
+      )}
       {/*
         Where what you type is about to land, when that is NOT where you are.
         The heading names the right room and always did; what it could not say
@@ -552,7 +563,7 @@ export default function DocumentChatPanel({
         // No conversation is a fact about the document, and it used to be
         // stated and left there. The three ways to change it are controls now.
         <div className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-no-room">
-          <ConversationStart {...start} data-testid="document-chat-start" />
+          <ConversationStart {...start} body="Whichever you choose, the conversation shows up here — start one about this page, add the page to a room, or send it to someone." data-testid="document-chat-start" />
         </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center p-4" data-testid="document-chat-no-room">

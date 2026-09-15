@@ -85,9 +85,8 @@ import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
-import { SuggestionModeProvider, useDocumentSuggestions } from '../../editor/suggestions/SuggestionModeContext';
+import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
-import SuggestionModeBar from '../../editor/suggestions/SuggestionModeBar';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
 import { useHitlMirror } from '../../hooks/useHitlMirror';
@@ -1733,6 +1732,9 @@ function DocumentEditorPageBody({
   // nothing having happened. A toast is the one piece of chrome that survives
   // you looking away, so say it there too.
   const { toast } = useToastOptional() ?? {};
+  // The suggestion machinery, for the header's mode row. Optional: a surface
+  // without the provider simply has no Suggesting segment.
+  const suggestionMode = useSuggestionModeOptional();
 
   // ------ Transform across types ---------------------------------------------
   //
@@ -2228,6 +2230,8 @@ function DocumentEditorPageBody({
         meta={headerMeta}
         mode={mode}
         onModeChange={handleModeChange}
+        suggesting={suggestionMode?.enabled ?? false}
+        {...(suggestionMode && !isFinalized ? { onSuggestingChange: suggestionMode.setEnabled } : {})}
         participants={participants}
         onUpdateMeta={updateMeta}
         onExport={handleExport}
@@ -2390,16 +2394,9 @@ function DocumentEditorPageBody({
             // context it would cover the host's chrome too. Docked here it
             // sits next to the text it is about, and closing it gives the
             // page its full width back.
-            // Editing / Suggesting / Viewing is a choice about the toolbar's
-            // verbs, so it sits with them — right end of the bar, where every
-            // word processor puts it — rather than floating alone in the margin.
-            toolbarExtras={mode === 'editor' ? (
-              <SuggestionModeBar
-                viewMode={mode}
-                onViewModeChange={handleModeChange}
-                canEdit={!isFinalized}
-              />
-            ) : undefined}
+            // Suggesting is a segment of the header's mode row now, beside
+            // Editing / Review / Read — the toolbar carried a second pill over
+            // the same two axes and the two read as unrelated controls.
             // Beside a chat there is no margin column: the sheet takes the pane.
             //
             // Passed ONLY when something will actually stand in it.
