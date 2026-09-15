@@ -55,7 +55,7 @@ import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
-  ChatPanel, ConversationRail, QuoteBlock, type ConversationItem,
+  Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
   Banner, Button, HangoutPreJoinShell, InviteCandidateList, Modal,
@@ -363,6 +363,15 @@ function MessagesPageBody() {
         .filter(Boolean),
     [hangoutForRooms?.hangoutRooms?.rooms],
   );
+  // When each room was last alive, so a channel row carries a time the way a
+  // DM row does and the rail's recency sort has something to sort rooms by.
+  const roomActivityAt = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const r of (hangoutForRooms?.hangoutRooms?.rooms ?? []) as Array<{ slug?: string; lastActiveAt?: string }>) {
+      if (r.slug && r.lastActiveAt) m.set(`room:${r.slug}`, r.lastActiveAt);
+    }
+    return m;
+  }, [hangoutForRooms?.hangoutRooms?.rooms]);
   const namedChannels = useMemo(() => {
     const out: string[] = [];
     const add = (c: string | null | undefined) => {
@@ -446,6 +455,7 @@ function MessagesPageBody() {
       // stacked avatars, and its identity survives everyone leaving.
       name: channelLabel(channel),
       peers: [],
+      lastMessageAt: roomActivityAt.get(channel),
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
@@ -467,7 +477,18 @@ function MessagesPageBody() {
     // something ELSE about the list changed — a new message, a new unread.
     // A broadcast starting while you sat on this page lit no badge at all,
     // which is the one moment the badge exists for.
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers]);
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers, roomActivityAt]);
+  // Find a chat: the rail filters on what a person would type — a name, a
+  // room — never hiding the one that is open.
+  const [railQuery, setRailQuery] = useState('');
+  const visibleItems = useMemo(() => {
+    const q = railQuery.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter((it) =>
+      it.channel === activeChannel
+      || (it.name ?? '').toLowerCase().includes(q)
+      || it.peers.some((p) => (p.displayName ?? p.userId ?? '').toLowerCase().includes(q)));
+  }, [items, railQuery, activeChannel]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
@@ -1947,7 +1968,7 @@ function MessagesPageBody() {
           { id: 'activity', label: 'Activity', icon: '⚡', count: activity.unread },
           { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
         ]}
-        conversations={items}
+        conversations={visibleItems}
         selected={
           paneView
             ? { kind: 'shelf', id: paneView }
@@ -1960,6 +1981,11 @@ function MessagesPageBody() {
           else handleSelect(sel.channel);
         }}
         onNewChat={() => setPickerOpen(true)}
+        header={
+          <div className="px-2 pb-2">
+            <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" data-testid="rail-search" />
+          </div>
+        }
         // "No conversations yet" is true for a new account and a LIE for a
         // gateway that is down or a token that has expired — and until now
         // the rail said it in both cases, because the hook swallowed the
@@ -2273,6 +2299,23 @@ function MessagesPageBody() {
                     // (the reason this stayed unwired until 2026-09-15).
                     typingUsers={chat.typingUsers}
                     onTyping={chat.setTyping}
+                    // The start of a conversation, said as one — who it is
+                    // with, what it is for — where the first message will land.
+                    emptyState={activeChannel ? (
+                      <EmptyState
+                        size="sm"
+                        testId="conversation-intro"
+                        icon={isDmChatChannel(activeChannel)
+                          ? <Avatar name={conversationName} size={40} />
+                          : <span className="text-2xl font-semibold text-text-tertiary" aria-hidden="true">#</span>}
+                        title={isDmChatChannel(activeChannel)
+                          ? `This is the start of your conversation with ${conversationName}`
+                          : `Welcome to ${conversationName}`}
+                        body={isDmChatChannel(activeChannel)
+                          ? 'Say hello, share a page, or start a call.'
+                          : 'What is said here reaches everyone in the room.'}
+                      />
+                    ) : undefined}
                     messages={chat.messages}
                     onSend={sendAndRefresh}
                     onLoadMore={handleLoadMore}
@@ -2366,24 +2409,22 @@ function MessagesPageBody() {
                           commands={composerCommands}
                           onCommand={runPickedCommand}
                           onSend={sendAndRefresh}
-                        />
-                        {/* Referring to a page that already exists is a message,
-                            not a navigation errand. Offered only where documents
-                            exist at all — the same gate the Documents tab uses,
-                            so a chat-only embed loses the button rather than the
-                            composer. */}
-                        {docsDomain && (
-                          <div className="flex items-center gap-2">
-                            <Button
+                          // Referring to a page that already exists is a
+                          // message, so the control lives in the composer's
+                          // toolbar with attach and emoji — not as a loose
+                          // pill under it. Offered only where documents exist.
+                          toolbarExtras={docsDomain ? (
+                            <IconButton
+                              aria-label="Share a document"
+                              title="Share a document"
                               variant="ghost"
                               size="sm"
+                              icon={<DocumentIcon size={14} />}
                               onClick={() => setShareDocOpen(true)}
                               data-testid="share-document-open"
-                            >
-                              📄 Share a document
-                            </Button>
-                          </div>
-                        )}
+                            />
+                          ) : undefined}
+                        />
                       </div>
                     }
                   />

@@ -37,7 +37,7 @@
 // attachments and mentions inherit ordering, history and retention from the
 // text they belong to — no second store to reconcile, and no gateway change.
 
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState , type ReactNode } from 'react';
 import { RichChatComposer, type ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
 import type { ComponentProps } from 'react';
 
@@ -72,6 +72,8 @@ export interface RichChatSurfaceProps {
    */
   allowAttachments?: boolean;
   allowEmoji?: boolean;
+  /** Controls the host adds to the composer's own toolbar — a document picker, say — rather than loose beneath it. */
+  toolbarExtras?: ReactNode;
   allowMentions?: boolean;
   /** Slash commands the host understands — the composer names one while it is being typed. */
   commands?: ComposerCommand[];
@@ -104,6 +106,7 @@ export function RichChatSurface({
   placeholder,
   allowAttachments = true,
   allowEmoji = true,
+  toolbarExtras,
   allowMentions = true,
   commands,
   onCommand,
@@ -242,6 +245,7 @@ export function RichChatSurface({
         onSearchDocuments={documents ? searchDocs : undefined}
         allowAttachments={allowAttachments}
         allowEmoji={allowEmoji}
+        toolbarExtras={toolbarExtras}
         disabled={disabled || busy}
         placeholder={placeholder}
         commands={commands}
@@ -249,7 +253,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, searchDocs, documents, allowMentions, allowAttachments, allowEmoji, disabled, busy, placeholder, testId, commands, onCommand],
+    [handleSend, searchPeople, searchDocs, documents, allowMentions, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;
