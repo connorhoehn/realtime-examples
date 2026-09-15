@@ -778,12 +778,30 @@ function DocumentEditorPageBody({
   useEffect(() => {
     if (chatInAside && openAside) openAside('conversation');
   }, [chatInAside, openAside]);
-  const occupyAside = documentAside?.occupy;
+  // And the tab IS the request: the column coming to show the conversation
+  // — opened to it, or switched to it — opens the panel, so there is no
+  // "closed" state to explain in the column and no second button. On the
+  // TRANSITION only: the page shows one panel at a time, so re-asserting
+  // this while the tab stayed put would slam My Items shut the moment it
+  // opened.
+  const asideShowsConversation = !!documentAside && !documentAside.collapsed && documentAside.activeId === 'conversation';
+  const asideShowedConversation = useRef(false);
   useEffect(() => {
-    if (!occupyAside) return;
-    occupyAside(chatInAside);
-    return () => occupyAside(false);
-  }, [occupyAside, chatInAside]);
+    const was = asideShowedConversation.current;
+    asideShowedConversation.current = asideShowsConversation;
+    if (asideShowsConversation && !was && !embedded) openPanel('chat');
+  }, [asideShowsConversation, embedded, openPanel]);
+  // The header's toggle, with the conversation in the column: showing, it
+  // folds the column — the same gesture in reverse — rather than leaving an
+  // open column with an empty dock.
+  const onToggleChat = useCallback(() => {
+    if (chatInAside && asideShowsConversation && documentAside) {
+      documentAside.close();
+      closePanel();
+      return;
+    }
+    toggleChat();
+  }, [chatInAside, asideShowsConversation, documentAside, closePanel, toggleChat]);
 
 
   // Where a document can be sent.
@@ -2240,7 +2258,7 @@ function DocumentEditorPageBody({
         // The room's conversation. No unread count is passed: this page has
         // no unread signal for a channel it is not subscribed to, and an
         // invented one would be a badge that is wrong rather than absent.
-        onToggleChat={toggleChat}
+        onToggleChat={onToggleChat}
         chatRoomName={docRoomLabel}
         myItemCount={myItems.length}
         commentCount={Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}

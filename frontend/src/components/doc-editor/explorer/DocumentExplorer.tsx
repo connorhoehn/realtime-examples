@@ -87,7 +87,6 @@ import {
   Banner,
   Chip,
   DropdownMenu,
-  EmptyState,
   ExplorerLayout,
   IconButton,
   PlusIcon,
@@ -657,7 +656,6 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // The page inside registers its panel (its tab, its strip icon); the
   // explorer's own panel is the activity feed. One shows at a time.
   const [asideHost, setAsideHost] = useState<HTMLElement | null>(null);
-  const [asideClaimed, setAsideClaimed] = useState(false);
   const [pagePanels, setPagePanels] = useState<DocumentAsidePanel[]>([]);
   const [activePanelId, setActivePanelIdRaw] = useState<string | null>(() => readPref(ACTIVE_PANEL_PREF));
   const setActivePanelId = useCallback((id: string) => {
@@ -690,21 +688,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
           label: conversationPanel.label,
           icon: conversationPanel.icon,
           ...(conversationPanel.badge ? { badge: conversationPanel.badge } : {}),
-          content: (
-            <>
-              <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col empty:hidden" data-testid="document-aside-dock" />
-              {!asideClaimed && (
-                <div className="p-4">
-                  <EmptyState
-                    title="The conversation is closed"
-                    description={`Reopen ${conversationPanel.label} to read and answer it here.`}
-                    actionLabel="Open the conversation"
-                    onAction={() => conversationPanel.onOpen?.()}
-                  />
-                </div>
-              )}
-            </>
-          ),
+          // Only the dock: the page opens its conversation into it the moment
+          // this tab is the one showing (see DocumentEditorPage), so there is
+          // no "closed" state to explain and no second button to press.
+          content: <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col" data-testid="document-aside-dock" />,
         }]
       : []),
     ...(feed.length > 0
@@ -730,10 +717,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? asideHost : null,
     collapsed: columnState === 'collapsed',
     activeId: resolvedActiveId,
-    occupy: setAsideClaimed,
+    close: () => setColumnState('collapsed'),
     registerPanel,
     open: openColumn,
-  }), [asideHost, columnState, resolvedActiveId, registerPanel, openColumn]);
+  }), [asideHost, columnState, resolvedActiveId, registerPanel, openColumn, setColumnState]);
 
   const aside = panels.length === 0 ? undefined : (
     <ContextColumn

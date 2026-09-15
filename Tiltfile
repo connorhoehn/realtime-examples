@@ -533,6 +533,12 @@ k8s_yaml(helm(
         # configmaps render env keys from `.{gateway,platformApi}.env`.
         'gateway.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
         'platformApi.env.MESSAGE_QUEUE_URL=http://mq-message-queue:3000',
+        # platform-api joins documents as a collaborator (the /doc pipeline's
+        # read and apply steps) over the gateway's WebSocket. The client's
+        # default is ws://localhost:18080 — the HOST port-forward, which does
+        # not exist inside the pod — so every document step failed in ~150ms
+        # with a refused connection whose AggregateError carried no message.
+        'platformApi.env.GATEWAY_WS_URL=ws://wsg-realtime-examples-gateway:8080',
         # Vision steps use the Anthropic SDK transport against the local
         # Anthropic-compatible model server on the host (qwen3.6-35b,
         # multimodal). The SDK honours ANTHROPIC_BASE_URL; the key is a

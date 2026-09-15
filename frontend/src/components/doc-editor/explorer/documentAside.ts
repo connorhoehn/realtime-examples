@@ -31,8 +31,8 @@ export interface DocumentAsideApi {
   collapsed: boolean;
   /** Which panel the column is showing. */
   activeId: string | null;
-  /** Claim or release the page's panel slot. Claimed, the panel has a tab. */
-  occupy: (on: boolean) => void;
+  /** Fold the column to its strip — the page's toggle, pressed while its panel is showing. */
+  close: () => void;
   /** Register the page's panel (its tab and strip icon). Returns the unregister. */
   registerPanel: (panel: DocumentAsidePanel) => () => void;
   /** Open the column to a panel (a bubble was clicked, the page opened its panel). */
