@@ -552,9 +552,13 @@ k8s_yaml(helm(
         # placeholder the local server ignores. host.docker.internal is the
         # same hop the SFU and FLUX endpoints use. Set VISION_CLIENT=cli to
         # fall back to the Claude CLI spawn when that server is down.
+        # Named for the vision client ONLY. As the plain ANTHROPIC_BASE_URL /
+        # ANTHROPIC_API_KEY these reached every `claude -p` the pipelines
+        # spawn as well, so with the vision server down the /doc plan step
+        # dialed a dead port and hung for its whole 120s bound.
         'platformApi.env.VISION_CLIENT=anthropic',
-        'platformApi.env.ANTHROPIC_BASE_URL=http://host.docker.internal:8080',
-        'platformApi.env.ANTHROPIC_API_KEY=local',
+        'platformApi.env.VISION_ANTHROPIC_BASE_URL=http://host.docker.internal:8080',
+        'platformApi.env.VISION_ANTHROPIC_API_KEY=local',
         # image:generate → self-hosted FLUX.2-klein server (Bedrock has no
         # active image-output model). The SSM port-forward lands on the
         # host's loopback:22002; the pod reaches the host via
