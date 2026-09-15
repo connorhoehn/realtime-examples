@@ -81,7 +81,6 @@ import {
   documentShareUrl,
   type ShareDestination,
 } from '../../hooks/useDocumentShare';
-import BulkMigrationDialog from './migration/BulkMigrationDialog';
 
 // ---------------------------------------------------------------------------
 // Exported types
@@ -322,7 +321,6 @@ export default function DocumentListPage({
   hideHeader,
 }: DocumentListPageProps) {
   const [showModal, setShowModal] = useState(false);
-  const [showMigration, setShowMigration] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [query, setQuery] = useState('');
@@ -500,7 +498,7 @@ export default function DocumentListPage({
   // ask therefore closed the ask AND silently discarded the thirty rows you
   // had just ticked, which is the opposite of what "never mind" should cost.
   const anyDialogOpen =
-    pendingDelete !== null || bulkDeleteOpen || showModal || showMigration;
+    pendingDelete !== null || bulkDeleteOpen || showModal;
   useEffect(() => {
     if (selectedCount === 0 || anyDialogOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -621,12 +619,10 @@ export default function DocumentListPage({
         />
       )}
 
-      {/* Controls. Search and sort are the verbs you use every visit; the bulk
-          conversion is a maintenance job you run once, so it sits at the far
-          end of this row rather than beside the create button. It lives here
-          and not in the header because the header is hidden when the page is
-          embedded in the app shell (`hideHeader`), and a migration you can
-          only reach from a hidden header is a migration nobody runs. */}
+      {/* Controls: search and the count. The bulk sectioned → page conversion
+          used to sit at the far end of this row; it was a one-time migration
+          job, and a maintenance control on every visit to the list was chrome
+          nobody used. */}
       {documents.length > 0 && (
         <Inline
           data-testid="document-list-controls"
@@ -650,14 +646,6 @@ export default function DocumentListPage({
                 : `${documents.length} document${documents.length === 1 ? '' : 's'}`}
             </SectionLabel>
           </Inline>
-          <Button
-            variant="secondary"
-            size="sm"
-            data-testid="bulk-migration-open"
-            onClick={() => setShowMigration(true)}
-          >
-            Convert documents to pages…
-          </Button>
         </Inline>
       )}
 
@@ -1010,14 +998,6 @@ export default function DocumentListPage({
           </Button>
         </div>
       )}
-
-      {/* Bulk sectioned → page conversion. Client-side by necessity: it needs
-          each document's live Y.Doc and a live ProseMirror schema. */}
-      <BulkMigrationDialog
-        open={showMigration}
-        onClose={() => setShowMigration(false)}
-        documents={documents}
-      />
 
       {/* New document modal */}
       <NewDocumentModal

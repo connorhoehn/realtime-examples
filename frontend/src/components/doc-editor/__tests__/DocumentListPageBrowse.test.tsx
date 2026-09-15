@@ -236,13 +236,12 @@ describe('testids the e2e suite addresses', () => {
     expect(within(row).getByTestId('document-card-title')).toHaveTextContent('Q3 Launch Plan');
   });
 
-  it('keeps the bulk-conversion entry point off the create action’s row', () => {
+  it('keeps the controls row to search and the count — no bulk conversion, no create button', () => {
     renderList([doc()]);
     const controls = screen.getByTestId('document-list-controls');
-    expect(within(controls).getByTestId('bulk-migration-open')).toBeInTheDocument();
-    // The header is hidden here (as it is in the app shell), so the create
-    // button is not in this row either way — the point is that the two are
-    // never siblings.
+    expect(within(controls).getByTestId('document-search')).toBeInTheDocument();
+    expect(within(controls).queryByTestId('bulk-migration-open')).toBeNull();
+    // Create lives in the documents rail's header, not on this row.
     expect(within(controls).queryByTestId('new-document-btn')).toBeNull();
   });
 });
