@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, CloseIcon, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -525,7 +525,7 @@ export default function DocumentChatPanel({
                 <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
               )}
               {!fill && (
-                <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<span aria-hidden="true">✕</span>} />
+                <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<CloseIcon size={14} />} />
               )}
             </>
           }

@@ -725,16 +725,18 @@ describe('the ⋯ menu', () => {
     expect(onExport).toHaveBeenCalledWith('print');
   });
 
-  it('keeps the three file formats, and keeps Print out of that group', () => {
+  it('keeps the three file formats, and keeps Print out of that group', async () => {
     // Print is not an export: it produces no file. Grouping it with the three
     // that do is what makes people expect a download and then go looking in
     // ~/Downloads for a page that went to a printer.
     const user = userEvent.setup();
     renderHeader(vi.fn());
-    return user.click(screen.getByTitle('More actions')).then(() => {
-      for (const fmt of ['markdown', 'pdf', 'json']) {
-        expect(screen.getByTestId(`document-header-export-${fmt}`)).toBeTruthy();
-      }
-    });
+    await user.click(screen.getByTitle('More actions'));
+    for (const fmt of ['markdown', 'pdf', 'json']) {
+      expect(screen.getByTestId(`document-header-export-${fmt}`)).toBeTruthy();
+    }
+    // Close it: the menu is portalled, and the afterEach here wipes
+    // document.body before React unmounts, which throws on an open portal.
+    await user.keyboard('{Escape}');
   });
 });

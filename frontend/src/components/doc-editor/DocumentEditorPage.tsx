@@ -65,7 +65,7 @@ import DocumentRoomBubbles from './DocumentRoomBubbles';
 import DocumentHeader from './DocumentHeader';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { ChatIcon, useToastOptional } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import VideoCallPanel from './VideoCallPanel';
@@ -866,11 +866,7 @@ function DocumentEditorPageBody({
     return registerAsidePanel({
       id: 'conversation',
       label: docRoomLabel ? `#${docRoomLabel}` : 'Conversation',
-      icon: (
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
-      ),
+      icon: <ChatIcon size={14} />,
       onOpen: () => openPanel('chat'),
     });
   }, [registerAsidePanel, docRoomLabel, embedded, openPanel]);

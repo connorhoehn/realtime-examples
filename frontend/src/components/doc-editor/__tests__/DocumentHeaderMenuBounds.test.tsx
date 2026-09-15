@@ -47,7 +47,7 @@ describe('DocumentHeader ⋯ menu bounds', () => {
     render(<DocumentHeader {...baseProps} extraMenuItems={rooms(2)} />);
     openMenu();
 
-    const menu = screen.getByTestId('document-header-print').parentElement!;
+    const menu = screen.getByTestId('document-header-print').closest('[role="menu"]') as HTMLElement;
     expect(menu.className).toContain('uic-menu-scroll');
     // The bug was `overflow-hidden`: content past the fold with no scrollbar.
     expect(menu.className).not.toContain('overflow-hidden');
@@ -78,8 +78,10 @@ describe('DocumentHeader ⋯ menu bounds', () => {
     const clear = screen.getByTestId('clear-document-btn');
     expect(extras.contains(print)).toBe(false);
     expect(extras.contains(clear)).toBe(false);
-    expect(print.parentElement).toBe(extras.parentElement);
-    expect(clear.parentElement).toBe(extras.parentElement);
+    // Same menu, different groups: the extras group is one sibling among
+    // the fixed groups, not their container.
+    expect(print.closest('[role="menu"]')).toBe(extras.closest('[role="menu"]'));
+    expect(clear.closest('[role="menu"]')).toBe(extras.closest('[role="menu"]'));
   });
 
   it('renders no extras container at all when there are none', () => {

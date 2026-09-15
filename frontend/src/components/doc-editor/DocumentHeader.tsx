@@ -3,7 +3,7 @@
 // Header bar with title, status, mode selector, participants, and export menu.
 
 import { useState } from 'react';
-import { Banner, Button, Chip, ConfirmDialog, IconButton, StatusPill } from '@connorhoehn/ui-components';
+import { Banner, Button, ChatIcon, Chip, CloseIcon, ConfirmDialog, DropdownMenu, IconButton, ShareIcon, StatusPill } from '@connorhoehn/ui-components';
 import { DocumentOwnership, type DocumentPerson } from '@connorhoehn/ui-components/doc-editor';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
@@ -220,32 +220,9 @@ const TITLE_INPUT_CLASS =
 /** Muted one-liners sitting beside the title (auto-save note, last-edited). */
 const HEADER_NOTE_CLASS = 'text-[11px] text-text-tertiary';
 
-// `overflow-hidden` here used to be a silent amputation. The extras group is
-// one item per conversation you belong to, so on an account with a dozen rooms
-// the menu measured 989px inside a 932px viewport -- and everything below the
-// fold (Print, all three Exports, Clear Document) was unreachable, with no
-// scrollbar to hint that it existed. The menu is now bounded by the viewport
-// and scrolls; the extras group additionally gets its own scroll region below,
-// so the fixed actions stay pinned rather than scrolling away behind a long
-// room list.
-const DROPDOWN_CLASS =
-  'absolute right-0 top-full z-50 mt-1 min-w-[160px] uic-menu-scroll rounded-[6px] ' +
-  'border border-border bg-surface text-text-primary shadow-[0_4px_12px_rgba(0,0,0,0.1)]';
-
-// Past this many extras the group scrolls in place (`uic-menu-group-scroll`).
-// Six is what fits without pushing the export rows off a 900px-tall window.
+// Past this many rooms the ⋯ menu's room group scrolls in place. Six is
+// what fits without pushing the export rows off a 900px-tall window.
 const EXTRAS_SCROLL_THRESHOLD = 6;
-
-const DROPDOWN_ITEM_CLASS =
-  'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left ' +
-  'font-[inherit] text-[13px] text-text-primary hover:bg-surface-hover';
-
-/** Clear Document. Red is reserved for "content is about to be gone". */
-const DROPDOWN_DANGER_ITEM_CLASS =
-  'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left ' +
-  'font-[inherit] text-[13px] text-danger-fg hover:bg-danger-bg';
-
-const DROPDOWN_SEPARATOR_CLASS = 'my-1 border-t border-border-subtle';
 
 // `statusBadge` used to live here, mapping the Y.Doc's draft/review/final onto
 // pill colours. It is gone with the CRDT status itself: the header renders the
@@ -431,7 +408,6 @@ export default function DocumentHeader({
   onLifecycleAction,
   onClaimOwnership,
 }: DocumentHeaderProps) {
-  const [showMore, setShowMore] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   // The action awaiting confirmation, and the reason typed into that dialog.
@@ -550,11 +526,7 @@ export default function DocumentHeader({
               tone="neutral"
               size="sm"
               className="rounded-full px-2.5"
-              icon={
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                </svg>
-              }
+              icon={<ChatIcon size={12} />}
             >
               {commentCount}
             </Chip>
@@ -634,9 +606,7 @@ export default function DocumentHeader({
                   onClick={onToggleChat}
                   title={chatRoomName ? `Open the conversation in ${chatRoomName}` : 'Open this page\u2019s conversation'}
                 >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                  </svg>
+                  <ChatIcon size={13} />
                   <span>{chatRoomName ? `#${chatRoomName}` : 'Conversation'}</span>
                   {chatUnreadCount ? (
                     <Chip tone="accent" size="xs" mono data-testid="document-chat-unread">{chatUnreadCount}</Chip>
@@ -656,12 +626,7 @@ export default function DocumentHeader({
                   data-sharing={sharingToRoom ? 'true' : 'false'}
                   disabled={sharingToRoom}
                   onClick={onShareToRoom}
-                  icon={
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7" />
-                      <path d="M16 6l-4-4-4 4M12 2v13" />
-                    </svg>
-                  }
+                  icon={<ShareIcon size={13} />}
                 />
               )}
               {onToggleVideoCall && callVariant === 'available' && (
@@ -710,10 +675,9 @@ export default function DocumentHeader({
                   variant="ghost"
                   size="sm"
                   onClick={onDismissShareStatus}
-                  className="border-none p-0 text-[12px] text-current"
-                >
-                  ✕
-                </IconButton>
+                  className="border-none p-0 text-current"
+                  icon={<CloseIcon size={12} />}
+                />
               )}
             </span>
           )}
@@ -776,99 +740,59 @@ export default function DocumentHeader({
             </div>
           )}
 
-          {/* ⋯ More — secondary actions + export */}
-          {/* Hand-rolled rather than ui-components' DropdownMenu: every item
-              here is addressed by `data-testid` from a unit or e2e spec, and
-              DropdownMenuItem carries only a label, so the library component
-              cannot express these. De-inlined instead; the hover paint that
-              used to be onMouseEnter/onMouseLeave writing a hardcoded #f3f4f6
-              is now `hover:bg-surface-hover`, which follows the theme. */}
-          <div className="relative">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="tracking-wide"
-              onClick={() => setShowMore((v) => !v)}
-              title="More actions"
-            >
-              ⋯
-            </Button>
-            {showMore && (
-              <div className={DROPDOWN_CLASS}>
-                <button type="button" className={DROPDOWN_ITEM_CLASS} onClick={() => { onToggleHistory(); setShowMore(false); }}>
-                  History
-                </button>
-                {onToggleVideoHistory && (pastCallsCount ?? 0) > 0 && (
-                  <button type="button" className={DROPDOWN_ITEM_CLASS} onClick={() => { onToggleVideoHistory(); setShowMore(false); }}>
-                    Past Calls ({pastCallsCount})
-                  </button>
-                )}
-                {extraMenuItems && extraMenuItems.length > 0 && (
-                  <div
-                    data-testid="document-header-menu-extras"
-                    className={
-                      extraMenuItems.length > EXTRAS_SCROLL_THRESHOLD
-                        ? 'uic-menu-group-scroll'
-                        : undefined
-                    }
-                  >
-                    {extraMenuItems.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`document-header-menu-${item.id}`}
-                        className={DROPDOWN_ITEM_CLASS}
-                        onClick={() => { item.onSelect(); setShowMore(false); }}
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className={DROPDOWN_SEPARATOR_CLASS} />
-                {/* Print is not an export and does not sit in the export group.
-                    It writes no file — it hands the page to the browser's own
-                    print dialog, which is also where "Save as PDF" lives, so
-                    this is the row that gets you a PDF of the REAL page
-                    (tables, images, the sheet's margins) rather than the
-                    flattened re-render "Export Pdf" produces from markdown.
-
-                    ⌘P is shown because it works: the same sheet is mounted on
-                    the browser's own `beforeprint`, so the shortcut and this
-                    row cannot print different documents. */}
-                <button
-                  type="button"
-                  data-testid="document-header-print"
-                  className={`${DROPDOWN_ITEM_CLASS} flex items-center justify-between gap-4`}
-                  onClick={() => { onExport('print'); setShowMore(false); }}
-                >
-                  <span>Print</span>
-                  <span aria-hidden className="text-text-tertiary text-xs">⌘P</span>
-                </button>
-                <div className={DROPDOWN_SEPARATOR_CLASS} />
-                {(['markdown', 'pdf', 'json'] as const).map((fmt) => (
-                  <button
-                    key={fmt}
-                    type="button"
-                    data-testid={`document-header-export-${fmt}`}
-                    className={DROPDOWN_ITEM_CLASS}
-                    onClick={() => { onExport(fmt); setShowMore(false); }}
-                  >
-                    Export {fmt.charAt(0).toUpperCase() + fmt.slice(1)}
-                  </button>
-                ))}
-                <div className={DROPDOWN_SEPARATOR_CLASS} />
-                <button type="button"
-                  className={DROPDOWN_DANGER_ITEM_CLASS}
-                  data-testid="clear-document-btn"
-                  onClick={() => { setShowMore(false); setConfirmClear(true); }}
-                >
-                  Clear Document
-                </button>
-              </div>
-            )}
-          </div>
-
+          {/* The ⋯ menu. Every row a spec addresses carries its own test id
+              (DropdownMenu rows can now), the room list scrolls in place
+              past a handful so Print and the exports stay reachable, and
+              Print shows ⌘P because the same sheet is mounted on the
+              browser's own `beforeprint` — the shortcut and the row cannot
+              print different documents. */}
+          <DropdownMenu
+            trigger={<span className="tracking-wide">⋯</span>}
+            triggerLabel="More actions"
+            triggerTitle="More actions"
+            triggerClassName="h-8 rounded-md border border-border bg-surface px-2.5 text-[13px] text-text-primary hover:bg-surface-hover"
+            align="end"
+            data-testid="document-header-menu"
+            sections={[
+              {
+                items: [
+                  { label: 'History', onSelect: onToggleHistory },
+                  ...(onToggleVideoHistory && (pastCallsCount ?? 0) > 0
+                    ? [{ label: `Past Calls (${pastCallsCount})`, onSelect: onToggleVideoHistory }]
+                    : []),
+                ],
+              },
+              ...(extraMenuItems && extraMenuItems.length > 0
+                ? [{
+                    'data-testid': 'document-header-menu-extras',
+                    scroll: extraMenuItems.length > EXTRAS_SCROLL_THRESHOLD,
+                    items: extraMenuItems.map((item) => ({
+                      label: item.label,
+                      onSelect: item.onSelect,
+                      'data-testid': `document-header-menu-${item.id}`,
+                    })),
+                  }]
+                : []),
+              {
+                // Print is not an export: it writes no file, it hands the page
+                // to the browser's print dialog, which is also where "Save as
+                // PDF" lives — a PDF of the REAL page rather than the
+                // flattened re-render "Export Pdf" produces from markdown.
+                items: [{ label: 'Print', trailing: '⌘P', onSelect: () => onExport('print'), 'data-testid': 'document-header-print' }],
+              },
+              {
+                items: (['markdown', 'pdf', 'json'] as const).map((fmt) => ({
+                  label: `Export ${fmt.charAt(0).toUpperCase() + fmt.slice(1)}`,
+                  onSelect: () => onExport(fmt),
+                  'data-testid': `document-header-export-${fmt}`,
+                })),
+              },
+              {
+                // Red is reserved for "content is about to be gone".
+                items: [{ label: 'Clear Document', danger: true, onSelect: () => setConfirmClear(true), 'data-testid': 'clear-document-btn' }],
+              },
+            ]}
+          />
         </div>
       </div>
 
