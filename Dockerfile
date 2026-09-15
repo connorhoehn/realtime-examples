@@ -104,6 +104,11 @@ FROM node:20-alpine AS frontend-build
 RUN apk add --no-cache git openssh-client \
     && mkdir -p -m 0700 /root/.ssh \
     && ssh-keyscan github.com >> /root/.ssh/known_hosts
+# SSH connection multiplexing — see the long note in the server-build stage.
+# Fewer github: pins reach this stage (most frontend deps come from the
+# registry), so it is less exposed than the server stages — but the
+# ui-components pin still resolves over SSH, so keep it consistent.
+ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
 WORKDIR /build
 # In-repo deps that sit ABOVE frontend/ but inside the build context:
 #   - lib/web-broadcast-shim  ← `file:../lib/web-broadcast-shim` pin
@@ -192,6 +197,31 @@ RUN apk add --no-cache git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
     && ssh-keyscan github.com >> /root/.ssh/known_hosts \
     && npm install -g npm@10
+# Share ONE authenticated SSH connection across every git call npm makes.
+#
+# Load-bearing, not tidiness. npm resolves each github: pin with its own
+# `git ls-remote`, and because the installs below run --no-package-lock it
+# re-resolves from scratch every time — then git-dep *preparation* spawns a
+# nested `npm install` per dep that resolves the whole graph AGAIN. That is
+# hundreds of separate SSH handshakes to github.com in one RUN layer, and
+# GitHub's SSH rate limit cuts them off partway through with
+#   npm error An unknown git error occurred
+#   npm error command git --no-replace-objects ls-remote ssh://git@github.com/...
+#   npm error Connection closed by 140.82.112.3 port 22
+# The named repo VARIES between runs (distributed-core one build,
+# event-catalog the next), which is the tell that it is a connection budget
+# and not an access problem — the misleading "Please make sure you have the
+# correct access rights" in npm's output sends you hunting a key/permission
+# bug that isn't there. `ssh -T git@github.com` and even 10 parallel
+# ls-remotes succeed from inside the build; only the full install trips it.
+#
+# ControlMaster=auto makes the first connection a master that the rest
+# multiplex over, so the whole install authenticates once. Measured cold:
+# fails at 49s without this, installs 401 packages in 2m with it.
+#
+# ControlPersist must outlive the longest install in the stage. Keep the
+# ControlPath in /tmp — $HOME is not writable in every stage.
+ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
 WORKDIR /app
 COPY src/package*.json ./
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
@@ -247,6 +277,10 @@ RUN apk add --no-cache curl git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
     && ssh-keyscan github.com >> /root/.ssh/known_hosts \
     && npm install -g npm@10
+# SSH connection multiplexing — see the long note in the server-build stage.
+# This stage installs the SAME github: pins, so it hits the same GitHub SSH
+# rate limit without it. Each stage needs its own ENV; they don't inherit.
+ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
 RUN npm install -g @anthropic-ai/claude-code
 RUN addgroup -g 1001 -S nodejs && adduser -S websocket -u 1001 -G nodejs
 WORKDIR /app
