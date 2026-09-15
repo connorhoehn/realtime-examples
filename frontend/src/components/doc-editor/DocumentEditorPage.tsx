@@ -59,6 +59,7 @@ import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { useDocumentAsideOptional } from './explorer/documentAside';
+import DocumentRoomBubbles from './DocumentRoomBubbles';
 import DocumentHeader from './DocumentHeader';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
@@ -608,6 +609,7 @@ function DocumentEditorPageBody({
     showVideoHistory,
     showChat,
     toggleChat,
+    openPanel,
     toggleHistory: panelToggleHistory,
     toggleMyItems: panelToggleMyItems,
     toggleVideoHistory: panelToggleVideoHistory,
@@ -761,12 +763,22 @@ function DocumentEditorPageBody({
   // the floating form stands.
   const documentAside = useDocumentAsideOptional();
   const chatInAside = showChat && !hasMarginColumn && !embedded && documentAside !== null;
+  // On screen only when the column is open: collapsed, the panel has nowhere
+  // to be, and the room reaches the reader as bubbles instead.
+  const chatOnScreen = showChat && !(chatInAside && documentAside?.host === null);
+  // Opening the conversation opens the column to it; the page's toggle is
+  // the same gesture as choosing the tab.
+  const openAside = documentAside?.open;
+  useEffect(() => {
+    if (chatInAside && openAside) openAside('conversation');
+  }, [chatInAside, openAside]);
   const occupyAside = documentAside?.occupy;
   useEffect(() => {
     if (!occupyAside) return;
     occupyAside(chatInAside);
     return () => occupyAside(false);
   }, [occupyAside, chatInAside]);
+
 
   // Where a document can be sent.
   //
@@ -837,6 +849,24 @@ function DocumentEditorPageBody({
     lobbyLabel: docRoomLabel,
     sessionLabel: docCallSession.roomName ?? docCallSession.roomSlug,
   });
+
+  // The strip names this panel while the column is collapsed: press it and
+  // the column opens with the conversation showing.
+  const registerAsidePanel = documentAside?.registerPanel;
+  useEffect(() => {
+    if (!registerAsidePanel || !docRoomChannel || embedded) return;
+    return registerAsidePanel({
+      id: 'conversation',
+      label: docRoomLabel ? `#${docRoomLabel}` : 'Conversation',
+      icon: (
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      ),
+      onOpen: () => openPanel('chat'),
+    });
+  }, [registerAsidePanel, docRoomChannel, docRoomLabel, embedded, openPanel]);
+
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
   // value actually changing, because updateMeta writes to a Y.Map and an
@@ -2706,6 +2736,20 @@ function DocumentEditorPageBody({
           document, or a diagram (see `hasMarginColumn`). Floating, it is `position: fixed` at z-60 down the right
           edge and covers the document header's own buttons — including the
           one that opened it. */}
+      {/* While the conversation is off screen, what the room says still
+          reaches the reader — as bubbles in the corner, each a way back into
+          the panel. Mounted for exactly that window; see the component. */}
+      {!embedded && !chatOnScreen && docRoomChannel && (
+        <DocumentRoomBubbles
+          channel={docRoomChannel}
+          ws={ws}
+          onMessage={onMessage}
+          userId={userId}
+          displayName={displayName}
+          roomLabel={docRoomLabel}
+          onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
+        />
+      )}
       {chatInAside && documentAside?.host && createPortal(
         <DocumentChatPanel
           docked

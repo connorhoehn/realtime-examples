@@ -2,21 +2,41 @@
 //
 // The explorer's right-hand column, offered to the page inside it.
 //
-// The column holds "Activity on this document". A page that wants to put
-// something beside itself — the room's conversation, on a diagram that has no
-// margin column of its own — should not float it over the canvas when there
-// is a column right there. So the explorer exposes the column: a page says
-// `occupy(true)` (which makes the column exist even with no activity to show)
-// and portals into `host`, above the activity feed. The two stack; the page's
-// panel takes the room, the feed keeps its natural height beneath.
+// The column is a ContextColumn: collapsed to a strip, open, or wide. It
+// holds what is ABOUT the document — the room's conversation, the activity
+// feed. The page inside registers the panels it can show there (so the
+// collapsed strip has an icon to press, with a count) and portals a panel's
+// content into `host` while it is open. The explorer owns the column's state
+// and remembers it; the page owns whether its panel is showing.
 
-import { createContext, useContext } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
+
+export interface DocumentAsidePanel {
+  id: string;
+  label: string;
+  icon: ReactNode;
+  badge?: number;
+  /** Chosen on the strip or the tab: the page should show this panel. */
+  onOpen?: () => void;
+}
 
 export interface DocumentAsideApi {
-  /** The element to portal into, once the column exists. */
+  /**
+   * The element to portal the page's panel content into — present only
+   * while the column is open AND the page's panel is the active tab. Null
+   * otherwise: nowhere to show.
+   */
   host: HTMLElement | null;
-  /** Claim or release the column. Claimed, it renders even with no activity. */
+  /** True while the column is a strip. */
+  collapsed: boolean;
+  /** Which panel the column is showing. */
+  activeId: string | null;
+  /** Claim or release the page's panel slot. Claimed, the panel has a tab. */
   occupy: (on: boolean) => void;
+  /** Register the page's panel (its tab and strip icon). Returns the unregister. */
+  registerPanel: (panel: DocumentAsidePanel) => () => void;
+  /** Open the column to a panel (a bubble was clicked, the page opened its panel). */
+  open: (panelId?: string) => void;
 }
 
 export const DocumentAsideContext = createContext<DocumentAsideApi | null>(null);

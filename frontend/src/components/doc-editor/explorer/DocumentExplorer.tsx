@@ -81,13 +81,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { useFullBleedRoute } from '../../AppLayout';
-import { DocumentAsideContext, type DocumentAsideApi } from './documentAside';
+import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
   Banner,
   Chip,
   DropdownMenu,
+  EmptyState,
   ExplorerLayout,
+  ContextColumn,
+  type ContextColumnState,
+  type ContextColumnPanel,
   InlinePlaceholder,
   RailSection,
   SearchInput,
@@ -127,6 +131,16 @@ export interface DocumentExplorerProps {
 }
 
 /** `/documents/<id>` → the id; the list and the inbox have none. */
+const RAIL_PREF = 'documents:rail:collapsed';
+const COLUMN_PREF = 'documents:column:state';
+const ACTIVE_PANEL_PREF = 'documents:column:panel';
+function readPref(key: string): string | null {
+  try { return window.localStorage.getItem(key); } catch { return null; }
+}
+function writePref(key: string, on: boolean): void {
+  try { window.localStorage.setItem(key, on ? '1' : '0'); } catch { /* remembered next time, or not */ }
+}
+
 function selectedDocumentId(pathname: string, params: { documentId?: string }): string | null {
   if (params.documentId && params.documentId !== 'inbox') return params.documentId;
   const m = /^\/documents\/([^/?#]+)/.exec(pathname);
@@ -565,7 +579,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
           </Banner>
         </div>
       ) : null}
-      <RailSection title="Views">
+      {/* "Browse", not "Views": these are the places to look — the whole list,
+          what is waiting on you, what was said to you — and a reader asked
+          what a "view" was. */}
+      <RailSection title="Browse">
         <TreeView nodes={views} selectedId={activeView} onSelect={openView} data-testid="explorer-views" />
       </RailSection>
       <RailSection title={`Documents · ${documents.length}`}>
@@ -600,30 +617,127 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // column exists even with nothing in the feed, and whatever the page portals
   // in stacks ABOVE the feed: the conversation takes the room, the activity
   // keeps its natural height beneath.
+  // What the reader sets and the app remembers: the rail folded (a diagram
+  // wants the width) and the column's state — a strip, open, or wide.
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readPref(RAIL_PREF) === '1');
+  const toggleRail = useCallback(() => setRailCollapsed((v) => { writePref(RAIL_PREF, !v); return !v; }), []);
+  const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => {
+    const v = readPref(COLUMN_PREF);
+    return v === 'collapsed' || v === 'wide' ? v : 'open';
+  });
+  const setColumnState = useCallback((next: ContextColumnState | ((prev: ContextColumnState) => ContextColumnState)) => {
+    setColumnStateRaw((prev) => {
+      const resolved = typeof next === 'function' ? next(prev) : next;
+      try { window.localStorage.setItem(COLUMN_PREF, resolved); } catch { /* remembered next time, or not */ }
+      return resolved;
+    });
+  }, []);
+
+  // The page inside registers its panel (its tab, its strip icon); the
+  // explorer's own panel is the activity feed. One shows at a time.
   const [asideHost, setAsideHost] = useState<HTMLElement | null>(null);
   const [asideClaimed, setAsideClaimed] = useState(false);
-  const asideApi = useMemo<DocumentAsideApi>(() => ({ host: asideHost, occupy: setAsideClaimed }), [asideHost]);
+  const [pagePanels, setPagePanels] = useState<DocumentAsidePanel[]>([]);
+  const [activePanelId, setActivePanelIdRaw] = useState<string | null>(() => readPref(ACTIVE_PANEL_PREF));
+  const setActivePanelId = useCallback((id: string) => {
+    setActivePanelIdRaw(id);
+    try { window.localStorage.setItem(ACTIVE_PANEL_PREF, id); } catch { /* remembered next time, or not */ }
+  }, []);
+  const registerPanel = useCallback((panel: DocumentAsidePanel) => {
+    setPagePanels((prev) => [...prev.filter((p) => p.id !== panel.id), panel]);
+    return () => setPagePanels((prev) => prev.filter((p) => p.id !== panel.id));
+  }, []);
+  const openColumn = useCallback((panelId?: string) => {
+    if (panelId) setActivePanelId(panelId);
+    setColumnState((prev) => (prev === 'collapsed' ? 'open' : prev));
+  }, [setActivePanelId, setColumnState]);
 
-  // No aside at all when there is nothing to put in it. A 256px column
-  // reading "Nothing yet." beside a document that is already short of width
-  // is the wrong trade (measured: the paper had 430px and every macro card
-  // header wrapped); the column appears when activity does — or when the
-  // page claims it.
-  const aside =
-    feed.length === 0 && !asideClaimed ? undefined : (
-      <div className="flex h-full min-h-0 flex-col" data-testid="document-aside-stack">
-        <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col empty:hidden" data-testid="document-aside-dock" />
-        {feed.length > 0 && (
-          <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
-            <ActivityFeed items={feed} visibleCount={8} rotateMs={0} />
-          </RailSection>
-        )}
-      </div>
-    );
+  // The column's panels: the page's (its content portaled into the host,
+  // which exists only while that panel is the active tab), then the activity
+  // feed. Claimed but not yet registered, the page's panel is still a tab so
+  // the column has something to open to.
+  // The conversation is a tab whenever the document HAS a room — closed or
+  // open. Choosing the tab opens it (`onActivate` → the page's `onOpen`);
+  // closed while its tab is showing (the panel's own ✕), the tab says so
+  // and offers the way back, rather than switching the reader somewhere
+  // they did not ask to go.
+  const conversationPanel = pagePanels.find((p) => p.id === 'conversation');
+  const panels: ContextColumnPanel[] = [
+    ...(conversationPanel
+      ? [{
+          id: conversationPanel.id,
+          label: conversationPanel.label,
+          icon: conversationPanel.icon,
+          ...(conversationPanel.badge ? { badge: conversationPanel.badge } : {}),
+          content: (
+            <>
+              <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col empty:hidden" data-testid="document-aside-dock" />
+              {!asideClaimed && (
+                <div className="p-4">
+                  <EmptyState
+                    title="The conversation is closed"
+                    description={`Reopen ${conversationPanel.label} to read and answer it here.`}
+                    actionLabel="Open the conversation"
+                    onAction={() => conversationPanel.onOpen?.()}
+                  />
+                </div>
+              )}
+            </>
+          ),
+        }]
+      : []),
+    ...(feed.length > 0
+      ? [{
+          id: 'activity',
+          label: 'Activity',
+          icon: <span aria-hidden="true">⚡</span>,
+          content: (
+            <RailSection title={documentId ? 'Activity on this document' : 'Recent activity'}>
+              <ActivityFeed items={feed} visibleCount={8} rotateMs={0} />
+            </RailSection>
+          ),
+        }]
+      : []),
+  ];
+  const resolvedActiveId = panels.some((p) => p.id === activePanelId) ? activePanelId : (panels[0]?.id ?? null);
+  const onActivate = useCallback((id: string) => {
+    setActivePanelId(id);
+    pagePanels.find((p) => p.id === id)?.onOpen?.();
+  }, [setActivePanelId, pagePanels]);
+
+  const asideApi = useMemo<DocumentAsideApi>(() => ({
+    host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? asideHost : null,
+    collapsed: columnState === 'collapsed',
+    activeId: resolvedActiveId,
+    occupy: setAsideClaimed,
+    registerPanel,
+    open: openColumn,
+  }), [asideHost, columnState, resolvedActiveId, registerPanel, openColumn]);
+
+  const aside = panels.length === 0 ? undefined : (
+    <ContextColumn
+      state={columnState}
+      onStateChange={setColumnState}
+      panels={panels}
+      activeId={resolvedActiveId}
+      onActivate={onActivate}
+      label="Document side column"
+      data-testid="document-context-column"
+    />
+  );
 
   return (
     <ViewportFillRegion data-testid="document-explorer">
-      <ExplorerLayout rail={rail} {...(aside ? { aside } : {})} panePadding="none" className="document-explorer" data-testid="document-explorer-frame">
+      <ExplorerLayout
+        rail={rail}
+        {...(aside ? { aside } : {})}
+        panePadding="none"
+        railCollapsed={railCollapsed}
+        onToggleRail={toggleRail}
+        railLabel="the documents list"
+        className="document-explorer"
+        data-testid="document-explorer-frame"
+      >
         <DocumentAsideContext.Provider value={asideApi}>
           <Outlet context={chrome} />
         </DocumentAsideContext.Provider>
