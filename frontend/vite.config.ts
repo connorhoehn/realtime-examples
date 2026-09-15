@@ -62,6 +62,14 @@ export default defineConfig(() => {
       // Listing the roots makes the optimizer pull the whole graph as ESM.
       'react-markdown',
       'remark-gfm',
+      // zustand reaches the browser only through a lazily loaded chunk
+      // (Excalidraw's), so the cold scan never sees it either; its ESM entry
+      // imports the CJS `use-sync-external-store` shim by default import,
+      // which the browser rejects with the same "does not provide an export
+      // named 'default'" once the deps cache has been rebuilt without it.
+      'zustand',
+      'zustand/traditional',
+      'use-sync-external-store/shim/with-selector',
       '@connorhoehn/lvs-react',
       '@connorhoehn/lvs-client',
       // Excalidraw is imported ONLY from inside ui-components' lazy
