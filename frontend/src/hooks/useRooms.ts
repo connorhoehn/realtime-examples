@@ -51,7 +51,8 @@ export interface UseRoomsReturn {
   rooms: RoomItem[];
   activeRoom: RoomItem | null;
   setActiveRoom: (room: RoomItem | null) => void;
-  createRoom: (name: string) => Promise<void>;
+  /** Resolves with the room, so a caller can act on it — adopt it, post into it — without re-reading the list. */
+  createRoom: (name: string) => Promise<RoomItem>;
   createDM: (peerId: string) => Promise<void>;
   createGroupRoom: (groupId: string, name: string) => Promise<void>;
   joinRoom: (roomId: string) => Promise<void>;
@@ -193,8 +194,8 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
 
   // ---- createRoom ----------------------------------------------------------
 
-  const createRoom = useCallback(async (name: string): Promise<void> => {
-    if (!idToken || !baseUrl) { setError('Social API not configured'); return; }
+  const createRoom = useCallback(async (name: string): Promise<RoomItem> => {
+    if (!idToken || !baseUrl) { setError('Social API not configured'); throw new Error('Social API not configured'); }
     setLoading(true);
     setError(null);
     try {
@@ -207,15 +208,16 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
         body: JSON.stringify({ name }),
       });
       if (!res.ok) throw new Error(`Failed to create room (${res.status})`);
-      const room = await res.json() as RoomItem;
+      const room = withChannelId(await res.json() as RoomItem);
       setRooms((prev) => [room, ...prev]);
+      return room;
     } catch (err) {
       setError((err as Error).message);
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [idToken, baseUrl]);  
+  }, [idToken, baseUrl]);
 
   // ---- createDM ------------------------------------------------------------
 
@@ -233,15 +235,16 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
         body: JSON.stringify({ peerId }),
       });
       if (!res.ok) throw new Error(`Failed to create DM (${res.status})`);
-      const room = await res.json() as RoomItem;
+      const room = withChannelId(await res.json() as RoomItem);
       setRooms((prev) => [room, ...prev]);
+      return room;
     } catch (err) {
       setError((err as Error).message);
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [idToken, baseUrl]);  
+  }, [idToken, baseUrl]);
 
   // ---- joinRoom ------------------------------------------------------------
 
@@ -296,15 +299,16 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
         body: JSON.stringify({ name }),
       });
       if (!res.ok) throw new Error(`Failed to create group room (${res.status})`);
-      const room = await res.json() as RoomItem;
+      const room = withChannelId(await res.json() as RoomItem);
       setRooms((prev) => [room, ...prev]);
+      return room;
     } catch (err) {
       setError((err as Error).message);
       throw err;
     } finally {
       setLoading(false);
     }
-  }, [idToken, baseUrl]);  
+  }, [idToken, baseUrl]);
 
   return {
     rooms,

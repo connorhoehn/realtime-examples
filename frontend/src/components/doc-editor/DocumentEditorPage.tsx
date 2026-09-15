@@ -58,6 +58,8 @@ import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvi
 import { reportFocusedSection } from '../../lib/captureContext';
 import { useSidebarPanels } from './useSidebarPanels';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
+import { dmChatChannelFor } from '../../lib/dmChannel';
+import { conversationPath } from '../../chat/conversationPath';
 import { useDocumentAsideOptional } from './explorer/documentAside';
 import DocumentRoomBubbles from './DocumentRoomBubbles';
 import DocumentHeader from './DocumentHeader';
@@ -689,7 +691,10 @@ function DocumentEditorPageBody({
   const [commentSidebarOpen, setCommentSidebarOpen] = useState(false);
   const [commentSectionId, setCommentSectionId] = useState<string | null>(null);
 
-  const { idToken } = useIdentityContext();
+  // `userId` on this page is the per-socket client id (see App.tsx). A DM
+  // channel is named by the STABLE identities of its members — the same id
+  // the chat page uses — so the identity context's is the one to derive from.
+  const { idToken, userId: identityUserId } = useIdentityContext();
   // The viewer's own avatar, for messages they send FROM this page.
   //
   // `useChat` attaches `metadata.avatarUrl` to every outbound message and the
@@ -757,12 +762,14 @@ function DocumentEditorPageBody({
   // document shared into the call was a diagram, and its chat button did
   // nothing at all.
   const hasMarginColumn = isCanvas && !isDiagramDoc;
-  // Where the conversation goes when there is no margin column: the
-  // explorer's right-hand column, stacked above the activity feed, rather
-  // than floating over the page. Outside the explorer there is no column and
-  // the floating form stands.
+  // Where the conversation goes inside the explorer: its right-hand column,
+  // on every kind of document. It used to dock into the canvas page's margin
+  // column instead, which put the same conversation in two different places
+  // depending on the shape of the document underneath — a card beside a page,
+  // a column beside a diagram — and the card looked dropped in. One place.
+  // Outside the explorer there is no column and the floating form stands.
   const documentAside = useDocumentAsideOptional();
-  const chatInAside = showChat && !hasMarginColumn && !embedded && documentAside !== null;
+  const chatInAside = showChat && !embedded && documentAside !== null;
   // On screen only when the column is open: collapsed, the panel has nowhere
   // to be, and the room reaches the reader as bubbles instead.
   const chatOnScreen = showChat && !(chatInAside && documentAside?.host === null);
@@ -852,9 +859,11 @@ function DocumentEditorPageBody({
 
   // The strip names this panel while the column is collapsed: press it and
   // the column opens with the conversation showing.
+  // Registered whether or not there IS a room yet: with none, the tab opens
+  // to the ways of getting one (see `conversationStart` below).
   const registerAsidePanel = documentAside?.registerPanel;
   useEffect(() => {
-    if (!registerAsidePanel || !docRoomChannel || embedded) return;
+    if (!registerAsidePanel || embedded) return;
     return registerAsidePanel({
       id: 'conversation',
       label: docRoomLabel ? `#${docRoomLabel}` : 'Conversation',
@@ -865,7 +874,7 @@ function DocumentEditorPageBody({
       ),
       onOpen: () => openPanel('chat'),
     });
-  }, [registerAsidePanel, docRoomChannel, docRoomLabel, embedded, openPanel]);
+  }, [registerAsidePanel, docRoomLabel, embedded, openPanel]);
 
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
@@ -1620,7 +1629,7 @@ function DocumentEditorPageBody({
   const { conversations: shareConversations } = useConversations(idToken);
   // Rooms are share destinations too — see the note below about why they used
   // not to be.
-  const { rooms: shareRooms } = useRooms({ idToken, onMessage });
+  const { rooms: shareRooms, createRoom: createShareRoom } = useRooms({ idToken, onMessage });
   // A lookup table, not a picker: self and the ephemeral e2e identities are
   // included deliberately. Those are hidden from pickers so nobody is offered
   // a NEW conversation with them, but a conversation that already exists still
@@ -1833,6 +1842,79 @@ function DocumentEditorPageBody({
     shareToRoom.clearError();
     setShareSuccess(null);
   }, [shareToRoom]);
+
+  // ------ Getting a conversation when there is none -------------------------
+  //
+  // With no room, the panel used to say so and stop. These are the three ways
+  // to change that, each of which ends in `handleShareTo`: posting the page
+  // somewhere is what makes that somewhere its conversation (a room is
+  // adopted — see `roomLobbyFromShareTarget`; a person's chat is not, because
+  // a DM is private and the field is permanent, so that share gets a receipt
+  // with the way over to the chat instead).
+  const startPeople = usePeopleDirectory();
+  const [startBusy, setStartBusy] = useState(false);
+  const [startReceiptPath, setStartReceiptPath] = useState<string | null>(null);
+  const startConversation = useCallback(async () => {
+    setStartBusy(true);
+    setStartReceiptPath(null);
+    try {
+      const name = (meta?.title ?? '').trim() || 'Untitled document';
+      // The hangout domain's create also announces the room to everyone
+      // else's sidebar; outside that provider the plain REST create stands.
+      const room = hangoutDomain
+        ? await hangoutDomain.hangoutRooms.createRoom({ name })
+        : await createShareRoom(name);
+      const slug = 'slug' in room && room.slug ? room.slug : null;
+      const channel = slug ? `room:${slug}` : ('channelId' in room ? room.channelId : null);
+      if (!channel) throw new Error('The room came back without a channel');
+      await handleShareTo(channel, `#${room.name}`);
+    } catch (err) {
+      toast?.(`Couldn’t start a conversation: ${(err as Error).message}`, { type: 'error' });
+    } finally {
+      setStartBusy(false);
+    }
+  }, [meta?.title, hangoutDomain, createShareRoom, handleShareTo, toast]);
+  const addToRoom = useCallback(async (channel: string) => {
+    const room = shareRooms.find((r) => r.channelId === channel);
+    setStartBusy(true);
+    setStartReceiptPath(null);
+    try {
+      await handleShareTo(channel, `#${room?.name ?? channel}`);
+    } finally {
+      setStartBusy(false);
+    }
+  }, [shareRooms, handleShareTo]);
+  const sendToPerson = useCallback(async (personId: string) => {
+    const person = startPeople.find((p) => p.userId === personId);
+    setStartBusy(true);
+    setStartReceiptPath(null);
+    try {
+      const channel = await dmChatChannelFor([identityUserId, personId]);
+      await handleShareTo(channel, person?.displayName ?? personId);
+      setStartReceiptPath(conversationPath(channel, identityUserId));
+    } catch (err) {
+      toast?.(`Couldn’t send to ${person?.displayName ?? personId}: ${(err as Error).message}`, { type: 'error' });
+    } finally {
+      setStartBusy(false);
+    }
+  }, [startPeople, identityUserId, handleShareTo, toast]);
+  const conversationStart = useMemo(() => ({
+    onStart: () => { void startConversation(); },
+    rooms: shareRooms.filter((r) => r.channelId).map((r) => ({ id: r.channelId, label: `#${r.name}` })),
+    onAddToRoom: (id: string) => { void addToRoom(id); },
+    people: startPeople.map((p) => ({ id: p.userId, label: p.displayName })),
+    onShareWith: (id: string) => { void sendToPerson(id); },
+    busy: startBusy || shareToRoom.sharing,
+    receipt: shareStatus
+      ? {
+          tone: shareStatus.tone,
+          text: shareStatus.text,
+          ...(startReceiptPath && shareStatus.tone === 'success'
+            ? { actionLabel: 'Open the chat', onAction: () => navigateTo(startReceiptPath) }
+            : {}),
+        }
+      : null,
+  }), [startConversation, shareRooms, addToRoom, startPeople, sendToPerson, startBusy, shareToRoom.sharing, shareStatus, startReceiptPath, navigateTo]);
 
   // ------ Auto-dock video on navigate away --------------------------------
   const handleBack = useCallback(() => {
@@ -2383,10 +2465,11 @@ function DocumentEditorPageBody({
                       channel on mount, and a document opened and closed
                       without ever showing the panel should not have joined
                       anything. */}
-                  {showChat && (
+                  {showChat && !chatInAside && (
                     <DocumentChatPanel
                       docked
                       channel={docRoomChannel}
+                      start={conversationStart}
                       roomName={docRoomLabel}
                       homeRoomNotice={docRoomHomeNotice}
                       sendMessage={ws.sendMessage}
@@ -2755,6 +2838,7 @@ function DocumentEditorPageBody({
           docked
           fill
           channel={docRoomChannel}
+          start={conversationStart}
           roomName={docRoomLabel}
           homeRoomNotice={docRoomHomeNotice}
           sendMessage={ws.sendMessage}
@@ -2773,6 +2857,7 @@ function DocumentEditorPageBody({
       {showChat && !hasMarginColumn && !chatInAside && (
         <DocumentChatPanel
           channel={docRoomChannel}
+          start={conversationStart}
           roomName={docRoomLabel}
           homeRoomNotice={docRoomHomeNotice}
           sendMessage={ws.sendMessage}

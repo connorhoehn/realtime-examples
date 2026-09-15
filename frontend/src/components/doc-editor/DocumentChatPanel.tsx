@@ -62,6 +62,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { Banner, ChannelHeader, ChatPanel, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
   chatCommandsToComposer,
@@ -167,6 +168,12 @@ export interface DocumentChatPanelProps {
   docked?: boolean;
   /** Docked into a column that hands it the height (the explorer's aside): fill it rather than the fixed 32rem. */
   fill?: boolean;
+  /**
+   * With no channel, the ways to get one: start a room about the page, add
+   * the page to a room, send it to someone. See `ConversationStart`. Absent,
+   * the panel only says there is no conversation — the read-only embed.
+   */
+  start?: Pick<ConversationStartProps, 'onStart' | 'rooms' | 'onAddToRoom' | 'people' | 'onShareWith' | 'busy' | 'receipt'>;
 }
 
 /**
@@ -496,6 +503,7 @@ export default function DocumentChatPanel({
   documentId,
   idToken,
   participants,
+  start,
 }: DocumentChatPanelProps) {
   const body = (
     <>
@@ -540,6 +548,12 @@ export default function DocumentChatPanel({
             idToken={idToken}
           />
         </ChatCommandProvider>
+      ) : start ? (
+        // No conversation is a fact about the document, and it used to be
+        // stated and left there. The three ways to change it are controls now.
+        <div className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-no-room">
+          <ConversationStart {...start} data-testid="document-chat-start" />
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col justify-center p-4" data-testid="document-chat-no-room">
           <EmptyState

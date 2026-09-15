@@ -151,6 +151,23 @@ describe('DocumentChatPanel', () => {
       .toContain('#design');
   });
 
+  it('offers the ways to get a conversation when the page hands them over', () => {
+    const onStart = vi.fn();
+    render(
+      <DocumentChatPanel
+        {...base}
+        channel={null}
+        roomName={null}
+        start={{ onStart, rooms: [{ id: 'room:design', label: '#design' }], onAddToRoom: vi.fn(), people: [], onShareWith: vi.fn() }}
+      />,
+    );
+    expect(screen.getByTestId('document-chat-no-room')).toBeInTheDocument();
+    expect(screen.queryByTestId('document-chat-thread')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Start a conversation' }));
+    expect(onStart).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Add to a room' })).toBeInTheDocument();
+  });
+
   it('says so — and offers nothing — when the document has no room', () => {
     render(<DocumentChatPanel {...base} channel={null} roomName={null} />);
 
