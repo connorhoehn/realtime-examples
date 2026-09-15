@@ -89,6 +89,8 @@ import {
   DropdownMenu,
   EmptyState,
   ExplorerLayout,
+  IconButton,
+  PlusIcon,
   ContextColumn,
   type ContextColumnState,
   type ContextColumnPanel,
@@ -111,6 +113,7 @@ import type { ActivityEvent } from '../../../hooks/useActivityBus';
 const VIEW_ALL = 'view:all';
 const VIEW_INBOX = 'view:inbox';
 const VIEW_NOTICES = 'view:notices';
+const VIEW_TYPES = 'view:types';
 
 /** The folder a typeless document sits under. A visible group, not a scatter of roots. */
 const UNTYPED = 'type:__untyped';
@@ -317,6 +320,9 @@ function viewNodes(counts: DocumentExplorerCounts, total: number): TreeNode[] {
     { id: VIEW_ALL, parentId: null, title: 'All documents', badge: count(total, 'neutral') },
     { id: VIEW_INBOX, parentId: null, title: 'Inbox', badge: count(counts.inbox, 'warning') },
     { id: VIEW_NOTICES, parentId: null, title: 'Notices', badge: count(counts.notices, 'warning') },
+    // The type admin is a place to browse too — the last one, because types
+    // are upkeep here, not the front door (see docNavItems in AppLayout).
+    { id: VIEW_TYPES, parentId: null, title: 'Manage types' },
   ];
 }
 
@@ -561,6 +567,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   const openView = (id: string) => {
     if (id === VIEW_INBOX) navigate('/documents/inbox');
     else if (id === VIEW_NOTICES) navigate('/documents/inbox?lane=notices');
+    else if (id === VIEW_TYPES) navigate('/document-types');
     else navigate('/documents');
   };
 
@@ -749,6 +756,21 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
         railCollapsed={railCollapsed}
         onToggleRail={toggleRail}
         railLabel="the documents list"
+        railTitle="Documents"
+        railActions={
+          // "New" is the rail's own action — it makes another entry in the
+          // list beneath — so it sits in the rail's header beside the title,
+          // where the reader looks for it, and not in a band above the frame.
+          <IconButton
+            aria-label="New document"
+            title="New document"
+            size="sm"
+            variant="ghost"
+            icon={<PlusIcon />}
+            onClick={chrome.openNewDocument}
+            data-testid="new-document-btn"
+          />
+        }
         className="document-explorer"
         data-testid="document-explorer-frame"
       >

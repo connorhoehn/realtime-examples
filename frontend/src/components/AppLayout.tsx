@@ -98,6 +98,13 @@ export interface AppChromeContext extends DockVideoContext {
    * show them without a second subscription or a second REST hydrate.
    */
   activityEvents: readonly import('../hooks/useActivityBus').ActivityEvent[];
+  /**
+   * Open the "new document" dialog. The dialog and the domain call behind it
+   * live in the shell; the control that opens it lives wherever "new" belongs
+   * on the page — the documents rail's header, beside its title — not in a
+   * band of chrome above the frame.
+   */
+  openNewDocument: () => void;
 }
 
 /**
@@ -481,6 +488,7 @@ function AppLayoutInner({
 
   const [showDevTools, setShowDevTools] = useState(false);
   const [showNewDocModal, setShowNewDocModal] = useState(false);
+  const openNewDocument = useCallback(() => setShowNewDocModal(true), []);
   // Global keyboard shortcut help overlay, toggled by `?`.
   const [showShortcuts, setShowShortcuts] = useState(false);
   // Video call docked to sidebar — persists across document navigation
@@ -547,7 +555,13 @@ function AppLayoutInner({
    * body row's minimum height.
    */
   const sectionNav = (() => {
-    const inContent = activeView === 'doc-editor' || activeView === 'doc-types' || activeView === 'field-types';
+    // Not `doc-editor`: every documents route renders inside the explorer,
+    // whose rail is titled and already lists the places the band named
+    // (all documents, the inbox, the type admin). A band above a rail is the
+    // same list twice, and at the global nav's inset it hung ~140px right of
+    // the rail it duplicated. The type-admin pages have no rail, so the band
+    // is still how they name their section.
+    const inContent = activeView === 'doc-types' || activeView === 'field-types';
     const inSocial = activeView === 'social' || activeView === 'messages' || activeView === 'recordings';
     if (inContent) return { label: 'Documents', items: docNavItems, activeHref: location.pathname };
     if (inSocial) return { label: 'Social', items: socialNavItems, activeHref: location.pathname };
@@ -840,17 +854,6 @@ function AppLayoutInner({
               className="border-b-0"
               renderLink={renderNavLink}
             />
-            {activeView === 'doc-editor' && location.pathname === '/documents' && (
-              <Button
-                data-testid="new-document-btn"
-                variant="primary"
-                size="sm"
-                className="ml-auto"
-                onClick={() => setShowNewDocModal(true)}
-              >
-                + New Document
-              </Button>
-            )}
           </div>
         </div>
       )}
@@ -1008,7 +1011,7 @@ function AppLayoutInner({
             <ApiDegradedBanner health={apiHealth} />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
-                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents } satisfies AppChromeContext} />
+                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents, openNewDocument } satisfies AppChromeContext} />
               </Suspense>
             </ErrorBoundary>
           </div>
