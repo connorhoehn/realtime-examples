@@ -401,7 +401,9 @@ docker_build(
             'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
             '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
             'Fix the syntax error or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
-            'kill 1 || true',
+            # Restart the PROCESS, not the container — see the supervisor
+            # CMD in ../platform-api/Dockerfile for why `kill 1` looped.
+            'kill -TERM "$(cat /tmp/platform-api.pid)" || true',
             trigger=['../platform-api/src'],
         ),
     ],
