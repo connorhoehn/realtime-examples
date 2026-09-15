@@ -133,6 +133,7 @@ export interface DocumentExplorerProps {
 /** `/documents/<id>` → the id; the list and the inbox have none. */
 const RAIL_PREF = 'documents:rail:collapsed';
 const COLUMN_PREF = 'documents:column:state';
+const COLUMN_PREF_LIST = 'documents:column:state:list';
 const ACTIVE_PANEL_PREF = 'documents:column:panel';
 function readPref(key: string): string | null {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -621,14 +622,27 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // wants the width) and the column's state — a strip, open, or wide.
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readPref(RAIL_PREF) === '1');
   const toggleRail = useCallback(() => setRailCollapsed((v) => { writePref(RAIL_PREF, !v); return !v; }), []);
-  const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => {
-    const v = readPref(COLUMN_PREF);
-    return v === 'collapsed' || v === 'wide' ? v : 'open';
-  });
+  // Collapsed until the reader opens it: a column that is always there is a
+  // column nobody asked for, and on the list it holds only the feed. Two
+  // memories, not one — the width someone wanted for a conversation on a
+  // document is not the width they want beside the list — keyed by whether
+  // a document is open.
+  const columnPref = documentId ? COLUMN_PREF : COLUMN_PREF_LIST;
+  const readColumnState = (key: string): ContextColumnState => {
+    const v = readPref(key);
+    return v === 'open' || v === 'wide' ? v : 'collapsed';
+  };
+  const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readColumnState(columnPref));
+  const columnPrefRef = useRef(columnPref);
+  useEffect(() => {
+    if (columnPrefRef.current === columnPref) return;
+    columnPrefRef.current = columnPref;
+    setColumnStateRaw(readColumnState(columnPref));
+  }, [columnPref]);
   const setColumnState = useCallback((next: ContextColumnState | ((prev: ContextColumnState) => ContextColumnState)) => {
     setColumnStateRaw((prev) => {
       const resolved = typeof next === 'function' ? next(prev) : next;
-      try { window.localStorage.setItem(COLUMN_PREF, resolved); } catch { /* remembered next time, or not */ }
+      try { window.localStorage.setItem(columnPrefRef.current, resolved); } catch { /* remembered next time, or not */ }
       return resolved;
     });
   }, []);
