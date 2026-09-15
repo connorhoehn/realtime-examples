@@ -26,8 +26,23 @@ spec:
             - "-jar"
             - "DynamoDBLocal.jar"
             - "-sharedDb"
+            # On disk, in a volume that outlives the CONTAINER: without a
+            # -dbPath the database lives in the container's own filesystem,
+            # and a container restart — an OOM kill under a build spike,
+            # measured 2026-09-15 — came back with no tables at all. Every
+            # document body and the gateway's health went with it. An
+            # emptyDir survives container restarts (not pod deletion), which
+            # is the failure that actually happens in local dev.
+            - "-dbPath"
+            - "/data"
           ports:
             - name: dynamodb
               containerPort: {{ .Values.dynamodb.port }}
               protocol: TCP
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
 {{- end }}
