@@ -65,7 +65,7 @@ import DocumentRoomBubbles from './DocumentRoomBubbles';
 import DocumentHeader from './DocumentHeader';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
-import { ChatIcon, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatIcon, DockedAside, FloatingCard, PinnedSlot, useToastOptional } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import VideoCallPanel from './VideoCallPanel';
@@ -2578,20 +2578,20 @@ function DocumentEditorPageBody({
 
         {/* Editor mode — centered content with inline comment sidebar */}
         {!isCanvas && !canvasArmed && !isEmpty && mode === 'editor' && ydoc && (
-          <div ref={sectionListRef} style={{ display: 'flex', gap: '1rem', position: 'relative', minWidth: 0 }}>
+          <div ref={sectionListRef} className="relative flex min-w-0 gap-4">
 
             {/* Left: video sidebar — spacer reserves layout width; the actual
                 VideoCallPanel is portaled into #inline-video-slot. Single mount
                 means IVS stays connected when user docks to global sidebar. */}
             {showVideoCall && !isVideoDocked && showInlineVideo && (
-              <div ref={videoSpacerRef} style={{ width: 240, flexShrink: 0 }}>
-                <div id="inline-video-slot" style={sidebarFixed ? { position: 'fixed', top: FIXED_TOP, left: videoLeft, width: 240, zIndex: 30 } : {}} />
-              </div>
+              <PinnedSlot spacerRef={videoSpacerRef} width={240} pinned={sidebarFixed} top={FIXED_TOP} left={videoLeft} slotId="inline-video-slot" />
             )}
             {/* (docked video portal is rendered outside this conditional — see below) */}
 
             {/* Center: section content */}
-            <div style={{ flex: 1, minWidth: 0, paddingRight: commentSidebarOpen ? 0 : (showTOC && sections.length > 1 && mode === 'editor' ? 192 : 48) }}>
+            {/* Room on the right for the floating table of contents (192px) or
+                just a margin (48px); none beside a docked comment column. */}
+            <div className={cn('min-w-0 flex-1', commentSidebarOpen ? 'pr-0' : (showTOC && sections.length > 1 && mode === 'editor' ? 'pr-48' : 'pr-12'))}>
               <div className="mb-2 flex justify-end">
                 <UIButton
                   size="sm"
@@ -2644,10 +2644,7 @@ function DocumentEditorPageBody({
                 the document and a comment is not — filing them together would
                 make an unreviewed edit look like a remark. */}
             {showWorkItems && (
-              <div
-                className="w-[420px] shrink-0 overflow-y-auto rounded-lg border border-border bg-surface-panel"
-                style={{ marginTop: commentSidebarTop, maxHeight: 'calc(100vh - 180px)' }}
-              >
+              <DockedAside offsetTop={commentSidebarTop} bodyPadding="none" data-testid="work-items-aside">
                 <WorkItemsPanel
                   documentId={documentId}
                   idToken={idToken}
@@ -2660,51 +2657,18 @@ function DocumentEditorPageBody({
                   documentTitle={meta?.title}
                   onClose={() => setShowWorkItems(false)}
                 />
-              </div>
+              </DockedAside>
             )}
 
             {/* Right: inline comment sidebar */}
             {commentSidebarOpen && commentSectionId && (
-              <div style={{
-                width: 420,
-                flexShrink: 0,
-                                marginTop: commentSidebarTop,
-                background: 'var(--color-surface-inset, #fafbfc)',
-                border: '1px solid var(--color-border, #e2e8f0)',
-                borderRadius: 8,
-                display: 'flex',
-                flexDirection: 'column',
-                maxHeight: 'calc(100vh - 180px)',
-                overflow: 'hidden',
-              }}>
-                {/* Sidebar header */}
-                <div style={{
-                  display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                  padding: '12px 14px', borderBottom: '1px solid var(--color-border, #e2e8f0)', flexShrink: 0,
-                }}>
-                  <div style={{
-                    fontSize: 13, fontWeight: 600, color: 'var(--color-text-secondary, #475569)',
-                    overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
-                    flex: 1, marginRight: 8,
-                  }}>
-                    {sections.find(s => s.id === commentSectionId)?.title ?? 'Comments'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCloseComments}
-                    style={{
-                      border: 'none', background: 'none', cursor: 'pointer',
-                      fontSize: 16, color: 'var(--color-text-secondary, #64748b)', padding: '2px 6px',
-                      borderRadius: 4, lineHeight: 1, flexShrink: 0,
-                    }}
-                    title="Close comments"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                {/* Sidebar body */}
-                <div style={{ flex: 1, overflowY: 'auto', padding: '14px 12px' }}>
+              <DockedAside
+                title={sections.find(s => s.id === commentSectionId)?.title ?? 'Comments'}
+                onClose={handleCloseComments}
+                closeLabel="Close comments"
+                offsetTop={commentSidebarTop}
+                data-testid="comment-aside"
+              >
                   <SectionComments
                     comments={comments[commentSectionId] ?? []}
                     onAddComment={(text, parentCommentId) => handleAddComment(commentSectionId, text, parentCommentId)}
@@ -2712,8 +2676,7 @@ function DocumentEditorPageBody({
                     onResolveThread={(commentId) => handleResolveThread(commentSectionId, commentId)}
                     onUnresolveThread={(commentId) => handleUnresolveThread(commentSectionId, commentId)}
                   />
-                </div>
-              </div>
+              </DockedAside>
             )}
           </div>
         )}
@@ -2900,22 +2863,9 @@ function DocumentEditorPageBody({
           the headings carry the ids instead — so the panel would be a list of
           dead links. */}
       {!isCanvas && showTOC && !commentSidebarOpen && sections.length > 1 && mode === 'editor' && (
-        <div style={{
-          position: 'fixed',
-          bottom: 16,
-          right: 16,
-          width: 160,
-          maxHeight: 280,
-          overflowY: 'auto',
-          background: 'var(--color-surface, #fff)',
-          border: '1px solid var(--color-border, #e2e8f0)',
-          borderRadius: 10,
-          padding: '10px 12px',
-          boxShadow: '0 4px 16px rgba(0,0,0,0.08)',
-          zIndex: 30,
-        }}>
+        <FloatingCard corner="bottom-right" width={160} maxHeight={280} data-testid="toc-card">
           <TableOfContents sections={sections.map(s => ({ id: s.id, title: s.title }))} focusedSectionId={focusedSectionId} />
-        </div>
+        </FloatingCard>
       )}
 
     </div>
