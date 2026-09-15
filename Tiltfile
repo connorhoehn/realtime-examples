@@ -411,6 +411,13 @@ docker_build(
         '.git',
         '*/.git',
         '**/node_modules',
+        # Tests are neither in the image nor worth a live update — and a
+        # test file that lands in the sync set is replayed on every container
+        # start: the update ends in `kill 1`, Tilt reads the restart as a
+        # crash, rebuilds, redeploys, the pod restarts, and round it goes
+        # (measured: a 25s build per container start, indefinitely).
+        '**/__tests__',
+        '**/*.test.ts',
     ],
 )
 
