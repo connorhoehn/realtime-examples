@@ -452,6 +452,8 @@ function RoomChatThread({
         showHeader={false}
         messages={chat.messages}
         onSend={handleSend}
+        typingUsers={chat.typingUsers}
+        onTyping={chat.setTyping}
         disabled={disconnected}
         currentUserId={userId}
         attachmentSrc={attachmentSrc}

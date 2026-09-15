@@ -24,8 +24,15 @@ export interface SuggestionSummary {
   /** Document range the suggestion spans, for scroll-to and range commands. */
   from: number;
   to: number;
-  /** Text the author proposes adding. */
+  /** Text the author proposes adding — every block run together, for search and tests. */
   insertedText: string;
+  /**
+   * The same, one entry per BLOCK the insertion touches. A suggestion is one
+   * key — `${user}@${date}`, bucketed to ten minutes — so an agent appending
+   * a rule, a paragraph and a second paragraph is ONE suggestion, and joined
+   * flat it read as "| Column 1 | Column 2 ||--------|| | |Placeholder text".
+   */
+  insertedBlocks: string[];
   /** Text the author proposes removing. */
   deletedText: string;
 }
@@ -35,6 +42,9 @@ interface Accumulator {
   from: number;
   to: number;
   inserted: string[];
+  /** Block-level pieces of `inserted`: a new entry opens whenever the text's parent block changes. */
+  insertedBlocks: string[];
+  lastBlockPos: number | null;
   deleted: string[];
   modified: boolean;
 }
@@ -66,6 +76,8 @@ export function listSuggestions(doc: Node): SuggestionSummary[] {
   const order: string[] = [];
 
   doc.descendants((node, pos) => {
+    // The block this node sits in, so insertions in different blocks stay apart.
+    const blockPos = node.isText ? doc.resolve(pos).before(doc.resolve(pos).depth) : pos;
     for (const mark of node.marks) {
       if (mark.type !== insertion && mark.type !== deletion && mark.type !== modification) {
         continue;
@@ -75,7 +87,7 @@ export function listSuggestions(doc: Node): SuggestionSummary[] {
       const key = suggestionKey(id);
       let acc = byKey.get(key);
       if (!acc) {
-        acc = { id, from: pos, to: pos + node.nodeSize, inserted: [], deleted: [], modified: false };
+        acc = { id, from: pos, to: pos + node.nodeSize, inserted: [], insertedBlocks: [], lastBlockPos: null, deleted: [], modified: false };
         byKey.set(key, acc);
         order.push(key);
       }
@@ -85,7 +97,15 @@ export function listSuggestions(doc: Node): SuggestionSummary[] {
       if (id.username) acc.id = { ...acc.id, username: id.username };
 
       const text = node.isText ? (node.text ?? '') : '';
-      if (mark.type === insertion) acc.inserted.push(text);
+      if (mark.type === insertion) {
+        acc.inserted.push(text);
+        if (acc.lastBlockPos === blockPos && acc.insertedBlocks.length > 0) {
+          acc.insertedBlocks[acc.insertedBlocks.length - 1] += text;
+        } else {
+          acc.insertedBlocks.push(text);
+          acc.lastBlockPos = blockPos;
+        }
+      }
       else if (mark.type === deletion) acc.deleted.push(text);
       else acc.modified = true;
     }
@@ -102,6 +122,7 @@ export function listSuggestions(doc: Node): SuggestionSummary[] {
       to: acc.to,
       // The zero-width anchors are an implementation detail — never show them.
       insertedText: stripAnchors(acc.inserted.join('')),
+      insertedBlocks: acc.insertedBlocks.map(stripAnchors).filter((t) => t.length > 0),
       deletedText: stripAnchors(acc.deleted.join('')),
     };
   });

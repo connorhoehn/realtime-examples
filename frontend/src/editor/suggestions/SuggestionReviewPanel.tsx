@@ -156,8 +156,20 @@ export default function SuggestionReviewPanel({
                 {s.deletedText && (
                   <del className="text-sm suggestion suggestion--delete">{s.deletedText}</del>
                 )}
-                {s.insertedText && (
-                  <ins className="text-sm suggestion suggestion--insert">{s.insertedText}</ins>
+                {/* One line per block, not the blocks run together: an agent
+                    that appends a rule, a table and a paragraph is ONE
+                    suggestion (one key), and flat it was unreadable. */}
+                {s.insertedBlocks.length > 0 && (
+                  <div className="flex flex-col gap-0.5" data-testid="suggestion-inserted-blocks">
+                    {s.insertedBlocks.slice(0, 6).map((block, i) => (
+                      <ins key={i} className="block truncate whitespace-pre-line text-sm suggestion suggestion--insert" title={block}>
+                        {block}
+                      </ins>
+                    ))}
+                    {s.insertedBlocks.length > 6 && (
+                      <span className="text-xs text-text-tertiary">and {s.insertedBlocks.length - 6} more</span>
+                    )}
+                  </div>
                 )}
 
                 {canResolve && (

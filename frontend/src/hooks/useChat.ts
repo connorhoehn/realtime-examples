@@ -143,6 +143,10 @@ export interface UseChatReturn {
    * against) the text around them.
    */
   send: (content: string, extraMetadata?: Record<string, unknown>) => void;
+  /** Who else is composing here, by name. See the library hook. */
+  typingUsers: string[];
+  /** Tell the channel this person is (or is no longer) composing. Throttled by the library hook. */
+  setTyping: (typing: boolean) => void;
   /**
    * Ask the gateway for a deeper slice of this channel's history. The join
    * push only carries CHAT_JOIN_HISTORY_LIMIT (20) messages, so without this
@@ -260,7 +264,7 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   // gateway rejects channel-less join frames). We drive the library hook for
   // its join/leave/parse lifecycle and roster, but send our own `send` frame
   // (below) so it can carry sender metadata, which the library send omits.
-  const { messages: libMessages, loadHistory } = useLibraryChat(currentChannel || '__chat_noop__');
+  const { messages: libMessages, loadHistory, typingUsers, setTyping } = useLibraryChat(currentChannel || '__chat_noop__');
 
   // ---- Stable refs for the outbound metadata + reconnect re-join ----------
   const sendMessageRef = useRef(sendMessage);
@@ -393,5 +397,5 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     return out;
   }, [libMessages]);
 
-  return { messages, send, loadHistory, pendingCount };
+  return { messages, send, loadHistory, pendingCount, typingUsers, setTyping };
 }

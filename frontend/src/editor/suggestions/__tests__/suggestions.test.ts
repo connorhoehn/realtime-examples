@@ -150,6 +150,28 @@ describe('authorship attribution', () => {
   });
 });
 
+describe('one suggestion, several blocks', () => {
+  it('keeps the inserted text apart per block, so an appended rule, table and paragraph do not run together', () => {
+    // Built as the agent writes it — marks straight onto the text of two
+    // blocks under ONE identity — rather than through an editor transaction.
+    const { editor } = editorFor({ content: HELLO });
+    const mark = { type: 'suggestionInsert', attrs: { user: AUTHOR_A.id, username: AUTHOR_A.name, date: T0 } };
+    const doc = editor.schema.nodeFromJSON({
+      type: 'doc',
+      content: [
+        { type: 'paragraph', content: [{ type: 'text', text: 'Hello' }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '| Column 1 | Column 2 |', marks: [mark] }] },
+        { type: 'paragraph', content: [{ type: 'text', text: 'Placeholder text', marks: [mark] }] },
+      ],
+    });
+
+    const suggestions = listSuggestions(doc);
+    expect(suggestions).toHaveLength(1);
+    expect(suggestions[0]!.insertedBlocks).toEqual(['| Column 1 | Column 2 |', 'Placeholder text']);
+    expect(suggestions[0]!.insertedText).toBe('| Column 1 | Column 2 |Placeholder text');
+  });
+});
+
 describe("excludes: '' — two authors' overlapping suggestions", () => {
   // ==========================================================================
   // THE REGRESSION THIS FILE EXISTS FOR.

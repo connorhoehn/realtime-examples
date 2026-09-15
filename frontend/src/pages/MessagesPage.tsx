@@ -2266,45 +2266,13 @@ function MessagesPageBody() {
                     // own "Chat (n)" heading would be the second title on the
                     // same pane.
                     showHeader={false}
-                    // NO `onTyping` / `typingUsers`, deliberately. The props exist
-                    // and the components are ready; the transport is not, and a
-                    // half-wiring here would broadcast "typing" into the WRONG
-                    // CONVERSATION.
-                    //
-                    // Three things are in the way, measured 2026-09-08:
-                    //
-                    //  1. The gateway REJECTS the frame the app already sends.
-                    //     `usePresence.setTyping` posts `presence:set` with
-                    //     `status:'typing'`, and presence-service.ts validates
-                    //     status against ['online','away','busy','offline'] and
-                    //     returns an error before storing or broadcasting
-                    //     anything. So `setTyping` has never worked at the wire,
-                    //     independently of nothing being wired to it.
-                    //
-                    //  2. Presence is a per-connection SINGLETON pinned to the
-                    //     app-wide `gateway.currentChannel` (one <PresenceBridge>
-                    //     at the App root). This page chats in `activeChannel`,
-                    //     which is a different channel — so a naive wiring would
-                    //     announce your typing to whoever is in #general while
-                    //     the person you are actually typing to hears nothing.
-                    //
-                    //  3. `presence:set` REPLACES the client's whole channel pin
-                    //     set, and a 30s heartbeat re-pins it to the global
-                    //     channel. A page that pinned itself to the DM would
-                    //     evict the user from the global roster and then be
-                    //     clobbered half a minute later — the two writers fight
-                    //     on a cycle.
-                    //
-                    // Cost to do properly: a `channels` argument on setTyping
-                    // (usePresence.ts), a per-channel presence subscribe for the
-                    // open thread, and either 'typing' added to the gateway's
-                    // valid statuses or the state carried in `metadata.isTyping`
-                    // with `status:'online'` — three files across two repos that
-                    // this pass does not own. What IS done: ChatPanel now renders
-                    // the announced TypingIndicator (role=status, aria-live) and
-                    // fires `onTyping` from the composer SLOT as well as its own
-                    // input, so the wiring above is a one-line change once the
-                    // transport is real.
+                    // "Carol is typing…". The transport is the chat service's
+                    // own `chat/typing` relay, scoped to the channel this panel
+                    // joined — not presence, which is pinned to the app-wide
+                    // channel and would have announced your typing to #general
+                    // (the reason this stayed unwired until 2026-09-15).
+                    typingUsers={chat.typingUsers}
+                    onTyping={chat.setTyping}
                     messages={chat.messages}
                     onSend={sendAndRefresh}
                     onLoadMore={handleLoadMore}
