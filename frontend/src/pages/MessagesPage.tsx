@@ -2726,8 +2726,20 @@ function MessagesPageBody() {
                     onManageRecordingExpiry={setExpiryRecordingId}
                     recordingStatus={recordingCards.statusFor}
                     onOpenDocument={openDocument}
+                    // Threading in CHANNELS, not in DMs — which is the split
+                    // Teams makes, and for the same reason: a channel is many
+                    // conversations sharing one room, and a DM is one.
+                    threaded={!!activeChannel && !isDmChatChannel(activeChannel)}
+                    // And a channel post stays in line, author and avatar and
+                    // all. Your own message on the right is a 1:1 chat's idea;
+                    // in a thread it puts your reply at the far right while
+                    // the rail that says it IS a reply runs down the far left.
+                    alignOwnMessages={!activeChannel || isDmChatChannel(activeChannel)}
                     onEditMessage={(m, text) => { if (m.id) chat.editMessage(m.id, text); }}
                     onDeleteMessage={(m) => { if (m.id) chat.deleteMessage(m.id); }}
+                    // The panel hands back the thread's ROOT when Reply is
+                    // pressed on a nested message, so a reply to a reply joins
+                    // the thread instead of starting a second one.
                     onReply={(m) =>
                       setReplyTo({
                         messageId: m.id ?? '',
