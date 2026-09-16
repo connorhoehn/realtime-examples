@@ -1,12 +1,16 @@
-// The Activity pane: days as sections, rows that lead somewhere, and honest
-// empty/loading states.
+// The Activity pane: one feed with no day headings, rows that lead somewhere
+// and never wrap past two lines, and honest empty/loading states.
 
-import { render, screen, cleanup, fireEvent } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ActivityView } from '../ActivityView';
+import { ActivityView, feedStamp } from '../ActivityView';
 import type { ActivityInboxDay } from '../activityFeed';
 
 afterEach(cleanup);
+
+// Fixed clock: every stamp assertion below is relative to this instant, and a
+// feed's whole job is to say what time it is.
+const now = new Date('2026-09-10T18:00:00Z');
 
 const waiting = [
   {
@@ -36,17 +40,85 @@ const days: ActivityInboxDay[] = [
   },
 ];
 
+/** The two text lines of a row, in order. */
+const linesOf = (row: HTMLElement) => Array.from(row.querySelectorAll('[data-line]'));
+
 describe('ActivityView', () => {
-  it('groups rows under one section per day, newest first', () => {
-    render(<ActivityView waiting={waiting} days={days} onOpen={vi.fn()} />);
-    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(headings).toEqual(['Waiting on you', 'Today', 'Yesterday']);
-    expect(screen.getByTestId('activity-view-waiting')).toHaveTextContent('/doc delete the second paragraph');
+  it('reads as one feed: no day headings, decisions first, then newest first', () => {
+    render(<ActivityView waiting={waiting} days={days} now={now} onOpen={vi.fn()} />);
+
+    // "Today"/"Yesterday" were section headings. The feed has one heading: its own.
+    expect(screen.queryByRole('heading', { name: /Today|Yesterday/ })).toBeNull();
+    expect(screen.getAllByRole('heading').map((h) => h.textContent)).toEqual(['Activity']);
+
+    const rows = within(screen.getByTestId('activity-view-feed')).getAllByRole('listitem');
+    expect(rows.map((r) => r.getAttribute('data-testid'))).toEqual([
+      'activity-row-approval:r1:approve',
+      'activity-row-event:e1',
+      'activity-row-event:e2',
+    ]);
+    expect(rows[0]).toHaveAttribute('data-waiting', 'true');
   });
 
-  it('opens a row at its source and offers no Open for a row with none', () => {
+  it('gives each row its own stamp instead of a day section', () => {
+    render(<ActivityView waiting={waiting} days={days} now={now} onOpen={vi.fn()} />);
+    const stamp = (testId: string) =>
+      screen.getByTestId(testId).querySelector('time')?.textContent;
+    // Today → a clock time; the day before → the word.
+    expect(stamp('activity-row-event:e1')).toMatch(/^\d{1,2}:\d{2}$/);
+    expect(stamp('activity-row-event:e2')).toBe('Yesterday');
+    // Inside the week it is a weekday; beyond it, a date. Never "3 days ago".
+    expect(feedStamp('2026-09-07T09:00:00Z', now)).toMatch(/^[A-Z][a-z]{2}$/);
+    expect(feedStamp('2026-08-01T09:00:00Z', now)).toMatch(/\d/);
+    expect(feedStamp('not-a-date', now)).toBe('');
+  });
+
+  it('keeps every row to two lines, however long its content is', () => {
+    const long = 'x'.repeat(400);
+    render(
+      <ActivityView
+        waiting={[{ ...waiting[0], title: `Waiting for your approval: ${long}`, meta: long }]}
+        days={[{
+          dayKey: '2026-09-10',
+          label: 'Today',
+          items: [{ id: 'event:long', kind: 'activity', timestamp: '2026-09-10T10:00:00Z', title: long, href: '/documents/d', unread: false }],
+        }]}
+        now={now}
+        onDecide={vi.fn()}
+        onOpen={vi.fn()}
+      />,
+    );
+
+    for (const row of within(screen.getByTestId('activity-view-feed')).getAllByRole('listitem')) {
+      const lines = linesOf(row);
+      // Two lines, no more: a third `data-line` — or content that escaped the
+      // clamped lines into the row itself — is the failure this guards.
+      expect(lines).toHaveLength(2);
+      for (const line of lines) {
+        // `truncate` is white-space:nowrap + ellipsis. jsdom computes no
+        // layout, so the declaration IS the observable contract: drop it and a
+        // 400-character title wraps to a third, fourth, fifth line.
+        expect(line.className).toContain('truncate');
+        // Truncation hides text; it must not lose it.
+        expect(line).toHaveAttribute('title', line.textContent);
+      }
+      // Everything the row says lives in those two lines, the stamp and the
+      // controls — and the controls are siblings of the text, which is why a
+      // decision costs the row width rather than a third line. Stray text
+      // anywhere else in the row is a line nobody clamped.
+      const spoken = [
+        ...lines.map((l) => l.textContent ?? ''),
+        row.querySelector('time')?.textContent ?? '',
+        ...Array.from(row.querySelectorAll('button')).map((b) => b.textContent ?? ''),
+      ];
+      const leftOver = spoken.reduce((text, part) => text.replace(part, ''), row.textContent ?? '');
+      expect(leftOver).toBe('');
+    }
+  });
+
+  it('opens a row at its source and offers no link for a row with none', () => {
     const onOpen = vi.fn();
-    render(<ActivityView waiting={waiting} days={days} onOpen={onOpen} />);
+    render(<ActivityView waiting={waiting} days={days} now={now} onOpen={onOpen} />);
     fireEvent.click(screen.getByRole('button', { name: /Open: Waiting for your approval/ }));
     expect(onOpen).toHaveBeenCalledWith('/pipelines/p/runs/r1');
     expect(screen.queryByRole('button', { name: /Open: You followed Bob/ })).toBeNull();
@@ -54,13 +126,15 @@ describe('ActivityView', () => {
 
   it('decides an approval from its row, and offers no decision when the host cannot take one', () => {
     const onDecide = vi.fn();
-    const { rerender } = render(<ActivityView waiting={waiting} days={[]} onOpen={vi.fn()} onDecide={onDecide} />);
+    const { rerender } = render(<ActivityView waiting={waiting} days={[]} now={now} onOpen={vi.fn()} onDecide={onDecide} />);
     fireEvent.click(screen.getByTestId('activity-approve-r1'));
     expect(onDecide).toHaveBeenCalledWith({ runId: 'r1', stepId: 'approve', pipelineId: 'p' }, 'approve');
     fireEvent.click(screen.getByTestId('activity-reject-r1'));
     expect(onDecide).toHaveBeenLastCalledWith({ runId: 'r1', stepId: 'approve', pipelineId: 'p' }, 'reject');
-    rerender(<ActivityView waiting={waiting} days={[]} onOpen={vi.fn()} />);
+    // No decision to take, but the row is still there and still leads to the run.
+    rerender(<ActivityView waiting={waiting} days={[]} now={now} onOpen={vi.fn()} />);
     expect(screen.queryByTestId('activity-approve-r1')).toBeNull();
+    expect(screen.getByTestId('activity-row-approval:r1:approve')).toHaveAttribute('data-waiting', 'true');
   });
 
   it('says what will land here when nothing has, and that it is loading while it is', () => {
@@ -70,10 +144,9 @@ describe('ActivityView', () => {
     expect(screen.getByTestId('activity-view-empty')).toHaveTextContent(/Approvals waiting on you/);
   });
 
-  it('counts the rows beyond the cap in the last day, and reports a call-log failure', () => {
-    render(<ActivityView days={days} older={7} error="Could not load calls (503)" onOpen={vi.fn()} />);
-    expect(screen.getByTestId('activity-view-day-2026-09-09')).toHaveTextContent('7 older items not shown');
-    expect(screen.getByTestId('activity-view-day-2026-09-10')).not.toHaveTextContent('older items');
+  it('counts the rows beyond the cap under the feed, and reports a call-log failure', () => {
+    render(<ActivityView days={days} older={7} now={now} error="Could not load calls (503)" onOpen={vi.fn()} />);
+    expect(screen.getByTestId('activity-view-older')).toHaveTextContent('7 older items not shown');
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load calls (503)');
   });
 });

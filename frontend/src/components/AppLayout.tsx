@@ -26,7 +26,7 @@ import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
-import { ConnectionPill } from '@connorhoehn/ui-components/shared';
+import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
 import { ApiDegradedBanner, AppShell, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
@@ -771,7 +771,7 @@ function AppLayoutInner({
             variant="ghost"
             size="sm"
           >
-            {isDark ? '☀' : '☽'}
+            {isDark ? <SunIcon /> : <MoonIcon />}
           </Button>
           <Button onClick={onSignOut} variant="ghost" size="sm">
             Sign Out

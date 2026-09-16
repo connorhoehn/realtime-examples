@@ -15,6 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@connorhoehn/ui-components';
+import { PhoneIcon, TranscribeIcon } from '@connorhoehn/ui-components/shared';
 import { CallPickerPopover } from './CallPickerPopover';
 import { matchToolbarShortcut, shortcutLabels } from './toolbarShortcuts';
 import { useTranscribeControl } from '../../hooks/useTranscribeControl';
@@ -100,7 +101,7 @@ export function CallToolbarControls({
           data-testid="start-call-button"
         >
           <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden className="leading-none">📞</span>
+            <PhoneIcon />
             <span>{inCall ? 'In call' : 'Call'}</span>
           </span>
         </Button>
@@ -117,7 +118,7 @@ export function CallToolbarControls({
         data-testid="transcribe-button"
       >
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden className="leading-none">🎙️</span>
+          <TranscribeIcon />
           <span>{transcribe.micActive ? 'Listening' : 'Transcribe'}</span>
         </span>
       </Button>

@@ -10,6 +10,15 @@ import { useNavigate, useLocation } from 'react-router';
 import {
   DropdownMenu,
   type DropdownMenuSection,
+  ChartIcon,
+  ChatIcon,
+  CodeIcon,
+  DocumentIcon,
+  EditIcon,
+  MenuIcon,
+  PuzzleIcon,
+  RepeatIcon,
+  VideoCallIcon,
 } from '@connorhoehn/ui-components/shared';
 
 export type AppView =
@@ -41,7 +50,7 @@ export function AppMenu({
       label: 'Analytics',
       items: [
         {
-          icon: '📊',
+          icon: <ChartIcon />,
           label: 'Live Activity',
           active: activeView === 'dashboard',
           onSelect: () => navigate('/dashboard'),
@@ -52,43 +61,43 @@ export function AppMenu({
       label: 'Developer',
       items: [
         {
-          icon: '🔧',
+          icon: <CodeIcon />,
           label: 'Dev Tools',
           active: showDevTools,
           onSelect: onToggleDevTools,
         },
         {
-          icon: '💬',
+          icon: <ChatIcon />,
           label: 'Chat Demo',
           active: location.pathname === '/chat-demo',
           onSelect: () => navigate('/chat-demo'),
         },
         {
-          icon: '🧩',
+          icon: <PuzzleIcon />,
           label: 'Capability Demo',
           active: location.pathname === '/capability-demo',
           onSelect: () => navigate('/capability-demo'),
         },
         {
-          icon: '📝',
+          icon: <DocumentIcon />,
           label: 'Collab Doc Demo',
           active: location.pathname === '/collab-demo',
           onSelect: () => navigate('/collab-demo'),
         },
         {
-          icon: '✎',
+          icon: <EditIcon />,
           label: 'Diagram Board',
           active: location.pathname.startsWith('/diagram'),
           onSelect: () => navigate('/diagram'),
         },
         {
-          icon: '🔁',
+          icon: <RepeatIcon />,
           label: 'Pipeline Demo',
           active: location.pathname === '/pipeline-demo',
           onSelect: () => navigate('/pipeline-demo'),
         },
         {
-          icon: '📹',
+          icon: <VideoCallIcon />,
           label: 'Hangout Demo',
           active: location.pathname === '/hangout-demo',
           onSelect: () => navigate('/hangout-demo'),
@@ -99,7 +108,7 @@ export function AppMenu({
 
   return (
     <DropdownMenu
-      trigger="☰"
+      trigger={<MenuIcon size={18} />}
       triggerLabel="Open app menu"
       triggerTitle="Menu"
       align="end"
