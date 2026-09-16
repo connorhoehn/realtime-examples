@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, CloseIcon, EmptyState, IconButton, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -538,6 +538,7 @@ export default function DocumentChatPanel({
   participants,
   start,
 }: DocumentChatPanelProps) {
+  const openFullChat = useNavigateOptional();
   const body = (
     <>
       {/* In the explorer's column (`fill`) the column's own tab already names
@@ -546,10 +547,11 @@ export default function DocumentChatPanel({
           ✕ under the tabs wrapped onto a line by itself at column width. With
           no channel there is nothing to head: the start choices carry their
           own title. */}
-      {/* Docked in the side column (`fill`) the tab already names the
-          conversation, so the header repeats it for nothing unless it has
-          people to show — then it is the presence strip and earns its row. */}
-      {(channel || !start) && (!fill || (participants?.length ?? 0) > 0) && (
+      {/* Docked in the side column (`fill`) the header is the strip that
+          carries who is here and the way OUT to the full chat page — the
+          conversation is a room's, not the document's, and a person must be
+          able to go and sit in it. */}
+      {(channel || !start) && (
         <ChannelHeader
           name={roomName ? `#${roomName}` : 'Conversation'}
           description="This document’s conversation — say something here, or /doc to edit the page"
@@ -559,6 +561,17 @@ export default function DocumentChatPanel({
             <>
               {participants && participants.length > 0 && (
                 <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
+              )}
+              {channel && (
+                <IconButton
+                  aria-label="Open in Chat"
+                  title="Open in Chat"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => openFullChat(conversationPath(channel, userId ?? ''))}
+                  icon={<PopOutIcon size={14} />}
+                  data-testid="document-chat-open-full"
+                />
               )}
               {!fill && (
                 <IconButton aria-label="Close conversation" variant="ghost" size="sm" onClick={onClose} icon={<CloseIcon size={14} />} />

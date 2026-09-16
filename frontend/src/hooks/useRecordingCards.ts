@@ -148,7 +148,11 @@ export function useRecordingCards(recordingIds: readonly string[], { idToken, re
 
   const statuses = useMemo(() => {
     const out = new Map<string, RecordingCardStatus>();
-    for (const [id, d] of Object.entries(details)) if (d) out.set(id, toRecordingCardStatus(d, resolvePerson));
+    for (const [id, d] of Object.entries(details)) {
+      // A 404 is an answer: the recording expired or was removed. The card
+      // says so rather than offering a play button and an expiry to change.
+      out.set(id, d ? toRecordingCardStatus(d, resolvePerson) : { stage: 'gone' });
+    }
     return out;
   }, [details, resolvePerson]);
 

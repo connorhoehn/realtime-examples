@@ -127,7 +127,8 @@ describe('DocumentChatPanel', () => {
 
     const card = screen.getByTestId('document-activity-card');
     expect(card.getAttribute('data-document-id')).toBe('doc-9');
-    fireEvent.click(screen.getByRole('button', { name: /open/i }));
+    // The card's own Open, not the header's "Open in Chat".
+    fireEvent.click(screen.getByTestId('document-activity-card-open'));
     // In-app: the document opens in the SPA, the same way the Messages page
     // opens one — no full page load, the socket and the thread survive.
     expect(navigateSpy).toHaveBeenCalledWith('/documents/doc-9');
