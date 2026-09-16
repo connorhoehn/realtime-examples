@@ -62,6 +62,13 @@ export { listSuggestions } from './listSuggestions';
 export type { SuggestionKind, SuggestionSummary } from './listSuggestions';
 
 export {
+  formatSuggestionAuthor,
+  parseSuggestionAuthor,
+  suggestionAuthorLabel,
+} from './suggestionAuthor';
+export type { SuggestionAuthor } from './suggestionAuthor';
+
+export {
   docForViewMode,
   finalDoc,
   originalDoc,

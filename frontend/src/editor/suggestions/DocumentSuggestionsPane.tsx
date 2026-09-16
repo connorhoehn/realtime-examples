@@ -23,6 +23,7 @@ import {
   useDocumentSuggestions,
   useSuggestionModeOptional,
 } from './SuggestionModeContext';
+import { suggestionAuthorLabel } from './suggestionAuthor';
 
 
 
@@ -94,7 +95,7 @@ export default function DocumentSuggestionsPane({
           <li key={key} data-testid={`${testId}-item`}>
             <SuggestionCard
               kind={s.kind}
-              author={s.id.username || ''}
+              author={suggestionAuthorLabel(s.id)}
               when={s.id.date}
               context={sectionTitles?.[s.sectionId]}
               insertedBlocks={s.insertedBlocks}

@@ -18,6 +18,7 @@ import {
   useSuggestionModeOptional,
   type DocumentSuggestion,
 } from '../../../editor/suggestions/SuggestionModeContext';
+import { suggestionAuthorLabel } from '../../../editor/suggestions/suggestionAuthor';
 import { viewDom } from './editorLifecycle';
 
 const ID_PREFIX = 'suggestion:';
@@ -118,7 +119,7 @@ export function useSuggestionGutterItems({
         content: (
           <SuggestionCard
             kind={s.kind}
-            author={s.id.username || ''}
+            author={suggestionAuthorLabel(s.id)}
             when={s.id.date}
             insertedBlocks={s.insertedBlocks}
             deletedText={s.deletedText}

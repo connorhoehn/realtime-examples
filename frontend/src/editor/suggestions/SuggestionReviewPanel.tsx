@@ -13,6 +13,7 @@ import { Switch } from '@connorhoehn/ui-components';
 import { SuggestionCard, SuggestionReviewList } from '@connorhoehn/ui-components/doc-editor';
 
 import { listSuggestions, type SuggestionSummary } from './listSuggestions';
+import { suggestionAuthorLabel } from './suggestionAuthor';
 import { isSuggestChangesEnabled } from '../../vendor/prosemirror-suggest-changes';
 
 export interface SuggestionReviewPanelProps {
@@ -99,7 +100,7 @@ export default function SuggestionReviewPanel({
         <li key={s.key}>
           <SuggestionCard
             kind={s.kind}
-            author={s.id.username || ''}
+            author={suggestionAuthorLabel(s.id)}
             when={s.id.date}
             insertedBlocks={s.insertedBlocks}
             deletedText={s.deletedText}

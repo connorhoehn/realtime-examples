@@ -6,6 +6,8 @@ import userEvent from '@testing-library/user-event';
 
 import SuggestionReviewPanel from '../SuggestionReviewPanel';
 import { listSuggestions } from '../listSuggestions';
+import { authorSuggestionsAs } from '../SuggestChanges';
+import { formatSuggestionAuthor } from '../suggestionAuthor';
 import { AUTHOR_A, createTestEditor, textOf, type TestEditorHandle } from './testEditor';
 
 const HELLO = '<p>Hello brave world</p>';
@@ -80,6 +82,64 @@ describe('SuggestionReviewPanel', () => {
 
     expect(textOf(editor)).toBe('Hello brave world');
     expect(listSuggestions(editor.state.doc)).toHaveLength(0);
+  });
+
+  // An agent run's marks carry the agent as their user id, but the NAME on them
+  // is the person who asked for the edit — they are who a reviewer needs to
+  // talk to. "Haiku" says which engine ran, which is not a question anybody
+  // reviewing a document is asking.
+  it('attributes a suggestion from an agent run to the person who triggered it', () => {
+    handle = createTestEditor({ content: HELLO });
+    const { editor } = handle;
+    act(() => {
+      authorSuggestionsAs(
+        editor,
+        {
+          id: 'agent:haiku',
+          name: formatSuggestionAuthor({ person: 'Eve', model: 'Haiku' }),
+        },
+        () => {
+          editor.commands.insertContentAt(6, 'brief ');
+        },
+      );
+    });
+
+    render(<SuggestionReviewPanel editor={editor} />);
+
+    const author = screen.getByTestId(
+      `suggestion-${listSuggestions(editor.state.doc)[0]!.key}-author`,
+    );
+    expect(author).toHaveTextContent('Eve');
+    // Person first, so the card's truncation spends itself on the model.
+    expect(author.textContent?.startsWith('Eve')).toBe(true);
+    expect(author.textContent?.startsWith('Haiku')).toBe(false);
+  });
+
+  // The card clips the author row in CSS, so the name has to be in the DOM
+  // whole — that is what keeps it readable to a screen reader and recoverable
+  // on hover. The failure this guards is a name shortened in JS, where the
+  // person is gone for good and no amount of width brings them back.
+  it('keeps a long person name intact for the card to truncate', () => {
+    const person = 'Evangelina Marchetti-Okonkwo';
+    handle = createTestEditor({ content: HELLO });
+    const { editor } = handle;
+    act(() => {
+      authorSuggestionsAs(
+        editor,
+        { id: 'agent:haiku', name: formatSuggestionAuthor({ person, model: 'Haiku' }) },
+        () => {
+          editor.commands.insertContentAt(6, 'brief ');
+        },
+      );
+    });
+
+    render(<SuggestionReviewPanel editor={editor} />);
+
+    const author = screen.getByTestId(
+      `suggestion-${listSuggestions(editor.state.doc)[0]!.key}-author`,
+    );
+    expect(author.textContent).toContain(person);
+    expect(author.textContent?.indexOf(person)).toBe(0);
   });
 
   it('hides the resolve controls when the reader cannot resolve', async () => {
