@@ -145,7 +145,26 @@ export function useRecordingCards(recordingIds: readonly string[], { idToken, re
 
   const statusFor = useCallback((id: string) => statuses.get(id), [statuses]);
   const detailFor = useCallback((id: string) => details[id] ?? undefined, [details]);
-  return { statusFor, detailFor };
+  /** Fold a change the client just made (an expiry, say) into what the cards show, without a refetch. */
+  const applyDetail = useCallback((id: string, patch: Partial<RecordingDetail>) => {
+    setDetails((prev) => ({ ...prev, [id]: { ...(prev[id] ?? { recordingId: id }), ...patch } }));
+  }, []);
+  return { statusFor, detailFor, applyDetail };
+}
+
+/** Sets when the recording expires (ISO), or `null` to keep it. Throws with the server's reason. */
+export async function setRecordingExpiry(idToken: string | null, recordingId: string, expiresAt: string | null): Promise<string | null> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/recordings/${encodeURIComponent(recordingId)}/expiry`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}) },
+    body: JSON.stringify({ expiresAt }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `Could not change the expiry (${res.status})`);
+  }
+  const out = (await res.json()) as { expiresAt: string | null };
+  return out.expiresAt;
 }
 
 /** Mints a share link for the recording and returns it absolute. Throws with the server's reason. */

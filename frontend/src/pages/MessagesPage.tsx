@@ -27,7 +27,8 @@ import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
-import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
+import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
   ChatCommandProvider,
@@ -1538,6 +1539,14 @@ function MessagesPageBody() {
       })
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not create a share link', { type: 'error' }));
   }, [identity.idToken, toastApi]);
+  // "View or change" on a card's expiry line opens the dialog for that recording.
+  const [expiryRecordingId, setExpiryRecordingId] = useState<string | null>(null);
+  const saveRecordingExpiry = useCallback(async (expiresAt: string | null) => {
+    if (!expiryRecordingId) return;
+    const saved = await setRecordingExpiry(identity.idToken, expiryRecordingId, expiresAt);
+    recordingCards.applyDetail(expiryRecordingId, { expiresAt: saved });
+    toastApi?.toast(saved ? 'Expiry updated.' : 'This recording will be kept until it is deleted.', { type: 'success' });
+  }, [expiryRecordingId, identity.idToken, recordingCards, toastApi]);
   const downloadRecording = useCallback((recordingId: string) => {
     const url = recordingCards.detailFor(recordingId)?.composedUrl;
     if (url) window.open(url, '_blank', 'noopener');
@@ -2415,7 +2424,7 @@ function MessagesPageBody() {
                     onShareRecording={shareRecording}
                     onDownloadRecording={downloadRecording}
                     onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
-                    onManageRecordingExpiry={(id) => navigate(recordingPagePath(id))}
+                    onManageRecordingExpiry={setExpiryRecordingId}
                     recordingStatus={recordingCards.statusFor}
                     onOpenDocument={openDocument}
                     onReply={(m) =>
@@ -2496,6 +2505,12 @@ function MessagesPageBody() {
                         />
                       </div>
                     }
+                  />
+                  <RecordingExpiryDialog
+                    open={expiryRecordingId !== null}
+                    expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? undefined) : undefined}
+                    onSave={saveRecordingExpiry}
+                    onClose={() => setExpiryRecordingId(null)}
                   />
               </WrappedConversationSurface>
               </>

@@ -16,7 +16,9 @@ import {
   PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Banner, Button, Chip, PageHeader, PresenceAvatars } from '@connorhoehn/ui-components';
+import { Banner, Button, Chip, PageHeader, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
+import { setRecordingExpiry } from '../hooks/useRecordingCards';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useTranscript, summaryPanelStatus, formatWaited } from '../hooks/useTranscript';
 import { useComposedUrlRefresh } from '../hooks/useComposedUrlRefresh';
@@ -56,6 +58,8 @@ interface RecordingSummary {
    *  endpoints project it now; before that it never left the server, which
    *  is why the row badge below could not fire. */
   composeStatus?: 'queued' | 'running' | 'ok' | 'degraded' | 'failed' | 'skipped';
+  /** ISO when the row's ttl drops it; null when it is kept until deleted. */
+  expiresAt?: string | null;
 }
 
 /**
@@ -712,7 +716,15 @@ export function RecordingsPage() {
                   <span className="font-medium ml-1">
                     {labelFor(selected)}
                   </span>
-                  <span className="ml-auto">
+                  <span className="ml-auto flex items-center gap-2">
+                    <RecordingExpiryControl
+                      recordingId={selected.recordingId}
+                      expiresAt={selected.expiresAt}
+                      idToken={idToken}
+                      onChanged={(expiresAt) =>
+                        setItems((prev) => prev.map((r) => (r.recordingId === selected.recordingId ? { ...r, expiresAt } : r)))
+                      }
+                    />
                     <ShareRecordingButton
                       recordingId={selected.recordingId}
                       idToken={idToken}
@@ -1001,3 +1013,46 @@ function ShareRecordingButton({
 }
 
 export default RecordingsPage;
+
+/**
+ * "Set to expire <date> · Change" — the recording's expiry, and the dialog
+ * that moves or removes it. The list row is updated in place on save so the
+ * line does not lag the server.
+ */
+function RecordingExpiryControl({
+  recordingId,
+  expiresAt,
+  idToken,
+  onChanged,
+}: {
+  recordingId: string;
+  expiresAt: string | null | undefined;
+  idToken: string | null;
+  onChanged: (expiresAt: string | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const toastApi = useToastOptional();
+  const label = expiresAt === null
+    ? 'Kept until deleted'
+    : expiresAt
+      ? `Set to expire ${new Date(expiresAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
+      : null;
+  return (
+    <>
+      {label && <span className="text-xs text-text-tertiary" data-testid="recording-expiry-label">{label}</span>}
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)} data-testid="recording-expiry-change">
+        {label ? 'Change' : 'Set expiry'}
+      </Button>
+      <RecordingExpiryDialog
+        open={open}
+        expiresAt={expiresAt}
+        onClose={() => setOpen(false)}
+        onSave={async (next) => {
+          const saved = await setRecordingExpiry(idToken, recordingId, next);
+          onChanged(saved);
+          toastApi?.toast(saved ? 'Expiry updated.' : 'This recording will be kept until it is deleted.', { type: 'success' });
+        }}
+      />
+    </>
+  );
+}

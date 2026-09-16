@@ -77,7 +77,8 @@ import {
 } from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
-import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, useRecordingCards } from '../../hooks/useRecordingCards';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
+import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { docCommand } from '../../chat/commands';
 import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
@@ -356,6 +357,13 @@ function RoomChatThread({
   const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
   const recordingCards = useRecordingCards(recordingIds, { idToken: idToken ?? null });
+  const [expiryRecordingId, setExpiryRecordingId] = useState<string | null>(null);
+  const saveRecordingExpiry = useCallback(async (expiresAt: string | null) => {
+    if (!expiryRecordingId) return;
+    const saved = await setRecordingExpiry(idToken ?? null, expiryRecordingId, expiresAt);
+    recordingCards.applyDetail(expiryRecordingId, { expiresAt: saved });
+    toastApi?.toast(saved ? 'Expiry updated.' : 'This recording will be kept until it is deleted.', { type: 'success' });
+  }, [expiryRecordingId, idToken, recordingCards, toastApi]);
   const shareRecording = useCallback((recordingId: string) => {
     void mintRecordingShareLink(idToken ?? null, recordingId)
       .then(async (url) => {
@@ -473,7 +481,7 @@ function RoomChatThread({
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}
         onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
-        onManageRecordingExpiry={(id) => navigate(recordingPagePath(id))}
+        onManageRecordingExpiry={setExpiryRecordingId}
         recordingStatus={recordingCards.statusFor}
         agentRunStatus={agentRunStatus}
         onDecideRun={decideRun}
@@ -501,6 +509,12 @@ function RoomChatThread({
             data-testid="document-chat-composer"
           />
         }
+      />
+      <RecordingExpiryDialog
+        open={expiryRecordingId !== null}
+        expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? undefined) : undefined}
+        onSave={saveRecordingExpiry}
+        onClose={() => setExpiryRecordingId(null)}
       />
     </div>
   );
