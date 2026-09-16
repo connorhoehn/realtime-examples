@@ -255,6 +255,94 @@ describe('pipeline runs are one row each', () => {
     expect(outcomes([ended('r6', 'pipeline.run.failed'), started('r6', 'document-agent-edit')])).toEqual([['run:r6', 'failed']]);
   });
 
+  it('reads a run by its LATEST terminal event, not a fixed failed > cancelled > completed order — so a retry under the same runId reports its own outcome', () => {
+    const rowsFor = (events: ActivityEvent[]) =>
+      buildActivityFeed({ now, me: 'grace', approvals: [], missedCalls: [], pipelineNameFor: names, events })
+        .days.flatMap((d) => d.items);
+
+    // Attempt 1 fails; the run is retried under the same runId; attempt 2
+    // succeeds. One row, and it reads as the outcome that is actually true
+    // now — not stuck on the first attempt's failure.
+    const retriedThenSucceeded = rowsFor([
+      started('r20', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'f20', eventType: 'pipeline.run.failed', detail: { runId: 'r20', error: 'model timed out' }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      started('r20', 'document-agent-edit', { id: 's20b', timestamp: today(11) }),
+      event({ id: 'c20', eventType: 'pipeline.run.completed', detail: { runId: 'r20', durationMs: 2000 }, timestamp: today(12), userId: 'grace', source: 'local' }),
+    ]);
+    expect(retriedThenSucceeded).toHaveLength(1);
+    expect(retriedThenSucceeded[0].outcome).toBe('succeeded');
+    expect(retriedThenSucceeded[0].title).toBe('Your Document agent edit run finished in 2s');
+    // The fold can honestly count the failed attempts it saw for this runId
+    // (every one of them necessarily happened before this completion, since
+    // completion is the latest event) — so the row says so.
+    expect(retriedThenSucceeded[0].meta).toBe('Succeeded after 1 earlier failure');
+
+    // The reverse: it completed, then failed later under the same runId —
+    // the row is a failure, not stuck on the earlier success.
+    const completedThenFailed = rowsFor([
+      started('r21', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'c21', eventType: 'pipeline.run.completed', detail: { runId: 'r21', durationMs: 2000 }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      event({ id: 'f21', eventType: 'pipeline.run.failed', detail: { runId: 'r21', error: 'downstream 500' }, timestamp: today(11), userId: 'grace', source: 'local' }),
+    ]);
+    expect(completedThenFailed).toHaveLength(1);
+    expect(completedThenFailed[0].outcome).toBe('failed');
+    expect(completedThenFailed[0].meta).toBe('downstream 500');
+
+    // Failed, then retried and currently running again with no terminal
+    // event yet: the row says it is running. A terminal event does not
+    // outrank a start that is more recent than it.
+    const failedThenRunning = rowsFor([
+      started('r22', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'f22', eventType: 'pipeline.run.failed', detail: { runId: 'r22', error: 'model timed out' }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      started('r22', 'document-agent-edit', { id: 's22b', timestamp: today(11) }),
+    ]);
+    expect(failedThenRunning).toHaveLength(1);
+    expect(failedThenRunning[0].outcome).toBe('running');
+    expect(failedThenRunning[0].title).toBe('You started a Document agent edit run');
+    expect(failedThenRunning[0].meta).toBeUndefined();
+
+    // Failed, retried, and the retry is itself waiting on an approval: the
+    // stale first-attempt failure does not win over the run's current state.
+    const failedThenAwaitingAgain = rowsFor([
+      started('r23', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'f23', eventType: 'pipeline.run.failed', detail: { runId: 'r23', error: 'model timed out' }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      started('r23', 'document-agent-edit', { id: 's23b', timestamp: today(11) }),
+      event({ id: 'a23', eventType: 'pipeline.approval.requested', detail: { runId: 'r23', stepId: 'approve' }, timestamp: today(12), userId: 'grace', source: 'local' }),
+    ]);
+    expect(failedThenAwaitingAgain).toHaveLength(1);
+    expect(failedThenAwaitingAgain[0].outcome).toBe('waiting');
+    expect(failedThenAwaitingAgain[0].title).toBe('You started a Document agent edit run');
+    expect(failedThenAwaitingAgain[0].meta).toBe('Waiting for approval');
+  });
+
+  it('breaks an exact timestamp tie between terminal events deterministically, and never lets a missing timestamp outrank a real one', () => {
+    const rowsFor = (events: ActivityEvent[]) =>
+      buildActivityFeed({ now, me: 'grace', approvals: [], missedCalls: [], pipelineNameFor: names, events })
+        .days.flatMap((d) => d.items);
+
+    // Two terminal events at the exact same millisecond: not resolvable by
+    // recency, so it falls back to the same bias single-attempt code used —
+    // failed reads as the more consequential fact.
+    const exactTie = rowsFor([
+      started('r24', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'f24', eventType: 'pipeline.run.failed', detail: { runId: 'r24', error: 'tied' }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      event({ id: 'c24', eventType: 'pipeline.run.completed', detail: { runId: 'r24', durationMs: 500 }, timestamp: today(10), userId: 'grace', source: 'local' }),
+    ]);
+    expect(exactTie).toHaveLength(1);
+    expect(exactTie[0].outcome).toBe('failed');
+
+    // A completed event with no readable timestamp cannot beat a failed
+    // event with a real one, even though it was folded in after it — an
+    // event we cannot place in time never outranks one we can.
+    const missingTimestampLoses = rowsFor([
+      started('r25', 'document-agent-edit', { timestamp: today(9) }),
+      event({ id: 'f25', eventType: 'pipeline.run.failed', detail: { runId: 'r25', error: 'real failure' }, timestamp: today(10), userId: 'grace', source: 'local' }),
+      event({ id: 'c25', eventType: 'pipeline.run.completed', detail: { runId: 'r25', durationMs: 500 }, timestamp: 'not a date', userId: 'grace', source: 'local' }),
+    ]);
+    expect(missingTimestampLoses).toHaveLength(1);
+    expect(missingTimestampLoses[0].outcome).toBe('failed');
+  });
+
   it('does not repeat an approval request that is already listed under Waiting on you', () => {
     const feed = buildActivityFeed({
       now, me: 'grace', missedCalls: [],
