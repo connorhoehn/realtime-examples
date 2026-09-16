@@ -71,16 +71,26 @@ export function useChatMembers(channel: string | null): ChatMembership {
     }
   }, []);
 
+  // The context value is rebuilt on the provider's renders; keying the
+  // subscription on it tore the listener down mid-request and rejected the
+  // add with "Left the conversation". Only the channel (and whether there is
+  // a socket at all) restarts it.
+  const socketRef = useRef(socket);
+  socketRef.current = socket;
+  const hasSocket = !!socket;
+
   const ask = useCallback(() => {
-    if (!socket || !channel) return;
-    socket.sendMessage({ service: 'chat', action: 'members', channel });
-  }, [socket, channel]);
+    const s = socketRef.current;
+    if (!s || !channel) return;
+    s.sendMessage({ service: 'chat', action: 'members', channel });
+  }, [channel]);
 
   useEffect(() => {
     // Same object back when nothing changed, so mounting costs no extra render.
     setState((prev) => (prev.channel === channel && !prev.loaded && prev.members.length === 0 && prev.open ? prev : { channel, members: [], open: true, loaded: false }));
-    if (!socket || !channel) return;
-    const off = socket.onMessage((raw: unknown) => {
+    const s = socketRef.current;
+    if (!hasSocket || !s || !channel) return;
+    const off = s.onMessage((raw: unknown) => {
       const f = raw as MembersFrame;
       if (f.channel !== channel) return;
       // The gateway's refusal: `{type:'error', service:'chat', error:{code,message}}`.
@@ -96,7 +106,7 @@ export function useChatMembers(channel: string | null): ChatMembership {
     });
     ask();
     return () => { off(); settle(new Error('Left the conversation')); };
-  }, [socket, channel, ask, settle]);
+  }, [hasSocket, channel, ask, settle]);
 
   const waitForUpdate = useCallback(() => new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -108,19 +118,21 @@ export function useChatMembers(channel: string | null): ChatMembership {
 
   /** `names`: display names for the system line ("Eve added Carol"), from the directory the host has. */
   const addMembers = useCallback(async (userIds: string[], history: MembershipHistoryChoice, names?: Record<string, string>) => {
-    if (!socket || !channel) throw new Error('Not connected');
+    const s = socketRef.current;
+    if (!s || !channel) throw new Error('Not connected');
     if (userIds.length === 0) return;
     const done = waitForUpdate();
-    socket.sendMessage({ service: 'chat', action: 'addMembers', channel, userIds, history, ...(names ? { names } : {}) });
+    s.sendMessage({ service: 'chat', action: 'addMembers', channel, userIds, history, ...(names ? { names } : {}) });
     await done;
-  }, [socket, channel, waitForUpdate]);
+  }, [channel, waitForUpdate]);
 
   const removeMember = useCallback(async (userId: string, name?: string) => {
-    if (!socket || !channel) throw new Error('Not connected');
+    const s = socketRef.current;
+    if (!s || !channel) throw new Error('Not connected');
     const done = waitForUpdate();
-    socket.sendMessage({ service: 'chat', action: 'removeMember', channel, userId, ...(name ? { name } : {}) });
+    s.sendMessage({ service: 'chat', action: 'removeMember', channel, userId, ...(name ? { name } : {}) });
     await done;
-  }, [socket, channel, waitForUpdate]);
+  }, [channel, waitForUpdate]);
 
   const memberIds = useMemo<ReadonlySet<string> | null>(() => {
     if (!channel) return null;
