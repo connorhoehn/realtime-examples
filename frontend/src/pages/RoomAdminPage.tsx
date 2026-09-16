@@ -35,6 +35,7 @@ import {
   type RoomMember,
   type RoomSettings,
 } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { AddToChatDialog, MembersPanel } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { PLATFORM_API_URL } from '../utils/platformApi';
@@ -183,17 +184,19 @@ export function RoomAdminPage() {
   }, [room, settings, idToken, refetch]);
 
   // ---- Members (private rooms only) ----------------------------------------
-  const [newMemberId, setNewMemberId] = useState('');
-  const [addingMember, setAddingMember] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [memberOpError, setMemberOpError] = useState<string | null>(null);
-
-  const onAddMember = useCallback(async () => {
+  // Everyone in the directory who is not already in the room.
+  const addCandidates = useMemo(
+    () => people
+      .filter((p) => p.userId !== room?.createdBy && !members.some((m) => m.userId === p.userId))
+      .map((p) => ({ id: p.userId, name: p.displayName, avatarUrl: p.avatarUrl, subtitle: p.online ? 'Online' : p.lastSeenLabel })),
+    [people, members, room?.createdBy],
+  );
+  const onAddPeople = useCallback(async (userIds: string[]) => {
     if (!room) return;
-    const target = newMemberId.trim();
-    if (!target) return;
-    setAddingMember(true);
     setMemberOpError(null);
-    try {
+    for (const target of userIds) {
       await apiAddMember(
         { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken ?? '' },
         room.slug,
@@ -201,14 +204,9 @@ export function RoomAdminPage() {
         'member',
         { displayName: nameOf(target), byName: myName },
       );
-      setNewMemberId('');
-      await refreshMembers();
-    } catch (err) {
-      setMemberOpError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setAddingMember(false);
     }
-  }, [room, newMemberId, idToken, refreshMembers, nameOf, myName]);
+    await refreshMembers();
+  }, [room, idToken, refreshMembers, nameOf, myName]);
 
   const onRemoveMember = useCallback(
     async (targetUserId: string) => {
@@ -479,63 +477,21 @@ export function RoomAdminPage() {
                   <p className="text-sm text-[var(--color-text-secondary)]">
                     Loading members…
                   </p>
-                ) : members.length === 0 ? (
-                  <p className="text-sm text-[var(--color-text-secondary)]">
-                    No members yet.
-                  </p>
                 ) : (
-                  <ul className="flex flex-col gap-2">
-                    {members.map((m) => (
-                      <li
-                        key={m.userId}
-                        className="flex items-center justify-between gap-2 rounded-md border border-[var(--color-border)] px-3 py-2 text-sm"
-                      >
-                        <div className="flex flex-col">
-                          <span className="font-mono text-[var(--color-text-primary)]">
-                            {m.userId}
-                          </span>
-                          <span className="text-xs uppercase text-[var(--color-text-secondary)]">
-                            {m.role}
-                          </span>
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => onRemoveMember(m.userId)}
-                          disabled={m.userId === room.createdBy}
-                          aria-label={`Remove ${m.userId}`}
-                        >
-                          Remove
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
+                  <MembersPanel
+                    members={members.map((m) => ({
+                      id: m.userId,
+                      name: nameOf(m.userId) ?? (m.userId === userId ? myName : m.userId),
+                      avatarUrl: people.find((p) => p.userId === m.userId)?.avatarUrl,
+                      role: m.role === 'owner' ? 'owner' : 'member',
+                    }))}
+                    canManage={isOwner}
+                    currentUserId={userId}
+                    onAdd={() => setAddOpen(true)}
+                    onRemove={(id) => { void onRemoveMember(id); }}
+                    data-testid="room-members"
+                  />
                 )}
-
-                <div className="flex items-end gap-2">
-                  <div className="flex-1">
-                    <FormField label="Add member" hint="Paste a userId (Cognito sub).">
-                      {(p) => (
-                        <input
-                          {...p}
-                          type="text"
-                          value={newMemberId}
-                          onChange={(e) => setNewMemberId(e.target.value)}
-                          placeholder="user-id"
-                          className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm font-mono text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
-                        />
-                      )}
-                    </FormField>
-                  </div>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={onAddMember}
-                    disabled={addingMember || !newMemberId.trim()}
-                  >
-                    {addingMember ? 'Adding…' : 'Add'}
-                  </Button>
-                </div>
                 {memberOpError && (
                   <p className="text-sm text-danger-fg" role="alert">
                     {memberOpError}
@@ -543,6 +499,15 @@ export function RoomAdminPage() {
                 )}
               </div>
             </Card>
+            <AddToChatDialog
+              open={addOpen}
+              conversationName={`#${room.slug}`}
+              people={addCandidates}
+              historyChoice={false}
+              onAdd={onAddPeople}
+              onClose={() => setAddOpen(false)}
+              data-testid="room-add-people"
+            />
           </PageSection>
         )}
 
