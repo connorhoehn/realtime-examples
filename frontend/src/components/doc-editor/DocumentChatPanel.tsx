@@ -364,7 +364,9 @@ function RoomChatThread({
   // Who is in the room's conversation; a mention of someone who is not opens
   // the Teams "add to chat" step with the history choice.
   const membership = useChatMembers(channel);
-  const people = usePeopleDirectory();
+  // `includeSelf`: a deleted message of YOUR OWN still needs your name for
+  // its placeholder row. The add-people list filters you out on its own.
+  const people = usePeopleDirectory({ includeSelf: true });
   const threadMessages = useMemo(
     () => chat.messages.map((m) => ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId
       ? { ...m, displayName: people.find((p) => p.userId === m.userId)?.displayName ?? m.userId }
