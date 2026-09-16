@@ -86,6 +86,10 @@ vi.mock('../social/RichChatSurface', () => ({
 
 vi.mock('@connorhoehn/ui-components/video', () => ({
   CallNoticePill: () => null,
+  // Card-scale sibling of the pill (uic 2.294.0). Listed because a partial
+  // mock that omits it renders <undefined/>; this file asserts on the composer,
+  // not on call notices.
+  CallInterruptedNotice: () => null,
   CircularIconToggle: () => null,
   SparklesIcon: () => null,
   CallSettingsDialog: () => null,

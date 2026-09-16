@@ -36,6 +36,12 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   // shown iff `show`, with message and actions reachable under the testid.
   CallNoticePill: ({ show, message, actions, 'data-testid': testId }: { show: boolean; message?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
     (show ? <div data-testid={testId}>{message}{actions}</div> : null),
+  // Card-scale sibling of the pill (uic 2.294.0), used for the terminal
+  // 'failed' state. Listed because a partial mock that omits it renders
+  // <undefined/>; stubbed faithfully so presence/absence assertions still mean
+  // something.
+  CallInterruptedNotice: ({ show, title, description, actions, 'data-testid': testId }: { show: boolean; title?: React.ReactNode; description?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
+    (show ? <div data-testid={testId}>{title}{description}{actions}</div> : null),
 
   CircularIconToggle: () => null,
   SparklesIcon: () => null,

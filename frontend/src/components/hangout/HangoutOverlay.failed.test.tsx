@@ -25,6 +25,14 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   CallNoticePill: ({ show, message, actions, 'data-testid': testId }: { show: boolean; message?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
     (show ? <div data-testid={testId}>{message}{actions}</div> : null),
 
+  // The card-scale notice (uic 2.294.0) that replaced the pill for the
+  // terminal 'failed' state. Stubbed to its contract — shown iff `show`, with
+  // the title, the cause line and the actions under the testid — so the copy
+  // assertions below test what HangoutOverlay passes, not what the stub
+  // hardcodes. A partial mock that omitted it would render <undefined/>.
+  CallInterruptedNotice: ({ show, title, description, actions, 'data-testid': testId }: { show: boolean; title?: React.ReactNode; description?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
+    (show ? <div data-testid={testId}>{title}{description}{actions}</div> : null),
+
   CircularIconToggle: () => null,
   SparklesIcon: () => null,
   CallSettingsDialog: () => null,

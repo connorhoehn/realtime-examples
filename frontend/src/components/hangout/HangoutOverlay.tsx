@@ -20,6 +20,7 @@ import {
   EmbeddedCallPanel,
   CallTileRow,
   CallNoticePill,
+  CallInterruptedNotice,
   HangoutLayout,
   MediaControlsBar,
   SparklesIcon,
@@ -2562,18 +2563,34 @@ function HangoutSessionBody({
                 with Rejoin (tear down dead PCs + restart fresh session via
                 outer endCall → auto-effect startCall) and Leave (close
                 overlay entirely). No autoclose — user-resolved only.
-                See hub#1239. Companion ui-components <CallFailedBanner>
-                composite handed off to ui-components for a later adoption
-                pass (handoff #431). */}
-            <CallNoticePill
+                See hub#1239.
+
+                A card, not a <CallNoticePill>: the pill truncates to one line,
+                which is right for "Reconnecting…" and wrong here, because
+                choosing between Rejoin and Leave needs the cause and the pill
+                would clip it. <CallInterruptedNotice> (uic 2.294.0) is that
+                same notice at card scale — it closes handoff #431, which asked
+                for this composite and named it <CallFailedBanner>.
+
+                The cause line does NOT name a culprit. All we observe is that
+                the peer connection gave up after its retries; whether the fault
+                is this machine's network, the SFU, or the far end is not
+                something the client can tell, and guessing sends people to
+                restart a router that was never the problem. */}
+            <CallInterruptedNotice
               show={phase === 'failed'}
-              tone="error"
-              message="Call disconnected"
+              title="Call disconnected"
+              description="Connection lost after repeated retries — it could be your network, ours, or the other end. Rejoin to start a fresh connection, or leave the call."
               data-testid="hangout-failed-banner"
               actions={
                 <>
                   <Button variant="primary" size="sm" onClick={() => onRejoin?.()} data-testid="hangout-failed-rejoin">Rejoin</Button>
-                  <Button variant="ghost" size="sm" onClick={() => onEnd()} data-testid="hangout-failed-leave">Leave</Button>
+                  {/* Ghost repainted for chrome. `variant="ghost"` resolves to
+                      `text-text-primary`, which follows the host theme and lands
+                      near-black on the card's theme-invariant dark surface in
+                      light mode. White-alpha is the chrome doctrine (see
+                      --color-call-chrome in the library's styles.css). */}
+                  <Button variant="ghost" size="sm" onClick={() => onEnd()} data-testid="hangout-failed-leave" className="border-white/20 text-white hover:bg-white/10">Leave</Button>
                 </>
               }
             />
