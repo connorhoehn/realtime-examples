@@ -79,6 +79,9 @@ import { RichChatSurface } from '../social/RichChatSurface';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
+import { AddToChatDialog } from '@connorhoehn/ui-components/social';
+import { useChatMembers } from '../../hooks/useChatMembers';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { docCommand } from '../../chat/commands';
 import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
@@ -358,6 +361,17 @@ function RoomChatThread({
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
   const recordingCards = useRecordingCards(recordingIds, { idToken: idToken ?? null });
   const [expiryRecordingId, setExpiryRecordingId] = useState<string | null>(null);
+  // Who is in the room's conversation; a mention of someone who is not opens
+  // the Teams "add to chat" step with the history choice.
+  const membership = useChatMembers(channel);
+  const people = usePeopleDirectory();
+  const [addToChat, setAddToChat] = useState<{ open: boolean; preselected: string[] }>({ open: false, preselected: [] });
+  const addToChatPeople = useMemo(
+    () => people
+      .filter((p) => p.userId !== userId && !(membership.memberIds?.has(p.userId) ?? false))
+      .map((p) => ({ id: p.userId, name: p.displayName, avatarUrl: p.avatarUrl, subtitle: p.online ? 'Online' : p.lastSeenLabel })),
+    [people, userId, membership.memberIds],
+  );
   const saveRecordingExpiry = useCallback(async (expiresAt: string | null) => {
     if (!expiryRecordingId) return;
     const saved = await setRecordingExpiry(idToken ?? null, expiryRecordingId, expiresAt);
@@ -503,12 +517,26 @@ function RoomChatThread({
             channel={channel}
             onSend={handleSend}
             disabled={disconnected}
+            memberIds={membership.memberIds}
+            onMentionNonMember={(id) => setAddToChat({ open: true, preselected: [id] })}
             allowEmoji
             allowAttachments
             commands={composerCommands}
             data-testid="document-chat-composer"
           />
         }
+      />
+      <AddToChatDialog
+        open={addToChat.open}
+        conversationName={channel.startsWith('room:') ? `#${channel.slice('room:'.length)}` : 'this conversation'}
+        people={addToChatPeople}
+        preselectedIds={addToChat.preselected}
+        onAdd={async (userIds, history) => {
+          await membership.addMembers(userIds, history);
+          toastApi?.toast(`Added ${userIds.length === 1 ? 'them' : `${userIds.length} people`} to the conversation.`, { type: 'success' });
+        }}
+        onClose={() => setAddToChat({ open: false, preselected: [] })}
+        data-testid="document-add-to-chat"
       />
       <RecordingExpiryDialog
         open={expiryRecordingId !== null}

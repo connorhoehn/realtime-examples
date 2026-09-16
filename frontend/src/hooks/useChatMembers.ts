@@ -1,0 +1,146 @@
+// Who is in a conversation, from the gateway — and the two things a person
+// can do about it: add people (with the Teams history choice) and remove.
+//
+// The gateway owns membership (realtime-modules ChatService: `members`,
+// `addMembers`, `removeMember`, `membersUpdated`) because it is what gates
+// joins and replays history; this hook is the app's window onto that over
+// the app's own socket, the same way useChat wraps the library's chat.
+//
+// `open` is the legacy/open channel: no membership rows, everyone may read
+// and write, and nobody is "not in this chat" until the first add closes it.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useWebSocketContextOptional } from '../contexts/WebSocketContext';
+
+export interface ChatMemberRow {
+  userId: string;
+  role: 'owner' | 'member';
+  addedBy?: string;
+  addedAt?: string;
+  /** ISO: the earliest message this member may read; null = everything. */
+  historyFrom?: string | null;
+}
+
+export interface MembershipHistoryChoice {
+  mode: 'none' | 'days' | 'all';
+  days?: number;
+}
+
+export interface ChatMembership {
+  channel: string | null;
+  members: readonly ChatMemberRow[];
+  /** Ids of current members; null on an open channel (everyone) or before the first answer. */
+  memberIds: ReadonlySet<string> | null;
+  open: boolean;
+  loading: boolean;
+  isMember: (userId: string) => boolean;
+  addMembers: (userIds: string[], history: MembershipHistoryChoice) => Promise<void>;
+  removeMember: (userId: string) => Promise<void>;
+  refresh: () => void;
+}
+
+interface MembersFrame {
+  type?: string;
+  service?: string;
+  action?: string;
+  channel?: string;
+  open?: boolean;
+  members?: ChatMemberRow[];
+  code?: string;
+  message?: string;
+  error?: string;
+}
+
+const REPLY_TIMEOUT_MS = 8000;
+
+/** The parts of a DM channel id: `chat:dm:a:b` → [a, b]. Empty for anything else. */
+export function dmMemberIds(channel: string): string[] {
+  if (!channel.startsWith('chat:dm:')) return [];
+  return channel.slice('chat:dm:'.length).split(':').filter(Boolean);
+}
+
+export function useChatMembers(channel: string | null): ChatMembership {
+  const socket = useWebSocketContextOptional();
+  const [state, setState] = useState<{ channel: string | null; members: ChatMemberRow[]; open: boolean; loaded: boolean }>({ channel, members: [], open: true, loaded: false });
+  const pending = useRef<Array<{ resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>>([]);
+
+  const settle = useCallback((err?: Error) => {
+    const waiting = pending.current;
+    pending.current = [];
+    for (const w of waiting) {
+      clearTimeout(w.timer);
+      if (err) w.reject(err); else w.resolve();
+    }
+  }, []);
+
+  const ask = useCallback(() => {
+    if (!socket || !channel) return;
+    socket.sendMessage({ service: 'chat', action: 'members', channel });
+  }, [socket, channel]);
+
+  useEffect(() => {
+    // Same object back when nothing changed, so mounting costs no extra render.
+    setState((prev) => (prev.channel === channel && !prev.loaded && prev.members.length === 0 && prev.open ? prev : { channel, members: [], open: true, loaded: false }));
+    if (!socket || !channel) return;
+    const off = socket.onMessage((raw: unknown) => {
+      const f = raw as MembersFrame;
+      const kind = f.type ?? f.service;
+      if (kind !== 'chat' || f.channel !== channel) return;
+      if (f.action === 'members' || f.action === 'membersUpdated') {
+        setState({ channel, members: Array.isArray(f.members) ? f.members : [], open: f.open === true, loaded: true });
+        if (f.action === 'membersUpdated') settle();
+      } else if (f.action === 'error' && pending.current.length > 0) {
+        settle(new Error(f.message ?? f.error ?? f.code ?? 'The gateway refused'));
+      }
+    });
+    ask();
+    return () => { off(); settle(new Error('Left the conversation')); };
+  }, [socket, channel, ask, settle]);
+
+  const waitForUpdate = useCallback(() => new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.current = pending.current.filter((w) => w.timer !== timer);
+      reject(new Error('The gateway did not answer'));
+    }, REPLY_TIMEOUT_MS);
+    pending.current.push({ resolve, reject, timer });
+  }), []);
+
+  const addMembers = useCallback(async (userIds: string[], history: MembershipHistoryChoice) => {
+    if (!socket || !channel) throw new Error('Not connected');
+    if (userIds.length === 0) return;
+    const done = waitForUpdate();
+    socket.sendMessage({ service: 'chat', action: 'addMembers', channel, userIds, history });
+    await done;
+  }, [socket, channel, waitForUpdate]);
+
+  const removeMember = useCallback(async (userId: string) => {
+    if (!socket || !channel) throw new Error('Not connected');
+    const done = waitForUpdate();
+    socket.sendMessage({ service: 'chat', action: 'removeMember', channel, userId });
+    await done;
+  }, [socket, channel, waitForUpdate]);
+
+  const memberIds = useMemo<ReadonlySet<string> | null>(() => {
+    if (!channel) return null;
+    if (state.loaded && !state.open) return new Set(state.members.map((m) => m.userId));
+    // A DM's members are in its name, answer or no answer.
+    const dm = dmMemberIds(channel);
+    return dm.length > 0 ? new Set(dm) : null;
+  }, [channel, state]);
+
+  const isMember = useCallback((userId: string) => memberIds === null || memberIds.has(userId), [memberIds]);
+
+  return {
+    channel,
+    members: state.members,
+    memberIds,
+    open: state.open,
+    loading: !!channel && !state.loaded,
+    isMember,
+    addMembers,
+    removeMember,
+    refresh: ask,
+  };
+}
+
+export default useChatMembers;

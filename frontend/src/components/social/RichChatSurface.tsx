@@ -75,6 +75,14 @@ export interface RichChatSurfaceProps {
   /** Controls the host adds to the composer's own toolbar — a document picker, say — rather than loose beneath it. */
   toolbarExtras?: ReactNode;
   allowMentions?: boolean;
+  /**
+   * Who may be @mentioned as a member. `null`/undefined: an open channel,
+   * everyone in the directory. Given, people outside it list under "Not in
+   * this chat" and picking one calls `onMentionNonMember` — the Teams
+   * "add to chat" step — instead of inserting a mention.
+   */
+  memberIds?: ReadonlySet<string> | null;
+  onMentionNonMember?: (userId: string) => void;
   /** Slash commands the host understands — the composer names one while it is being typed. */
   commands?: ComposerCommand[];
   className?: string;
@@ -108,6 +116,8 @@ export function RichChatSurface({
   allowEmoji = true,
   toolbarExtras,
   allowMentions = true,
+  memberIds,
+  onMentionNonMember,
   commands,
   onCommand,
   className,
@@ -242,6 +252,8 @@ export function RichChatSurface({
       <RichChatComposer
         onSend={(m) => void handleSend(m)}
         onSearchPeople={allowMentions ? searchPeople : undefined}
+        mentionMembers={memberIds ?? undefined}
+        onMentionNonMember={onMentionNonMember}
         onSearchDocuments={documents ? searchDocs : undefined}
         allowAttachments={allowAttachments}
         allowEmoji={allowEmoji}
@@ -253,7 +265,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, searchDocs, documents, allowMentions, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
+    [handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;

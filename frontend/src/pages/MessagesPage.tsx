@@ -29,6 +29,8 @@ import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
+import { AddToChatDialog, MembersPanel } from '@connorhoehn/ui-components/social';
+import { useChatMembers } from '../hooks/useChatMembers';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
   ChatCommandProvider,
@@ -1971,6 +1973,33 @@ function MessagesPageBody() {
     lastNotifCount.current = chatNotifs;
   }, [notifications, refresh]);
 
+  // Who is in this conversation — the gateway's answer — and the Teams
+  // "add to chat" step for anyone who is not.
+  const membership = useChatMembers(activeChannel ?? null);
+  const [addToChat, setAddToChat] = useState<{ open: boolean; preselected: string[] }>({ open: false, preselected: [] });
+  const openAddToChat = useCallback((preselected: string[] = []) => setAddToChat({ open: true, preselected }), []);
+  const closeAddToChat = useCallback(() => setAddToChat({ open: false, preselected: [] }), []);
+  const addToChatPeople = useMemo(
+    () => people
+      .filter((p) => p.userId !== identity.userId && !(membership.memberIds?.has(p.userId) ?? false))
+      .map((p) => ({ id: p.userId, name: p.displayName, avatarUrl: p.avatarUrl, subtitle: p.online ? 'Online' : p.lastSeenLabel })),
+    [people, identity.userId, membership.memberIds],
+  );
+  const memberRows = useMemo(
+    () => membership.members.map((m) => ({
+      id: m.userId,
+      name: peopleById.get(m.userId)?.displayName ?? (m.userId === identity.userId ? identity.displayName : m.userId),
+      avatarUrl: peopleById.get(m.userId)?.avatarUrl,
+      role: m.role,
+      addedAt: m.addedAt,
+    })),
+    [membership.members, peopleById, identity.userId, identity.displayName],
+  );
+  const canManageMembers = membership.open || membership.members.some((m) => m.userId === identity.userId && m.role === 'owner');
+  const removeMember = useCallback((userId: string) => {
+    membership.removeMember(userId).catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not remove them', { type: 'error' }));
+  }, [membership, toastApi]);
+
   const pickerCandidates = useMemo(
     () => people.map((p) => ({
       userId: p.userId,
@@ -2329,6 +2358,18 @@ function MessagesPageBody() {
                     if (channel && channel !== activeChannel) handleSelect(channel);
                     jumpToMessage(messageId);
                   }}
+                  members={
+                    <MembersPanel
+                      members={memberRows}
+                      open={membership.open}
+                      canManage={canManageMembers}
+                      currentUserId={identity.userId}
+                      onAdd={() => openAddToChat()}
+                      onRemove={removeMember}
+                      data-testid="conversation-members"
+                    />
+                  }
+                  memberCount={membership.open ? undefined : membership.members.length}
                   recordings={recordings.map((r) => ({
                     ...r,
                     // Same rule as document editors and pinned-by: a displayName
@@ -2484,6 +2525,8 @@ function MessagesPageBody() {
                             placeholder in place) is in ui-components source. */}
                         <RichChatSurface
                           channel={activeChannel ?? ''}
+                          memberIds={membership.memberIds}
+                          onMentionNonMember={(id) => openAddToChat([id])}
                           commands={composerCommands}
                           onCommand={runPickedCommand}
                           onSend={sendAndRefresh}
@@ -2505,6 +2548,18 @@ function MessagesPageBody() {
                         />
                       </div>
                     }
+                  />
+                  <AddToChatDialog
+                    open={addToChat.open}
+                    conversationName={activeChannel ? `#${channelLabel(activeChannel)}` : 'this chat'}
+                    people={addToChatPeople}
+                    preselectedIds={addToChat.preselected}
+                    onAdd={async (userIds, history) => {
+                      await membership.addMembers(userIds, history);
+                      toastApi?.toast(`Added ${userIds.length === 1 ? 'them' : `${userIds.length} people`} to the chat.`, { type: 'success' });
+                    }}
+                    onClose={closeAddToChat}
+                    data-testid="add-to-chat"
                   />
                   <RecordingExpiryDialog
                     open={expiryRecordingId !== null}
