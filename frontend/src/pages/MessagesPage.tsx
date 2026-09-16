@@ -97,6 +97,7 @@ import type { GatewayMessage } from '../types/gateway';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { isMuted, useConversations } from '../hooks/useConversations';
+import { channelOf, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
@@ -281,6 +282,13 @@ function MessagesPageBody() {
   const gateway = useGateway();
   const people = usePeopleDirectory();
   const { conversations, patchConversation, error: conversationsError, refresh } = useConversations(identity.idToken);
+  // Teams and their channels. A channel is a room, so it would otherwise
+  // appear twice: once under its team and once in the flat channel list.
+  const teamsApi = useTeams(identity.idToken);
+  const teamChannelSet = useMemo(
+    () => new Set(teamsApi.teams.flatMap((t) => t.channels.map((c) => channelOf(c)))),
+    [teamsApi.teams],
+  );
   // Pin / mute / unread are per person and per channel, and the gateway keeps
   // a row for every conversation the person has touched — channels included,
   // not only DMs — so the rail reads them from the same index.
@@ -529,13 +537,17 @@ function MessagesPageBody() {
   // room — never hiding the one that is open.
   const [railQuery, setRailQuery] = useState('');
   const visibleItems = useMemo(() => {
+    // A team's channels live in the team tree above; leaving them in the flat
+    // list too would list the same conversation twice. The one you are
+    // reading stays, so the rail never loses the row you are standing on.
+    const outsideTeams = items.filter((it) => it.channel === activeChannel || !teamChannelSet.has(it.channel));
     const q = railQuery.trim().toLowerCase();
-    if (!q) return items;
-    return items.filter((it) =>
+    if (!q) return outsideTeams;
+    return outsideTeams.filter((it) =>
       it.channel === activeChannel
       || (it.name ?? '').toLowerCase().includes(q)
       || it.peers.some((p) => (p.displayName ?? p.userId ?? '').toLowerCase().includes(q)));
-  }, [items, railQuery, activeChannel]);
+  }, [items, railQuery, activeChannel, teamChannelSet]);
 
   // Live chat on the selected channel via the app adapter (join +
   // history + reconnect re-join + sender metadata).
