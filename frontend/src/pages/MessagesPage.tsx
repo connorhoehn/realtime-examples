@@ -930,13 +930,17 @@ function MessagesPageBody() {
   // mounted without their provider, which is what a chat-plus-calls embed
   // looks like from here. The gateway says what it PROVISIONS, per channel,
   // and the surface renders the intersection.
+  // A one-to-one DM is the two people in its name: no roster to manage, so
+  // no Members tab. Adding a third person starts a NEW group conversation
+  // (see `onMentionNonMember` below), the way Teams does.
+  const isOneToOneDm = !!activeChannel && (dmChannelMembers(activeChannel)?.length ?? 0) === 2;
   const declaredFeatures = useMemo(
     () => conversationFeaturesFor({
       channel: activeChannel,
       hasDocuments: !!docsDomain,
       from: CONVERSATION_FEATURES,
-    }),
-    [docsDomain, activeChannel],
+    }).filter((f) => !(isOneToOneDm && f === 'members')),
+    [docsDomain, activeChannel, isOneToOneDm],
   );
   const capabilityNames = useMemo(
     () => capabilityNamesFor(declaredFeatures),
@@ -2537,7 +2541,15 @@ function MessagesPageBody() {
                         <RichChatSurface
                           channel={activeChannel ?? ''}
                           memberIds={membership.memberIds}
-                          onMentionNonMember={(id) => openAddToChat([id])}
+                          onMentionNonMember={(id) => {
+                            // In a one-to-one DM there is nothing to add them TO:
+                            // a group conversation with the three of you starts.
+                            if (isOneToOneDm && activeChannel) {
+                              void handlePick([...(dmChannelMembers(activeChannel) ?? []).filter((m) => m !== identity.userId), id]);
+                              return;
+                            }
+                            openAddToChat([id]);
+                          }}
                           commands={composerCommands}
                           onCommand={runPickedCommand}
                           onSend={sendAndRefresh}
