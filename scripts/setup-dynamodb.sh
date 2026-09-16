@@ -128,6 +128,15 @@ ct --table-name "${PREFIX}chat-messages" \
    --attribute-definitions AttributeName=channelId,AttributeType=S AttributeName=messageId,AttributeType=S \
    --key-schema AttributeName=channelId,KeyType=HASH AttributeName=messageId,KeyType=RANGE
 
+# Chat channel membership — who is in a channel and from when they may read
+# it (realtime-modules ChatMembershipStore; gateway DdbChatMembershipStore).
+# One row per (channel, userId): role owner|member, addedBy, addedAt,
+# historyFrom (ISO floor on readable history; absent = all), removedAt
+# (absent while active). A channel with no rows is open. No TTL.
+ct --table-name "${PREFIX}chat-members" \
+   --attribute-definitions AttributeName=channel,AttributeType=S AttributeName=userId,AttributeType=S \
+   --key-schema AttributeName=channel,KeyType=HASH AttributeName=userId,KeyType=RANGE
+
 # Per-user DM conversations index — written on every chat:dm:* send, read
 # by GET /api/chat/conversations. PK userId / SK channel; lastMessage*
 # attrs; 90d rolling TTL matching chat-messages.

@@ -4,6 +4,8 @@
 
 export { DdbChatStore } from './DdbChatStore';
 export type { DdbChatStoreOpts } from './DdbChatStore';
+export { DdbChatMembershipStore } from './DdbChatMembershipStore';
+export type { DdbChatMembershipStoreOpts } from './DdbChatMembershipStore';
 
 export { ChannelAwareChatStore } from './ChannelAwareChatStore';
 export type { ChannelAwareChatStoreOpts } from './ChannelAwareChatStore';

@@ -90,6 +90,7 @@ import {
     OwnershipGatedChatStore,
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
+import { DdbChatMembershipStore } from './realtime-fanout/chat/adapters/DdbChatMembershipStore';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -823,11 +824,20 @@ class DistributedWebSocketServer {
                 },
                 logger: this.logger,
             });
+            // Who is in each channel and from when they may read it. A channel
+            // with no rows is open (every channel's behaviour before this);
+            // the first "add people" closes it. See DdbChatMembershipStore.
+            const membershipStore = new DdbChatMembershipStore({
+                ddbClient: this.dynamoClient,
+                tableName: tableName(process.env.DYNAMODB_CHAT_MEMBERS_TABLE || 'chat-members'),
+                logger: this.logger,
+            });
             const chatService: any = new ChatService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,
                 metricsCollector: this.metricsCollector,
                 chatStore,
+                membershipStore,
                 authz: (clientId: string, channel: string): boolean => {
                     // enforceChannelPermission already calls service.sendError on
                     // denial with the rich AUTHZ_CHANNEL_DENIED envelope. The
@@ -3856,7 +3866,11 @@ class DistributedWebSocketServer {
         try {
             const q = new URL(req.url ?? '', 'http://x').searchParams;
             const limit = Math.min(Math.max(parseInt(q.get('limit') ?? '50', 10) || 50, 1), 200);
-            const messages = await chatService.getChannelHistory(channel, limit);
+            // For THIS person: a closed channel shows a non-member nothing,
+            // and a member only what is after their history floor.
+            const messages = typeof chatService.getChannelHistoryFor === 'function'
+                ? await chatService.getChannelHistoryFor(auth.userId, channel, limit)
+                : await chatService.getChannelHistory(channel, limit);
             res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ channel, messages }));
         } catch (err: any) {
