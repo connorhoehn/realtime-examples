@@ -30,6 +30,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   SparklesIcon: () => null,
   CallSettingsDialog: () => null,
   CallSidePanel: () => null,
+  CallSidePanelToggles: () => null,
   DeviceSettingsPanel: () => null,
   CaptionsIcon: () => null,
   TranscriptOverlay: () => null,
@@ -85,6 +86,7 @@ vi.mock('@connorhoehn/ui-components', () => ({
   InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
   ChatPanel: () => null,
+  QuoteBlock: () => null,
   FloatingPanel: () => null,
   // Reactions chrome (2026-08-25): HangoutOverlay renders these from the
   // same module, so a partial mock must list them or the render throws.

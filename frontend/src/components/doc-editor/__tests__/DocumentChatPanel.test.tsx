@@ -53,10 +53,14 @@ vi.mock('../../../hooks/useAuthedAttachmentSrc', () => ({
 // The composer inside the panel (RichChatSurface) wants the signed-in identity,
 // the people directory for @mentions and the upload transport. None of them
 // are what these tests are about.
+const IDENTITY = {
+  userId: 'u-ada', displayName: 'Ada', userEmail: null, idToken: 'tok', onSignOut: vi.fn(),
+};
 vi.mock('../../../contexts/IdentityContext', () => ({
-  useIdentityContext: () => ({
-    userId: 'u-ada', displayName: 'Ada', userEmail: null, idToken: 'tok', onSignOut: vi.fn(),
-  }),
+  useIdentityContext: () => IDENTITY,
+  // The panel reacts AS the auth subject, and reads it optionally so it still
+  // renders in a tree with no IdentityProvider.
+  useOptionalIdentity: () => IDENTITY,
 }));
 vi.mock('../../../hooks/usePeopleDirectory', () => ({
   usePeopleDirectory: () => [],
@@ -187,9 +191,13 @@ describe('DocumentChatPanel', () => {
     );
 
     expect(screen.getByTestId('document-chat-thread')).toBeTruthy();
-    expect(h.calls).toHaveLength(1);
-    expect(h.calls[0].currentChannel).toBe('room:design');
-    expect(h.calls[0].displayName).toBe('Ada');
+    // The LAST call, not the only one: the panel legitimately re-renders (the
+    // reactions hook settles its subscription on mount), and counting renders
+    // was never what this test was about — where the hook points is.
+    expect(h.calls.length).toBeGreaterThan(0);
+    const last = h.calls[h.calls.length - 1];
+    expect(last.currentChannel).toBe('room:design');
+    expect(last.displayName).toBe('Ada');
     // The room names the panel, so the reader can see WHERE what they type
     // is going to land.
     expect(screen.getByText('#design')).toBeTruthy();
@@ -301,6 +309,53 @@ describe('DocumentChatPanel', () => {
     // Present and disabled — a composer that vanished would read as the room
     // having gone away. The surface owns the "why" copy; the panel owns the flag.
     expect(screen.getByTestId('document-chat-composer').getAttribute('data-disabled')).toBe('true');
+  });
+
+  it('says what this conversation is for when it has not started yet', () => {
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+    expect(screen.getByTestId('document-chat-intro')).toBeTruthy();
+  });
+
+  it('drops the intro once the room has a message', () => {
+    h.messages = [{
+      id: 'm1', clientId: 'c-bob', userId: 'u-bob', content: 'hey', timestamp: new Date().toISOString(), displayName: 'Bob',
+    }];
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+    expect(screen.queryByTestId('document-chat-intro')).toBeNull();
+  });
+
+  it('quotes the message Reply was clicked on, and clears the quote once sent', () => {
+    h.messages = [{
+      id: 'm1', clientId: 'c-bob', userId: 'u-bob', content: 'does the canvas ship this week?', timestamp: new Date().toISOString(), displayName: 'Bob',
+    }];
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(screen.getByTestId('quote-block')).toHaveTextContent('does the canvas ship this week?');
+
+    fireEvent.change(screen.getByTestId('composer-stub-input'), { target: { value: 'thursday' } });
+    fireEvent.click(screen.getByTestId('composer-stub-send'));
+
+    // The quote rides `metadata.replyTo` and DdbChatStore replays it verbatim
+    // — no second store to reconcile with history or a reload.
+    expect(h.send).toHaveBeenCalledWith('thursday', {
+      replyTo: { messageId: 'm1', author: 'Bob', text: 'does the canvas ship this week?', timestamp: h.messages[0].timestamp },
+    });
+    // Sent — the quote is answered, so it disappears rather than sticking
+    // around to be attached to whatever is typed next.
+    expect(screen.queryByTestId('quote-block')).toBeNull();
+  });
+
+  it('drops a pending quote when it is dismissed instead of sent', () => {
+    h.messages = [{
+      id: 'm1', clientId: 'c-bob', userId: 'u-bob', content: 'hey', timestamp: new Date().toISOString(), displayName: 'Bob',
+    }];
+    render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
+    expect(screen.getByTestId('quote-block')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('quote-block-dismiss'));
+    expect(screen.queryByTestId('quote-block')).toBeNull();
   });
 });
 

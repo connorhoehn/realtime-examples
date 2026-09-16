@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, QuoteBlock, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -88,6 +88,8 @@ import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
+import { useReactions } from '@connorhoehn/realtime-modules/client';
+import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 import type { ConnectionState, GatewayMessage } from '../../types/gateway';
 
@@ -225,6 +227,43 @@ function RoomChatThread({
   // so an <img src> pointed at the raw URL comes back 403. This resolves it.
   const attachmentSrc = useAuthedAttachmentSrc();
 
+  // Reactions, with the socket passed in rather than read from context. The
+  // library hook used to insist on GatewaySocketProvider and throw without
+  // it, which is why this panel had no reactions at all — it renders in
+  // subtrees (and in its own tests) that have no such provider. 0.49.0 takes
+  // `socket` explicitly, the same handles this panel already holds.
+  // WHO YOU ARE in this thread: the auth subject, NOT this panel's `userId`
+  // prop. That prop is the editor page's per-tab clientId — a fresh UUID in
+  // every tab — and the gateway stamps messages and reactions with the
+  // subject, so the two never match. Two visible consequences, both fixed by
+  // reading the subject here: every one of your own messages repeated your
+  // name and avatar as though a stranger had written it (`currentUserId`
+  // decides that), and clicking your own reaction chip added a second
+  // reaction instead of taking yours back. `useHitlMirror` in the editor page
+  // sidesteps the same prop for the same reason; the comment there says so.
+  const viewerId = useOptionalIdentity()?.userId ?? userId ?? '';
+  const { reactions, reactionsFor, toggle: toggleReaction } = useReactions(channel, {
+    socket: { send: sendMessage, onMessage },
+  });
+  const reactionsForMessage = useCallback(
+    (messageId: string) =>
+      reactionsFor(messageId).map((r) => ({
+        emoji: r.emoji,
+        userId: (r as { userId?: string; clientId?: string }).userId
+          ?? (r as { clientId?: string }).clientId
+          ?? '',
+        displayName: (r as { displayName?: string }).displayName,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [reactionsFor, reactions],
+  );
+  // A chip is a toggle: clicking the one you placed takes it back. The hook
+  // works out which way from the list it holds; this only says who "you" are.
+  const handleToggleReaction = useCallback(
+    (messageId: string, emoji: string) => toggleReaction(emoji, { targetId: messageId, userId: viewerId }),
+    [toggleReaction, viewerId],
+  );
+
   const [historyLimit, setHistoryLimit] = useState(JOIN_HISTORY_LIMIT);
   const [loadingMore, setLoadingMore] = useState(false);
   /**
@@ -252,6 +291,19 @@ function RoomChatThread({
   /** What we last asked the gateway for. A join push carries JOIN_HISTORY_LIMIT. */
   const requestedRef = useRef(JOIN_HISTORY_LIMIT);
 
+  /**
+   * The message being quoted, held here until send — same split MessagesPage
+   * makes (`MessagesPage.tsx:~843`): "reply" starts on a MESSAGE (a click in
+   * the thread) and ends in the composer, so the state belongs to neither
+   * component alone. Rides `metadata.replyTo` on send, which DdbChatStore
+   * persists and replays verbatim, and ChatPanel already renders as a
+   * QuoteBlock on the message itself — this panel only needs to set it and
+   * show it above the composer while it is pending.
+   */
+  const [replyTo, setReplyTo] = useState<{
+    messageId: string; author: string; text: string; timestamp?: string;
+  } | null>(null);
+
   // ---- Membership, and history, watched on the same socket ----------------
   //
   // `useChat` reports neither: it joins on mount and surfaces no error, so a
@@ -270,6 +322,9 @@ function RoomChatThread({
     setJoinState('joining');
     setJoinError(null);
     requestedRef.current = JOIN_HISTORY_LIMIT;
+    // A reply pending against the OLD channel's message is meaningless once
+    // this panel is pointed at a different conversation.
+    setReplyTo(null);
   }, [channel]);
 
   useEffect(() => {
@@ -447,6 +502,10 @@ function RoomChatThread({
   }, [navigate, openPanel]);
   const handleSend = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
     if (parseChatCommand(content, commands)) {
+      // A command is not a reply — `/doc …` targets the document, not the
+      // quoted message, so the quote would be stale context on whatever the
+      // run posts back.
+      setReplyTo(null);
       void runCommand(content, { ...scopeCtx, ...(command?.argument ? { argument: command.argument } : {}) })
         .then((outcome) => {
           if (!outcome) return;
@@ -457,8 +516,9 @@ function RoomChatThread({
         .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'That command failed', { type: 'error' }));
       return;
     }
-    chat.send(content, extra);
-  }, [chat, commands, runCommand, scopeCtx, openPanel, toastApi]);
+    chat.send(content, replyTo ? { ...(extra ?? {}), replyTo } : extra);
+    setReplyTo(null);
+  }, [chat, commands, runCommand, scopeCtx, openPanel, toastApi, replyTo]);
 
   // A join this connection was refused. The thread below it would be empty
   // (the join is what delivers the messages) and its composer would accept
@@ -496,11 +556,13 @@ function RoomChatThread({
         typingUsers={chat.typingUsers}
         onTyping={chat.setTyping}
         disabled={disconnected}
-        currentUserId={userId}
+        currentUserId={viewerId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
         onEditMessage={(m, text) => { if (m.id) chat.editMessage(m.id, text); }}
         onDeleteMessage={(m) => { if (m.id) chat.deleteMessage(m.id); }}
+        reactionsFor={reactionsForMessage}
+        onToggleReaction={handleToggleReaction}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}
@@ -522,22 +584,46 @@ function RoomChatThread({
         onLoadMore={handleLoadMore}
         hasMore={hasMore}
         loadingMore={loadingMore}
+        onReply={(m) => setReplyTo({
+          messageId: m.id ?? '',
+          author: m.displayName ?? 'Unknown',
+          text: m.content,
+          timestamp: m.timestamp,
+        })}
+        // With no messages yet, say what THIS conversation is for — the
+        // document's own thread, not the room the reader may have come from
+        // (`homeRoomNotice`, above, already covers that distinction once
+        // there IS a message). ChatPanel's bare "No messages yet" says
+        // nothing a reader could act on.
+        emptyState={(
+          <EmptyState
+            size="sm"
+            testId="document-chat-intro"
+            title="This is where this page talks back"
+            body="Notes, questions, decisions about this document — say them here and they stay with the page, for whoever opens it next."
+          />
+        )}
         composer={membership.removed ? (
           <Banner variant="warning" layout="stacked" data-testid="document-chat-removed">
             You were removed from this conversation. What is said here from now on is not yours to see.
           </Banner>
         ) : (
-          <RichChatSurface
-            channel={channel}
-            onSend={handleSend}
-            disabled={disconnected}
-            memberIds={membership.memberIds}
-            onMentionNonMember={(id) => setAddToChat({ open: true, preselected: [id] })}
-            allowEmoji
-            allowAttachments
-            commands={composerCommands}
-            data-testid="document-chat-composer"
-          />
+          <div className="flex flex-col gap-1.5">
+            {replyTo && (
+              <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
+            )}
+            <RichChatSurface
+              channel={channel}
+              onSend={handleSend}
+              disabled={disconnected}
+              memberIds={membership.memberIds}
+              onMentionNonMember={(id) => setAddToChat({ open: true, preselected: [id] })}
+              allowEmoji
+              allowAttachments
+              commands={composerCommands}
+              data-testid="document-chat-composer"
+            />
+          </div>
         )}
       />
       <AddToChatDialog

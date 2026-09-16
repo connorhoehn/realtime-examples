@@ -24,6 +24,8 @@ import {
   MediaControlsBar,
   SparklesIcon,
   UserPlusIcon,
+  CallSidePanel,
+  CallSidePanelToggles,
   type CallWidgetState,
   type CallWidgetParticipant,
   type CallWidgetMode,
@@ -35,6 +37,7 @@ import {
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { EmptyState, Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
+import { useReactions } from '@connorhoehn/realtime-modules/client';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { constraintsFor, readDevicePreferences, useDevicePreferences, applySpeaker } from '../../hooks/useDevicePreferences';
 import { useRecordingState } from '../../hooks/useRecordingState';
@@ -67,7 +70,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
+import { ChatPanel, InviteCandidateList, QuoteBlock, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { captionWsChannel } from '../../lib/captionChannel';
@@ -78,6 +81,8 @@ import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider'
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { isDmLobby } from '@connorhoehn/realtime-modules/call';
+import { RichChatSurface } from '../social/RichChatSurface';
+import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -475,6 +480,32 @@ function HangoutSessionBody({
     (handler: (msg: GatewayMessage) => void) => (onMessage ? onMessage(handler) : () => {}),
     [onMessage],
   );
+  // Reactions on the call's chat messages. The library hook reads its socket
+  // from GatewaySocketProvider by default and THREW without one, which is why
+  // this surface has had no reactions since the first attempt was reverted —
+  // the overlay renders in trees (and tests) that have no provider. 0.49.0
+  // takes the handles explicitly, and they are right here.
+  const { reactions: chatReactions, reactionsFor: callReactionsFor, toggle: toggleCallReaction } = useReactions(
+    isJoined ? callChatChannel : '',
+    { socket: { send: sendMessage, onMessage: chatRegistrar } },
+  );
+  const callReactionsForMessage = useCallback(
+    (messageId: string) =>
+      callReactionsFor(messageId).map((r) => ({
+        emoji: r.emoji,
+        userId: (r as { userId?: string; clientId?: string }).userId
+          ?? (r as { clientId?: string }).clientId
+          ?? '',
+        displayName: (r as { displayName?: string }).displayName,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [callReactionsFor, chatReactions],
+  );
+  const handleToggleCallReaction = useCallback(
+    (messageId: string, emoji: string) => toggleCallReaction(emoji, { targetId: messageId, userId: identityUserId }),
+    [toggleCallReaction, identityUserId],
+  );
+
   const callChat = useCallChat({
     sendMessage,
     onMessage: chatRegistrar,
@@ -485,6 +516,23 @@ function HangoutSessionBody({
     connectionState: 'connected',
     displayName,
   });
+  // Attachments dropped in the call thread go over the same authenticated
+  // upload route every other chat surface uses — `<img src>` pointed at the
+  // gateway's raw URL comes back 403 without this. See
+  // `hooks/useAuthedAttachmentSrc.ts`.
+  const callChatAttachmentSrc = useAuthedAttachmentSrc();
+  /**
+   * The message being quoted in the call chat, held here until send — same
+   * split MessagesPage and DocumentChatPanel make: reply starts on a
+   * MESSAGE, ends in the composer.
+   */
+  const [callChatReplyTo, setCallChatReplyTo] = useState<{
+    messageId: string; author: string; text: string; timestamp?: string;
+  } | null>(null);
+  const handleCallChatSend = useCallback((content: string, extra?: Record<string, unknown>) => {
+    callChat.send(content, callChatReplyTo ? { ...(extra ?? {}), replyTo: callChatReplyTo } : extra);
+    setCallChatReplyTo(null);
+  }, [callChat, callChatReplyTo]);
   // Floating, draggable chat — anchored left of the call widget by
   // default, movable anywhere, position persisted. Chat lives HERE (not
   // in the settings modal): the modal's backdrop blocked the call and
@@ -1003,6 +1051,18 @@ function HangoutSessionBody({
   const remoteMembers = useMemo(
     () => members.filter(m => !m.isSelf),
     [members],
+  );
+  // Who may be @mentioned in the call chat: whoever is actually ON the call,
+  // not the whole people directory. RichChatSurface's default (no memberIds
+  // given) is "everyone" — right for an open room thread, wrong here, where
+  // typing an old colleague's name should not read as if they can hear you.
+  // See `onMentionNonMember` on the composer below for what picking one does.
+  const callMemberIds = useMemo(
+    () => new Set<string>([
+      ...(identityUserId ? [identityUserId] : []),
+      ...remoteMembers.map((m) => m.userId).filter((id): id is string => Boolean(id)),
+    ]),
+    [identityUserId, remoteMembers],
   );
   // Departure/arrival bookkeeping (2026-08-25 call-lifecycle work).
   // remoteMembersRef lets the gateway `user-status: left` listener read
@@ -1884,7 +1944,7 @@ function HangoutSessionBody({
           // A call chat is a scratchpad for the call, not channel state.
           <ChatPanel
             messages={callChat.messages}
-            onSend={callChat.send}
+            onSend={handleCallChatSend}
             tone="dark"
             currentUserId={identityUserId}
             // The call's chat is a chat: the same typing indicator and the
@@ -1895,6 +1955,18 @@ function HangoutSessionBody({
             onTyping={callChat.setTyping}
             onEditMessage={(m, text) => { if (m.id) callChat.editMessage(m.id, text); }}
             onDeleteMessage={(m) => { if (m.id) callChat.deleteMessage(m.id); }}
+            reactionsFor={callReactionsForMessage}
+            onToggleReaction={handleToggleCallReaction}
+            // Attachments render as thumbnails through the same authenticated
+            // route every other surface resolves; without this an <img src>
+            // pointed at the gateway's raw upload URL comes back 403.
+            attachmentSrc={callChatAttachmentSrc}
+            onReply={(m) => setCallChatReplyTo({
+              messageId: m.id ?? '',
+              author: m.displayName ?? 'Unknown',
+              text: m.content,
+              timestamp: m.timestamp,
+            })}
             emptyState={(
               <EmptyState
                 size="sm"
@@ -1903,6 +1975,51 @@ function HangoutSessionBody({
                 testId="call-chat-intro"
               />
             )}
+            // The rich composer replaces ChatPanel's bare fallback input —
+            // `RoomChatThread` in DocumentChatPanel.tsx shows the pattern
+            // this copies. Two calls made wiring it here, not just flipping
+            // it on:
+            //
+            //   Attachments: ON. A file dropped in a call is real Teams
+            //   behaviour, and — unlike a prop with nowhere to route files —
+            //   this composer already has somewhere to put them: uploads go
+            //   through `useFileUpload(callChatChannel, …)` inside
+            //   RichChatSurface itself, landing in the same durable chat
+            //   channel `callChat` already joins. "Scratchpad" above is
+            //   about PINNING (no pin control here), not about whether the
+            //   channel is real — it is the same gateway chat service every
+            //   other surface uses, so an attachment sent here has exactly
+            //   as much of a home as one sent in a room thread.
+            //
+            //   Mentioning someone NOT on the call: rings them in, via the
+            //   same `handleInvite` the People tab's InviteCandidateList
+            //   already uses. The room-chat equivalent
+            //   (`onMentionNonMember` → "add to chat") doesn't apply here —
+            //   `chat:call:<lobbyName>` is an ad-hoc channel with no
+            //   membership store to add anyone to (the gateway's
+            //   `ChatService.addMembers` needs a channel it durably tracks
+            //   members for, which this one isn't). What DOES exist for "get
+            //   this person in front of what's being said" mid-call is
+            //   ringing them into the call itself, so @-ing someone off-call
+            //   does that instead of silently inserting a mention nobody on
+            //   the call can act on.
+            composer={
+              <div data-theme="dark" className="flex flex-col gap-1.5">
+                {callChatReplyTo && (
+                  <QuoteBlock quote={callChatReplyTo} onDismiss={() => setCallChatReplyTo(null)} />
+                )}
+                <RichChatSurface
+                  channel={callChatChannel}
+                  onSend={handleCallChatSend}
+                  disabled={!isJoined}
+                  memberIds={callMemberIds}
+                  onMentionNonMember={(id) => handleInvite([id])}
+                  allowEmoji
+                  allowAttachments
+                  data-testid="call-chat-composer"
+                />
+              </div>
+            }
           />
         ),
       },
@@ -2004,7 +2121,8 @@ function HangoutSessionBody({
       },
     ],
     [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
-     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly],
+     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly,
+     handleCallChatSend, callChatAttachmentSrc, callChatReplyTo, callChatChannel, callMemberIds, isJoined],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -2180,7 +2298,33 @@ function HangoutSessionBody({
               onToggleVideo={handleToggleCamera}
               onToggleScreenShare={handleToggleScreenShare}
               onLeave={handleEnd}
-              extras={<>{reactionsTrigger}</>}
+              // Same destinations the floating widget's dock gives you (Chat,
+              // People, Effects, Devices, Captions) — a docked call used to
+              // have none of these reachable short of popping it back out.
+              // `sidePanelTabs` / `activeSidePanelTab` are the same state the
+              // widget uses below, so popping in or out keeps the same tab.
+              extras={
+                <>
+                  {reactionsTrigger}
+                  <CallSidePanelToggles
+                    tabs={sidePanelTabs}
+                    activeTab={activeSidePanelTab}
+                    onTabChange={handleSidePanelTabChange}
+                  />
+                </>
+              }
+            />
+          }
+          // 'window' (CallSidePanel's default) → callSidePanelPlacement
+          // resolves 'docked': a right-edge column beside the stage, never
+          // covering the tiles. Only 'mini' resolves to the full-bleed
+          // overlay, and this panel never renders at mini width.
+          aside={
+            <CallSidePanel
+              tabs={sidePanelTabs}
+              activeTab={activeSidePanelTab}
+              onTabChange={handleSidePanelTabChange}
+              mode="window"
             />
           }
         >
