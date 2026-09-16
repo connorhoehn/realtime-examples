@@ -487,8 +487,12 @@ function MessagesPageBody() {
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
     }));
-    rows.push(...conversations.map((c) =>
-      toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
+    // The conversations index now records channel traffic too (for recency
+    // and previews); only the DM rows belong under "Direct messages" — a
+    // room's message is not a conversation with its sender.
+    rows.push(...conversations
+      .filter((c) => isDmChatChannel(c.channel))
+      .map((c) => toItem(c.channel, c.peers, c.lastMessagePreview, c.lastMessageAt)));
     if (activeChannel && !rows.some((r) => r.channel === activeChannel)) {
       // Never a hand-rolled prefix test: `dmChannelMembers` answers null for
       // a hashed group as well as for a non-DM, and null is not "nobody".
