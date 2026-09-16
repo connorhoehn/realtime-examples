@@ -680,20 +680,20 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // closed while its tab is showing (the panel's own ✕), the tab says so
   // and offers the way back, rather than switching the reader somewhere
   // they did not ask to go.
-  const conversationPanel = pagePanels.find((p) => p.id === 'conversation');
+  // Every panel the page registered, each with a dock of its own, in the
+  // order they were registered — the conversation first, its suggestions
+  // after — then the explorer's own activity feed.
   const panels: ContextColumnPanel[] = [
-    ...(conversationPanel
-      ? [{
-          id: conversationPanel.id,
-          label: conversationPanel.label,
-          icon: conversationPanel.icon,
-          ...(conversationPanel.badge ? { badge: conversationPanel.badge } : {}),
-          // Only the dock: the page opens its conversation into it the moment
-          // this tab is the one showing (see DocumentEditorPage), so there is
-          // no "closed" state to explain and no second button to press.
-          content: <div ref={setAsideHost} className="flex min-h-0 flex-1 flex-col" data-testid="document-aside-dock" />,
-        }]
-      : []),
+    ...pagePanels.map((panel) => ({
+      id: panel.id,
+      label: panel.label,
+      icon: panel.icon,
+      ...(panel.badge ? { badge: panel.badge } : {}),
+      // Only the dock: the page opens its content into it the moment this
+      // tab is the one showing (see DocumentEditorPage), so there is no
+      // "closed" state to explain and no second button to press.
+      content: <div ref={dockRef(panel.id)} className="flex min-h-0 flex-1 flex-col" data-testid={`document-aside-dock-${panel.id}`} />,
+    })),
     ...(feed.length > 0
       ? [{
           id: 'activity',
@@ -714,13 +714,14 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   }, [setActivePanelId, pagePanels]);
 
   const asideApi = useMemo<DocumentAsideApi>(() => ({
-    host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? asideHost : null,
+    host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? (asideHosts['conversation'] ?? null) : null,
+    hosts: Object.fromEntries(pagePanels.map((p) => [p.id, columnState !== 'collapsed' && resolvedActiveId === p.id ? (asideHosts[p.id] ?? null) : null])),
     collapsed: columnState === 'collapsed',
     activeId: resolvedActiveId,
     close: () => setColumnState('collapsed'),
     registerPanel,
     open: openColumn,
-  }), [asideHost, columnState, resolvedActiveId, registerPanel, openColumn, setColumnState]);
+  }), [asideHosts, pagePanels, columnState, resolvedActiveId, registerPanel, openColumn, setColumnState]);
 
   const aside = panels.length === 0 ? undefined : (
     <ContextColumn

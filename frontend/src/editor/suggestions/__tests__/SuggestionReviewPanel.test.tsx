@@ -44,7 +44,7 @@ describe('SuggestionReviewPanel', () => {
     // The edit became a suggestion rather than a deletion.
     expect(textOf(editor)).toBe('Hello brave world');
     // Scoped to the panel: the editor's own <del> is in the document too.
-    const list = within(screen.getByTestId('suggestion-list'));
+    const list = within(screen.getByTestId('suggestion-review-panel-list'));
     expect(list.getByText(AUTHOR_A.name)).toBeInTheDocument();
     // The row previews the words the author proposes removing.
     expect(list.getByText(/brave/)).toBeInTheDocument();
@@ -60,10 +60,10 @@ describe('SuggestionReviewPanel', () => {
     });
 
     const [suggestion] = listSuggestions(editor.state.doc);
-    await user.click(screen.getByTestId(`accept-suggestion-${suggestion!.key}`));
+    await user.click(screen.getByTestId(`suggestion-${suggestion!.key}-accept`));
 
     expect(textOf(editor)).toBe('Hello world');
-    expect(screen.queryByTestId('suggestion-list')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('suggestion-review-panel-list')).not.toBeInTheDocument();
   });
 
   it('rejects everything at once', async () => {
@@ -76,7 +76,7 @@ describe('SuggestionReviewPanel', () => {
       editor.commands.insertContentAt(6, ' bold');
     });
 
-    await user.click(screen.getByTestId('reject-all-suggestions'));
+    await user.click(screen.getByTestId('suggestion-review-panel-reject-all'));
 
     expect(textOf(editor)).toBe('Hello brave world');
     expect(listSuggestions(editor.state.doc)).toHaveLength(0);
@@ -92,7 +92,7 @@ describe('SuggestionReviewPanel', () => {
 
     render(<SuggestionReviewPanel editor={editor} canResolve={false} />);
 
-    expect(screen.getByTestId('suggestion-list')).toBeInTheDocument();
-    expect(screen.queryByTestId('accept-all-suggestions')).not.toBeInTheDocument();
+    expect(screen.getByTestId('suggestion-review-panel-list')).toBeInTheDocument();
+    expect(screen.queryByTestId('suggestion-review-panel-accept-all')).not.toBeInTheDocument();
   });
 });

@@ -15,7 +15,7 @@
 // pre-conversion content on the paper — and a printed page is the one artefact
 // nobody re-reads on screen before handing it to someone.
 
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -730,13 +730,18 @@ describe('the ⋯ menu', () => {
     // that do is what makes people expect a download and then go looking in
     // ~/Downloads for a page that went to a printer.
     const user = userEvent.setup();
-    renderHeader(vi.fn());
+    const view = renderHeader(vi.fn());
     await user.click(screen.getByTitle('More actions'));
+    // The three file formats are a "Download as…" flyout; Print is a row
+    // of the root menu beside it, not inside it.
+    expect(screen.getByTestId('document-header-print')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('document-header-menu-download'));
     for (const fmt of ['markdown', 'pdf', 'json']) {
       expect(screen.getByTestId(`document-header-export-${fmt}`)).toBeTruthy();
     }
-    // Close it: the menu is portalled, and the afterEach here wipes
-    // document.body before React unmounts, which throws on an open portal.
-    await user.keyboard('{Escape}');
+    // Unmount here: the menu and its flyout are portalled, and the afterEach
+    // wipes document.body before React would unmount, which throws on an
+    // open portal. Escape alone leaves the flyout's portal behind.
+    view.unmount();
   });
 });

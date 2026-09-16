@@ -42,6 +42,11 @@ function openMenu() {
   fireEvent.click(screen.getByTitle('More actions'));
 }
 
+/** The share destinations live in a "Share to…" flyout now; open it. */
+function openShareFlyout() {
+  fireEvent.click(screen.getByTestId('document-header-menu-share'));
+}
+
 describe('DocumentHeader ⋯ menu bounds', () => {
   it('bounds the whole menu and lets it scroll rather than clipping it', () => {
     render(<DocumentHeader {...baseProps} extraMenuItems={rooms(2)} />);
@@ -56,6 +61,7 @@ describe('DocumentHeader ⋯ menu bounds', () => {
   it('leaves a short extras group unscrolled', () => {
     render(<DocumentHeader {...baseProps} extraMenuItems={rooms(3)} />);
     openMenu();
+    openShareFlyout();
 
     const extras = screen.getByTestId('document-header-menu-extras');
     expect(extras.className || '').not.toContain('uic-menu-group-scroll');
@@ -64,6 +70,7 @@ describe('DocumentHeader ⋯ menu bounds', () => {
   it('scrolls a long extras group in place so the fixed actions stay put', () => {
     render(<DocumentHeader {...baseProps} extraMenuItems={rooms(12)} />);
     openMenu();
+    openShareFlyout();
 
     const extras = screen.getByTestId('document-header-menu-extras');
     expect(extras.className).toContain('uic-menu-group-scroll');
@@ -78,10 +85,10 @@ describe('DocumentHeader ⋯ menu bounds', () => {
     const clear = screen.getByTestId('clear-document-btn');
     expect(extras.contains(print)).toBe(false);
     expect(extras.contains(clear)).toBe(false);
-    // Same menu, different groups: the extras group is one sibling among
-    // the fixed groups, not their container.
-    expect(print.closest('[role="menu"]')).toBe(extras.closest('[role="menu"]'));
-    expect(clear.closest('[role="menu"]')).toBe(extras.closest('[role="menu"]'));
+    // The destinations are a flyout of their own; Print and Clear stay in
+    // the root menu, which the flyout never scrolls away.
+    expect(print.closest('[role="menu"]')).not.toBe(extras.closest('[role="menu"]'));
+    expect(clear.closest('[role="menu"]')).toBe(print.closest('[role="menu"]'));
   });
 
   it('renders no extras container at all when there are none', () => {

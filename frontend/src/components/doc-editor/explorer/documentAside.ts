@@ -27,6 +27,11 @@ export interface DocumentAsideApi {
    * otherwise: nowhere to show.
    */
   host: HTMLElement | null;
+  /**
+   * The same, for ANY page panel by id — a document can register more than
+   * one (the conversation, its suggestions). `host` is `hosts.conversation`.
+   */
+  hosts: Readonly<Record<string, HTMLElement | null>>;
   /** True while the column is a strip. */
   collapsed: boolean;
   /** Which panel the column is showing. */

@@ -622,7 +622,8 @@ function DocumentEditorPageBody({
   // nothing when no change is proposed, but its PRESENCE in `gutterLead` is
   // what opens the 280px margin column — so the page has to know before it
   // decides to pass one.
-  const hasSuggestions = useDocumentSuggestions().length > 0;
+  const suggestionCount = useDocumentSuggestions().length;
+  const hasSuggestions = suggestionCount > 0;
 
   // Track window width for responsive TOC/video hiding
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1400);
@@ -889,6 +890,25 @@ function DocumentEditorPageBody({
       onOpen: () => openPanel('chat'),
     });
   }, [registerAsidePanel, docRoomLabel, embedded, openPanel]);
+  // Suggestions are a tab of the same column, with the open count on it —
+  // not a card in the canvas margin that appeared on its own, took 280px
+  // from the sheet, and could not be put away. The column opens to it when
+  // the first suggestion arrives; after that the reader decides.
+  useEffect(() => {
+    if (!registerAsidePanel || embedded || suggestionCount === 0) return;
+    return registerAsidePanel({
+      id: 'suggestions',
+      label: 'Suggestions',
+      icon: <span aria-hidden="true">✎</span>,
+      badge: suggestionCount,
+    });
+  }, [registerAsidePanel, embedded, suggestionCount]);
+  const hadSuggestions = useRef(false);
+  useEffect(() => {
+    const had = hadSuggestions.current;
+    hadSuggestions.current = suggestionCount > 0;
+    if (suggestionCount > 0 && !had && openAside) openAside('suggestions');
+  }, [suggestionCount, openAside]);
 
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the
@@ -2433,8 +2453,12 @@ function DocumentEditorPageBody({
             // exists exactly when a panel, a call or a proposal is there to
             // fill it, and the sheet recentres the moment the last one goes.
             gutterLead={embedded ? undefined : (
-              callCouldDockHere || showMyItems || showChat || showWorkItems || showVideoCall
-                || (mode === 'editor' && hasSuggestions) ? (
+              // Not `showChat` alone: with the conversation in the explorer's
+              // side column the margin held nothing, yet the sheet still sat
+              // 280px left of centre (measured: 55px left of the paper, 390px
+              // right, on a 1180px pane).
+              callCouldDockHere || showMyItems || (showChat && !chatInAside) || showWorkItems || showVideoCall
+                ? (
                 <>
                   {callCouldDockHere && <DocumentCallAffordance />}
                   {/* The page's OWN video panel — the thing the Call button
@@ -2470,7 +2494,6 @@ function DocumentEditorPageBody({
                       per-editor panel could only show one section's, so a
                       reviewer had to visit each section to discover a
                       suggestion existed. */}
-                  {mode === 'editor' && <DocumentSuggestionsPane canResolve={!isFinalized} />}
                   {showMyItems && (
                     <MyMentionsPanel
                       docked
@@ -2814,6 +2837,10 @@ function DocumentEditorPageBody({
           roomLabel={docRoomLabel}
           onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
         />
+      )}
+      {documentAside?.hosts.suggestions && createPortal(
+        <DocumentSuggestionsPane canResolve={!isFinalized} />,
+        documentAside.hosts.suggestions,
       )}
       {chatInAside && documentAside?.host && createPortal(
         <DocumentChatPanel

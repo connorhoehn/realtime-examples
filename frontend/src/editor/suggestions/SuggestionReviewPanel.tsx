@@ -9,7 +9,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/core';
-import { Button, Card, CardHeader, Chip, EmptyState, Switch } from '@connorhoehn/ui-components';
+import { Switch } from '@connorhoehn/ui-components';
+import { SuggestionCard, SuggestionReviewList } from '@connorhoehn/ui-components/doc-editor';
 
 import { listSuggestions, type SuggestionSummary } from './listSuggestions';
 import { isSuggestChangesEnabled } from '../../vendor/prosemirror-suggest-changes';
@@ -21,23 +22,8 @@ export interface SuggestionReviewPanelProps {
   'data-testid'?: string;
 }
 
-const KIND_LABEL: Record<SuggestionSummary['kind'], string> = {
-  insert: 'Insertion',
-  delete: 'Deletion',
-  replace: 'Replacement',
-  modify: 'Formatting',
-};
 
-const KIND_TONE: Record<SuggestionSummary['kind'], 'success' | 'danger' | 'caution' | 'info'> = {
-  insert: 'success',
-  delete: 'danger',
-  replace: 'caution',
-  modify: 'info',
-};
 
-function formatWhen(epochMs: number): string {
-  return new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
 
 export default function SuggestionReviewPanel({
   editor,
@@ -90,113 +76,38 @@ export default function SuggestionReviewPanel({
   if (!editor) return null;
 
   return (
-    <Card padding="none" data-testid={testId}>
-      <CardHeader
-        title="Suggestions"
-        meta={
-          <Chip tone="neutral" size="xs" mono>
-            {String(suggestions.length)}
-          </Chip>
-        }
-        action={
-          <span className="flex items-center gap-2">
-            <span className="text-xs">Suggesting</span>
-            <Switch
-              checked={suggesting}
-              onChange={toggleMode}
-              aria-label="Suggestion mode"
-              data-testid="suggestion-mode-switch"
-            />
-          </span>
-        }
-      />
-
-      {suggestions.length === 0 ? (
-        <EmptyState
-          title="No suggestions"
-          body={
-            suggesting
-              ? 'Suggestion mode is on — your edits will appear here for review.'
-              : 'Turn on suggestion mode to propose changes instead of making them.'
-          }
-        />
-      ) : (
-        <>
-          {canResolve && (
-            <div className="flex items-center gap-2 p-2 border-b">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={acceptAll}
-                data-testid="accept-all-suggestions"
-              >
-                Accept all
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={rejectAll}
-                data-testid="reject-all-suggestions"
-              >
-                Reject all
-              </Button>
-            </div>
-          )}
-          <ul className="list-none" data-testid="suggestion-list">
-            {suggestions.map((s) => (
-              <li key={s.key} className="flex flex-col gap-1 p-3 border-b">
-                <div className="flex items-center gap-2">
-                  <Chip tone={KIND_TONE[s.kind]} size="xs">
-                    {KIND_LABEL[s.kind]}
-                  </Chip>
-                  <span className="text-xs truncate">{s.id.username}</span>
-                  <span className="text-xs">{formatWhen(s.id.date)}</span>
-                </div>
-
-                {s.deletedText && (
-                  <del className="text-sm suggestion suggestion--delete">{s.deletedText}</del>
-                )}
-                {/* One line per block, not the blocks run together: an agent
-                    that appends a rule, a table and a paragraph is ONE
-                    suggestion (one key), and flat it was unreadable. */}
-                {s.insertedBlocks.length > 0 && (
-                  <div className="flex flex-col gap-0.5" data-testid="suggestion-inserted-blocks">
-                    {s.insertedBlocks.slice(0, 6).map((block, i) => (
-                      <ins key={i} className="block truncate whitespace-pre-line text-sm suggestion suggestion--insert" title={block}>
-                        {block}
-                      </ins>
-                    ))}
-                    {s.insertedBlocks.length > 6 && (
-                      <span className="text-xs text-text-tertiary">and {s.insertedBlocks.length - 6} more</span>
-                    )}
-                  </div>
-                )}
-
-                {canResolve && (
-                  <div className="flex items-center gap-2 mt-1">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => accept(s)}
-                      data-testid={`accept-suggestion-${s.key}`}
-                    >
-                      Accept
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => reject(s)}
-                      data-testid={`reject-suggestion-${s.key}`}
-                    >
-                      Reject
-                    </Button>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </Card>
+    <SuggestionReviewList
+      count={suggestions.length}
+      {...(canResolve ? { onAcceptAll: acceptAll, onRejectAll: rejectAll } : {})}
+      headerExtra={
+        <span className="flex items-center gap-2">
+          <span className="text-xs">Suggesting</span>
+          <Switch
+            checked={suggesting}
+            onChange={toggleMode}
+            aria-label="Suggestion mode"
+            data-testid="suggestion-mode-switch"
+          />
+        </span>
+      }
+      emptyBody={suggesting
+        ? 'Suggestion mode is on — your edits will appear here for review.'
+        : 'Turn on suggestion mode to propose changes instead of making them.'}
+      data-testid={testId}
+    >
+      {suggestions.map((s) => (
+        <li key={s.key}>
+          <SuggestionCard
+            kind={s.kind}
+            author={s.id.username || ''}
+            when={s.id.date}
+            insertedBlocks={s.insertedBlocks}
+            deletedText={s.deletedText}
+            {...(canResolve ? { onAccept: () => accept(s), onReject: () => reject(s) } : {})}
+            data-testid={`suggestion-${s.key}`}
+          />
+        </li>
+      ))}
+    </SuggestionReviewList>
   );
 }

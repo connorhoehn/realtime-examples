@@ -253,7 +253,7 @@ describe('the document-wide review list', () => {
 
     expect(screen.getAllByTestId('document-suggestions-pane-item')).toHaveLength(2);
     const authors = screen
-      .getAllByTestId('document-suggestions-pane-author')
+      .getAllByTestId('document-suggestions-pane-suggestion-author')
       .map((el) => el.textContent);
     expect(authors).toEqual(['Ada Lovelace', 'Ada Lovelace']);
   });
@@ -347,7 +347,7 @@ describe('accept and reject from the list', () => {
     const bRow = items.find((el) => el.textContent?.includes('BBB'));
     expect(bRow, 'no row for the sec-b suggestion').toBeTruthy();
     act(() => {
-      fireEvent.click(bRow!.querySelector('[data-testid^="document-suggestions-pane-accept-"]')!);
+      fireEvent.click(bRow!.querySelector('[data-testid="document-suggestions-pane-suggestion-accept"]')!);
     });
 
     expect(b.getText()).toContain('BBB');

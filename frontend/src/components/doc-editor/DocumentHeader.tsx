@@ -3,7 +3,7 @@
 // Header bar with title, status, mode selector, participants, and export menu.
 
 import { useState } from 'react';
-import { Banner, Button, ChatIcon, Chip, CloseIcon, ConfirmDialog, DropdownMenu, IconButton, ShareIcon, StatusPill } from '@connorhoehn/ui-components';
+import { Banner, Button, ChatIcon, Chip, CloseIcon, ConfirmDialog, DropdownMenu, type DropdownMenuSection, IconButton, ShareIcon, StatusPill } from '@connorhoehn/ui-components';
 import { DocumentOwnership, type DocumentPerson } from '@connorhoehn/ui-components/doc-editor';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
@@ -439,6 +439,88 @@ export default function DocumentHeader({
   // title input shows so the dialog and the header agree.
   const docLabel = meta.title.trim() || 'Untitled document';
 
+  // The ⋯ menu, grouped the way a person thinks about a document rather than
+  // the order the features shipped in. The page hands over a flat list of
+  // extras with prefixed ids; the prefix says where each belongs:
+  //   share-*      → one "Share to…" flyout of destinations
+  //   insert-*     → one "Insert…" flyout of macros
+  //   toggle-*     → checked rows (the label says Hide when on)
+  //   the rest     → the Document group (Automations…)
+  // Print and the exports sit together as "Download", Clear stays last.
+  const extras = extraMenuItems ?? [];
+  const shareItems = extras.filter((i) => i.id.startsWith('share-'));
+  const insertItems = extras.filter((i) => i.id.startsWith('insert-'));
+  const toggleItems = extras.filter((i) => i.id.startsWith('toggle-'));
+  const otherItems = extras.filter((i) => !i.id.startsWith('share-') && !i.id.startsWith('insert-') && !i.id.startsWith('toggle-'));
+  const row = (item: { id: string; label: string; onSelect: () => void }) => ({
+    label: item.label,
+    onSelect: item.onSelect,
+    'data-testid': `document-header-menu-${item.id}`,
+  });
+  const toggleRow = (item: { id: string; label: string; onSelect: () => void }) => ({
+    ...row(item),
+    // "Hide outline" is the on state of "Outline"; the row says the thing,
+    // the check says the state.
+    label: item.label.replace(/^(Hide|Show) /, '').replace(/^From what you said$/, 'Spoken items').replace(/^./, (c) => c.toUpperCase()),
+    checked: /^Hide /.test(item.label),
+  });
+  const menuSections: DropdownMenuSection[] = [
+    {
+      items: [
+        { label: 'Version history', onSelect: onToggleHistory, 'data-testid': 'document-header-history' },
+        ...(onToggleVideoHistory && (pastCallsCount ?? 0) > 0
+          ? [{ label: 'Past calls', trailing: String(pastCallsCount), onSelect: onToggleVideoHistory }]
+          : []),
+        ...otherItems.map(row),
+        ...toggleItems.map(toggleRow),
+      ],
+    },
+    ...((shareItems.length > 0 || insertItems.length > 0)
+      ? [{
+          items: [
+            ...(shareItems.length > 0
+              ? [{
+                  label: 'Share to…',
+                  description: `${shareItems.length} conversation${shareItems.length === 1 ? '' : 's'}`,
+                  'data-testid': 'document-header-menu-share',
+                  submenu: [{ 'data-testid': 'document-header-menu-extras', scroll: shareItems.length > EXTRAS_SCROLL_THRESHOLD, items: shareItems.map((i) => ({ ...row(i), label: i.label.replace(/^Share to /, '') })) }],
+                }]
+              : []),
+            ...(insertItems.length > 0
+              ? [{
+                  label: 'Insert…',
+                  'data-testid': 'document-header-menu-insert',
+                  submenu: [{ items: insertItems.map((i) => ({ ...row(i), label: i.label.replace(/^Insert (a |an )?/, '').replace(/^./, (c) => c.toUpperCase()) })) }],
+                }]
+              : []),
+          ],
+        }]
+      : []),
+    {
+      items: [
+        // Print is not an export: it writes no file, it hands the page to
+        // the browser's print dialog, which is also where "Save as PDF"
+        // lives. ⌘P is shown because it works.
+        { label: 'Print', trailing: '⌘P', onSelect: () => onExport('print'), 'data-testid': 'document-header-print' },
+        {
+          label: 'Download as…',
+          'data-testid': 'document-header-menu-download',
+          submenu: [{
+            items: [
+              { label: 'Markdown (.md)', onSelect: () => onExport('markdown'), 'data-testid': 'document-header-export-markdown' },
+              { label: 'PDF (.pdf)', onSelect: () => onExport('pdf'), 'data-testid': 'document-header-export-pdf' },
+              { label: 'JSON (.json)', onSelect: () => onExport('json'), 'data-testid': 'document-header-export-json' },
+            ],
+          }],
+        },
+      ],
+    },
+    {
+      // Red is reserved for "content is about to be gone".
+      items: [{ label: 'Clear document', danger: true, onSelect: () => setConfirmClear(true), 'data-testid': 'clear-document-btn' }],
+    },
+  ];
+
   return (
     // testid: e2e/app-chrome-contrast.spec.ts uses this to prove the editor
     // really rendered before it makes any claim about the editor's theming.
@@ -753,45 +835,7 @@ export default function DocumentHeader({
             triggerClassName="h-8 rounded-md border border-border bg-surface px-2.5 text-[13px] text-text-primary hover:bg-surface-hover"
             align="end"
             data-testid="document-header-menu"
-            sections={[
-              {
-                items: [
-                  { label: 'History', onSelect: onToggleHistory },
-                  ...(onToggleVideoHistory && (pastCallsCount ?? 0) > 0
-                    ? [{ label: `Past Calls (${pastCallsCount})`, onSelect: onToggleVideoHistory }]
-                    : []),
-                ],
-              },
-              ...(extraMenuItems && extraMenuItems.length > 0
-                ? [{
-                    'data-testid': 'document-header-menu-extras',
-                    scroll: extraMenuItems.length > EXTRAS_SCROLL_THRESHOLD,
-                    items: extraMenuItems.map((item) => ({
-                      label: item.label,
-                      onSelect: item.onSelect,
-                      'data-testid': `document-header-menu-${item.id}`,
-                    })),
-                  }]
-                : []),
-              {
-                // Print is not an export: it writes no file, it hands the page
-                // to the browser's print dialog, which is also where "Save as
-                // PDF" lives — a PDF of the REAL page rather than the
-                // flattened re-render "Export Pdf" produces from markdown.
-                items: [{ label: 'Print', trailing: '⌘P', onSelect: () => onExport('print'), 'data-testid': 'document-header-print' }],
-              },
-              {
-                items: (['markdown', 'pdf', 'json'] as const).map((fmt) => ({
-                  label: `Export ${fmt.charAt(0).toUpperCase() + fmt.slice(1)}`,
-                  onSelect: () => onExport(fmt),
-                  'data-testid': `document-header-export-${fmt}`,
-                })),
-              },
-              {
-                // Red is reserved for "content is about to be gone".
-                items: [{ label: 'Clear Document', danger: true, onSelect: () => setConfirmClear(true), 'data-testid': 'clear-document-btn' }],
-              },
-            ]}
+            sections={menuSections}
           />
         </div>
       </div>

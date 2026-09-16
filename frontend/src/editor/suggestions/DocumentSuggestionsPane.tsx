@@ -17,7 +17,7 @@
 // suggestions live in the marks, and the marks replicate through Y.js.
 
 import { useCallback, useState } from 'react';
-import { Button, Card, CardHeader, Chip, EmptyState } from '@connorhoehn/ui-components';
+import { SuggestionCard, SuggestionReviewList } from '@connorhoehn/ui-components/doc-editor';
 
 import {
   useDocumentSuggestions,
@@ -25,23 +25,8 @@ import {
   type DocumentSuggestion,
 } from './SuggestionModeContext';
 
-const KIND_LABEL: Record<DocumentSuggestion['kind'], string> = {
-  insert: 'Insertion',
-  delete: 'Deletion',
-  replace: 'Replacement',
-  modify: 'Formatting',
-};
 
-const KIND_TONE: Record<DocumentSuggestion['kind'], 'success' | 'danger' | 'caution' | 'info'> = {
-  insert: 'success',
-  delete: 'danger',
-  replace: 'caution',
-  modify: 'info',
-};
 
-function formatWhen(epochMs: number): string {
-  return new Date(epochMs).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
 
 export interface DocumentSuggestionsPaneProps {
   /**
@@ -91,121 +76,34 @@ export default function DocumentSuggestionsPane({
   if (suggestions.length === 0 && !error) return null;
 
   return (
-    <Card padding="none" data-testid={testId}>
-      <CardHeader
-        title="Suggestions"
-        meta={
-          <Chip tone="neutral" size="xs" mono>
-            {String(suggestions.length)}
-          </Chip>
-        }
-      />
-
-      {error && (
-        <div className="p-2 text-xs" role="alert" data-testid={`${testId}-error`}>
-          {error}
-        </div>
-      )}
-
-      {suggestions.length === 0 ? (
-        <EmptyState
-          title="No suggestions"
-          body={
-            ctx.enabled
-              ? 'Suggestion mode is on — your edits appear here for review instead of changing the document.'
-              : 'Switch to Suggesting to propose changes instead of making them.'
-          }
-        />
-      ) : (
-        <>
-          {canResolve && (
-            <div className="flex items-center gap-2 p-2 border-b">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => guard(() => ctx.acceptAll())}
-                data-testid={`${testId}-accept-all`}
-              >
-                Accept all
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => guard(() => ctx.rejectAll())}
-                data-testid={`${testId}-reject-all`}
-              >
-                Reject all
-              </Button>
-            </div>
-          )}
-
-          <ul className="list-none" data-testid={`${testId}-list`}>
-            {suggestions.map((s) => {
-              // Key on section AND identity: the same author's ten-minute
-              // bucket produces the SAME identity in two different sections,
-              // and a bare identity key would collide across them.
-              const key = `${s.sectionId}::${s.key}`;
-              return (
-                <li key={key} className="flex flex-col gap-1 p-3 border-b" data-testid={`${testId}-item`}>
-                  <div className="flex items-center gap-2">
-                    <Chip tone={KIND_TONE[s.kind]} size="xs">
-                      {KIND_LABEL[s.kind]}
-                    </Chip>
-                    <span className="text-xs truncate" data-testid={`${testId}-author`}>
-                      {s.id.username || 'Unknown author'}
-                    </span>
-                    <span className="text-xs">{formatWhen(s.id.date)}</span>
-                  </div>
-
-                  {sectionTitles?.[s.sectionId] && (
-                    <span className="text-xs">in {sectionTitles[s.sectionId]}</span>
-                  )}
-
-                  {/* Same elements and same classes as the marks inside the
-                      prose, so the card and the paragraph read as one object. */}
-                  {s.deletedText && (
-                    <del className="text-sm suggestion suggestion--delete">{s.deletedText}</del>
-                  )}
-                  {s.insertedText && (
-                    <ins className="text-sm suggestion suggestion--insert">{s.insertedText}</ins>
-                  )}
-
-                  <div className="flex items-center gap-2 mt-1">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => guard(() => ctx.focusOne(s))}
-                      data-testid={`${testId}-show-${key}`}
-                    >
-                      Show
-                    </Button>
-                    {canResolve && (
-                      <>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => guard(() => ctx.acceptOne(s))}
-                          data-testid={`${testId}-accept-${key}`}
-                        >
-                          Accept
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => guard(() => ctx.rejectOne(s))}
-                          data-testid={`${testId}-reject-${key}`}
-                        >
-                          Reject
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </>
-      )}
-    </Card>
+    <SuggestionReviewList
+      count={suggestions.length}
+      error={error}
+      {...(canResolve ? { onAcceptAll: () => guard(() => ctx.acceptAll()), onRejectAll: () => guard(() => ctx.rejectAll()) } : {})}
+      emptyBody={ctx.enabled
+        ? 'Suggestion mode is on — your edits appear here for review instead of changing the document.'
+        : 'Switch to Suggesting to propose changes instead of making them.'}
+      data-testid={testId}
+    >
+      {suggestions.map((s) => {
+        const key = `${s.sectionId}::${s.key}`;
+        return (
+          <li key={key} data-testid={`${testId}-item`}>
+            <SuggestionCard
+              kind={s.kind}
+              author={s.id.username || ''}
+              when={s.id.date}
+              context={sectionTitles?.[s.sectionId]}
+              insertedBlocks={s.insertedBlocks}
+              deletedText={s.deletedText}
+              onFocus={() => guard(() => ctx.focusOne(s))}
+              {...(canResolve ? { onAccept: () => guard(() => ctx.acceptOne(s)), onReject: () => guard(() => ctx.rejectOne(s)) } : {})}
+              // The card's own ids hang off this one: `-suggestion-author`, `-suggestion-accept`…
+              data-testid={`${testId}-suggestion`}
+            />
+          </li>
+        );
+      })}
+    </SuggestionReviewList>
   );
 }
