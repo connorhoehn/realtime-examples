@@ -88,6 +88,11 @@ import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
+import { useConversations } from '../../hooks/useConversations';
+import { isDmChatChannel } from '../../lib/dmChannel';
+import { useForwardMessage, type ForwardableMessage } from '../../hooks/useForwardMessage';
+import { ForwardMessageDialog } from '../social/ForwardMessageDialog';
+import type { ConversationItem } from '@connorhoehn/ui-components';
 import { useChatReadReceipts, useReactions } from '@connorhoehn/realtime-modules/client';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
@@ -181,6 +186,126 @@ export interface DocumentChatPanelProps {
    * the panel only says there is no conversation — the read-only embed.
    */
   start?: Pick<ConversationStartProps, 'onStart' | 'rooms' | 'onAddToRoom' | 'people' | 'onShareWith' | 'busy' | 'receipt'>;
+}
+
+/**
+ * The forward dialog, plus the destination list it needs.
+ *
+ * ## Why this is its own component
+ *
+ * `useConversations` fetches on mount and polls every twenty seconds. Called
+ * from the panel it would have the document editor polling the chat index all
+ * day to fill a list nobody is looking at — and, measured, it put three
+ * unrelated fetches into every one of this panel's own tests. A component
+ * boundary is how a hook becomes conditional in React: this is mounted only
+ * while a message is actually waiting for a destination.
+ *
+ * ## Why the conversations index is the destination list
+ *
+ * `ChatService.handleSendMessage` runs `_checkMembership` and refuses a send
+ * into a channel whose membership rows do not include the sender, and the
+ * join before it is refused by `handleJoinChannel` first. The index is this
+ * client's account of where it CAN post, so offering anything wider would be
+ * a list of buttons that fail.
+ *
+ * The honest limit: this panel has no rooms or teams API, which is what the
+ * chat page uses to name channels nobody has spoken in yet, so a silent
+ * channel is missing here. A smaller list, not a wrong one.
+ */
+function ForwardFromDocumentChat({
+  message,
+  channel,
+  viewerId,
+  idToken,
+  sendMessage,
+  onMessage,
+  connectionState,
+  displayName,
+  onDone,
+}: {
+  message: ForwardableMessage;
+  channel: string;
+  viewerId: string;
+  idToken: string | null;
+  sendMessage: DocumentChatPanelProps['sendMessage'];
+  onMessage: DocumentChatPanelProps['onMessage'];
+  connectionState: ConnectionState;
+  displayName: string;
+  onDone: () => void;
+}) {
+  const toastApi = useToastOptional();
+  const people = usePeopleDirectory({ includeSelf: true });
+  const { conversations } = useConversations(idToken);
+  const forwarder = useForwardMessage({ sendMessage, onMessage, connectionState, displayName });
+
+  const destinations = useMemo<ConversationItem[]>(
+    () => conversations.map((row) => (
+      isDmChatChannel(row.channel)
+        ? {
+          channel: row.channel,
+          peers: row.peers
+            .filter((id) => id !== viewerId)
+            .map((id) => {
+              const p = people.find((x) => x.userId === id);
+              return { userId: id, displayName: p?.displayName ?? id, avatarUrl: p?.avatarUrl };
+            }),
+          lastMessagePreview: row.lastMessagePreview,
+          lastMessageAt: row.lastMessageAt,
+        }
+        : {
+          channel: row.channel,
+          kind: 'channel' as const,
+          // `room:` is plumbing; the room is called what comes after it.
+          name: row.channel.startsWith('room:') ? row.channel.slice('room:'.length) : row.channel,
+          peers: [],
+          lastMessagePreview: row.lastMessagePreview,
+          lastMessageAt: row.lastMessageAt,
+        }
+    )),
+    [conversations, people, viewerId],
+  );
+
+  /** What THIS conversation is called, for the forward's attribution. */
+  const originLabel = channel.startsWith('room:') ? `#${channel.slice('room:'.length)}` : channel;
+
+  return (
+    <ForwardMessageDialog
+      open
+      onClose={() => { forwarder.clearError(); onDone(); }}
+      destinations={destinations}
+      originChannel={channel}
+      originLabel={originLabel}
+      messageId={message.id ?? ''}
+      author={message.displayName ?? 'Unknown'}
+      preview={message.content}
+      forwarding={forwarder.forwarding}
+      error={forwarder.error}
+      onPick={async (destination) => {
+        const row = destinations.find((d) => d.channel === destination);
+        const label = row?.kind === 'channel'
+          ? `#${row.name}`
+          : (row?.peers.map((p) => p.displayName).join(', ') || destination);
+        const ok = await forwarder.forward(
+          {
+            messageId: message.id ?? '',
+            channel,
+            channelLabel: originLabel,
+            author: message.displayName ?? 'Unknown',
+            authorUserId: message.userId,
+            text: message.content,
+            timestamp: message.timestamp,
+          },
+          { channel: destination, label },
+        );
+        // Only once the gateway has echoed it back. Closing on the click would
+        // report a delivery nothing has confirmed.
+        if (!ok) return;
+        onDone();
+        toastApi?.toast(`Forwarded to ${label}.`, { type: 'success' });
+      }}
+      data-testid="document-forward-message"
+    />
+  );
 }
 
 /**
@@ -319,6 +444,13 @@ function RoomChatThread({
     messageId: string; author: string; text: string; timestamp?: string;
   } | null>(null);
 
+  /**
+   * The message waiting for a destination. Same split as `replyTo`, one step
+   * further: forwarding starts on a message in this thread and finishes in a
+   * dialog over the document.
+   */
+  const [forwardingMessage, setForwardingMessage] = useState<ForwardableMessage | null>(null);
+
   // ---- Membership, and history, watched on the same socket ----------------
   //
   // `useChat` reports neither: it joins on mount and surfaces no error, so a
@@ -437,6 +569,7 @@ function RoomChatThread({
   // `includeSelf`: a deleted message of YOUR OWN still needs your name for
   // its placeholder row. The add-people list filters you out on its own.
   const people = usePeopleDirectory({ includeSelf: true });
+
   // A receipt carries a name only if the reader's token did. The directory
   // is right here, so "Seen by" says what a person is called rather than
   // what the system calls them.
@@ -624,6 +757,9 @@ function RoomChatThread({
           text: m.content,
           timestamp: m.timestamp,
         })}
+        // Which messages offer this is ChatPanel's call — words only, never a
+        // card or a notice. This panel only says where they can go.
+        onForwardMessage={(m: ForwardableMessage) => setForwardingMessage(m)}
         // With no messages yet, say what THIS conversation is for — the
         // document's own thread, not the room the reader may have come from
         // (`homeRoomNotice`, above, already covers that distinction once
@@ -660,6 +796,21 @@ function RoomChatThread({
           </div>
         )}
       />
+      {/* Mounted only while it is open, which is what keeps the destination
+          fetch lazy — see `ForwardFromDocumentChat`. */}
+      {forwardingMessage && (
+        <ForwardFromDocumentChat
+          message={forwardingMessage}
+          channel={channel}
+          viewerId={viewerId}
+          idToken={idToken ?? null}
+          sendMessage={sendMessage}
+          onMessage={onMessage}
+          connectionState={connectionState}
+          displayName={displayName}
+          onDone={() => setForwardingMessage(null)}
+        />
+      )}
       <AddToChatDialog
         open={addToChat.open}
         conversationName={channel.startsWith('room:') ? `#${channel.slice('room:'.length)}` : 'this conversation'}

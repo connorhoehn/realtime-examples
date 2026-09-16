@@ -103,6 +103,8 @@ import { isMuted, useConversations } from '../hooks/useConversations';
 import { channelOf, findTeamChannel, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
+import { useForwardMessage, type ForwardableMessage } from '../hooks/useForwardMessage';
+import { ForwardMessageDialog } from '../components/social/ForwardMessageDialog';
 import { useCapabilities, useChatReadReceipts, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
 import { GoLiveHeaderControl } from '../components/social/GoLiveHeaderControl';
@@ -136,6 +138,22 @@ type LocalChatMessage = import('@connorhoehn/ui-components/social').LocalChatMes
  * rendering `#room:asdf` leaks the key the same way "pinned by dev-bob" leaks
  * a userId. The room is called asdf.
  */
+/**
+ * What one of the rail's rows is CALLED — "#design", "Carol Nguyen".
+ *
+ * `conversationName` above answers the same question for the open thread and
+ * cannot answer it for any other one: it reads `activePeers`, which only ever
+ * describes the channel currently joined. A forward names a destination the
+ * page is not looking at, so it needs the row's own identity — the same two
+ * rules `ConversationList` renders by: a channel is its name behind a #, a DM
+ * is whoever is in it.
+ */
+export function conversationTitle(item: ConversationItem): string {
+  if (item.kind === 'channel') return `#${item.name ?? channelLabel(item.channel)}`;
+  const names = item.peers.map((p) => p.displayName).filter(Boolean);
+  return names.length > 0 ? names.join(', ') : 'Conversation';
+}
+
 export function channelLabel(channel: string): string {
   return channel.startsWith('room:') ? channel.slice('room:'.length) : channel;
 }
@@ -859,6 +877,19 @@ function MessagesPageBody() {
   const [replyTo, setReplyTo] = useState<{
     messageId: string; author: string; text: string; timestamp?: string;
   } | null>(null);
+
+  // ── Forwarding ───────────────────────────────────────────────────────
+  //
+  // The message waiting for a destination. Held here for the same reason
+  // `replyTo` is: the gesture starts on a MESSAGE, in the transcript, and
+  // finishes in a dialog — neither component owns both halves.
+  const [forwardingMessage, setForwardingMessage] = useState<ForwardableMessage | null>(null);
+  const forwarder = useForwardMessage({
+    sendMessage: gateway.send as (msg: Record<string, unknown>) => void,
+    onMessage,
+    connectionState,
+    displayName: identity.displayName,
+  });
 
   // ── The channel's other views ────────────────────────────────────────
   // Which one you are looking at is per-page, not per-channel: switching
@@ -2838,6 +2869,10 @@ function MessagesPageBody() {
                         timestamp: m.timestamp,
                       })
                     }
+                    // The panel decides WHICH messages offer this — words
+                    // only, never a card or a notice; see `onForwardMessage`
+                    // in ChatPanel. The page only has to say where it can go.
+                    onForwardMessage={(m: ForwardableMessage) => setForwardingMessage(m)}
                     composer={
                       <div className="flex flex-col gap-1.5">
                         {replyTo && (
@@ -3174,6 +3209,49 @@ function MessagesPageBody() {
           data-testid="go-live-prejoin-shell"
         />
       </Modal>
+
+      {/* Page-level, like the pickers above: the transcript it was opened
+          from keeps scrolling underneath, and a dialog parented to a message
+          row would unmount the moment that row left the window. */}
+      <ForwardMessageDialog
+        open={forwardingMessage !== null}
+        onClose={() => { setForwardingMessage(null); forwarder.clearError(); }}
+        // The rail's own rows — every conversation this person is in, which
+        // is the set the gateway will accept a send into. See the dialog.
+        destinations={items}
+        originChannel={activeChannel}
+        originLabel={activeChannel ? conversationName : undefined}
+        messageId={forwardingMessage?.id ?? ''}
+        author={forwardingMessage?.displayName ?? 'Unknown'}
+        preview={forwardingMessage?.content ?? ''}
+        forwarding={forwarder.forwarding}
+        error={forwarder.error}
+        onPick={async (channel) => {
+          const message = forwardingMessage;
+          if (!message) return;
+          const destination = items.find((it) => it.channel === channel);
+          const label = destination ? conversationTitle(destination) : channelLabel(channel);
+          const ok = await forwarder.forward(
+            {
+              messageId: message.id ?? '',
+              channel: activeChannel ?? '',
+              channelLabel: activeChannel ? conversationName : undefined,
+              author: message.displayName ?? 'Unknown',
+              authorUserId: message.userId,
+              text: message.content,
+              timestamp: message.timestamp,
+            },
+            { channel, label },
+          );
+          // Only on the gateway's own echo. A dialog that closes on the click
+          // reports a success it has no evidence for — the exact failure the
+          // ack-wait in `useForwardMessage` exists to catch.
+          if (!ok) return;
+          setForwardingMessage(null);
+          toastApi?.toast(`Forwarded to ${label}.`, { type: 'success' });
+        }}
+        data-testid="forward-message"
+      />
 
       <ShareDocumentPicker
         open={shareDocOpen}
