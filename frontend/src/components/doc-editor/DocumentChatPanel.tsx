@@ -77,6 +77,7 @@ import {
 } from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, useRecordingCards } from '../../hooks/useRecordingCards';
 import { docCommand } from '../../chat/commands';
 import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
@@ -353,6 +354,16 @@ function RoomChatThread({
     [chat.messages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
+  const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
+  const recordingCards = useRecordingCards(recordingIds, { idToken: idToken ?? null });
+  const shareRecording = useCallback((recordingId: string) => {
+    void mintRecordingShareLink(idToken ?? null, recordingId)
+      .then(async (url) => {
+        try { await navigator.clipboard.writeText(url); } catch { /* the toast still carries it */ }
+        toastApi?.toast('Share link copied — it works for 7 days.', { type: 'success' });
+      })
+      .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not create a share link', { type: 'error' }));
+  }, [idToken, toastApi]);
   // Approve / Reject on a card whose run paused for a big edit; the frames confirm the decision.
   const decideRun = useCallback((runId: string, decision: AgentRunDecision) => {
     if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
@@ -458,8 +469,12 @@ function RoomChatThread({
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
-        onOpenRecording={(id) => navigate(`/social/recordings/${encodeURIComponent(id)}`)}
-        onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}/social/recordings/${encodeURIComponent(id)}`); }}
+        onOpenRecording={(id) => navigate(recordingPagePath(id))}
+        onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
+        onShareRecording={shareRecording}
+        onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
+        onManageRecordingExpiry={(id) => navigate(recordingPagePath(id))}
+        recordingStatus={recordingCards.statusFor}
         agentRunStatus={agentRunStatus}
         onDecideRun={decideRun}
         onReviewRun={reviewRunDecision}

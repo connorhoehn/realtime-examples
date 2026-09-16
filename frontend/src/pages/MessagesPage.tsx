@@ -27,6 +27,7 @@ import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
   ChatCommandProvider,
@@ -1518,6 +1519,30 @@ function MessagesPageBody() {
     [chat.messages, localMessages],
   );
   const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
+
+  // Recording cards: the live stage / thumbnail / expiry from the API, and
+  // the people named from the same directory the rail uses.
+  const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
+  const resolveRecordingPerson = useCallback((userId: string): RecordingPerson | undefined => {
+    const p = peopleById.get(userId);
+    if (p) return { displayName: p.displayName, avatarUrl: p.avatarUrl };
+    if (userId === identity.userId) return { displayName: identity.displayName };
+    return undefined;
+  }, [peopleById, identity.userId, identity.displayName]);
+  const recordingCards = useRecordingCards(recordingIds, { idToken: identity.idToken, resolvePerson: resolveRecordingPerson });
+  const shareRecording = useCallback((recordingId: string) => {
+    void mintRecordingShareLink(identity.idToken, recordingId)
+      .then(async (url) => {
+        try { await navigator.clipboard.writeText(url); } catch { /* the toast still carries it */ }
+        toastApi?.toast('Share link copied — it works for 7 days.', { type: 'success' });
+      })
+      .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not create a share link', { type: 'error' }));
+  }, [identity.idToken, toastApi]);
+  const downloadRecording = useCallback((recordingId: string) => {
+    const url = recordingCards.detailFor(recordingId)?.composedUrl;
+    if (url) window.open(url, '_blank', 'noopener');
+    else toastApi?.toast('The composed video is not available yet.', { type: 'error' });
+  }, [recordingCards, toastApi]);
   // Approve / Reject on a card whose run paused for a big edit. The status
   // names the approval step; the run store confirms the decision through the
   // same frames that move the card, so nothing is set optimistically here.
@@ -2387,6 +2412,11 @@ function MessagesPageBody() {
                     callParticipants={callParticipants}
                     onOpenRecording={openRecording}
                     onCopyRecordingLink={copyRecordingLink}
+                    onShareRecording={shareRecording}
+                    onDownloadRecording={downloadRecording}
+                    onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
+                    onManageRecordingExpiry={(id) => navigate(recordingPagePath(id))}
+                    recordingStatus={recordingCards.statusFor}
                     onOpenDocument={openDocument}
                     onReply={(m) =>
                       setReplyTo({
