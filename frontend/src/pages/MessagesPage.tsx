@@ -1533,6 +1533,14 @@ function MessagesPageBody() {
 
   // Recording cards: the live stage / thumbnail / expiry from the API, and
   // the people named from the same directory the rail uses.
+  // A soft delete strips the metadata that carried the author's name, so a
+  // deleted row would fall back to a client id. The directory still knows.
+  const threadMessages = useMemo(
+    () => chat.messages.map((m) => (m.deletedAt && !m.displayName && m.userId
+      ? { ...m, displayName: peopleById.get(m.userId)?.displayName ?? (m.userId === identity.userId ? identity.displayName : m.userId) }
+      : m)),
+    [chat.messages, peopleById, identity.userId, identity.displayName],
+  );
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
   const resolveRecordingPerson = useCallback((userId: string): RecordingPerson | undefined => {
     const p = peopleById.get(userId);
@@ -2443,7 +2451,7 @@ function MessagesPageBody() {
                           : 'What is said here reaches everyone in the room.'}
                       />
                     ) : undefined}
-                    messages={chat.messages}
+                    messages={threadMessages}
                     onSend={sendAndRefresh}
                     onLoadMore={handleLoadMore}
                     hasMore={hasMoreHistory}

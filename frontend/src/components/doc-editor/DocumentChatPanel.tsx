@@ -365,6 +365,12 @@ function RoomChatThread({
   // the Teams "add to chat" step with the history choice.
   const membership = useChatMembers(channel);
   const people = usePeopleDirectory();
+  const threadMessages = useMemo(
+    () => chat.messages.map((m) => (m.deletedAt && !m.displayName && m.userId
+      ? { ...m, displayName: people.find((p) => p.userId === m.userId)?.displayName ?? m.userId }
+      : m)),
+    [chat.messages, people],
+  );
   const [addToChat, setAddToChat] = useState<{ open: boolean; preselected: string[] }>({ open: false, preselected: [] });
   const addToChatPeople = useMemo(
     () => people
@@ -483,7 +489,7 @@ function RoomChatThread({
         // The header above names the conversation; the panel's own "Chat (n)"
         // heading would be the second title on the same column.
         showHeader={false}
-        messages={chat.messages}
+        messages={threadMessages}
         onSend={handleSend}
         typingUsers={chat.typingUsers}
         onTyping={chat.setTyping}
