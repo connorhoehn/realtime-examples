@@ -35,12 +35,15 @@ export interface DocumentSuggestionsPaneProps {
   canResolve?: boolean;
   /** Section id -> human title, for the "in <section>" line. */
   sectionTitles?: Record<string, string>;
+  /** `pane` when a tab or column already names the list; `card` in a page margin. */
+  variant?: 'card' | 'pane';
   'data-testid'?: string;
 }
 
 export default function DocumentSuggestionsPane({
   canResolve = true,
   sectionTitles,
+  variant = 'card',
   'data-testid': testId = 'document-suggestions-pane',
 }: DocumentSuggestionsPaneProps) {
   const ctx = useSuggestionModeOptional();
@@ -78,6 +81,7 @@ export default function DocumentSuggestionsPane({
     <SuggestionReviewList
       count={suggestions.length}
       error={error}
+      variant={variant}
       {...(canResolve ? { onAcceptAll: () => guard(() => ctx.acceptAll()), onRejectAll: () => guard(() => ctx.rejectAll()) } : {})}
       emptyBody={ctx.enabled
         ? 'Suggestion mode is on — your edits appear here for review instead of changing the document.'

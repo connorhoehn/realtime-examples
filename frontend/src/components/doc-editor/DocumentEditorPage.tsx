@@ -2836,7 +2836,7 @@ function DocumentEditorPageBody({
         />
       )}
       {documentAside?.hosts.suggestions && createPortal(
-        <DocumentSuggestionsPane canResolve={!isFinalized} />,
+        <DocumentSuggestionsPane canResolve={!isFinalized} variant="pane" />,
         documentAside.hosts.suggestions,
       )}
       {chatInAside && documentAside?.host && createPortal(
