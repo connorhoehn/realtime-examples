@@ -54,3 +54,30 @@ if (typeof globalThis !== 'undefined' && !(globalThis as { ResizeObserver?: unkn
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   (globalThis as any).ResizeObserver = ResizeObserverStub;
 }
+
+// jsdom gives Range no geometry, and text nodes no getClientRects at all.
+// ProseMirror measures the caret on every focused dispatch (scrollToSelection
+// → coordsAtPos), so without these an accept/reject that focuses the editor
+// throws asynchronously — after the test has passed, as an uncaught exception.
+// Empty rects are the honest answer here: these suites assert on document
+// state, never on layout.
+if (typeof window !== 'undefined') {
+  const emptyRect = () => ({
+    x: 0, y: 0, top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0,
+    toJSON: () => ({}),
+  }) as DOMRect;
+  const emptyList = () => {
+    const list = [] as unknown as DOMRectList;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (list as any).item = () => null;
+    return list;
+  };
+  if (!Range.prototype.getClientRects) Range.prototype.getClientRects = emptyList;
+  if (!Range.prototype.getBoundingClientRect) Range.prototype.getBoundingClientRect = emptyRect;
+  if (!(Text.prototype as unknown as { getClientRects?: unknown }).getClientRects) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (Text.prototype as any).getClientRects = emptyList;
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    (Text.prototype as any).getBoundingClientRect = emptyRect;
+  }
+}

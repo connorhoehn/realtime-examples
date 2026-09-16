@@ -36,6 +36,15 @@
 // reason `useChat` in this tree takes them explicitly.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+// The library's own formatter, not a second copy of the sentence.
+//
+// ChatPanel recognises a forward's attribution line by EQUALITY against the
+// string it would have produced from the same metadata, and renders the origin
+// in the marker instead of letting the body say it twice. That recognition
+// works only while the two spellings agree to the byte. They were two literals
+// in two repos, which is a drift hazard with a silent symptom: reword either
+// one and the de-duplication just stops, with nothing failing anywhere.
+import { forwardAttributionLine, type ForwardedFrom } from '@connorhoehn/ui-components';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 
 /** Mirrored from the gateway's config/constants.ts. Over it is a rejection. */
@@ -120,8 +129,7 @@ export interface UseForwardMessageResult {
  * cannot be half-present.
  */
 export function composeForwardBody(source: ForwardSource): string {
-  const where = source.channelLabel?.trim() || source.channel || 'another conversation';
-  const header = `Forwarded from ${where} — ${source.author}:`;
+  const header = forwardAttributionLine(forwardedFromMetadata(source));
   const text = source.text.trim();
   // Only if a name and a room together somehow exceed the whole budget. The
   // header alone is still more use than a truncated sentence with no source.
@@ -133,7 +141,7 @@ export function composeForwardBody(source: ForwardSource): string {
 }
 
 /** The structured half, for clients that can do better than plain text. */
-export function forwardedFromMetadata(source: ForwardSource): Record<string, unknown> {
+export function forwardedFromMetadata(source: ForwardSource): ForwardedFrom {
   return {
     messageId: source.messageId,
     channel: source.channel,

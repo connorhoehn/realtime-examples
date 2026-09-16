@@ -54,6 +54,48 @@ export interface DocumentSuggestion extends SuggestionSummary {
   sectionId: string;
 }
 
+/**
+ * A verdict somebody reached in the DOCUMENT — the margin bubble, the
+ * Suggestions pane — rather than on the run card in the conversation.
+ *
+ * Accepting or rejecting in the margin is an ordinary editor transaction: it
+ * replicates through Yjs and every reader sees the marks resolve. What it did
+ * NOT do is tell anyone, so the run card that proposed the change went on
+ * offering Accept and Reject for a suggestion that was no longer in the
+ * document — and pressing Accept there wrote `review: { decision: 'accept' }`
+ * onto a run whose change had been REJECTED, then said so in green.
+ *
+ * So the resolve is announced. Whoever tracks the runs (the conversation panel:
+ * it is the only thing that knows which run wrote which suggestion key) listens
+ * and records the verdict on those runs. The provider deliberately does not do
+ * the recording itself — it has no token, no run list, and no business holding
+ * either.
+ */
+export interface SuggestionResolution {
+  /** `${user}@${date}` — the same string a run reports as its `suggestion.key`. */
+  suggestionKey: string;
+  decision: 'accept' | 'reject';
+  /** The section editor whose marks were just resolved. */
+  sectionId: string;
+  /**
+   * Marks under this key are still in OTHER sections of the document.
+   *
+   * One key can span several section editors, and each is resolved on its own,
+   * so a person can accept the run's change in one section and reject it in
+   * another. The listener needs to know that the verdict it is being handed is
+   * not the whole story.
+   *
+   * Read from the MOUNTED editors, which is all this registry can see. Marks in
+   * a section that is collapsed or scrolled out of a virtualised list do not
+   * count, so this can say `false` when part of the run's change is in fact
+   * still in the document. It never says `true` wrongly.
+   */
+  partial: boolean;
+}
+
+/** Told about every accept/reject that happens in the document itself. */
+export type SuggestionResolveListener = (resolution: SuggestionResolution) => void;
+
 export interface SuggestionModeValue {
   /** Whether suggestion mode is on for this document. */
   enabled: boolean;
@@ -120,6 +162,26 @@ export interface SuggestionModeValue {
   focusOne: (suggestion: DocumentSuggestion) => void;
 
   /**
+   * Listen for verdicts reached in the document. Returns an unsubscribe.
+   *
+   * Called synchronously from `acceptOne`/`rejectOne`, AFTER the editor
+   * transaction has run — so a listener that re-reads `suggestions()` sees the
+   * document as it now is, which is what `partial` is computed from. A throwing
+   * listener is contained: recording a verdict must never be able to break
+   * resolving one.
+   */
+  onResolved: (listener: SuggestionResolveListener) => () => void;
+
+  /**
+   * The suggestions in the document under one key, across every section.
+   *
+   * The lookup a run card needs before it decides how to review itself: a card
+   * whose suggestion is still in the open document resolves it HERE, through
+   * the editor, rather than asking the server to send an agent in to do it.
+   */
+  suggestionsWithKey: (suggestionKey: string) => DocumentSuggestion[];
+
+  /**
    * Word's review views. Only the two that render the LIVE document are
    * settable here: 'all-markup' (every mark visible) and 'simple-markup' (the
    * result reads clean). 'final' and 'original' render a derived throwaway doc
@@ -133,7 +195,33 @@ export interface SuggestionModeValue {
 
 const SuggestionModeContext = createContext<SuggestionModeValue | null>(null);
 
+/**
+ * Mount the registry, unless one is already mounted above.
+ *
+ * A document opened BESIDE a conversation (the chat page's side panel) renders
+ * `DocumentEditorPage`, which mounts this provider — and the conversation's run
+ * cards are outside it, in the page's other column. A second, nested registry
+ * there would be its own island: the margin's resolves would be announced to
+ * listeners nobody in the conversation had registered on, and the cards would
+ * go on being wrong. So the outermost provider on a page wins and everything on
+ * that page — the margin, the pane, the conversation — shares one registry.
+ *
+ * Passing through is safe because `user` is the signed-in viewer either way;
+ * there is no second identity a nested provider could be carrying.
+ */
 export function SuggestionModeProvider({
+  user,
+  children,
+}: {
+  user: SuggestionUser;
+  children: ReactNode;
+}) {
+  const outer = useContext(SuggestionModeContext);
+  if (outer) return <>{children}</>;
+  return <SuggestionModeRegistry user={user}>{children}</SuggestionModeRegistry>;
+}
+
+function SuggestionModeRegistry({
   user,
   children,
 }: {
@@ -147,6 +235,10 @@ export function SuggestionModeProvider({
   // handler on every keystroke and going through setState there would re-render
   // the entire document subtree per character.
   const listenersRef = useRef(new Set<() => void>());
+  // Who to tell when a suggestion is resolved in the document. Separate from
+  // `listenersRef` because these carry the verdict, not just "something moved",
+  // and they fire only on an accept/reject — never on a keystroke.
+  const resolveListenersRef = useRef(new Set<SuggestionResolveListener>());
   // sectionId -> live editor. A Map rather than the Set this used to be: without
   // the key there is no way to answer "which editor holds section 3", which is
   // the exact question an AI proposal asks, since a proposal names one section.
@@ -299,6 +391,31 @@ export function SuggestionModeProvider({
     return all;
   }, []);
 
+  const suggestionsWithKey = useCallback(
+    (suggestionKey: string) => suggestions().filter((s) => s.key === suggestionKey),
+    [suggestions],
+  );
+
+  const onResolved = useCallback((listener: SuggestionResolveListener) => {
+    resolveListenersRef.current.add(listener);
+    return () => {
+      resolveListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const announceResolved = useCallback((resolution: SuggestionResolution) => {
+    for (const listener of resolveListenersRef.current) {
+      // One listener's failure — an offline recorder, a panel mid-unmount —
+      // must not stop the next one, and must never surface as "your accept
+      // failed" when the accept is already in the document.
+      try {
+        listener(resolution);
+      } catch {
+        /* the verdict is in the document either way */
+      }
+    }
+  }, []);
+
   const resolve = useCallback(
     (suggestion: DocumentSuggestion, how: 'accept' | 'reject' | 'focus') => {
       const editor = editorsRef.current.get(suggestion.sectionId);
@@ -315,8 +432,18 @@ export function SuggestionModeProvider({
       else if (how === 'reject') chain.rejectSuggestion(suggestion.id).run();
       else chain.selectSuggestion(suggestion.id).run();
       notify();
+      if (how === 'focus') return;
+      // After the transaction, so `partial` describes the document as it now
+      // is: what is left under this key lives in some OTHER section, and this
+      // verdict therefore covers only part of what the run proposed.
+      announceResolved({
+        suggestionKey: suggestion.key,
+        decision: how,
+        sectionId: suggestion.sectionId,
+        partial: suggestionsWithKey(suggestion.key).length > 0,
+      });
     },
-    [notify],
+    [notify, announceResolved, suggestionsWithKey],
   );
 
   const acceptOne = useCallback(
@@ -345,6 +472,8 @@ export function SuggestionModeProvider({
       acceptOne,
       rejectOne,
       focusOne,
+      onResolved,
+      suggestionsWithKey,
       viewMode,
       setViewMode,
       viewClassName: viewModeClassName(viewMode),
@@ -364,6 +493,8 @@ export function SuggestionModeProvider({
       acceptOne,
       rejectOne,
       focusOne,
+      onResolved,
+      suggestionsWithKey,
       viewMode,
     ],
   );

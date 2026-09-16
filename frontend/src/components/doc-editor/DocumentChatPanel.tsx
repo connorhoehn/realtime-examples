@@ -76,7 +76,8 @@ import {
   type ComposerArgumentItem,
 } from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
-import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
+import { approveRun, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
+import { useRunSuggestionReview } from '../../hooks/useRunSuggestionReview';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { AddToChatDialog } from '@connorhoehn/ui-components/social';
@@ -607,6 +608,10 @@ function RoomChatThread({
       })
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not create a share link', { type: 'error' }));
   }, [idToken, toastApi]);
+  const toastNotify = useCallback(
+    (message: string, type: 'success' | 'info' | 'error') => toastApi?.toast(message, { type }),
+    [toastApi],
+  );
   // Approve / Reject on a card whose run paused for a big edit; the frames confirm the decision.
   const decideRun = useCallback((runId: string, decision: AgentRunDecision) => {
     if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
@@ -615,17 +620,18 @@ function RoomChatThread({
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, idToken, toastApi]);
   // Accept / Reject the suggestions a completed run left in THIS document;
-  // platform-api applies the decision as a second run and the reviewed frame
-  // settles the card.
-  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: Pick<AgentRunSuggestion, 'key' | 'documentId'>) => {
-    if (!idToken) { toastApi?.toast('Not signed in.', { type: 'error' }); return; }
-    const run = agentRuns.find((r) => r.runId === runId);
-    const targetDocumentId = suggestion.documentId ?? run?.documentId ?? documentId;
-    if (!run || !targetDocumentId) { toastApi?.toast('This run’s document is not known, so its suggestions cannot be reviewed from here.', { type: 'error' }); return; }
-    void reviewRun(idToken, { pipelineId: run.pipelineId, runId, decision, suggestionKey: suggestion.key, documentId: targetDocumentId, byName: displayName, applyServerSide: true })
-      .then(() => toastApi?.toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
-      .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
-  }, [agentRuns, idToken, displayName, documentId, toastApi]);
+  // the card and the margin take the SAME route, so they cannot end up
+  // claiming different things — see useRunSuggestionReview. It also listens for
+  // resolves made in the margin and records those on these runs, which is what
+  // stops a card offering Accept for a suggestion somebody already rejected.
+  const reviewRunDecision = useRunSuggestionReview({
+    runs: agentRuns,
+    statusFor: agentRunStatus,
+    idToken: idToken ?? null,
+    byName: displayName,
+    documentId,
+    notify: toastNotify,
+  });
 
   // ── Slash commands ───────────────────────────────────────────────────
   //

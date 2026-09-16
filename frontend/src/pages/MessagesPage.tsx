@@ -26,7 +26,9 @@ import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams 
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE, DeviceSettingsPanel } from '@connorhoehn/ui-components/video';
-import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
+import { approveRun, useAgentRunStatus, type AgentRunDecision } from '../hooks/useAgentRunStatus';
+import { useRunSuggestionReview } from '../hooks/useRunSuggestionReview';
+import { SuggestionModeProvider } from '../editor/suggestions/SuggestionModeContext';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { ActivePeopleGrid, AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, RailSectionHeader, TeamChannelTree } from '@connorhoehn/ui-components/social';
@@ -301,9 +303,18 @@ export function MessagesPage() {
   );
   return (
     <ChatCommandProvider>
-      <ChatSidePanelProvider renderers={renderers}>
-        <MessagesPageBody />
-      </ChatSidePanelProvider>
+      {/* Above BOTH columns on purpose. A document opened in the side panel
+          mounts `DocumentEditorPage`, which would otherwise start a suggestion
+          registry of its own — an island the conversation's run cards could not
+          see, so a change accepted in that document's margin would leave its
+          card in this thread still offering Accept and Reject. One registry per
+          page means the margin and the card share what they know.
+          `SuggestionModeProvider` yields to this one when it finds it. */}
+      <SuggestionModeProvider user={{ id: identity.userId, name: identity.displayName }}>
+        <ChatSidePanelProvider renderers={renderers}>
+          <MessagesPageBody />
+        </ChatSidePanelProvider>
+      </SuggestionModeProvider>
     </ChatCommandProvider>
   );
 }
@@ -1785,18 +1796,23 @@ function MessagesPageBody() {
       .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, identity.idToken, toast]);
   // Accept / Reject on a card whose run SUGGESTED its edit rather than
-  // applying it. platform-api applies the decision to the document as a
-  // second run (`applyServerSide`), and the `pipeline.run.reviewed` frame
-  // settles the card — nothing is set optimistically here either.
-  const reviewRunDecision = useCallback((runId: string, decision: AgentRunReviewDecision, suggestion: Pick<AgentRunSuggestion, 'key' | 'documentId'>) => {
-    if (!identity.idToken) { toast('Not signed in.', { type: 'error' }); return; }
-    const run = agentRuns.find((r) => r.runId === runId);
-    const documentId = suggestion.documentId ?? run?.documentId;
-    if (!run || !documentId) { toast('This run’s document is not known, so its suggestions cannot be reviewed from here.', { type: 'error' }); return; }
-    void reviewRun(identity.idToken, { pipelineId: run.pipelineId, runId, decision, suggestionKey: suggestion.key, documentId, byName: identity.displayName, applyServerSide: true })
-      .then(() => toast(decision === 'accept' ? 'Suggestions accepted — applying them to the document.' : 'Suggestions rejected.', { type: 'success' }))
-      .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the suggestions`, { type: 'error' }));
-  }, [agentRuns, identity.idToken, identity.displayName, toast]);
+  // applying it. When the run's document is open in the side panel beside this
+  // conversation, the marks are resolved right there and the verdict is only
+  // RECORDED on the run; otherwise platform-api resolves them as a second run.
+  // Either way the card settles on the `pipeline.run.reviewed` frame, and a
+  // resolve made in that side panel's margin records itself here too — see
+  // useRunSuggestionReview.
+  const toastNotify = useCallback(
+    (message: string, type: 'success' | 'info' | 'error') => toast(message, { type }),
+    [toast],
+  );
+  const reviewRunDecision = useRunSuggestionReview({
+    runs: agentRuns,
+    statusFor: agentRunStatus,
+    idToken: identity.idToken,
+    byName: identity.displayName,
+    notify: toastNotify,
+  });
   // The composer's view of the registry: every command, out-of-scope ones
   // listed disabled with the reason as their hint. Memoised on the scope, or
   // the command bar would flicker with every message.
