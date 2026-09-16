@@ -39,7 +39,18 @@ export interface PreJoinControls {
   retry: () => void;
 }
 
-export function usePreJoinCamera(active: boolean): PreJoinControls {
+/**
+ * `active` opens the green room. `devices` is the microphone and camera the
+ * person has chosen: pass it, and picking a different one re-acquires the
+ * preview so they SEE the change. Without it the picker writes a preference
+ * and the self-view keeps showing the old camera, which reads as a broken
+ * control — the whole point of a green room is that what you see is what you
+ * are about to send.
+ */
+export function usePreJoinCamera(
+  active: boolean,
+  devices?: { microphoneId?: string; cameraId?: string },
+): PreJoinControls {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [permission, setPermission] = useState<PreJoinPermission>('pending');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -49,6 +60,10 @@ export function usePreJoinCamera(active: boolean): PreJoinControls {
   // grants permission in the browser UI.
   const [retryNonce, setRetryNonce] = useState(0);
   const streamRef = useRef<MediaStream | null>(null);
+  // Read inside the effect rather than closed over, so the dep array can stay
+  // the two ids above instead of the caller's object identity.
+  const devicesRef = useRef(devices);
+  devicesRef.current = devices;
 
   useEffect(() => {
     if (!active) return;
@@ -63,7 +78,9 @@ export function usePreJoinCamera(active: boolean): PreJoinControls {
       }
       let s: MediaStream;
       try {
-        s = await navigator.mediaDevices.getUserMedia(constraintsFor(readDevicePreferences(), { video: true }));
+        s = await navigator.mediaDevices.getUserMedia(
+          constraintsFor(devicesRef.current ?? readDevicePreferences(), { video: true }),
+        );
       } catch (err) {
         if (cancelled) return;
         const e = err as DOMException;
@@ -101,7 +118,10 @@ export function usePreJoinCamera(active: boolean): PreJoinControls {
       if (s) for (const t of s.getTracks()) try { t.stop(); } catch { /* */ }
       setStream(null);
     };
-  }, [active, retryNonce]);
+    // Keyed on the chosen ids, not on the object: a caller that rebuilds
+    // `{ microphoneId, cameraId }` each render would otherwise tear the camera
+    // down and re-acquire it on every keystroke elsewhere on the page.
+  }, [active, retryNonce, devices?.microphoneId, devices?.cameraId]);
 
   // Mute/unmute toggles enable/disable the relevant tracks on the
   // preview stream. Acts as a pre-flight on the user's intent — the

@@ -381,7 +381,9 @@ describe('starting a broadcast', () => {
     fireEvent.click(await screen.findByTestId('room-go-live'));
     await screen.findByTestId('go-live-prejoin-shell');
 
-    fireEvent.click(screen.getByRole('button', { name: /back to rooms/i }));
+    // "Back to rooms" became the green room's plain Cancel in the Teams-style
+    // redesign — same escape hatch, named for what it does here.
+    fireEvent.click(screen.getByTestId('prejoin-cancel'));
 
     await waitFor(() => expect(screen.queryByTestId('go-live-prejoin-shell')).toBeNull());
     expect(joinRoomBySlug).not.toHaveBeenCalled();

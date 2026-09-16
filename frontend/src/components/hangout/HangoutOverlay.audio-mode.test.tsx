@@ -29,6 +29,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
     SparklesIcon: () => null,
     CallSettingsDialog: () => null,
   CallSidePanel: () => null,
+  DeviceSettingsPanel: () => null,
   CaptionsIcon: () => null,
   TranscriptOverlay: () => null,
   ChatBubbleIcon: () => null,

@@ -30,11 +30,13 @@ import {
   type HangoutLayoutParticipant,
   CallParticipantStrip,
   PopOutIcon,
+  DeviceSettingsPanel,
+  type DevicePreferences,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { EmptyState, Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
-import { constraintsFor, readDevicePreferences } from '../../hooks/useDevicePreferences';
+import { constraintsFor, readDevicePreferences, useDevicePreferences, applySpeaker } from '../../hooks/useDevicePreferences';
 import { useRecordingState } from '../../hooks/useRecordingState';
 import { createPortal } from 'react-dom';
 import { useHangoutMachine, callWidgetStateForPhase, type HangoutPhase } from '../../hooks/useHangoutMachine';
@@ -604,6 +606,75 @@ function HangoutSessionBody({
   // rectangle with their own name on it. Toggling the button still turns the
   // camera on mid-call — that is how an audio call becomes a video one.
   const [isCameraOn, setIsCameraOn] = useState(!audioOnly);
+
+  // ── Device preferences (Devices tab) ───────────────────────────────────
+  // Mic, camera and speaker choice, shared with every other surface that
+  // reads/writes `call-device-preferences` (useDevicePreferences.ts).
+  // What "apply immediately" means differs per device, because each one
+  // is wired to a different part of the call:
+  //
+  //   - Speaker: `applySpeaker` calls `setSinkId` on every <audio>/<video>
+  //     element it finds. There is exactly one call mounted at a time, so
+  //     `document` is an honest scope — no separate DOM ref is needed for
+  //     the two widget render paths below (expanded vs. docked chrome).
+  //
+  //   - Camera: reuses the SAME sender-level swap the media-effects
+  //     hot-swap above already does (`replaceLocalVideoTrack`) — it just
+  //     needs a freshly acquired track for the NEW device instead of the
+  //     effects engine's output. The new track is routed through the
+  //     effects engine first (`attach`), if one is mounted, so an active
+  //     blur/filter survives the device change instead of the hot-swap
+  //     effect above silently reverting it on its next render. Only
+  //     attempted while actually joined with the camera on: with the
+  //     camera off there is no sender to swap, so the preference just
+  //     waits for the next enableCamera() or the next call to join with it.
+  //
+  //   - Microphone: lvs-react's UseLVSHangoutResult has no
+  //     replaceLocalAudioTrack — only the video sender has a hot-swap seam
+  //     (see live-video-streaming/packages/lvs-react/src/index.d.ts). The
+  //     mic is only ever (re)acquired at join or by the dead-track
+  //     recovery path inside setCameraEnabled, neither of which this
+  //     overlay can invoke mid-call for a device CHANGE (as opposed to a
+  //     mute toggle). So a live microphone swap is genuinely not reachable
+  //     from here — the preference is saved for the next call, and the
+  //     Devices panel says so explicitly rather than implying it worked.
+  const { preferences: devicePreferences, setPreferences: setDevicePreferences } = useDevicePreferences();
+  const deviceSwapCameraTrackRef = useRef<MediaStreamTrack | null>(null);
+  const handleDeviceChange = useCallback((next: DevicePreferences) => {
+    const prev = devicePreferences;
+    setDevicePreferences(next);
+
+    if (next.speakerId !== prev.speakerId && typeof document !== 'undefined') {
+      void applySpeaker(document, next.speakerId);
+    }
+
+    if (next.cameraId !== prev.cameraId && next.cameraId && isJoined && isCameraOn
+      && typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
+      void navigator.mediaDevices
+        .getUserMedia({ video: { deviceId: { exact: next.cameraId }, width: { ideal: 1280 }, height: { ideal: 720 } } })
+        .then(async (stream) => {
+          const raw = stream.getVideoTracks()[0];
+          if (!raw) return;
+          const output = effectsForSwap ? effectsForSwap.attach(raw) : raw;
+          const ok = await replaceLocalVideoTrack(output);
+          // Close the camera we opened for the PREVIOUS manual swap — the
+          // engine's setSource() never stops the source track it replaces
+          // ("caller owns it", media-effects engine.d.ts), and
+          // replaceLocalVideoTrack only stops the previously PUBLISHED
+          // track, which is the processed output (not this raw device
+          // stream) whenever effects are active. Nothing to stop on the
+          // very first swap of a call: that predecessor is the hook's own
+          // join-time track, which it — not this code — owns.
+          const prevRaw = deviceSwapCameraTrackRef.current;
+          deviceSwapCameraTrackRef.current = raw;
+          if (prevRaw && prevRaw !== raw) { try { prevRaw.stop(); } catch { /* already gone */ } }
+          if (!ok) {
+            console.warn('[devices] replaceLocalVideoTrack failed — camera device change did not reach peers');
+          }
+        })
+        .catch((err) => console.warn('[devices] could not open the chosen camera', err));
+    }
+  }, [devicePreferences, setDevicePreferences, isJoined, isCameraOn, effectsForSwap, replaceLocalVideoTrack]);
   const [duration, setDuration] = useState(0);
 
   // Lifecycle guards for `leave()` + late-arriving setState during
@@ -1891,6 +1962,40 @@ function HangoutSessionBody({
           }]
         : []),
       {
+        // Unlike Effects (needs a live camera track to preview), Devices
+        // is always relevant — the mic and speaker pickers work whether or
+        // not the camera is on. So no isCameraOn/effectsForSwap gate here.
+        id: 'devices',
+        label: 'Devices',
+        content: (
+          // DeviceSettingsPanel has no `tone` prop (checked
+          // ui-components/src/components/video/DeviceSettingsPanel.tsx —
+          // unlike ChatPanel/RosterPanel/InviteCandidateList above, it
+          // paints from design tokens only). The dark side panel needs
+          // `data-theme="dark"` scoping it instead of a tone prop — this
+          // is the same attribute-scoped token override VideoCallPanel.tsx
+          // already uses, and ui-components/src/styles.css calls it out
+          // by name as "the eventual retirement path for per-component
+          // tone=\"dark\" hacks", so this isn't a workaround, it's the
+          // supported mechanism for a component that hasn't grown a tone
+          // prop yet.
+          <div data-theme="dark">
+            <DeviceSettingsPanel
+              data-testid="call-device-settings"
+              value={devicePreferences}
+              onChange={handleDeviceChange}
+              showCamera={!audioOnly}
+            >
+              <p className="m-0 text-xs text-text-tertiary">
+                Speaker changes apply immediately. Camera changes apply as
+                soon as your camera is on; microphone changes take effect
+                the next time you join a call.
+              </p>
+            </DeviceSettingsPanel>
+          </div>
+        ),
+      },
+      {
         id: 'captions',
         label: 'Captions',
         content: (
@@ -1899,7 +2004,7 @@ function HangoutSessionBody({
       },
     ],
     [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
-     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab],
+     inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab

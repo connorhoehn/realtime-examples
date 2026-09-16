@@ -25,7 +25,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
-import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
+import { CALL_DOCK_DRAG_TYPE, DeviceSettingsPanel } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
@@ -84,6 +84,7 @@ import { useChannelRecordings } from '../hooks/useChannelRecordings';
 import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
 import { usePreJoinCamera } from '../hooks/usePreJoinCamera';
+import { useDevicePreferences } from '../hooks/useDevicePreferences';
 import { useLiveLobbies } from '../hooks/useLiveLobbies';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
@@ -1793,7 +1794,13 @@ function MessagesPageBody() {
   const [preflight, setPreflight] = useState(false);
   // `active`-gated, so the camera is acquired when the green room opens and
   // every track is stopped when it closes — the LED goes out on Cancel.
-  const preflightCam = usePreJoinCamera(preflight);
+  // The mic and camera the person has chosen. Handed to the preview hook, not
+  // just stored: a green room whose self-view ignores the camera you just
+  // picked is the one screen in the app where "what you see is what you send"
+  // has to hold.
+  const { preferences: devicePreferences, setPreferences: setDevicePreferences } = useDevicePreferences();
+  const [devicesOpen, setDevicesOpen] = useState(false);
+  const preflightCam = usePreJoinCamera(preflight, devicePreferences);
 
   const startBroadcast = useCallback(() => {
     if (!hangout || !roomSlug || !activeChannel) return;
@@ -3008,13 +3015,25 @@ function MessagesPageBody() {
       <Modal
         open={preflight}
         onClose={() => setPreflight(false)}
-        // The shell names the channel twice already (its header and its right
-        // rail); a third naming in the modal title is noise. This says what
-        // the screen is FOR instead.
-        title="Before you go live"
+        // The shell already carries "Before you go live" as its `eyebrow` and
+        // names the channel in its one heading block — a `title` here would be
+        // the repetition the redesign removed. `ariaLabel` keeps the
+        // dialog's accessible name without rendering a visible title bar.
+        // `rawChildren` skips Modal's default text-sm/text-secondary wrapper
+        // div, which would otherwise impose its own font size/color on the
+        // shell's hero preview and side panel instead of letting the shell
+        // own its full layout.
+        ariaLabel="Before you go live"
+        rawChildren
+        // Wide enough for the 16:9 hero preview to sit beside the join
+        // column and device panel without either getting cramped — the
+        // default 380px modal width was sized for form dialogs, not a
+        // green room.
+        maxWidth={960}
         data-testid="go-live-prejoin"
       >
         <HangoutPreJoinShell
+          eyebrow="Before you go live"
           channelName={`#${activeChannel ? channelLabel(activeChannel) : ''}`}
           localIdentity={{
             displayName: identity.displayName,
@@ -3028,6 +3047,12 @@ function MessagesPageBody() {
           onToggleAudio={preflightCam.toggleAudio}
           onToggleVideo={preflightCam.toggleVideo}
           onRetryPermission={preflightCam.retry}
+          // The mic/camera/speaker picker the Teams-style green room puts on
+          // the preview itself. Picking a camera re-acquires the preview, so
+          // the choice is visible before anyone else sees it.
+          devicesSlot={<DeviceSettingsPanel value={devicePreferences} onChange={setDevicePreferences} />}
+          devicesOpen={devicesOpen}
+          onToggleDevices={setDevicesOpen}
           // Named for what the press does, not for joining a call — this is
           // the last moment before an audience, and "Join now" hides that.
           joinLabel="Go live"
