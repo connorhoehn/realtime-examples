@@ -900,12 +900,9 @@ function DocumentEditorPageBody({
       badge: suggestionCount,
     });
   }, [registerAsidePanel, embedded, suggestionCount]);
-  const hadSuggestions = useRef(false);
-  useEffect(() => {
-    const had = hadSuggestions.current;
-    hadSuggestions.current = suggestionCount > 0;
-    if (suggestionCount > 0 && !had && openAside) openAside('suggestions');
-  }, [suggestionCount, openAside]);
+  // Not auto-opened: each suggestion is a bubble in the canvas margin beside
+  // the text it changes, so the reader sees it where they are. The tab is the
+  // bulk view (accept all, reject all), opened when they want it.
 
 
   // Remember it. Guarded on `meta` existing (the CRDT has synced) and on the

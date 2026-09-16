@@ -61,6 +61,7 @@ import type { CommentThread, DocumentMeta, Participant, Section } from '../../..
 import { buildLegacyCanvasModel } from './legacyDocModel';
 import CanvasCommentComposer from './CanvasCommentComposer';
 import { useCanvasGutterItems } from './useCanvasGutterItems';
+import { useSuggestionGutterItems } from './useSuggestionGutterItems';
 import { registerCanvasEditor, type SampleableEditor } from '../../../voice/canvasContextSource';
 import { useGutterPreference } from './useGutterPreference';
 
@@ -376,6 +377,22 @@ export default function CanvasDocumentPane({
     onResolveThread,
     onUnresolveThread,
   });
+
+  // Proposed changes sit in the same margin as comments, beside the text
+  // they change. The side column's Suggestions tab remains the bulk view.
+  const suggestionGutter = useSuggestionGutterItems({
+    editor,
+    canResolve: editable,
+    focusedId: focusedThreadId,
+  });
+  const allGutterItems = useMemo(
+    () => (suggestionGutter.items.length === 0 ? gutterItems : [...gutterItems, ...suggestionGutter.items]),
+    [gutterItems, suggestionGutter.items],
+  );
+  const focusGutterItem = useCallback((id: string) => {
+    setFocusedThreadId(id);
+    suggestionGutter.focus(id);
+  }, [suggestionGutter]);
 
   // ------------------------------------------------------------------------
   // Comment marks in the prose
@@ -1101,10 +1118,10 @@ export default function CanvasDocumentPane({
       showStatusBar={!compact}
       zoomMode={compact ? 'fit' : 'remembered'}
       toolbarDensity={compact ? 'compact' : 'full'}
-      gutterItems={gutterItems}
+      gutterItems={allGutterItems}
       gutterLead={gutterLead}
       showOutline={showOutline}
-      onFocusGutterItem={setFocusedThreadId}
+      onFocusGutterItem={focusGutterItem}
       gutterVisible={gutter.visible}
       onToggleGutter={gutter.toggle}
       {...(uploadImage && editable ? { onInsertImage: handleInsertImage } : {})}
