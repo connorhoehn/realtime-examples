@@ -545,6 +545,8 @@ function MessagesPageBody() {
     () => teamsApi.teams.map((team) => ({
       teamId: team.teamId,
       name: team.name,
+      // Open the team you are reading, so the rail always shows where you are.
+      expanded: team.channels.some((c) => channelOf(c) === activeChannel),
       channels: team.channels.map((c) => {
         const channel = channelOf(c);
         return {
@@ -558,13 +560,13 @@ function MessagesPageBody() {
         };
       }),
     })),
-    [teamsApi.teams, unreadByChannel, mentionsByChannel, conversationState, liveChannels],
+    [teamsApi.teams, unreadByChannel, mentionsByChannel, conversationState, liveChannels, activeChannel],
   );
   const visibleItems = useMemo(() => {
     // A team's channels live in the team tree above; leaving them in the flat
-    // list too would list the same conversation twice. The one you are
-    // reading stays, so the rail never loses the row you are standing on.
-    const outsideTeams = items.filter((it) => it.channel === activeChannel || !teamChannelSet.has(it.channel));
+    // list too lists the same conversation twice. The tree opens the team you
+    // are reading (see `teamTree`), so nothing is lost by taking them out.
+    const outsideTeams = items.filter((it) => !teamChannelSet.has(it.channel));
     const q = railQuery.trim().toLowerCase();
     if (!q) return outsideTeams;
     return outsideTeams.filter((it) =>
