@@ -93,6 +93,7 @@ import type { GatewayMessage } from '../types/gateway';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useConversations } from '../hooks/useConversations';
+import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
@@ -427,6 +428,25 @@ function MessagesPageBody() {
     activeSession?.session?.phase,
   ]);
 
+  // The open thread's newest message, so the room it is in re-reads its
+  // preview the moment something is said there (the notifications index
+  // only moves for messages from OTHER people).
+  const [threadNewest, setThreadNewest] = useState<{ channel: string; id: string } | null>(null);
+  const previewSignals = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const ch of namedChannels) {
+      m.set(ch, `${unreadByChannel.get(ch) ?? 0}|${threadNewest?.channel === ch ? threadNewest.id : ''}`);
+    }
+    return m;
+  }, [namedChannels, unreadByChannel, threadNewest]);
+  const channelPreviews = useChannelPreviews({
+    channels: namedChannels,
+    idToken: identity.idToken,
+    me: identity.userId,
+    nameOf: (id) => peopleById.get(id)?.displayName,
+    signals: previewSignals,
+  });
+
   const items = useMemo<ConversationItem[]>(() => {
     const toItem = (channel: string, peers: string[], preview?: string, at?: string): ConversationItem => ({
       channel,
@@ -455,7 +475,10 @@ function MessagesPageBody() {
       // stacked avatars, and its identity survives everyone leaving.
       name: channelLabel(channel),
       peers: [],
-      lastMessageAt: roomActivityAt.get(channel),
+      // The last thing said, the way a DM row reads it; the room's own
+      // activity time stands in until the first message is read.
+      lastMessagePreview: channelPreviews.get(channel)?.preview,
+      lastMessageAt: channelPreviews.get(channel)?.at ?? roomActivityAt.get(channel),
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
@@ -477,7 +500,7 @@ function MessagesPageBody() {
     // something ELSE about the list changed — a new message, a new unread.
     // A broadcast starting while you sat on this page lit no badge at all,
     // which is the one moment the badge exists for.
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers, roomActivityAt]);
+  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers, roomActivityAt, channelPreviews]);
   // Find a chat: the rail filters on what a person would type — a name, a
   // room — never hiding the one that is open.
   const [railQuery, setRailQuery] = useState('');
@@ -512,6 +535,10 @@ function MessagesPageBody() {
     connectionState,
     displayName: identity.displayName,
   });
+  useEffect(() => {
+    const last = chat.messages[chat.messages.length - 1];
+    if (activeChannel && last?.id) setThreadNewest({ channel: activeChannel, id: last.id });
+  }, [chat.messages, activeChannel]);
 
   const handleSelect = useCallback((channel: string) => {
     setActiveChannel(channel);
