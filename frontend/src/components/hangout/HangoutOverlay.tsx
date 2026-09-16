@@ -32,7 +32,7 @@ import {
   PopOutIcon,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
+import { EmptyState, Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { constraintsFor, readDevicePreferences } from '../../hooks/useDevicePreferences';
 import { useRecordingState } from '../../hooks/useRecordingState';
@@ -1816,6 +1816,22 @@ function HangoutSessionBody({
             onSend={callChat.send}
             tone="dark"
             currentUserId={identityUserId}
+            // The call's chat is a chat: the same typing indicator and the
+            // same edit / delete of your own messages as every other surface.
+            // It had none of it, so a message typed in a call was the one
+            // message in the app you could not take back.
+            typingUsers={callChat.typingUsers}
+            onTyping={callChat.setTyping}
+            onEditMessage={(m, text) => { if (m.id) callChat.editMessage(m.id, text); }}
+            onDeleteMessage={(m) => { if (m.id) callChat.deleteMessage(m.id); }}
+            emptyState={(
+              <EmptyState
+                size="sm"
+                title="No messages yet"
+                body="Say something to everyone on the call. It stays with the conversation afterwards."
+                testId="call-chat-intro"
+              />
+            )}
           />
         ),
       },
@@ -1882,7 +1898,7 @@ function HangoutSessionBody({
         ),
       },
     ],
-    [callChat.messages, callChat.send, identityUserId, rosterRows, activeSpeakerId, captionLines,
+    [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab],
   );
 
