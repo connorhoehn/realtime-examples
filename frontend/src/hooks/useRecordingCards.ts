@@ -55,6 +55,15 @@ export function recordingIdsFromMessages(messages: ReadonlyArray<{ metadata?: Re
   return out;
 }
 
+/** The expiry the chat message stamped on a recording card, when the API has nothing newer. */
+export function stampedRecordingExpiry(messages: ReadonlyArray<{ metadata?: Record<string, unknown> | undefined }>, recordingId: string): string | undefined {
+  for (const m of messages) {
+    const md = m.metadata;
+    if (md?.kind === 'recording' && md.recordingId === recordingId && typeof md.expiresAt === 'string') return md.expiresAt;
+  }
+  return undefined;
+}
+
 const SETTLED: ReadonlySet<RecordingStage> = new Set<RecordingStage>(['ready', 'failed']);
 
 /** The API's row as the card wants it. */

@@ -27,7 +27,7 @@ import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
-import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
@@ -2508,7 +2508,7 @@ function MessagesPageBody() {
                   />
                   <RecordingExpiryDialog
                     open={expiryRecordingId !== null}
-                    expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? undefined) : undefined}
+                    expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? stampedRecordingExpiry(chat.messages, expiryRecordingId)) : undefined}
                     onSave={saveRecordingExpiry}
                     onClose={() => setExpiryRecordingId(null)}
                   />

@@ -77,7 +77,7 @@ import {
 } from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../../hooks/useAgentRunStatus';
-import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
+import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { docCommand } from '../../chat/commands';
 import { conversationPath } from '../../chat/conversationPath';
@@ -512,7 +512,7 @@ function RoomChatThread({
       />
       <RecordingExpiryDialog
         open={expiryRecordingId !== null}
-        expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? undefined) : undefined}
+        expiresAt={expiryRecordingId ? (recordingCards.detailFor(expiryRecordingId)?.expiresAt ?? stampedRecordingExpiry(chat.messages, expiryRecordingId)) : undefined}
         onSave={saveRecordingExpiry}
         onClose={() => setExpiryRecordingId(null)}
       />
