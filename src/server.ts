@@ -911,6 +911,20 @@ class DistributedWebSocketServer {
                 // Who has ever joined an open channel: recorded on join, read
                 // back as the channel's audience when a message lands, so the
                 // person on another page still gets the unread.
+                // An edit or a delete (realtime-modules >= 0.48.0): the row's
+                // preview follows the message it shows. Nobody is notified —
+                // a change to what was said is not new traffic.
+                onMessageChanged: (info: { channel: string; kind: 'edited' | 'deleted'; message: any }) => {
+                    void (async () => {
+                        const sender = info.message?.userId as string | undefined;
+                        const recipients: string[] = typeof chatService?._channelMessageRecipients === 'function' && !info.channel.startsWith('chat:dm')
+                            ? await chatService._channelMessageRecipients(info.channel, sender)
+                            : [];
+                        const members = Array.from(new Set([...(sender ? [sender] : []), ...recipients]));
+                        const shown = info.kind === 'deleted' ? { ...info.message, message: 'Message deleted' } : info.message;
+                        await this._conversationsStore?.recordMessage({ channel: info.channel, members, message: shown });
+                    })().catch(() => { /* logged inside */ });
+                },
                 onChannelJoin: (info: { channel: string; userId: string }) => {
                     void this._conversationsStore?.recordJoin(info.channel, info.userId).catch(() => { /* logged inside */ });
                 },

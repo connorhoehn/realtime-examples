@@ -37,7 +37,7 @@
  * N>1 only the owning node reaches `putMessage` and each mention notifies once.
  */
 
-import type { ChatMessage, ChatStore } from '@connorhoehn/realtime-modules/chat';
+import type { ChatMessage, ChatStore, ChatMessagePatch } from '@connorhoehn/realtime-modules/chat';
 
 /** The subset of NotificationService this needs. */
 export interface MentionNotifier {
@@ -164,6 +164,10 @@ export class MentionNotifyingChatStore implements ChatStore {
 
     listMessages(channel: string, limit: number): Promise<ChatMessage[]> {
         return this.inner.listMessages(channel, limit);
+    }
+
+    async updateMessage(channel: string, messageId: string, patch: ChatMessagePatch): Promise<ChatMessage | null> {
+        return this.inner.updateMessage(channel, messageId, patch);
     }
 }
 

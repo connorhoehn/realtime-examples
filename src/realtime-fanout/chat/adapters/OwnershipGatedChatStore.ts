@@ -56,7 +56,7 @@
  *   library; this wrapper is the gateway-side leak-stopper.
  */
 
-import type { ChatMessage, ChatStore } from '@connorhoehn/realtime-modules/chat';
+import type { ChatMessage, ChatStore, ChatMessagePatch } from '@connorhoehn/realtime-modules/chat';
 
 export type IsLocalFn = (channelId: string) => boolean;
 
@@ -150,5 +150,9 @@ export class OwnershipGatedChatStore implements ChatStore {
 
     listMessages(channel: string, limit: number): Promise<ChatMessage[]> {
         return this.inner.listMessages(channel, limit);
+    }
+
+    async updateMessage(channel: string, messageId: string, patch: ChatMessagePatch): Promise<ChatMessage | null> {
+        return this.inner.updateMessage(channel, messageId, patch);
     }
 }

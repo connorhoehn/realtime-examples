@@ -17,7 +17,7 @@
 //     the default store.
 //   - All ChatStore methods are transparently delegated to the resolved store.
 
-import type { ChatStore, ChatMessage } from '@connorhoehn/realtime-modules/chat';
+import type { ChatStore, ChatMessage, ChatMessagePatch } from '@connorhoehn/realtime-modules/chat';
 import { DdbChatStore } from './DdbChatStore';
 
 export interface ChannelAwareChatStoreOpts {
@@ -95,6 +95,10 @@ export class ChannelAwareChatStore implements ChatStore {
 
   async listMessages(channel: string, limit: number): Promise<ChatMessage[]> {
     return this.resolve(channel).listMessages(channel, limit);
+  }
+
+  async updateMessage(channel: string, messageId: string, patch: ChatMessagePatch): Promise<ChatMessage | null> {
+      return this.resolve(channel).updateMessage(channel, messageId, patch);
   }
 
   // ---------------------------------------------------------------------------

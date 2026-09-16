@@ -25,8 +25,8 @@
  * AWS-SDK v3 DynamoDB client and a resolved table name.
  */
 
-import { PutItemCommand, QueryCommand } from '@aws-sdk/client-dynamodb';
-import type { ChatMessage, ChatStore } from '@connorhoehn/realtime-modules/chat';
+import { PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
+import type { ChatMessage, ChatStore, ChatMessagePatch } from '@connorhoehn/realtime-modules/chat';
 
 const TTL_90_DAYS_SEC = 90 * 24 * 60 * 60;
 
@@ -69,6 +69,11 @@ export class DdbChatStore implements ChatStore {
         if (message.metadata && Object.keys(message.metadata).length > 0) {
             item.metadata = { S: JSON.stringify(message.metadata) };
         }
+        // The author, so an edit or a delete after a restart can still be
+        // authorised against the stored row (the cache is gone by then).
+        if (message.userId) item.userId = { S: message.userId };
+        if (message.editedAt) item.editedAt = { S: message.editedAt };
+        if (message.deletedAt) item.deletedAt = { S: message.deletedAt };
 
         await this.ddbClient.send(new PutItemCommand({
             TableName: this.tableName,
@@ -88,13 +93,59 @@ export class DdbChatStore implements ChatStore {
         const items = ((result.Items || []) as any[]).map((item: any) => ({
             id: item.messageId.S,
             clientId: item.clientId.S,
+            ...(item.userId?.S ? { userId: item.userId.S } : {}),
             channel: item.channelId.S,
             message: item.message.S,
             metadata: item.metadata ? JSON.parse(item.metadata.S) : {},
             timestamp: item.timestamp.S,
+            ...(item.editedAt?.S ? { editedAt: item.editedAt.S } : {}),
+            ...(item.deletedAt?.S ? { deletedAt: item.deletedAt.S } : {}),
         }));
 
         // Query returned newest-first; reverse to chronological (oldest first)
         return items.reverse();
+    }
+
+    /**
+     * An edit or a soft delete, in place on the existing row — no schema
+     * change: `message`, `metadata`, `editedAt`, `deletedAt` are plain
+     * attributes on the (channelId, messageId) item.
+     */
+    async updateMessage(channel: string, messageId: string, patch: ChatMessagePatch): Promise<ChatMessage | null> {
+        const sets: string[] = [];
+        const names: Record<string, string> = {};
+        const values: Record<string, any> = {};
+        if (patch.message !== undefined) { sets.push('#message = :message'); names['#message'] = 'message'; values[':message'] = { S: patch.message }; }
+        if (patch.metadata !== undefined) { sets.push('#metadata = :metadata'); names['#metadata'] = 'metadata'; values[':metadata'] = { S: JSON.stringify(patch.metadata) }; }
+        if (patch.editedAt !== undefined) { sets.push('#editedAt = :editedAt'); names['#editedAt'] = 'editedAt'; values[':editedAt'] = { S: patch.editedAt }; }
+        if (patch.deletedAt !== undefined) { sets.push('#deletedAt = :deletedAt'); names['#deletedAt'] = 'deletedAt'; values[':deletedAt'] = { S: patch.deletedAt }; }
+        if (sets.length === 0) return null;
+        try {
+            const out = await this.ddbClient.send(new UpdateItemCommand({
+                TableName: this.tableName,
+                Key: { channelId: { S: channel }, messageId: { S: messageId } },
+                UpdateExpression: `SET ${sets.join(', ')}`,
+                ExpressionAttributeNames: names,
+                ExpressionAttributeValues: values,
+                ConditionExpression: 'attribute_exists(messageId)',
+                ReturnValues: 'ALL_NEW',
+            }));
+            const item: any = out?.Attributes;
+            if (!item) return null;
+            return {
+                id: item.messageId.S,
+                clientId: item.clientId?.S ?? '',
+                ...(item.userId?.S ? { userId: item.userId.S } : {}),
+                channel: item.channelId.S,
+                message: item.message?.S ?? '',
+                metadata: item.metadata ? JSON.parse(item.metadata.S) : {},
+                timestamp: item.timestamp?.S ?? '',
+                ...(item.editedAt?.S ? { editedAt: item.editedAt.S } : {}),
+                ...(item.deletedAt?.S ? { deletedAt: item.deletedAt.S } : {}),
+            };
+        } catch (err: any) {
+            if (err?.name === 'ConditionalCheckFailedException') return null;
+            throw err;
+        }
     }
 }
