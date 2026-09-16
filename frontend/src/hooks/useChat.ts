@@ -77,6 +77,10 @@ export interface ChatMessage {
   timestamp: string;  // ISO string from server
   displayName?: string;
   avatarUrl?: string; // optional sender avatar URL, surfaced via metadata
+  /** ISO: the author changed the text after posting; the row says "(edited)". */
+  editedAt?: string;
+  /** ISO: the author removed it; the row reads "This message was deleted." */
+  deletedAt?: string;
   /**
    * Sender-authored extras that ride the wire verbatim:
    *   html    — how the message was written (sanitized at render, never trusted)
@@ -130,6 +134,10 @@ export interface UseChatOptions {
 
 export interface UseChatReturn {
   messages: ChatMessage[];
+  /** Change the text of your own message (`chat/edit`); the thread updates from the gateway's broadcast. */
+  editMessage: (messageId: string, content: string) => void;
+  /** Remove your own message for everyone (`chat/delete`, a soft delete the thread renders as a placeholder). */
+  deleteMessage: (messageId: string) => void;
   /**
    * Messages typed while the socket was down, waiting for it to come back.
    *
@@ -203,6 +211,8 @@ export function toChatMessage(m: LibraryChatMessage): ChatMessage {
       : {}),
     content: m.message,
     timestamp: m.timestamp,
+    ...(typeof (m as unknown as { editedAt?: unknown }).editedAt === 'string' ? { editedAt: (m as unknown as { editedAt: string }).editedAt } : {}),
+    ...(typeof (m as unknown as { deletedAt?: unknown }).deletedAt === 'string' ? { deletedAt: (m as unknown as { deletedAt: string }).deletedAt } : {}),
     displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
     avatarUrl: typeof meta.avatarUrl === 'string' ? meta.avatarUrl : undefined,
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
@@ -397,5 +407,15 @@ export function useChat(options: UseChatOptions): UseChatReturn {
     return out;
   }, [libMessages]);
 
-  return { messages, send, loadHistory, pendingCount, typingUsers, setTyping };
+  const editMessage = useCallback((messageId: string, content: string) => {
+    const text = content.trim();
+    if (!messageId || !text) return;
+    sendMessageRef.current({ service: 'chat', action: 'edit', channel: currentChannelRef.current, messageId, message: text });
+  }, []);
+  const deleteMessage = useCallback((messageId: string) => {
+    if (!messageId) return;
+    sendMessageRef.current({ service: 'chat', action: 'delete', channel: currentChannelRef.current, messageId });
+  }, []);
+
+  return { messages, send, editMessage, deleteMessage, loadHistory, pendingCount, typingUsers, setTyping };
 }

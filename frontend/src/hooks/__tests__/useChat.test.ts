@@ -422,3 +422,22 @@ describe('useChat (adapter over library useChat)', () => {
     });
   });
 });
+
+describe('edit and delete your own message', () => {
+  it('sends chat/edit and chat/delete for the current channel', () => {
+    const h = makeChatHarness({ currentChannel: 'room:design' });
+    const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
+    act(() => result.current.editMessage('m1', '  fixed text  '));
+    expect(h.sendMessage).toHaveBeenCalledWith({ service: 'chat', action: 'edit', channel: 'room:design', messageId: 'm1', message: 'fixed text' });
+    act(() => result.current.deleteMessage('m1'));
+    expect(h.sendMessage).toHaveBeenCalledWith({ service: 'chat', action: 'delete', channel: 'room:design', messageId: 'm1' });
+  });
+
+  it('refuses an empty edit', () => {
+    const h = makeChatHarness();
+    const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
+    const before = h.sendMessage.mock.calls.length;
+    act(() => result.current.editMessage('m1', '   '));
+    expect(h.sendMessage.mock.calls.length).toBe(before);
+  });
+});

@@ -2483,6 +2483,8 @@ function MessagesPageBody() {
                     onManageRecordingExpiry={setExpiryRecordingId}
                     recordingStatus={recordingCards.statusFor}
                     onOpenDocument={openDocument}
+                    onEditMessage={(m, text) => { if (m.id) chat.editMessage(m.id, text); }}
+                    onDeleteMessage={(m) => { if (m.id) chat.deleteMessage(m.id); }}
                     onReply={(m) =>
                       setReplyTo({
                         messageId: m.id ?? '',

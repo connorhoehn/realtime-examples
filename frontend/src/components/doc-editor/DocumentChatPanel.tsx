@@ -491,6 +491,8 @@ function RoomChatThread({
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
+        onEditMessage={(m, text) => { if (m.id) chat.editMessage(m.id, text); }}
+        onDeleteMessage={(m) => { if (m.id) chat.deleteMessage(m.id); }}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}
