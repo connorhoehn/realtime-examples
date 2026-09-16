@@ -581,6 +581,7 @@ function MessagesPageBody() {
       name: team.name,
       // Open the team you are reading, so the rail always shows where you are.
       expanded: team.channels.some((c) => channelOf(c) === activeChannel),
+      pinned: !!team.favorite,
       channels: team.channels.map((c) => {
         const channel = channelOf(c);
         return {
@@ -591,6 +592,10 @@ function MessagesPageBody() {
           muted: isMuted(conversationState.get(channel) ?? {}),
           private: c.channelPrivacy === 'private',
           live: liveChannels.has(channel),
+          // The SAME per-person pin the flat rows use, so a channel is
+          // pinned once and says so wherever it is listed — first in its
+          // team, and again in the rail's Pinned group.
+          pinned: !!conversationState.get(channel)?.pinned,
         };
       }),
     })),
@@ -600,7 +605,13 @@ function MessagesPageBody() {
     // A team's channels live in the team tree above; leaving them in the flat
     // list too lists the same conversation twice. The tree opens the team you
     // are reading (see `teamTree`), so nothing is lost by taking them out.
-    const outsideTeams = items.filter((it) => !teamChannelSet.has(it.channel));
+    //
+    // A PINNED one is the exception, and deliberately appears twice. Pinning
+    // says "keep this where I can find it", and the whole point is a fixed
+    // place at the top of the rail that does not move as teams collapse or
+    // the list re-sorts. A pin that only marked a row inside a folded team
+    // would be a pin you still have to go looking for.
+    const outsideTeams = items.filter((it) => !teamChannelSet.has(it.channel) || it.pinned);
     const q = railQuery.trim().toLowerCase();
     if (!q) return outsideTeams;
     return outsideTeams.filter((it) =>
@@ -2312,6 +2323,12 @@ function MessagesPageBody() {
                 onCreateTeam={(trigger) => {
                   createTeamAnchor.current = trigger;
                   setCreateTeamOpen(true);
+                }}
+                onTogglePinChannel={(channel, next) => applyConversationPatch(channel, { pinned: next })}
+                onTogglePinTeam={(teamId, next) => {
+                  void teamsApi.setTeamFavorite(teamId, next).catch((err: unknown) => {
+                    toastApi?.toast(err instanceof Error ? err.message : 'Could not change that favourite', { type: 'error' });
+                  });
                 }}
                 onLeaveTeam={(teamId) => {
                   void teamsApi.leaveTeam(teamId).catch((err: unknown) => {

@@ -32,6 +32,8 @@ export interface Team {
   description?: string;
   visibility: TeamVisibility;
   role?: 'owner' | 'member';
+  /** The caller's own favourite flag — carried on their membership row. */
+  favorite?: boolean;
   channels: TeamChannel[];
 }
 
@@ -75,6 +77,7 @@ export interface UseTeamsResult {
   createChannel: (teamId: string, input: { name: string; description?: string; privacy: ChannelPrivacy }) => Promise<TeamChannel>;
   addMember: (teamId: string, userId: string, names?: { displayName?: string; byName?: string }) => Promise<void>;
   leaveTeam: (teamId: string) => Promise<void>;
+  setTeamFavorite: (teamId: string, next: boolean) => Promise<void>;
 }
 
 export function useTeams(idToken: string | null): UseTeamsResult {
@@ -137,9 +140,18 @@ export function useTeams(idToken: string | null): UseTeamsResult {
     setTeams((prev) => prev.filter((t) => t.teamId !== teamId));
   }, []);
 
+  const setTeamFavorite = useCallback(async (teamId: string, next: boolean) => {
+    const body = await call<{ member: { favorite?: boolean } }>(`/api/teams/${encodeURIComponent(teamId)}/me`, idTokenRef.current, {
+      method: 'PATCH',
+      body: JSON.stringify({ favorite: next }),
+    });
+    const favorite = body.member.favorite ?? next;
+    setTeams((prev) => prev.map((t) => (t.teamId === teamId ? { ...t, favorite } : t)));
+  }, []);
+
   return useMemo(
-    () => ({ teams, loading, error, refresh, createTeam, createChannel, addMember, leaveTeam }),
-    [teams, loading, error, refresh, createTeam, createChannel, addMember, leaveTeam],
+    () => ({ teams, loading, error, refresh, createTeam, createChannel, addMember, leaveTeam, setTeamFavorite }),
+    [teams, loading, error, refresh, createTeam, createChannel, addMember, leaveTeam, setTeamFavorite],
   );
 }
 
