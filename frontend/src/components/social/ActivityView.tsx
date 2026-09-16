@@ -32,6 +32,16 @@
 // takes horizontal space from the text (which then truncates earlier) and
 // never pushes it down.
 //
+// ## Why the disc shows the outcome
+//
+// The disc used to say what KIND a row was, which meant a run that failed and
+// a run that finished wore the same green sparkle and differed only by a word
+// in the middle of a sentence. For a feed whose subject is "what happened to
+// the things you set going", the outcome IS the row. So `item.outcome` — a
+// real field off the builder's fold, never a regex over the title — picks the
+// disc's tone, its glyph and its accessible name, and the kind is the
+// fallback for rows that have no outcome to have.
+//
 // ## Why approvals are still on top
 //
 // The list is otherwise chronological, and a decision asked for on Tuesday
@@ -40,22 +50,27 @@
 // heading — they are simply first, and marked `data-waiting` so a test or an
 // e2e script can find them.
 
-import type { ComponentType } from 'react';
+import type { ReactNode } from 'react';
 import {
   ActivityIcon,
   Button,
+  CloseIcon,
   EmptyState,
   InboxSectionRow,
   Inline,
   LockIcon,
+  PauseIcon,
   PhoneIcon,
   SparklesIcon,
+  Spinner,
   Stack,
   TONE_SOFT,
   formatChatTime,
   fullTimestampLabel,
 } from '@connorhoehn/ui-components';
-import type { ActivityInboxDay, ActivityInboxItem, ActivityInboxKind } from './activityFeed';
+import type {
+  ActivityInboxDay, ActivityInboxItem, ActivityInboxKind, ActivityOutcome,
+} from './activityFeed';
 
 export type ActivityDecision = 'approve' | 'reject';
 
@@ -89,8 +104,15 @@ const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).j
  */
 const ONE_LINE = 'min-w-0 truncate';
 
+/** What a disc says: a word for the reader, a tone and a glyph for the eye. */
+interface Face {
+  label: string;
+  tone: 'warning' | 'info' | 'neutral' | 'success' | 'danger';
+  glyph: ReactNode;
+}
+
 /**
- * The badge on the row's disc — what KIND of thing this is, at a glance.
+ * What KIND of thing a row is, when it has no outcome to report.
  *
  * Four kinds is all the data can honestly tell us: `ActivityInboxItem.kind` is
  * the only signal on the item, and the bus event type that produced an
@@ -98,14 +120,38 @@ const ONE_LINE = 'min-w-0 truncate';
  * mention and a share both come out as "activity" here; splitting them needs
  * `eventType` carried through `buildActivityFeed`, not a guess at this layer.
  */
-const KIND: Record<
-  ActivityInboxKind,
-  { label: string; tone: 'warning' | 'info' | 'neutral' | 'success'; Icon: ComponentType<{ size?: number }> }
-> = {
-  approval: { label: 'Waiting on you', tone: 'warning', Icon: LockIcon },
-  call: { label: 'Missed call', tone: 'info', Icon: PhoneIcon },
-  run: { label: 'Pipeline run', tone: 'success', Icon: SparklesIcon },
-  activity: { label: 'Activity', tone: 'neutral', Icon: ActivityIcon },
+const KIND: Record<ActivityInboxKind, Face> = {
+  approval: { label: 'Waiting on you', tone: 'warning', glyph: <LockIcon size={13} /> },
+  call: { label: 'Missed call', tone: 'info', glyph: <PhoneIcon size={13} /> },
+  run: { label: 'Pipeline run', tone: 'neutral', glyph: <SparklesIcon size={13} /> },
+  activity: { label: 'Activity', tone: 'neutral', glyph: <ActivityIcon size={13} /> },
+};
+
+/**
+ * How it WENT — which is the question this feed exists to answer for a run,
+ * and which the row used to answer only by the word "failed" sitting in the
+ * middle of a sentence, on a disc the same green as a success.
+ *
+ * Three carriers, deliberately, because any one of them fails somebody:
+ *
+ *   - the TONE, which is the one a reader takes in without reading;
+ *   - the GLYPH, because red and green are the same colour to roughly one man
+ *     in twelve, and a ✕ is not a ✦ to anyone;
+ *   - the LABEL, which is the disc's accessible name, so a screen reader is
+ *     told the outcome whatever the title happens to say. That matters most
+ *     for `running`, whose title ("You started a … run") does not carry it.
+ *
+ * `succeeded` stays quiet on purpose: a feed that shouts about everything
+ * going right has nothing left to shout with when something does not.
+ */
+const OUTCOME: Record<ActivityOutcome, Face> = {
+  failed: { label: 'Failed', tone: 'danger', glyph: <CloseIcon size={13} /> },
+  cancelled: { label: 'Cancelled', tone: 'neutral', glyph: <PauseIcon size={13} /> },
+  succeeded: { label: 'Finished', tone: 'success', glyph: <SparklesIcon size={13} /> },
+  // The spinner is decorative: the disc already carries the name, and two
+  // labels on one 28px circle is one announcement too many.
+  running: { label: 'Still running', tone: 'info', glyph: <Spinner size="sm" decorative /> },
+  waiting: { label: 'Waiting on you', tone: 'warning', glyph: <LockIcon size={13} /> },
 };
 
 /**
@@ -161,19 +207,73 @@ function ActivityRow({
   onOpen: (href: string) => void;
   onDecide?: ActivityViewProps['onDecide'];
 }) {
-  const kind = KIND[item.kind];
+  // The outcome, where there is one, outranks the kind: what a person needs
+  // off a run row is whether it worked, not that it was a run.
+  const face = (item.outcome && OUTCOME[item.outcome]) ?? KIND[item.kind];
   const decide = item.approval && onDecide ? item.approval : null;
-  // Line two always says something, so every row is the same height.
-  const secondary = item.meta ?? destinationLabel(item.href) ?? kind.label;
+  // Line two always says something, so every row is the same height. A row
+  // with an outcome falls back to the outcome rather than to its destination:
+  // "Failed" beats "Chat" under a failed run that carried no error text.
+  const secondary = item.meta ?? (item.outcome ? face.label : destinationLabel(item.href)) ?? face.label;
 
   const body = (
-    <>
-      <span className="relative shrink-0">
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex min-w-0 items-baseline gap-2">
         <span
-          aria-hidden
-          className={cx('grid h-7 w-7 place-items-center rounded-full', TONE_SOFT[kind.tone])}
+          data-line="primary"
+          title={item.title}
+          className={cx(ONE_LINE, 'flex-1 text-[13px] font-medium leading-snug text-text-primary')}
         >
-          <kind.Icon size={14} />
+          {item.title}
+        </span>
+        <time
+          dateTime={item.timestamp}
+          // The stamp is abbreviated by design; the full instant stays one
+          // hover away rather than being lost.
+          title={fullTimestampLabel(item.timestamp)}
+          className="shrink-0 text-[11px] tabular-nums text-text-tertiary"
+        >
+          {feedStamp(item.timestamp, now)}
+        </time>
+      </span>
+      <span
+        data-line="secondary"
+        title={secondary}
+        className={cx(ONE_LINE, 'text-[11.5px] leading-snug text-text-secondary')}
+      >
+        {secondary}
+      </span>
+    </span>
+  );
+
+  return (
+    <InboxSectionRow
+      data-testid={`activity-row-${item.id}`}
+      data-kind={item.kind}
+      // The outcome as an attribute, so a test or an e2e script can select the
+      // failures without reading colours off a screenshot.
+      data-outcome={item.outcome}
+      data-unread={item.unread ? 'true' : undefined}
+      // Set from the item, not from `onDecide`: a row IS a decision whether or
+      // not this host is able to take it.
+      data-waiting={item.approval ? 'true' : undefined}
+      className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-hover"
+    >
+      {/*
+        Outside the link, not inside it: a link's accessible name replaces its
+        contents, so a disc nested in the button would have its "Failed" eaten
+        by "Open: …". As a sibling it is announced as part of the row, which is
+        the one place the outcome is guaranteed to be said — the titles of
+        `running` rows do not say it.
+      */}
+      <span className="relative shrink-0" data-testid={`activity-face-${item.id}`}>
+        <span
+          role="img"
+          aria-label={face.label}
+          title={face.label}
+          className={cx('grid h-7 w-7 place-items-center rounded-full', TONE_SOFT[face.tone])}
+        >
+          {face.glyph}
         </span>
         {item.unread && (
           // State as a mark, not as a different row: an unread row a person has
@@ -181,46 +281,6 @@ function ActivityRow({
           <span aria-label="Unread" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
         )}
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span
-            data-line="primary"
-            title={item.title}
-            className={cx(ONE_LINE, 'flex-1 text-[13px] font-medium leading-snug text-text-primary')}
-          >
-            {item.title}
-          </span>
-          <time
-            dateTime={item.timestamp}
-            // The stamp is abbreviated by design; the full instant stays one
-            // hover away rather than being lost.
-            title={fullTimestampLabel(item.timestamp)}
-            className="shrink-0 text-[11px] tabular-nums text-text-tertiary"
-          >
-            {feedStamp(item.timestamp, now)}
-          </time>
-        </span>
-        <span
-          data-line="secondary"
-          title={secondary}
-          className={cx(ONE_LINE, 'text-[11.5px] leading-snug text-text-secondary')}
-        >
-          {secondary}
-        </span>
-      </span>
-    </>
-  );
-
-  return (
-    <InboxSectionRow
-      data-testid={`activity-row-${item.id}`}
-      data-kind={item.kind}
-      data-unread={item.unread ? 'true' : undefined}
-      // Set from the item, not from `onDecide`: a row IS a decision whether or
-      // not this host is able to take it.
-      data-waiting={item.approval ? 'true' : undefined}
-      className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-hover"
-    >
       {item.href ? (
         // The row is the link. A separate "Open" button costs a third control
         // per row and the width that keeps line one readable — but the

@@ -43,6 +43,31 @@ const days: ActivityInboxDay[] = [
 /** The two text lines of a row, in order. */
 const linesOf = (row: HTMLElement) => Array.from(row.querySelectorAll('[data-line]'));
 
+/** Two runs of the same pipeline that went differently. */
+const runs: ActivityInboxDay[] = [
+  {
+    dayKey: '2026-09-10',
+    label: 'Today',
+    items: [
+      {
+        id: 'run:bad', kind: 'run', outcome: 'failed', timestamp: '2026-09-10T11:00:00Z',
+        title: 'Your Document agent edit run failed', meta: 'TypeError: cannot read properties of undefined',
+        href: '/social/chat?panel=run:p:bad', unread: false,
+      },
+      {
+        id: 'run:good', kind: 'run', outcome: 'succeeded', timestamp: '2026-09-10T10:30:00Z',
+        title: 'Your Recording finalize run finished in 5s',
+        href: '/social/chat?panel=run:p:good', unread: false,
+      },
+      {
+        id: 'run:going', kind: 'run', outcome: 'running', timestamp: '2026-09-10T10:20:00Z',
+        title: 'You started a Recording finalize run',
+        href: '/social/chat?panel=run:p:going', unread: false,
+      },
+    ],
+  },
+];
+
 describe('ActivityView', () => {
   it('reads as one feed: no day headings, decisions first, then newest first', () => {
     render(<ActivityView waiting={waiting} days={days} now={now} onOpen={vi.fn()} />);
@@ -114,6 +139,49 @@ describe('ActivityView', () => {
       const leftOver = spoken.reduce((text, part) => text.replace(part, ''), row.textContent ?? '');
       expect(leftOver).toBe('');
     }
+  });
+
+  it('marks a run that failed, leaves one that worked quiet, and says which is which out loud', () => {
+    render(<ActivityView days={runs} now={now} onOpen={vi.fn()} />);
+
+    // The failure is named, not merely coloured — this is what a reader who
+    // cannot tell red from green (and every screen reader) goes on.
+    expect(within(screen.getByTestId('activity-row-run:bad')).getByRole('img')).toHaveAccessibleName('Failed');
+    expect(within(screen.getByTestId('activity-row-run:good')).getByRole('img')).toHaveAccessibleName('Finished');
+    // A run still going says so, even though its title only says it started.
+    expect(within(screen.getByTestId('activity-row-run:going')).getByRole('img')).toHaveAccessibleName('Still running');
+
+    // …and the glyph differs too, so the three are not one shape in three
+    // colours. (Tone lives on the disc as the library's own token classes.)
+    const disc = (id: string) => screen.getByTestId(`activity-row-${id}`).querySelector('[role="img"]')!;
+    const shapes = ['run:bad', 'run:good', 'run:going'].map((id) => disc(id).innerHTML);
+    expect(new Set(shapes).size).toBe(3);
+    expect(disc('run:bad').className).toContain('danger');
+    expect(disc('run:good').className).not.toContain('danger');
+
+    // The outcome is on the row itself, so a failure can be selected without
+    // reading a colour off a screenshot.
+    expect(screen.getByTestId('activity-row-run:bad')).toHaveAttribute('data-outcome', 'failed');
+    expect(screen.getByTestId('activity-row-run:good')).toHaveAttribute('data-outcome', 'succeeded');
+  });
+
+  it('keeps the failure indicator inside two lines, error text and all', () => {
+    render(
+      <ActivityView
+        days={[{
+          ...runs[0],
+          items: [{ ...runs[0].items[0], meta: 'TypeError: '.repeat(60) }],
+        }]}
+        now={now}
+        onOpen={vi.fn()}
+      />,
+    );
+    const row = screen.getByTestId('activity-row-run:bad');
+    expect(linesOf(row)).toHaveLength(2);
+    // The disc sits beside the lines, not on one of them: an indicator that
+    // took a line of its own would be the third line.
+    expect(row.querySelector('[role="img"]')?.textContent).toBe('');
+    for (const line of linesOf(row)) expect(line.className).toContain('truncate');
   });
 
   it('opens a row at its source and offers no link for a row with none', () => {

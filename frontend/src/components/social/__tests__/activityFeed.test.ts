@@ -235,6 +235,26 @@ describe('pipeline runs are one row each', () => {
     expect(feed.days[0].items[0].meta).toBe('model timed out');
   });
 
+  it('states the outcome as a field, so a view need not read it out of the sentence', () => {
+    const outcomes = (events: ActivityEvent[]) => {
+      const feed = buildActivityFeed({ now, me: 'grace', approvals: [], missedCalls: [], pipelineNameFor: names, events });
+      return feed.days.flatMap((d) => d.items).map((i) => [i.id, i.outcome]);
+    };
+    const ended = (runId: string, eventType: string) =>
+      event({ id: `x-${runId}`, eventType, detail: { runId }, userId: 'grace', source: 'local' });
+
+    expect(outcomes([started('r1', 'document-agent-edit'), completed('r1', 1000)])).toEqual([['run:r1', 'succeeded']]);
+    expect(outcomes([started('r2', 'document-agent-edit'), ended('r2', 'pipeline.run.failed')])).toEqual([['run:r2', 'failed']]);
+    expect(outcomes([started('r3', 'document-agent-edit'), ended('r3', 'pipeline.run.cancelled')])).toEqual([['run:r3', 'cancelled']]);
+    // Started and nothing since — as far as this client saw.
+    expect(outcomes([started('r4', 'document-agent-edit')])).toEqual([['run:r4', 'running']]);
+    // Blocked on a person is not "in progress".
+    expect(outcomes([started('r5', 'document-agent-edit'), ended('r5', 'pipeline.approval.requested')])).toEqual([['run:r5', 'waiting']]);
+
+    // A failure beats the start it came from: both events, one failed row.
+    expect(outcomes([ended('r6', 'pipeline.run.failed'), started('r6', 'document-agent-edit')])).toEqual([['run:r6', 'failed']]);
+  });
+
   it('does not repeat an approval request that is already listed under Waiting on you', () => {
     const feed = buildActivityFeed({
       now, me: 'grace', missedCalls: [],

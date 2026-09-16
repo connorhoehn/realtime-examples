@@ -33,6 +33,22 @@ import { runPanelHref } from '../../chat/runPanel';
 
 export type ActivityInboxKind = 'approval' | 'call' | 'run' | 'activity';
 
+/**
+ * How a run ENDED, as a field rather than as a word inside the title.
+ *
+ * The phrasing ("… run failed", "… finished in 7s") is for reading; a view
+ * that wants to paint a failure red has to re-derive the fact from English to
+ * use it, and a regex over a sentence this module composes is a coupling that
+ * breaks the first time the wording improves. So the fold states it.
+ *
+ * `running` means "started, and no ending reached this client" — which is not
+ * quite "still running": a completion event the bus dropped, or one that
+ * arrived before the hydrate window, looks the same from here. It is the
+ * honest reading of what we saw, and it is why the label is "Still running"
+ * rather than a claim about the run itself.
+ */
+export type ActivityOutcome = 'failed' | 'cancelled' | 'succeeded' | 'running' | 'waiting';
+
 export interface ActivityInboxItem {
   id: string;
   kind: ActivityInboxKind;
@@ -46,6 +62,12 @@ export interface ActivityInboxItem {
   href?: string;
   /** Needs the person's attention still: an approval, an unseen missed call. */
   unread: boolean;
+  /**
+   * How it went, for the rows where "how it went" is the point — `run` rows,
+   * and `approval` rows, which are `waiting` by definition. Absent on rows
+   * that have no outcome to have: a missed call, a comment on a document.
+   */
+  outcome?: ActivityOutcome;
   /** The decision an approval row takes. */
   approval?: { runId: string; stepId: string; pipelineId: string };
 }
@@ -171,6 +193,7 @@ function approvalItem(
     meta: `${pipeline}${a.stepName ? ` · ${a.stepName}` : ''}${by}`,
     href: runHref(a.pipelineId, a.runId),
     unread: true,
+    outcome: 'waiting',
     approval: { runId: a.runId, stepId: a.stepId, pipelineId: a.pipelineId },
   };
 }
@@ -244,15 +267,18 @@ function runItem(
     unread: false,
   };
 
+  // Ended states are checked before started ones: a run that both started and
+  // failed is a failure, and that is the only thing worth saying about it.
   if (fold.failed) {
     return {
       ...base,
+      outcome: 'failed',
       title: `${who.possessive} ${name} run failed`,
       meta: str(fold.failed.detail.error),
     };
   }
   if (fold.cancelled) {
-    return { ...base, title: `${who.possessive} ${name} run was cancelled` };
+    return { ...base, outcome: 'cancelled', title: `${who.possessive} ${name} run was cancelled` };
   }
   if (fold.completed) {
     const took = typeof fold.completed.detail.durationMs === 'number'
@@ -260,6 +286,7 @@ function runItem(
       : '';
     return {
       ...base,
+      outcome: 'succeeded',
       title: `${who.possessive} ${name} run finished${took ? ` in ${took}` : ''}`,
     };
   }
@@ -267,12 +294,15 @@ function runItem(
     // An approval request with no start we saw: if it is listed under
     // "Waiting on you" already, saying it again here is noise.
     if (awaitingListed) return null;
-    return { ...base, title: `A ${name} run is waiting for approval` };
+    return { ...base, outcome: 'waiting', title: `A ${name} run is waiting for approval` };
   }
   if (fold.started) {
     const article = /^[aeiou]/i.test(name) ? 'an' : 'a';
     return {
       ...base,
+      // Blocked on a person beats "in progress": a run sitting on an approval
+      // is not working, it is waiting, and those want different treatment.
+      outcome: fold.awaiting ? 'waiting' : 'running',
       title: `${who.subject} started ${article} ${name} run`,
       meta: fold.awaiting ? 'Waiting for approval' : undefined,
     };
