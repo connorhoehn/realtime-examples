@@ -66,7 +66,6 @@ import {
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { ChatPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
-import { useReactions as useMessageReactions } from '@connorhoehn/realtime-modules/client';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { captionWsChannel } from '../../lib/captionChannel';
@@ -484,23 +483,6 @@ function HangoutSessionBody({
     connectionState: 'connected',
     displayName,
   });
-
-  // Reactions on the call's messages. The gateway stores them per channel and
-  // replays them on subscribe, so a thumbs-up left during a call is still
-  // there in the conversation afterwards.
-  const { reactionsFor: callReactionsFor, toggle: toggleCallReaction } = useMessageReactions(isJoined ? callChatChannel : '');
-  const callReactionsForMessage = useCallback(
-    (messageId: string) => callReactionsFor(messageId).map((r) => ({
-      emoji: r.emoji,
-      userId: (r as { userId?: string; clientId?: string }).userId ?? (r as { clientId?: string }).clientId ?? '',
-      displayName: (r as { displayName?: string }).displayName,
-    })),
-    [callReactionsFor],
-  );
-  const toggleCallMessageReaction = useCallback(
-    (messageId: string, emoji: string) => toggleCallReaction(emoji, { targetId: messageId, userId: identityUserId }),
-    [toggleCallReaction, identityUserId],
-  );
   // Floating, draggable chat — anchored left of the call widget by
   // default, movable anywhere, position persisted. Chat lives HERE (not
   // in the settings modal): the modal's backdrop blocked the call and
@@ -1840,8 +1822,6 @@ function HangoutSessionBody({
             // message in the app you could not take back.
             typingUsers={callChat.typingUsers}
             onTyping={callChat.setTyping}
-            reactionsFor={callReactionsForMessage}
-            onToggleReaction={toggleCallMessageReaction}
             onEditMessage={(m, text) => { if (m.id) callChat.editMessage(m.id, text); }}
             onDeleteMessage={(m) => { if (m.id) callChat.deleteMessage(m.id); }}
             emptyState={(
@@ -1918,7 +1898,7 @@ function HangoutSessionBody({
         ),
       },
     ],
-    [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, callReactionsForMessage, toggleCallMessageReaction, identityUserId, rosterRows, activeSpeakerId, captionLines,
+    [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab],
   );
 
