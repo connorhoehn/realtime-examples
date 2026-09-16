@@ -97,13 +97,18 @@ export function useChannelPreviews(opts: {
     return out;
   }, [channels, signals]);
 
+  // Not before the token: the gateway answers an anonymous request for a
+  // members-only channel with an EMPTY list (the anonymous dev identity is
+  // not a member), and recording that as "seen" left the row blank until the
+  // next message arrived. A channel is marked seen only once it has answered.
+  const hasToken = !!idToken;
   useEffect(() => {
-    if (stale.length === 0) return;
+    if (stale.length === 0 || !hasToken) return;
     const base = gatewayHttpBase();
     if (!base) return;
     let cancelled = false;
     // Mark first, so a re-render mid-flight does not start the same reads again.
-    for (const ch of stale) seenSignal.current.set(ch, signals.get(ch));
+    const asked = new Map(stale.map((ch) => [ch, signals.get(ch)] as const));
     void Promise.all(
       stale.map(async (ch) => {
         try {
@@ -126,6 +131,7 @@ export function useChannelPreviews(opts: {
         for (const r of results) {
           if (!r) continue;
           const [ch, p] = r;
+          seenSignal.current.set(ch, asked.get(ch));
           if (p) next.set(ch, p);
           else next.delete(ch);
         }
@@ -133,7 +139,7 @@ export function useChannelPreviews(opts: {
       });
     });
     return () => { cancelled = true; };
-  }, [stale, signals, me]);
+  }, [stale, signals, me, hasToken]);
 
   return previews;
 }
