@@ -18,6 +18,25 @@ export interface ConversationRow {
   lastMessageAt: string;
   lastMessagePreview: string;
   lastMessageUserId: string | null;
+  /** This person keeps it at the top of their rail. Theirs alone. */
+  pinned?: boolean;
+  /** ISO: no notifications from this conversation until then. Null/absent: not muted. */
+  mutedUntil?: string | null;
+  /** ISO: they marked it unread from this message onwards. */
+  unreadFrom?: string | null;
+}
+
+/** What a person can change about a conversation of theirs. */
+export interface ConversationStatePatch {
+  pinned?: boolean;
+  muted?: boolean;
+  mutedUntil?: string | null;
+  unreadFrom?: string | null;
+}
+
+/** True while `mutedUntil` is still in the future. */
+export function isMuted(row: Pick<ConversationRow, 'mutedUntil'>): boolean {
+  return !!row.mutedUntil && Date.parse(row.mutedUntil) > Date.now();
 }
 
 const POLL_MS = 20_000;
@@ -35,6 +54,8 @@ function gatewayHttpBase(): string | null {
 
 export function useConversations(idToken: string | null): {
   conversations: ConversationRow[];
+  /** Pin / mute / mark unread, applied locally first so the rail does not lag the click. */
+  patchConversation: (channel: string, patch: ConversationStatePatch) => Promise<void>;
   loading: boolean;
   /**
    * Set when the LAST attempt failed and we have nothing to show for it.
@@ -101,5 +122,40 @@ export function useConversations(idToken: string | null): {
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [tick]);
 
-  return { conversations, loading, error, refresh };
+  const patchConversation = useCallback(async (channel: string, patch: ConversationStatePatch) => {
+    const base = gatewayHttpBase();
+    if (!base) throw new Error('No gateway configured');
+    // Optimistic: the row moves the moment they choose it. A refusal puts it
+    // back by way of the refetch below.
+    setConversations((prev) => prev.map((c) => (c.channel === channel
+      ? {
+          ...c,
+          ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
+          ...(patch.mutedUntil !== undefined
+            ? { mutedUntil: patch.mutedUntil }
+            : patch.muted !== undefined
+              ? { mutedUntil: patch.muted ? new Date(Date.now() + 100 * 365 * 24 * 3600_000).toISOString() : null }
+              : {}),
+          ...(patch.unreadFrom !== undefined ? { unreadFrom: patch.unreadFrom } : {}),
+        }
+      : c)));
+    try {
+      const res = await fetch(`${base}/api/chat/conversations/${encodeURIComponent(channel)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...(idTokenRef.current ? { Authorization: `Bearer ${idTokenRef.current}` } : {}) },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(body.error ?? `The gateway refused (${res.status})`);
+      }
+      const { conversation } = (await res.json()) as { conversation?: ConversationRow };
+      if (conversation) setConversations((prev) => prev.map((c) => (c.channel === channel ? { ...c, ...conversation } : c)));
+    } catch (err) {
+      refresh();
+      throw err;
+    }
+  }, [refresh]);
+
+  return { conversations, patchConversation, loading, error, refresh };
 }
