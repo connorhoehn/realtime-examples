@@ -7,9 +7,25 @@
 // listener here reports each of them; the server's reducer is idempotent, so
 // several tabs and both parties reporting the same frame costs nothing. The
 // one thing no frame carries is a MISSED call: a ring that nobody answered
-// simply stops. So for every invite that targets this person, this hook starts
-// the same sixty-second clock the ringing banner uses and reports `missed`
-// when it runs out with no answer, decline, cancel or end in between.
+// simply stops. So this hook starts the same sixty-second clock the ringing
+// banner uses and reports `missed` when it runs out with no answer, decline,
+// cancel or end in between.
+//
+// That clock runs on BOTH ends of an invite this tab sees:
+//   • an invite aimed at me — I did not pick up;
+//   • an invite I sent myself — nobody picked up. Without this an outgoing
+//     call sat at `ringing` for as long as the row existed (measured: an
+//     eighteen-hour-old shared-hangout row still claiming to ring). `missed`
+//     is the callee's word, but it is also the only outcome that means "this
+//     ring produced no call", and the page already renders it as "No answer"
+//     on the outgoing side; the badge and the Missed lane are both gated on
+//     `direction === 'incoming'`, so reporting it here never badges the
+//     caller for their own unanswered call.
+//
+// The clock only covers rings this tab witnessed. A targeted invite is routed
+// to its targets, so the CALLER's tab never sees its own — HangoutDomain's
+// no-answer handler reports that one, and a caller who closed the tab before
+// either fired is caught by the server's read-time stale-ring resolution.
 
 import { useEffect, useRef } from 'react';
 import type { GatewayMessage } from '../types/gateway';
@@ -69,17 +85,27 @@ export function useCallLogReporter({ onMessage, idToken, userId, ringTtlMs = 60_
         void reportCallEvent(token, event);
       }
 
-      // The missed clock: only for an invite aimed at me, from someone else.
+      // The missed clock: an invite aimed at me (I did not pick up), or one I
+      // sent (nobody picked up). Either way the ring produced no call.
       const me = meRef.current;
       const targets = Array.isArray(d.targetUserIds) ? (d.targetUserIds as unknown[]) : [];
-      if (m.action === 'invite' && me && callerId !== me && targets.includes(me)) {
+      const rungMe = me !== null && callerId !== me && targets.includes(me);
+      const sentByMe = me !== null && callerId === me;
+      if (m.action === 'invite' && me && (rungMe || sentByMe)) {
+        // Whose rows the timeout should name. As the callee, mine. As the
+        // caller, everyone I rang — they missed it too, which is the same
+        // report their own clock would file, and an empty list (the shared
+        // hangout's ambient invite) correctly touches only my own row.
+        const missedTargets = rungMe
+          ? [me]
+          : targets.filter((t): t is string => typeof t === 'string');
         const existing = timers.current.get(callId);
         if (existing) clearTimeout(existing);
         timers.current.set(callId, setTimeout(() => {
           timers.current.delete(callId);
           const t = tokenRef.current;
           if (!t) return;
-          void reportCallEvent(t, { callId, action: 'missed', callerId, targetUserIds: [me], lobbyName, at: new Date().toISOString() });
+          void reportCallEvent(t, { callId, action: 'missed', callerId, targetUserIds: missedTargets, lobbyName, at: new Date().toISOString() });
         }, ringTtlMs));
       } else if (m.action !== 'invite') {
         // Answered, declined, cancelled or ended: it was not missed.

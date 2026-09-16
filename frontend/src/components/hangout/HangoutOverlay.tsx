@@ -73,6 +73,7 @@ import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { ChatPanel, InviteCandidateList, QuoteBlock, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
+import { useJoinedCallLog } from '../../hooks/useJoinedCallLog';
 import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
@@ -829,6 +830,21 @@ function HangoutSessionBody({
     notedVideoUnavailableRef.current = videoUnavailable;
     onNotice?.(videoUnavailable);
   }, [videoUnavailable, onNotice]);
+
+  const { idToken: joinedCallLogToken } = useIdentityContext();
+  // A call you walked into leaves no `call` frame for useCallLogReporter to
+  // overhear — the invite broadcast below is skipped for rooms and for every
+  // joiner — so the session reports its own attendance. Places only; a `dm:`
+  // lobby's ring frames already write both rows.
+  useJoinedCallLog({
+    idToken: joinedCallLogToken,
+    userId: identityUserId,
+    displayName,
+    callId,
+    lobbyName,
+    audioOnly,
+    isJoined,
+  });
 
   // Room mode — register membership with the gateway's RoomService as
   // soon as the session mounts (NOT gated on WHIP/isJoined). Otherwise

@@ -36,6 +36,7 @@ import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import {
   counterpartsOf,
   formatCallDuration,
+  placeLabelOf,
   useCallLog,
   useMissedCallCount,
   type CallLogEntry,
@@ -67,6 +68,10 @@ function relative(iso: string): string {
 
 /** What the row is, in one glyph and one word, the way a phone's log reads. */
 function outcomeLabel(row: CallLogEntry): { glyph: string; label: string; tone: 'danger' | 'neutral' | 'success' | 'warning' } {
+  // A call you walked into. There is no ring to have missed or declined, so
+  // the only thing worth saying is that you were there — the hooked arrow
+  // reads as "went in" rather than as either direction of a ring.
+  if (row.direction === 'joined') return { glyph: '↪', label: 'Joined', tone: 'success' };
   if (row.direction === 'incoming') {
     if (row.outcome === 'missed') return { glyph: '↙', label: 'Missed', tone: 'danger' };
     if (row.outcome === 'declined') return { glyph: '↙', label: 'Declined', tone: 'neutral' };
@@ -123,7 +128,7 @@ function recordingFor(row: CallLogEntry, byLobby: Map<string, LobbyRecording[]>)
 
 export function CallsPage() {
   const { userId, idToken } = useIdentityContext();
-  const { openHangout, callForwarding, setCallForwarding } = useHangoutDomain();
+  const { openHangout, joinRoomBySlug, callForwarding, setCallForwarding } = useHangoutDomain();
   const { toast } = useToast();
   const people = usePeopleDirectory({ includeSelf: true });
   const [lane, setLane] = useState<Lane>('all');
@@ -158,8 +163,18 @@ export function CallsPage() {
   const others = people.filter((p) => p.userId !== userId);
 
   const callBack = (row: CallLogEntry) => {
+    // Calling a PLACE back means walking back into it. A room cannot be
+    // re-entered by lobby name alone — it needs a participant session minted
+    // first, which is the whole job of joinRoomBySlug.
+    if (row.lobbyName.startsWith('room:')) {
+      joinRoomBySlug(row.lobbyName.slice('room:'.length));
+      return;
+    }
+    // Otherwise: the people if the row names any, and the lobby itself when it
+    // does not — the shared hangout re-opened the ordinary way, so it still
+    // announces the arrival the way walking in from the header does.
     const ids = counterpartsOf(row, userId);
-    openHangout(undefined, ids, ids.map((id) => nameOf(id)), row.audioOnly);
+    openHangout(ids.length > 0 ? undefined : row.lobbyName, ids, ids.map((id) => nameOf(id)), row.audioOnly);
   };
 
   return (
@@ -277,7 +292,13 @@ export function CallsPage() {
           </TableHead>
           <TableBody>
             {calls.map((row) => {
-              const who = counterpartsOf(row, userId).map((id) => nameOf(id, id === row.callerId ? row.callerName : undefined)).join(', ') || 'Unknown';
+              // Name the people if there are any, otherwise name the PLACE:
+              // a room call and the shared hangout have no counterpart, and
+              // so did every ambient invite ever logged, which is why this
+              // column used to read "Unknown".
+              const who = counterpartsOf(row, userId).map((id) => nameOf(id, id === row.callerId ? row.callerName : undefined)).join(', ')
+                || placeLabelOf(row.lobbyName)
+                || 'Unknown';
               const o = outcomeLabel(row);
               const rec = recordingFor(row, recordings);
               return (

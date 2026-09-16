@@ -19,6 +19,7 @@
 // typography) is unchanged from the pre-extraction layout.
 
 import { useCallLogReporter } from '../hooks/useCallLogReporter';
+import { reportCallEvent } from '../hooks/useCallLog';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { joinRoom as apiJoinRoom, RoomApiError, useHangoutRooms } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useHangoutMachine, type HangoutPhase } from '../hooks/useHangoutMachine';
@@ -1057,7 +1058,23 @@ export function HangoutDomainOverlays() {
         targetDisplayNames={hangout.targetDisplayNames}
         audioOnly={hangout.audioOnly}
         isJoiner={hangout.isJoiner}
-        onCalleeNoAnswer={(label, call) => toast(`${label || 'They'} didn't answer`, { type: 'info', durationMs: 10000, ...offerVoicemail(label || 'them', call) })}
+        onCalleeNoAnswer={(label, call) => {
+          // A targeted invite is routed to its targets, so the caller's own
+          // tab never sees the frame its call-log clock would key off — this
+          // is the caller's only witness that the ring produced no call.
+          // Without the report the row stays `ringing` for good.
+          if (call && idToken && userId) {
+            void reportCallEvent(idToken, {
+              callId: call.callId,
+              action: 'missed',
+              callerId: userId,
+              targetUserIds: call.targetUserIds,
+              lobbyName: call.lobbyName,
+              at: new Date().toISOString(),
+            });
+          }
+          toast(`${label || 'They'} didn't answer`, { type: 'info', durationMs: 10000, ...offerVoicemail(label || 'them', call) });
+        }}
         onCalleeDeclined={(label, detail) => {
           const who = label || 'They';
           if (detail?.reason === 'dnd') {

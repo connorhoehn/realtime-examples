@@ -10,7 +10,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 export type CallOutcome = 'ringing' | 'answered' | 'missed' | 'declined' | 'cancelled';
-export type CallDirection = 'incoming' | 'outgoing';
+/**
+ * `joined` is a call you walked into — a room, or the shared hangout. It is
+ * aimed at a PLACE, not at a person, so neither ring direction fits it. See
+ * CallLogRepository in platform-api for the same note server-side.
+ */
+export type CallDirection = 'incoming' | 'outgoing' | 'joined';
 export type CallLogFilter = 'all' | 'missed' | 'incoming' | 'outgoing' | 'voicemail';
 
 export interface CallLogEntry {
@@ -36,7 +41,7 @@ export interface CallLogEntry {
 
 export interface CallEventReport {
   callId: string;
-  action: 'invite' | 'accepted' | 'declined' | 'cancelled' | 'ended' | 'missed';
+  action: 'invite' | 'accepted' | 'declined' | 'cancelled' | 'ended' | 'missed' | 'joined';
   callerId: string;
   callerName?: string;
   targetUserIds: string[];
@@ -69,7 +74,33 @@ export function formatCallDuration(ms: number | undefined): string {
 
 /** The other party's id(s), from the row's point of view. */
 export function counterpartsOf(row: CallLogEntry, me: string): string[] {
+  // A call you joined has no counterpart: the place is the other end, and the
+  // people in it came and went. Naming the row's `callerId` here would print
+  // your OWN name in the With column, since a join is reported by the joiner.
+  if (row.direction === 'joined') return row.targetUserIds.filter((id) => id !== me);
   return row.direction === 'outgoing' ? row.targetUserIds.filter((id) => id !== me) : [row.callerId];
+}
+
+export const SHARED_HANGOUT_LOBBY = 'global-hangout';
+
+/** Lobbies anyone may walk into. A `dm:`/`dmg:` lobby is a call between people. */
+export function isPlaceLobby(lobbyName: string): boolean {
+  return lobbyName === SHARED_HANGOUT_LOBBY || lobbyName.startsWith('room:');
+}
+
+/**
+ * What to call the place a call happened in, when there is no person to name.
+ * Derived from the lobby rather than stored on the row: a room's title can be
+ * renamed after the fact and a stored copy would keep showing the old one.
+ */
+export function placeLabelOf(lobbyName: string): string | null {
+  if (lobbyName === SHARED_HANGOUT_LOBBY) return 'Shared hangout';
+  if (lobbyName.startsWith('room:')) {
+    const slug = lobbyName.slice('room:'.length).replace(/[-_]+/g, ' ').trim();
+    if (!slug) return 'Room';
+    return slug.charAt(0).toUpperCase() + slug.slice(1);
+  }
+  return null;
 }
 
 export function useCallLog(idToken: string | null, filter: CallLogFilter): { calls: CallLogEntry[]; loading: boolean; error: string | null; refresh: () => void } {
