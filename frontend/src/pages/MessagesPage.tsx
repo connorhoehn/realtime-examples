@@ -104,6 +104,7 @@ import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { isMuted, useConversations } from '../hooks/useConversations';
 import { channelOf, findTeamChannel, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
+import { useJumpToMessage } from '../hooks/useJumpToMessage';
 import { useChat } from '../hooks/useChat';
 import { useForwardMessage, type ForwardableMessage } from '../hooks/useForwardMessage';
 import { ForwardMessageDialog } from '../components/social/ForwardMessageDialog';
@@ -1456,31 +1457,10 @@ function MessagesPageBody() {
     hangout.callUsers(callTargets, audioOnly);
   }, [hangout, callTargets, peerCall, roomSlug]);
 
-  // Jumping to a message is two things, and only one of them is scrolling:
-  // you also have to be told WHICH message you landed on, or arriving in the
-  // middle of a transcript is indistinguishable from having scrolled there
-  // yourself. The highlight is owned here rather than by ChatPanel so the
-  // panel keeps no timer of its own.
-  const [highlighted, setHighlighted] = useState<string | null>(null);
-  const highlightTimer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
-  }, []);
-
-  const jumpToMessage = useCallback((messageId: string) => {
-    if (!messageId) return;
-    setHighlighted(messageId);
-    if (highlightTimer.current) window.clearTimeout(highlightTimer.current);
-    highlightTimer.current = window.setTimeout(() => setHighlighted(null), 2000);
-    // Next frame: coming from another view, the transcript is still hidden
-    // when this runs, and a hidden element has no position to scroll to.
-    window.requestAnimationFrame(() => {
-      const escaped = window.CSS?.escape ? window.CSS.escape(messageId) : messageId;
-      document
-        .querySelector(`[data-testid="dm-thread-chat"] [data-message-id="${escaped}"]`)
-        ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    });
-  }, []);
+  // `dm-thread-chat` is ConversationSurface's own `${testId}-chat` pane — the
+  // transcript, not the tab strip or the Pinned list beside it, so a jump
+  // cannot land on a copy of the message in another view.
+  const { jumpToMessage, highlightedMessageId: highlighted } = useJumpToMessage('dm-thread-chat');
 
   // `?jump=<messageId>` — a link that lands ON a message. The Activity feed's
   // run rows and the run panel's "Open chat" carry the card's id when they

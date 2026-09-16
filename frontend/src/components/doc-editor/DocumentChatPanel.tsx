@@ -94,7 +94,8 @@ import { isDmChatChannel } from '../../lib/dmChannel';
 import { useForwardMessage, type ForwardableMessage } from '../../hooks/useForwardMessage';
 import { ForwardMessageDialog } from '../social/ForwardMessageDialog';
 import type { ConversationItem } from '@connorhoehn/ui-components';
-import { useChatReadReceipts, useReactions } from '@connorhoehn/realtime-modules/client';
+import { useChatReadReceipts, useGatewayOptional, usePins, useReactions, type UsePinsResult } from '@connorhoehn/realtime-modules/client';
+import { useJumpToMessage } from '../../hooks/useJumpToMessage';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 import type { ConnectionState, GatewayMessage } from '../../types/gateway';
@@ -309,22 +310,7 @@ function ForwardFromDocumentChat({
   );
 }
 
-/**
- * The live half. Split out so the hooks below only ever run when there IS a
- * channel to run them against — `useChat` joins on mount, and a join with an
- * empty channel is a frame the gateway rejects.
- */
-function RoomChatThread({
-  channel,
-  sendMessage,
-  onMessage,
-  connectionState,
-  displayName,
-  userId,
-  avatarUrl,
-  documentId,
-  idToken,
-}: {
+interface RoomChatThreadProps {
   channel: string;
   documentId?: string;
   idToken?: string | null;
@@ -334,7 +320,51 @@ function RoomChatThread({
   displayName: string;
   userId?: string;
   avatarUrl?: string;
-}) {
+}
+
+/**
+ * The live half. Split out so the hooks below only ever run when there IS a
+ * channel to run them against — `useChat` joins on mount, and a join with an
+ * empty channel is a frame the gateway rejects.
+ *
+ * ## Why pins arrive as a prop
+ *
+ * `usePins` is the only thing this panel needs that reaches for
+ * GatewayContext and THROWS without it — the socket-carrying hooks beside it
+ * (`useReactions`, `useChatReadReceipts`) all take their transport as an
+ * argument. The provider is mounted at the app root, so it is there wherever
+ * this panel really renders and absent only in a bare subtree: a preview,
+ * this panel's own tests. Rather than give the panel a hidden context
+ * dependency that crashes those, the hook is called behind a component
+ * boundary — the same way `ForwardFromDocumentChat` above makes a polling
+ * hook conditional — and a thread with no gateway gets pins it cannot change
+ * rather than no thread at all.
+ */
+function RoomChatThread(props: RoomChatThreadProps) {
+  return useGatewayOptional()
+    ? <PinnedRoomChatThread {...props} />
+    : <RoomChatThreadBody {...props} pins={null} />;
+}
+
+function PinnedRoomChatThread(props: RoomChatThreadProps) {
+  // Pins are channel state served by the gateway's REST half, which is not
+  // this app's business to know how to call. Same hook, same channel key, as
+  // the chat page — see the note on `onTogglePin` for where they show up.
+  return <RoomChatThreadBody {...props} pins={usePins(props.channel)} />;
+}
+
+function RoomChatThreadBody({
+  pins,
+  channel,
+  sendMessage,
+  onMessage,
+  connectionState,
+  displayName,
+  userId,
+  avatarUrl,
+  documentId,
+  idToken,
+}: RoomChatThreadProps & { pins: UsePinsResult | null }) {
   // The app adapter, not the library hook directly: it rides
   // realtime-modules' useChat for the wire protocol and adds the three things
   // this panel would otherwise get wrong — sender displayName/avatar on
@@ -587,6 +617,14 @@ function RoomChatThread({
       : m)),
     [chat.messages, people],
   );
+  // A reply renders as a quote of what it answers, and ChatPanel only makes
+  // that quote a control when it is given somewhere to go — so without this
+  // the document's conversation drew the quote and nothing happened when you
+  // pressed it. Scoped by ref rather than by testid: the editor page can have
+  // this panel docked in one place and floating in another, and a jump has to
+  // land in the transcript the quote was clicked in.
+  const threadRef = useRef<HTMLDivElement>(null);
+  const { jumpToMessage, highlightedMessageId } = useJumpToMessage(threadRef);
   const [addToChat, setAddToChat] = useState<{ open: boolean; preselected: string[] }>({ open: false, preselected: [] });
   const addToChatPeople = useMemo(
     () => people
@@ -608,6 +646,14 @@ function RoomChatThread({
       })
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not create a share link', { type: 'error' }));
   }, [idToken, toastApi]);
+  // The composed file, opened for saving. A card in a document's conversation
+  // offered every other action on a recording and not this one, which made
+  // the same card mean different things in two places.
+  const downloadRecording = useCallback((recordingId: string) => {
+    const url = recordingCards.detailFor(recordingId)?.composedUrl;
+    if (url) window.open(url, '_blank', 'noopener');
+    else toastApi?.toast('The composed video is not available yet.', { type: 'error' });
+  }, [recordingCards, toastApi]);
   const toastNotify = useCallback(
     (message: string, type: 'success' | 'info' | 'error') => toastApi?.toast(message, { type }),
     [toastApi],
@@ -709,7 +755,7 @@ function RoomChatThread({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">
+    <div ref={threadRef} className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">
       <ChatPanel
         fill
         // The header above names the conversation; the panel's own "Chat (n)"
@@ -736,9 +782,27 @@ function RoomChatThread({
         onToggleReaction={handleToggleReaction}
         readReceipts={namedReceipts}
         readReceiptsEnabled={readReceipts.enabled}
+        onJumpToMessage={jumpToMessage}
+        highlightedMessageId={highlightedMessageId}
+        // Pinning is how a decision in a long thread stays findable after it
+        // has scrolled away. This panel has no Pinned tab of its own — that is
+        // ConversationSurface, which the chat page wraps its transcript in and
+        // this one does not — so a pin shows up HERE as the marker ChatPanel
+        // draws on the message, and in full on the chat page's Pinned tab for
+        // the same channel, which is the same `room:<slug>` this panel joined.
+        {...(pins ? {
+          pinnedMessageIds: pins.pinnedIds,
+          onTogglePin: (m: { id?: string; content: string; displayName?: string }) => {
+            const messageId = m.id ?? '';
+            if (!messageId) return;
+            if (pins.pinnedIds.has(messageId)) void pins.unpin(messageId);
+            else void pins.pin({ messageId, text: m.content, author: m.displayName ?? 'Unknown' });
+          },
+        } : {})}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}
+        onDownloadRecording={downloadRecording}
         onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
         onManageRecordingExpiry={setExpiryRecordingId}
         recordingStatus={recordingCards.statusFor}
