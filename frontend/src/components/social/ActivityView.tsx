@@ -68,7 +68,7 @@ import {
   Spinner,
   Stack,
   TONE_SOFT,
-  formatChatTime,
+  conversationStamp,
   fullTimestampLabel,
 } from '@connorhoehn/ui-components';
 import type {
@@ -155,26 +155,11 @@ const OUTCOME: Record<ActivityOutcome, Face> = {
  * beyond it. Never a phrase — "3 days ago" costs a reader arithmetic and gets
  * stale in place, and a right-aligned column of them cannot be scanned.
  *
- * `now` is injectable for the same reason `dayLabel`'s is: the whole point of
- * this function is that its answer changes at midnight.
+ * The rail's rows want exactly this, so the rule lives in the library and this
+ * is a name for it, not a second copy. Re-exported because the suite and the
+ * feed both call it by this name.
  */
-export function feedStamp(iso: string, now: Date = new Date()): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const midnight = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
-  // Whole local days apart, measured midnight to midnight so a DST shift
-  // inside the interval cannot round it off by one.
-  const days = Math.round((midnight(now) - midnight(d)) / 86_400_000);
-  if (days === 0) return formatChatTime(iso);
-  if (days === 1) return 'Yesterday';
-  if (days > 1 && days < 7) return d.toLocaleDateString(undefined, { weekday: 'short' });
-  const sameYear = d.getFullYear() === now.getFullYear();
-  return d.toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'numeric',
-    ...(sameYear ? {} : { year: '2-digit' }),
-  });
-}
+export const feedStamp = conversationStamp;
 
 /**
  * Where a row happened, when it carries no `meta` of its own — line two is
