@@ -434,4 +434,30 @@ ct --table-name "${PREFIX}hangout-room-members" \
    --key-schema AttributeName=roomId,KeyType=HASH AttributeName=userId,KeyType=RANGE \
    --global-secondary-indexes '[{"IndexName":"userId-roomId-index","KeySchema":[{"AttributeName":"userId","KeyType":"HASH"},{"AttributeName":"roomId","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
 
+# ── Teams and their channels ──────────────────────────────────────────
+# A team is a named group of people; a channel is a conversation inside
+# it, and a channel IS a hangout room (chat channel `room:<slug>`), so
+# channels inherit the room's chat, membership mirroring, calls and
+# recordings rather than re-implementing any of it.
+#
+# teams — PK orgId so one tenant's teams are one Query; orgId-slug-index
+# resolves the human-friendly slug and enforces per-org slug uniqueness.
+ct --table-name "${PREFIX}teams" \
+   --attribute-definitions AttributeName=orgId,AttributeType=S AttributeName=teamId,AttributeType=S AttributeName=slug,AttributeType=S \
+   --key-schema AttributeName=orgId,KeyType=HASH AttributeName=teamId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"orgId-slug-index","KeySchema":[{"AttributeName":"orgId","KeyType":"HASH"},{"AttributeName":"slug","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# team-members — PK teamId so a team's roster is one Query; userId-index
+# makes "my teams" (which feeds the whole rail) a single Query rather
+# than a scan across every team in the org.
+ct --table-name "${PREFIX}team-members" \
+   --attribute-definitions AttributeName=teamId,AttributeType=S AttributeName=userId,AttributeType=S \
+   --key-schema AttributeName=teamId,KeyType=HASH AttributeName=userId,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"userId-index","KeySchema":[{"AttributeName":"userId","KeyType":"HASH"}],"Projection":{"ProjectionType":"ALL"}}]'
+
+# A team's channels are the hangout rooms carrying its teamId. Added to
+# the EXISTING table via add_gsi so a store seeded before teams existed
+# gains the index instead of silently 500ing every channel list.
+add_gsi "${PREFIX}hangout-rooms" teamId teamId-index
+
 echo "All tables ready"
