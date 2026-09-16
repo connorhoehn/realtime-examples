@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -571,6 +571,13 @@ export default function DocumentChatPanel({
   start,
 }: DocumentChatPanelProps) {
   const openFullChat = useNavigateOptional();
+  // Who is in the room's conversation, for the docked header's count — the
+  // meeting-chat pane's "3 members" — named in the tooltip.
+  const headerMembership = useChatMembers(channel ?? null);
+  const headerPeople = usePeopleDirectory({ includeSelf: true });
+  const memberNames = headerMembership.members
+    .map((m) => headerPeople.find((p) => p.userId === m.userId)?.displayName ?? (m.userId === userId ? 'You' : m.userId))
+    .join(', ');
   const body = (
     <>
       {/* In the explorer's column (`fill`) the column's own tab already names
@@ -593,6 +600,11 @@ export default function DocumentChatPanel({
             <>
               {participants && participants.length > 0 && (
                 <PresenceAvatars users={participants.map((p) => ({ id: p.userId, name: p.displayName, color: p.color, avatarUrl: p.avatarUrl, online: true }))} maxVisible={4} size={24} />
+              )}
+              {channel && !headerMembership.open && headerMembership.members.length > 0 && (
+                <Chip tone="neutral" size="sm" title={memberNames} data-testid="document-chat-member-count">
+                  {headerMembership.members.length} {headerMembership.members.length === 1 ? 'member' : 'members'}
+                </Chip>
               )}
               {channel && (
                 <IconButton
