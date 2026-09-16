@@ -60,3 +60,13 @@ describe('useChatMembers', () => {
     expect(dmMemberIds('room:x')).toEqual([]);
   });
 });
+
+describe('useChatMembers removed', () => {
+  it('flags the channel the gateway removed this connection from', () => {
+    const h = harness();
+    const { result } = renderHook(() => useChatMembers('room:design'), { wrapper: h.wrapper });
+    expect(result.current.removed).toBe(false);
+    act(() => h.emit({ type: 'chat', action: 'removed', channel: 'room:design', byUserId: 'eve', timestamp: 'now' }));
+    expect(result.current.removed).toBe(true);
+  });
+});

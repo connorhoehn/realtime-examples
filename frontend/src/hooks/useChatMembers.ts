@@ -34,6 +34,8 @@ export interface ChatMembership {
   open: boolean;
   loading: boolean;
   isMember: (userId: string) => boolean;
+  /** The gateway told this connection it was removed from the channel: drop the thread, say so. */
+  removed: boolean;
   addMembers: (userIds: string[], history: MembershipHistoryChoice, names?: Record<string, string>) => Promise<void>;
   removeMember: (userId: string, name?: string) => Promise<void>;
   refresh: () => void;
@@ -60,6 +62,7 @@ export function dmMemberIds(channel: string): string[] {
 export function useChatMembers(channel: string | null): ChatMembership {
   const socket = useWebSocketContextOptional();
   const [state, setState] = useState<{ channel: string | null; members: ChatMemberRow[]; open: boolean; loaded: boolean }>({ channel, members: [], open: true, loaded: false });
+  const [removedOn, setRemovedOn] = useState<string | null>(null);
   const pending = useRef<Array<{ resolve: () => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>>([]);
 
   const settle = useCallback((err?: Error) => {
@@ -99,6 +102,7 @@ export function useChatMembers(channel: string | null): ChatMembership {
         return;
       }
       if ((f.type ?? f.service) !== 'chat') return;
+      if (f.action === 'removed') { setRemovedOn(channel); return; }
       if (f.action === 'members' || f.action === 'membersUpdated') {
         setState({ channel, members: Array.isArray(f.members) ? f.members : [], open: f.open === true, loaded: true });
         if (f.action === 'membersUpdated') settle();
@@ -151,6 +155,7 @@ export function useChatMembers(channel: string | null): ChatMembership {
     open: state.open,
     loading: !!channel && !state.loaded,
     isMember,
+    removed: removedOn !== null && removedOn === channel,
     addMembers,
     removeMember,
     refresh: ask,

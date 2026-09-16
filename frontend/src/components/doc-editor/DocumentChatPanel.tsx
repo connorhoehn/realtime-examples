@@ -512,7 +512,11 @@ function RoomChatThread({
         onLoadMore={handleLoadMore}
         hasMore={hasMore}
         loadingMore={loadingMore}
-        composer={
+        composer={membership.removed ? (
+          <Banner variant="warning" layout="stacked" data-testid="document-chat-removed">
+            You were removed from this conversation. What is said here from now on is not yours to see.
+          </Banner>
+        ) : (
           <RichChatSurface
             channel={channel}
             onSend={handleSend}
@@ -524,7 +528,7 @@ function RoomChatThread({
             commands={composerCommands}
             data-testid="document-chat-composer"
           />
-        }
+        )}
       />
       <AddToChatDialog
         open={addToChat.open}

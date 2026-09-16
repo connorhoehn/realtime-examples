@@ -1996,6 +1996,13 @@ function MessagesPageBody() {
     [membership.members, peopleById, identity.userId, identity.displayName],
   );
   const canManageMembers = membership.open || membership.members.some((m) => m.userId === identity.userId && m.role === 'owner');
+  // Removed while sitting in the thread: the gateway has already stopped the
+  // messages; the page says so and goes home rather than showing a frozen room.
+  useEffect(() => {
+    if (!membership.removed || !activeChannel) return;
+    toastApi?.toast(`You were removed from #${channelLabel(activeChannel)}.`, { type: 'error' });
+    navigate('/social/chat');
+  }, [membership.removed, activeChannel, toastApi, navigate]);
   const removeMember = useCallback((userId: string) => {
     membership.removeMember(userId, peopleById.get(userId)?.displayName).catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not remove them', { type: 'error' }));
   }, [membership, toastApi]);
