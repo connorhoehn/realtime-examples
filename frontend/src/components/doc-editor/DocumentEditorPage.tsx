@@ -63,6 +63,7 @@ import { conversationPath } from '../../chat/conversationPath';
 import { useDocumentAsideOptional } from './explorer/documentAside';
 import DocumentRoomBubbles from './DocumentRoomBubbles';
 import DocumentHeader from './DocumentHeader';
+import DocumentAutomationsModal from './automation/DocumentAutomationsModal';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
 import { ChatIcon, DockedAside, FloatingCard, PinnedSlot, useToastOptional } from '@connorhoehn/ui-components';
@@ -1023,6 +1024,8 @@ function DocumentEditorPageBody({
   // ------ Focus tracking + jump-to-user ------------------------------------
 
   const [showWorkItems, setShowWorkItems] = useState(false);
+  // Doc bots: an instruction on a cadence, reviewed as suggestions.
+  const [automationsOpen, setAutomationsOpen] = useState(false);
   const [focusedSectionId, setFocusedSectionId] = useState<string | null>(null);
   /**
    * Everyone who can be MENTIONED — which is not the same as everyone here.
@@ -2169,6 +2172,11 @@ function DocumentEditorPageBody({
           full page's business. */}
       {!embedded && <DocumentHeader
         extraMenuItems={[
+          {
+            id: 'automations',
+            label: 'Automations…',
+            onSelect: () => setAutomationsOpen(true),
+          },
           ...shareDestinations.map((d) => ({
             id: `share-to-${d.channel}`,
             label: `Share to ${d.label}`,
@@ -2844,6 +2852,17 @@ function DocumentEditorPageBody({
           documentId={documentId}
           idToken={idToken}
           participants={participants}
+        />
+      )}
+
+      {automationsOpen && (
+        <DocumentAutomationsModal
+          open
+          onClose={() => setAutomationsOpen(false)}
+          documentId={documentId}
+          documentTitle={meta?.title}
+          idToken={idToken}
+          requestedByName={displayName}
         />
       )}
 
