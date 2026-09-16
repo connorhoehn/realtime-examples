@@ -410,7 +410,11 @@ export function useChat(options: UseChatOptions): UseChatReturn {
   const editMessage = useCallback((messageId: string, content: string) => {
     const text = content.trim();
     if (!messageId || !text) return;
-    sendMessageRef.current({ service: 'chat', action: 'edit', channel: currentChannelRef.current, messageId, message: text });
+    // The thread renders the composer's rich body (`metadata.html`) over the
+    // plain text, so an edit that only changed `message` kept showing the old
+    // words. The inline editor is plain text: send the html to match.
+    const html = `<p>${text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>')}</p>`;
+    sendMessageRef.current({ service: 'chat', action: 'edit', channel: currentChannelRef.current, messageId, message: text, metadata: { html } });
   }, []);
   const deleteMessage = useCallback((messageId: string) => {
     if (!messageId) return;

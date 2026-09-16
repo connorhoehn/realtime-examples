@@ -428,7 +428,7 @@ describe('edit and delete your own message', () => {
     const h = makeChatHarness({ currentChannel: 'room:design' });
     const { result } = renderHook(() => useChat(h.opts), { wrapper: h.wrapper });
     act(() => result.current.editMessage('m1', '  fixed text  '));
-    expect(h.sendMessage).toHaveBeenCalledWith({ service: 'chat', action: 'edit', channel: 'room:design', messageId: 'm1', message: 'fixed text' });
+    expect(h.sendMessage).toHaveBeenCalledWith({ service: 'chat', action: 'edit', channel: 'room:design', messageId: 'm1', message: 'fixed text', metadata: { html: '<p>fixed text</p>' } });
     act(() => result.current.deleteMessage('m1'));
     expect(h.sendMessage).toHaveBeenCalledWith({ service: 'chat', action: 'delete', channel: 'room:design', messageId: 'm1' });
   });
