@@ -259,6 +259,30 @@ class DistributedWebSocketServer {
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
     _conversationsStore: DdbConversationsStore | null;
+
+    /**
+     * One chat notification per recipient other than the sender — the shape
+     * MessagesPage's unread counting reads (`type: 'chat'`, `channel`).
+     */
+    _notifyChatMembers(info: { channel: string; members: string[]; message: any }, failLabel: string): void {
+        const sender = info.message?.userId as string | undefined;
+        const senderName = (info.message?.metadata as any)?.displayName ?? sender ?? 'Someone';
+        const preview = String(info.message?.message ?? '').slice(0, 120);
+        const notificationService: any = this.services?.get?.('notification');
+        if (!notificationService?.notifyUser) return;
+        for (const member of info.members) {
+            if (!member || member === sender) continue;
+            void Promise.resolve(notificationService.notifyUser(member, {
+                type: 'chat',
+                title: senderName,
+                body: preview,
+                channel: info.channel,
+                payload: { fromUserId: sender ?? null, channel: info.channel },
+            })).catch((err: any) => {
+                this.logger.warn(failLabel, { member, error: err?.message });
+            });
+        }
+    }
     // Durable reactions on messages + the channel pin index. Both are chat
     // state that outlives the connection that set it; both are read back by
     // HTTP routes as well as by the reaction service's replay-on-subscribe.
@@ -870,23 +894,19 @@ class DistributedWebSocketServer {
                 },
                 onDmMessage: (info: { channel: string; members: string[]; message: any }) => {
                     void this._conversationsStore?.recordMessage(info).catch(() => { /* logged inside */ });
+                    this._notifyChatMembers(info, 'dm notification failed');
+                },
+                // Rooms and named channels (realtime-modules >= 0.46.2): the
+                // same notification for a closed channel's members / an open
+                // channel's subscribers, sender excluded by the service, so a
+                // member who is not looking gets an unread count and the
+                // rail re-sorts — the way a dm always did. The conversations
+                // index is written too, for the row's preview and recency.
+                onChannelMessage: (info: { channel: string; members: string[]; message: any }) => {
                     const sender = info.message?.userId as string | undefined;
-                    const senderName = (info.message?.metadata as any)?.displayName ?? sender ?? 'Someone';
-                    const preview = String(info.message?.message ?? '').slice(0, 120);
-                    const notificationService: any = this.services?.get?.('notification');
-                    if (!notificationService?.notifyUser) return;
-                    for (const member of info.members) {
-                        if (!member || member === sender) continue;
-                        void Promise.resolve(notificationService.notifyUser(member, {
-                            type: 'chat',
-                            title: senderName,
-                            body: preview,
-                            channel: info.channel,
-                            payload: { fromUserId: sender ?? null, channel: info.channel },
-                        })).catch((err: any) => {
-                            this.logger.warn('dm notification failed', { member, error: err?.message });
-                        });
-                    }
+                    const indexed = { ...info, members: Array.from(new Set([...(sender ? [sender] : []), ...info.members])) };
+                    void this._conversationsStore?.recordMessage(indexed).catch(() => { /* logged inside */ });
+                    this._notifyChatMembers(info, 'channel notification failed');
                 },
             });
             this.services.set('chat', chatService);
