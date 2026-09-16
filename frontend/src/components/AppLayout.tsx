@@ -530,11 +530,17 @@ function AppLayoutInner({
    * to the shell — a page cannot un-pad a container it does not render.
    */
   const [fullBleed, setFullBleed] = useState(false);
-  // Where the global nav's first tab starts: the brand box (24px inset +
-  // 156px of "WebSocket Gateway") plus the header's 16px gap. Window-anchored,
-  // so it is the same at every sidebar width. The section band below uses it
-  // as a floor so it can never out-dent the row it belongs under.
-  const GLOBAL_NAV_LEFT = 196;
+  // The section band starts at the HEADER'S OWN left edge — the same 24px
+  // inset the brand sits at — not under the global nav's first tab.
+  //
+  // It used to sit at 196px — where the global nav's first tab starts, being
+  // the brand box plus the header's gap — on the theory that a band belongs
+  // under the row it descends from. On screen that reads as a mistake rather than a
+  // hierarchy: "Chat / Calls / Contacts" floats ~170px in from every edge in
+  // the window, aligned with nothing above it, nothing below it, and nothing
+  // in the rail it sits over. Operator, looking at it: "there is still weird
+  // padding. i need the chat calls, et al moved over to the left."
+  const SUBNAV_LEFT = 24;
   const SIDEBAR_COLLAPSED_WIDTH = 56;
   const SIDEBAR_OPEN_WIDTH = 260;
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
@@ -638,10 +644,9 @@ function AppLayoutInner({
         toastRegion={null}
         headerHeight={HEADER_H}
         subheaderHeight={SUBNAV_H}
-        // The band's tabs share a left edge with the header's own nav — the
-        // only alignment that holds at every sidebar width (see the note on
-        // NavTabs below).
-        subheaderInset={GLOBAL_NAV_LEFT}
+        // The band's tabs share a left edge with the header's own padding, so
+        // the brand, the section tabs and the page all start on one line.
+        subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
         sidebarClassName={sidebarOpen ? 'p-4' : 'py-2'}
         // Full-bleed drops the padding and the stack gap: an infinite canvas

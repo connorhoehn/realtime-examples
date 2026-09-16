@@ -107,12 +107,18 @@ describe('the 53px header contract', () => {
 describe('the two nav rows share a left edge', () => {
   const appLayout = read('../AppLayout.tsx');
 
-  it('anchors the section band to the global nav’s left edge, unconditionally', () => {
+  it('anchors the section band to the header’s own left edge, unconditionally', () => {
     // The shell's `subheaderInset` is a window-anchored inset, not a function
     // of the sidebar width — collapsing the sidebar must not move the band.
-    expect(appLayout).toContain('const GLOBAL_NAV_LEFT = 196;');
-    expect(appLayout).toContain('subheaderInset={GLOBAL_NAV_LEFT}');
-    expect(appLayout).not.toContain('GLOBAL_NAV_LEFT - SIDEBAR_WIDTH');
+    //
+    // The number changed from 196 (under the global nav's first tab) to 24
+    // (the header's own padding, where the brand starts). At 196 the band
+    // floated in from every edge, aligned with nothing below it and nothing
+    // in the rail it sits over; the operator read it as broken padding. What
+    // this test protects is that it is a CONSTANT, not that it is 196.
+    expect(appLayout).toContain('const SUBNAV_LEFT = 24;');
+    expect(appLayout).toContain('subheaderInset={SUBNAV_LEFT}');
+    expect(appLayout).not.toContain('SUBNAV_LEFT - SIDEBAR_WIDTH');
   });
 
   it('measures the band at 36px total, border included', () => {

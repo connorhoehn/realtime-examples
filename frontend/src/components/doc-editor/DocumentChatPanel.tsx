@@ -557,6 +557,13 @@ function RoomChatThread({
         onTyping={chat.setTyping}
         disabled={disconnected}
         currentUserId={viewerId}
+        // A document's conversation is a CHANNEL — many small threads about
+        // one page, arriving over days — so it threads and keeps every post
+        // in line, exactly as the chat page's channels do. The call chat does
+        // not, and should not: a call's chat is one conversation that lasts
+        // an hour, and Teams leaves meeting chat flat for the same reason.
+        threaded
+        alignOwnMessages={false}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
         onEditMessage={(m, text) => { if (m.id) chat.editMessage(m.id, text); }}
