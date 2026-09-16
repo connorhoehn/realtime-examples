@@ -233,6 +233,17 @@ ct --table-name "${PREFIX}video-recording-share-links" \
    --attribute-definitions AttributeName=shareToken,AttributeType=S \
    --key-schema AttributeName=shareToken,KeyType=HASH
 
+# Expiry — the `ttl` attribute (epoch seconds) is when DynamoDB drops the row,
+# which is when the recording expires ("Set to expire" on the chat card). Set
+# once per recording by platform-api's putRecording (RECORDING_RETENTION_DAYS),
+# changed by PATCH /api/recordings/:id/expiry. Enabling TTL is idempotent;
+# already-enabled and table-absent both print an error that is swallowed.
+for t in video-call-recordings video-call-recording-participants video-recording-share-links; do
+  aws dynamodb update-time-to-live $EP \
+    --table-name "${PREFIX}${t}" \
+    --time-to-live-specification "Enabled=true,AttributeName=ttl" >/dev/null 2>&1 || true
+done
+
 # `assignee` holds the HUMAN LABEL ("Alice Chen"); `assigneeId` holds the auth
 # subject ("dev-alice"). GET /api/items/mine is keyed on the id index — keying
 # it on the label index is what left the cross-document task lane structurally
