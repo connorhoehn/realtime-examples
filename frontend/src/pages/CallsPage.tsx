@@ -71,7 +71,12 @@ function outcomeLabel(row: CallLogEntry): { glyph: string; label: string; tone: 
   // A call you walked into. There is no ring to have missed or declined, so
   // the only thing worth saying is that you were there — the hooked arrow
   // reads as "went in" rather than as either direction of a ring.
-  if (row.direction === 'joined') return { glyph: '↪', label: 'Joined', tone: 'success' };
+  //
+  // U+FE0E is load-bearing: U+21AA has an emoji presentation and macOS picks
+  // it by default, so the bare character rendered as a full-colour ↪️ in a
+  // grey box beside the plain ↗ and ↙ of every other row. The variation
+  // selector asks for the text form, which is what the column is made of.
+  if (row.direction === 'joined') return { glyph: '↪\uFE0E', label: 'Joined', tone: 'success' };
   if (row.direction === 'incoming') {
     if (row.outcome === 'missed') return { glyph: '↙', label: 'Missed', tone: 'danger' };
     if (row.outcome === 'declined') return { glyph: '↙', label: 'Declined', tone: 'neutral' };
