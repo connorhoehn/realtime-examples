@@ -239,7 +239,14 @@ function ActivityRow({
       <span
         data-line="secondary"
         title={secondary}
-        className={cx(ONE_LINE, 'text-[11.5px] leading-snug text-text-secondary')}
+        className={cx(
+          ONE_LINE,
+          'text-[11.5px] leading-snug',
+          // The producer's error message, read as ordinary metadata when it was
+          // the same grey as "Document agent edit · asked by Bob". It is the
+          // one line on a failed row that says what went wrong.
+          item.outcome === 'failed' ? 'text-danger-fg' : 'text-text-secondary',
+        )}
       >
         {secondary}
       </span>

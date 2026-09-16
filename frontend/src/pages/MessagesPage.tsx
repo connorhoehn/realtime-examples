@@ -52,6 +52,7 @@ import {
   type ComposerCommand,
 } from '@connorhoehn/ui-components/social';
 import { buildAppChatCommands } from '../chat/commands';
+import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import { buildAppSidePanelRenderers, runPanelFullPagePath } from '../chat/sidePanels';
 import { conversationPath } from '../chat/conversationPath';
@@ -1650,9 +1651,18 @@ function MessagesPageBody() {
   }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
 
   const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
-    if (parseChatCommand(content, commands)) {
+    const parsed = parseChatCommand(content, commands);
+    if (parsed) {
       setReplyTo(null);
-      void runCommand(content, { ...commandScopeCtx, ...(command?.argument ? { argument: command.argument } : {}) })
+      // A picked argument wins outright. Absent one, the draft may still
+      // name its document the OTHER way this composer offers: a `#Title`
+      // reference typed inline rather than chosen from the command's own
+      // menu. `extra.documents` is exactly what `RichChatSurface` carries
+      // for those — see `commandArgumentFromMessageDocuments`'s own comment
+      // for why a menu pick and a mention pick otherwise land differently.
+      const argument = command?.argument
+        ?? commandArgumentFromMessageDocuments(parsed.argumentText, extra?.documents as Array<{ id: string; label: string }> | undefined);
+      void runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
         .then((outcome) => { if (outcome) postOutcome(outcome, content, extra); })
         .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
       return;

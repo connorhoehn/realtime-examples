@@ -121,22 +121,65 @@ function relativeDay(iso: string): string {
 }
 
 /**
- * Resolves the document a command was aimed at: the picked argument first,
- * then the best title match for the typed text. Throws, in the words the
- * toast shows, when there is nothing to aim at.
+ * Resolves the document a command was aimed at.
+ *
+ * A picked argument is resolved by id ONLY, and never falls back to a title
+ * guess — a menu pick that no longer resolves is a "this document is gone"
+ * problem, not a "go search the raw text" one. `ctx.argumentText` for a pick
+ * is just the row's label, echoed back into the composer text so the command
+ * still parses (see `openCommand`'s and `RichChatSurface`'s pick paths); it
+ * is never a second source of truth once an id was handed over.
+ *
+ * Only when nothing was picked — free text after the trigger — does this
+ * fall back to matching that text against titles.
  */
 export function resolveDocumentArgument(deps: AppChatCommandDeps, ctx: Pick<ChatCommandContext, 'argument' | 'argumentText'>, verb: string): DocumentInfo {
   const documents = deps.docsDomain?.documents ?? [];
   if (ctx.argument) {
     const picked = documents.find((d) => d.id === ctx.argument!.id);
     if (picked) return picked;
+    // The id came from a menu (or a `#` reference resolved to one, see
+    // `commandArgumentFromMessageDocuments`) — it is a real document that is
+    // no longer in the list, not a typo. Say so in those words; searching
+    // its LABEL against titles would be guessing with someone else's pick.
+    throw new Error(`"${ctx.argument.label}" is not here anymore — pick another from the ${verb} menu`);
   }
   const text = ctx.argumentText.trim();
   if (!text) throw new Error(`Say which document to ${verb}: pick one from the menu or type its name`);
   const exact = documents.find((d) => d.title.toLowerCase() === text.toLowerCase());
   const match = exact ?? searchDocuments(documents, text, 1)[0];
-  if (!match) throw new Error(`No document called "${text}"`);
-  return match;
+  if (match) return match;
+  // A leading "#" is what the composer's OWN `#document` reference renders
+  // as plain text (RichChatComposer's `docref` node) — typing one instead of
+  // picking from this command's own menu leaves no id behind, and no title
+  // starts with "#". Naming that mismatch beats a bare "no such thing".
+  if (text.startsWith('#')) {
+    throw new Error(`No document called "${text}" — documents don't take a "#": pick one from the ${verb} menu, or type its title`);
+  }
+  throw new Error(`No document called "${text}"`);
+}
+
+/**
+ * The argument a sent command should carry when its OWN menu was bypassed in
+ * favour of the composer's inline `#document` reference — `/open #Roadmap`,
+ * typed through the message-body mention rather than picked from `/open`'s
+ * own argument menu. `RichChatComposer` does not know the two are the same
+ * gesture (the mention is a plain text reference, not a command pick), so
+ * `ComposedMessage.command.argument` comes back empty even though exactly
+ * one document was referenced and it IS the whole argument.
+ *
+ * Only fires when the referenced document is the argument text verbatim
+ * (`#<label>`, nothing else) — a `#Roadmap` sitting inside a longer typed
+ * instruction is not a stand-in for the whole argument, and is left for the
+ * command to read as free text.
+ */
+export function commandArgumentFromMessageDocuments(
+  argumentText: string,
+  documents: ReadonlyArray<{ id: string; label: string }> | undefined,
+): { id: string; label: string } | undefined {
+  if (!documents || documents.length !== 1) return undefined;
+  const only = documents[0]!;
+  return argumentText.trim() === `#${only.label}` ? only : undefined;
 }
 
 /** The type row for the argument menu; `blank` is the untyped page. */
