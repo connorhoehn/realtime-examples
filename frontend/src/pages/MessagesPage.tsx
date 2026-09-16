@@ -1997,7 +1997,7 @@ function MessagesPageBody() {
   );
   const canManageMembers = membership.open || membership.members.some((m) => m.userId === identity.userId && m.role === 'owner');
   const removeMember = useCallback((userId: string) => {
-    membership.removeMember(userId).catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not remove them', { type: 'error' }));
+    membership.removeMember(userId, peopleById.get(userId)?.displayName).catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : 'Could not remove them', { type: 'error' }));
   }, [membership, toastApi]);
 
   const pickerCandidates = useMemo(
@@ -2555,7 +2555,7 @@ function MessagesPageBody() {
                     people={addToChatPeople}
                     preselectedIds={addToChat.preselected}
                     onAdd={async (userIds, history) => {
-                      await membership.addMembers(userIds, history);
+                      await membership.addMembers(userIds, history, Object.fromEntries(userIds.map((id) => [id, people.find((p) => p.userId === id)?.displayName ?? id])));
                       toastApi?.toast(`Added ${userIds.length === 1 ? 'them' : `${userIds.length} people`} to the chat.`, { type: 'success' });
                     }}
                     onClose={closeAddToChat}

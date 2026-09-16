@@ -34,8 +34,8 @@ export interface ChatMembership {
   open: boolean;
   loading: boolean;
   isMember: (userId: string) => boolean;
-  addMembers: (userIds: string[], history: MembershipHistoryChoice) => Promise<void>;
-  removeMember: (userId: string) => Promise<void>;
+  addMembers: (userIds: string[], history: MembershipHistoryChoice, names?: Record<string, string>) => Promise<void>;
+  removeMember: (userId: string, name?: string) => Promise<void>;
   refresh: () => void;
 }
 
@@ -46,9 +46,7 @@ interface MembersFrame {
   channel?: string;
   open?: boolean;
   members?: ChatMemberRow[];
-  code?: string;
-  message?: string;
-  error?: string;
+  error?: { code?: string; message?: string };
 }
 
 const REPLY_TIMEOUT_MS = 8000;
@@ -84,13 +82,16 @@ export function useChatMembers(channel: string | null): ChatMembership {
     if (!socket || !channel) return;
     const off = socket.onMessage((raw: unknown) => {
       const f = raw as MembersFrame;
-      const kind = f.type ?? f.service;
-      if (kind !== 'chat' || f.channel !== channel) return;
+      if (f.channel !== channel) return;
+      // The gateway's refusal: `{type:'error', service:'chat', error:{code,message}}`.
+      if (f.type === 'error' && f.service === 'chat') {
+        if (pending.current.length > 0) settle(new Error(f.error?.message ?? f.error?.code ?? 'The gateway refused'));
+        return;
+      }
+      if ((f.type ?? f.service) !== 'chat') return;
       if (f.action === 'members' || f.action === 'membersUpdated') {
         setState({ channel, members: Array.isArray(f.members) ? f.members : [], open: f.open === true, loaded: true });
         if (f.action === 'membersUpdated') settle();
-      } else if (f.action === 'error' && pending.current.length > 0) {
-        settle(new Error(f.message ?? f.error ?? f.code ?? 'The gateway refused'));
       }
     });
     ask();
@@ -105,18 +106,19 @@ export function useChatMembers(channel: string | null): ChatMembership {
     pending.current.push({ resolve, reject, timer });
   }), []);
 
-  const addMembers = useCallback(async (userIds: string[], history: MembershipHistoryChoice) => {
+  /** `names`: display names for the system line ("Eve added Carol"), from the directory the host has. */
+  const addMembers = useCallback(async (userIds: string[], history: MembershipHistoryChoice, names?: Record<string, string>) => {
     if (!socket || !channel) throw new Error('Not connected');
     if (userIds.length === 0) return;
     const done = waitForUpdate();
-    socket.sendMessage({ service: 'chat', action: 'addMembers', channel, userIds, history });
+    socket.sendMessage({ service: 'chat', action: 'addMembers', channel, userIds, history, ...(names ? { names } : {}) });
     await done;
   }, [socket, channel, waitForUpdate]);
 
-  const removeMember = useCallback(async (userId: string) => {
+  const removeMember = useCallback(async (userId: string, name?: string) => {
     if (!socket || !channel) throw new Error('Not connected');
     const done = waitForUpdate();
-    socket.sendMessage({ service: 'chat', action: 'removeMember', channel, userId });
+    socket.sendMessage({ service: 'chat', action: 'removeMember', channel, userId, ...(name ? { name } : {}) });
     await done;
   }, [socket, channel, waitForUpdate]);
 

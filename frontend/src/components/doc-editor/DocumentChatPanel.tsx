@@ -532,7 +532,7 @@ function RoomChatThread({
         people={addToChatPeople}
         preselectedIds={addToChat.preselected}
         onAdd={async (userIds, history) => {
-          await membership.addMembers(userIds, history);
+          await membership.addMembers(userIds, history, Object.fromEntries(userIds.map((id) => [id, people.find((p) => p.userId === id)?.displayName ?? id])));
           toastApi?.toast(`Added ${userIds.length === 1 ? 'them' : `${userIds.length} people`} to the conversation.`, { type: 'success' });
         }}
         onClose={() => setAddToChat({ open: false, preselected: [] })}

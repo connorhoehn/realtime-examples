@@ -51,7 +51,7 @@ describe('useChatMembers', () => {
 
     let q!: Promise<void>;
     act(() => { q = result.current.removeMember('bob'); });
-    act(() => h.emit({ type: 'chat', action: 'error', channel: 'room:design', code: 'forbidden', message: 'Only an owner may remove' }));
+    act(() => h.emit({ type: 'error', service: 'chat', channel: 'room:design', error: { code: 'forbidden', message: 'Only an owner may remove' } }));
     await expect(q).rejects.toThrow(/Only an owner/);
   });
 
