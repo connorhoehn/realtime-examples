@@ -240,6 +240,15 @@ interface RunFold {
   failed?: ActivityEvent;
   cancelled?: ActivityEvent;
   awaiting?: ActivityEvent;
+  /**
+   * How many `pipeline.run.failed` events this runId produced, independent
+   * of which one `failed` above ends up holding. Honest, since it only
+   * counts events this client actually saw (same hydration-window caveat as
+   * everything else here) — but when the run's current state is `completed`,
+   * every failed event necessarily happened before it, so this is a safe
+   * "succeeded after N earlier failures" count, not a guess.
+   */
+  failedCount: number;
 }
 
 function actorPrefix(fold: RunFold, me: string, nameFor?: (id: string) => string | undefined): { possessive: string; subject: string } {
@@ -248,6 +257,39 @@ function actorPrefix(fold: RunFold, me: string, nameFor?: (id: string) => string
   const name = fold.actorName ?? (fold.actorId ? nameFor?.(fold.actorId) : undefined);
   if (name) return { possessive: `${name}’s`, subject: name };
   return { possessive: 'A', subject: 'Someone' };
+}
+
+type RunState = 'failed' | 'cancelled' | 'completed' | 'awaiting' | 'started';
+
+/**
+ * Which lifecycle slot is CURRENTLY true for this run: whichever the fold
+ * holds with the latest timestamp, not a fixed failed-then-cancelled-then-
+ * completed-then-started precedence. A run retried under the same runId can
+ * hold a `failed` from one attempt and a `completed` from a later one; a
+ * fixed precedence would read that as a failure forever. Recency is what
+ * makes it read as whatever actually happened last.
+ *
+ * The event's own `id` is a server-random UUID (see
+ * `lambdas/activity-log/handler.ts`), not sortable, so `timestamp` is the
+ * only ordering key available — and it is a reasonable one: it is the
+ * producer's own publish time, and the lifecycle events for one run are
+ * inherently sequential (you cannot fail an attempt before it started, or
+ * retry before the previous attempt ended), so genuine ties are not
+ * expected outside synthetic data. When one does occur — an exact
+ * millisecond match, or more than one missing/invalid timestamp reading as
+ * epoch 0 — this resolves it by the same bias the old fixed order used: a
+ * terminal event outranks a non-terminal one, and among terminals,
+ * failed > cancelled > completed.
+ */
+function currentRunState(fold: RunFold): { state: RunState; event: ActivityEvent } | null {
+  const candidates: Array<{ state: RunState; event: ActivityEvent }> = [];
+  if (fold.failed) candidates.push({ state: 'failed', event: fold.failed });
+  if (fold.cancelled) candidates.push({ state: 'cancelled', event: fold.cancelled });
+  if (fold.completed) candidates.push({ state: 'completed', event: fold.completed });
+  if (fold.awaiting) candidates.push({ state: 'awaiting', event: fold.awaiting });
+  if (fold.started) candidates.push({ state: 'started', event: fold.started });
+  if (candidates.length === 0) return null;
+  return candidates.reduce((best, c) => (ms(c.event.timestamp) > ms(best.event.timestamp) ? c : best));
 }
 
 function runItem(
@@ -266,48 +308,70 @@ function runItem(
     href: runHref(fold.pipelineId, fold.runId),
     unread: false,
   };
+  const article = /^[aeiou]/i.test(name) ? 'an' : 'a';
+  const startedTitle = `${who.subject} started ${article} ${name} run`;
 
-  // Ended states are checked before started ones: a run that both started and
-  // failed is a failure, and that is the only thing worth saying about it.
-  if (fold.failed) {
-    return {
-      ...base,
-      outcome: 'failed',
-      title: `${who.possessive} ${name} run failed`,
-      meta: str(fold.failed.detail.error),
-    };
+  const current = currentRunState(fold);
+  if (!current) return null;
+
+  switch (current.state) {
+    case 'failed':
+      return {
+        ...base,
+        outcome: 'failed',
+        title: `${who.possessive} ${name} run failed`,
+        meta: str(current.event.detail.error),
+      };
+    case 'cancelled':
+      return { ...base, outcome: 'cancelled', title: `${who.possessive} ${name} run was cancelled` };
+    case 'completed': {
+      const took = typeof current.event.detail.durationMs === 'number'
+        ? formatRunDuration(current.event.detail.durationMs)
+        : '';
+      // The data can honestly say how many failed attempts preceded this
+      // success (fold.failedCount), so the row says so rather than reading
+      // as if the run had gone smoothly the whole time. It does not say
+      // "retried" — nothing here names an attempt as a retry, just a count.
+      const meta = fold.failedCount > 0
+        ? `Succeeded after ${fold.failedCount} earlier ${fold.failedCount === 1 ? 'failure' : 'failures'}`
+        : undefined;
+      return {
+        ...base,
+        outcome: 'succeeded',
+        title: `${who.possessive} ${name} run finished${took ? ` in ${took}` : ''}`,
+        meta,
+      };
+    }
+    case 'awaiting':
+      if (!fold.started) {
+        // An approval request with no start we saw: if it is listed under
+        // "Waiting on you" already, saying it again here is noise.
+        if (awaitingListed) return null;
+        return { ...base, outcome: 'waiting', title: `A ${name} run is waiting for approval` };
+      }
+      // Blocked on a person beats "in progress": a run sitting on an
+      // approval is not working, it is waiting, and those want different
+      // treatment.
+      return { ...base, outcome: 'waiting', title: startedTitle, meta: 'Waiting for approval' };
+    case 'started':
+      // The most recent thing we saw is a start with nothing after it — no
+      // *current* approval request, even if an earlier attempt had one.
+      return { ...base, outcome: 'running', title: startedTitle };
   }
-  if (fold.cancelled) {
-    return { ...base, outcome: 'cancelled', title: `${who.possessive} ${name} run was cancelled` };
-  }
-  if (fold.completed) {
-    const took = typeof fold.completed.detail.durationMs === 'number'
-      ? formatRunDuration(fold.completed.detail.durationMs)
-      : '';
-    return {
-      ...base,
-      outcome: 'succeeded',
-      title: `${who.possessive} ${name} run finished${took ? ` in ${took}` : ''}`,
-    };
-  }
-  if (fold.awaiting && !fold.started) {
-    // An approval request with no start we saw: if it is listed under
-    // "Waiting on you" already, saying it again here is noise.
-    if (awaitingListed) return null;
-    return { ...base, outcome: 'waiting', title: `A ${name} run is waiting for approval` };
-  }
-  if (fold.started) {
-    const article = /^[aeiou]/i.test(name) ? 'an' : 'a';
-    return {
-      ...base,
-      // Blocked on a person beats "in progress": a run sitting on an approval
-      // is not working, it is waiting, and those want different treatment.
-      outcome: fold.awaiting ? 'waiting' : 'running',
-      title: `${who.subject} started ${article} ${name} run`,
-      meta: fold.awaiting ? 'Waiting for approval' : undefined,
-    };
-  }
-  return null;
+}
+
+/**
+ * Keeps the later of two events occupying the same lifecycle slot (e.g. two
+ * `pipeline.run.started` for a retried run), by timestamp. The old code used
+ * `??=` here — first-write-wins — which pins the fold to the first attempt
+ * forever; a retry's later start/completion/failure would be silently
+ * dropped. On an exact timestamp tie, keeps `existing` (the one folded in
+ * first): only reachable with synthetic same-millisecond data, so any
+ * deterministic choice is fine and this is the simplest one.
+ */
+function keepLatest(existing: ActivityEvent | undefined, incoming: ActivityEvent): ActivityEvent {
+  if (!existing) return incoming;
+  return ms(incoming.timestamp) > ms(existing.timestamp) ? incoming : existing;
 }
 
 function foldRuns(events: readonly ActivityEvent[]): { runs: RunFold[]; rest: ActivityEvent[] } {
@@ -321,7 +385,7 @@ function foldRuns(events: readonly ActivityEvent[]): { runs: RunFold[]; rest: Ac
     }
     let fold = byRun.get(runId);
     if (!fold) {
-      fold = { runId, startedLocally: false, latest: e.timestamp };
+      fold = { runId, startedLocally: false, latest: e.timestamp, failedCount: 0 };
       byRun.set(runId, fold);
     }
     if (ms(e.timestamp) > ms(fold.latest)) fold.latest = e.timestamp;
@@ -333,11 +397,14 @@ function foldRuns(events: readonly ActivityEvent[]): { runs: RunFold[]; rest: Ac
     fold.actorName ??= e.displayName;
     if (e.source === 'local') fold.startedLocally = true;
     switch (e.eventType) {
-      case 'pipeline.run.started': fold.started ??= e; break;
-      case 'pipeline.run.completed': fold.completed ??= e; break;
-      case 'pipeline.run.failed': fold.failed ??= e; break;
-      case 'pipeline.run.cancelled': fold.cancelled ??= e; break;
-      case 'pipeline.approval.requested': fold.awaiting ??= e; break;
+      case 'pipeline.run.started': fold.started = keepLatest(fold.started, e); break;
+      case 'pipeline.run.completed': fold.completed = keepLatest(fold.completed, e); break;
+      case 'pipeline.run.failed':
+        fold.failedCount += 1;
+        fold.failed = keepLatest(fold.failed, e);
+        break;
+      case 'pipeline.run.cancelled': fold.cancelled = keepLatest(fold.cancelled, e); break;
+      case 'pipeline.approval.requested': fold.awaiting = keepLatest(fold.awaiting, e); break;
     }
   }
   return { runs: [...byRun.values()], rest };
