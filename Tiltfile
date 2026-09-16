@@ -841,8 +841,15 @@ local_resource(
 # --- Frontend dev server (runs locally, not in K8s) ---
 local_resource(
     'frontend-dev',
-    serve_cmd='cd frontend && npm run dev',
-    deps=['frontend/src', 'frontend/index.html'],
+    # Kill whatever Vite is already on the port before starting: a repin of a
+    # git-pinned library leaves the old process serving the old dist from its
+    # module cache, and `tilt trigger` alone does not restart a serve_cmd
+    # that is still running. Dropping the pre-bundle cache with it is what
+    # makes a repinned dependency actually load.
+    serve_cmd='cd frontend && (lsof -ti tcp:15174 | xargs kill -9 2>/dev/null || true) && rm -rf node_modules/.vite && npm run dev',
+    # The lockfile is a dep so a repin (package.json / package-lock.json
+    # change) restarts the server on its own.
+    deps=['frontend/src', 'frontend/index.html', 'frontend/package.json', 'frontend/package-lock.json'],
     labels=['app'],
     links=['http://localhost:15174'],
     auto_init=True,
