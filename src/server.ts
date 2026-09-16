@@ -85,6 +85,7 @@ import { ChatService } from '@connorhoehn/realtime-modules/chat';
 import {
     ChannelAwareChatStore,
     DdbConversationsStore,
+    parseConversationPatch,
     DdbMessageReactionsStore,
     DdbPinsStore,
     OwnershipGatedChatStore,
@@ -263,6 +264,13 @@ class DistributedWebSocketServer {
     /**
      * One chat notification per recipient other than the sender — the shape
      * MessagesPage's unread counting reads (`type: 'chat'`, `channel`).
+     *
+     * Anyone who has muted the channel is skipped. The lookup is one
+     * batched read of the conversations index and is best-effort: if it
+     * fails, everyone is notified, because a stray notification is a far
+     * smaller harm than a message nobody hears about. Fire-and-forget by
+     * contract — the send path must never wait on, or fail for, a
+     * notification.
      */
     _notifyChatMembers(info: { channel: string; members: string[]; message: any }, failLabel: string): void {
         const sender = info.message?.userId as string | undefined;
@@ -270,18 +278,28 @@ class DistributedWebSocketServer {
         const preview = String(info.message?.message ?? '').slice(0, 120);
         const notificationService: any = this.services?.get?.('notification');
         if (!notificationService?.notifyUser) return;
-        for (const member of info.members) {
-            if (!member || member === sender) continue;
-            void Promise.resolve(notificationService.notifyUser(member, {
-                type: 'chat',
-                title: senderName,
-                body: preview,
-                channel: info.channel,
-                payload: { fromUserId: sender ?? null, channel: info.channel },
-            })).catch((err: any) => {
-                this.logger.warn(failLabel, { member, error: err?.message });
-            });
-        }
+        const recipients = info.members.filter((m) => m && m !== sender);
+        if (recipients.length === 0) return;
+        void (async () => {
+            let muted = new Set<string>();
+            try {
+                muted = (await this._conversationsStore?.mutedMembers(info.channel, recipients)) ?? new Set<string>();
+            } catch (err: any) {
+                this.logger.warn('chat mute lookup failed', { channel: info.channel, error: err?.message });
+            }
+            for (const member of recipients) {
+                if (muted.has(member)) continue;
+                void Promise.resolve(notificationService.notifyUser(member, {
+                    type: 'chat',
+                    title: senderName,
+                    body: preview,
+                    channel: info.channel,
+                    payload: { fromUserId: sender ?? null, channel: info.channel },
+                })).catch((err: any) => {
+                    this.logger.warn(failLabel, { member, error: err?.message });
+                });
+            }
+        })();
     }
     // Durable reactions on messages + the channel pin index. Both are chat
     // state that outlives the connection that set it; both are read back by
@@ -2071,6 +2089,14 @@ class DistributedWebSocketServer {
                 // dispatcher family.
                 this.handleChatConversations(req, res);
             } else if (
+                (req.method === 'PATCH' || req.method === 'OPTIONS')
+                && urlPathOnly.startsWith('/api/chat/conversations/')
+            ) {
+                // The same inbox, one row: this person's own pin / mute /
+                // mark-unread for a channel. Self-scoped like the GET — the
+                // userId is the authenticated subject, never the path.
+                this.handleChatConversationState(req, res, urlPathOnly);
+            } else if (
                 (req.method === 'GET' || req.method === 'POST' || req.method === 'DELETE' || req.method === 'OPTIONS')
                 && urlPathOnly === '/api/chat/pins'
             ) {
@@ -3677,7 +3703,7 @@ class DistributedWebSocketServer {
         const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
         const corsHeaders: Record<string, string> = {
             'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'GET, OPTIONS',
+            'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
             'Access-Control-Allow-Headers': 'Authorization, Content-Type',
             'Access-Control-Allow-Credentials': 'true',
             'Vary': 'Origin',
@@ -3738,6 +3764,61 @@ class DistributedWebSocketServer {
             this.logger.error('[chat-conversations] read failed', { error: err && err.message });
             res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read conversations' } }));
+        }
+    }
+
+    /**
+     * PATCH /api/chat/conversations/:channel — this person's own view of one
+     * conversation: `{ pinned?, muted?, mutedUntil?, unreadFrom? }`.
+     *
+     * Self-scoped in the strong sense: the row written is always
+     * (authenticated subject, channel), so there is no way to pin or mute a
+     * thread on someone else's behalf, and no membership check is needed —
+     * muting a channel you cannot read changes nothing anyone else can see.
+     * The channel segment arrives URL-encoded (`room%3Adesign`).
+     */
+    async handleChatConversationState(req: any, res: any, urlPathOnly: string): Promise<void> {
+        const auth = await this._authBrowserRoute(req, res);
+        if (!auth) return;
+        const fail = (status: number, code: string, message: string) => {
+            res.writeHead(status, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code, message } }));
+        };
+
+        const store = this._conversationsStore;
+        if (!store) return fail(503, 'SERVICE_UNAVAILABLE', 'conversations index not available');
+
+        const raw = urlPathOnly.slice('/api/chat/conversations/'.length);
+        let channel = '';
+        try { channel = decodeURIComponent(raw); } catch { channel = ''; }
+        if (!channel) return fail(400, 'BAD_REQUEST', 'channel is required');
+
+        let body: any;
+        try {
+            body = await this._readJsonBody(req);
+        } catch (err: any) {
+            return fail(err?.statusCode === 413 ? 413 : 400, 'BAD_REQUEST', err?.message || 'invalid body');
+        }
+
+        const parsed = parseConversationPatch(body);
+        if ('error' in parsed) return fail(400, 'BAD_REQUEST', parsed.error);
+
+        try {
+            let conversation;
+            if (parsed.patch.pinned !== undefined) {
+                conversation = await store.setPinned(auth.userId, channel, parsed.patch.pinned);
+            }
+            if (parsed.patch.mutedUntil !== undefined) {
+                conversation = await store.setMuted(auth.userId, channel, parsed.patch.mutedUntil);
+            }
+            if (parsed.patch.unreadFrom !== undefined) {
+                conversation = await store.setUnreadFrom(auth.userId, channel, parsed.patch.unreadFrom);
+            }
+            res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ conversation }));
+        } catch (err: any) {
+            this.logger.error('[chat-conversations] state write failed', { channel, error: err && err.message });
+            fail(500, 'INTERNAL_ERROR', 'failed to update the conversation');
         }
     }
 

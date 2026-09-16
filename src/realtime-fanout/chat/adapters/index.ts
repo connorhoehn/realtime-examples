@@ -17,7 +17,9 @@ export type {
 } from './OwnershipGatedChatStore';
 
 export { DdbConversationsStore } from './DdbConversationsStore';
-export type { DdbConversationsStoreOptions, ConversationRow } from './DdbConversationsStore';
+export type { DdbConversationsStoreOptions, ConversationRow, ConversationStatePatch } from './DdbConversationsStore';
+export { parseConversationPatch, MUTE_FOREVER_MS } from './conversationStatePatch';
+export type { ParsedConversationPatch } from './conversationStatePatch';
 
 // MentionNotifyingChatStore — turns an @-mention into a notification on the
 // same seam the other chat decorators use. Closes the FOLLOW-UP in
