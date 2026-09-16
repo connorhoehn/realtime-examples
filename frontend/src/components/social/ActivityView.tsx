@@ -25,12 +25,15 @@
 //
 // Uniform row height is what makes a feed scannable, and the content here is
 // unbounded — a pasted instruction, a document title somebody wrote a sentence
-// into, a display name from an IdP. Both lines are `truncate`
-// (`white-space: nowrap` + ellipsis), so a third line is not a thing this
-// component can produce, whatever it is handed. The trailing controls sit in
-// the row's flex track, not in the text column, so an Approve/Reject pair
-// takes horizontal space from the text (which then truncates earlier) and
-// never pushes it down.
+// into, a display name from an IdP. That contract is not this file's to keep
+// any more: the row is `FeedRow` from the library, which types `title` and
+// `meta` as `string`, clamps both with `truncate`, and puts the stamp and the
+// Approve/Reject pair in flex tracks BESIDE the text rather than under it. A
+// third line is not a thing this page can produce, whatever it is handed.
+//
+// This page used to draw that row by hand, mirroring a private `DigestRow`
+// inside the library's ChannelViews. Two copies of a row drift; the row now
+// exists once, and the five lists that need it all call it.
 //
 // ## Why the disc shows the outcome
 //
@@ -56,7 +59,7 @@ import {
   Button,
   CloseIcon,
   EmptyState,
-  InboxSectionRow,
+  FeedRow,
   Inline,
   LockIcon,
   PauseIcon,
@@ -95,14 +98,6 @@ export interface ActivityViewProps {
 }
 
 const cx = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ');
-
-/**
- * One line, ellipsised. `truncate` is `overflow-hidden text-ellipsis
- * whitespace-nowrap` — the nowrap is the load-bearing half: it makes wrapping
- * impossible rather than unlikely. `min-w-0` because both lines are flex
- * children, and a flex child's min-width defaults to its content.
- */
-const ONE_LINE = 'min-w-0 truncate';
 
 /** What a disc says: a word for the reader, a tone and a glyph for the eye. */
 interface Face {
@@ -216,117 +211,78 @@ function ActivityRow({
   // "Failed" beats "Chat" under a failed run that carried no error text.
   const secondary = item.meta ?? (item.outcome ? face.label : destinationLabel(item.href)) ?? face.label;
 
-  const body = (
-    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-      <span className="flex min-w-0 items-baseline gap-2">
-        <span
-          data-line="primary"
-          title={item.title}
-          className={cx(ONE_LINE, 'flex-1 text-[13px] font-medium leading-snug text-text-primary')}
-        >
-          {item.title}
-        </span>
-        <time
-          dateTime={item.timestamp}
-          // The stamp is abbreviated by design; the full instant stays one
-          // hover away rather than being lost.
-          title={fullTimestampLabel(item.timestamp)}
-          className="shrink-0 text-[11px] tabular-nums text-text-tertiary"
-        >
-          {feedStamp(item.timestamp, now)}
-        </time>
-      </span>
-      <span
-        data-line="secondary"
-        title={secondary}
-        className={cx(
-          ONE_LINE,
-          'text-[11.5px] leading-snug',
-          // The producer's error message, read as ordinary metadata when it was
-          // the same grey as "Document agent edit · asked by Bob". It is the
-          // one line on a failed row that says what went wrong.
-          item.outcome === 'failed' ? 'text-danger-fg' : 'text-text-secondary',
-        )}
-      >
-        {secondary}
-      </span>
-    </span>
-  );
-
   return (
-    <InboxSectionRow
+    <FeedRow
       data-testid={`activity-row-${item.id}`}
       data-kind={item.kind}
       // The outcome as an attribute, so a test or an e2e script can select the
       // failures without reading colours off a screenshot.
       data-outcome={item.outcome}
-      data-unread={item.unread ? 'true' : undefined}
       // Set from the item, not from `onDecide`: a row IS a decision whether or
       // not this host is able to take it.
       data-waiting={item.approval ? 'true' : undefined}
-      className="flex items-center gap-2 rounded-md px-2 py-1.5 hover:bg-surface-hover"
-    >
-      {/*
-        Outside the link, not inside it: a link's accessible name replaces its
-        contents, so a disc nested in the button would have its "Failed" eaten
-        by "Open: …". As a sibling it is announced as part of the row, which is
-        the one place the outcome is guaranteed to be said — the titles of
-        `running` rows do not say it.
-      */}
-      <span className="relative shrink-0" data-testid={`activity-face-${item.id}`}>
+      unread={item.unread}
+      // The disc is the app's business, not the library's: `ActivityOutcome`
+      // is a pipeline vocabulary off `activityFeed`, and a library prop that
+      // took one could not type it. So it goes through `leading`, which
+      // FeedRow renders OUTSIDE the jump — a link's accessible name replaces
+      // its contents, and "Failed" nested in the button would be eaten by
+      // "Open: …". As a sibling it is announced as part of the row, which is
+      // the one place the outcome is guaranteed to be said: the titles of
+      // `running` rows do not say it.
+      leading={
         <span
           role="img"
           aria-label={face.label}
           title={face.label}
+          data-testid={`activity-face-${item.id}`}
           className={cx('grid h-7 w-7 place-items-center rounded-full', TONE_SOFT[face.tone])}
         >
           {face.glyph}
         </span>
-        {item.unread && (
-          // State as a mark, not as a different row: an unread row a person has
-          // now read must not change shape under them.
-          <span aria-label="Unread" className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-primary" />
-        )}
-      </span>
-      {item.href ? (
-        // The row is the link. A separate "Open" button costs a third control
-        // per row and the width that keeps line one readable — but the
-        // accessible name it had is kept here, so anything keyed on
-        // "Open: <title>" still finds it.
-        <button
-          type="button"
-          aria-label={`Open: ${item.title}`}
-          onClick={() => onOpen(item.href!)}
-          className="flex min-w-0 flex-1 items-center gap-2 bg-transparent p-0 text-left"
-        >
-          {body}
-        </button>
-      ) : (
-        <span className="flex min-w-0 flex-1 items-center gap-2">{body}</span>
-      )}
-      {decide && (
-        <span className="flex shrink-0 items-center gap-1">
-          <Button
-            variant="primary"
-            size="sm"
-            aria-label={`Approve: ${item.title}`}
-            data-testid={`activity-approve-${decide.runId}`}
-            onClick={() => onDecide!(decide, 'approve')}
-          >
-            Approve
-          </Button>
-          <Button
-            variant="danger"
-            size="sm"
-            aria-label={`Reject: ${item.title}`}
-            data-testid={`activity-reject-${decide.runId}`}
-            onClick={() => onDecide!(decide, 'reject')}
-          >
-            Reject
-          </Button>
-        </span>
-      )}
-    </InboxSectionRow>
+      }
+      title={item.title}
+      timestamp={feedStamp(item.timestamp, now)}
+      timestampIso={item.timestamp}
+      // The stamp is abbreviated by design; the full instant stays one hover
+      // away rather than being lost.
+      timestampTitle={fullTimestampLabel(item.timestamp)}
+      meta={secondary}
+      // The producer's error message read as ordinary metadata when it was the
+      // same grey as "Document agent edit · asked by Bob". It is the one line
+      // on a failed row that says what went wrong.
+      metaTone={item.outcome === 'failed' ? 'danger' : undefined}
+      // The row is the link. A separate "Open" button costs a third control
+      // per row and the width that keeps line one readable — but the
+      // accessible name it had is kept here, so anything keyed on
+      // "Open: <title>" still finds it.
+      onJump={item.href ? () => onOpen(item.href!) : undefined}
+      jumpLabel={`Open: ${item.title}`}
+      actions={
+        decide && (
+          <>
+            <Button
+              variant="primary"
+              size="sm"
+              aria-label={`Approve: ${item.title}`}
+              data-testid={`activity-approve-${decide.runId}`}
+              onClick={() => onDecide!(decide, 'approve')}
+            >
+              Approve
+            </Button>
+            <Button
+              variant="danger"
+              size="sm"
+              aria-label={`Reject: ${item.title}`}
+              data-testid={`activity-reject-${decide.runId}`}
+              onClick={() => onDecide!(decide, 'reject')}
+            >
+              Reject
+            </Button>
+          </>
+        )
+      }
+    />
   );
 }
 

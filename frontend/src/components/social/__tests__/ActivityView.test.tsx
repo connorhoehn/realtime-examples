@@ -184,6 +184,19 @@ describe('ActivityView', () => {
     for (const line of linesOf(row)) expect(line.className).toContain('truncate');
   });
 
+  // The disc's whole job is to say "Failed" out loud. Inside the row's link it
+  // would be silent: a link's accessible name REPLACES its contents, so
+  // "Open: Your Document agent edit run failed" would be all a screen reader
+  // ever heard. FeedRow renders `leading` as a sibling; this is the assertion
+  // that catches it if that ever changes.
+  it('keeps the outcome disc outside the row link, where its label survives', () => {
+    render(<ActivityView days={runs} now={now} onOpen={vi.fn()} />);
+    const row = screen.getByTestId('activity-row-run:bad');
+    expect(within(row).getByRole('button', { name: /^Open: / })).not.toContainElement(
+      row.querySelector('[role="img"]'),
+    );
+  });
+
   it('opens a row at its source and offers no link for a row with none', () => {
     const onOpen = vi.fn();
     render(<ActivityView waiting={waiting} days={days} now={now} onOpen={onOpen} />);

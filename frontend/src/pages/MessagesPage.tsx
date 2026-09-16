@@ -2308,7 +2308,15 @@ function MessagesPageBody() {
         conversations={visibleItems}
         onTogglePin={(channel, next) => applyConversationPatch(channel, { pinned: next })}
         onToggleMute={(channel, next) => applyConversationPatch(channel, { muted: next })}
-        onMarkUnread={(channel) => applyConversationPatch(channel, { unreadFrom: new Date().toISOString() })}
+        // The boundary is the LAST MESSAGE's timestamp, not `now`. "Mark as
+        // unread" means "I have not read that message", so the line has to
+        // fall above it — a boundary stamped now sits after everything in the
+        // thread, which is the definition of nothing being unread, and the
+        // rail's own badge and the transcript's "New" line would both have
+        // had nothing to point at.
+        onMarkUnread={(channel) => applyConversationPatch(channel, {
+          unreadFrom: items.find((it) => it.channel === channel)?.lastMessageAt ?? new Date().toISOString(),
+        })}
         selected={
           paneView
             ? { kind: 'shelf', id: paneView }
@@ -2777,6 +2785,12 @@ function MessagesPageBody() {
                     currentUserId={identity.userId}
                     reactionsFor={reactionsForMessage}
                     onToggleReaction={toggleReaction}
+                    // Where this person had read up to when they arrived, so
+                    // the transcript can draw the "New" line there. The same
+                    // per-person field "Mark as unread" writes in the rail.
+                    {...(conversationState.get(activeChannel ?? '')?.unreadFrom
+                      ? { unreadFrom: conversationState.get(activeChannel ?? '')!.unreadFrom as string }
+                      : {})}
                     readReceipts={namedReceipts}
                     readReceiptsEnabled={readReceipts.enabled}
                     pinnedMessageIds={pins.pinnedIds}
