@@ -2125,7 +2125,7 @@ function MessagesPageBody() {
         onNewChat={() => setPickerOpen(true)}
         header={
           <div className="px-2 pb-2">
-            <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" data-testid="rail-search" />
+            <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" className="w-full" data-testid="rail-search" />
           </div>
         }
         // "No conversations yet" is true for a new account and a LIE for a
