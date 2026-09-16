@@ -57,7 +57,6 @@ function renderHeader(opts: {
     <DocumentHeader
       meta={opts.m ?? meta()}
       mode="editor"
-      onModeChange={vi.fn()}
       participants={[]}
       onUpdateMeta={vi.fn()}
       onExport={vi.fn()}
@@ -118,7 +117,6 @@ describe('the header renders the server status and no other', () => {
       <DocumentHeader
         meta={meta({ status: 'final' })}
         mode="editor"
-        onModeChange={vi.fn()}
         participants={[]}
         onUpdateMeta={vi.fn()}
         onExport={vi.fn()}

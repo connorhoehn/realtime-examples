@@ -87,6 +87,7 @@ import TableOfContents from './TableOfContents';
 import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
+import { accessRoleOf, modeForAccess, modeFromSearch } from './documentAccess';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
@@ -506,13 +507,10 @@ export interface DocumentEditorPageProps {
   onUndockVideo?: () => void;
 }
 
-function getInitialMode(): ViewMode {
-  if (typeof window !== 'undefined') {
-    const params = new URLSearchParams(window.location.search);
-    const m = params.get('mode');
-    if (m === 'editor' || m === 'ack' || m === 'reader') return m;
-  }
-  return 'editor';
+/** A `?mode=` deep link, read once. Absent, access decides — see documentAccess.ts. */
+function getInitialMode(): ViewMode | null {
+  if (typeof window === 'undefined') return null;
+  return modeFromSearch(window.location.search);
 }
 
 // ---------------------------------------------------------------------------
@@ -604,7 +602,10 @@ function DocumentEditorPageBody({
   onDockVideo,
   onUndockVideo,
 }: DocumentEditorPageProps) {
-  const [mode, setMode] = useState<ViewMode>(getInitialMode);
+  // The mode is not chosen here: `access` below sets it from who the reader
+  // is and where the document is in its lifecycle. A deep link may pin it.
+  const [urlMode] = useState<ViewMode | null>(getInitialMode);
+  const [mode, setMode] = useState<ViewMode>(urlMode ?? 'editor');
   const {
     showHistory,
     showMyItems,
@@ -1071,20 +1072,8 @@ function DocumentEditorPageBody({
   const handleJumpToUser = useCallback((participant: Participant) => {
     const isActive = participant.lastSeen && (Date.now() - participant.lastSeen) < 30000; // active within 30s
 
-    // Switch to the same mode the participant is in
-    const targetMode: ViewMode =
-      participant.mode === 'reviewer' ? 'ack' :
-      participant.mode === 'reader' ? 'reader' : 'editor';
-
-    if (mode !== targetMode) {
-      setMode(targetMode);
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        url.searchParams.set('mode', targetMode);
-        window.history.replaceState({}, '', url.toString());
-      }
-    }
-
+    // The reader's own access decides their mode; jumping to a person goes
+    // to where they are, not to what they may do.
     if (!participant.currentSectionId) return;
 
     // Scroll to section (all modes use continuous scroll now)
@@ -1156,19 +1145,7 @@ function DocumentEditorPageBody({
 
     followedSectionRef.current = followed.currentSectionId;
 
-    // Switch mode to match followed user if needed
-    const targetMode: ViewMode =
-      followed.mode === 'reviewer' ? 'ack' :
-      followed.mode === 'reader' ? 'reader' : 'editor';
-
-    if (mode !== targetMode) {
-      setMode(targetMode);
-      if (typeof window !== 'undefined') {
-        const url = new URL(window.location.href);
-        url.searchParams.set('mode', targetMode);
-        window.history.replaceState({}, '', url.toString());
-      }
-    }
+    // Following goes where they are; the reader's access keeps its own mode.
 
     // Scroll to the followed user's section (all modes use continuous scroll)
     setTimeout(() => {
@@ -1508,17 +1485,6 @@ function DocumentEditorPageBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [synced, documentType, ydoc]);
 
-  // ------ Mode switching -------------------------------------------------
-
-  const handleModeChange = (newMode: ViewMode) => {
-    setMode(newMode);
-    if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href);
-      url.searchParams.set('mode', newMode);
-      window.history.replaceState({}, '', url.toString());
-    }
-  };
-
   // ------ Fallback meta for the header -----------------------------------
 
   const headerMeta: DocumentMeta = meta ?? {
@@ -1575,6 +1541,16 @@ function DocumentEditorPageBody({
 
   /** See `isDocumentLocked`. */
   const isFinalized = isDocumentLocked(docLifecycle.status);
+
+  // What this reader may do here, from their access and the lifecycle. It is
+  // stated in the header, not offered as a choice.
+  const access = useMemo(
+    () => modeForAccess({ role: accessRoleOf(userId, meta), status: docLifecycle.status }),
+    [userId, meta, docLifecycle.status],
+  );
+  useEffect(() => {
+    setMode(urlMode ?? access.mode);
+  }, [urlMode, access.mode]);
 
   const handleLifecycleAction = useCallback(
     (action: LifecycleAction, reason?: string) => {
@@ -1766,6 +1742,10 @@ function DocumentEditorPageBody({
   // The suggestion machinery, for the header's mode row. Optional: a surface
   // without the provider simply has no Suggesting segment.
   const suggestionMode = useSuggestionModeOptional();
+  const setSuggesting = suggestionMode?.setEnabled;
+  useEffect(() => {
+    setSuggesting?.(access.suggesting && !isFinalized);
+  }, [setSuggesting, access.suggesting, isFinalized]);
 
   // ------ Transform across types ---------------------------------------------
   //
@@ -2265,9 +2245,8 @@ function DocumentEditorPageBody({
         onToggleVideoCall={callAffordance.onClick}
         meta={headerMeta}
         mode={mode}
-        onModeChange={handleModeChange}
         suggesting={suggestionMode?.enabled ?? false}
-        {...(suggestionMode && !isFinalized ? { onSuggestingChange: suggestionMode.setEnabled } : {})}
+        modeReason={access.reason}
         participants={participants}
         onUpdateMeta={updateMeta}
         onExport={handleExport}

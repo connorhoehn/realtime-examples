@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { Banner, Button, ChatIcon, Chip, CloseIcon, ConfirmDialog, DropdownMenu, type DropdownMenuSection, IconButton, ShareIcon, StatusPill } from '@connorhoehn/ui-components';
-import { DocumentOwnership, type DocumentPerson } from '@connorhoehn/ui-components/doc-editor';
+import { DocumentModePill, DocumentOwnership, type DocumentPerson } from '@connorhoehn/ui-components/doc-editor';
 import type { ViewMode, DocumentMeta, Participant } from '../../types/document';
 import type {
   DocumentLifecycleStatus,
@@ -29,17 +29,17 @@ interface DocumentHeaderProps {
    */
   extraMenuItems?: ReadonlyArray<{ id: string; label: string; onSelect: () => void }>;
   meta: DocumentMeta;
-  mode: ViewMode;
-  onModeChange: (mode: ViewMode) => void;
   /**
-   * Suggestion mode is on: edits are proposals. Given together with
-   * `onSuggestingChange`, the mode row shows Editing / Suggesting / Review /
-   * Read — one row for one choice. The toolbar used to carry its own
-   * Editing / Suggesting / Viewing pill beside this row's Editor / Review /
-   * Read, two controls over the same two axes a reader could not tell apart.
+   * What this reader may do here. Stated, not offered: the mode follows the
+   * reader's access and the document's lifecycle (see documentAccess.ts),
+   * and the header shows ONE pill naming it. The four-way toggle it replaces
+   * let anyone pick a mode their access did not grant.
    */
+  mode: ViewMode;
+  /** Suggestion mode is on: edits are proposals. The pill then says Suggesting. */
   suggesting?: boolean;
-  onSuggestingChange?: (on: boolean) => void;
+  /** Why this mode — the pill's tooltip. */
+  modeReason?: string;
   participants: Participant[];
   onUpdateMeta: (patch: Partial<DocumentMeta>) => void;
   onExport: (format: DocumentExportFormat) => void;
@@ -230,14 +230,6 @@ const EXTRAS_SCROLL_THRESHOLD = 6;
 // status left to paint.
 
 /** One row, one choice: which surface, and — on the editor — whether edits are proposals. */
-type ModeChoice = { id: string; mode: ViewMode; suggesting: boolean; label: string };
-const modeChoices = (withSuggesting: boolean): ModeChoice[] => [
-  { id: 'editor', mode: 'editor', suggesting: false, label: withSuggesting ? 'Editing' : 'Editor' },
-  ...(withSuggesting ? [{ id: 'suggesting', mode: 'editor' as ViewMode, suggesting: true, label: 'Suggesting' }] : []),
-  { id: 'ack', mode: 'ack', suggesting: false, label: 'Review' },
-  { id: 'reader', mode: 'reader', suggesting: false, label: 'Read' },
-];
-
 /**
  * Tone classes for the call control.
  *
@@ -363,9 +355,8 @@ function isOwnerlessRefusal(error: LifecycleErrorView | null | undefined): boole
 export default function DocumentHeader({
   meta,
   mode,
-  onModeChange,
   suggesting = false,
-  onSuggestingChange,
+  modeReason,
   participants,
   onUpdateMeta,
   onExport,
@@ -621,29 +612,10 @@ export default function DocumentHeader({
 
       {/* Row 2: mode selector + actions */}
       <div className="flex flex-wrap items-center justify-between gap-1">
-        <div className="flex gap-1" role="group" aria-label="Document mode">
-          {modeChoices(Boolean(onSuggestingChange)).map((c) => {
-            const active = mode === c.mode && (c.mode !== 'editor' || suggesting === c.suggesting);
-            return (
-              <Button
-                key={c.id}
-                size="sm"
-                variant={active ? 'primary' : 'secondary'}
-                aria-pressed={active}
-                data-testid={`mode-btn-${c.id}`}
-                onClick={() => {
-                  // Surface first, then tracking: the other order flips
-                  // suggestion mode on editors about to unmount, and the ones
-                  // that mount in their place read it at registration.
-                  if (mode !== c.mode) onModeChange(c.mode);
-                  if (onSuggestingChange && suggesting !== c.suggesting) onSuggestingChange(c.suggesting);
-                }}
-              >
-                {c.label}
-              </Button>
-            );
-          })}
-        </div>
+        <DocumentModePill
+          mode={mode === 'editor' ? (suggesting ? 'suggesting' : 'editing') : mode === 'ack' ? 'review' : 'read'}
+          {...(modeReason ? { reason: modeReason } : {})}
+        />
         <div className="flex items-center gap-2">
 
           {/* Format actions, portaled in by whoever owns them. Rendered only

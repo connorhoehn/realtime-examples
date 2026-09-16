@@ -33,7 +33,6 @@ function renderHeader(m: DocumentMeta = meta()) {
     <DocumentHeader
       meta={m}
       mode="editor"
-      onModeChange={vi.fn()}
       participants={[]}
       onUpdateMeta={vi.fn()}
       onExport={vi.fn()}

@@ -165,7 +165,6 @@ function renderHeader({ actions = [], error = null, loading, busy, claimable }: 
     <DocumentHeader
       meta={meta()}
       mode="editor"
-      onModeChange={vi.fn()}
       participants={[]}
       onUpdateMeta={vi.fn()}
       onExport={vi.fn()}
@@ -391,14 +390,14 @@ describe('the header survives an unreachable API', () => {
     expect(screen.getByTestId('document-header')).toBeInTheDocument();
     expect(screen.getByTestId('lifecycle-loading')).toBeInTheDocument();
     // The rest of the toolbar is not held hostage by the lifecycle call.
-    expect(screen.getByTestId('mode-btn-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('document-mode-pill')).toBeInTheDocument();
   });
 
   it('renders with an error and no actions', () => {
     renderHeader({ error: { kind: 'network', message: 'Could not reach the server.' } });
 
     expect(screen.getByTestId('document-header')).toBeInTheDocument();
-    expect(screen.getByTestId('mode-btn-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('document-mode-pill')).toBeInTheDocument();
   });
 
   it('renders the whole page while the lifecycle is loading', () => {
@@ -419,7 +418,7 @@ describe('the header survives an unreachable API', () => {
     expect(screen.getByTestId('lifecycle-error')).toHaveAttribute('data-kind', 'network');
     // The document is still usable; a status call that failed is not a page
     // that failed.
-    expect(screen.getByTestId('mode-btn-editor')).toBeInTheDocument();
+    expect(screen.getByTestId('document-mode-pill')).toBeInTheDocument();
   });
 
   it('renders with no lifecycle props at all', () => {
@@ -428,7 +427,6 @@ describe('the header survives an unreachable API', () => {
       <DocumentHeader
         meta={meta()}
         mode="editor"
-        onModeChange={vi.fn()}
         participants={[]}
         onUpdateMeta={vi.fn()}
         onExport={vi.fn()}

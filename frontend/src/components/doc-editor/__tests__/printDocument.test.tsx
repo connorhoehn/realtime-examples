@@ -701,7 +701,6 @@ describe('the ⋯ menu', () => {
       <DocumentHeader
         meta={meta}
         mode="edit"
-        onModeChange={vi.fn()}
         participants={[]}
         onUpdateMeta={vi.fn()}
         onExport={onExport}

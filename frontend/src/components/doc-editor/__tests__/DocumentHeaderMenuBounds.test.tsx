@@ -22,7 +22,6 @@ afterEach(cleanup);
 const baseProps = {
   meta: { id: 'doc-1', title: 'Notes', createdAt: 0, updatedAt: 0 } as never,
   mode: 'edit' as never,
-  onModeChange: () => {},
   participants: [],
   onUpdateMeta: () => {},
   onExport: () => {},
