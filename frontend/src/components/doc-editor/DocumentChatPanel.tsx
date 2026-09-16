@@ -458,6 +458,8 @@ function RoomChatThread({
         currentUserId={userId}
         attachmentSrc={attachmentSrc}
         onOpenDocument={(id) => navigate(`/documents/${id}`)}
+        onOpenRecording={(id) => navigate(`/social/recordings/${encodeURIComponent(id)}`)}
+        onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}/social/recordings/${encodeURIComponent(id)}`); }}
         agentRunStatus={agentRunStatus}
         onDecideRun={decideRun}
         onReviewRun={reviewRunDecision}

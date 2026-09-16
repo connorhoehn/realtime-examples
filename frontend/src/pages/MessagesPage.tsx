@@ -781,6 +781,16 @@ function MessagesPageBody() {
   // names live in the people directory this page already has. Same rule as
   // document editors and pinned-by: never a raw id where a person should be,
   // and "Someone" rather than a key when we genuinely do not know.
+  // A recording card opens on the recordings page, which has the player,
+  // the transcript and the summary; its ⋯ menu copies that page's link.
+  const openRecording = useCallback((recordingId: string) => {
+    navigate(`/social/recordings/${encodeURIComponent(recordingId)}`);
+  }, [navigate]);
+  const copyRecordingLink = useCallback((recordingId: string) => {
+    const url = `${window.location.origin}/social/recordings/${encodeURIComponent(recordingId)}`;
+    void navigator.clipboard?.writeText(url);
+  }, []);
+
   const callParticipants = useCallback(
     (callId: string) => {
       const record = chat.messages.find(
@@ -2375,6 +2385,8 @@ function MessagesPageBody() {
                     highlightedMessageId={highlighted}
                     documentEditors={documentEditors}
                     callParticipants={callParticipants}
+                    onOpenRecording={openRecording}
+                    onCopyRecordingLink={copyRecordingLink}
                     onOpenDocument={openDocument}
                     onReply={(m) =>
                       setReplyTo({
