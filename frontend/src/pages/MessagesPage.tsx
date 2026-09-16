@@ -102,7 +102,7 @@ import { isMuted, useConversations } from '../hooks/useConversations';
 import { channelOf, findTeamChannel, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
-import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
+import { useCapabilities, useChatReadReceipts, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
 import { RichChatSurface } from '../components/social/RichChatSurface';
 import { GoLiveHeaderControl } from '../components/social/GoLiveHeaderControl';
 import { ActivityView } from '../components/social/ActivityView';
@@ -650,6 +650,7 @@ function MessagesPageBody() {
     if (activeChannel && last?.id) setThreadNewest({ channel: activeChannel, id: last.id });
   }, [chat.messages, activeChannel]);
 
+
   const handleSelect = useCallback((channel: string) => {
     setActiveChannel(channel);
     // Opening a conversation leaves the shelf: two things cannot both own the
@@ -1025,6 +1026,39 @@ function MessagesPageBody() {
    * lying about its own scope either way.
    */
   const [shelfView, setShelfView] = useState<'activity' | 'mentions' | null>(null);
+  // Read receipts. The hook owns WHEN a read is reported — the document
+  // visible, this panel active, the newest message on screen, coalesced —
+  // so the page only says which channel, who is looking, whether this pane
+  // is the thing on screen, and what the newest message is.
+  //
+  // The socket is handed over rather than read from context, the same way
+  // useReactions takes it: this page has the handles, and a hidden context
+  // dependency is what made the first attempt at reactions here unusable.
+  const newestMessage = useMemo(() => {
+    const last = chat.messages[chat.messages.length - 1];
+    return last?.timestamp ? { ...(last.id ? { id: last.id } : {}), timestamp: last.timestamp } : null;
+  }, [chat.messages]);
+  const readReceipts = useChatReadReceipts(activeChannel ?? '', {
+    socket: { send: gateway.send as (msg: Record<string, unknown>) => void, onMessage },
+    currentUserId: identity.userId,
+    // Reading the transcript is what counts. The Activity and Mentions
+    // panes are not this conversation, and marking a thread read because
+    // its name happens to be in the URL would be a receipt for something
+    // nobody looked at.
+    active: !!activeChannel && !shelfView,
+    newestMessage,
+  });
+  // The gateway only knows a name if the reader's token carried one, so a
+  // receipt can come back as a bare `dev-bob`. The page has the directory;
+  // filling the name in here keeps "Seen by" saying what a person is called
+  // rather than what the system calls them.
+  const namedReceipts = useMemo(
+    () => readReceipts.receipts.map((r) => ({
+      ...r,
+      displayName: r.displayName ?? peopleById.get(r.userId)?.displayName ?? r.userId,
+    })),
+    [readReceipts.receipts, peopleById],
+  );
 
 
   // ── What this conversation actually offers ───────────────────────────
@@ -2733,6 +2767,8 @@ function MessagesPageBody() {
                     currentUserId={identity.userId}
                     reactionsFor={reactionsForMessage}
                     onToggleReaction={toggleReaction}
+                    readReceipts={namedReceipts}
+                    readReceiptsEnabled={readReceipts.enabled}
                     pinnedMessageIds={pins.pinnedIds}
                     onTogglePin={(m) => {
                       const messageId = m.id ?? '';

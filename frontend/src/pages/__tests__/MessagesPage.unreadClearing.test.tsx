@@ -30,6 +30,12 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
   // about unread counts, so the transport just has to exist.
   // Reactions are channel-scoped and gateway-driven. These tests are about
   // unread counts, so the transport just has to exist and stay empty.
+  // Read receipts arrive over the socket; these suites mount the page without
+  // one, and an unlisted export throws the moment the module is imported.
+  useChatReadReceipts: () => ({
+    receipts: [], enabled: false, reason: 'disabled', limit: 0, loading: false,
+    markRead: vi.fn(), readersOf: () => [], readCountOf: () => 0, refresh: vi.fn(),
+  }),
   useReactions: () => ({
     reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn(),
   }),

@@ -88,7 +88,7 @@ import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
-import { useReactions } from '@connorhoehn/realtime-modules/client';
+import { useChatReadReceipts, useReactions } from '@connorhoehn/realtime-modules/client';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 import type { ConnectionState, GatewayMessage } from '../../types/gateway';
@@ -244,6 +244,21 @@ function RoomChatThread({
   const viewerId = useOptionalIdentity()?.userId ?? userId ?? '';
   const { reactions, reactionsFor, toggle: toggleReaction } = useReactions(channel, {
     socket: { send: sendMessage, onMessage },
+  });
+
+  // Read receipts for the document's conversation. `active` is true whenever
+  // this thread is mounted, because this panel only renders when the side
+  // column is open — it IS on screen. The honest caveat: somebody editing the
+  // document with the conversation open beside it is shown as having read it,
+  // which is the same bargain every side-panel chat makes, Teams included.
+  const readReceipts = useChatReadReceipts(channel, {
+    socket: { send: sendMessage, onMessage },
+    currentUserId: viewerId,
+    active: true,
+    newestMessage: (() => {
+      const last = chat.messages[chat.messages.length - 1];
+      return last?.timestamp ? { ...(last.id ? { id: last.id } : {}), timestamp: last.timestamp } : null;
+    })(),
   });
   const reactionsForMessage = useCallback(
     (messageId: string) =>
@@ -422,6 +437,16 @@ function RoomChatThread({
   // `includeSelf`: a deleted message of YOUR OWN still needs your name for
   // its placeholder row. The add-people list filters you out on its own.
   const people = usePeopleDirectory({ includeSelf: true });
+  // A receipt carries a name only if the reader's token did. The directory
+  // is right here, so "Seen by" says what a person is called rather than
+  // what the system calls them.
+  const namedReceipts = useMemo(
+    () => readReceipts.receipts.map((r) => ({
+      ...r,
+      displayName: r.displayName ?? people.find((p) => p.userId === r.userId)?.displayName ?? r.userId,
+    })),
+    [readReceipts.receipts, people],
+  );
   const threadMessages = useMemo(
     () => chat.messages.map((m) => ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId
       ? { ...m, displayName: people.find((p) => p.userId === m.userId)?.displayName ?? m.userId }
@@ -570,6 +595,8 @@ function RoomChatThread({
         onDeleteMessage={(m) => { if (m.id) chat.deleteMessage(m.id); }}
         reactionsFor={reactionsForMessage}
         onToggleReaction={handleToggleReaction}
+        readReceipts={namedReceipts}
+        readReceiptsEnabled={readReceipts.enabled}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}

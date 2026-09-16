@@ -23,6 +23,12 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
   // The page resolves authenticated attachment URLs through this. Null is the
   // honest answer here: there is no socket in a component test.
   useGatewayOptional: () => null,
+  // Read receipts arrive over the socket; these suites mount the page without
+  // one, and an unlisted export throws the moment the module is imported.
+  useChatReadReceipts: () => ({
+    receipts: [], enabled: false, reason: 'disabled', limit: 0, loading: false,
+    markRead: vi.fn(), readersOf: () => [], readCountOf: () => 0, refresh: vi.fn(),
+  }),
   useReactions: () => ({
     reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn(),
   }),
