@@ -28,6 +28,7 @@ import React from 'react';
 
 const h = vi.hoisted(() => ({
   send: vi.fn(),
+  loadHistory: vi.fn(),
   editMessage: vi.fn(),
   deleteMessage: vi.fn(),
   setTyping: vi.fn(),
@@ -40,6 +41,7 @@ vi.mock('../../hooks/useChat', () => ({
   useChat: () => ({
     messages: h.messages,
     send: h.send,
+    loadHistory: h.loadHistory,
     typingUsers: [],
     setTyping: h.setTyping,
     editMessage: h.editMessage,

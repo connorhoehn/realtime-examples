@@ -99,6 +99,13 @@ function isDebugEnabled(): boolean {
 /** Sentinel lobby name used by the broadcast 📞 Hangout header button. */
 export const GLOBAL_HANGOUT_ID = 'global-hangout';
 
+// The gateway's join push carries CHAT_JOIN_HISTORY_LIMIT (20) messages, so a
+// call thread with anything behind that opens truncated with the rest
+// unreachable until asked for. Same two constants MessagesPage and
+// DocumentChatPanel use, for the same reason.
+const JOIN_HISTORY_LIMIT = 20;
+const HISTORY_PAGE = 50;
+
 /**
  * Matches raw UUIDs at the start of a string — used to suppress UUID labels
  * from ever rendering in front of a user (we'd rather show "Connecting…"
@@ -535,6 +542,111 @@ function HangoutSessionBody({
     callChat.send(content, callChatReplyTo ? { ...(extra ?? {}), replyTo: callChatReplyTo } : extra);
     setCallChatReplyTo(null);
   }, [callChat, callChatReplyTo]);
+
+  // ── Reaching the rest of the call's chat ─────────────────────────────
+  //
+  // This was the one chat surface in the app with no history: the join push
+  // carries twenty messages, nothing here ever asked for more, and everything
+  // older than that was simply gone from the UI. Rejoin a room call that has
+  // been running all afternoon and the transcript started twenty lines back
+  // with no way to reach what was said before. The adapter has always had
+  // `loadHistory` — the panel was never told to offer it.
+  //
+  // Shaped after DocumentChatPanel rather than MessagesPage: same embedded
+  // panel, and, more to the point, same reason its count-based test would
+  // lie here (see `callChatAtStart`).
+  const [callChatHistoryLimit, setCallChatHistoryLimit] = useState(JOIN_HISTORY_LIMIT);
+  const [callChatLoadingMore, setCallChatLoadingMore] = useState(false);
+  /**
+   * The gateway has handed us the whole thread — there is nothing older.
+   *
+   * Read from the `chat/history` frame rather than inferred from
+   * `messages.length >= limit`, because on THIS surface the count is not a
+   * measure of history at all. With captions on, the speaker's own client
+   * posts every final caption line into this very channel (`callChat.send`
+   * in the captions effect below), so a four-message call thread crosses
+   * twenty within a minute of anybody talking and the count-based test would
+   * offer "earlier messages" that have never existed. Live arrivals from
+   * people on the call do the same thing, more slowly.
+   *
+   * The honest signal is the frame: the gateway answers a request for N with
+   * at most N, so FEWER than we asked for is the start of the thread. It is
+   * also the receipt that clears the spinner — a reload that returns exactly
+   * what was already on screen does not change `messages.length`, so an
+   * effect watching the length would leave the button spinning forever.
+   */
+  const [callChatAtStart, setCallChatAtStart] = useState(false);
+  /** What we last asked the gateway for. A join push carries JOIN_HISTORY_LIMIT. */
+  const callChatRequestedRef = useRef(JOIN_HISTORY_LIMIT);
+
+  // Paging is per-THREAD state, and this overlay can be pointed at a
+  // different thread without unmounting: `callChatChannel` is derived from
+  // `lobbyName`, and the >100-char hashing fallback above means even the
+  // hashed form can change under us. `useCallChat` follows by joining the new
+  // channel and the gateway pushes its last twenty — so a limit carried over
+  // from the previous conversation would describe one nobody is looking at
+  // any more, offering or withholding earlier messages on the strength of the
+  // OLD thread's depth. It starts again with the thread. `isJoined` is in
+  // here because it is half of what the hook is actually joined to.
+  useEffect(() => {
+    setCallChatHistoryLimit(JOIN_HISTORY_LIMIT);
+    setCallChatLoadingMore(false);
+    setCallChatAtStart(false);
+    callChatRequestedRef.current = JOIN_HISTORY_LIMIT;
+  }, [callChatChannel, isJoined]);
+
+  // The pending quote follows the CHANNEL only, not the join. A quote held
+  // against a message in the previous thread has nothing left to point at and
+  // would ride `metadata.replyTo` into the new one — but a rejoin is the same
+  // thread, and dropping somebody's half-written reply because the socket
+  // blinked is a worse bug than the one that would fix.
+  useEffect(() => { setCallChatReplyTo(null); }, [callChatChannel]);
+
+  // The gateway's answer, watched on the socket this overlay already holds.
+  // `useChat` surfaces no history frame — it only replaces the list — so the
+  // two facts paging needs (how many came back, and that the request landed
+  // at all) can only be read here. Both envelope shapes, matching
+  // DocumentChatPanel: the nested one, and the flat one an older gateway
+  // still sends.
+  useEffect(() => {
+    if (!isJoined) return undefined;
+    const settleHistory = (count: number) => {
+      setCallChatAtStart(count < callChatRequestedRef.current);
+      setCallChatLoadingMore(false);
+    };
+    return chatRegistrar((msg: GatewayMessage) => {
+      if (!msg || msg.channel !== callChatChannel) return;
+      if (msg.type === 'chat' && msg.action === 'joined') {
+        // A re-join cuts the server's view back to the last twenty whatever
+        // we had expanded it to — and this tree gets re-joined without being
+        // asked: the call-resume machinery re-mounts it after a socket drop.
+        // Paging has to follow the server, or an expanded reader would be
+        // told they were at the start of a thread that had just been
+        // truncated behind them.
+        setCallChatHistoryLimit(JOIN_HISTORY_LIMIT);
+        setCallChatAtStart(false);
+        setCallChatLoadingMore(false);
+        callChatRequestedRef.current = JOIN_HISTORY_LIMIT;
+        return;
+      }
+      if ((msg.type === 'chat' && msg.action === 'history') || msg.type === 'chat:history') {
+        settleHistory(Array.isArray(msg.messages) ? msg.messages.length : 0);
+      }
+    });
+  }, [chatRegistrar, callChatChannel, isJoined]);
+
+  const handleCallChatLoadMore = useCallback(() => {
+    const next = callChatHistoryLimit + HISTORY_PAGE;
+    setCallChatHistoryLimit(next);
+    setCallChatLoadingMore(true);
+    callChatRequestedRef.current = next;
+    callChat.loadHistory(next);
+  }, [callChatHistoryLimit, callChat]);
+
+  // A full page came back, so there may be more behind it — unless the
+  // gateway has already told us we have the whole thread.
+  const callChatHasMore = !callChatAtStart && callChat.messages.length >= callChatHistoryLimit;
+
   // Floating, draggable chat — anchored left of the call widget by
   // default, movable anywhere, position persisted. Chat lives HERE (not
   // in the settings modal): the modal's backdrop blocked the call and
@@ -1978,6 +2090,14 @@ function HangoutSessionBody({
             // route every other surface resolves; without this an <img src>
             // pointed at the gateway's raw upload URL comes back 403.
             attachmentSrc={callChatAttachmentSrc}
+            // "Load earlier messages", above the first message. ChatPanel
+            // snapshots the scroll box before calling this and restores the
+            // reader's position once the taller list has painted, so a page
+            // of older messages arrives ABOVE where you were reading rather
+            // than throwing you to the top of the transcript.
+            onLoadMore={handleCallChatLoadMore}
+            hasMore={callChatHasMore}
+            loadingMore={callChatLoadingMore}
             onReply={(m) => setCallChatReplyTo({
               messageId: m.id ?? '',
               author: m.displayName ?? 'Unknown',
@@ -2139,7 +2259,8 @@ function HangoutSessionBody({
     ],
     [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly,
-     handleCallChatSend, callChatAttachmentSrc, callChatReplyTo, callChatChannel, callMemberIds, isJoined],
+     handleCallChatSend, callChatAttachmentSrc, callChatReplyTo, callChatChannel, callMemberIds, isJoined,
+     handleCallChatLoadMore, callChatHasMore, callChatLoadingMore],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -2672,8 +2793,7 @@ function HangoutSessionBody({
                 transparent. Tailwind classes only (CLAUDE.md mandate). */}
             {debugEnabled && (
               <div
-                className="absolute bottom-2 left-2 z-20 rounded bg-black/70 px-3 py-2 font-mono leading-snug shadow-lg pointer-events-none whitespace-pre-wrap break-all"
-            style={{ maxWidth: 360, fontSize: 11, color: '#a7f3d0' }}
+                className="absolute bottom-2 left-2 z-20 max-w-[360px] rounded bg-black/70 px-3 py-2 font-mono text-[11px] leading-snug text-[#a7f3d0] shadow-lg pointer-events-none whitespace-pre-wrap break-all"
                 role="status"
                 aria-label="Hangout debug panel"
               >
@@ -3319,8 +3439,7 @@ export function HangoutOverlay({
       {friendlyError ? (
         <div
           data-testid="hangout-error-banner-wrap"
-          className="fixed bottom-4 right-4 z-[1000]"
-          style={{ width: 360, maxWidth: 'calc(100vw - 2rem)' }}
+          className="fixed bottom-4 right-4 z-[1000] w-[360px] max-w-[calc(100vw-2rem)]"
         >
           <Banner
             variant="error"
