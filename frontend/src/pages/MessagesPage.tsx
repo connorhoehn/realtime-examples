@@ -29,7 +29,7 @@ import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
-import { AddToChatDialog, MembersPanel } from '@connorhoehn/ui-components/social';
+import { AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, TeamChannelTree } from '@connorhoehn/ui-components/social';
 import { useChatMembers } from '../hooks/useChatMembers';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
@@ -289,6 +289,8 @@ function MessagesPageBody() {
     () => new Set(teamsApi.teams.flatMap((t) => t.channels.map((c) => channelOf(c)))),
     [teamsApi.teams],
   );
+  const [createTeamOpen, setCreateTeamOpen] = useState(false);
+  const [createChannelFor, setCreateChannelFor] = useState<string | null>(null);
   // Pin / mute / unread are per person and per channel, and the gateway keeps
   // a row for every conversation the person has touched — channels included,
   // not only DMs — so the rail reads them from the same index.
@@ -536,6 +538,28 @@ function MessagesPageBody() {
   // Find a chat: the rail filters on what a person would type — a name, a
   // room — never hiding the one that is open.
   const [railQuery, setRailQuery] = useState('');
+  // The tree's rows carry the same unread / mention / mute signals the flat
+  // rows do, read from the same maps, so a channel says the same thing
+  // wherever it is listed.
+  const teamTree = useMemo(
+    () => teamsApi.teams.map((team) => ({
+      teamId: team.teamId,
+      name: team.name,
+      channels: team.channels.map((c) => {
+        const channel = channelOf(c);
+        return {
+          channel,
+          name: c.name,
+          unreadCount: unreadByChannel.get(channel) ?? 0,
+          mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
+          muted: isMuted(conversationState.get(channel) ?? {}),
+          private: c.channelPrivacy === 'private',
+          live: liveChannels.has(channel),
+        };
+      }),
+    })),
+    [teamsApi.teams, unreadByChannel, mentionsByChannel, conversationState, liveChannels],
+  );
   const visibleItems = useMemo(() => {
     // A team's channels live in the team tree above; leaving them in the flat
     // list too would list the same conversation twice. The one you are
@@ -2135,6 +2159,21 @@ function MessagesPageBody() {
           else handleSelect(sel.channel);
         }}
         onNewChat={() => setPickerOpen(true)}
+        beforeList={teamTree.length > 0 || !teamsApi.loading ? (
+          <TeamChannelTree
+            teams={teamTree}
+            activeChannel={activeChannel}
+            onSelectChannel={handleSelect}
+            onCreateChannel={(teamId) => setCreateChannelFor(teamId)}
+            onCreateTeam={() => setCreateTeamOpen(true)}
+            onLeaveTeam={(teamId) => {
+              void teamsApi.leaveTeam(teamId).catch((err: unknown) => {
+                toastApi?.toast(err instanceof Error ? err.message : 'Could not leave that team', { type: 'error' });
+              });
+            }}
+            data-testid="team-tree"
+          />
+        ) : undefined}
         header={
           <div className="px-2 pb-2">
             <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" className="w-full" data-testid="rail-search" />
@@ -2612,6 +2651,28 @@ function MessagesPageBody() {
                         />
                       </div>
                     }
+                  />
+                  <CreateTeamDialog
+                    open={createTeamOpen}
+                    onCreate={async (input) => {
+                      const team = await teamsApi.createTeam(input);
+                      const first = team.channels[0];
+                      if (first) handleSelect(channelOf(first));
+                      toastApi?.toast(`${team.name} is yours. Add people and channels from its menu.`, { type: 'success' });
+                    }}
+                    onClose={() => setCreateTeamOpen(false)}
+                    data-testid="create-team"
+                  />
+                  <CreateChannelDialog
+                    open={createChannelFor !== null}
+                    teamName={teamsApi.teams.find((t) => t.teamId === createChannelFor)?.name ?? 'this team'}
+                    onCreate={async (input) => {
+                      if (!createChannelFor) return;
+                      const channel = await teamsApi.createChannel(createChannelFor, input);
+                      handleSelect(channelOf(channel));
+                    }}
+                    onClose={() => setCreateChannelFor(null)}
+                    data-testid="create-channel"
                   />
                   <AddToChatDialog
                     open={addToChat.open}
