@@ -546,7 +546,10 @@ export default function DocumentChatPanel({
           ✕ under the tabs wrapped onto a line by itself at column width. With
           no channel there is nothing to head: the start choices carry their
           own title. */}
-      {(channel || !start) && (
+      {/* Docked in the side column (`fill`) the tab already names the
+          conversation, so the header repeats it for nothing unless it has
+          people to show — then it is the presence strip and earns its row. */}
+      {(channel || !start) && (!fill || (participants?.length ?? 0) > 0) && (
         <ChannelHeader
           name={roomName ? `#${roomName}` : 'Conversation'}
           description="This document’s conversation — say something here, or /doc to edit the page"
