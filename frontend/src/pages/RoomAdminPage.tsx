@@ -36,13 +36,18 @@ import {
   type RoomSettings,
 } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
 const SOFT_CAP_MIN = 2;
 const SOFT_CAP_MAX = 200;
 
 export function RoomAdminPage() {
-  const { idToken, userId } = useIdentityContext();
+  const { idToken, userId, displayName: myName } = useIdentityContext();
+  // Names for the conversation's system line ("Eve added Carol"): the
+  // directory here is presence-fed; the server only has profiles.
+  const people = usePeopleDirectory({ includeSelf: true });
+  const nameOf = useCallback((id: string) => people.find((p) => p.userId === id)?.displayName, [people]);
   const { slug = '' } = useParams<{ slug: string }>();
   const navigate = useNavigate();
 
@@ -194,6 +199,7 @@ export function RoomAdminPage() {
         room.slug,
         target,
         'member',
+        { displayName: nameOf(target), byName: myName },
       );
       setNewMemberId('');
       await refreshMembers();
@@ -202,7 +208,7 @@ export function RoomAdminPage() {
     } finally {
       setAddingMember(false);
     }
-  }, [room, newMemberId, idToken, refreshMembers]);
+  }, [room, newMemberId, idToken, refreshMembers, nameOf, myName]);
 
   const onRemoveMember = useCallback(
     async (targetUserId: string) => {
@@ -213,13 +219,14 @@ export function RoomAdminPage() {
           { baseUrl: PLATFORM_API_URL, getAuthToken: () => idToken ?? '' },
           room.slug,
           targetUserId,
+          { displayName: nameOf(targetUserId), byName: myName },
         );
         await refreshMembers();
       } catch (err) {
         setMemberOpError(err instanceof Error ? err.message : String(err));
       }
     },
-    [room, idToken, refreshMembers],
+    [room, idToken, refreshMembers, nameOf, myName],
   );
 
   // ---- Archive --------------------------------------------------------------
