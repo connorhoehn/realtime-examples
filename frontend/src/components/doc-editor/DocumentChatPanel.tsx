@@ -366,7 +366,7 @@ function RoomChatThread({
   const membership = useChatMembers(channel);
   const people = usePeopleDirectory();
   const threadMessages = useMemo(
-    () => chat.messages.map((m) => (m.deletedAt && !m.displayName && m.userId
+    () => chat.messages.map((m) => ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId
       ? { ...m, displayName: people.find((p) => p.userId === m.userId)?.displayName ?? m.userId }
       : m)),
     [chat.messages, people],

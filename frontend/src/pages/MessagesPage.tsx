@@ -1536,7 +1536,7 @@ function MessagesPageBody() {
   // A soft delete strips the metadata that carried the author's name, so a
   // deleted row would fall back to a client id. The directory still knows.
   const threadMessages = useMemo(
-    () => chat.messages.map((m) => (m.deletedAt && !m.displayName && m.userId
+    () => chat.messages.map((m) => ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId
       ? { ...m, displayName: peopleById.get(m.userId)?.displayName ?? (m.userId === identity.userId ? identity.displayName : m.userId) }
       : m)),
     [chat.messages, peopleById, identity.userId, identity.displayName],
