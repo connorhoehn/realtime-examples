@@ -137,6 +137,16 @@ ct --table-name "${PREFIX}chat-members" \
    --attribute-definitions AttributeName=channel,AttributeType=S AttributeName=userId,AttributeType=S \
    --key-schema AttributeName=channel,KeyType=HASH AttributeName=userId,KeyType=RANGE
 
+# Chat read receipts — how far each person has read each channel
+# (realtime-modules ChatReadReceiptStore; gateway DdbChatReadReceiptsStore).
+# One row per (channel, userId): readAt (ISO, the timestamp of the newest
+# message they have seen), updatedAt, displayName. A CURSOR, not a row per
+# message — see the adapter header for why it is not two more attributes on
+# chat-members. 90d rolling TTL matching chat-messages.
+ct --table-name "${PREFIX}chat-reads" \
+   --attribute-definitions AttributeName=channel,AttributeType=S AttributeName=userId,AttributeType=S \
+   --key-schema AttributeName=channel,KeyType=HASH AttributeName=userId,KeyType=RANGE
+
 # Per-user DM conversations index — written on every chat:dm:* send, read
 # by GET /api/chat/conversations. PK userId / SK channel; lastMessage*
 # attrs; 90d rolling TTL matching chat-messages.

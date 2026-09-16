@@ -38,3 +38,9 @@ export type { DdbPinsStoreOpts, PinnedMessage } from './DdbPinsStore';
 
 export { DdbMessageReactionsStore } from './DdbMessageReactionsStore';
 export type { DdbMessageReactionsStoreOpts } from './DdbMessageReactionsStore';
+
+// DdbChatReadReceiptsStore — one read CURSOR per (channel, person): how far
+// they have read, not a row per message they have seen. Separate from
+// chat-members on purpose; see the file header.
+export { DdbChatReadReceiptsStore } from './DdbChatReadReceiptsStore';
+export type { DdbChatReadReceiptsStoreOpts, ChatReadReceiptRow } from './DdbChatReadReceiptsStore';

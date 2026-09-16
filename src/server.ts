@@ -92,6 +92,7 @@ import {
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
 import { DdbChatMembershipStore } from './realtime-fanout/chat/adapters/DdbChatMembershipStore';
+import { DdbChatReadReceiptsStore } from './realtime-fanout/chat/adapters/DdbChatReadReceiptsStore';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -306,6 +307,9 @@ class DistributedWebSocketServer {
     // HTTP routes as well as by the reaction service's replay-on-subscribe.
     _messageReactionsStore: DdbMessageReactionsStore | null;
     _pinsStore: DdbPinsStore | null;
+    // Read receipts: one cursor per (channel, person). Same reasoning as the
+    // two above — state that outlives the connection that wrote it.
+    _readReceiptsStore: DdbChatReadReceiptsStore | null;
     // PR-W2.2: late-bound RoomOwnershipService handle. The CRDT snapshot
     // gate consults this via a closure; it stays null until the singleton
     // resolves in `_attachPeerMessagingWhenReady`, at which point all
@@ -393,6 +397,7 @@ class DistributedWebSocketServer {
         this._conversationsStore = null;     // initialized alongside the chat service
         this._messageReactionsStore = null;  // initialized alongside the chat service
         this._pinsStore = null;              // initialized alongside the chat service
+        this._readReceiptsStore = null;      // initialized alongside the chat service
 
         // HTTP server and WebSocket server
         this.httpServer = null;
@@ -815,6 +820,16 @@ class DistributedWebSocketServer {
                 tableName: tableName(process.env.DYNAMODB_CHAT_PINS_TABLE || 'chat-pins'),
                 logger: this.logger,
             });
+            // Read receipts — how far each member has read each channel. One
+            // row per (channel, userId), 90-day TTL like the messages it
+            // refers to. Without this the chat service falls back to its own
+            // in-memory store, which dies with the node and is invisible to
+            // the other nodes' replays.
+            this._readReceiptsStore = new DdbChatReadReceiptsStore({
+                ddbClient: this.dynamoClient,
+                tableName: tableName(process.env.DYNAMODB_CHAT_READS_TABLE || 'chat-reads'),
+                logger: this.logger,
+            });
             // PR-W2.9: wrap the per-channel router with the ownership gate.
             // `ChatService.handleSendMessage` fires `chatStore.putMessage`
             // on whichever gateway node received the inbound WS frame; under
@@ -948,6 +963,11 @@ class DistributedWebSocketServer {
                 },
                 channelAudience: async (channel: string): Promise<string[]> =>
                     (await this._conversationsStore?.listUsersForChannel(channel)) ?? [],
+                // Read receipts. Omitted, the service answers `read` and
+                // `receipts` as unsupported rather than failing — a deployment
+                // without the store is a deployment without receipts, not a
+                // broken chat.
+                ...(this._readReceiptsStore ? { readReceiptStore: this._readReceiptsStore } : {}),
             });
             this.services.set('chat', chatService);
 

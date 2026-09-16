@@ -85,6 +85,7 @@ import { useAuthedAttachmentSrc } from '../hooks/useAuthedAttachmentSrc';
 import { useWatchableStream } from '../hooks/useWatchableStream';
 import { usePreJoinCamera } from '../hooks/usePreJoinCamera';
 import { useDevicePreferences } from '../hooks/useDevicePreferences';
+import { useCollapsedSections } from '../hooks/useCollapsedSections';
 import { useLiveLobbies } from '../hooks/useLiveLobbies';
 import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
@@ -317,6 +318,8 @@ function MessagesPageBody() {
       return false;
     }
   });
+  // Which rail sections are folded away, remembered per browser.
+  const sections = useCollapsedSections();
   const toggleRail = useCallback((next: boolean) => {
     setRailCollapsed(next);
     try {
@@ -2280,6 +2283,8 @@ function MessagesPageBody() {
         // No "+ New chat" row: the + now lives on the heading of the section
         // it creates into, which is where Teams and Slack put it and where
         // this rail was missing one.
+        collapsedSections={sections.collapsed}
+        onToggleSection={sections.setCollapsed}
         sectionActions={{
           Channels: [{
             label: 'Create a channel',
@@ -2302,17 +2307,25 @@ function MessagesPageBody() {
                 answers "is anyone there" without reading the rail. */}
             {activeNow.length > 0 && (
               <div data-testid="rail-active-now-section">
-                <RailSectionHeader label="Active now" presentational={false} />
-                <ActivePeopleGrid
+                <RailSectionHeader
+                  label="Active now"
+                  presentational={false}
+                  collapsed={sections.isCollapsed('Active now')}
+                  onToggleCollapse={(next) => sections.setCollapsed('Active now', next)}
+                  controls="rail-active-now"
+                />
+                {!sections.isCollapsed('Active now') && <ActivePeopleGrid
                   people={activeNow}
                   maxVisible={8}
                   onSelectPerson={(userId) => { void handlePick([userId]); }}
                   data-testid="rail-active-now"
-                />
+                />}
               </div>
             )}
             {(teamTree.length > 0 || !teamsApi.loading) && (
               <TeamChannelTree
+                collapsed={sections.isCollapsed('Teams')}
+                onToggleCollapse={(next) => sections.setCollapsed('Teams', next)}
                 teams={teamTree}
                 activeChannel={activeChannel}
                 onSelectChannel={handleSelect}
