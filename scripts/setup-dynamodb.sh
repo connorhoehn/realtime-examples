@@ -143,6 +143,10 @@ ct --table-name "${PREFIX}chat-members" \
 ct --table-name "${PREFIX}chat-conversations" \
    --attribute-definitions AttributeName=userId,AttributeType=S AttributeName=channel,AttributeType=S \
    --key-schema AttributeName=userId,KeyType=HASH AttributeName=channel,KeyType=RANGE
+# Reverse lookup — who has a row for a channel (joined it, or was sent a
+# message in it). The gateway reads it as an OPEN channel's audience when a
+# message lands, so a person on another page still gets the unread.
+add_gsi "${PREFIX}chat-conversations" channel channel-index
 
 # Durable reactions on messages — written by ReactionService through
 # DdbMessageReactionsStore, replayed to every client that subscribes to the

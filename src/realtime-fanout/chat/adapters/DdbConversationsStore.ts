@@ -24,7 +24,7 @@
  * AWS-SDK v3 client, resolved table name).
  */
 
-import { PutItemCommand, QueryCommand } from '@aws-sdk/client-dynamodb';
+import { PutItemCommand, QueryCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import type { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import type { ChatMessage } from '@connorhoehn/realtime-modules/chat';
 
@@ -98,6 +98,64 @@ export class DdbConversationsStore {
                 });
             }
         }));
+    }
+
+    /**
+     * A user joined a channel: make sure their (userId, channel) row exists
+     * so the channel's audience (`listUsersForChannel`) includes them when a
+     * message lands while they are elsewhere. Idempotent, and it never
+     * touches the preview or recency a message already wrote — a join is
+     * not activity.
+     */
+    async recordJoin(channel: string, userId: string): Promise<void> {
+        if (!channel || !userId) return;
+        const now = new Date().toISOString();
+        const ttl = Math.floor(Date.now() / 1000) + TTL_SECONDS;
+        try {
+            await this.ddb.send(new UpdateItemCommand({
+                TableName: this.tableName,
+                Key: { userId: { S: userId }, channel: { S: channel } },
+                UpdateExpression: 'SET peers = if_not_exists(peers, :peers), joinedAt = if_not_exists(joinedAt, :now), #ttl = :ttl',
+                ExpressionAttributeNames: { '#ttl': 'ttl' },
+                ExpressionAttributeValues: {
+                    ':peers': { S: JSON.stringify([userId]) },
+                    ':now': { S: now },
+                    ':ttl': { N: String(ttl) },
+                },
+            }));
+        } catch (err) {
+            this.logger?.warn('conversations index join write failed', { channel, userId, error: (err as Error)?.message });
+        }
+    }
+
+    /**
+     * Everyone with a row for the channel — who has joined it or been sent
+     * a message in it. Reads the `channel-index` GSI (PK channel); a store
+     * without the index answers [] and logs, so the caller falls back to
+     * the subscribers it can see.
+     */
+    async listUsersForChannel(channel: string, limit = 500): Promise<string[]> {
+        try {
+            const out: string[] = [];
+            let ExclusiveStartKey: Record<string, unknown> | undefined;
+            do {
+                const res = await this.ddb.send(new QueryCommand({
+                    TableName: this.tableName,
+                    IndexName: 'channel-index',
+                    KeyConditionExpression: 'channel = :c',
+                    ExpressionAttributeValues: { ':c': { S: channel } },
+                    ProjectionExpression: 'userId',
+                    Limit: Math.min(limit, 500),
+                    ...(ExclusiveStartKey ? { ExclusiveStartKey: ExclusiveStartKey as never } : {}),
+                }));
+                for (const item of res.Items ?? []) if (item.userId?.S) out.push(item.userId.S);
+                ExclusiveStartKey = res.LastEvaluatedKey as Record<string, unknown> | undefined;
+            } while (ExclusiveStartKey && out.length < limit);
+            return out;
+        } catch (err) {
+            this.logger?.warn('conversations index channel lookup failed', { channel, error: (err as Error)?.message });
+            return [];
+        }
     }
 
     /** All conversations for a user, newest activity first. */

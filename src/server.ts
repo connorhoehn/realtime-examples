@@ -908,6 +908,14 @@ class DistributedWebSocketServer {
                     void this._conversationsStore?.recordMessage(indexed).catch(() => { /* logged inside */ });
                     this._notifyChatMembers(info, 'channel notification failed');
                 },
+                // Who has ever joined an open channel: recorded on join, read
+                // back as the channel's audience when a message lands, so the
+                // person on another page still gets the unread.
+                onChannelJoin: (info: { channel: string; userId: string }) => {
+                    void this._conversationsStore?.recordJoin(info.channel, info.userId).catch(() => { /* logged inside */ });
+                },
+                channelAudience: async (channel: string): Promise<string[]> =>
+                    (await this._conversationsStore?.listUsersForChannel(channel)) ?? [],
             });
             this.services.set('chat', chatService);
 
