@@ -46,7 +46,8 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({
   usePeopleDirectory: () => [{ userId: 'dev-frank', displayName: 'Frank Davis', online: true }],
 }));
 vi.mock('../../hooks/useConversations', () => ({
-  useConversations: () => ({ conversations: [], loading: false, refresh: vi.fn() }),
+  isMuted: () => false,
+  useConversations: () => ({ patchConversation: vi.fn().mockResolvedValue(undefined), conversations: [], loading: false, refresh: vi.fn() }),
 }));
 vi.mock('../../hooks/useChannelRecordings', () => ({
   useChannelRecordings: () => ({ recordings: [], loading: false }),

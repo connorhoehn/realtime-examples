@@ -96,7 +96,7 @@ import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
-import { useConversations } from '../hooks/useConversations';
+import { isMuted, useConversations } from '../hooks/useConversations';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
@@ -280,11 +280,23 @@ function MessagesPageBody() {
   const identity = useIdentityContext();
   const gateway = useGateway();
   const people = usePeopleDirectory();
-  const { conversations, error: conversationsError, refresh } = useConversations(identity.idToken);
+  const { conversations, patchConversation, error: conversationsError, refresh } = useConversations(identity.idToken);
+  // Pin / mute / unread are per person and per channel, and the gateway keeps
+  // a row for every conversation the person has touched — channels included,
+  // not only DMs — so the rail reads them from the same index.
+  const conversationState = useMemo(
+    () => new Map(conversations.map((c) => [c.channel, c])),
+    [conversations],
+  );
   const { notifications, markAsRead } = useSharedNotifications();
   const navigate = useNavigate();
   // Optional: the page renders in tests and embeds without a ToastProvider.
   const toastApi = useToastOptional();
+  const applyConversationPatch = useCallback((channel: string, patch: Parameters<typeof patchConversation>[1]) => {
+    void patchConversation(channel, patch).catch((err: unknown) => {
+      toastApi?.toast(err instanceof Error ? err.message : 'Could not change that conversation', { type: 'error' });
+    });
+  }, [patchConversation, toastApi]);
   const toast = useCallback((message: string, opts?: { type?: 'info' | 'error' | 'success' | 'warning'; durationMs?: number }) => { toastApi?.toast(message, opts); }, [toastApi]);
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -471,6 +483,8 @@ function MessagesPageBody() {
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
+      pinned: conversationState.get(channel)?.pinned === true,
+      muted: isMuted(conversationState.get(channel) ?? {}),
     });
     const rows: ConversationItem[] = namedChannels.map((channel) => ({
       channel,
@@ -486,6 +500,8 @@ function MessagesPageBody() {
       unreadCount: unreadByChannel.get(channel) ?? 0,
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
+      pinned: conversationState.get(channel)?.pinned === true,
+      muted: isMuted(conversationState.get(channel) ?? {}),
     }));
     // The conversations index now records channel traffic too (for recency
     // and previews); only the DM rows belong under "Direct messages" — a
@@ -508,7 +524,7 @@ function MessagesPageBody() {
     // something ELSE about the list changed — a new message, a new unread.
     // A broadcast starting while you sat on this page lit no badge at all,
     // which is the one moment the badge exists for.
-  }, [conversations, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers, roomActivityAt, channelPreviews]);
+  }, [conversations, conversationState, namedChannels, activeChannel, peopleById, unreadByChannel, mentionsByChannel, identity.userId, liveChannels, openedMembers, roomActivityAt, channelPreviews]);
   // Find a chat: the rail filters on what a person would type — a name, a
   // room — never hiding the one that is open.
   const [railQuery, setRailQuery] = useState('');
@@ -2092,6 +2108,9 @@ function MessagesPageBody() {
           { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
         ]}
         conversations={visibleItems}
+        onTogglePin={(channel, next) => applyConversationPatch(channel, { pinned: next })}
+        onToggleMute={(channel, next) => applyConversationPatch(channel, { muted: next })}
+        onMarkUnread={(channel) => applyConversationPatch(channel, { unreadFrom: new Date().toISOString() })}
         selected={
           paneView
             ? { kind: 'shelf', id: paneView }

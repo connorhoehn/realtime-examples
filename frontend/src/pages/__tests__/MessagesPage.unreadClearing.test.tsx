@@ -73,7 +73,8 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({
 }));
 const refresh = vi.fn();
 vi.mock('../../hooks/useConversations', () => ({
-  useConversations: () => ({
+  isMuted: () => false,
+  useConversations: () => ({ patchConversation: vi.fn().mockResolvedValue(undefined),
     conversations: [
       {
         channel: 'chat:dm:dev-carol:dev-hank',
