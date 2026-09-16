@@ -97,7 +97,7 @@ import type { GatewayMessage } from '../types/gateway';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { isMuted, useConversations } from '../hooks/useConversations';
-import { channelOf, useTeams } from '../hooks/useTeams';
+import { channelOf, findTeamChannel, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
 import { useChat } from '../hooks/useChat';
 import { useCapabilities, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
@@ -1149,10 +1149,17 @@ function MessagesPageBody() {
   // One name for the conversation, shared by its header and its stream viewer
   // — two places calling the same thing something different is how a product
   // starts feeling like two products.
+  // A team channel is titled by its NAME, not the slug its room needed to be
+  // unique across the org: "#Design Reviews", not "#design-design-reviews".
+  const teamChannelName = useMemo(
+    () => (activeChannel ? findTeamChannel(teamsApi.teams, activeChannel)?.channel.name ?? null : null),
+    [teamsApi.teams, activeChannel],
+  );
+
   const conversationName =
     activePeers.map((p) => p.displayName).join(', ')
     || (activeChannel && namedChannels.includes(activeChannel)
-      ? `#${channelLabel(activeChannel)}`
+      ? `#${teamChannelName ?? channelLabel(activeChannel)}`
       : 'Conversation');
 
   // The tail of the conversation, shaped for the stream's overlay ticker.
