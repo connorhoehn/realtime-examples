@@ -22,7 +22,6 @@ import { SuggestionCard, SuggestionReviewList } from '@connorhoehn/ui-components
 import {
   useDocumentSuggestions,
   useSuggestionModeOptional,
-  type DocumentSuggestion,
 } from './SuggestionModeContext';
 
 

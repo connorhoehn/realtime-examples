@@ -618,12 +618,9 @@ function DocumentEditorPageBody({
     closePanel,
   } = useSidebarPanels();
   const [showVideoCall, setShowVideoCall] = useState(isVideoDocked ?? false);
-  // Whether the review pane in the margin would render anything. It draws
-  // nothing when no change is proposed, but its PRESENCE in `gutterLead` is
-  // what opens the 280px margin column — so the page has to know before it
-  // decides to pass one.
+  // How many changes are proposed: the Suggestions tab in the side column
+  // registers only when there is at least one, and wears the count.
   const suggestionCount = useDocumentSuggestions().length;
-  const hasSuggestions = suggestionCount > 0;
 
   // Track window width for responsive TOC/video hiding
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1400);
@@ -2622,7 +2619,7 @@ function DocumentEditorPageBody({
             {/* Center: section content */}
             {/* Room on the right for the floating table of contents (192px) or
                 just a margin (48px); none beside a docked comment column. */}
-            <div className={cn('min-w-0 flex-1', commentSidebarOpen ? 'pr-0' : (showTOC && sections.length > 1 && mode === 'editor' ? 'pr-48' : 'pr-12'))}>
+            <div className={`min-w-0 flex-1 ${commentSidebarOpen ? 'pr-0' : (showTOC && sections.length > 1 && mode === 'editor' ? 'pr-48' : 'pr-12')}`}>
               <div className="mb-2 flex justify-end">
                 <UIButton
                   size="sm"

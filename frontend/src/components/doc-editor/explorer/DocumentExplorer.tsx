@@ -655,7 +655,21 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
 
   // The page inside registers its panel (its tab, its strip icon); the
   // explorer's own panel is the activity feed. One shows at a time.
-  const [asideHost, setAsideHost] = useState<HTMLElement | null>(null);
+  // One dock element per registered panel, keyed by panel id. The ref
+  // callbacks are memoised per id so React does not re-run them on every
+  // render (a fresh function each time would null then re-set the host).
+  const [asideHosts, setAsideHosts] = useState<Record<string, HTMLElement | null>>({});
+  const dockRefs = useRef<Record<string, (el: HTMLElement | null) => void>>({});
+  const dockRef = useCallback((id: string) => {
+    let ref = dockRefs.current[id];
+    if (!ref) {
+      ref = (el: HTMLElement | null) => {
+        setAsideHosts((prev) => (prev[id] === el ? prev : { ...prev, [id]: el }));
+      };
+      dockRefs.current[id] = ref;
+    }
+    return ref;
+  }, []);
   const [pagePanels, setPagePanels] = useState<DocumentAsidePanel[]>([]);
   const [activePanelId, setActivePanelIdRaw] = useState<string | null>(() => readPref(ACTIVE_PANEL_PREF));
   const setActivePanelId = useCallback((id: string) => {
