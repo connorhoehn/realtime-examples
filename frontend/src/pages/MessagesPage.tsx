@@ -29,7 +29,7 @@ import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
 import { approveRun, reviewRun, useAgentRunStatus, type AgentRunDecision, type AgentRunReviewDecision, type AgentRunSuggestion } from '../hooks/useAgentRunStatus';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
-import { AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, TeamChannelTree } from '@connorhoehn/ui-components/social';
+import { ActivePeopleGrid, AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, RailSectionHeader, TeamChannelTree } from '@connorhoehn/ui-components/social';
 import { useChatMembers } from '../hooks/useChatMembers';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
@@ -59,7 +59,7 @@ import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
-  Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, QuoteBlock, SearchInput, type ConversationItem,
+  ActivityIcon, AtIcon, Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
   Banner, Button, HangoutPreJoinShell, InviteCandidateList, Modal,
@@ -169,6 +169,16 @@ const NO_ACTIVITY: readonly ActivityEvent[] = [];
 
 /** Gateway push on join carries this many messages (CHAT_JOIN_HISTORY_LIMIT). */
 const JOIN_HISTORY_LIMIT = 20;
+
+/** Where the rail remembers whether it was collapsed. */
+const RAIL_COLLAPSED_KEY = 'social.rail.collapsed';
+
+/**
+ * The team a channel is being created in, when it is being created in none.
+ * A channel outside every team is a plain hangout room, so the same form
+ * serves both and only the create call differs.
+ */
+const STANDALONE_CHANNEL = '\u0000standalone';
 /** How many more to ask for on each "Load earlier messages". */
 const HISTORY_PAGE = 50;
 
@@ -291,6 +301,29 @@ function MessagesPageBody() {
   );
   const [createTeamOpen, setCreateTeamOpen] = useState(false);
   const [createChannelFor, setCreateChannelFor] = useState<string | null>(null);
+  // Each create form opens AT the + that asked for it. The ref is filled in
+  // by the click that opens the form, so one ref per form is enough however
+  // many + buttons can open it.
+  const createTeamAnchor = useRef<HTMLElement | null>(null);
+  const createChannelAnchor = useRef<HTMLElement | null>(null);
+  const addToChatAnchor = useRef<HTMLElement | null>(null);
+  // The rail's width survives a reload: collapsing it is a workspace
+  // preference, not a per-visit accident.
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(RAIL_COLLAPSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleRail = useCallback((next: boolean) => {
+    setRailCollapsed(next);
+    try {
+      window.localStorage.setItem(RAIL_COLLAPSED_KEY, next ? '1' : '0');
+    } catch {
+      // A browser that refuses storage still gets the toggle, just not the memory.
+    }
+  }, []);
   // Pin / mute / unread are per person and per channel, and the gateway keeps
   // a row for every conversation the person has touched — channels included,
   // not only DMs — so the rail reads them from the same index.
@@ -1098,6 +1131,27 @@ function MessagesPageBody() {
     }
     return null;
   }, [activePeers, hangout]);
+
+  // Who is around right now, for the rail's tile grid. Presence is the
+  // source, and a call in progress is the one thing worth saying beyond
+  // "online" — it is the difference between someone you can message and
+  // someone you can join.
+  const activeNow = useMemo(
+    () =>
+      people
+        .filter((p) => p.online)
+        .map((p) => {
+          const call = hangout?.inCallUserCalls.get(p.userId);
+          return {
+            userId: p.userId,
+            displayName: p.displayName,
+            avatarUrl: p.avatarUrl,
+            inCall: !!call,
+            ...(call ? { activity: 'In a call' } : {}),
+          };
+        }),
+    [people, hangout],
+  );
 
   // A `room:` conversation is a PLACE, not a set of people: you enter it
   // rather than ringing anyone, so it has no call targets and the ring path
@@ -1942,6 +1996,35 @@ function MessagesPageBody() {
   // change would re-register on each and the composer bar would flicker.
   const docsRef = useRef(docsDomain); docsRef.current = docsDomain;
   const startCallRef = useRef(startCall); startCallRef.current = startCall;
+
+  // Calling a conversation from the RAIL, where none of what a call needs —
+  // the room's slug, the people to ring — has been derived yet, because that
+  // all hangs off the open conversation. So: open it, then call it once the
+  // page has caught up. The request survives exactly one channel change and
+  // is dropped if the user goes somewhere else in the meantime.
+  const [pendingCall, setPendingCall] = useState<{ channel: string; audioOnly: boolean } | null>(null);
+  const startCallIn = useCallback((channel: string, kind: 'audio' | 'video') => {
+    if (channel === activeChannel) {
+      startCallRef.current(kind === 'audio');
+      return;
+    }
+    handleSelect(channel);
+    setPendingCall({ channel, audioOnly: kind === 'audio' });
+  }, [activeChannel, handleSelect]);
+
+  useEffect(() => {
+    if (!pendingCall) return;
+    if (activeChannel !== pendingCall.channel) {
+      // They went somewhere else before it was ready. A call that arrives in
+      // the wrong conversation is worse than one that never starts.
+      if (activeChannel !== null) setPendingCall(null);
+      return;
+    }
+    if (!roomSlug && callTargets.length === 0) return;
+    const { audioOnly } = pendingCall;
+    setPendingCall(null);
+    startCallRef.current(audioOnly);
+  }, [pendingCall, activeChannel, roomSlug, callTargets.length]);
   // `canCallRef` is declared beside `composerCommands`, which reads it.
   const shareRef = useRef(shareDocumentHere); shareRef.current = shareDocumentHere;
   const conversationNameRef = useRef(conversationName); conversationNameRef.current = conversationName;
@@ -2054,7 +2137,12 @@ function MessagesPageBody() {
   // "add to chat" step for anyone who is not.
   const membership = useChatMembers(activeChannel ?? null);
   const [addToChat, setAddToChat] = useState<{ open: boolean; preselected: string[] }>({ open: false, preselected: [] });
-  const openAddToChat = useCallback((preselected: string[] = []) => setAddToChat({ open: true, preselected }), []);
+  const openAddToChat = useCallback((preselected: string[] = [], trigger?: HTMLElement) => {
+    // No trigger — the mention bucket, an empty-state action — means there is
+    // nothing to point at, and the form opens centred instead.
+    addToChatAnchor.current = trigger ?? null;
+    setAddToChat({ open: true, preselected });
+  }, []);
   const closeAddToChat = useCallback(() => setAddToChat({ open: false, preselected: [] }), []);
   const addToChatPeople = useMemo(
     () => people
@@ -2149,8 +2237,8 @@ function MessagesPageBody() {
         shelf={[
           // Badged with what is actually waiting — approvals for you, calls you
           // missed and have not looked at — never with the size of the feed.
-          { id: 'activity', label: 'Activity', icon: '⚡', count: activity.unread },
-          { id: 'mentions', label: 'Mentions', icon: '@', count: unreadMentionCount, urgent: true },
+          { id: 'activity', label: 'Activity', icon: <ActivityIcon size={15} />, count: activity.unread },
+          { id: 'mentions', label: 'Mentions', icon: <AtIcon size={15} />, count: unreadMentionCount, urgent: true },
         ]}
         conversations={visibleItems}
         onTogglePin={(channel, next) => applyConversationPatch(channel, { pinned: next })}
@@ -2167,24 +2255,85 @@ function MessagesPageBody() {
           if (sel.kind === 'shelf') setShelfView(sel.id === 'activity' ? 'activity' : 'mentions');
           else handleSelect(sel.channel);
         }}
-        onNewChat={() => setPickerOpen(true)}
-        beforeList={teamTree.length > 0 || !teamsApi.loading ? (
-          <TeamChannelTree
-            teams={teamTree}
-            activeChannel={activeChannel}
-            onSelectChannel={handleSelect}
-            onCreateChannel={(teamId) => setCreateChannelFor(teamId)}
-            onCreateTeam={() => setCreateTeamOpen(true)}
-            onLeaveTeam={(teamId) => {
-              void teamsApi.leaveTeam(teamId).catch((err: unknown) => {
-                toastApi?.toast(err instanceof Error ? err.message : 'Could not leave that team', { type: 'error' });
-              });
-            }}
-            data-testid="team-tree"
-          />
-        ) : undefined}
+        onStartCall={hangout ? startCallIn : undefined}
+        collapsible
+        collapsed={railCollapsed}
+        onToggleCollapse={toggleRail}
+        // No "+ New chat" row: the + now lives on the heading of the section
+        // it creates into, which is where Teams and Slack put it and where
+        // this rail was missing one.
+        sectionActions={{
+          Channels: [{
+            label: 'Create a channel',
+            onClick: (trigger) => {
+              createChannelAnchor.current = trigger;
+              setCreateChannelFor(STANDALONE_CHANNEL);
+            },
+            'data-testid': 'rail-create-channel',
+          }],
+          'Direct messages': [{
+            label: 'New chat',
+            onClick: () => setPickerOpen(true),
+            'data-testid': 'rail-new-chat',
+          }],
+        }}
+        beforeList={
+          <>
+            {/* Who is around, before the list of places to talk. Presence was
+                already on every row as a dot you had to hunt for; as faces it
+                answers "is anyone there" without reading the rail. */}
+            {activeNow.length > 0 && (
+              <div data-testid="rail-active-now-section">
+                <RailSectionHeader label="Active now" presentational={false} />
+                <ActivePeopleGrid
+                  people={activeNow}
+                  maxVisible={8}
+                  onSelectPerson={(userId) => { void handlePick([userId]); }}
+                  data-testid="rail-active-now"
+                />
+              </div>
+            )}
+            {(teamTree.length > 0 || !teamsApi.loading) && (
+              <TeamChannelTree
+                teams={teamTree}
+                activeChannel={activeChannel}
+                onSelectChannel={handleSelect}
+                onCreateChannel={(teamId, trigger) => {
+                  createChannelAnchor.current = trigger;
+                  setCreateChannelFor(teamId);
+                }}
+                onCreateTeam={(trigger) => {
+                  createTeamAnchor.current = trigger;
+                  setCreateTeamOpen(true);
+                }}
+                onLeaveTeam={(teamId) => {
+                  void teamsApi.leaveTeam(teamId).catch((err: unknown) => {
+                    toastApi?.toast(err instanceof Error ? err.message : 'Could not leave that team', { type: 'error' });
+                  });
+                }}
+                data-testid="team-tree"
+              />
+            )}
+          </>
+        }
         header={
-          <div className="px-2 pb-2">
+          <div className="flex flex-col gap-2 px-2 pb-1 pt-2">
+            {/* pr-7 keeps the title clear of the rail's own collapse button,
+                which is pinned in the corner rather than laid out here. */}
+            <div className="flex items-center gap-1 pr-7">
+              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">Chat</span>
+              {/* The + on the Direct messages heading is the other way in, and
+                  that heading does not exist until you have a DM. This one is
+                  always here. */}
+              <IconButton
+                aria-label="New chat"
+                title="New chat"
+                size="sm"
+                icon={<PlusIcon size={14} />}
+                onClick={() => setPickerOpen(true)}
+                data-testid="rail-new-chat-header"
+              />
+            </div>
             <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" className="w-full" data-testid="rail-search" />
           </div>
         }
@@ -2466,7 +2615,7 @@ function MessagesPageBody() {
                       open={membership.open}
                       canManage={canManageMembers}
                       currentUserId={identity.userId}
-                      onAdd={() => openAddToChat()}
+                      onAdd={(trigger) => openAddToChat([], trigger)}
                       onRemove={removeMember}
                       data-testid="conversation-members"
                     />
@@ -2661,30 +2810,9 @@ function MessagesPageBody() {
                       </div>
                     }
                   />
-                  <CreateTeamDialog
-                    open={createTeamOpen}
-                    onCreate={async (input) => {
-                      const team = await teamsApi.createTeam(input);
-                      const first = team.channels[0];
-                      if (first) handleSelect(channelOf(first));
-                      toastApi?.toast(`${team.name} is yours. Add people and channels from its menu.`, { type: 'success' });
-                    }}
-                    onClose={() => setCreateTeamOpen(false)}
-                    data-testid="create-team"
-                  />
-                  <CreateChannelDialog
-                    open={createChannelFor !== null}
-                    teamName={teamsApi.teams.find((t) => t.teamId === createChannelFor)?.name ?? 'this team'}
-                    onCreate={async (input) => {
-                      if (!createChannelFor) return;
-                      const channel = await teamsApi.createChannel(createChannelFor, input);
-                      handleSelect(channelOf(channel));
-                    }}
-                    onClose={() => setCreateChannelFor(null)}
-                    data-testid="create-channel"
-                  />
                   <AddToChatDialog
                     open={addToChat.open}
+                    anchor={addToChatAnchor}
                     conversationName={activeChannel ? `#${channelLabel(activeChannel)}` : 'this chat'}
                     people={addToChatPeople}
                     preselectedIds={addToChat.preselected}
@@ -2792,6 +2920,52 @@ function MessagesPageBody() {
           />
         </div>
       </Modal>
+
+      {/* Page-level, not inside the conversation branch: these open from the
+          rail, which is there whatever the pane is showing. */}
+      <CreateTeamDialog
+        open={createTeamOpen}
+        anchor={createTeamAnchor}
+        // To the RIGHT of the rail, not over it: a 320px panel right-aligned
+        // to a + at the rail's edge covers the very list it is adding to.
+        placement="right"
+        onCreate={async (input) => {
+          const team = await teamsApi.createTeam(input);
+          const first = team.channels[0];
+          if (first) handleSelect(channelOf(first));
+          toastApi?.toast(`${team.name} is yours. Add people and channels from its menu.`, { type: 'success' });
+        }}
+        onClose={() => setCreateTeamOpen(false)}
+        data-testid="create-team"
+      />
+      <CreateChannelDialog
+        open={createChannelFor !== null}
+        anchor={createChannelAnchor}
+        placement="right"
+        teamName={
+          createChannelFor === STANDALONE_CHANNEL
+            ? 'Not in a team'
+            : (teamsApi.teams.find((t) => t.teamId === createChannelFor)?.name ?? 'this team')
+        }
+        onCreate={async (input) => {
+          if (!createChannelFor) return;
+          if (createChannelFor === STANDALONE_CHANNEL) {
+            const rooms = hangout?.hangoutRooms;
+            if (!rooms) throw new Error('Channels need the hangout service, which is not connected right now.');
+            const room = await rooms.createRoom({
+              name: input.name,
+              description: input.description,
+              visibility: input.privacy === 'private' ? 'private' : 'org',
+            });
+            handleSelect(`room:${room.slug}`);
+            return;
+          }
+          const channel = await teamsApi.createChannel(createChannelFor, input);
+          handleSelect(channelOf(channel));
+        }}
+        onClose={() => setCreateChannelFor(null)}
+        data-testid="create-channel"
+      />
 
       <Modal
         open={pickerOpen}

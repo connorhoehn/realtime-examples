@@ -13,7 +13,7 @@
 // No inline styles. All forms are label-associated via FormField's
 // render-prop wiring. Archive dialog is described by the warning text.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import {
   Button,
@@ -185,6 +185,8 @@ export function RoomAdminPage() {
 
   // ---- Members (private rooms only) ----------------------------------------
   const [addOpen, setAddOpen] = useState(false);
+  // The people picker opens beside the "Add people" button that asked for it.
+  const addAnchor = useRef<HTMLElement | null>(null);
   const [memberOpError, setMemberOpError] = useState<string | null>(null);
   // Everyone in the directory who is not already in the room.
   const addCandidates = useMemo(
@@ -487,7 +489,7 @@ export function RoomAdminPage() {
                     }))}
                     canManage={isOwner}
                     currentUserId={userId}
-                    onAdd={() => setAddOpen(true)}
+                    onAdd={(trigger) => { addAnchor.current = trigger ?? null; setAddOpen(true); }}
                     onRemove={(id) => { void onRemoveMember(id); }}
                     data-testid="room-members"
                   />
@@ -500,6 +502,7 @@ export function RoomAdminPage() {
               </div>
             </Card>
             <AddToChatDialog
+              anchor={addAnchor}
               open={addOpen}
               conversationName={`#${room.slug}`}
               people={addCandidates}
