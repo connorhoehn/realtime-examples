@@ -26,7 +26,9 @@ interface HistoryMessage {
   clientId?: string;
   message?: string;
   timestamp?: string;
-  metadata?: { displayName?: unknown; attachments?: unknown; system?: unknown } | null;
+  /** Set when the author removed it; the row said "sent a message" without this. */
+  deletedAt?: string;
+  metadata?: { displayName?: unknown; attachments?: unknown; system?: unknown; deleted?: unknown } | null;
 }
 
 const PREVIEW_MAX = 140;
@@ -58,6 +60,10 @@ export function previewOf(m: HistoryMessage, me: string | null, nameOf: (userId:
     ? 'You'
     : (typeof m.metadata?.displayName === 'string' && m.metadata.displayName)
       || (m.userId ? nameOf(m.userId) ?? m.userId : 'Someone');
+  // A soft-deleted message has no text, and "sent a message" is the wrong
+  // thing to say about one that is gone — the row read "Carol Johnson sent a
+  // message" for a message she had deleted.
+  if (m.deletedAt || m.metadata?.deleted === true) return `${name} deleted a message`;
   const text = (m.message ?? '').replace(/\s+/g, ' ').trim();
   if (!text) {
     const hasFiles = Array.isArray(m.metadata?.attachments) && (m.metadata!.attachments as unknown[]).length > 0;

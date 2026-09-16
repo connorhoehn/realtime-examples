@@ -14,3 +14,14 @@ describe('channel previews', () => {
     expect(newestOf([])).toBeNull();
   });
 });
+
+describe('previewOf for a deleted message', () => {
+  const nameOf = (id: string) => (id === 'carol' ? 'Carol Johnson' : undefined);
+  it('says who deleted it rather than "sent a message"', () => {
+    expect(previewOf({ userId: 'carol', message: '', deletedAt: '2026-09-16T10:00:00Z' }, 'eve', nameOf)).toBe('Carol Johnson deleted a message');
+    expect(previewOf({ userId: 'eve', message: '', metadata: { deleted: true } }, 'eve', nameOf)).toBe('You deleted a message');
+  });
+  it('leaves a normal message alone', () => {
+    expect(previewOf({ userId: 'carol', message: 'hello' }, 'eve', nameOf)).toBe('Carol Johnson: hello');
+  });
+});
