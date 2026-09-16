@@ -38,13 +38,11 @@ describe('/social/chat serves the chat transport', () => {
     expect(routeElement('/social/chat')).not.toMatch(/<SocialRoute\b/);
   });
 
-  it('keeps the posts/rooms panel reachable on its own route', () => {
-    expect(routeElement('/social/rooms')).toMatch(/<SocialRoute\b/);
-  });
-
   // Every pre-consolidation path still has to land somewhere real — these are
   // in bookmarks and in the hamburger menu.
-  it.each(['/social', '/social/channels', '/social/dms', '/messages'])(
+  // `/social/rooms` was a second chat surface (its own people sidebar and
+  // "Select a room to start chatting") that nothing linked to; one chat.
+  it.each(['/social', '/social/channels', '/social/dms', '/social/rooms', '/messages'])(
     '%s redirects into the chat surface',
     (path) => {
       expect(routeElement(path)).toMatch(/Navigate to="\/social\/chat"/);
