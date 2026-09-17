@@ -7,7 +7,7 @@
 // Chip / FormField / Input / Textarea / SegmentedControl / Tabs / TabPanel /
 // EmptyState) + bundled Tailwind tokens. Zero inline styles (load-bearing rule).
 
-import { useState, useEffect } from 'react';
+import { useCallback, useState, useEffect } from 'react';
 import { useNavigate } from 'react-router';
 import {
   Avatar,
@@ -26,6 +26,7 @@ import {
   type TabItem,
 } from '@connorhoehn/ui-components';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useSocialProfile } from '../hooks/useSocialProfile';
 import { useFriends } from '../hooks/useFriends';
 import type { ProfileItem, OnMessageFn } from '../hooks/useSocialProfile';
@@ -64,10 +65,28 @@ const BLANK_PROFILE: UserProfile = {
   visibility: 'public',
 };
 
-function publicProfileToUserProfile(p: PublicProfile, followState: FollowState): UserProfile {
+/**
+ * `nameOf` resolves a userId through the people directory.
+ *
+ * The social API answers with the ID AS THE DISPLAY NAME for anybody who has
+ * never written a social profile — truthfully, since it genuinely does not know
+ * what they are called. Presence does: it carries a name for everyone who has
+ * ever connected. So a list of people you follow read "dev-alice" while the
+ * same person was "Alice Chen" in every other surface in the app.
+ *
+ * Same rule the recordings and pinned-by mappings already follow: a
+ * displayName that IS the userId is not a name, so resolve it, and fall back to
+ * the id only when the directory has nothing either.
+ */
+export function publicProfileToUserProfile(
+  p: PublicProfile,
+  followState: FollowState,
+  nameOf: (userId: string) => string,
+): UserProfile {
+  const stamped = p.displayName && p.displayName !== p.userId ? p.displayName : undefined;
   return {
     id: p.userId,
-    displayName: p.displayName,
+    displayName: stamped ?? nameOf(p.userId),
     bio: '',
     avatarUrl: p.avatarUrl ?? null,
     visibility: p.visibility,
@@ -487,6 +506,13 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
 
   // Optional: this panel renders in tests without a provider.
   const identity = useOptionalIdentity();
+  // Everyone presence has ever seen, which is the only place a name exists for
+  // somebody who has not written a social profile.
+  const directory = usePeopleDirectory({ includeSelf: true });
+  const nameOf = useCallback(
+    (userId: string) => directory.find((d) => d.userId === userId)?.displayName || userId,
+    [directory],
+  );
 
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -503,9 +529,9 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
     }
   };
 
-  const followersProfiles = followers.map(u => publicProfileToUserProfile(u, followStates[u.userId] ?? 'not-following'));
-  const followingProfiles = following.map(u => publicProfileToUserProfile(u, 'following'));
-  const friendsProfiles = friends.map(u => publicProfileToUserProfile(u, 'following'));
+  const followersProfiles = followers.map(u => publicProfileToUserProfile(u, followStates[u.userId] ?? 'not-following', nameOf));
+  const followingProfiles = following.map(u => publicProfileToUserProfile(u, 'following', nameOf));
+  const friendsProfiles = friends.map(u => publicProfileToUserProfile(u, 'following', nameOf));
 
   const currentUserProfile: UserProfile | null = profile ? {
     ...profileItemToUserProfile(profile),

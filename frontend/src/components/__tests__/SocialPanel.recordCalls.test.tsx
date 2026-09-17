@@ -4,7 +4,7 @@
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ProfileCard, SocialGraphPanel } from '../SocialPanel';
+import { ProfileCard, SocialGraphPanel, publicProfileToUserProfile } from '../SocialPanel';
 
 afterEach(cleanup);
 
@@ -100,5 +100,30 @@ describe('the social graph\'s empty states offer a way through', () => {
     panel();
     fireEvent.click(screen.getByText('Following (0)'));
     expect(screen.getByTestId('social-graph-empty-following')).not.toHaveTextContent(/list above/i);
+  });
+});
+
+describe('a person in the graph is called by their name', () => {
+  // The social API answers with the ID AS THE DISPLAY NAME for anybody who has
+  // never written a social profile — truthfully, since it does not know what
+  // they are called. Presence does. So a list of people you follow read
+  // "dev-alice" while the same person was "Alice Chen" everywhere else.
+  const nameOf = (id: string) => (id === 'dev-alice' ? 'Alice Chen' : id);
+
+  it('resolves an id standing in for a name', () => {
+    const p = { userId: 'dev-alice', displayName: 'dev-alice', avatarUrl: '', visibility: 'private' as const };
+    expect(publicProfileToUserProfile(p, 'following', nameOf).displayName).toBe('Alice Chen');
+  });
+
+  it('keeps a real name the server did know', () => {
+    // A profile that HAS a name is the authority on it; the directory does not
+    // get to overrule what somebody typed about themselves.
+    const p = { userId: 'dev-alice', displayName: 'Alice C.', avatarUrl: '', visibility: 'public' as const };
+    expect(publicProfileToUserProfile(p, 'following', nameOf).displayName).toBe('Alice C.');
+  });
+
+  it('falls back to the id when nobody knows the name', () => {
+    const p = { userId: 'dev-ghost', displayName: 'dev-ghost', avatarUrl: '', visibility: 'private' as const };
+    expect(publicProfileToUserProfile(p, 'following', nameOf).displayName).toBe('dev-ghost');
   });
 });
