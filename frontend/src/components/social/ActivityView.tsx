@@ -314,7 +314,7 @@ export function ActivityView({
         {rows.length === 0 ? (
           <EmptyState
             size="sm"
-            icon="⚡"
+            icon={<ActivityIcon size={28} />}
             title={loading ? 'Loading activity…' : 'Nothing yet'}
             body={
               loading
