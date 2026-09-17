@@ -622,8 +622,14 @@ interface SocialGraphPanelProps {
 export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange, error, onViewProfile }: SocialGraphPanelProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
-  const [openFor, setOpenFor] = useState<string | null>(null);
-  const nameRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  // ONE popover for the whole panel, anchored at whichever name was pressed —
+  // the same call `ChatPanel` makes for its reaction picker, and for the same
+  // reason: a popover per row is an instance per person, and the anchor it is
+  // handed must be a REAL ref. Rebuilding `{ current }` inline on every render
+  // changed the object identity every time, which re-created InlinePopover's
+  // `recompute` and made it re-measure on every parent render.
+  const [openFor, setOpenFor] = useState<UserProfile | null>(null);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
 
   const usersByTab: Record<TabKey, UserProfile[]> = { followers, following, friends };
 
@@ -667,10 +673,13 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
               {onViewProfile ? (
                 <button
                   type="button"
-                  ref={(el) => { nameRefs.current[user.id] = el; }}
-                  onClick={() => setOpenFor((id) => (id === user.id ? null : user.id))}
+                  onClick={(e) => {
+                    const same = openFor?.id === user.id;
+                    anchorRef.current = e.currentTarget;
+                    setOpenFor(same ? null : user);
+                  }}
                   aria-haspopup="dialog"
-                  aria-expanded={openFor === user.id}
+                  aria-expanded={openFor?.id === user.id}
                   data-testid={`social-graph-person-${user.id}`}
                   className="block max-w-full truncate rounded text-left text-base text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                 >
@@ -690,15 +699,6 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
                 ) : user.bio}
               </div>
             </div>
-            {onViewProfile && (
-              <PersonProfilePopover
-                user={user}
-                anchorRef={{ current: nameRefs.current[user.id] ?? null }}
-                open={openFor === user.id}
-                onClose={() => setOpenFor(null)}
-                onView={onViewProfile}
-              />
-            )}
             <FollowButton
               targetUser={user}
               followState={followStates[user.id] ?? 'not-following'}
@@ -732,6 +732,17 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
           </TabPanel>
         ))}
       </div>
+      {/* One instance, outside the rows, so switching tabs or re-rendering the
+          list does not remount it mid-open. */}
+      {onViewProfile && openFor && (
+        <PersonProfilePopover
+          user={openFor}
+          anchorRef={anchorRef}
+          open
+          onClose={() => setOpenFor(null)}
+          onView={onViewProfile}
+        />
+      )}
     </div>
   );
 }

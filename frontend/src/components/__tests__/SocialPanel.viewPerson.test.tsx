@@ -18,10 +18,16 @@ const bob = publicProfileToUserProfile(
   () => 'Bob Martinez',
 );
 
-const panel = (onViewProfile?: ReturnType<typeof vi.fn>) => render(
+const carol = publicProfileToUserProfile(
+  { userId: 'dev-carol', displayName: 'Carol Johnson', avatarUrl: '', visibility: 'public', hasProfile: true },
+  'following',
+  () => 'Carol Johnson',
+);
+
+const panel = (onViewProfile?: ReturnType<typeof vi.fn>, people = [bob]) => render(
   <MemoryRouter>
     <SocialGraphPanel
-      followers={[bob]} following={[]} friends={[]}
+      followers={people} following={[]} friends={[]}
       followStates={{}} onFollowChange={vi.fn()}
       {...(onViewProfile ? { onViewProfile } : {})}
     />
@@ -104,5 +110,37 @@ describe('SocialGraphPanel — opening a person', () => {
     await screen.findByTestId('person-profile-unavailable');
     openBob();
     await waitFor(() => expect(screen.queryByTestId('person-profile-unavailable')).toBeNull());
+  });
+
+  // One popover for the panel, anchored wherever it was opened from — the
+  // same call ChatPanel makes for its reaction picker. A popover per row is
+  // an instance per person, and it forced the anchor to be rebuilt inline on
+  // every render, which is not what a ref is.
+  it('keeps ONE popover however many people are listed', async () => {
+    panel(vi.fn().mockResolvedValue({ status: 'none' }), [bob, carol]);
+    fireEvent.click(screen.getByTestId('social-graph-person-dev-bob'));
+    await screen.findByTestId('person-profile-unavailable');
+    expect(screen.getAllByTestId('person-profile-popover')).toHaveLength(1);
+  });
+
+  it('moves to the next person rather than opening a second', async () => {
+    const onView = vi.fn().mockResolvedValue({ status: 'none' });
+    panel(onView, [bob, carol]);
+    fireEvent.click(screen.getByTestId('social-graph-person-dev-bob'));
+    await screen.findByTestId('person-profile-unavailable');
+    fireEvent.click(screen.getByTestId('social-graph-person-dev-carol'));
+    await waitFor(() =>
+      expect(screen.getByRole('dialog')).toHaveAccessibleName('Profile for Carol Johnson'));
+    expect(screen.getAllByTestId('person-profile-popover')).toHaveLength(1);
+    expect(screen.getByTestId('social-graph-person-dev-bob')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('asks the server again for the person it moved to', async () => {
+    const onView = vi.fn().mockResolvedValue({ status: 'none' });
+    panel(onView, [bob, carol]);
+    fireEvent.click(screen.getByTestId('social-graph-person-dev-bob'));
+    await screen.findByTestId('person-profile-unavailable');
+    fireEvent.click(screen.getByTestId('social-graph-person-dev-carol'));
+    await waitFor(() => expect(onView).toHaveBeenCalledWith('dev-carol'));
   });
 });
