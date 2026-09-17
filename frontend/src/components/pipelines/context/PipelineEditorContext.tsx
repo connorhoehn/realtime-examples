@@ -146,13 +146,45 @@ export const EXECUTABLE_NODE_TYPES: readonly NodeType[] = [
 
 const INSTANTIABLE_TYPES = new Set<string>(EXECUTABLE_NODE_TYPES);
 
+/**
+ * Step kinds platform-api registered, learned at runtime from
+ * `GET /api/pipelines/step-kinds`.
+ *
+ * The list above is compile-time: the library types this deployment wired a
+ * config panel and a data factory for. It can never include the ~50 kinds a
+ * server registers at bootstrap (`document:apply`, `transcript:store`), which
+ * is why every one of them rendered "Preview — no executor" — the opposite of
+ * true — and why dragging one inserted nothing. They do not need a bespoke
+ * factory: a server step is its kind plus a label, an optional flag and a retry
+ * policy, which is exactly what ServerStepConfig edits.
+ *
+ * Module-level rather than context because `isInstantiableNodeType` is called
+ * from the drag/drop path as a plain function, outside React.
+ */
+let knownServerKinds: ReadonlySet<string> = new Set();
+
+/** Tell the editor which server kinds this deployment can run. */
+export function setKnownServerKinds(kinds: readonly string[]): void {
+  knownServerKinds = new Set(kinds.filter((k) => k.includes(':')));
+}
+
+/** True for a kind the server registered (as opposed to a library node type). */
+export function isServerStepKind(type: string): boolean {
+  return !INSTANTIABLE_TYPES.has(type) && knownServerKinds.has(type);
+}
+
 /** Runtime guard: the palette hands us raw strings (drag payloads), not the
  * compile-time `NodeType` union — reject anything without a data factory. */
 export function isInstantiableNodeType(type: string): type is NodeType {
-  return INSTANTIABLE_TYPES.has(type);
+  return INSTANTIABLE_TYPES.has(type) || knownServerKinds.has(type);
 }
 
 function defaultNodeData(type: NodeType): NodeData {
+  // A server-registered kind carries its kind as `type` and nothing else that
+  // the editor owns — the executor fixes its inputs and outputs.
+  if (isServerStepKind(type)) {
+    return { type, label: '', optional: false } as unknown as NodeData;
+  }
   switch (type) {
     case 'trigger':
       return { type: 'trigger', triggerType: 'manual' };

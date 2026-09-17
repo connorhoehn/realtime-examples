@@ -100,6 +100,12 @@ export interface PaletteRailProps {
    * what made a document pipeline offer Crop and Resize.
    */
   contextTypes?: readonly string[];
+  /**
+   * Step kinds the server registered. Without these the palette lists only the
+   * library's own types — which is why a document pipeline was offered image
+   * nodes and none of its own steps.
+   */
+  serverKinds?: readonly string[];
   /** Notified after a toggle so the canvas can re-fit to the width it now has. */
   onToggle?: (open: boolean) => void;
 }
@@ -110,7 +116,12 @@ export interface PaletteRailProps {
  * Open, this is exactly the palette as before. Collapsed, it is a 44px strip
  * with the button that opens it again — 176px handed back to the canvas.
  */
-export default function PaletteRail({ disabledTypes, contextTypes, onToggle }: PaletteRailProps) {
+export default function PaletteRail({
+  disabledTypes,
+  contextTypes,
+  serverKinds,
+  onToggle,
+}: PaletteRailProps) {
   const [open, setOpen] = useState<boolean>(readStoredOpen);
 
   useEffect(() => {
@@ -167,7 +178,11 @@ export default function PaletteRail({ disabledTypes, contextTypes, onToggle }: P
           ⟨
         </button>
       </div>
-      <NodePalette disabledTypes={disabledTypes} contextTypes={contextTypes} />
+      <NodePalette
+        disabledTypes={disabledTypes}
+        contextTypes={contextTypes}
+        serverKinds={serverKinds}
+      />
     </div>
   );
 }

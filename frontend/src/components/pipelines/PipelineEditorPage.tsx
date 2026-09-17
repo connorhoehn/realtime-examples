@@ -28,6 +28,7 @@ import { useClickOutside } from './hooks/useClickOutside';
 import {
   EXECUTABLE_NODE_TYPES,
   PipelineEditorProvider,
+  setKnownServerKinds,
   usePipelineEditor,
 } from './context/PipelineEditorContext';
 import {
@@ -44,6 +45,7 @@ import { useEditorKeybindings } from './canvas/useEditorKeybindings';
 import { validatePipeline } from './validation/validatePipeline';
 import PipelineOverview from './canvas/PipelineOverview';
 import PaletteRail from './canvas/PaletteRail';
+import { useStepKinds } from './hooks/useStepKinds';
 import {
   deletePipeline,
   duplicatePipeline,
@@ -411,6 +413,18 @@ export default function PipelineEditorPage() {
   // makes resolving it the host's job.
   const getImageUrl = useAuthedImageUrl();
 
+  // What this server can actually run, fetched once. Two consumers: the palette
+  // (so server kinds are not badged "no executor") and the editor's insert
+  // guard (so dragging one is not silently refused).
+  const { kinds: serverKinds } = useStepKinds();
+  useEffect(() => {
+    setKnownServerKinds(serverKinds);
+  }, [serverKinds]);
+  const executableTypes = useMemo(
+    () => [...EXECUTABLE_NODE_TYPES, ...serverKinds] as NodeType[],
+    [serverKinds],
+  );
+
   const { pipelineId } = useParams<{ pipelineId: string }>();
 
   // Validate existence before redirecting on a stale URL. The sync
@@ -487,7 +501,10 @@ export default function PipelineEditorPage() {
           // Palette types outside this set render with a "preview" badge and
           // are refused by addNode — this host has no executor (or even a
           // NodeData factory) for them. See EXECUTABLE_NODE_TYPES.
-          executableNodeTypes: EXECUTABLE_NODE_TYPES,
+          // The library types this deployment wired up, PLUS the kinds the
+          // server reports it can run. Without the second half every
+          // server-registered step was badged "Preview — no executor".
+          executableNodeTypes: executableTypes,
         }}
       >
         <PipelineEditorProvider pipelineId={pipelineId}>
@@ -509,6 +526,9 @@ interface EditorFrameProps {
 }
 
 function EditorFrame({ pipelineId }: EditorFrameProps) {
+  // Same catalog the page fetched; `useStepKinds` shares one in-flight promise
+  // across every caller, so this is not a second request.
+  const { kinds: serverKinds } = useStepKinds();
   const navigate = useNavigate();
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
@@ -1746,6 +1766,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         <PaletteRail
           disabledTypes={disabledTypes}
           contextTypes={definition?.nodes.map((n) => n.type) ?? []}
+          serverKinds={serverKinds}
         />
         <div style={canvasAreaStyle}>
           <PipelineCanvas

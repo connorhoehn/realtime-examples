@@ -113,16 +113,26 @@ function describeTrigger(node: PipelineNode | undefined): string {
   switch (data?.triggerType) {
     case 'manual':
       return 'Runs when someone presses Run.';
-    case 'document':
-      return data.documentEvent
-        ? `Runs on document ${data.documentEvent}.`
-        : 'Runs on a document event.';
+    case 'document.finalize':
+      return data.documentTypeId
+        ? `Runs when a ${data.documentTypeId} document is finalised.`
+        : 'Runs when a document is finalised.';
+    case 'document.submit':
+      return data.documentTypeId
+        ? `Runs when a ${data.documentTypeId} document is submitted.`
+        : 'Runs when a document is submitted.';
+    case 'document.comment':
+      return data.documentTypeId
+        ? `Runs when a ${data.documentTypeId} document is commented on.`
+        : 'Runs when a document is commented on.';
     case 'schedule':
-      return data.cron ? `Runs on a schedule (${data.cron}).` : 'Runs on a schedule.';
+      return data.schedule
+        ? `Runs on a schedule (${data.schedule}).`
+        : 'Runs on a schedule.';
     case 'webhook':
-      return 'Runs when its webhook is called.';
-    case 'event':
-      return data.eventName ? `Runs on the ${data.eventName} event.` : 'Runs on an event.';
+      return data.webhookPath
+        ? `Runs when POSTed to ${data.webhookPath}.`
+        : 'Runs when its webhook is called.';
     default:
       return 'Trigger is not configured yet.';
   }
