@@ -4,14 +4,7 @@
 // conversation, so a pipeline that is missing or a fetch that fails has to say
 // so rather than take the chat down with it — which is exactly what the first
 // version did by calling `.then` on the synchronous loader of the same name.
-//
-// NOT COVERED HERE: the two failure paths (a rejected load, and a loader that
-// throws synchronously). The component handles both — `Promise.resolve().then`
-// funnels them into the same catch, and the rejected path was confirmed in the
-// browser — but under vitest the thrown error is captured as an unhandled error
-// and fails the test before the assertion runs, and I could not work out why
-// within the time I had. Worth another look; do not read the gap as the paths
-// being untested by intent.
+
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -44,7 +37,13 @@ function definition(): PipelineDefinition {
 }
 
 describe('ChatSidePipeline', () => {
-  beforeEach(() => loadPipeline.mockReset());
+  // `mockReset` and not `mockClear`: a leftover implementation from the
+  // previous test is how the failure-path cases below first went wrong —
+  // they passed alone and failed in the file.
+  beforeEach(() => {
+    loadPipeline.mockReset();
+    loadPipeline.mockResolvedValue(null);
+  });
 
   it('shows the pipeline once it loads', async () => {
     loadPipeline.mockResolvedValue(definition());
@@ -78,6 +77,27 @@ describe('ChatSidePipeline', () => {
     expect(screen.getByText(/not wired up/)).toBeInTheDocument();
   });
 
+
+  it('reports a rejected load rather than taking the conversation down', async () => {
+    loadPipeline.mockImplementation(async () => {
+      throw new Error('offline');
+    });
+    render(<ChatSidePipeline pipelineId="call-transcription" />);
+    await waitFor(() => expect(screen.getByTestId('chat-pipeline-error')).toBeInTheDocument());
+    expect(screen.getByText(/offline/)).toBeInTheDocument();
+  });
+
+  it('reports a loader that throws synchronously', async () => {
+    // The bug this panel shipped with: persistence/ exports TWO functions
+    // called loadPipeline — pipelineStorage's is synchronous and returns null
+    // off-box — so the wrong import made this a TypeError inside an effect,
+    // which the side panel's error boundary swallowed whole.
+    loadPipeline.mockImplementation(() => {
+      throw new Error('not a promise');
+    });
+    render(<ChatSidePipeline pipelineId="call-transcription" />);
+    await waitFor(() => expect(screen.getByTestId('chat-pipeline-error')).toBeInTheDocument());
+  });
 
   it('opens the full editor when a step is clicked', async () => {
     loadPipeline.mockResolvedValue(definition());

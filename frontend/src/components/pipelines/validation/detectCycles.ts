@@ -80,3 +80,29 @@ export function detectCycles(
 
   return null;
 }
+
+/**
+ * Would adding this edge close a loop?
+ *
+ * The editor asks before it draws. A pipeline runs once, forwards, so a loop
+ * never finishes — which is why the server refuses to publish one
+ * (CYCLE_DETECTED). Until this existed the editor drew the loop happily and
+ * the news arrived at publish, by which point the shape is something you have
+ * to unpick rather than something you have not done yet.
+ *
+ * The candidate edge is given an id nothing else uses; it is never persisted.
+ */
+export function wouldCreateCycle(
+  nodes: PipelineNode[],
+  edges: PipelineEdge[],
+  candidate: { source: string; target: string },
+): boolean {
+  const probe: PipelineEdge = {
+    id: '__candidate__',
+    source: candidate.source,
+    sourceHandle: 'out',
+    target: candidate.target,
+    targetHandle: 'in',
+  };
+  return detectCycles(nodes, [...edges, probe]) !== null;
+}

@@ -26,6 +26,7 @@ import '@xyflow/react/dist/style.css';
 import type { NodeType, PipelineNode } from '../../../types/pipeline';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { explainHandleConnection } from '../validation/handleCompatibility';
+import { wouldCreateCycle } from '../validation/detectCycles';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
@@ -535,23 +536,48 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     [onEdgesChange, removeDefEdge, virtuals.virtualEdgeIds],
   );
 
-  const handleConnect: OnConnect = useCallback(
-    (params: Connection) => {
-      if (!definition) return;
-      if (!params.source || !params.target) return;
+  const verdictFor = useCallback(
+    (params: Edge | Connection): { ok: true } | { ok: false; reason: string } => {
+      if (!definition) return { ok: false, reason: 'No pipeline loaded.' };
+      if (!params.source || !params.target) {
+        return { ok: false, reason: 'That connection has no end.' };
+      }
       const sourceNode = definition.nodes.find((n) => n.id === params.source);
       const targetNode = definition.nodes.find((n) => n.id === params.target);
-      if (!sourceNode || !targetNode) return;
-      const sourceHandle = params.sourceHandle ?? 'out';
-      const targetHandle = params.targetHandle ?? 'in';
-      const verdict = explainHandleConnection(
+      if (!sourceNode || !targetNode) {
+        return { ok: false, reason: 'One end of that connection is not on the canvas.' };
+      }
+
+      const handles = explainHandleConnection(
         sourceNode.type,
-        sourceHandle,
+        params.sourceHandle ?? 'out',
         targetNode.type,
-        targetHandle,
+        params.targetHandle ?? 'in',
         sourceNode.id,
         targetNode.id,
       );
+      if (!handles.ok) return handles;
+
+      if (wouldCreateCycle(definition.nodes, definition.edges, {
+        source: params.source,
+        target: params.target,
+      })) {
+        return {
+          ok: false,
+          reason: 'That would make a loop, and a pipeline has to finish.',
+        };
+      }
+      return { ok: true };
+    },
+    [definition],
+  );
+
+  const handleConnect: OnConnect = useCallback(
+    (params: Connection) => {
+      if (!params.source || !params.target) return;
+      // `verdictFor` already resolved both ends and applied every rule; the
+      // drop only has to record the refusal so onConnectEnd can say it.
+      const verdict = verdictFor(params);
       if (!verdict.ok) {
         lastRefusal.current = verdict.reason;
         return;
@@ -559,12 +585,12 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       madeConnection.current = true;
       addDefEdge({
         source: params.source,
-        sourceHandle,
+        sourceHandle: params.sourceHandle ?? 'out',
         target: params.target,
-        targetHandle,
+        targetHandle: params.targetHandle ?? 'in',
       });
     },
-    [definition, addDefEdge],
+    [verdictFor, addDefEdge],
   );
 
   // Why the last candidate connection was refused. React Flow calls
@@ -584,25 +610,15 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     return () => clearTimeout(timer);
   }, [connectionHint]);
 
+  // The whole verdict on a candidate edge: handle rules first, then whether
+  // adding it would close a loop. Shared so the hover check and the drop agree.
   const isValidConnection = useCallback(
     (params: Edge | Connection): boolean => {
-      if (!definition) return false;
-      if (!params.source || !params.target) return false;
-      const sourceNode = definition.nodes.find((n) => n.id === params.source);
-      const targetNode = definition.nodes.find((n) => n.id === params.target);
-      if (!sourceNode || !targetNode) return false;
-      const verdict = explainHandleConnection(
-        sourceNode.type,
-        params.sourceHandle ?? 'out',
-        targetNode.type,
-        params.targetHandle ?? 'in',
-        sourceNode.id,
-        targetNode.id,
-      );
+      const verdict = verdictFor(params);
       lastRefusal.current = verdict.ok ? null : verdict.reason;
       return verdict.ok;
     },
-    [definition],
+    [verdictFor],
   );
 
   const handleConnectStart = useCallback(() => {
