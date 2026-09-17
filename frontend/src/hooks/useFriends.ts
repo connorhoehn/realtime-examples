@@ -14,6 +14,13 @@ export interface PublicProfile {
   displayName: string;
   avatarUrl?: string;
   visibility: 'public' | 'private';
+  /**
+   * Whether a profile row exists at all. `visibility` cannot carry this:
+   * absence falls back to `private`, so without the flag somebody who has
+   * never opened the profile page is indistinguishable from somebody who
+   * deliberately hid. Optional — an older API simply omits it.
+   */
+  hasProfile?: boolean;
 }
 
 export interface UseFriendsOptions {

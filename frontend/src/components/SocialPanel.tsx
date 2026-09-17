@@ -55,6 +55,8 @@ interface UserProfile {
   recordCalls?: boolean;
   /** The account this profile belongs to. Own profile only — see the read view. */
   email?: string;
+  /** False when the person has no profile row — see PublicProfile.hasProfile. */
+  hasProfile?: boolean;
   followersCount?: number;
   followingCount?: number;
   friendsCount?: number;
@@ -95,6 +97,10 @@ export function publicProfileToUserProfile(
     bio: '',
     avatarUrl: p.avatarUrl ?? null,
     visibility: p.visibility,
+    // Absent flag (older API) reads as "has one" so the copy stays with the
+    // wording that was already there rather than accusing everybody of being
+    // blank.
+    hasProfile: p.hasProfile !== false,
     followState,
   };
 }
@@ -463,12 +469,19 @@ interface SocialGraphPanelProps {
   friends: UserProfile[];
   followStates: Record<string, FollowState>;
   onFollowChange: (userId: string, newState: FollowState) => void | Promise<void>;
+  /**
+   * A follow or unfollow the server refused. Rendered above the tabs, next to
+   * the buttons that raise it — it used to print at the very bottom of the
+   * page, below the whole list, in a div with no role, so the one person who
+   * most needed telling was never told.
+   */
+  error?: string | null;
 }
 
 // Exported for its own tests: the empty states are the whole of what a new
 // account sees here, and they are where the only route to following anybody
 // lives.
-export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange }: SocialGraphPanelProps) {
+export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange, error }: SocialGraphPanelProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
 
@@ -508,12 +521,14 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
     ) : (
       <div>
         {users.map(user => (
-          <div key={user.id} className="flex h-14 items-center gap-2 border-b border-border-subtle">
+          <div key={user.id} className="flex h-14 items-center gap-2 border-b border-border-subtle last:border-b-0">
             <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
             <div className="flex-1 min-w-0">
               <div className="text-base text-text-primary">{user.displayName}</div>
               <div className="max-w-[240px] truncate text-sm text-text-secondary">
-                {user.visibility === 'private' ? (
+                {user.hasProfile === false ? (
+                  <em className="text-text-tertiary">Hasn&rsquo;t set up a profile yet.</em>
+                ) : user.visibility === 'private' ? (
                   <em className="text-text-tertiary">This profile is private.</em>
                 ) : user.bio}
               </div>
@@ -531,7 +546,12 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
   );
 
   return (
-    <div className="mt-4">
+    <div>
+      {error && (
+        <InlineAlert tone="error" data-testid="social-graph-error" className="mb-3">
+          {error}
+        </InlineAlert>
+      )}
       <Tabs
         items={tabItems}
         value={activeTab}
@@ -623,39 +643,42 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         title="Profile"
         description="How you appear to everyone else in the workspace."
       />
-      <div className="w-full max-w-[44rem]">
-      <Card padding="lg">
-      {profileLoading && !currentUserProfile ? (
-        <div className="p-10 text-center text-sm text-text-tertiary">
-          Loading profile…
-        </div>
-      ) : (
-        <>
-          {/* No profile row yet -> open the form. This used to render
-              `null`, so a brand-new account got a card with a heading and
-              nothing under it and no way forward; the create path only
-              exists on POST /api/profiles, which nothing else calls. */}
-          <ProfileCard
-            user={currentUserProfile ?? BLANK_PROFILE}
-            isOwnProfile={true}
-            onSave={updateProfile}
-            startEditing={!currentUserProfile}
-          />
-          <SocialGraphPanel
-            followers={followersProfiles}
-            following={followingProfiles}
-            friends={friendsProfiles}
-            followStates={followStates}
-            onFollowChange={handleFollowChange}
-          />
-        </>
-      )}
-      {formError && (
-        <div className="mt-1.5 text-sm text-danger-fg">
-          {formError}
-        </div>
-      )}
-      </Card>
+      {/* Two cards, not one. Your identity and a list of other people are
+          different subjects, and holding them in a single container made the
+          form's own footer ambiguous: Save and Discard sat directly above
+          "Followers (1)" with nothing between them, so the buttons looked
+          like they applied to the list too. */}
+      <div className="flex w-full max-w-[44rem] flex-col gap-4">
+        <Card padding="lg">
+          {profileLoading && !currentUserProfile ? (
+            <div className="p-10 text-center text-sm text-text-tertiary">
+              Loading profile…
+            </div>
+          ) : (
+            /* No profile row yet -> open the form. This used to render
+               `null`, so a brand-new account got a card with a heading and
+               nothing under it and no way forward; the create path only
+               exists on POST /api/profiles, which nothing else calls. */
+            <ProfileCard
+              user={currentUserProfile ?? BLANK_PROFILE}
+              isOwnProfile={true}
+              onSave={updateProfile}
+              startEditing={!currentUserProfile}
+            />
+          )}
+        </Card>
+        {!(profileLoading && !currentUserProfile) && (
+          <Card padding="lg">
+            <SocialGraphPanel
+              followers={followersProfiles}
+              following={followingProfiles}
+              friends={friendsProfiles}
+              followStates={followStates}
+              onFollowChange={handleFollowChange}
+              error={formError}
+            />
+          </Card>
+        )}
       </div>
     </div>
   );
