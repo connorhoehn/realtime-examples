@@ -1743,7 +1743,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
       {/* ── Workspace (palette + canvas + right sidebar) ────────── */}
       <div style={workspaceStyle}>
-        <PaletteRail disabledTypes={disabledTypes} />
+        <PaletteRail
+          disabledTypes={disabledTypes}
+          contextTypes={definition?.nodes.map((n) => n.type) ?? []}
+        />
         <div style={canvasAreaStyle}>
           <PipelineCanvas
             errorNodeId={activeError?.nodeId ?? null}

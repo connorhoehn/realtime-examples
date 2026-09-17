@@ -94,6 +94,12 @@ function readStoredOpen(): boolean {
 export interface PaletteRailProps {
   /** Types that already exist once and cannot be added again (e.g. Trigger). */
   disabledTypes?: NodeType[];
+  /**
+   * The kinds in the pipeline on screen. The palette's pinned section is
+   * computed from these rather than from a global recently-used list, which is
+   * what made a document pipeline offer Crop and Resize.
+   */
+  contextTypes?: readonly string[];
   /** Notified after a toggle so the canvas can re-fit to the width it now has. */
   onToggle?: (open: boolean) => void;
 }
@@ -104,7 +110,7 @@ export interface PaletteRailProps {
  * Open, this is exactly the palette as before. Collapsed, it is a 44px strip
  * with the button that opens it again — 176px handed back to the canvas.
  */
-export default function PaletteRail({ disabledTypes, onToggle }: PaletteRailProps) {
+export default function PaletteRail({ disabledTypes, contextTypes, onToggle }: PaletteRailProps) {
   const [open, setOpen] = useState<boolean>(readStoredOpen);
 
   useEffect(() => {
@@ -161,7 +167,7 @@ export default function PaletteRail({ disabledTypes, onToggle }: PaletteRailProp
           ⟨
         </button>
       </div>
-      <NodePalette disabledTypes={disabledTypes} />
+      <NodePalette disabledTypes={disabledTypes} contextTypes={contextTypes} />
     </div>
   );
 }
