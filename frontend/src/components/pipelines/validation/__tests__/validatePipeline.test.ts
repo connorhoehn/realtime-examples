@@ -433,23 +433,43 @@ describe('validatePipeline — ORPHAN_NODE warning', () => {
 // ---------------------------------------------------------------------------
 
 describe('validatePipeline — DEAD_END warning', () => {
-  it('warns when a non-terminal node has no outgoing edges', () => {
+  // A pipeline has to stop somewhere, so ending on a step that DOES something
+  // is not a defect. The rule only fires where stopping throws the work away.
+  it('does not warn when a pipeline simply ends on a step that does work', () => {
     const pipeline = def({
       nodes: [triggerNode(), llmNode('llm1')],
       edges: [edge('e1', 't1', 'llm1')],
     });
     const result = validatePipeline(pipeline);
-    expect(result.warnings.some((w) => w.code === 'DEAD_END' && w.nodeId === 'llm1')).toBe(true);
+    expect(result.warnings.filter((w) => w.code === 'DEAD_END')).toHaveLength(0);
+  });
+
+  it('warns when a condition is the last step, so both branches are discarded', () => {
+    const pipeline = def({
+      nodes: [triggerNode(), conditionNode('cond1')],
+      edges: [edge('e1', 't1', 'cond1')],
+    });
+    const result = validatePipeline(pipeline);
+    expect(result.warnings.some((w) => w.code === 'DEAD_END' && w.nodeId === 'cond1')).toBe(true);
+  });
+
+  it('warns when a join is the last step, so the merged result is discarded', () => {
+    const pipeline = def({
+      nodes: [triggerNode(), joinNode('join1')],
+      edges: [edge('e1', 't1', 'join1', 'out', 'in-0')],
+    });
+    const result = validatePipeline(pipeline);
+    expect(result.warnings.some((w) => w.code === 'DEAD_END' && w.nodeId === 'join1')).toBe(true);
   });
 
   it('skips dead-end lint for terminal:true nodes', () => {
-    const terminalNode: PipelineNode = {
-      ...llmNode('llm1'),
-      data: { ...llmNode('llm1').data, terminal: true },
+    const terminal: PipelineNode = {
+      ...conditionNode('cond1'),
+      data: { ...conditionNode('cond1').data, terminal: true },
     };
     const pipeline = def({
-      nodes: [triggerNode(), terminalNode],
-      edges: [edge('e1', 't1', 'llm1')],
+      nodes: [triggerNode(), terminal],
+      edges: [edge('e1', 't1', 'cond1')],
     });
     const result = validatePipeline(pipeline);
     expect(result.warnings.filter((w) => w.code === 'DEAD_END')).toHaveLength(0);

@@ -107,12 +107,35 @@ const emptyStyle: CSSProperties = {
  * The trigger is the only node whose configuration changes what the pipeline
  * *is* rather than what it does, so it earns its own line above the step list.
  */
+/**
+ * How this pipeline starts, in a sentence.
+ *
+ * `triggerType` is a coarse enum with no value for "the platform starts this
+ * one itself", so the pipelines that ARE started that way — the /doc commands,
+ * the recording and caption hooks, the suggestion-review apply path — carry a
+ * placeholder enum and put the real answer in the node's `label`: "Suggestion
+ * reviewed", "/doc command", "Recording ready", "Walker batch".
+ *
+ * This used to render the placeholder and drop the label, so `document-agent-
+ * review` — which runs when a person accepts a suggestion — announced "Runs on
+ * a schedule." on the summary rail. Nine of the seventeen definitions on the
+ * system described themselves wrongly, and the schedule ones sent the reader
+ * looking for a cron expression that was never there.
+ *
+ * So: an authored label wins over a placeholder enum, and the enum is only
+ * trusted where it carries something concrete with it — a cron expression, a
+ * webhook path, a document type. The proper fix is a trigger type that means
+ * "started by the platform"; that is a change to the shared type and to every
+ * definition that uses it, and it does not have to happen before the rail
+ * stops making things up.
+ */
 function describeTrigger(node: PipelineNode | undefined): string {
   if (!node) return 'No trigger — this pipeline cannot start on its own.';
-  const data = node.data as TriggerNodeData;
+  const data = node.data as TriggerNodeData & { label?: unknown };
+  const label = typeof data?.label === 'string' ? data.label.trim() : '';
   switch (data?.triggerType) {
     case 'manual':
-      return 'Runs when someone presses Run.';
+      return label ? `Starts on: ${label}.` : 'Runs when someone presses Run.';
     case 'document.finalize':
       return data.documentTypeId
         ? `Runs when a ${data.documentTypeId} document is finalised.`
@@ -126,13 +149,14 @@ function describeTrigger(node: PipelineNode | undefined): string {
         ? `Runs when a ${data.documentTypeId} document is commented on.`
         : 'Runs when a document is commented on.';
     case 'schedule':
-      return data.schedule
-        ? `Runs on a schedule (${data.schedule}).`
-        : 'Runs on a schedule.';
+      if (data.schedule) return `Runs on a schedule (${data.schedule}).`;
+      // No cron expression — this is the placeholder, not a real schedule.
+      return label
+        ? `Starts on: ${label}.`
+        : 'Started by the platform rather than on a fixed schedule.';
     case 'webhook':
-      return data.webhookPath
-        ? `Runs when POSTed to ${data.webhookPath}.`
-        : 'Runs when its webhook is called.';
+      if (data.webhookPath) return `Runs when POSTed to ${data.webhookPath}.`;
+      return label ? `Starts on: ${label}.` : 'Runs when its webhook is called.';
     default:
       return 'Trigger is not configured yet.';
   }

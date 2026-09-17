@@ -448,13 +448,21 @@ describe('validatePipeline', () => {
       expect(result.isValid).toBe(true); // warnings don't break isValid
     });
 
-    test('DEAD_END for a node with no outgoing edges', () => {
+    test('no DEAD_END when the pipeline ends on an action that does work', () => {
       const t = validTrigger('t1');
       const a = validAction('a1');
       const edges = [makeEdge('e0', 't1', 'a1')];
       const result = validatePipeline(makePipeline([t, a], edges));
+      expect(result.warnings.filter(w => w.code === 'DEAD_END')).toHaveLength(0);
+    });
+
+    test('DEAD_END for a condition that leads nowhere', () => {
+      const t = validTrigger('t1');
+      const c = validCondition('c1');
+      const edges = [makeEdge('e0', 't1', 'c1')];
+      const result = validatePipeline(makePipeline([t, c], edges));
       const deadEnds = result.warnings.filter(w => w.code === 'DEAD_END');
-      expect(deadEnds.some(w => w.nodeId === 'a1')).toBe(true);
+      expect(deadEnds.some(w => w.nodeId === 'c1')).toBe(true);
     });
 
     test('UNUSED_FORK_BRANCH for Fork with missing branch output', () => {

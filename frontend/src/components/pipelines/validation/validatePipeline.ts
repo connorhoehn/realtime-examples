@@ -722,6 +722,51 @@ function checkOrphans(
   }
 }
 
+/**
+ * Steps that exist only to send work onward.
+ *
+ * A condition evaluates a predicate, a fork copies, a scatter unrolls, a join
+ * merges, an approval asks a person. None of them PRODUCE anything — their
+ * entire output is which edge comes next. Ending a pipeline on one throws away
+ * the only thing it did, so that is a real defect worth reporting.
+ *
+ * Every other kind of step — an action, an llm, an `image:save`, a
+ * `catalog:upsert`, a server-registered `*:publish` — does its work and is a
+ * perfectly good last step.
+ */
+const ROUTING_ONLY: ReadonlySet<string> = new Set([
+  'condition',
+  'fork',
+  'scatter',
+  'join',
+  'approval',
+]);
+
+/** Why ending here is a mistake, per kind. Named so the reader can act on it. */
+const DEAD_END_REASON: Record<string, string> = {
+  condition:
+    'This condition is the last step, so both branches are discarded and the check has no effect.',
+  fork: 'This fork is the last step, so the branches it makes are never run.',
+  scatter: 'This scatter is the last step, so the items it unrolls are never processed.',
+  join: 'This join is the last step, so the results it merges are discarded.',
+  approval:
+    'This approval is the last step, so the decision a person makes is never acted on.',
+  trigger: 'This trigger goes nowhere, so the pipeline does nothing when it fires.',
+};
+
+/**
+ * Report steps that lead nowhere AND should not.
+ *
+ * This rule used to warn on every node without an outgoing edge, which is to
+ * say on the last step of every pipeline: all 17 definitions on the system
+ * carried one, flagging `document:apply`, `catalog:upsert`, `transcript:publish`
+ * and a pile of plain `action` nodes — every one of them the correct ending for
+ * its pipeline. A warning that is wrong every time it fires is worse than no
+ * warning, because it is the reason the warnings panel goes unread.
+ *
+ * A pipeline HAS to stop somewhere. So the question is not "does this node lead
+ * onward" but "does this node still have something to do".
+ */
 function checkDeadEnds(
   nodes: PipelineNode[],
   edges: PipelineEdge[],
@@ -730,15 +775,16 @@ function checkDeadEnds(
   const hasOutgoing = new Set<string>();
   for (const edge of edges) hasOutgoing.add(edge.source);
   for (const node of nodes) {
-    // Trigger alone with no outgoing edges is covered by other issues; still warn.
     if (hasOutgoing.has(node.id)) continue;
     // Opt-in marker: nodes whose data sets `terminal: true` are intentional
-    // sinks (e.g. the demo's `finalSink` transform) and skip this lint.
+    // sinks and skip this lint. Now only reachable for routing steps, which is
+    // the one case where someone might genuinely mean to stop.
     if ((node.data as { terminal?: boolean }).terminal === true) continue;
+    if (node.type !== 'trigger' && !ROUTING_ONLY.has(node.type)) continue;
     warnings.push({
       code: 'DEAD_END',
       severity: 'warning',
-      message: 'Node has no outgoing edges.',
+      message: DEAD_END_REASON[node.type] ?? 'This step leads nowhere.',
       nodeId: node.id,
     });
   }
