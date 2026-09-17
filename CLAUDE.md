@@ -30,6 +30,14 @@ backlog priorities.
 
 ## Workflow conventions
 
+- **Typechecking the frontend: `npm run typecheck` (or `tsc -b`), NEVER
+  `tsc --noEmit`.** `frontend/tsconfig.json` is a solution-style config
+  (`{"files": [], "references": [...]}`), so a bare `tsc --noEmit` builds
+  an EMPTY program and exits 0 having checked nothing. It looks like a
+  passing typecheck. Verified with `--listFiles`: zero files. This hid a
+  real bug in the pipelines editor for weeks — `describeTrigger` matched
+  on trigger types that do not exist — because every check "passed".
+
 - **Solo project, no PRs.** Stage, commit, push to `main` directly.
 - **No destructive ops without explicit ask.**
 - **Frontend rule (load-bearing, global):** All gateway frontend pages

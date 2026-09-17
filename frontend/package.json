@@ -9,6 +9,7 @@
     "dev:all": "concurrently -n api,ui -c cyan,magenta \"cd ../platform-api && npm run dev\" \"vite\"",
     "prebuild": "node ../scripts/fetch-media-effects-assets.mjs",
     "build": "tsc -b && vite build",
+    "typecheck": "tsc -b",
     "lint": "eslint .",
     "check:forks": "node scripts/check-forks.mjs",
     "check:css": "node scripts/check-unlayered-css.mjs",
