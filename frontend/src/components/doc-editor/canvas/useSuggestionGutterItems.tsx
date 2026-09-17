@@ -114,6 +114,11 @@ export function useSuggestionGutterItems({
       const top = tops.get(s.key);
       return {
         id,
+        // Load-bearing. Without it the toolbar counts these as comment
+        // threads, and a document whose only margin card is an agent's
+        // proposed edit announces "Comments 1" over an empty comments table —
+        // which is what it did before this field existed.
+        kind: 'suggestion' as const,
         top: top ?? stackTop,
         active: focusedId === id,
         content: (

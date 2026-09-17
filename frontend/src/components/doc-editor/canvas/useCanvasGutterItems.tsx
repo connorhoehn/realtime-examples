@@ -421,6 +421,11 @@ export function useCanvasGutterItems({
 
       out.push({
         id: thread.id,
+        // The gutter is shared with the suggestion cards, and the toolbar's
+        // toggle names what it is hiding by tallying these. Unlabelled would
+        // read as a comment anyway, but relying on that is how the next
+        // producer gets miscounted.
+        kind: 'comment',
         top: placement.kind === 'anchored' || placement.kind === 'sectioned'
           ? placement.top
           : stackTop,

@@ -32,7 +32,6 @@ import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';
 import { judgmentApi } from '../api/judgments';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useDocuments } from '../hooks/useDocuments';
-import { useRooms } from '../hooks/useRooms';
 import type { LogEntry } from '../components/TabbedEventLog';
 import type { ConnectionState, GatewayMessage, GatewayError } from '../types/gateway';
 import type { UseAuthReturn } from '../hooks/useAuth';

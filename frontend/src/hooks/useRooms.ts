@@ -53,8 +53,12 @@ export interface UseRoomsReturn {
   setActiveRoom: (room: RoomItem | null) => void;
   /** Resolves with the room, so a caller can act on it — adopt it, post into it — without re-reading the list. */
   createRoom: (name: string) => Promise<RoomItem>;
-  createDM: (peerId: string) => Promise<void>;
-  createGroupRoom: (groupId: string, name: string) => Promise<void>;
+  // Both of these RETURN the room they created, the way `createRoom` does —
+  // they were annotated `Promise<void>` while their bodies ended in `return
+  // room`, so a caller that wanted to open what it had just made had to go
+  // looking for it in the list instead.
+  createDM: (peerId: string) => Promise<RoomItem>;
+  createGroupRoom: (groupId: string, name: string) => Promise<RoomItem>;
   joinRoom: (roomId: string) => Promise<void>;
   leaveRoom: (roomId: string) => Promise<void>;
   loadMembers: (roomId: string) => Promise<void>;
@@ -221,8 +225,11 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
 
   // ---- createDM ------------------------------------------------------------
 
-  const createDM = useCallback(async (peerId: string): Promise<void> => {
-    if (!idToken) return;
+  const createDM = useCallback(async (peerId: string): Promise<RoomItem> => {
+    // Throws rather than returning nothing, matching `createRoom` above: these
+    // now promise a room, and "no token" is a misconfiguration the caller has
+    // to hear about, not an empty success it would have to test for.
+    if (!idToken) { setError('Social API not configured'); throw new Error('Social API not configured'); }
     setLoading(true);
     setError(null);
     try {
@@ -285,8 +292,8 @@ export function useRooms({ idToken, onMessage }: UseRoomsOptions): UseRoomsRetur
 
   // ---- createGroupRoom (ROOM-02) -------------------------------------------
 
-  const createGroupRoom = useCallback(async (groupId: string, name: string): Promise<void> => {
-    if (!idToken) return;
+  const createGroupRoom = useCallback(async (groupId: string, name: string): Promise<RoomItem> => {
+    if (!idToken) { setError('Social API not configured'); throw new Error('Social API not configured'); }
     setLoading(true);
     setError(null);
     try {

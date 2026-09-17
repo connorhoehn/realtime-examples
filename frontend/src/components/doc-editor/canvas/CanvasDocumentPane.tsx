@@ -385,6 +385,10 @@ export default function CanvasDocumentPane({
     canResolve: editable,
     focusedId: focusedThreadId,
   });
+  // Concatenated, not interleaved — the gutter sorts by anchor offset itself.
+  // Both sides label their items' `kind`, which is what lets the toolbar's
+  // toggle call a margin of proposed edits "Suggestions" instead of counting
+  // them as discussion nobody had.
   const allGutterItems = useMemo(
     () => (suggestionGutter.items.length === 0 ? gutterItems : [...gutterItems, ...suggestionGutter.items]),
     [gutterItems, suggestionGutter.items],

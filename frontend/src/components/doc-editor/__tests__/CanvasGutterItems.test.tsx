@@ -237,6 +237,19 @@ describe('useCanvasGutterItems — the pre-anchor path still works', () => {
     expect(item?.top).toBe(320);
   });
 
+  // The margin is shared with the suggestion cards and the toolbar's toggle
+  // names what it is hiding by tallying these, so a thread that does not say
+  // it is one is a thread that can be counted as a proposed edit.
+  it('labels every thread as a comment', () => {
+    const page = mountPage([{ id: 'sec-a', top: 40 }]);
+    cleanup = page.cleanup;
+
+    const { result } = render({ 'sec-a': [thread('c1'), thread('c2')] }, page.editor);
+
+    expect(result.current.items).toHaveLength(2);
+    for (const item of result.current.items) expect(item.kind).toBe('comment');
+  });
+
   it('yields nothing to position before the editor exists', () => {
     const { result } = render({ 'sec-a': [thread('c1')] }, null);
     // Still one card — a comment does not disappear because the page has not
