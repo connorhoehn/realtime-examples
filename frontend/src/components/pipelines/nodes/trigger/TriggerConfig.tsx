@@ -82,6 +82,33 @@ function readDocTypes(): StoredDocType[] {
   }
 }
 
+/**
+ * What each trigger actually does, said under the control that selects it.
+ *
+ * The select named six things and explained none of them: "Document finalize"
+ * and "Document submit" are different events on different documents with
+ * different payloads, and nothing on the panel said which. Whoever is reading
+ * this panel is usually reading a pipeline an agent wrote, and the first
+ * question about someone else's pipeline is when it runs.
+ *
+ * Each line says what fires it and what it puts in the run context, because
+ * the second question is what the steps downstream get to work with.
+ */
+const TRIGGER_TYPE_HELP: Record<TriggerType, string> = {
+  manual:
+    'Fires only when someone presses Run, here or on the pipelines list. Nothing starts it on its own. The run context carries just the trigger itself.',
+  'document.finalize':
+    'Fires when a document of the chosen type is marked final — the end of its editing life, not each save. Context carries the document and who finalised it.',
+  'document.submit':
+    'Fires when a document of the chosen type is submitted for review, which can happen more than once if it is sent back. Context carries the document and the submitter.',
+  'document.comment':
+    'Fires on every comment added to a document of the chosen type, so a busy document starts many runs. Context carries the comment and the document it is on.',
+  schedule:
+    'Fires on a cron expression, whether or not anyone is watching. Context carries only the scheduled time — a scheduled pipeline has to find its own input.',
+  webhook:
+    'Fires when something POSTs to the path below. Anything holding the URL can start this pipeline, so treat the path as a secret. Context carries the request body.',
+};
+
 const TRIGGER_TYPE_OPTIONS: Array<{ value: TriggerType; label: string }> = [
   { value: 'manual',            label: 'Manual' },
   { value: 'document.finalize', label: 'Document finalize' },
@@ -170,6 +197,9 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
+        <div style={helpStyle} data-testid="trigger-type-help">
+          {TRIGGER_TYPE_HELP[data.triggerType]}
+        </div>
       </div>
 
       {/* Document type (when document.*) */}

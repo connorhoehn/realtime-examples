@@ -2,11 +2,16 @@
 //
 // Config panel for Join nodes. See PIPELINES_PLAN.md §18.10.
 //
-// Current-input count is computed at runtime from incoming edges; Phase 1
-// renders a placeholder string so the layout matches the design.
+// The current-input count is read from the definition's edges. It used to be
+// the literal string "TBD" with a note saying it would be derived "once the
+// canvas is connected" — which never happened, so a connected join still
+// reported TBD. The panel is handed only `data`, which carries no node id, but
+// it renders for the SELECTED node, so the editor context has the id it needs.
 
+import { useContext, useMemo } from 'react';
 import type { CSSProperties } from 'react';
 import type { JoinNodeData, JoinMode, JoinMergeStrategy } from '../../../../types/pipeline';
+import { PipelineEditorContext } from '../../context/PipelineEditorContext';
 import { fieldStyle, colors } from '../../../../constants/styles';
 
 export interface JoinConfigProps {
@@ -31,6 +36,17 @@ const STRATEGY_OPTIONS: Array<{ value: JoinMergeStrategy; label: string; hint: s
 ];
 
 export default function JoinConfig({ data, onChange }: JoinConfigProps) {
+  // The panel renders for the SELECTED node, so `selectedNodeId` is this join.
+  // Config components are handed only `data`, which carries no id — and without
+  // an id this box could only ever say "TBD", which is what it shipped saying.
+  const editor = useContext(PipelineEditorContext);
+  const incoming = useMemo(() => {
+    const id = editor?.selectedNodeId;
+    const edges = editor?.definition?.edges;
+    if (!id || !edges) return null;
+    return edges.filter((e) => e.target === id).length;
+  }, [editor?.selectedNodeId, editor?.definition?.edges]);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
       {/* Mode */}
@@ -101,8 +117,16 @@ export default function JoinConfig({ data, onChange }: JoinConfigProps) {
           color: colors.textSecondary,
         }}
       >
-        Current inputs: <strong>TBD</strong>
-        <div style={helpStyle}>Derived from incoming edges once the canvas is connected.</div>
+        Current inputs: <strong data-testid="join-input-count">{incoming ?? '—'}</strong>
+        <div style={helpStyle}>
+          {incoming == null
+            ? 'Counted from the edges into this node once the canvas is loaded.'
+            : incoming === 0
+              ? 'Nothing is wired into this join yet, so it has nothing to wait for and the run will stop here.'
+              : data.mode === 'n_of_m' && (data.n ?? 1) > incoming
+                ? `Waiting for ${data.n} of them, which is more than are connected — this join can never fire.`
+                : 'Counted from the edges into this node.'}
+        </div>
       </div>
     </div>
   );
