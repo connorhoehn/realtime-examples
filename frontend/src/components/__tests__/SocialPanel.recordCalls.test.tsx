@@ -36,10 +36,13 @@ describe('ProfileCard — Record my DM calls', () => {
 
   it('tells the person which way the decision currently is', () => {
     const { unmount } = render(<ProfileCard user={{ ...grace, recordCalls: true }} isOwnProfile onSave={vi.fn()} />);
-    expect(screen.getByTestId('profile-record-calls-state')).toHaveTextContent('Records DM calls');
+    // Your HALF of the consent, not the outcome: "Records DM calls" claimed
+    // the recording happens, when the field that sets it says — correctly —
+    // that both people must turn it on.
+    expect(screen.getByTestId('profile-record-calls-state')).toHaveTextContent('Allows DM recording');
     unmount();
     render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} />);
-    expect(screen.getByTestId('profile-record-calls-state')).toHaveTextContent('DM calls not recorded');
+    expect(screen.getByTestId('profile-record-calls-state')).toHaveTextContent('No DM recording');
   });
 
   // Consent is the owner's; another person's card must not claim it either way.

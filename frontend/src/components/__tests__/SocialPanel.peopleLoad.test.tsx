@@ -8,7 +8,7 @@
 import { render, screen, cleanup } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { SocialGraphPanel, publicProfileToUserProfile } from '../SocialPanel';
+import { SocialGraphPanel, profilePageDescription, publicProfileToUserProfile } from '../SocialPanel';
 
 afterEach(cleanup);
 
@@ -88,5 +88,25 @@ describe('SocialGraphPanel — before and instead of an answer', () => {
   it('counts zero once zero is the answer', () => {
     panel({ loading: false, loadError: null });
     expect(screen.getByRole('tab', { name: 'Followers (0)' })).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+// What the page says about itself has to match what it lets you choose.
+describe('profilePageDescription', () => {
+  it('claims nothing about reach before the profile is known', () => {
+    expect(profilePageDescription(undefined)).toBe('How you appear to other people here.');
+  });
+
+  it('says the workspace when you are public', () => {
+    expect(profilePageDescription('public')).toMatch(/everyone else in the workspace/);
+  });
+
+  it('does not claim the whole workspace when you are private', () => {
+    // The page offered a Private setting and then described itself as though
+    // it were always Public, while its own hint said the opposite.
+    expect(profilePageDescription('private')).toMatch(/people you share a conversation with/);
+    expect(profilePageDescription('private')).not.toMatch(/everyone/);
   });
 });

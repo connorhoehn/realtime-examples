@@ -468,7 +468,13 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             </Chip>
             {isOwnProfile && (
               <Chip tone={user.recordCalls ? 'danger' : 'neutral'} size="sm" data-testid="profile-record-calls-state">
-                {user.recordCalls ? 'Records DM calls' : 'DM calls not recorded'}
+                {/* Your HALF of the consent, not the outcome. "Records DM
+                    calls" claimed the recording happens — but the field that
+                    sets this says, correctly, that both people must turn it
+                    on. Somebody reading the chip could believe their calls
+                    are being recorded when the other person has not agreed,
+                    or that they are safe when they have. */}
+                {user.recordCalls ? 'Allows DM recording' : 'No DM recording'}
               </Chip>
             )}
           </div>
@@ -783,6 +789,23 @@ export function SocialGraphPanel({
   );
 }
 
+/**
+ * What the page says it is, given the reach you chose.
+ *
+ * It offered a Private setting and then described itself as though it were
+ * always Public — while its own hint, further down the same form, said only
+ * people you share a conversation with can see you. The page contradicted
+ * itself in two places a thumb apart.
+ *
+ * `undefined` is "we do not know yet", which gets the sentence that is true
+ * either way rather than a guess.
+ */
+export function profilePageDescription(visibility: Visibility | undefined): string {
+  if (visibility === 'private') return 'How you appear to people you share a conversation with.';
+  if (visibility === 'public') return 'How you appear to everyone else in the workspace.';
+  return 'How you appear to other people here.';
+}
+
 // ---------------------------------------------------------------------------
 // Loading placeholders
 // ---------------------------------------------------------------------------
@@ -929,7 +952,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
     <div data-testid="social-profile-page" className="flex h-full flex-col gap-4 p-6">
       <PageHeader
         title="Profile"
-        description="How you appear to everyone else in the workspace."
+        description={profilePageDescription(currentUserProfile?.visibility)}
       />
       {/* Two cards, not one. Your identity and a list of other people are
           different subjects, and holding them in a single container made the
