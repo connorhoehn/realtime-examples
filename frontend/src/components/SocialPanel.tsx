@@ -213,6 +213,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
   const [recordCalls, setRecordCalls] = useState(user.recordCalls === true);
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Reset form fields when user prop changes
   useEffect(() => {
@@ -234,11 +235,18 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
     || visibility !== user.visibility
     || recordCalls !== (user.recordCalls === true);
 
+  // The form closes ONLY on a save the server accepted. With no catch and a
+  // hook that swallowed its own rejection, a 500 read exactly like a success:
+  // the editor dismissed, the card repainted from the unchanged profile, and
+  // the edit was gone with nothing on screen to say so.
   const handleSave = async () => {
     setSaving(true);
+    setSaveError(null);
     try {
       await onSave({ displayName, bio, avatarUrl: avatarUrl || undefined, visibility, recordCalls });
       setEditing(false);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Could not save your profile.');
     } finally {
       setSaving(false);
     }
@@ -354,12 +362,21 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             big act. Discard sits to its left, the way a dialog's Cancel does,
             so the destructive one is never under the cursor that was reaching
             for the other. */}
+        {saveError && (
+          <div
+            role="alert"
+            data-testid="profile-save-error"
+            className="mt-4 text-sm text-danger-fg"
+          >
+            {saveError}
+          </div>
+        )}
         <div className="mt-6 flex items-center justify-end gap-2 border-t border-border pt-4">
           {/* No Discard when there is no saved profile to fall back to —
               it would close the only form on the page and leave the card
               empty with nothing to click. */}
           {!startEditing && (
-            <Button variant="ghost" onClick={() => { if (dirty) setConfirmDiscard(true); else setEditing(false); }}>
+            <Button variant="ghost" onClick={() => { if (dirty) setConfirmDiscard(true); else { setSaveError(null); setEditing(false); } }}>
               Discard
             </Button>
           )}
@@ -384,6 +401,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             setVisibility(user.visibility);
             setRecordCalls(user.recordCalls === true);
             setConfirmDiscard(false);
+            setSaveError(null);
             setEditing(false);
           }}
         />
@@ -427,7 +445,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             borderless link. On your own profile this is the only action on the
             page, and it was the quietest thing on it. */}
         {isOwnProfile && (
-          <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+          <Button variant="secondary" size="sm" onClick={() => { setSaveError(null); setEditing(true); }}>
             Edit profile
           </Button>
         )}

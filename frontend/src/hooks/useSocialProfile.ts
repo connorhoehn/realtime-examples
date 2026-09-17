@@ -108,7 +108,10 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
   // only control on it (Save) failed with a 404. Falling through to POST is
   // what makes the page usable from a cold account.
   const updateProfile = useCallback(async (updates: Partial<ProfileItem>): Promise<void> => {
-    if (!idToken) return;
+    // Returning quietly here reported a save that never happened: the caller
+    // awaited, got a clean resolve, and closed the form over an edit that was
+    // never sent anywhere.
+    if (!idToken) throw new Error('You are signed out. Sign in again to save your profile.');
     setLoading(true);
     setError(null);
     try {
@@ -124,11 +127,25 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
           body: JSON.stringify(updates),
         });
       }
-      if (!res.ok) throw new Error(`Failed to save profile (${res.status})`);
+      // This message is rendered verbatim on the profile page, so it says what
+      // happened and what to do — the status code trails it for a bug report.
+      if (!res.ok) {
+        throw new Error(
+          res.status >= 500
+            ? `Your profile could not be saved — the server had a problem. Try again in a moment. (${res.status})`
+            : `Your profile could not be saved. (${res.status})`,
+        );
+      }
       const updated = await res.json() as ProfileItem;
       setProfile(updated);
     } catch (err) {
       setError((err as Error).message);
+      // RETHROW. Swallowing it here made a failed save indistinguishable from a
+      // successful one to the caller: `await updateProfile(...)` resolved, the
+      // form closed, the card repainted from the unchanged server profile, and
+      // the edit was gone with nothing on screen to say so. The `error` state
+      // was set and nobody read it.
+      throw err;
     } finally {
       setLoading(false);
     }
