@@ -2461,6 +2461,10 @@ function MessagesPageBody() {
             )}
             {(teamTree.length > 0 || !teamsApi.loading) && (
               <TeamChannelTree
+                // The same box that filters the flat rows below. Without it a
+                // channel inside a team could not be found by typing its name,
+                // which is the one case search is for.
+                filter={railQuery}
                 collapsed={sections.isCollapsed('Teams')}
                 onToggleCollapse={(next) => sections.setCollapsed('Teams', next)}
                 teams={teamTree}
