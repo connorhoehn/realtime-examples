@@ -62,15 +62,30 @@ describe('ProfileCard — where focus goes', () => {
 describe('ProfileCard — the visibility choice announces as one setting', () => {
   it('names the group with the label already on screen', () => {
     render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
-    expect(screen.getByRole('group', { name: 'Who can find you' })).toBeInTheDocument();
+    expect(screen.getByRole('radiogroup', { name: 'Who can find you' })).toBeInTheDocument();
   });
 
   it('does not retype the wording — the name points at the visible label', () => {
     // Two copies of a sentence is how the visible and announced versions
     // drift apart; there must be exactly one.
     render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
-    const group = screen.getByRole('group', { name: 'Who can find you' });
+    const group = screen.getByRole('radiogroup', { name: 'Who can find you' });
     expect(group).not.toHaveAttribute('aria-label');
     expect(group).toHaveAttribute('aria-labelledby');
+  });
+
+  // It is ONE question with two answers: one tab stop, on the current answer.
+  it('costs one tab stop and puts it on the answer in force', () => {
+    render(<ProfileCard user={{ ...grace, visibility: 'private' }} isOwnProfile onSave={vi.fn()} startEditing />);
+    const radios = screen.getAllByRole('radio');
+    expect(radios.filter((r) => r.tabIndex === 0)).toHaveLength(1);
+    expect(screen.getByRole('radio', { name: 'Private' })).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByRole('radio', { name: 'Private' }).tabIndex).toBe(0);
+  });
+
+  it('changes the answer with an arrow key', () => {
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Public' }), { key: 'ArrowRight' });
+    expect(screen.getByRole('radio', { name: 'Private' })).toHaveAttribute('aria-checked', 'true');
   });
 });

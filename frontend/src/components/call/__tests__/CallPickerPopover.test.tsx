@@ -110,7 +110,8 @@ describe('CallPickerPopover', () => {
 
   it('one selection rings that person; the Audio toggle rides along', () => {
     renderPicker([online('dev-alice', 'Alice Chen')]);
-    fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
+    // Audio/Video is one choice, so its segments are radios (2.317.0).
+    fireEvent.click(screen.getByRole('radio', { name: 'Audio' }));
     fireEvent.click(row('Alice'));
     const confirm = screen.getByTestId('call-picker-people-confirm');
     expect(confirm).toHaveTextContent('Call 1 person');
