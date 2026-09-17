@@ -81,6 +81,7 @@ import {
   documentShareUrl,
   type ShareDestination,
 } from '../../hooks/useDocumentShare';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 
 // ---------------------------------------------------------------------------
 // Exported types
@@ -360,9 +361,29 @@ export default function DocumentListPage({
     return map;
   }, [presence]);
 
+  // The same directory every picker, mention and social list resolves names
+  // through. The presence map above only knows people who are in a document
+  // that is OPEN, so on this page — where none is — it is usually empty, and
+  // the owner cell fell through to the raw id. That is why the list said
+  // "dev-eve" for the very document whose own header says "Owned by Eve
+  // Thompson": the editor has that person in ITS presence and the list does
+  // not. `includeSelf` because the owner is very often you.
+  const directory = usePeopleDirectory({ includeSelf: true });
+  const directoryNameById = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const p of directory) {
+      if (p.userId && p.displayName && !map[p.userId]) map[p.userId] = p.displayName;
+    }
+    return map;
+  }, [directory]);
+
+  // Server truth first, then who is publishing a name right now, then the
+  // directory, then the id. The id stays the last resort on purpose: it is
+  // recognisable, and a confidently wrong name is worse than an ugly right one.
   const ownerName = useCallback(
-    (doc: DocumentInfo) => doc.createdByName || nameByUserId[doc.createdBy] || doc.createdBy || '',
-    [nameByUserId],
+    (doc: DocumentInfo) =>
+      doc.createdByName || nameByUserId[doc.createdBy] || directoryNameById[doc.createdBy] || doc.createdBy || '',
+    [nameByUserId, directoryNameById],
   );
 
   // The type chip earned its place only while types differ. On a workspace

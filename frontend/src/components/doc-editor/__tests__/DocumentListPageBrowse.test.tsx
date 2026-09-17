@@ -221,9 +221,21 @@ describe('the owner column', () => {
     expect(screen.getByTestId('document-card-owner')).toHaveTextContent('Grace H');
   });
 
-  it('shows the raw id rather than inventing a name', () => {
+  // The presence map above only holds people who are in a document that is
+  // OPEN, and on this page none is — so it is usually empty and this was the
+  // branch that actually ran. The list said "dev-eve" for the very document
+  // whose own header says "Owned by Eve Thompson".
+  it('falls back to the directory every other surface resolves names through', () => {
     renderList([doc({ createdBy: 'dev-eve', createdByName: null })]);
-    expect(screen.getByTestId('document-card-owner')).toHaveTextContent('dev-eve');
+    expect(screen.getByTestId('document-card-owner')).toHaveTextContent('Eve Thompson');
+  });
+
+  it('still shows the raw id rather than inventing a name', () => {
+    // The point of the old assertion, kept: somebody the directory has never
+    // heard of gets their id. It is recognisable, and a confidently wrong
+    // name is worse than an ugly right one.
+    renderList([doc({ createdBy: 'u-nobody-knows', createdByName: null })]);
+    expect(screen.getByTestId('document-card-owner')).toHaveTextContent('u-nobody-knows');
   });
 });
 
