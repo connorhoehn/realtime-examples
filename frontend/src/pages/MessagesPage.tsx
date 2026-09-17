@@ -188,6 +188,36 @@ export function notificationsClearedByViewing(
     .map((n) => n.id);
 }
 
+/**
+ * Where the "New" line goes when nobody pressed "Mark as unread".
+ *
+ * Arriving at a channel that has unread messages is the case the line exists
+ * for — it is how Teams tells you where to pick up — and it was the one case
+ * that never drew one, because the only boundary this page supplied was the
+ * one the mark-unread gesture writes.
+ *
+ * The count is the route. N unread means the first of them is N from the end,
+ * so its timestamp is the boundary. The read-receipt store cannot answer this:
+ * `useChatReadReceipts` drops the viewer's OWN cursor on purpose, since its
+ * job is telling you who else has read your message.
+ *
+ * Clamped to what is loaded. The join push carries twenty and the count can
+ * exceed it; an index off the front would put the line above the entire
+ * transcript, which the panel reads as "no line" anyway — but silently, and
+ * for the wrong reason.
+ */
+export function unreadBoundaryFromCount(
+  messages: readonly { timestamp?: string }[],
+  unreadCount: number,
+): string | undefined {
+  if (unreadCount <= 0) return undefined;
+  const from = messages.length - unreadCount;
+  // `from === 0` means every loaded message is unread, and a line above all of
+  // them marks nothing — there is no "where you got to" to point at.
+  if (from <= 0) return undefined;
+  return messages[from]?.timestamp;
+}
+
 /** A stable "no events" so the inbox memo does not re-run on every render. */
 const NO_ACTIVITY: readonly ActivityEvent[] = [];
 
@@ -1744,6 +1774,16 @@ function MessagesPageBody() {
     [chat.messages, peopleById, identity.userId, identity.displayName],
   );
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
+
+  // See `unreadBoundaryFromCount` — read once per conversation, because the
+  // panel freezes the first boundary it is given and is keyed per channel.
+  const naturalUnreadFrom = useMemo(
+    () => (activeChannel
+      ? unreadBoundaryFromCount(threadMessages, unreadByChannel.get(activeChannel) ?? 0)
+      : undefined),
+    [activeChannel, unreadByChannel, threadMessages],
+  );
+
   const resolveRecordingPerson = useCallback((userId: string): RecordingPerson | undefined => {
     const p = peopleById.get(userId);
     if (p) return { displayName: p.displayName, avatarUrl: p.avatarUrl };
@@ -2762,6 +2802,15 @@ function MessagesPageBody() {
                   onJumpToMessage={jumpToMessage}
                 >
                   <ChatPanel
+                    // One panel per conversation, which is the contract
+                    // ChatPanel's unread-boundary ref is written against and
+                    // which this page was quietly not honouring. Without it the
+                    // panel is reused across a channel switch and carries its
+                    // per-conversation state over: a draft typed in #general
+                    // followed you into #watercooler and could be sent there,
+                    // and the "New" line would point at a row in a thread you
+                    // had left.
+                    key={activeChannel ?? 'none'}
                     fill
                     localMessages={localMessages}
                     agentRunStatus={agentRunStatus}
@@ -2823,8 +2872,12 @@ function MessagesPageBody() {
                     // Where this person had read up to when they arrived, so
                     // the transcript can draw the "New" line there. The same
                     // per-person field "Mark as unread" writes in the rail.
-                    {...(conversationState.get(activeChannel ?? '')?.unreadFrom
-                      ? { unreadFrom: conversationState.get(activeChannel ?? '')!.unreadFrom as string }
+                    // An explicit "Mark as unread" wins: it is the gesture whose
+                    // whole purpose is to put the line somewhere of your
+                    // choosing, and it can point further back than the unread
+                    // count would.
+                    {...((conversationState.get(activeChannel ?? '')?.unreadFrom as string | undefined) ?? naturalUnreadFrom
+                      ? { unreadFrom: (conversationState.get(activeChannel ?? '')?.unreadFrom as string | undefined) ?? naturalUnreadFrom }
                       : {})}
                     readReceipts={namedReceipts}
                     readReceiptsEnabled={readReceipts.enabled}

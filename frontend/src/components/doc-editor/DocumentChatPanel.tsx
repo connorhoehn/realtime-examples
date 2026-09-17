@@ -765,6 +765,11 @@ function RoomChatThreadBody({
   return (
     <div ref={threadRef} className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">
       <ChatPanel
+        // Same contract as the chat page: one panel per conversation, so the
+        // composer draft and the unread boundary cannot ride a channel change.
+        // A document's conversation changes channel when the page is moved
+        // into a different room.
+        key={channel}
         fill
         // The header above names the conversation; the panel's own "Chat (n)"
         // heading would be the second title on the same column.
