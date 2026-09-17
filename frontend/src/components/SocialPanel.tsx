@@ -22,6 +22,7 @@ import {
   InlineAlert,
   Input,
   SegmentedControl,
+  SkeletonCard,
   TabPanel,
   Tabs,
   Textarea,
@@ -609,6 +610,51 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
 }
 
 // ---------------------------------------------------------------------------
+// Loading placeholders
+// ---------------------------------------------------------------------------
+
+/**
+ * The shape of the card that is coming, not the words "Loading profile…".
+ *
+ * The old placeholder was a centred line of text in a card sized to the text,
+ * and the network card was not rendered at all — so the page was one small box
+ * and then, a moment later, two full ones. Everything moved. A placeholder that
+ * matches the layout it is standing in for is the whole point of a skeleton:
+ * nothing jumps when the real thing arrives.
+ */
+function ProfileCardSkeleton() {
+  return (
+    <div className="flex items-start gap-3" data-testid="profile-card-skeleton" aria-hidden>
+      <SkeletonCard width={56} height={56} rounded="full" />
+      <div className="flex min-w-48 flex-1 flex-col gap-2">
+        <SkeletonCard width="45%" height={20} rounded="md" />
+        <SkeletonCard width="60%" height={14} rounded="md" />
+        <SkeletonCard width="85%" height={14} rounded="md" />
+      </div>
+    </div>
+  );
+}
+
+function SocialGraphSkeleton() {
+  return (
+    <div data-testid="social-graph-skeleton" aria-hidden>
+      <div className="mb-3 flex gap-4 border-b border-border-subtle pb-3">
+        <SkeletonCard width={92} height={16} rounded="md" />
+        <SkeletonCard width={92} height={16} rounded="md" />
+        <SkeletonCard width={80} height={16} rounded="md" />
+      </div>
+      <div className="flex h-14 items-center gap-2">
+        <SkeletonCard width={32} height={32} rounded="full" />
+        <div className="flex flex-1 flex-col gap-1.5">
+          <SkeletonCard width={140} height={14} rounded="md" />
+          <SkeletonCard width={190} height={12} rounded="md" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // SocialPanel (exported)
 // ---------------------------------------------------------------------------
 
@@ -689,9 +735,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
       <div className="flex w-full max-w-[44rem] flex-col gap-4">
         <Card padding="lg">
           {profileLoading && !currentUserProfile ? (
-            <div className="p-10 text-center text-sm text-text-tertiary">
-              Loading profile…
-            </div>
+            <ProfileCardSkeleton />
           ) : (
             /* No profile row yet -> open the form. This used to render
                `null`, so a brand-new account got a card with a heading and
@@ -705,8 +749,10 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
             />
           )}
         </Card>
-        {!(profileLoading && !currentUserProfile) && (
-          <Card padding="lg">
+        <Card padding="lg">
+          {profileLoading && !currentUserProfile ? (
+            <SocialGraphSkeleton />
+          ) : (
             <SocialGraphPanel
               followers={followersProfiles}
               following={followingProfiles}
@@ -715,8 +761,8 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
               onFollowChange={handleFollowChange}
               error={formError}
             />
-          </Card>
-        )}
+          )}
+        </Card>
       </div>
     </div>
   );
