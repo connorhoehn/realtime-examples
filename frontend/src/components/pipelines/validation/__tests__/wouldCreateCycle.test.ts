@@ -67,11 +67,28 @@ describe('wouldCreateCycle', () => {
     expect(edges).toHaveLength(chain.length);
   });
 
-  it('reports an existing cycle even when the candidate is innocent', () => {
-    // Honest about the check's shape: it asks whether the RESULT has a cycle,
-    // not whether this edge caused it. A definition that already loops cannot
-    // have edges added to it until the loop is broken.
+  it('does not punish an innocent edge for a loop that is already there', () => {
+    // An agent can post a definition that already loops, and the editor is
+    // where you fix it — so an unrelated edge has to stay addable. This is a
+    // reachability question about the candidate, not "does the graph contain a
+    // cycle anywhere".
     const looped = [...chain, edge('e4', 'c', 'a')];
-    expect(wouldCreateCycle([...nodes, node('d')], looped, { source: 'c', target: 'd' })).toBe(true);
+    expect(wouldCreateCycle([...nodes, node('d')], looped, { source: 'c', target: 'd' })).toBe(
+      false,
+    );
+  });
+
+  it('still refuses to add to an existing loop', () => {
+    const looped = [...chain, edge('e4', 'c', 'a')];
+    expect(wouldCreateCycle(nodes, looped, { source: 'a', target: 'b' })).toBe(true);
+  });
+
+  it('terminates on a graph that already loops', () => {
+    const looped = [...chain, edge('e4', 'c', 'a')];
+    expect(() => wouldCreateCycle(nodes, looped, { source: 't', target: 'b' })).not.toThrow();
+  });
+
+  it('ignores a candidate whose ends are not on the canvas', () => {
+    expect(wouldCreateCycle(nodes, chain, { source: 'ghost', target: 'a' })).toBe(false);
   });
 });

@@ -90,19 +90,47 @@ export function detectCycles(
  * the news arrived at publish, by which point the shape is something you have
  * to unpick rather than something you have not done yet.
  *
- * The candidate edge is given an id nothing else uses; it is never persisted.
+ * Asks a reachability question, not a whole-graph one: adding `source → target`
+ * closes a loop exactly when `target` can already reach `source`. The first
+ * version ran the full cycle detector over the graph WITH the candidate in it,
+ * which answers a subtly different question — "does the result contain a cycle
+ * anywhere" — and so refused every new edge on a definition that already
+ * contained one. An agent can post such a definition, and the editor was then
+ * stuck: the one place you most need to edit your way out is a pipeline that is
+ * already wrong.
  */
 export function wouldCreateCycle(
   nodes: PipelineNode[],
   edges: PipelineEdge[],
   candidate: { source: string; target: string },
 ): boolean {
-  const probe: PipelineEdge = {
-    id: '__candidate__',
-    source: candidate.source,
-    sourceHandle: 'out',
-    target: candidate.target,
-    targetHandle: 'in',
-  };
-  return detectCycles(nodes, [...edges, probe]) !== null;
+  if (candidate.source === candidate.target) return true;
+
+  const known = new Set(nodes.map((n) => n.id));
+  if (!known.has(candidate.source) || !known.has(candidate.target)) return false;
+
+  const succ = new Map<string, string[]>();
+  for (const e of edges) {
+    if (!known.has(e.source) || !known.has(e.target)) continue;
+    const list = succ.get(e.source);
+    if (list) list.push(e.target);
+    else succ.set(e.source, [e.target]);
+  }
+
+  // Walk forwards from the candidate's target. Reaching its source means the
+  // new edge would complete a ring. `seen` also bounds the walk on a graph that
+  // already loops, so a pre-existing cycle elsewhere is simply walked once and
+  // does not affect the answer.
+  const seen = new Set<string>([candidate.target]);
+  const stack = [candidate.target];
+  while (stack.length > 0) {
+    const id = stack.pop() as string;
+    if (id === candidate.source) return true;
+    for (const next of succ.get(id) ?? []) {
+      if (seen.has(next)) continue;
+      seen.add(next);
+      stack.push(next);
+    }
+  }
+  return false;
 }
