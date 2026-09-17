@@ -29,7 +29,11 @@ describe('ShareDocumentPicker', () => {
         conversationName="Hank Anderson"
       />,
     );
-    expect(screen.getByText('Share a document into Hank Anderson')).toBeTruthy();
+    // Two lines in the popover header: what this does, then where it is going.
+    // The destination is the half that can be long, so it truncates on its own
+    // rather than dragging the verb off with it.
+    expect(screen.getByTestId('share-document-picker-title')).toHaveTextContent('Share a document');
+    expect(screen.getByText('into Hank Anderson')).toBeTruthy();
   });
 
   it('lists the documents and hands back the one that was picked', () => {

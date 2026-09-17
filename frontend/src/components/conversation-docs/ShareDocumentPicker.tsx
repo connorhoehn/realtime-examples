@@ -14,16 +14,22 @@
 // `ChannelDocumentsPanel` — the same component the conversation's Documents tab
 // renders, so a document looks the same in the picker as it will in the thread
 // it lands in, including "2 editing" — and the shell is `Modal` + `SearchInput`
-// + `EmptyState`.
+// + `EmptyState` — `PopoverForm` now, not `Modal`: picking a document to put in
+// a thread is a small act taken from a button in that thread's composer, and it
+// has no business dimming the conversation you are choosing a destination for.
+// Same move, same reasoning, as the Forward picker it was modelled on.
 
 import { useMemo, useState } from 'react';
 import {
   ChannelDocumentsPanel,
+  DocumentIcon,
   EmptyState,
-  Modal,
+  PopoverForm,
+  SearchIcon,
   SearchInput,
 } from '@connorhoehn/ui-components';
 import type { ChannelDocumentItem } from '@connorhoehn/ui-components';
+import type { RefObject } from 'react';
 
 export interface ShareDocumentPickerProps {
   open: boolean;
@@ -36,6 +42,8 @@ export interface ShareDocumentPickerProps {
   onPick: (documentId: string) => void;
   /** True while a share is in flight — the list stops taking clicks. */
   sharing?: boolean;
+  /** The composer button that opened it. Without one the shell centres. */
+  anchor?: RefObject<HTMLElement | null> | null;
   'data-testid'?: string;
 }
 
@@ -46,6 +54,7 @@ export function ShareDocumentPicker({
   conversationName,
   onPick,
   sharing = false,
+  anchor,
   'data-testid': testId = 'share-document-picker',
 }: ShareDocumentPickerProps) {
   const [query, setQuery] = useState('');
@@ -65,18 +74,24 @@ export function ShareDocumentPicker({
   const nothingMatched = !nothingAtAll && filtered.length === 0;
 
   return (
-    <Modal
+    <PopoverForm
       open={open}
+      anchor={anchor}
+      // The trigger sits in the composer at the foot of the thread, so this
+      // opens downward into no room at all — InlinePopover clamps it back
+      // into the viewport, which lands it above the button.
+      placement="bottom-start"
+      title="Share a document"
+      subtitle={conversationName ? `into ${conversationName}` : 'into this conversation'}
+      // The rows ARE the commit — clicking a document shares it — so a confirm
+      // button beside them would have no state to act on.
+      submitSlot={false}
+      onSubmit={() => {}}
       onClose={onClose}
-      maxWidth={520}
-      title={
-        conversationName
-          ? `Share a document into ${conversationName}`
-          : 'Share a document into this conversation'
-      }
-      backdropTestId={`${testId}-backdrop`}
+      width="lg"
+      data-testid={testId}
     >
-      <div className="flex min-h-0 flex-col gap-2" data-testid={testId}>
+      <div className="flex min-h-0 flex-col gap-2">
         {!nothingAtAll && (
           <SearchInput
             value={query}
@@ -87,21 +102,23 @@ export function ShareDocumentPicker({
         )}
         {nothingAtAll ? (
           <EmptyState
-            icon="📄"
+            icon={<DocumentIcon size={28} />}
+            size="sm"
             title="No documents yet"
             description="Start one with “New document in this conversation” and it will stay with this thread."
             testId={`${testId}-empty`}
           />
         ) : nothingMatched ? (
           <EmptyState
-            icon="🔍"
+            icon={<SearchIcon size={28} />}
+            size="sm"
             title={`Nothing matches “${query.trim()}”`}
             description="Try part of the title."
             testId={`${testId}-no-match`}
           />
         ) : (
           <ChannelDocumentsPanel
-            className="max-h-80"
+            className="max-h-[min(16rem,40vh)]"
             documents={filtered}
             // The panel's row action is its jump affordance; here jumping means
             // putting the document in the thread. No `onCreate`: creating from
@@ -112,7 +129,7 @@ export function ShareDocumentPicker({
           />
         )}
       </div>
-    </Modal>
+    </PopoverForm>
   );
 }
 

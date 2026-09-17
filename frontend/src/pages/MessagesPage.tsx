@@ -371,6 +371,7 @@ function MessagesPageBody() {
   const createChannelAnchor = useRef<HTMLElement | null>(null);
   const addToChatAnchor = useRef<HTMLElement | null>(null);
   const newChatAnchor = useRef<HTMLElement | null>(null);
+  const shareDocAnchor = useRef<HTMLElement | null>(null);
   // The Forward button of whichever message was clicked. One ref for a whole
   // transcript of them, for the same reason as above: only the click that
   // opens the picker can say which one it came from, and only one is ever
@@ -3011,7 +3012,7 @@ function MessagesPageBody() {
                               variant="ghost"
                               size="sm"
                               icon={<DocumentIcon size={14} />}
-                              onClick={() => setShareDocOpen(true)}
+                              onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
                               data-testid="share-document-open"
                             />
                           ) : undefined}
@@ -3315,6 +3316,7 @@ function MessagesPageBody() {
       <ShareDocumentPicker
         open={shareDocOpen}
         onClose={() => setShareDocOpen(false)}
+        anchor={shareDocAnchor}
         documents={shareableDocuments}
         conversationName={conversationName}
         onPick={shareDocumentHere}
