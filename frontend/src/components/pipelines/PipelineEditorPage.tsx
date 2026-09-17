@@ -4,7 +4,10 @@
 //
 // Layout:
 //   top bar (44px)
-//   └── palette 220px │ canvas │ config panel 320px (when node selected)
+//   └── palette rail │ canvas │ right sidebar (overview, or config for a node)
+//
+// The palette rail is collapsed to 44px by default and opens to the full 220px
+// palette on demand — see PaletteRail for why.
 //
 // The page is wrapped in EventStream → PipelineRuns → PipelineEditor providers
 // so child components read state from context. The inner `EditorFrame`
@@ -36,11 +39,11 @@ import {
 import type { WildcardEvent } from './context/EventStreamContext';
 import PipelineCanvas from './canvas/PipelineCanvas';
 import ErrorOverlay from './canvas/ErrorOverlay';
-import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import ConfigPanel from './canvas/ConfigPanel';
 import { useEditorKeybindings } from './canvas/useEditorKeybindings';
 import { validatePipeline } from './validation/validatePipeline';
 import PipelineOverview from './canvas/PipelineOverview';
+import PaletteRail from './canvas/PaletteRail';
 import {
   deletePipeline,
   duplicatePipeline,
@@ -1740,7 +1743,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
       {/* ── Workspace (palette + canvas + right sidebar) ────────── */}
       <div style={workspaceStyle}>
-        <NodePalette disabledTypes={disabledTypes} />
+        <PaletteRail disabledTypes={disabledTypes} />
         <div style={canvasAreaStyle}>
           <PipelineCanvas
             errorNodeId={activeError?.nodeId ?? null}
