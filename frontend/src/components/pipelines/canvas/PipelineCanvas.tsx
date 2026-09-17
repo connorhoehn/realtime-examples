@@ -8,6 +8,7 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useEdgesState,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
 } from '@xyflow/react';
@@ -36,6 +37,7 @@ import CanvasContextMenu from './CanvasContextMenu';
 import QuickInsertLayer from './QuickInsertLayer';
 import CanvasToolbar from './CanvasToolbar';
 import { useScatterChildren } from '../hooks/useScatterChildren';
+import { useAutoLayoutOnLoad } from './layout/useAutoLayout';
 
 export function isEditableTarget(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -232,13 +234,28 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     updateNodeData,
   } = usePipelineEditor();
 
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, getNodes, getViewport, setViewport } =
+    useReactFlow();
 
   useDevEditorBridge({
     addNode,
     addEdge: addDefEdge,
     updateNodeData,
     getDefinition: () => definition,
+  });
+
+  // Heal unusable stored layouts on arrival. `setPositions` persists via
+  // `savePipelinePositionsOnly`, so this does not mark the pipeline dirty — the
+  // pipeline simply opens readable and stays that way.
+  const nodesInitialized = useNodesInitialized();
+  useAutoLayoutOnLoad({
+    definition,
+    setPositions,
+    fitView,
+    getNodes,
+    getViewport,
+    setViewport,
+    nodesInitialized,
   });
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -775,6 +792,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         definition={definition}
         setPositions={setPositions}
         fitView={fitView}
+        getNodes={getNodes}
       />
       {nodeMenu ? (
         <CanvasContextMenu

@@ -1,19 +1,28 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import type { CSSProperties } from 'react';
+import type { Node } from '@xyflow/react';
 import type { PipelineDefinition } from '../../../types/pipeline';
 import { colors } from '../../../constants/styles';
 import { autoArrange } from './autoArrange';
+import { measuredSizes } from './layout/useAutoLayout';
 
 export interface CanvasToolbarProps {
   definition: PipelineDefinition | null;
   setPositions: (positions: Array<{ id: string; position: { x: number; y: number } }>) => void;
   fitView: (opts?: { padding?: number; duration?: number }) => void;
+  /**
+   * Live React Flow nodes, read at click time for their measured boxes. Without
+   * these the layout falls back to a nominal node size and columns end up
+   * either cramped or wastefully wide.
+   */
+  getNodes?: () => Node[];
 }
 
 export default function CanvasToolbar({
   definition,
   setPositions,
   fitView,
+  getNodes,
 }: CanvasToolbarProps) {
   const fitViewBtnStyle = useMemo<CSSProperties>(
     () => ({
@@ -54,7 +63,8 @@ export default function CanvasToolbar({
 
   const handleAutoArrange = useCallback(() => {
     if (!definition) return;
-    const positions = autoArrange(definition);
+    const sizes = getNodes ? measuredSizes(getNodes()) : undefined;
+    const positions = autoArrange(definition, { sizes });
     if (positions.length === 0) return;
     setPositions(positions);
     if (typeof requestAnimationFrame === 'function') {
@@ -62,7 +72,7 @@ export default function CanvasToolbar({
     } else {
       fitView({ padding: 0.15, duration: 500 });
     }
-  }, [definition, setPositions, fitView]);
+  }, [definition, getNodes, setPositions, fitView]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

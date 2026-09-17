@@ -2,10 +2,15 @@
 //
 // Dimension-aware layered graph layout for the pipeline canvas.
 //
-// This replaces the original naive BFS placement, which assumed every node was
-// narrower than the fixed 280px column pitch. Real nodes render at ~320px wide
-// (and taller when they carry a subtitle or badges), so adjacent layers butted
-// against — or overlapped — each other on every non-trivial pipeline.
+// What was wrong before: every stored definition — templates, seeds, and the
+// agent-authored ones platform-api writes — lays its nodes out on a hardcoded
+// 200px pitch, and a node card is ~200 flow units wide. So every pipeline in
+// the system opens with its columns edge-to-edge, no gutter at all, which is
+// what reads as "the nodes are stacked on each other". The old auto-arrange
+// used a wider pitch but was a manual toolbar button nobody pressed, ranked by
+// BFS first-visit depth (so a node reachable by both a short and a long path
+// drew one incoming edge backwards), ignored node dimensions entirely, and
+// dumped every disconnected node into one far-right column.
 //
 // The engine here is a compact Sugiyama-style pipeline:
 //
@@ -14,12 +19,12 @@
 //                  sub-graphs get their own horizontal band instead of being
 //                  dumped into one far-right "orphan" column
 //   3. rank      — longest-path layering, so a node always sits to the right of
-//                  EVERY predecessor (BFS-first-visit did not guarantee this,
-//                  which is what produced backwards-pointing edges)
+//                  EVERY predecessor
 //   4. order     — median/barycenter sweeps to reduce edge crossings
-//   5. position  — x from the running width of preceding columns (this is the
-//                  fix for the overlap), y from real node heights plus a
-//                  predecessor-alignment pass that straightens chains
+//   5. position  — x from the running width of preceding columns (so a column
+//                  is as wide as its widest card, plus a real gutter), y from
+//                  real node heights plus a predecessor-alignment pass that
+//                  straightens chains
 //
 // Everything is pure and deterministic: same definition + same sizes in, same
 // positions out. That matters because agents — not humans — are increasingly
@@ -64,10 +69,13 @@ export interface LayeredLayoutOptions {
   orderingPasses?: number;
 }
 
-export const DEFAULT_NODE_SIZE: NodeSize = { width: 320, height: 104 };
+// Fallback box for a node React Flow has not measured yet. A stock card is
+// ~200x64 in flow units; the fallback is deliberately a little larger so an
+// unmeasured node reserves too much space rather than too little.
+export const DEFAULT_NODE_SIZE: NodeSize = { width: 220, height: 80 };
 const DEFAULT_COLUMN_GAP = 96;
-const DEFAULT_ROW_GAP = 40;
-const DEFAULT_COMPONENT_GAP = 96;
+const DEFAULT_ROW_GAP = 48;
+const DEFAULT_COMPONENT_GAP = 120;
 const DEFAULT_START_X = 40;
 const DEFAULT_START_Y = 40;
 const DEFAULT_ORDERING_PASSES = 4;
