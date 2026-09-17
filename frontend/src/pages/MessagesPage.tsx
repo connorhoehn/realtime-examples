@@ -40,8 +40,8 @@ import {
   ChatSidePanelProvider,
   chatCommandsToComposer,
   parseChatCommand,
-  sidePanelFromSearch,
   parseRunPanelId,
+  sidePanelFromSearch,
   sidePanelToSearch,
   useChatCommands,
   useRegisterChatCommands,
@@ -56,7 +56,11 @@ import {
 import { buildAppChatCommands } from '../chat/commands';
 import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
-import { buildAppSidePanelRenderers, runPanelFullPagePath } from '../chat/sidePanels';
+import {
+  buildAppSidePanelRenderers,
+  pipelinePanelFullPagePath,
+  runPanelFullPagePath,
+} from '../chat/sidePanels';
 import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
@@ -1012,7 +1016,10 @@ function MessagesPageBody() {
   // document (links people already hold keep working), `?panel=<kind>:<id>`
   // for anything else a command opens — so a link to a conversation can carry
   // what it is about, and Back closes it.
-  const sidePanel = useMemo<ChatSidePanelRef | null>(() => sidePanelFromSearch(searchParams), [searchParams]);
+  const sidePanel = useMemo<ChatSidePanelRef | null>(
+    () => sidePanelFromSearch(searchParams),
+    [searchParams],
+  );
 
   // ── The call, in the conversation it belongs to ─────────────────────
   //
@@ -2334,7 +2341,9 @@ function MessagesPageBody() {
           ? (p) => navigate(`/documents/${p.id}`)
           : sidePanel.kind === 'run'
             ? (p) => { const path = runPanelFullPagePath(p); if (path) navigate(path); }
-            : undefined
+            : sidePanel.kind === 'pipeline'
+              ? (p) => { const path = pipelinePanelFullPagePath(p); if (path) navigate(path); }
+              : undefined
       }
       data-testid="chat-side-panel"
     />

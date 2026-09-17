@@ -11,8 +11,10 @@
 import { createGraphPanelRenderer, type GraphPanelData } from '@connorhoehn/ui-components/graph';
 import { createRunPanelRenderer, parseRunPanelId, sidePanelToSearch, type AgentRunResult, type ChatSidePanelRef, type ChatSidePanelRenderers } from '@connorhoehn/ui-components/social';
 import { ChatSideDocument } from '../components/social/ChatSideDocument';
+import ChatSidePipeline from '../components/social/ChatSidePipeline';
 import { conversationPath } from './conversationPath';
 import { loadRunPanel, readableSearch, runPagePath } from './runPanel';
+import { parsePipelinePanelId, pipelinePagePath } from './pipelinePanel';
 
 export interface AppSidePanelRendererOptions {
   /** platform-api origin. */
@@ -87,7 +89,23 @@ export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me =
       onOpenResult,
       'data-testid': 'chat-run-panel',
     }),
+    // A pipeline's STRUCTURE, as opposed to `run`'s account of one execution.
+    // Someone saying "look at document-agent-review" in a thread had nowhere to
+    // send you but the full editor, whose canvas is unreadable at panel width.
+    pipeline: (panel, api) => (
+      <ChatSidePipeline
+        pipelineId={panel.id}
+        onTitleChange={api.setTitle}
+        onOpenNode={(pipelineId) => navigate(pipelinePagePath(pipelineId))}
+      />
+    ),
   };
+}
+
+/** Where a pipeline panel goes full-page. */
+export function pipelinePanelFullPagePath(panel: ChatSidePanelRef): string | null {
+  const id = parsePipelinePanelId(panel);
+  return id ? pipelinePagePath(id) : null;
 }
 
 /** Where a run panel goes full-page — the frame's "Open full page" and the footer's "Open full run" agree. */

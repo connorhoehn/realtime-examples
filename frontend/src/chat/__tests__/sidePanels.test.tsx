@@ -1,7 +1,7 @@
 // The kinds that can open beside a conversation, and where the graph one
 // gets its data.
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { buildAppSidePanelRenderers, dmPathFor, graphPanelUrl, loadGraphPanel, runPanelFullPagePath } from '../sidePanels';
+import { buildAppSidePanelRenderers, dmPathFor, graphPanelUrl, loadGraphPanel, pipelinePanelFullPagePath, runPanelFullPagePath } from '../sidePanels';
 
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => null,
@@ -10,11 +10,19 @@ vi.mock('../../components/social/ChatSideDocument', () => ({
 afterEach(() => vi.restoreAllMocks());
 
 describe('app side-panel renderers', () => {
-  it('render the document, the graph and the run kinds', () => {
+  it('render the document, the graph, the run and the pipeline kinds', () => {
     const renderers = buildAppSidePanelRenderers({ apiBaseUrl: 'http://api.test', idToken: 'tok', navigate: () => {} });
-    expect(Object.keys(renderers).sort()).toEqual(['document', 'graph', 'run']);
+    expect(Object.keys(renderers).sort()).toEqual(['document', 'graph', 'pipeline', 'run']);
     expect(typeof renderers.graph).toBe('function');
     expect(typeof renderers.run).toBe('function');
+    // `run` is one execution of a pipeline; `pipeline` is its structure.
+    expect(typeof renderers.pipeline).toBe('function');
+  });
+
+  it('sends a pipeline panel full-page to the editor route', () => {
+    expect(pipelinePanelFullPagePath({ kind: 'pipeline', id: 'call transcription' }))
+      .toBe('/pipelines/call%20transcription');
+    expect(pipelinePanelFullPagePath({ kind: 'run', id: 'a:b' })).toBeNull();
   });
 
   it('send a run panel full-page to the pipeline run route', () => {
