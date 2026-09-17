@@ -27,6 +27,7 @@ import type { NodeType, PipelineEdge, PipelineNode } from '../../../types/pipeli
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { explainHandleConnection } from '../validation/handleCompatibility';
 import { wouldCreateCycle } from '../validation/detectCycles';
+import { explainPayloadConnection } from '../validation/payloadTypes';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
@@ -572,7 +573,16 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
           reason: 'That would make a loop, and a pipeline has to finish.',
         };
       }
-      return { ok: true };
+
+      // Last, because it is the only rule that has to read the graph: what a
+      // handle emits can depend on what reaches it through pass-through steps.
+      return explainPayloadConnection(
+        sourceNode.id,
+        params.sourceHandle ?? 'out',
+        targetNode.id,
+        definition.nodes,
+        against ?? definition.edges,
+      );
     },
     [definition],
   );
