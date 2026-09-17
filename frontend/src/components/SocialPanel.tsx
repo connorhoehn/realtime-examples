@@ -19,6 +19,7 @@ import {
   FormField,
   PageHeader,
   Switch,
+  InlineAlert,
   Input,
   SegmentedControl,
   TabPanel,
@@ -363,13 +364,9 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             so the destructive one is never under the cursor that was reaching
             for the other. */}
         {saveError && (
-          <div
-            role="alert"
-            data-testid="profile-save-error"
-            className="mt-4 text-sm text-danger-fg"
-          >
+          <InlineAlert tone="error" data-testid="profile-save-error" className="mt-4">
             {saveError}
-          </div>
+          </InlineAlert>
         )}
         <div className="mt-6 flex items-center justify-end gap-2 border-t border-border pt-4">
           {/* No Discard when there is no saved profile to fall back to —
