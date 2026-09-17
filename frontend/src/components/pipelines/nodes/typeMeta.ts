@@ -190,6 +190,15 @@ export const SERVER_STEP_META = (kind: string): NodeTypeMeta => ({
   docs: 'A step the server registered with the executor. Its inputs and outputs are fixed; the name, retries and whether it may be skipped are configurable here.',
 });
 
+/**
+ * True when this kind is one the server registered rather than a built-in
+ * node type — i.e. TYPE_META has nothing authored for it and the card, the
+ * config pane and the summary all fall back to generic copy.
+ */
+export function isServerStepKind(type: NodeType | string): boolean {
+  return !(type in TYPE_META);
+}
+
 /** Presentation for any node type, including server-registered step kinds. */
 export function metaFor(type: NodeType | string): NodeTypeMeta {
   return (TYPE_META as Partial<Record<string, NodeTypeMeta>>)[type]

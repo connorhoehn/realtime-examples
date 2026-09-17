@@ -1,0 +1,96 @@
+// frontend/src/components/pipelines/hooks/useStepKinds.ts
+//
+// The catalog of step kinds the server can actually execute.
+//
+// Backed by GET /api/pipelines/step-kinds. A pipeline node carries its kind as
+// a plain string — `transcription:transcribe`, `media:classify` — and until that
+// route existed nothing could say which strings were real. The editor drew any
+// unrecognised kind as a generic server-step card and said nothing, so a typo
+// in an agent-authored definition looked exactly like a working step right up
+// until the run failed.
+//
+// Fetched once per mount and shared through a module-level promise: every
+// selected node asks the same question, and the answer changes only when the
+// server restarts.
+
+import { useEffect, useState } from 'react';
+
+export interface StepKindInfo {
+  kind: string;
+  source: 'builtin' | 'registered';
+}
+
+interface StepKindsResponse {
+  kinds?: StepKindInfo[];
+}
+
+/** In-flight or settled fetch, shared by every caller in the page. */
+let inFlight: Promise<Set<string>> | null = null;
+
+function stepKindsUrl(): string {
+  const base = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
+  return `${base}/api/pipelines/step-kinds`;
+}
+
+async function fetchStepKinds(): Promise<Set<string>> {
+  const res = await fetch(stepKindsUrl(), { credentials: 'include' });
+  if (!res.ok) throw new Error(`step-kinds failed (${res.status})`);
+  const body = (await res.json()) as StepKindsResponse;
+  return new Set((body.kinds ?? []).map((k) => k.kind));
+}
+
+/** Drops the memoised catalog so the next mount refetches. Test seam. */
+export function resetStepKindsCache(): void {
+  inFlight = null;
+}
+
+export type KindStatus = 'unknown' | 'executable' | 'unrecognised';
+
+export interface UseStepKindsResult {
+  /**
+   * What the server thinks of a kind.
+   *
+   * `unknown` while the catalog is loading or unavailable — deliberately NOT
+   * 'unrecognised', because telling someone their pipeline is broken on the
+   * strength of a failed fetch is worse than saying nothing.
+   */
+  statusOf: (kind: string) => KindStatus;
+  loaded: boolean;
+}
+
+/**
+ * Ask whether a step kind can run on this server.
+ *
+ * Never throws and never surfaces an error state: this is an annotation on a
+ * config panel, and a panel that works is worth more than an accurate report
+ * about why it could not annotate itself.
+ */
+export function useStepKinds(): UseStepKindsResult {
+  const [kinds, setKinds] = useState<Set<string> | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!inFlight) inFlight = fetchStepKinds();
+    inFlight
+      .then((set) => {
+        if (!cancelled) setKinds(set);
+      })
+      .catch(() => {
+        // Older server without the route, or a transient failure. Leave the
+        // catalog empty; statusOf answers 'unknown' and nothing is claimed.
+        if (!cancelled) setKinds(null);
+        inFlight = null;
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return {
+    loaded: kinds !== null,
+    statusOf: (kind: string): KindStatus => {
+      if (!kinds) return 'unknown';
+      return kinds.has(kind) ? 'executable' : 'unrecognised';
+    },
+  };
+}

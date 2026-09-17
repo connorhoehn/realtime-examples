@@ -63,7 +63,8 @@ import {
   // Source
   ImageSourceConfig,
 } from '@connorhoehn/ui-components/pipelines';
-import { metaFor } from '../nodes/typeMeta';
+import { metaFor, isServerStepKind } from '../nodes/typeMeta';
+import NodeSummary from './NodeSummary';
 import docsContent from '../nodes/docsContent';
 import { useAuthedImageUrl } from '../../../hooks/useAuthedAttachmentSrc';
 
@@ -525,7 +526,16 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
             })}
           </div>
           <div style={bodyStyle}>
-            {tab === 'config' && renderConfig(selectedNode, onChange)}
+            {tab === 'config' && (
+              <>
+                <NodeSummary
+                  nodeType={selectedNode.type}
+                  docs={meta.docs}
+                  isServerStep={isServerStepKind(selectedNode.type)}
+                />
+                {renderConfig(selectedNode, onChange)}
+              </>
+            )}
             {tab === 'runs' && (
               <div data-testid="config-panel-runs-tab">
                 {nodeRuns.length === 0 ? (
