@@ -23,7 +23,7 @@ import type {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import type { NodeType, PipelineNode } from '../../../types/pipeline';
+import type { NodeType, PipelineEdge, PipelineNode } from '../../../types/pipeline';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { explainHandleConnection } from '../validation/handleCompatibility';
 import { wouldCreateCycle } from '../validation/detectCycles';
@@ -537,7 +537,12 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
   );
 
   const verdictFor = useCallback(
-    (params: Edge | Connection): { ok: true } | { ok: false; reason: string } => {
+    (
+      params: Edge | Connection,
+      /** Edges to judge against; a reconnect passes the set WITHOUT the edge
+       *  being moved, so re-seating one is not refused for clashing with itself. */
+      against?: PipelineEdge[],
+    ): { ok: true } | { ok: false; reason: string } => {
       if (!definition) return { ok: false, reason: 'No pipeline loaded.' };
       if (!params.source || !params.target) {
         return { ok: false, reason: 'That connection has no end.' };
@@ -558,7 +563,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       );
       if (!handles.ok) return handles;
 
-      if (wouldCreateCycle(definition.nodes, definition.edges, {
+      if (wouldCreateCycle(definition.nodes, against ?? definition.edges, {
         source: params.source,
         target: params.target,
       })) {
@@ -635,6 +640,28 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     if (madeConnection.current || !reason) return;
     setConnectionHint(reason);
   }, []);
+
+  // Moving an edge's end rather than deleting it and drawing a new one.
+  // React Flow renders the drag anchors itself, in its edge wrapper, as soon as
+  // an onReconnect handler exists — the custom edge component is not involved.
+  const handleReconnect = useCallback(
+    (oldEdge: Edge, next: Connection) => {
+      if (!definition) return;
+      const verdict = verdictFor(next, definition.edges.filter((e) => e.id !== oldEdge.id));
+      if (!verdict.ok) {
+        setConnectionHint(verdict.reason);
+        return;
+      }
+      removeDefEdge(oldEdge.id);
+      addDefEdge({
+        source: next.source as string,
+        sourceHandle: next.sourceHandle ?? 'out',
+        target: next.target as string,
+        targetHandle: next.targetHandle ?? 'in',
+      });
+    },
+    [definition, verdictFor, removeDefEdge, addDefEdge],
+  );
 
   const handleNodeClick = useCallback(
     (_: MouseEvent, node: Node) => {
@@ -811,6 +838,8 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         onConnect={handleConnect}
         onConnectStart={handleConnectStart}
         onConnectEnd={handleConnectEnd}
+        onReconnect={handleReconnect}
+        reconnectRadius={16}
         isValidConnection={isValidConnection}
         onNodeClick={handleNodeClick}
         onNodeContextMenu={handleNodeContextMenu}
