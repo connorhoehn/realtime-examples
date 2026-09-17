@@ -45,7 +45,14 @@ export function useFriends({ idToken }: UseFriendsOptions): UseFriendsReturn {
   const [followers, setFollowers] = useState<PublicProfile[]>([]);
   const [following, setFollowing] = useState<PublicProfile[]>([]);
   const [friends, setFriends] = useState<PublicProfile[]>([]);
-  const [loading, setLoading] = useState(false);
+  /**
+   * True from the first render when there is a token, because then the effect
+   * below will fetch. Starting false meant the very first paint said "not
+   * loading, no followers", which the panel answers with "No followers yet" —
+   * a claim about the answer, made before asking. Same fix `useSocialProfile`
+   * needed (f11c4b36).
+   */
+  const [loading, setLoading] = useState(Boolean(idToken));
   const [error, setError] = useState<string | null>(null);
 
   const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
@@ -60,15 +67,26 @@ export function useFriends({ idToken }: UseFriendsOptions): UseFriendsReturn {
 
     const headers = { Authorization: `Bearer ${idToken}` };
 
+    // `r.json()` with no `r.ok` check turned a refusal into an empty list: an
+    // error body is usually JSON too, so it parsed, `.followers` came back
+    // undefined, and the `?? []` below rendered it as "No followers yet" —
+    // a confident statement of fact about a request that failed.
+    const readList = async <K extends string>(path: string, key: K): Promise<PublicProfile[]> => {
+      const r = await fetch(`${baseUrl}${path}`, { headers });
+      if (!r.ok) throw new Error(`Your people could not be loaded. (${r.status})`);
+      const body = await r.json() as Record<string, PublicProfile[] | undefined>;
+      return body[key] ?? [];
+    };
+
     Promise.all([
-      fetch(`${baseUrl}/api/social/followers`, { headers }).then((r) => r.json()),
-      fetch(`${baseUrl}/api/social/following`, { headers }).then((r) => r.json()),
-      fetch(`${baseUrl}/api/social/friends`, { headers }).then((r) => r.json()),
+      readList('/api/social/followers', 'followers'),
+      readList('/api/social/following', 'following'),
+      readList('/api/social/friends', 'friends'),
     ])
-      .then(([followersRes, followingRes, friendsRes]) => {
-        setFollowers((followersRes as { followers: PublicProfile[] }).followers ?? []);
-        setFollowing((followingRes as { following: PublicProfile[] }).following ?? []);
-        setFriends((friendsRes as { friends: PublicProfile[] }).friends ?? []);
+      .then(([nextFollowers, nextFollowing, nextFriends]) => {
+        setFollowers(nextFollowers);
+        setFollowing(nextFollowing);
+        setFriends(nextFriends);
       })
       .catch((err: Error) => {
         setError(err.message);

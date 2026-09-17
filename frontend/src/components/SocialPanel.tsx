@@ -624,12 +624,19 @@ interface SocialGraphPanelProps {
    * text — which is what they were before anything could open them.
    */
   onViewProfile?: (userId: string) => Promise<ViewProfileResult>;
+  /** The lists are still being fetched: say nothing about them yet. */
+  loading?: boolean;
+  /** The fetch failed. NOT the same as having nobody. */
+  loadError?: string | null;
 }
 
 // Exported for its own tests: the empty states are the whole of what a new
 // account sees here, and they are where the only route to following anybody
 // lives.
-export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange, error, onViewProfile }: SocialGraphPanelProps) {
+export function SocialGraphPanel({
+  followers, following, friends, followStates, onFollowChange, error, onViewProfile,
+  loading = false, loadError = null,
+}: SocialGraphPanelProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
   // ONE popover for the whole panel, anchored at whichever name was pressed —
@@ -643,10 +650,17 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
 
   const usersByTab: Record<TabKey, UserProfile[]> = { followers, following, friends };
 
+  // A count is an answer. While the lists are still being fetched, or after
+  // the fetch failed, there is no answer — and "Followers (0)" beside a panel
+  // that says the load failed is the same false claim in a smaller font. The
+  // number comes back the moment we know it, and any list we DO have is
+  // counted regardless.
+  const countable = (n: number) => n > 0 || !(loading || loadError);
+  const label = (word: string, n: number) => (countable(n) ? `${word} (${n})` : word);
   const tabItems: TabItem[] = [
-    { id: 'followers', label: `Followers (${followers.length})` },
-    { id: 'following', label: `Following (${following.length})` },
-    { id: 'friends', label: `Friends (${friends.length})` },
+    { id: 'followers', label: label('Followers', followers.length) },
+    { id: 'following', label: label('Following', following.length) },
+    { id: 'friends', label: label('Friends', friends.length) },
   ];
 
   // "Find people to follow from the profile list above" pointed at a list that
@@ -665,7 +679,19 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
   };
 
   const renderUsers = (users: UserProfile[], tab: TabKey) => (
-    users.length === 0 ? (
+    // An empty list is a CLAIM — "nobody follows you" — and it must not be
+    // made before the answer arrives or after the question failed.
+    loading && users.length === 0 ? (
+      <div className="flex h-14 items-center gap-2" aria-hidden data-testid="social-graph-list-skeleton">
+        <SkeletonCard width={32} height={32} rounded="full" />
+        <div className="flex flex-1 flex-col gap-1.5">
+          <SkeletonCard width={140} height={14} rounded="md" />
+          <SkeletonCard width={190} height={12} rounded="md" />
+        </div>
+      </div>
+    ) : loadError && users.length === 0 ? (
+      <InlineAlert tone="error" data-testid="social-graph-load-error">{loadError}</InlineAlert>
+    ) : users.length === 0 ? (
       <EmptyState
         title={emptyStates[tab].heading}
         description={emptyStates[tab].body}
@@ -808,7 +834,14 @@ function SocialGraphSkeleton() {
 
 export function SocialPanel({ idToken, onMessage }: { idToken: string | null; onMessage: OnMessageFn }) {
   const { profile, loading: profileLoading, loadError, reload, updateProfile, viewProfile } = useSocialProfile({ idToken });
-  const { followers, following, friends, follow, unfollow } = useFriends({ idToken });
+  // `loading` and `error` were both exposed here and both ignored, so a failed
+  // or in-flight load of your people rendered as "No followers yet" — the
+  // third time on this page that an error was recorded where nothing read it
+  // (the save path, 15a12e2d; the profile load, 87c352fa).
+  const {
+    followers, following, friends, follow, unfollow,
+    loading: friendsLoading, error: friendsError,
+  } = useFriends({ idToken });
 
   // Derive follow states from live following array
   const followingIds = new Set(following.map(u => u.userId));
@@ -939,6 +972,8 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
             <SocialGraphSkeleton />
           ) : (
             <SocialGraphPanel
+              loading={friendsLoading}
+              loadError={friendsError}
               followers={followersProfiles}
               following={followingProfiles}
               friends={friendsProfiles}
