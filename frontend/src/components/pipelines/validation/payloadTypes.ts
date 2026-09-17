@@ -31,6 +31,24 @@ import type { NodeType, PipelineNode, PipelineEdge } from '../../../types/pipeli
 export type PayloadKind = 'image' | 'data' | 'error' | 'any';
 
 /**
+ * What a step kind says it takes in and hands on, from the server.
+ *
+ * The tables below are this file's own reading of the image family, and a
+ * frontend table describing SERVER-registered kinds is a guess by
+ * construction — the same guess that had the editor refusing `llm:judge.fail`,
+ * a handle a real handler really routes on. Handlers now declare their payload
+ * contract and `/api/pipelines/step-kinds` serves it, so a declaration wins
+ * wherever there is one and the tables are the fallback for kinds that have
+ * not declared yet.
+ */
+export interface DeclaredPayload {
+  consumes?: string;
+  produces?: string;
+}
+
+export type PayloadLookup = (type: string) => DeclaredPayload | undefined;
+
+/**
  * Steps that hand on whatever they were given.
  *
  * A condition routes, a fork copies, a join merges, a scatter unrolls an array,
@@ -114,10 +132,16 @@ const EMITS_DATA: ReadonlySet<string> = new Set([
  * `null` means "ask the graph" — a pass-through step, whose answer depends on
  * what reaches it.
  */
-export function emitsLocally(type: NodeType | string, handle: string): PayloadKind | null {
+export function emitsLocally(
+  type: NodeType | string,
+  handle: string,
+  declared?: DeclaredPayload,
+): PayloadKind | null {
   // Every failure path carries an error, whatever the step does on success.
   if (handle === 'error') return 'error';
   if (PASSTHROUGH.has(type)) return null;
+  // What the kind says about itself beats what this file guessed about it.
+  if (declared?.produces === 'image' || declared?.produces === 'data') return declared.produces;
   // A trigger's payload is whatever fired it: a document, an upload, a webhook
   // body. Claiming a kind here would refuse half of the legitimate first edges.
   if (type === 'trigger') return 'any';
@@ -127,7 +151,8 @@ export function emitsLocally(type: NodeType | string, handle: string): PayloadKi
 }
 
 /** What a node's input will accept. */
-export function accepts(type: NodeType | string): PayloadKind {
+export function accepts(type: NodeType | string, declared?: DeclaredPayload): PayloadKind {
+  if (declared) return declared.consumes === 'image' ? 'image' : 'any';
   return NEEDS_IMAGE.has(type) ? 'image' : 'any';
 }
 
@@ -146,11 +171,12 @@ export function resolveEmitted(
   nodes: readonly PipelineNode[],
   edges: readonly PipelineEdge[],
   seen: ReadonlySet<string> = new Set(),
+  payloadFor?: PayloadLookup,
 ): PayloadKind {
   const node = nodes.find((n) => n.id === nodeId);
   if (!node) return 'any';
 
-  const local = emitsLocally(node.type, handle);
+  const local = emitsLocally(node.type, handle, payloadFor?.(node.type));
   if (local !== null) return local;
 
   // Pass-through. A node already on the path means the definition has a cycle;
@@ -170,6 +196,7 @@ export function resolveEmitted(
       nodes,
       edges,
       nextSeen,
+      payloadFor,
     );
     if (upstream === 'any') return 'any';
     if (resolved === null) resolved = upstream;
@@ -202,14 +229,15 @@ export function explainPayloadConnection(
   targetId: string,
   nodes: readonly PipelineNode[],
   edges: readonly PipelineEdge[],
+  payloadFor?: PayloadLookup,
 ): PayloadVerdict {
   const target = nodes.find((n) => n.id === targetId);
   if (!target) return { ok: true };
 
-  const wanted = accepts(target.type);
+  const wanted = accepts(target.type, payloadFor?.(target.type));
   if (wanted === 'any') return { ok: true };
 
-  const got = resolveEmitted(sourceId, sourceHandle, nodes, edges);
+  const got = resolveEmitted(sourceId, sourceHandle, nodes, edges, new Set(), payloadFor);
   if (got === 'any' || got === wanted) return { ok: true };
 
   // `data` is a discriminated union and only some members declare `label`, so

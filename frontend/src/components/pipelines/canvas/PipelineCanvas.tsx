@@ -550,6 +550,16 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     },
     [describeKind],
   );
+  // Likewise for what a kind takes in and hands on: the declaration beats this
+  // repo's own reading of kinds that live on the server.
+  const payloadFor = useCallback(
+    (type: string) => {
+      const info = describeKind(type);
+      if (!info || (!info.consumes && !info.produces)) return undefined;
+      return { consumes: info.consumes, produces: info.produces };
+    },
+    [describeKind],
+  );
 
   const verdictFor = useCallback(
     (
@@ -597,9 +607,10 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         targetNode.id,
         definition.nodes,
         against ?? definition.edges,
+        payloadFor,
       );
     },
-    [definition, handlesFor],
+    [definition, handlesFor, payloadFor],
   );
 
   const handleConnect: OnConnect = useCallback(

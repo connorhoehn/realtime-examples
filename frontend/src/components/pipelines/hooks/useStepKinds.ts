@@ -35,6 +35,10 @@ export interface StepKindInfo {
   outputs?: readonly string[];
   /** The incoming handles, when declared. */
   inputs?: readonly string[];
+  /** The payload class this kind needs on its input, when it declares one. */
+  consumes?: string;
+  /** The payload class its success output carries, when declared. */
+  produces?: string;
 }
 
 interface StepKindsResponse {
