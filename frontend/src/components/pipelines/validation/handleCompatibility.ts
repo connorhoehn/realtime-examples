@@ -107,9 +107,66 @@ export function isValidHandleConnection(
   targetType: NodeType,
   targetHandle: string,
 ): boolean {
-  if (!isValidOutputHandle(sourceType, sourceHandle)) return false;
-  if (!isValidInputHandle(targetType, targetHandle)) return false;
-  return true;
+  return explainHandleConnection(sourceType, sourceHandle, targetType, targetHandle).ok;
+}
+
+export type ConnectionVerdict =
+  | { ok: true }
+  | { ok: false; reason: string };
+
+/**
+ * The same check, with a sentence saying why when the answer is no.
+ *
+ * React Flow's `isValidConnection` is a predicate: a rejected drag just springs
+ * back and the person is left to guess which of the two ends it objected to.
+ * That is most of "there is no mature way to manage connections" — the rules
+ * are real and reasonable, they were simply never spoken aloud.
+ *
+ * Optional `sourceId`/`targetId` enable the self-connection check, which the
+ * handle tables alone cannot see: `a.out → a.in` uses two handles that both
+ * exist, so it was allowed here and then rejected by the server at publish
+ * (EDGE_SELF_LOOP). Catching it at the drag is the same rule, said earlier.
+ */
+export function explainHandleConnection(
+  sourceType: NodeType,
+  sourceHandle: string,
+  targetType: NodeType,
+  targetHandle: string,
+  sourceId?: string,
+  targetId?: string,
+): ConnectionVerdict {
+  if (sourceId !== undefined && sourceId === targetId) {
+    return { ok: false, reason: 'A step cannot connect to itself.' };
+  }
+  if (!isValidOutputHandle(sourceType, sourceHandle)) {
+    return {
+      ok: false,
+      reason: `${label(sourceType)} has no "${sourceHandle}" output.`,
+    };
+  }
+  if (!isValidInputHandle(targetType, targetHandle)) {
+    // The trigger is the case worth naming: it is not a missing handle, it is
+    // that a trigger is where a pipeline begins.
+    if (targetType === 'trigger') {
+      return {
+        ok: false,
+        reason: 'A trigger starts the pipeline, so nothing can connect into it.',
+      };
+    }
+    return {
+      ok: false,
+      reason: `${label(targetType)} has no "${targetHandle}" input.`,
+    };
+  }
+  return { ok: true };
+}
+
+/** A node type as it reads in a sentence. */
+function label(type: NodeType | string): string {
+  if (typeof type !== 'string' || type.length === 0) return 'This step';
+  // Server-registered kinds are already namespaced and read fine as-is.
+  if (type.includes(':')) return `"${type}"`;
+  return type.charAt(0).toUpperCase() + type.slice(1);
 }
 
 // ---------------------------------------------------------------------------

@@ -23,9 +23,9 @@ import type {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 
-import type { NodeType, PipelineDefinition, PipelineNode } from '../../../types/pipeline';
+import type { NodeType, PipelineNode } from '../../../types/pipeline';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
-import { isValidHandleConnection } from '../validation/handleCompatibility';
+import { explainHandleConnection } from '../validation/handleCompatibility';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
@@ -114,6 +114,25 @@ const controlsStyleOverrides = `
 `;
 
 const resolvedNodeTypes = registeredNodeTypes as unknown as NodeTypes;
+
+/** The "that connection isn't allowed, and here is why" line. */
+const connectionHintStyle: CSSProperties = {
+  position: 'absolute',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  bottom: 16,
+  zIndex: 6,
+  maxWidth: '80%',
+  padding: '7px 12px',
+  borderRadius: 6,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface,
+  boxShadow: '0 2px 8px rgba(0,0,0,0.10)',
+  color: colors.textPrimary,
+  fontSize: 12,
+  lineHeight: 1.4,
+  textAlign: 'center',
+};
 
 /**
  * The React Flow type a definition node draws as.
@@ -525,16 +544,19 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       if (!sourceNode || !targetNode) return;
       const sourceHandle = params.sourceHandle ?? 'out';
       const targetHandle = params.targetHandle ?? 'in';
-      if (
-        !isValidHandleConnection(
-          sourceNode.type,
-          sourceHandle,
-          targetNode.type,
-          targetHandle,
-        )
-      ) {
+      const verdict = explainHandleConnection(
+        sourceNode.type,
+        sourceHandle,
+        targetNode.type,
+        targetHandle,
+        sourceNode.id,
+        targetNode.id,
+      );
+      if (!verdict.ok) {
+        lastRefusal.current = verdict.reason;
         return;
       }
+      madeConnection.current = true;
       addDefEdge({
         source: params.source,
         sourceHandle,
@@ -545,6 +567,23 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     [definition, addDefEdge],
   );
 
+  // Why the last candidate connection was refused. React Flow calls
+  // `isValidConnection` continuously while a drag hovers a handle, and a
+  // refusal is silent — the edge just springs back. Remembering the reason
+  // lets onConnectEnd say it once, when the drag is actually over.
+  const lastRefusal = useRef<string | null>(null);
+  const madeConnection = useRef(false);
+
+  // Shown on the canvas rather than in the app's toast stack: the message
+  // belongs where the drag just happened, and the canvas is rendered in places
+  // that have no ToastProvider above them (its own tests among them).
+  const [connectionHint, setConnectionHint] = useState<string | null>(null);
+  useEffect(() => {
+    if (!connectionHint) return;
+    const timer = setTimeout(() => setConnectionHint(null), 5000);
+    return () => clearTimeout(timer);
+  }, [connectionHint]);
+
   const isValidConnection = useCallback(
     (params: Edge | Connection): boolean => {
       if (!definition) return false;
@@ -552,15 +591,34 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       const sourceNode = definition.nodes.find((n) => n.id === params.source);
       const targetNode = definition.nodes.find((n) => n.id === params.target);
       if (!sourceNode || !targetNode) return false;
-      return isValidHandleConnection(
+      const verdict = explainHandleConnection(
         sourceNode.type,
         params.sourceHandle ?? 'out',
         targetNode.type,
         params.targetHandle ?? 'in',
+        sourceNode.id,
+        targetNode.id,
       );
+      lastRefusal.current = verdict.ok ? null : verdict.reason;
+      return verdict.ok;
     },
     [definition],
   );
+
+  const handleConnectStart = useCallback(() => {
+    lastRefusal.current = null;
+    madeConnection.current = false;
+  }, []);
+
+  // Say why, once, when a drag ends without an edge. Dropping on empty canvas
+  // is not an error — people do it to cancel — so only a refusal we actually
+  // recorded is worth mentioning.
+  const handleConnectEnd = useCallback(() => {
+    const reason = lastRefusal.current;
+    lastRefusal.current = null;
+    if (madeConnection.current || !reason) return;
+    setConnectionHint(reason);
+  }, []);
 
   const handleNodeClick = useCallback(
     (_: MouseEvent, node: Node) => {
@@ -735,6 +793,8 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         onNodesChange={handleNodesChange}
         onEdgesChange={handleEdgesChange}
         onConnect={handleConnect}
+        onConnectStart={handleConnectStart}
+        onConnectEnd={handleConnectEnd}
         isValidConnection={isValidConnection}
         onNodeClick={handleNodeClick}
         onNodeContextMenu={handleNodeContextMenu}
@@ -789,6 +849,11 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         screenToFlowPosition={screenToFlowPosition}
         containerRef={containerRef}
       />
+      {connectionHint ? (
+        <div style={connectionHintStyle} role="status" data-testid="connection-hint">
+          {connectionHint}
+        </div>
+      ) : null}
       <CanvasToolbar
         definition={definition}
         setPositions={setPositions}
