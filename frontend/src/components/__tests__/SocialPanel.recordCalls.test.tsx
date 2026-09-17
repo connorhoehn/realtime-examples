@@ -47,3 +47,23 @@ describe('ProfileCard — Record my DM calls', () => {
     expect(screen.queryByTestId('profile-record-calls-state')).not.toBeInTheDocument();
   });
 });
+
+describe('ProfileCard — which account this is', () => {
+  it('states the address on your own profile', () => {
+    // The page's whole subject is "how you appear", and it never said which
+    // identity it was describing. With dev sign-in and several seeded people
+    // about, that is a real question.
+    render(<ProfileCard user={{ ...grace, email: 'grace@local.dev' }} isOwnProfile onSave={vi.fn()} />);
+    expect(screen.getByTestId('profile-account-email')).toHaveTextContent('grace@local.dev');
+  });
+
+  it('never prints somebody else\'s address', () => {
+    render(<ProfileCard user={{ ...grace, email: 'grace@local.dev' }} isOwnProfile={false} onSave={vi.fn()} />);
+    expect(screen.queryByTestId('profile-account-email')).not.toBeInTheDocument();
+  });
+
+  it('says nothing rather than an empty line when there is no address', () => {
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} />);
+    expect(screen.queryByTestId('profile-account-email')).not.toBeInTheDocument();
+  });
+});

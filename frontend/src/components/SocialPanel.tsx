@@ -24,6 +24,7 @@ import {
   Textarea,
   type TabItem,
 } from '@connorhoehn/ui-components';
+import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { useSocialProfile } from '../hooks/useSocialProfile';
 import { useFriends } from '../hooks/useFriends';
 import type { ProfileItem, OnMessageFn } from '../hooks/useSocialProfile';
@@ -45,6 +46,8 @@ interface UserProfile {
   visibility: Visibility;
   /** Consent to record DM calls — own profile only; never shown for others. */
   recordCalls?: boolean;
+  /** The account this profile belongs to. Own profile only — see the read view. */
+  email?: string;
   followersCount?: number;
   followingCount?: number;
   friendsCount?: number;
@@ -325,7 +328,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
   return (
     <div>
       <div className="mb-3 flex items-start gap-3">
-        <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={48} />
+        <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={56} />
         <div className="min-w-0 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <span className="text-xl font-semibold text-text-primary">{user.displayName}</span>
@@ -338,9 +341,21 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
               </Chip>
             )}
           </div>
-          <p className="m-0 line-clamp-3 text-base text-text-secondary">
-            {user.bio}
-          </p>
+          {/* Which account this is. A page whose whole subject is "how you
+              appear" never said which identity it was describing — and with
+              dev sign-in and several seeded people about, that is a real
+              question. Own profile only: somebody else's address is not ours
+              to print, and we do not have it. */}
+          {isOwnProfile && user.email && (
+            <p className="m-0 mb-1 text-sm text-text-tertiary" data-testid="profile-account-email">
+              {user.email}
+            </p>
+          )}
+          {user.bio && (
+            <p className="m-0 line-clamp-3 text-base text-text-secondary">
+              {user.bio}
+            </p>
+          )}
         </div>
         {/* Beside the thing it edits, not buried under the counts as a
             borderless link. On your own profile this is the only action on the
@@ -449,6 +464,9 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
     followStates[u.userId] = followingIds.has(u.userId) ? 'following' : 'not-following';
   });
 
+  // Optional: this panel renders in tests without a provider.
+  const identity = useOptionalIdentity();
+
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleFollowChange = async (userId: string, newState: FollowState) => {
@@ -470,6 +488,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
 
   const currentUserProfile: UserProfile | null = profile ? {
     ...profileItemToUserProfile(profile),
+    ...(identity?.userEmail ? { email: identity.userEmail } : {}),
     followersCount: followers.length,
     followingCount: following.length,
     friendsCount: friends.length,
