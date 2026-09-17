@@ -40,6 +40,7 @@ import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import ConfigPanel from './canvas/ConfigPanel';
 import { useEditorKeybindings } from './canvas/useEditorKeybindings';
 import { validatePipeline } from './validation/validatePipeline';
+import PipelineOverview from './canvas/PipelineOverview';
 import {
   deletePipeline,
   duplicatePipeline,
@@ -365,17 +366,6 @@ const sidebarBodyStyle: CSSProperties = {
   overflowY: 'auto',
   display: 'flex',
   flexDirection: 'column',
-};
-
-const sidebarEmptyStyle: CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  color: colors.textTertiary,
-  fontSize: 13,
-  padding: 20,
-  textAlign: 'center',
 };
 
 // ---------------------------------------------------------------------------
@@ -1810,9 +1800,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               selectedNodeId !== null ? (
                 <ConfigPanel />
               ) : (
-                <div style={sidebarEmptyStyle}>
-                  Select a node to configure
-                </div>
+                <PipelineOverview
+                  definition={definition}
+                  issues={allIssues}
+                  onSelectNode={setSelectedNodeId}
+                />
               )
             )}
             {sidebarTab === 'runs' && (

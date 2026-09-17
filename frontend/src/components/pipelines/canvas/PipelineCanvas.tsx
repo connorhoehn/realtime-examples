@@ -37,6 +37,10 @@ import CanvasContextMenu from './CanvasContextMenu';
 import QuickInsertLayer from './QuickInsertLayer';
 import CanvasToolbar from './CanvasToolbar';
 import { useScatterChildren } from '../hooks/useScatterChildren';
+import { topologicalNodeOrder } from './topologicalNodeOrder';
+
+// Re-exported for the callers that have always imported it from here.
+export { topologicalNodeOrder };
 import { useAutoLayoutOnLoad } from './layout/useAutoLayout';
 
 export function isEditableTarget(el: EventTarget | null): boolean {
@@ -45,47 +49,6 @@ export function isEditableTarget(el: EventTarget | null): boolean {
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
   if (el.isContentEditable) return true;
   return false;
-}
-
-export function topologicalNodeOrder(def: PipelineDefinition): string[] {
-  if (def.nodes.length === 0) return [];
-
-  const adj = new Map<string, string[]>();
-  const indegree = new Map<string, number>();
-  for (const n of def.nodes) {
-    adj.set(n.id, []);
-    indegree.set(n.id, 0);
-  }
-  for (const e of def.edges) {
-    if (!adj.has(e.source) || !indegree.has(e.target)) continue;
-    (adj.get(e.source) as string[]).push(e.target);
-    indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
-  }
-
-  const result: string[] = [];
-  const ready: string[] = def.nodes
-    .filter((n) => (indegree.get(n.id) ?? 0) === 0)
-    .map((n) => n.id)
-    .sort();
-  while (ready.length > 0) {
-    const id = ready.shift() as string;
-    result.push(id);
-    const neighbors = (adj.get(id) ?? []).slice().sort();
-    for (const next of neighbors) {
-      const deg = (indegree.get(next) ?? 0) - 1;
-      indegree.set(next, deg);
-      if (deg === 0) ready.push(next);
-    }
-  }
-  if (result.length < def.nodes.length) {
-    const seen = new Set(result);
-    const stragglers = def.nodes
-      .filter((n) => !seen.has(n.id))
-      .map((n) => n.id)
-      .sort();
-    result.push(...stragglers);
-  }
-  return result;
 }
 
 interface CanvasNodeData extends Record<string, unknown> {
