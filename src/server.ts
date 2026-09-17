@@ -3846,7 +3846,7 @@ class DistributedWebSocketServer {
      * /api/chat/pins?channel=… — the channel's pinned messages.
      *
      *   GET    → { channel, pins: PinnedMessage[] }   newest pin first
-     *   POST   → pin       body { channel, messageId, text, author }
+     *   POST   → pin       body { channel, messageId, text, author, sentAt? }
      *   DELETE → unpin     body { channel, messageId }
      *
      * A pin is CHANNEL state rather than message content: anyone in the
@@ -3854,6 +3854,13 @@ class DistributedWebSocketServer {
      * whoever pinned it — a pin the room has moved past should be clearable
      * by the room. `pinnedBy` is always the authenticated subject, never a
      * field the caller supplies.
+     *
+     * `sentAt` — when the message was SENT — is the caller's to supply and
+     * optional. The client is holding the message it is pinning; the gateway
+     * is not, and would have to re-read the transcript to learn the time. It
+     * does not fall back to `now`: that is the pinning clock wearing the
+     * message's label, and the panel already has to render old pins, written
+     * before the field existed, without one.
      */
     async handleChatPins(req: any, res: any): Promise<void> {
         const auth = await this._authBrowserRoute(req, res);
@@ -3915,6 +3922,7 @@ class DistributedWebSocketServer {
                     pinnedBy: auth.userId,
                     text: typeof body.text === 'string' ? body.text : '',
                     author: typeof body.author === 'string' ? body.author : '',
+                    sentAt: typeof body.sentAt === 'string' ? body.sentAt : undefined,
                 });
                 res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
                 res.end(JSON.stringify({ pin }));

@@ -100,6 +100,74 @@ describe('DdbPinsStore', () => {
         expect(keys).toEqual([['c', 'm1'], ['c', 'm1']]);
     });
 
+    // The panel wants when the message was SAID, not when someone pinned it:
+    // that is the time the transcript shows, and it is how a reader finds the
+    // message again.
+    it('stores the message send time alongside the pin time', async () => {
+        const ddb = makeDdb();
+        const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });
+
+        const rec = await store.pin({
+            channelId: 'general',
+            messageId: 'm1',
+            pinnedBy: 'dev-bob',
+            text: 'the upload path is live',
+            author: 'Hank',
+            sentAt: '2026-09-05T19:27:00.000Z',
+        });
+
+        expect(rec.sentAt).toBe('2026-09-05T19:27:00.000Z');
+        expect(rec.pinnedAt).not.toBe(rec.sentAt);
+        expect(ddb.sent[0].input.Item.sentAt).toEqual({ S: '2026-09-05T19:27:00.000Z' });
+    });
+
+    // A time the gateway made up is a wrong time wearing the message's label,
+    // and the panel has to handle the absence anyway for pins written before
+    // the field existed.
+    it('writes no send time at all rather than stamping now', async () => {
+        const ddb = makeDdb();
+        const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });
+
+        const rec = await store.pin({
+            channelId: 'general', messageId: 'm1', pinnedBy: 'dev-bob', text: 'a', author: 'H',
+        });
+
+        expect(rec.sentAt).toBeUndefined();
+        expect(ddb.sent[0].input.Item).not.toHaveProperty('sentAt');
+    });
+
+    // An empty string is a value the panel would have to special-case on top
+    // of the absence it already handles.
+    it('treats a blank send time as no send time', async () => {
+        const ddb = makeDdb();
+        const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });
+        const rec = await store.pin({
+            channelId: 'c', messageId: 'm1', pinnedBy: 'b', text: 'a', author: 'H', sentAt: '   ',
+        });
+        expect(rec.sentAt).toBeUndefined();
+        expect(ddb.sent[0].input.Item).not.toHaveProperty('sentAt');
+    });
+
+    it('round-trips the send time back out of a listed row', async () => {
+        const ddb = makeDdb([
+            row('m1', '2026-09-05T20:53:00.000Z', { sentAt: { S: '2026-09-05T19:27:00.000Z' } }),
+        ]);
+        const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });
+        const [pin] = await store.list('general');
+        expect(pin.sentAt).toBe('2026-09-05T19:27:00.000Z');
+    });
+
+    // Every pin written before the field existed lands here. There is no
+    // backfill, so the read has to hand the panel an absence it can fall back on
+    // — not an empty string that looks like a time nobody set.
+    it('lists a pin written before the field existed, with no send time', async () => {
+        const ddb = makeDdb([row('m1', '2026-09-05T20:53:00.000Z')]);
+        const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });
+        const [pin] = await store.list('general');
+        expect(pin).not.toHaveProperty('sentAt');
+        expect(pin.pinnedAt).toBe('2026-09-05T20:53:00.000Z');
+    });
+
     it('deletes by the composite key on unpin', async () => {
         const ddb = makeDdb();
         const store = new DdbPinsStore({ tableName: 'chat-pins', ddbClient: ddb });

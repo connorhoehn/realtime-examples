@@ -15,6 +15,28 @@
  *   - `preview`      (S, ≤140 chars)  — so the panel can render without a
  *                                       second read of chat-messages
  *   - `author`       (S)              — display name of the original sender
+ *   - `sentAt`       (S, ISO-8601)    — when the MESSAGE was sent, which is not
+ *                                       when it was pinned. Denormalised for
+ *                                       the same reason as `preview` and
+ *                                       `author`: without it the panel has only
+ *                                       `pinnedAt` to show, so the same message
+ *                                       reads as two different times depending
+ *                                       on which panel you are in, and the
+ *                                       pinned list shows the one that cannot
+ *                                       be matched against the transcript.
+ *                                       Named for the act it stamps, beside
+ *                                       `pinnedAt`, rather than chat-messages'
+ *                                       bare `timestamp`, which on a row that
+ *                                       already carries two times says nothing
+ *                                       about which one it is.
+ *                                       OPTIONAL: rows written before this
+ *                                       field existed have none, and the
+ *                                       gateway declines to invent one for a
+ *                                       client that does not send it — a pin
+ *                                       stamped with the pinning clock is a
+ *                                       wrong time presented as a real one,
+ *                                       which is worse than the absence the
+ *                                       panel already has to handle.
  *   - `ttl`          (N, epoch-sec)   — matches chat-messages retention, so a
  *                                       pin cannot outlive the message it
  *                                       points at and strand the panel with a
@@ -41,6 +63,9 @@ export interface PinnedMessage {
     pinnedAt: string;
     preview: string;
     author: string;
+    /** When the message was sent. Absent on pins written before the field
+     *  existed, and on any pin whose client did not supply one. */
+    sentAt?: string;
 }
 
 export interface DdbPinsStoreOpts {
@@ -79,8 +104,12 @@ export class DdbPinsStore {
         pinnedBy: string;
         text: string;
         author: string;
+        /** The message's own send time. Omitted rather than defaulted — see
+         *  the header: this store never stamps one of its own. */
+        sentAt?: string;
     }): Promise<PinnedMessage> {
         const pinnedAt = new Date().toISOString();
+        const sentAt = typeof input.sentAt === 'string' && input.sentAt.trim() ? input.sentAt : undefined;
         const record: PinnedMessage = {
             channelId: input.channelId,
             messageId: input.messageId,
@@ -88,6 +117,7 @@ export class DdbPinsStore {
             pinnedAt,
             preview: preview(input.text),
             author: input.author,
+            ...(sentAt ? { sentAt } : {}),
         };
 
         await this.ddb.send(
@@ -100,6 +130,10 @@ export class DdbPinsStore {
                     pinnedAt: { S: record.pinnedAt },
                     preview: { S: record.preview },
                     author: { S: record.author },
+                    // The attribute is left off entirely, not written empty: an
+                    // empty string is a value the panel would have to special-case
+                    // on top of the absence it already handles for old rows.
+                    ...(sentAt ? { sentAt: { S: sentAt } } : {}),
                     ttl: { N: String(Math.floor(Date.now() / 1000) + TTL_SECONDS) },
                 },
             }),
@@ -138,6 +172,10 @@ export class DdbPinsStore {
                 pinnedAt: it.pinnedAt?.S ?? '',
                 preview: it.preview?.S ?? '',
                 author: it.author?.S ?? '',
+                // Left off the row rather than defaulted to '': every pin
+                // written before this field existed lands here, and the panel
+                // falls back on the key's absence. There is no backfill.
+                ...(it.sentAt?.S ? { sentAt: it.sentAt.S } : {}),
             }))
             .filter((p) => p.messageId)
             // Sorted here rather than by the sort key: the SK is messageId,
