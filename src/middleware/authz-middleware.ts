@@ -58,19 +58,61 @@ function checkChannelPermission(
     logger: any = null,
     metricsCollector: any = null,
 ): boolean {
-    // Public channels are accessible to all authenticated users
+    // Org-boundary gate (GAP B.1 + F23), BEFORE the public:/admin: shortcuts
+    // so neither can be used to step around an org boundary.
+    //
+    // The original rule denied only when BOTH sides carried an org and they
+    // differed. That left an **org-less token able to reach any org's
+    // channel** — not merely "isolation is inert", but a skeleton key, and
+    // exactly the token you get if the issuer is not emitting the claim for
+    // somebody.
+    //
+    // The two open cases are NOT symmetric and are treated differently:
+    //
+    //   org-less user -> org-prefixed channel
+    //     An org-prefixed channel belongs to an org and a token carrying no
+    //     org has no business in it. DENIED once real auth is in force.
+    //
+    //   org-carrying user -> unprefixed (legacy) channel
+    //     Still ALLOWED. Rooms minted before B.2 Phase 1 have bare-uuid ids,
+    //     and denying these would break every existing room. This is the
+    //     incremental rollout `platform-api/src/lib/org-channel.ts` describes,
+    //     and it stays open deliberately.
+    //
+    // "Once real auth is in force" is `SKIP_AUTH !== 'true'`: with SKIP_AUTH
+    // off, auth-middleware REQUIRES COGNITO_REGION + COGNITO_USER_POOL_ID and
+    // throws without them, so a verified issuer is guaranteed. Under SKIP_AUTH
+    // — local dev, and the frontend examples, which deliberately do not force
+    // Cognito — everything stays exactly as permissive as it was.
+    const channelOrg = deriveChannelOrg(channelId);
+    const userOrg = userContext.orgId ?? null;
+    const realAuth = process.env.SKIP_AUTH !== 'true';
+
+    if (realAuth && channelOrg !== null && userOrg === null) {
+        if (metricsCollector) {
+            metricsCollector.recordMetric('AuthorizationDenials', 1);
+            // Distinct from a cross-org denial: this one says the TOKEN had no
+            // org, which is a property of the issuer, not of the user. A
+            // non-zero rate here means the pool is not emitting an org claim.
+            metricsCollector.recordMetric('AuthzOrglessTokenDenied', 1);
+        }
+        if (logger) {
+            logger.warn('Authorization denied - org-less token on org channel', {
+                userId: userContext.userId,
+                channelId,
+                channelOrg,
+                reason: 'orgless_token',
+            });
+        }
+        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, 'No permission for channel');
+    }
+
+    // Public channels are accessible to all authenticated users. Below the org
+    // gate on purpose: a `public:` name must not be a way around it.
     if (channelId.startsWith('public:')) {
         return true;
     }
 
-    // Org-boundary gate (GAP B.1): a user may only touch channels owned by
-    // their OWN org. Placed BEFORE the admin:/isAdmin shortcuts so a global
-    // `isAdmin` claim can NEVER reach another org's channels (the breach this
-    // closes). FAIL-OPEN when the channel has no resolvable org (unprefixed/
-    // legacy channel) OR the user has no org (org-less token) — byte-identical
-    // to pre-GAP-B.1 behavior until both sides carry org.
-    const channelOrg = deriveChannelOrg(channelId);
-    const userOrg = userContext.orgId ?? null;
     if (channelOrg !== null && userOrg !== null && channelOrg !== userOrg) {
         if (metricsCollector) {
             metricsCollector.recordMetric('AuthorizationDenials', 1);

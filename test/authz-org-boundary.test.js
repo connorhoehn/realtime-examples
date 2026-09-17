@@ -35,7 +35,16 @@ describe('GAP B.1 org-boundary gate', () => {
     });
 
     test('org-less token FAILS OPEN on an org-prefixed channel (no lockout)', () => {
-        expect(checkChannelPermission(orgless, 'org:beta:team:eng')).toBe(true);
+        // F23: this direction is now CLOSED under real auth. See the
+        // dedicated describe block at the bottom of this file for the full
+        // reasoning and for the SKIP_AUTH path, which stays open.
+        const prev = process.env.SKIP_AUTH;
+        process.env.SKIP_AUTH = 'true';
+        try {
+            expect(checkChannelPermission(orgless, 'org:beta:team:eng')).toBe(true);
+        } finally {
+            if (prev === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prev;
+        }
     });
 
     test('unprefixed (legacy) channel FAILS OPEN at the org gate (normal authz still applies)', () => {
@@ -77,8 +86,84 @@ describe('GAP B.1 org-boundary gate', () => {
 
     test('does NOT conflate a null user-org with the router default-org tenant', () => {
         const u = { userId: 'u', channels: ['org:default-org:x'], isAdmin: false, orgId: null };
-        // null user-org fails open; it must NOT be treated as a member of default-org
-        // (which would be a different, deny-able decision). Fail-open = allow here.
-        expect(checkChannelPermission(u, 'org:default-org:x')).toBe(true);
+        // The point of this test is that a null user-org is not silently read
+        // as membership of `default-org` — the cell router's placement
+        // fallback is not a tenant. That still holds; what changed (F23) is
+        // the answer on the other side of it.
+        const prev = process.env.SKIP_AUTH;
+        try {
+            // Under real auth an org-less token is refused outright, which is
+            // the stronger form of "not a member of default-org".
+            delete process.env.SKIP_AUTH;
+            expect(() => checkChannelPermission(u, 'org:default-org:x'))
+                .toThrow(expect.objectContaining({ code: ErrorCodes.AUTHZ_CHANNEL_DENIED }));
+            // Under SKIP_AUTH it is admitted by fail-open — still not by being
+            // mistaken for a default-org member.
+            process.env.SKIP_AUTH = 'true';
+            expect(checkChannelPermission(u, 'org:default-org:x')).toBe(true);
+        } finally {
+            if (prev === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prev;
+        }
+    });
+});
+
+// ---------------------------------------------------------------------------
+
+// F23 — an org-less token was a skeleton key.
+//
+// The gate denied only when BOTH sides carried an org and they differed, so a
+// token with no org claim reached every org's channels. That is the token you
+// get whenever the issuer is not emitting the claim for somebody, which makes
+// the failure mode "one misconfigured user sees everything" rather than
+// "isolation is off".
+//
+// The two open directions are deliberately NOT symmetric:
+//   org-less -> org-prefixed   : closed under real auth (this block)
+//   org-carrying -> unprefixed : still open, because legacy rooms have
+//                                bare-uuid ids and denying them breaks every
+//                                room minted before B.2 Phase 1
+describe('F23 — org-less tokens under real auth', () => {
+    const prev = process.env.SKIP_AUTH;
+    afterEach(() => {
+        if (prev === undefined) delete process.env.SKIP_AUTH;
+        else process.env.SKIP_AUTH = prev;
+    });
+
+    test('DENIES an org-less token on an org-prefixed channel', () => {
+        delete process.env.SKIP_AUTH; // real auth: a verified issuer is guaranteed
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng')).toThrow(AuthzError);
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng'))
+            .toThrow(expect.objectContaining({ code: ErrorCodes.AUTHZ_CHANNEL_DENIED }));
+    });
+
+    test('a `public:` name cannot be used to step around the org gate', () => {
+        delete process.env.SKIP_AUTH;
+        // public: is checked BELOW the org gate now. An org-prefixed channel
+        // stays gated whatever else its name contains.
+        expect(() => checkChannelPermission(orgless, 'org:beta:public:lobby')).toThrow(AuthzError);
+        // A genuinely public, org-less channel is still open to everyone.
+        expect(checkChannelPermission(orgless, 'public:lobby')).toBe(true);
+    });
+
+    test('STILL ALLOWS an org-carrying user on a legacy unprefixed channel', () => {
+        delete process.env.SKIP_AUTH;
+        // The incremental-rollout path org-channel.ts describes. Closing this
+        // would break every room minted before the org prefix existed.
+        expect(checkChannelPermission({ ...acme, channels: ['legacy-uuid-room'] }, 'legacy-uuid-room')).toBe(true);
+    });
+
+    test('SKIP_AUTH keeps the old permissive behaviour, so examples and dev are untouched', () => {
+        process.env.SKIP_AUTH = 'true';
+        expect(checkChannelPermission(orgless, 'org:beta:team:eng')).toBe(true);
+    });
+
+    test('records a distinct metric so the issuer misconfiguration is visible', () => {
+        delete process.env.SKIP_AUTH;
+        const metrics = { recordMetric: jest.fn() };
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng', null, metrics)).toThrow(AuthzError);
+        // A non-zero rate on this one means the pool is not emitting an org
+        // claim — it answers "does Cognito emit it?" from telemetry rather
+        // than from a console.
+        expect(metrics.recordMetric).toHaveBeenCalledWith('AuthzOrglessTokenDenied', 1);
     });
 });
