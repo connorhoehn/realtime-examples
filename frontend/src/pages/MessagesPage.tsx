@@ -31,7 +31,7 @@ import { useRunSuggestionReview } from '../hooks/useRunSuggestionReview';
 import { SuggestionModeProvider } from '../editor/suggestions/SuggestionModeContext';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
-import { ActivePeopleGrid, AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, RailSectionHeader, TeamChannelTree } from '@connorhoehn/ui-components/social';
+import { ActivePeopleGrid, AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, NewChatDialog, RailSectionHeader, TeamChannelTree } from '@connorhoehn/ui-components/social';
 import { useChatMembers } from '../hooks/useChatMembers';
 import { useToastOptional } from '@connorhoehn/ui-components';
 import {
@@ -65,7 +65,7 @@ import {
   ActivityIcon, AtIcon, Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
-  Banner, Button, HangoutPreJoinShell, InviteCandidateList, Modal,
+  Banner, Button, HangoutPreJoinShell, Modal,
   ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import {
@@ -340,6 +340,7 @@ function MessagesPageBody() {
   const createTeamAnchor = useRef<HTMLElement | null>(null);
   const createChannelAnchor = useRef<HTMLElement | null>(null);
   const addToChatAnchor = useRef<HTMLElement | null>(null);
+  const newChatAnchor = useRef<HTMLElement | null>(null);
   // The rail's width survives a reload: collapsing it is a workspace
   // preference, not a per-visit accident.
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
@@ -2375,7 +2376,9 @@ function MessagesPageBody() {
           }],
           'Direct messages': [{
             label: 'New chat',
-            onClick: () => setPickerOpen(true),
+            // The picker opens AT this +, so the button has to reach the
+            // popover — same hand-back as the channel and team actions above.
+            onClick: (trigger: HTMLElement) => { newChatAnchor.current = trigger; setPickerOpen(true); },
             'data-testid': 'rail-new-chat',
           }],
         }}
@@ -2446,7 +2449,7 @@ function MessagesPageBody() {
                 title="New chat"
                 size="sm"
                 icon={<PlusIcon size={14} />}
-                onClick={() => setPickerOpen(true)}
+                onClick={(e) => { newChatAnchor.current = e.currentTarget; setPickerOpen(true); }}
                 data-testid="rail-new-chat-header"
               />
             </div>
@@ -3112,40 +3115,31 @@ function MessagesPageBody() {
         data-testid="create-channel"
       />
 
-      <Modal
-        open={pickerOpen}
-        onClose={() => { setPickerOpen(false); setPickerError(null); }}
-        title="New chat"
-      >
-        {/* MULTI, not single. The one-click version could only ever produce
-            `chat:dm:<you>:<them>`, so a group conversation — which this stack
-            supports end to end: canonical sorted channel names, server-side
-            membership, a hashed fallback once the name outgrows 100 chars —
-            had no way in. The cost is one extra click for the common
-            two-person case; the alternative was a whole conversation shape
-            nobody could reach.
+      {/* Anchored at the + that asked for it, like every other create in this
+          rail. MULTI, not single: the one-click version could only ever
+          produce `chat:dm:<you>:<them>`, so a group conversation — which this
+          stack supports end to end (canonical sorted channel names,
+          server-side membership, a hashed fallback once the name outgrows 100
+          chars) — had no way in. The cost is one extra click for the common
+          two-person case; the alternative was a whole conversation shape
+          nobody could reach.
 
-            One honest limit, and it is not this page's to fix: the gateway's
-            conversations index is written from the members it can PARSE out
-            of the channel name, so a group large enough to become
-            `chat:dmg:<sha1>` is never indexed and will not be in the rail
-            after a reload. Every member of the dev directory together is 81
-            characters, so nothing the picker can build crosses that line
-            today — but a real directory would. */}
-        {pickerError && (
-          <Banner variant="warning" data-testid="dm-picker-error">{pickerError}</Banner>
-        )}
-        <InviteCandidateList
-          candidates={pickerCandidates}
-          onInvite={(userIds) => { void handlePick(userIds); }}
-          confirmLabel="Start chat"
-          confirmLoadingLabel="Starting…"
-          searchable
-          grouped
-          resetKey={pickerOpen}
-          data-testid="dm-people-picker"
-        />
-      </Modal>
+          One honest limit, and it is not this page's to fix: the gateway's
+          conversations index is written from the members it can PARSE out of
+          the channel name, so a group large enough to become
+          `chat:dmg:<sha1>` is never indexed and will not be in the rail after
+          a reload. Every member of the dev directory together is 81
+          characters, so nothing the picker can build crosses that line
+          today — but a real directory would. */}
+      <NewChatDialog
+        open={pickerOpen}
+        anchor={newChatAnchor}
+        candidates={pickerCandidates}
+        error={pickerError}
+        onStart={(userIds) => { void handlePick(userIds); }}
+        onClose={() => { setPickerOpen(false); setPickerError(null); }}
+        data-testid="dm-people-picker"
+      />
 
       {/* The green room. Nothing has been published and nobody has been told
           at this point — Cancel leaves no trace, which is the whole property

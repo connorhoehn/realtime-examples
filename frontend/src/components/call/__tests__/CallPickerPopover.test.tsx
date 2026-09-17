@@ -112,7 +112,7 @@ describe('CallPickerPopover', () => {
     renderPicker([online('dev-alice', 'Alice Chen')]);
     fireEvent.click(screen.getByRole('button', { name: 'Audio' }));
     fireEvent.click(row('Alice'));
-    const confirm = screen.getByTestId('invite-to-call-confirm');
+    const confirm = screen.getByTestId('call-picker-people-confirm');
     expect(confirm).toHaveTextContent('Call 1 person');
     fireEvent.click(confirm);
     expect(onCallUser).toHaveBeenCalledWith('dev-alice', 'Alice Chen', true);
@@ -124,7 +124,7 @@ describe('CallPickerPopover', () => {
     renderPicker([online('dev-alice', 'Alice Chen'), online('dev-bob', 'Bob Martinez')]);
     fireEvent.click(row('Alice'));
     fireEvent.click(row('Bob'));
-    fireEvent.click(screen.getByTestId('invite-to-call-confirm'));
+    fireEvent.click(screen.getByTestId('call-picker-people-confirm'));
     expect(onCallUsers).toHaveBeenCalledWith(
       expect.arrayContaining([
         { userId: 'dev-alice', displayName: 'Alice Chen' },
