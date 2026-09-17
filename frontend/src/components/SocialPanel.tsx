@@ -8,6 +8,7 @@
 // EmptyState) + bundled Tailwind tokens. Zero inline styles (load-bearing rule).
 
 import { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router';
 import {
   Avatar,
   Button,
@@ -384,7 +385,11 @@ interface SocialGraphPanelProps {
   onFollowChange: (userId: string, newState: FollowState) => void | Promise<void>;
 }
 
-function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange }: SocialGraphPanelProps) {
+// Exported for its own tests: the empty states are the whole of what a new
+// account sees here, and they are where the only route to following anybody
+// lives.
+export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange }: SocialGraphPanelProps) {
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
 
   const usersByTab: Record<TabKey, UserProfile[]> = { followers, following, friends };
@@ -395,15 +400,31 @@ function SocialGraphPanel({ followers, following, friends, followStates, onFollo
     { id: 'friends', label: `Friends (${friends.length})` },
   ];
 
-  const emptyStates: Record<TabKey, { heading: string; body: string }> = {
+  // "Find people to follow from the profile list above" pointed at a list that
+  // does not exist — the thing above is your own profile card. Worse than no
+  // direction, and it mattered: the ONLY Follow button in the app is the one on
+  // a row inside these lists, so somebody with three empty tabs could not
+  // follow anybody from anywhere. Contacts is the actual directory of people,
+  // one tab away, so these say so and take you there.
+  //
+  // Followers stays without an action: being followed is not something you can
+  // go and do, and a button implying otherwise would be a lie about the model.
+  const emptyStates: Record<TabKey, { heading: string; body: string; action?: string }> = {
     followers: { heading: 'No followers yet', body: "When someone follows you, they'll appear here." },
-    following: { heading: 'Not following anyone yet', body: 'Find people to follow from the profile list above.' },
-    friends: { heading: 'No mutual friends yet', body: 'Mutual follows become friends. Start by following someone.' },
+    following: { heading: 'Not following anyone yet', body: 'Everyone you can reach is in Contacts.', action: 'Browse contacts' },
+    friends: { heading: 'No mutual friends yet', body: 'A friend is someone you follow who follows you back.', action: 'Browse contacts' },
   };
 
   const renderUsers = (users: UserProfile[], tab: TabKey) => (
     users.length === 0 ? (
-      <EmptyState title={emptyStates[tab].heading} description={emptyStates[tab].body} />
+      <EmptyState
+        title={emptyStates[tab].heading}
+        description={emptyStates[tab].body}
+        {...(emptyStates[tab].action
+          ? { actionLabel: emptyStates[tab].action, onAction: () => navigate('/social/contacts') }
+          : {})}
+        testId={`social-graph-empty-${tab}`}
+      />
     ) : (
       <div>
         {users.map(user => (
