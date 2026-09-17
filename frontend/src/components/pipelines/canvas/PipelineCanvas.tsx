@@ -210,6 +210,14 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
   // Heal unusable stored layouts on arrival. `setPositions` persists via
   // `savePipelinePositionsOnly`, so this does not mark the pipeline dirty — the
   // pipeline simply opens readable and stays that way.
+  // Read at call time rather than on render: the pane resizes with the window
+  // and with the right rail opening, and the layout should use whatever width it
+  // has when it actually runs.
+  const getCanvasWidth = useCallback(
+    () => containerRef.current?.getBoundingClientRect().width ?? 0,
+    [],
+  );
+
   const nodesInitialized = useNodesInitialized();
   useAutoLayoutOnLoad({
     definition,
@@ -219,6 +227,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     getViewport,
     setViewport,
     nodesInitialized,
+    getCanvasWidth,
   });
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -409,6 +418,11 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     return m;
   }, [definition]);
 
+  const positionById = useMemo(
+    () => new Map(mergedNodes.map((n) => [n.id, n.position])),
+    [mergedNodes],
+  );
+
   const decoratedEdges = useMemo<Edge[]>(
     () =>
       mergedEdges.map((e) => {
@@ -418,10 +432,34 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
           data.virtual === true || e.sourceHandle === 'error'
             ? undefined
             : virtuals.armCounts.get(e.source) ?? designFanout.get(e.source);
-        if (data.payload === payload && data.volume === volume) return e;
-        return { ...e, data: { ...data, payload, volume } };
+
+        // An edge whose target sits LEFT of its source is either a wrap — the
+        // layout ran out of width and started a new row — or a genuine loop
+        // back. Either way it leaves the right side of one node and comes back
+        // into the left side of another, which smoothstep draws as a path all
+        // the way around the row. At full weight that outline reads as a box
+        // enclosing the row rather than as a connection, so these are drawn
+        // dashed and muted: present, followable, and clearly not structure.
+        const from = positionById.get(e.source);
+        const to = positionById.get(e.target);
+        const isReturn = !!from && !!to && to.x < from.x;
+
+        const next: Edge = isReturn
+          ? {
+              ...e,
+              type: 'smoothstep',
+              style: {
+                stroke: colors.borderEmphasis,
+                strokeWidth: 1.5,
+                strokeDasharray: '5 5',
+              },
+            }
+          : e;
+
+        if (next === e && data.payload === payload && data.volume === volume) return e;
+        return { ...next, data: { ...data, payload, volume } };
       }),
-    [mergedEdges, nodeTypeById, designFanout, virtuals.armCounts],
+    [mergedEdges, nodeTypeById, designFanout, virtuals.armCounts, positionById],
   );
 
   const handleNodesChange = useCallback(
@@ -756,6 +794,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         setPositions={setPositions}
         fitView={fitView}
         getNodes={getNodes}
+        getCanvasWidth={getCanvasWidth}
       />
       {nodeMenu ? (
         <CanvasContextMenu

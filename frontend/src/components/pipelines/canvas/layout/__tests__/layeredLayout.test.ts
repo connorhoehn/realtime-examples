@@ -7,7 +7,7 @@
 // zero-gutter 200px pitch and stayed there.
 
 import { describe, it, expect } from 'vitest';
-import { layeredLayout, DEFAULT_NODE_SIZE } from '../layeredLayout';
+import { bandColumns, layeredLayout, DEFAULT_NODE_SIZE } from '../layeredLayout';
 import type { NodeSize } from '../layeredLayout';
 import { assessLayout, countOverlaps, minClearance } from '../layoutHealth';
 import type {
@@ -342,5 +342,117 @@ describe('assessLayout', () => {
       ],
     );
     expect(assessLayout(applied(d))).toEqual({ degenerate: false });
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('bandColumns', () => {
+  it('returns one band covering everything when there is no budget', () => {
+    expect(bandColumns([200, 200, 200], 96)).toEqual([[0, 1, 2]]);
+  });
+
+  it('fills a band up to the budget and then starts the next', () => {
+    // 200 + 96 + 200 = 496 fits in 600; adding another costs 296 more.
+    expect(bandColumns([200, 200, 200, 200], 96, 600)).toEqual([
+      [0, 1],
+      [2, 3],
+    ]);
+  });
+
+  it('never leaves a band empty, even for a column wider than the budget', () => {
+    expect(bandColumns([900, 900], 96, 300)).toEqual([[0], [1]]);
+  });
+
+  it('accounts for the gap between columns, not just their widths', () => {
+    // Three 200s are 600 of node, but 792 with two gaps — so only two fit.
+    expect(bandColumns([200, 200, 200], 96, 700)).toEqual([[0, 1], [2]]);
+  });
+
+  it('handles an empty column list', () => {
+    expect(bandColumns([], 96, 600)).toEqual([[]]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+describe('layeredLayout — wrapping to a width budget', () => {
+  const sizes = new Map<string, NodeSize>(
+    ['t', 'a', 'b', 'c', 'd', 'e'].map((id) => [id, { width: 200, height: 64 }]),
+  );
+
+  /** Six-step chain: t -> a -> b -> c -> d -> e. */
+  function chain(): PipelineDefinition {
+    const ids = ['a', 'b', 'c', 'd', 'e'];
+    return def(
+      [node('t', 'trigger'), ...ids.map((id) => node(id))],
+      ids.map((id, i) => edge(`e${i}`, i === 0 ? 't' : ids[i - 1], id)),
+    );
+  }
+
+  it('lays a long chain out in one run when no budget is given', () => {
+    const pos = new Map(layeredLayout(chain(), { sizes }).map((p) => [p.id, p.position]));
+    const ys = new Set([...pos.values()].map((p) => p.y));
+    expect(ys.size).toBe(1);
+  });
+
+  it('wraps the chain into bands that fit the budget', () => {
+    const out = layeredLayout(chain(), { sizes, maxWidth: 700 });
+    const widest = Math.max(...out.map((p) => p.position.x + 200));
+    expect(widest).toBeLessThanOrEqual(40 + 700);
+    // Two columns per band over six steps means three rows.
+    expect(new Set(out.map((p) => p.position.y)).size).toBe(3);
+  });
+
+  it('restarts each band at the left margin', () => {
+    const pos = new Map(
+      layeredLayout(chain(), { sizes, maxWidth: 700 }).map((p) => [p.id, p.position]),
+    );
+    expect(pos.get('b')!.x).toBe(pos.get('t')!.x);
+    expect(pos.get('d')!.x).toBe(pos.get('t')!.x);
+  });
+
+  it('keeps reading order: left-to-right within a band, then down', () => {
+    const pos = new Map(
+      layeredLayout(chain(), { sizes, maxWidth: 700 }).map((p) => [p.id, p.position]),
+    );
+    expect(pos.get('a')!.x).toBeGreaterThan(pos.get('t')!.x);
+    expect(pos.get('a')!.y).toBe(pos.get('t')!.y);
+    expect(pos.get('b')!.y).toBeGreaterThan(pos.get('a')!.y);
+  });
+
+  it('still never overlaps once wrapped', () => {
+    const d = chain();
+    const positions = new Map(
+      layeredLayout(d, { sizes, maxWidth: 700 }).map((p) => [p.id, p.position]),
+    );
+    const laid = {
+      ...d,
+      nodes: d.nodes.map((n) => ({ ...n, position: positions.get(n.id) ?? n.position })),
+    };
+    expect(countOverlaps(laid, sizes)).toBe(0);
+    expect(minClearance(laid, sizes)).toBeGreaterThanOrEqual(32);
+  });
+
+  it('degrades to one node per row when the pane is very narrow', () => {
+    // The 204-unit canvas the editor collapses to at a 1100px window.
+    const out = layeredLayout(chain(), { sizes, maxWidth: 204 });
+    expect(new Set(out.map((p) => p.position.y)).size).toBe(6);
+    expect(new Set(out.map((p) => p.position.x)).size).toBe(1);
+  });
+
+  it('wraps a fan-out without splitting a column across bands', () => {
+    const fanSizes = new Map<string, NodeSize>(
+      ['t', 'a', 'b', 'c'].map((id) => [id, { width: 200, height: 64 }]),
+    );
+    const d = def(
+      [node('t', 'trigger'), node('a'), node('b'), node('c')],
+      [edge('e1', 't', 'a'), edge('e2', 't', 'b'), edge('e3', 'a', 'c'), edge('e4', 'b', 'c')],
+    );
+    const pos = new Map(
+      layeredLayout(d, { sizes: fanSizes, maxWidth: 500 }).map((p) => [p.id, p.position]),
+    );
+    // a and b share a column, so they stay on the same band whatever the budget.
+    expect(pos.get('a')!.x).toBe(pos.get('b')!.x);
   });
 });

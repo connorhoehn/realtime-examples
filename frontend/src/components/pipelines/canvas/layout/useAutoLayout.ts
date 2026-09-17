@@ -26,6 +26,7 @@ import { layeredLayout } from './layeredLayout';
 import type { NodeSize } from './layeredLayout';
 import { assessLayout } from './layoutHealth';
 import { boundsOf, frameGraph } from './frameGraph';
+import { widthBudget } from './widthBudget';
 
 /** Lift React Flow's measured boxes into the engine's size map. */
 export function measuredSizes(nodes: Node[]): Map<string, NodeSize> {
@@ -97,6 +98,8 @@ export interface AutoLayoutOnLoadArgs {
    * placeholder (200x64) rather than the real card.
    */
   nodesInitialized: boolean;
+  /** Canvas pane width in CSS pixels; the layout wraps to fit it. */
+  getCanvasWidth: () => number;
   /** Set false to leave stored positions alone (e.g. read-only replay views). */
   enabled?: boolean;
   /** Called once when a re-layout actually happened; for telemetry / toasts. */
@@ -123,6 +126,7 @@ export function useAutoLayoutOnLoad({
   getViewport,
   setViewport,
   nodesInitialized,
+  getCanvasWidth,
   enabled = true,
   onArranged,
 }: AutoLayoutOnLoadArgs): void {
@@ -170,7 +174,10 @@ export function useAutoLayoutOnLoad({
         return;
       }
 
-      const positions = layeredLayout(def, { sizes });
+      const positions = layeredLayout(def, {
+        sizes,
+        maxWidth: widthBudget(getCanvasWidth()),
+      });
       if (positions.length === 0) return;
       setPositions(positions);
       onArranged?.(verdict.reason, verdict.detail);
@@ -212,6 +219,7 @@ export function useAutoLayoutOnLoad({
     getViewport,
     setViewport,
     nodesInitialized,
+    getCanvasWidth,
     onArranged,
     setPositions,
   ]);

@@ -5,6 +5,7 @@ import type { PipelineDefinition } from '../../../types/pipeline';
 import { colors } from '../../../constants/styles';
 import { autoArrange } from './autoArrange';
 import { measuredSizes } from './layout/useAutoLayout';
+import { widthBudget } from './layout/widthBudget';
 
 export interface CanvasToolbarProps {
   definition: PipelineDefinition | null;
@@ -16,6 +17,11 @@ export interface CanvasToolbarProps {
    * either cramped or wastefully wide.
    */
   getNodes?: () => Node[];
+  /**
+   * Width of the canvas pane in CSS pixels, read at click time. The pane is the
+   * smallest panel in the editor, so the arranged graph is wrapped to fit it.
+   */
+  getCanvasWidth?: () => number;
 }
 
 export default function CanvasToolbar({
@@ -23,6 +29,7 @@ export default function CanvasToolbar({
   setPositions,
   fitView,
   getNodes,
+  getCanvasWidth,
 }: CanvasToolbarProps) {
   const fitViewBtnStyle = useMemo<CSSProperties>(
     () => ({
@@ -64,7 +71,10 @@ export default function CanvasToolbar({
   const handleAutoArrange = useCallback(() => {
     if (!definition) return;
     const sizes = getNodes ? measuredSizes(getNodes()) : undefined;
-    const positions = autoArrange(definition, { sizes });
+    const positions = autoArrange(definition, {
+      sizes,
+      maxWidth: widthBudget(getCanvasWidth?.()),
+    });
     if (positions.length === 0) return;
     setPositions(positions);
     if (typeof requestAnimationFrame === 'function') {
@@ -72,7 +82,7 @@ export default function CanvasToolbar({
     } else {
       fitView({ padding: 0.15, duration: 500 });
     }
-  }, [definition, getNodes, setPositions, fitView]);
+  }, [definition, getCanvasWidth, getNodes, setPositions, fitView]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

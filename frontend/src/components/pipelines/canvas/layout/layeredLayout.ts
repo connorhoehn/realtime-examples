@@ -67,6 +67,22 @@ export interface LayeredLayoutOptions {
   startY?: number;
   /** Number of crossing-reduction sweeps. 0 keeps the seed order. */
   orderingPasses?: number;
+  /**
+   * Width budget, in flow units, that the laid-out graph should stay inside.
+   *
+   * Nearly every pipeline here is a long left-to-right chain, and the editor's
+   * canvas pane is the SMALLEST panel on the screen — 704 flow units at a
+   * 1600px window, 204 once the window narrows. An eight-step chain is ~2300
+   * units wide, so unwrapped it can only be seen four steps at a time.
+   *
+   * When set, the run of columns is broken into bands that each fit the budget
+   * and the bands are stacked, the way a paragraph wraps. Reading order is
+   * left-to-right within a band, then down to the next. Omit it to lay the
+   * graph out in a single unbounded run.
+   */
+  maxWidth?: number;
+  /** Vertical gutter between two wrapped bands of the same component. */
+  bandGap?: number;
 }
 
 // Fallback box for a node React Flow has not measured yet. A stock card is
@@ -76,6 +92,7 @@ export const DEFAULT_NODE_SIZE: NodeSize = { width: 220, height: 80 };
 const DEFAULT_COLUMN_GAP = 96;
 const DEFAULT_ROW_GAP = 48;
 const DEFAULT_COMPONENT_GAP = 120;
+const DEFAULT_BAND_GAP = 72;
 const DEFAULT_START_X = 40;
 const DEFAULT_START_Y = 40;
 const DEFAULT_ORDERING_PASSES = 4;
@@ -273,6 +290,41 @@ function order(g: Graph, layers: string[][], passes: number): string[][] {
 // 5. Coordinates
 // ---------------------------------------------------------------------------
 
+/**
+ * Break a run of column widths into bands that each fit `maxWidth`.
+ *
+ * Always puts at least one column in a band: a single node wider than the whole
+ * budget still has to go somewhere, and overflowing by one column reads better
+ * than an empty band. Returns one band covering everything when there is no
+ * budget, which is what keeps the unwrapped path byte-identical.
+ */
+export function bandColumns(
+  columnWidths: number[],
+  columnGap: number,
+  maxWidth?: number,
+): number[][] {
+  if (!maxWidth || maxWidth <= 0 || columnWidths.length === 0) {
+    return [columnWidths.map((_, i) => i)];
+  }
+  const bands: number[][] = [];
+  let current: number[] = [];
+  let used = 0;
+  for (let i = 0; i < columnWidths.length; i++) {
+    const w = columnWidths[i];
+    const cost = current.length === 0 ? w : columnGap + w;
+    if (current.length > 0 && used + cost > maxWidth) {
+      bands.push(current);
+      current = [i];
+      used = w;
+      continue;
+    }
+    current.push(i);
+    used += cost;
+  }
+  if (current.length > 0) bands.push(current);
+  return bands;
+}
+
 interface Placed {
   positions: LayoutPosition[];
   height: number;
@@ -282,18 +334,26 @@ function placeComponent(
   g: Graph,
   layers: string[][],
   sizeOf: (id: string) => NodeSize,
-  geom: { columnGap: number; rowGap: number },
+  geom: { columnGap: number; rowGap: number; bandGap: number; maxWidth?: number },
   originX: number,
   originY: number,
 ): Placed {
-  // --- x: cumulative column widths, so a wide node never bleeds into the
-  // next column. This is the actual fix for "nodes stacked on each other".
-  const columnX: number[] = [];
-  let cursorX = originX;
-  for (const layer of layers) {
-    columnX.push(cursorX);
-    const widest = layer.reduce((m, id) => Math.max(m, sizeOf(id).width), 0);
-    cursorX += widest + geom.columnGap;
+  // --- column widths: a column is as wide as its widest card, so a wide node
+  // never bleeds into the next one. This is the fix for "nodes stacked on each
+  // other"; the banding below is what keeps the run inside the pane.
+  const columnWidth = layers.map((layer) =>
+    layer.reduce((m, id) => Math.max(m, sizeOf(id).width), 0),
+  );
+  const bands = bandColumns(columnWidth, geom.columnGap, geom.maxWidth);
+  const bandOfColumn = new Map<number, number>();
+  const columnX: number[] = new Array(layers.length).fill(originX);
+  for (let b = 0; b < bands.length; b++) {
+    let cursorX = originX;
+    for (const ci of bands[b]) {
+      columnX[ci] = cursorX;
+      cursorX += columnWidth[ci] + geom.columnGap;
+      bandOfColumn.set(ci, b);
+    }
   }
 
   // --- y: stack each column top-down using real heights.
@@ -340,19 +400,36 @@ function placeComponent(
     }
   }
 
-  // Normalise so the component starts at originY.
-  const flat = layers.flat();
-  const minY = flat.reduce((m, id) => Math.min(m, y.get(id) as number), Infinity);
-  const offset = Number.isFinite(minY) ? originY - minY : originY;
-  let maxBottom = originY;
+  // --- stack the bands. Every band was laid out on the same vertical run, so
+  // each one is shifted down to sit below the one before it, and normalised so
+  // the first starts at originY.
   const positions: LayoutPosition[] = [];
-  for (let li = 0; li < layers.length; li++) {
-    for (const id of layers[li]) {
-      const py = Math.round((y.get(id) as number) + offset);
-      positions.push({ id, position: { x: columnX[li], y: py } });
-      maxBottom = Math.max(maxBottom, py + sizeOf(id).height);
+  let bandTopY = originY;
+  let maxBottom = originY;
+
+  for (let b = 0; b < bands.length; b++) {
+    const ids = bands[b].flatMap((ci) => layers[ci]);
+    if (ids.length === 0) continue;
+
+    let top = Infinity;
+    let bottom = -Infinity;
+    for (const id of ids) {
+      const ny = y.get(id) as number;
+      if (ny < top) top = ny;
+      if (ny + sizeOf(id).height > bottom) bottom = ny + sizeOf(id).height;
     }
+    const shift = bandTopY - top;
+
+    for (const ci of bands[b]) {
+      for (const id of layers[ci]) {
+        const py = Math.round((y.get(id) as number) + shift);
+        positions.push({ id, position: { x: columnX[ci], y: py } });
+        if (py + sizeOf(id).height > maxBottom) maxBottom = py + sizeOf(id).height;
+      }
+    }
+    bandTopY += bottom - top + geom.bandGap;
   }
+
   return { positions, height: maxBottom - originY };
 }
 
@@ -389,6 +466,8 @@ export function layeredLayout(
   const geom = {
     columnGap: options.columnGap ?? DEFAULT_COLUMN_GAP,
     rowGap: options.rowGap ?? DEFAULT_ROW_GAP,
+    bandGap: options.bandGap ?? DEFAULT_BAND_GAP,
+    maxWidth: options.maxWidth,
   };
   const componentGap = options.componentGap ?? DEFAULT_COMPONENT_GAP;
   const startX = options.startX ?? DEFAULT_START_X;

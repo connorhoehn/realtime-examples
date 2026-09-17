@@ -42,6 +42,11 @@ export interface AutoArrangeOptions {
   startX?: number;
   /** Origin y for the top of the first component band. Default 40. */
   startY?: number;
+  /**
+   * Width budget in flow units. The editor passes the canvas pane's width so a
+   * long chain wraps into rows that fit rather than running off the side.
+   */
+  maxWidth?: number;
 }
 
 /**
@@ -63,5 +68,6 @@ export function autoArrange(
     rowGap: opts?.rowGap,
     startX: opts?.startX,
     startY: opts?.startY,
+    maxWidth: opts?.maxWidth,
   });
 }
