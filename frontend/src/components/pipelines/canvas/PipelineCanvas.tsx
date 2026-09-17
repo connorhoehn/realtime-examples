@@ -192,11 +192,26 @@ export function rfTypeFor(type: string): string {
   return type in registeredNodeTypes ? type : SERVER_STEP_RF_TYPE;
 }
 
-function toRFNode(n: PipelineNode): Node {
+/**
+ * Where a node sits when the definition does not say.
+ *
+ * A definition written by an agent is steps and wiring; geometry is the one
+ * part of it an agent has no reason to care about and no good way to compute.
+ * Such a definition saved, PUBLISHED, and then opened to a completely blank
+ * canvas — React Flow drops a node with no `position`, so nothing rendered,
+ * `nodesInitialized` never fired, and the auto-layout that exists precisely for
+ * this waited forever for measurements of nodes that were never drawn.
+ *
+ * Putting them all at the origin breaks that deadlock: they render, stacked,
+ * which `assessLayout` already recognises and `layeredLayout` already fixes.
+ */
+const ORIGIN = { x: 0, y: 0 } as const;
+
+export function toRFNode(n: PipelineNode): Node {
   return {
     id: n.id,
     type: rfTypeFor(n.type),
-    position: n.position,
+    position: n.position ?? { ...ORIGIN },
     data: { ...n.data, nodeType: n.type } as CanvasNodeData,
   };
 }
