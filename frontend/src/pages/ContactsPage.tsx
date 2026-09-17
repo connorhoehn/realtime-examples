@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Button, Chip, EmptyState, PageHeader, SearchInput, Table, TableBody, TableHead, TableRow, TableTd, TableTh, UserChip } from '@connorhoehn/ui-components/shared';
+import { Button, Chip, EmptyState, InlineAlert, PageHeader, SearchInput, Table, TableBody, TableHead, TableRow, TableTd, TableTh, UserChip } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
@@ -48,6 +48,28 @@ export function ContactsPage() {
   const people = usePeopleDirectory({ includeSelf: false });
   const forwarding = useForwardingDirectory(idToken, people.map((p) => p.userId));
   const [query, setQuery] = useState('');
+  // Following someone was `void (follow(id))`: the promise was dropped on the
+  // floor, so a refusal — the server's 409, an expired session, a network
+  // failure — changed nothing on screen and said nothing. The row simply did
+  // not move, which is indistinguishable from not having pressed it.
+  const [followError, setFollowError] = useState<string | null>(null);
+  // And nothing stopped a second press while the first was in flight, which
+  // is what the 409 "Already following" is answering. Same defect the profile
+  // page's Follow button had (aa99c140).
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(() => new Set());
+
+  const toggleFollow = async (userId: string, isFollowing: boolean) => {
+    if (inFlight.has(userId)) return;
+    setFollowError(null);
+    setInFlight((prev) => new Set(prev).add(userId));
+    try {
+      await (isFollowing ? unfollow(userId) : follow(userId));
+    } catch (err) {
+      setFollowError(err instanceof Error ? err.message : 'That did not work. Try again.');
+    } finally {
+      setInFlight((prev) => { const next = new Set(prev); next.delete(userId); return next; });
+    }
+  };
 
   const nameOf = useMemo(() => {
     const m = new Map(people.map((p) => [p.userId, p.displayName]));
@@ -64,6 +86,9 @@ export function ContactsPage() {
   return (
     <div data-testid="contacts-page" className="flex h-full flex-col gap-4 p-6">
       <PageHeader title="Contacts" description="Everyone you can message or call. Online people first." />
+      {followError && (
+        <InlineAlert tone="error" data-testid="contacts-follow-error">{followError}</InlineAlert>
+      )}
       <SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search people" data-testid="contacts-search" />
       {shown.length === 0 ? (
         <EmptyState title={query ? 'Nobody matches' : 'Nobody here yet'} description={query ? `No one matches “${query.trim()}”.` : 'People appear here once they have connected.'} />
@@ -99,10 +124,16 @@ export function ContactsPage() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => { void (followingIds.has(p.userId) ? unfollow(p.userId) : follow(p.userId)); }}
+                        disabled={inFlight.has(p.userId)}
+                        onClick={() => { void toggleFollow(p.userId, followingIds.has(p.userId)); }}
+                        // Named for the state while it is working, not for the
+                        // action it has not finished.
+                        aria-label={inFlight.has(p.userId)
+                          ? `${followingIds.has(p.userId) ? 'Unfollowing' : 'Following'} ${p.displayName}, in progress`
+                          : `${followingIds.has(p.userId) ? 'Unfollow' : 'Follow'} ${p.displayName}`}
                         data-testid={`contact-follow-${p.userId}`}
                       >
-                        {followingIds.has(p.userId) ? 'Following' : 'Follow'}
+                        {inFlight.has(p.userId) ? '…' : followingIds.has(p.userId) ? 'Following' : 'Follow'}
                       </Button>
                       <Button variant="ghost" size="sm" onClick={() => navigate(`/social/chat?dm=${encodeURIComponent(p.userId)}`)} data-testid={`contact-message-${p.userId}`}>Message</Button>
                       <Button variant="ghost" size="sm" onClick={() => openHangout(undefined, [p.userId], [p.displayName], true)} data-testid={`contact-call-${p.userId}`}>Call</Button>

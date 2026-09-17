@@ -101,7 +101,17 @@ export function useFriends({ idToken }: UseFriendsOptions): UseFriendsReturn {
         method: 'POST',
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      if (!res.ok) throw new Error(`Failed to follow (${res.status})`);
+      // Rendered verbatim by Contacts and the profile page, so it says what
+      // happened rather than naming the verb that failed. 409 is the common
+      // one and is not really a failure: the follow is already there.
+      if (!res.ok) {
+        throw new Error(
+          res.status === 409 ? 'You already follow them.'
+            : res.status === 404 ? 'That person could not be found.'
+            : res.status === 401 || res.status === 403 ? 'You are not allowed to follow them.'
+            : `They could not be followed just now. (${res.status})`,
+        );
+      }
       await refreshFollowing();
     } catch (err) {
       setError((err as Error).message);
@@ -119,7 +129,15 @@ export function useFriends({ idToken }: UseFriendsOptions): UseFriendsReturn {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      if (!res.ok) throw new Error(`Failed to unfollow (${res.status})`);
+      if (!res.ok) {
+        throw new Error(
+          // 404/409 here mean the relationship is already gone, which is the
+          // state the press was asking for.
+          res.status === 404 || res.status === 409 ? 'You no longer follow them.'
+            : res.status === 401 || res.status === 403 ? 'You are not allowed to change that.'
+            : `That could not be undone just now. (${res.status})`,
+        );
+      }
       await refreshFollowing();
     } catch (err) {
       setError((err as Error).message);
