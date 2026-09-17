@@ -65,6 +65,7 @@ import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
   ActivityIcon, AtIcon, Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
@@ -991,8 +992,10 @@ function MessagesPageBody() {
   }, [navigate]);
   const copyRecordingLink = useCallback((recordingId: string) => {
     const url = `${window.location.origin}/social/recordings/${encodeURIComponent(recordingId)}`;
-    void navigator.clipboard?.writeText(url);
-  }, []);
+    void copyText(url).then((r) => {
+      toastApi?.toast(r.ok ? 'Link copied.' : COPY_FAILED_MESSAGE, { type: r.ok ? 'success' : 'error' });
+    });
+  }, [toastApi]);
 
   // A link to one message. The route is this page's to know — the panel has no
   // router — and `?jump=` is already honoured on arrival, so the link lands the
@@ -1008,8 +1011,13 @@ function MessagesPageBody() {
     const channel = message.channel ?? activeChannel;
     if (!channel) return;
     const url = `${window.location.origin}${conversationPath(channel, identity.userId)}?jump=${encodeURIComponent(messageId)}`;
-    void navigator.clipboard?.writeText(url);
-    toastApi?.toast('Link copied.', { type: 'success' });
+    // The toast used to fire here, unconditionally and before the write had
+    // been attempted: "Link copied." appeared whether or not anything reached
+    // the clipboard, including when the API was absent entirely. A product
+    // that claims to have done something it has not is worse than a quiet one.
+    void copyText(url).then((r) => {
+      toastApi?.toast(r.ok ? 'Link copied.' : COPY_FAILED_MESSAGE, { type: r.ok ? 'success' : 'error' });
+    });
   }, [activeChannel, identity.userId, toastApi]);
 
   const callParticipants = useCallback(

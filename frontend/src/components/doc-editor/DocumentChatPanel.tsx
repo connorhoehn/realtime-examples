@@ -87,6 +87,7 @@ import { docCommand } from '../../chat/commands';
 import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
 import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useConversations } from '../../hooks/useConversations';
@@ -842,10 +843,17 @@ function RoomChatThreadBody({
         onCopyLink={(m) => {
           if (!m.id) return;
           const url = `${window.location.origin}${conversationPath(channel, userId ?? '')}?jump=${encodeURIComponent(m.id)}`;
-          void navigator.clipboard?.writeText(url);
-          toastApi?.toast('Link copied.', { type: 'success' });
+          // Said "Link copied." before the write was attempted, and whatever
+          // it answered — including when there was no clipboard API at all.
+          void copyText(url).then((r) => {
+            toastApi?.toast(r.ok ? 'Link copied.' : COPY_FAILED_MESSAGE, { type: r.ok ? 'success' : 'error' });
+          });
         }}
-        onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
+        onCopyRecordingLink={(id) => {
+          void copyText(`${window.location.origin}${recordingPagePath(id)}`).then((r) => {
+            toastApi?.toast(r.ok ? 'Link copied.' : COPY_FAILED_MESSAGE, { type: r.ok ? 'success' : 'error' });
+          });
+        }}
         onShareRecording={shareRecording}
         onDownloadRecording={downloadRecording}
         onOpenRecordingTranscript={(id) => navigate(recordingPagePath(id, 'transcript'))}
