@@ -210,11 +210,19 @@ export async function savePipeline(def: PipelineDefinition): Promise<PipelineDef
     updatedAt: new Date().toISOString(),
   } as PipelineDefinition & { expectedVersion: number };
 
-  // Optimistic local cache (offline fallback): bump locally; the server's
-  // returned version overwrites this on success.
+  // Optimistic local cache (offline fallback).
+  //
+  // The version deliberately does NOT move. The server owns it, and a fallback
+  // write means the server never saw this edit — so the next attempt must still
+  // declare the version it last got FROM the server as `expectedVersion`.
+  //
+  // Bumping it here poisoned the cache: `isNetworkError` counts a 500 as
+  // offline, so one 5xx left the cache a version ahead of the server, and every
+  // subsequent save then sent a stale-high expectedVersion and came back 409 —
+  // permanently, until a reload. Observed as "one failed save and the editor
+  // stops accepting edits".
   const localGuess: PipelineDefinition = {
     ...def,
-    version: (def.version ?? 0) + 1,
     updatedAt: toSend.updatedAt,
   };
   // What the cache held before the optimistic write, so a server *rejection*

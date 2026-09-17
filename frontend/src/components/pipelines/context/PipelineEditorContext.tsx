@@ -52,6 +52,12 @@ const HISTORY_LIMIT = 50;
 // Types
 // ---------------------------------------------------------------------------
 
+/** Why an autosave did not land. */
+export interface SaveError {
+  kind: 'conflict' | 'failed';
+  message: string;
+}
+
 interface HistoryFrame {
   nodes: PipelineNode[];
   edges: PipelineEdge[];
@@ -60,6 +66,8 @@ interface HistoryFrame {
 export interface PipelineEditorValue {
   definition: PipelineDefinition | null;
   dirty: boolean;
+  /** Why the last autosave did not land, or null. Never silently null on failure. */
+  saveError: SaveError | null;
   selectedNodeId: string | null;
   setSelectedNodeId: (id: string | null) => void;
   addNode: (type: NodeType, position: { x: number; y: number }) => string;
@@ -424,6 +432,16 @@ export function PipelineEditorProvider({
 }: PipelineEditorProviderProps) {
   const [definition, setDefinition] = useState<PipelineDefinition | null>(null);
   const [dirty, setDirty] = useState(false);
+  /**
+   * Why the last autosave did not land, or null when it did.
+   *
+   * Both failure paths below used to be silent. A version conflict RELOADED the
+   * server's copy over the user's edit — so the change simply vanished, the
+   * control snapped back, and nothing said why. Any other failure left the
+   * definition dirty to retry, which looks identical to a save in progress.
+   * A save that did not happen has to say so.
+   */
+  const [saveError, setSaveError] = useState<SaveError | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<HistoryFrame[]>([]);
   const [redoStack, setRedoStack] = useState<HistoryFrame[]>([]);
@@ -456,6 +474,7 @@ export function PipelineEditorProvider({
     saveTimerRef.current = setTimeout(() => {
       void savePipeline(definition)
         .then((saved) => {
+          setSaveError(null);
           // Apply the server-returned authoritative version. Same-id guard
           // avoids overwriting a pipeline the user navigated to mid-save.
           setDefinition((prev) =>
@@ -472,9 +491,22 @@ export function PipelineEditorProvider({
             void loadPipeline(pipelineId).then((latest) => {
               if (latest) setDefinition(latest);
               setDirty(false);
+              // Reloading is right — the other writer's work should not be
+              // clobbered — but it throws away what this person just did, and
+              // that must not happen quietly.
+              setSaveError({
+                kind: 'conflict',
+                message: 'Someone else saved first. Your last change was dropped and the pipeline reloaded.',
+              });
             });
+            return;
           }
-          // Other errors: leave dirty so the next edit retries.
+          // Other errors: leave dirty so the next edit retries — but say that
+          // it has not saved, rather than sitting on "Saving…" indefinitely.
+          setSaveError({
+            kind: 'failed',
+            message: err instanceof Error ? err.message : 'The pipeline could not be saved.',
+          });
         });
     }, SAVE_DEBOUNCE_MS);
     return () => {
@@ -823,6 +855,7 @@ export function PipelineEditorProvider({
     () => ({
       definition,
       dirty,
+      saveError,
       selectedNodeId,
       setSelectedNodeId,
       addNode,
@@ -847,6 +880,7 @@ export function PipelineEditorProvider({
     [
       definition,
       dirty,
+      saveError,
       selectedNodeId,
       addNode,
       updateNode,

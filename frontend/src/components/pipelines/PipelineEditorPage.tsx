@@ -537,6 +537,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const {
     definition,
     dirty,
+    saveError,
     selectedNodeId,
     setSelectedNodeId,
     save,
@@ -1242,8 +1243,19 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   };
 
   // ── Save-status chip ──────────────────────────────────────────────────
-  const saveChip: { label: string; variant: 'success' | 'info' | 'neutral' } =
-    dirty
+  // A failed save outranks everything else here. Both failure paths used to be
+  // invisible: a version conflict reloaded the server's copy over the edit, so
+  // the change vanished and the chip went back to "✓ Saved" as if it had
+  // worked, and any other failure left the chip on "Saving…" forever.
+  const saveChip: {
+    label: string;
+    variant: 'success' | 'info' | 'neutral' | 'warning' | 'danger';
+    title?: string;
+  } = saveError
+    ? saveError.kind === 'conflict'
+      ? { label: '⚠ Change dropped', variant: 'warning', title: saveError.message }
+      : { label: '✗ Not saved', variant: 'danger', title: saveError.message }
+    : dirty
       ? { label: 'Saving…', variant: 'info' }
       : savingFlash
         ? { label: '✓ Saved', variant: 'success' }
@@ -1413,9 +1425,22 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         <span
           style={chipVariantStyle(saveChip.variant)}
           data-testid="save-status"
+          {...(saveChip.title ? { title: saveChip.title } : {})}
+          {...(saveError ? { role: 'status' } : {})}
         >
           {saveChip.label}
         </span>
+        {/* The chip is four words; a dropped edit deserves the sentence. Shown
+            beside it rather than as a toast, because a toast for something that
+            already happened is gone before the person looks up. */}
+        {saveError && (
+          <span
+            style={{ fontSize: 11, color: colors.state.failed, maxWidth: 420 }}
+            data-testid="save-error-detail"
+          >
+            {saveError.message}
+          </span>
+        )}
 
         <span
           style={chipVariantStyle(versionBadge.variant)}
