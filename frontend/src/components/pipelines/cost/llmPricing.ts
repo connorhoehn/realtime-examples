@@ -148,6 +148,19 @@ export function formatUsd(cost: CostBreakdown | null): string {
 }
 
 /**
+ * Format a USD amount the server already worked out.
+ *
+ * Same thresholds as `formatUsd` so a cost reads identically wherever it came
+ * from — cents to two places, anything smaller to four, so a tenth of a cent
+ * does not render as "$0.00".
+ */
+export function formatCostUsd(usd: number): string {
+  if (!Number.isFinite(usd) || usd <= 0) return '—';
+  if (usd >= 0.01) return `$${usd.toFixed(2)}`;
+  return `$${usd.toFixed(4)}`;
+}
+
+/**
  * Display label for a pipeline node — same conventions as the validator's
  * private `nodeLabel`: prefer an explicit `label` field on the node data,
  * fall back to the type-specific descriptor (model / triggerType / actionType /

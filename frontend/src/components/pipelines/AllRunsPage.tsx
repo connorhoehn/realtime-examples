@@ -5,7 +5,7 @@ import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { isRateLimited } from '../../api/rateLimitGate';
 import { usePipelineRuns } from './context/PipelineRunsContext';
-import { aggregateCost, formatUsd } from './cost/llmPricing';
+import { formatCostUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import RunsFilterBar from './RunsFilterBar';
 import Chip from '../shared/Chip';
@@ -171,18 +171,21 @@ export default function AllRunsPage() {
     [allRuns, query, statuses, triggerKinds, range],
   );
 
+  // The server already knows what a run cost: runPersistence accumulates token
+  // usage per model and prices it, and the run carries `estimatedCostUsd`.
+  //
+  // This used to re-derive it in the browser from raw token counts with
+  // `model: undefined` for every step — which cannot price anything, so the
+  // column was a dash for all 55 runs on this page. Pricing is not something
+  // the client can do anyway: the step records tokens but not which model
+  // produced them, so the browser had to guess from a definition it may never
+  // have loaded.
   const costByRunId = useMemo(() => {
     const out: Record<string, string> = {};
     for (const r of filtered) {
-      const steps = Object.values(r.steps)
-        .filter((s) => !!s.llm)
-        .map((s) => ({
-          model: undefined,
-          tokensIn: s.llm?.tokensIn ?? 0,
-          tokensOut: s.llm?.tokensOut ?? 0,
-        }));
-      const c = aggregateCost(steps);
-      if (c.total.totalCostUsd > 0) out[r.id] = formatUsd(c.total);
+      if (typeof r.estimatedCostUsd === 'number' && r.estimatedCostUsd > 0) {
+        out[r.id] = formatCostUsd(r.estimatedCostUsd);
+      }
     }
     return out;
   }, [filtered]);

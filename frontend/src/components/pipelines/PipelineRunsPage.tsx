@@ -20,7 +20,7 @@ import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
-import { aggregateCost, formatUsd } from './cost/llmPricing';
+import { aggregateCost, formatCostUsd, formatUsd } from './cost/llmPricing';
 import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
 import Banner from '../shared/Banner';
@@ -270,9 +270,18 @@ export default function PipelineRunsPage() {
     navigate(`/pipelines/${pipelineId}/runs/compare/${a}/${b}`);
   }, [compareIds, pipelineId, navigate]);
 
+  // Prefer the server's own figure — runPersistence priced the run against the
+  // models it actually used. The client-side derivation stays as a fallback for
+  // runs persisted before `estimatedCostUsd` was projected onto the wire; it
+  // only works when the definition is loaded, since a step records tokens but
+  // not which model produced them.
   const costByRunId = useMemo(() => {
     const out: Record<string, string> = {};
     for (const r of filtered) {
+      if (typeof r.estimatedCostUsd === 'number' && r.estimatedCostUsd > 0) {
+        out[r.id] = formatCostUsd(r.estimatedCostUsd);
+        continue;
+      }
       const steps = Object.values(r.steps)
         .filter((s) => !!s.llm)
         .map((s) => ({
