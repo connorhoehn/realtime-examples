@@ -465,6 +465,14 @@ export default function PendingApprovalsPage() {
   // Optimistically removed (runId, stepId) keys — entries here are filtered
   // out of the rendered list. Cleared once the matching `recorded` event
   // arrives and the hook drops them naturally.
+  /**
+   * Why the last decision did not reach the server, or null.
+   *
+   * Survives the navigate() below because this page stays mounted behind the
+   * run view in the router, and the banner is the only trace an operator gets
+   * that their approval did not land.
+   */
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [optimisticRemoved, setOptimisticRemoved] = useState<Set<string>>(
     () => new Set(),
   );
@@ -566,17 +574,43 @@ export default function PendingApprovalsPage() {
       // Authoritative path: POST to /api/pipelines/:runId/approvals.
       // The pre-existing resolveApproval() above was a WebSocket command that
       // the gateway doesn't bridge through to platform-api's PipelineModule —
-      // approvals never actually persisted. Fire-and-forget; if it fails the
-      // optimistic card snaps back via the next pendingApprovals refresh.
+      // approvals never actually persisted.
+      //
+      // This used to be fire-and-forget with a console.error, which missed the
+      // failures that matter twice over: `fetch` only REJECTS on a network
+      // fault, so a 4xx or 5xx from the server went completely unnoticed, and
+      // the old comment's reassurance — "the optimistic card snaps back via the
+      // next refresh" — could not help someone who was navigated away from the
+      // list a line later. A decision on someone else's work is not a thing to
+      // lose quietly: this is the human gate on an agent's run.
       void fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(runId)}/approvals`, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stepId, decision, ...(comment ? { comment } : {}) }),
-      }).catch((err) => {
-        // eslint-disable-next-line no-console
-        console.error('[approvals] POST failed', err);
-      });
+      })
+        .then(async (res) => {
+          if (res.ok) return;
+          const detail = await res.text().catch(() => '');
+          throw new Error(
+            `${res.status}${detail ? ` — ${detail.slice(0, 200)}` : ''}`,
+          );
+        })
+        .catch((err: unknown) => {
+          console.error('[approvals] POST failed', err);
+          // Put the card back: the approval is still pending, whatever the
+          // optimistic update said.
+          setOptimisticRemoved((prev) => {
+            const next = new Set(prev);
+            next.delete(`${runId}::${stepId}`);
+            return next;
+          });
+          setSubmitError(
+            `That ${decision === 'approve' ? 'approval' : 'rejection'} was not recorded — ${
+              err instanceof Error ? err.message : 'the server did not accept it'
+            }. The step is still waiting for a decision.`,
+          );
+        });
 
       navigate(`/pipelines/${pipelineId}/runs/${runId}`);
     },
@@ -597,6 +631,22 @@ export default function PendingApprovalsPage() {
       </div>
 
       <div style={styles.body}>
+        {/* A decision that did not reach the server. Above the load error
+            because it is about something the operator just did, not about the
+            list failing to arrive. */}
+        {submitError ? (
+          <div data-testid="approvals-submit-error" role="alert" style={styles.errorBanner}>
+            <span style={styles.errorText}>{submitError}</span>
+            <button
+              data-testid="approvals-submit-error-dismiss"
+              onClick={() => setSubmitError(null)}
+              style={styles.retryBtn}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
+
         {error ? (
           <div data-testid="approvals-error" role="alert" style={styles.errorBanner}>
             <span style={styles.errorText}>Couldn't load pending approvals. Try again.</span>

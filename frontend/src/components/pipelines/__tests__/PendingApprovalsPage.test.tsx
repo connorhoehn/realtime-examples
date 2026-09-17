@@ -274,3 +274,137 @@ describe('PendingApprovalsPage context section', () => {
     expect(screen.getByText('Please review this output')).toBeTruthy();
   });
 });
+
+// ---------------------------------------------------------------------------
+// Submit FAILURE path
+//
+// A decision on someone else's work is the human gate on an agent's run, and
+// it used to be lost quietly: the POST was fire-and-forget with a
+// console.error, `fetch` only REJECTS on a network fault so a 4xx/5xx was not
+// noticed at all, and the operator was navigated away a line later.
+// ---------------------------------------------------------------------------
+
+describe('PendingApprovalsPage submit failures', () => {
+  test('a server rejection says the decision was not recorded', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response('gate closed', { status: 500 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('approvals-submit-error')).toBeInTheDocument(),
+    );
+    expect(screen.getByTestId('approvals-submit-error').textContent).toMatch(
+      /approval was not recorded/i,
+    );
+  });
+
+  test('it says the step is still waiting, because it is', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 500 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('approvals-submit-error').textContent).toMatch(
+        /still waiting for a decision/i,
+      ),
+    );
+  });
+
+  test('a rejection that fails is described as a rejection, not an approval', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 500 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('reject-run-1'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('approvals-submit-error').textContent).toMatch(
+        /rejection was not recorded/i,
+      ),
+    );
+  });
+
+  test('a network fault is reported too, not only an HTTP status', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockRejectedValue(new Error('Failed to fetch'));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    await waitFor(() =>
+      expect(screen.getByTestId('approvals-submit-error')).toBeInTheDocument(),
+    );
+  });
+
+  test('a successful decision says nothing', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 204 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    expect(screen.queryByTestId('approvals-submit-error')).not.toBeInTheDocument();
+  });
+
+  test('the banner can be dismissed', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 500 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('approvals-submit-error')).toBeInTheDocument(),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approvals-submit-error-dismiss'));
+    });
+    expect(screen.queryByTestId('approvals-submit-error')).not.toBeInTheDocument();
+  });
+});
+
+describe('PendingApprovalsPage restores the card when the decision fails', () => {
+  test('the approval is back in the list, because it is still pending', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 500 }));
+    renderPage();
+
+    // Optimistic removal hides it on click...
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    // ...and the failure has to put it back, or the operator is left believing
+    // a decision was taken that the server never accepted.
+    await waitFor(() =>
+      expect(screen.getByTestId('approve-run-1')).toBeInTheDocument(),
+    );
+  });
+
+  test('a successful decision leaves it removed', async () => {
+    approvalsState.approvals = [approval({ runId: 'run-1' })];
+    fetchSpy.mockResolvedValue(new Response(null, { status: 204 }));
+    renderPage();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('approve-run-1'));
+    });
+
+    expect(screen.queryByTestId('approve-run-1')).not.toBeInTheDocument();
+  });
+});
