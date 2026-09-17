@@ -39,9 +39,25 @@ export interface UseSocialProfileReturn {
   loadError: string | null;
   /** Try the load again. */
   reload: () => void;
+  /**
+   * Somebody else's profile.
+   *
+   * Four outcomes, not one nullable one: it exists, they have never made one,
+   * they have hidden it, or we could not find out. They mean different things
+   * to the person reading — "hasn't set one up" is not "chose to hide from
+   * you", and neither is "the server is down" — and the old `null` for all
+   * three left a caller no way to say which.
+   */
+  viewProfile: (userId: string) => Promise<ViewProfileResult>;
   updateProfile: (updates: Partial<ProfileItem>) => Promise<void>;
-  viewProfile: (userId: string) => Promise<ProfileItem | null>;
 }
+
+/** See `UseSocialProfileReturn.viewProfile`. */
+export type ViewProfileResult =
+  | { status: 'ok'; profile: ProfileItem }
+  | { status: 'none' }
+  | { status: 'private' }
+  | { status: 'error' };
 
 // Satisfy the onMessage type used across social hooks (not used in this hook,
 // but exported for re-use by sibling hooks).
@@ -189,17 +205,19 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
 
   // ---- viewProfile ---------------------------------------------------------
 
-  const viewProfile = useCallback(async (userId: string): Promise<ProfileItem | null> => {
-    if (!idToken) return null;
+  const viewProfile = useCallback(async (userId: string): Promise<ViewProfileResult> => {
+    if (!idToken) return { status: 'error' };
     try {
       const res = await fetch(`${baseUrl}/api/profiles/${userId}`, {
         headers: { Authorization: `Bearer ${idToken}` },
       });
-      if (res.status === 403 || res.status === 404) return null;
-      if (!res.ok) throw new Error(`Failed to view profile (${res.status})`);
-      return await res.json() as ProfileItem;
+      // Three different answers that used to collapse into one `null`.
+      if (res.status === 404) return { status: 'none' };
+      if (res.status === 403) return { status: 'private' };
+      if (!res.ok) return { status: 'error' };
+      return { status: 'ok', profile: await res.json() as ProfileItem };
     } catch {
-      return null;
+      return { status: 'error' };
     }
   }, [idToken, baseUrl]);  
 

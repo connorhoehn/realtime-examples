@@ -20,6 +20,7 @@ import {
   PageHeader,
   Switch,
   InlineAlert,
+  InlinePopover,
   Input,
   SegmentedControl,
   SkeletonCard,
@@ -30,7 +31,7 @@ import {
 } from '@connorhoehn/ui-components';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
-import { useSocialProfile } from '../hooks/useSocialProfile';
+import { useSocialProfile, type ViewProfileResult } from '../hooks/useSocialProfile';
 import { useFriends } from '../hooks/useFriends';
 import type { ProfileItem, OnMessageFn } from '../hooks/useSocialProfile';
 import type { PublicProfile } from '../hooks/useFriends';
@@ -499,6 +500,97 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
 }
 
 // ---------------------------------------------------------------------------
+// PersonProfilePopover (internal)
+// ---------------------------------------------------------------------------
+
+/**
+ * Somebody else's profile, opened from their row.
+ *
+ * `ProfileCard` has always taken `isOwnProfile` and rendered correctly for
+ * another person — no account line, no recording-consent chip, no Edit — and
+ * `useSocialProfile` has always had `viewProfile`. Neither was reachable:
+ * `isOwnProfile={false}` appeared only in tests and `viewProfile` had no
+ * callers at all. Two finished halves with nothing joining them, so the lists
+ * on this page named people whose profiles could not be opened.
+ *
+ * The bio is the reason this fetches rather than reusing the row's data: the
+ * list endpoint carries names and avatars but not bios.
+ */
+function PersonProfilePopover({
+  user,
+  anchorRef,
+  open,
+  onClose,
+  onView,
+}: {
+  user: UserProfile;
+  anchorRef: React.RefObject<HTMLElement | null>;
+  open: boolean;
+  onClose: () => void;
+  onView: (userId: string) => Promise<ViewProfileResult>;
+}) {
+  const [result, setResult] = useState<ViewProfileResult | null>(null);
+
+  useEffect(() => {
+    if (!open) { setResult(null); return; }
+    let live = true;
+    void onView(user.id).then((r) => { if (live) setResult(r); });
+    return () => { live = false; };
+  }, [open, user.id, onView]);
+
+  // Each answer says a different thing, because they mean different things to
+  // the person reading. "Hasn't set one up" is not "hid it from you", and
+  // neither of those is "we could not reach the server".
+  // No name in these: the heading two lines below already says whose profile
+  // this is, and "Bob Martinez — Bob Martinez hasn't set up a profile yet" is
+  // how a template reads when nobody looked at it rendered.
+  const message: Record<Exclude<ViewProfileResult['status'], 'ok'>, string> = {
+    none: 'Hasn’t set up a profile yet.',
+    private: 'Keeps their profile private.',
+    error: 'This profile could not be loaded just now.',
+  };
+
+  return (
+    <InlinePopover
+      trigger={anchorRef}
+      open={open}
+      onClose={onClose}
+      aria-label={`Profile for ${user.displayName}`}
+      className="w-[22rem] p-4"
+      data-testid="person-profile-popover"
+    >
+      {result === null ? (
+        <div className="flex items-start gap-3" aria-hidden data-testid="person-profile-skeleton">
+          <SkeletonCard width={56} height={56} rounded="full" />
+          <div className="flex flex-1 flex-col gap-2">
+            <SkeletonCard width="55%" height={18} rounded="md" />
+            <SkeletonCard width="80%" height={14} rounded="md" />
+          </div>
+        </div>
+      ) : result.status === 'ok' ? (
+        <ProfileCard
+          user={profileItemToUserProfile(result.profile)}
+          isOwnProfile={false}
+          onSave={NOOP_SAVE}
+        />
+      ) : (
+        <div className="flex items-start gap-3" data-testid="person-profile-unavailable">
+          <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={40} />
+          <div className="min-w-0 flex-1">
+            <div className="text-base font-semibold text-text-primary">{user.displayName}</div>
+            <p className="m-0 mt-0.5 text-sm text-text-secondary">{message[result.status]}</p>
+          </div>
+        </div>
+      )}
+    </InlinePopover>
+  );
+}
+
+/** A profile you are only looking at cannot be saved; ProfileCard renders no
+ *  Edit button for it, so this is never reached. */
+const NOOP_SAVE = async () => {};
+
+// ---------------------------------------------------------------------------
 // SocialGraphPanel (internal)
 // ---------------------------------------------------------------------------
 
@@ -517,14 +609,21 @@ interface SocialGraphPanelProps {
    * most needed telling was never told.
    */
   error?: string | null;
+  /**
+   * Open somebody's profile from their row. Omit and the names are plain
+   * text — which is what they were before anything could open them.
+   */
+  onViewProfile?: (userId: string) => Promise<ViewProfileResult>;
 }
 
 // Exported for its own tests: the empty states are the whole of what a new
 // account sees here, and they are where the only route to following anybody
 // lives.
-export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange, error }: SocialGraphPanelProps) {
+export function SocialGraphPanel({ followers, following, friends, followStates, onFollowChange, error, onViewProfile }: SocialGraphPanelProps) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
+  const [openFor, setOpenFor] = useState<string | null>(null);
+  const nameRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const usersByTab: Record<TabKey, UserProfile[]> = { followers, following, friends };
 
@@ -565,7 +664,21 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
           <div key={user.id} className="flex h-14 items-center gap-2 border-b border-border-subtle last:border-b-0">
             <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
             <div className="flex-1 min-w-0">
-              <div className="truncate text-base text-text-primary">{user.displayName}</div>
+              {onViewProfile ? (
+                <button
+                  type="button"
+                  ref={(el) => { nameRefs.current[user.id] = el; }}
+                  onClick={() => setOpenFor((id) => (id === user.id ? null : user.id))}
+                  aria-haspopup="dialog"
+                  aria-expanded={openFor === user.id}
+                  data-testid={`social-graph-person-${user.id}`}
+                  className="block max-w-full truncate rounded text-left text-base text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  {user.displayName}
+                </button>
+              ) : (
+                <div className="truncate text-base text-text-primary">{user.displayName}</div>
+              )}
               {/* The cap here was a fixed 240px, which truncated a bio that had
                   500px of row to sit in and truncated again, narrower, when the
                   row itself was smaller. The flex parent already bounds it. */}
@@ -577,6 +690,15 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
                 ) : user.bio}
               </div>
             </div>
+            {onViewProfile && (
+              <PersonProfilePopover
+                user={user}
+                anchorRef={{ current: nameRefs.current[user.id] ?? null }}
+                open={openFor === user.id}
+                onClose={() => setOpenFor(null)}
+                onView={onViewProfile}
+              />
+            )}
             <FollowButton
               targetUser={user}
               followState={followStates[user.id] ?? 'not-following'}
@@ -664,7 +786,7 @@ function SocialGraphSkeleton() {
 // ---------------------------------------------------------------------------
 
 export function SocialPanel({ idToken, onMessage }: { idToken: string | null; onMessage: OnMessageFn }) {
-  const { profile, loading: profileLoading, loadError, reload, updateProfile } = useSocialProfile({ idToken });
+  const { profile, loading: profileLoading, loadError, reload, updateProfile, viewProfile } = useSocialProfile({ idToken });
   const { followers, following, friends, follow, unfollow } = useFriends({ idToken });
 
   // Derive follow states from live following array
@@ -779,6 +901,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
               followStates={followStates}
               onFollowChange={handleFollowChange}
               error={formError}
+              onViewProfile={viewProfile}
             />
           )}
         </Card>
