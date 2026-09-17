@@ -816,6 +816,15 @@ function RoomChatThreadBody({
           },
         } : {})}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
+        // A message here is a message in a real channel, so its link is the
+        // chat page's — the document's conversation is a view onto that
+        // thread, not a separate place with an address of its own.
+        onCopyLink={(m) => {
+          if (!m.id) return;
+          const url = `${window.location.origin}${conversationPath(channel, userId ?? '')}?jump=${encodeURIComponent(m.id)}`;
+          void navigator.clipboard?.writeText(url);
+          toastApi?.toast('Link copied.', { type: 'success' });
+        }}
         onCopyRecordingLink={(id) => { void navigator.clipboard?.writeText(`${window.location.origin}${recordingPagePath(id)}`); }}
         onShareRecording={shareRecording}
         onDownloadRecording={downloadRecording}

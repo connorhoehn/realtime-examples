@@ -987,6 +987,24 @@ function MessagesPageBody() {
     void navigator.clipboard?.writeText(url);
   }, []);
 
+  // A link to one message. The route is this page's to know — the panel has no
+  // router — and `?jump=` is already honoured on arrival, so the link lands the
+  // reader ON the message with it highlighted rather than at the foot of a
+  // conversation they then have to search.
+  //
+  // Built from the message's OWN channel, not `activeChannel`: the two are the
+  // same today, and pinning it to the message is what keeps this honest if a
+  // panel ever shows more than one conversation's messages at once.
+  const copyMessageLink = useCallback((message: { id?: string; channel?: string }) => {
+    const messageId = message.id;
+    if (!messageId) return;
+    const channel = message.channel ?? activeChannel;
+    if (!channel) return;
+    const url = `${window.location.origin}${conversationPath(channel, identity.userId)}?jump=${encodeURIComponent(messageId)}`;
+    void navigator.clipboard?.writeText(url);
+    toastApi?.toast('Link copied.', { type: 'success' });
+  }, [activeChannel, identity.userId, toastApi]);
+
   const callParticipants = useCallback(
     (callId: string) => {
       const record = chat.messages.find(
@@ -2916,6 +2934,7 @@ function MessagesPageBody() {
                     documentEditors={documentEditors}
                     callParticipants={callParticipants}
                     onOpenRecording={openRecording}
+                    onCopyLink={copyMessageLink}
                     onCopyRecordingLink={copyRecordingLink}
                     onShareRecording={shareRecording}
                     onDownloadRecording={downloadRecording}
