@@ -83,8 +83,14 @@ const EMPTY: ScatterChildrenResult = {
  *       always-fan-out. These node types are recognised here so the canvas
  *       projects virtual children for them too.
  */
-function isScatterSource(node: PipelineNode): boolean {
-  const t = node.data.type;
+export function isScatterSource(node: PipelineNode): boolean {
+  // A definition this editor did not write may have a node with no `data` at
+  // all: an agent posting steps and wiring has no reason to send an empty
+  // config object, and the API takes it without complaint. This runs inside a
+  // `useMemo` during the editor's render, so the throw landed in the error
+  // boundary and the whole editor rendered as nothing — no canvas, no message,
+  // just the app shell — for one node missing one field.
+  const t = node.data?.type;
   return (
     t === 'scatter' ||
     t === 'image:generate' ||

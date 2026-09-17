@@ -81,6 +81,7 @@ import {
 import { colors } from '../../constants/styles';
 import type {
   NodeType,
+  NodeData,
   PipelineDefinition,
   PipelineEventMap,
   PipelineRunError,
@@ -131,7 +132,15 @@ function extractTriggerInputKeys(definition: PipelineDefinition | null): Trigger
   const kinds = new Map<string, TriggerInputKind>();
   const textRe = /\{\{\s*context\.([a-zA-Z0-9_.]+)\s*\}\}/g;
   for (const node of definition.nodes) {
-    const d = node.data;
+    // A definition this editor did not write may have a node with no `data` at
+    // all — an agent posting steps and wiring has no reason to send an empty
+    // config object, and the API takes it without complaint. Reading `.type`
+    // off that threw during RENDER, so a single such node meant the editor
+    // never mounted: no canvas, no error, just the app shell. `validatePipeline`
+    // already reports a missing payload properly; this only has to not crash on
+    // the way there.
+    const d = node.data as NodeData | undefined;
+    if (!d) continue;
     if (d.type === 'llm') {
       for (const m of (d.userPromptTemplate || '').matchAll(textRe)) {
         if (!m[1].startsWith('steps.')) {
@@ -175,7 +184,7 @@ function lookupStepName(
   const node = definition?.nodes.find((n) => n.id === nodeId);
   if (!node) return nodeId;
   // Any node may carry a human label (platform-owned pipelines do); the type is the fallback.
-  const label = (node.data as { label?: unknown }).label;
+  const label = (node.data as { label?: unknown } | undefined)?.label;
   if (typeof label === 'string' && label) return label;
   return node.type.charAt(0).toUpperCase() + node.type.slice(1);
 }
