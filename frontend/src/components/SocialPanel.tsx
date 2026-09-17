@@ -325,8 +325,8 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
     <div>
       <div className="mb-3 flex items-start gap-3">
         <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={48} />
-        <div className="flex-1">
-          <div className="mb-1 flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex flex-wrap items-center gap-2">
             <span className="text-xl font-semibold text-text-primary">{user.displayName}</span>
             <Chip tone={user.visibility === 'public' ? 'success' : 'neutral'} size="sm">
               {user.visibility === 'public' ? 'Public' : 'Private'}
@@ -341,17 +341,15 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             {user.bio}
           </p>
         </div>
+        {/* Beside the thing it edits, not buried under the counts as a
+            borderless link. On your own profile this is the only action on the
+            page, and it was the quietest thing on it. */}
+        {isOwnProfile && (
+          <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+            Edit profile
+          </Button>
+        )}
       </div>
-      <div className="mb-3 flex gap-4 text-sm text-text-tertiary">
-        <span><strong className="text-text-primary">{user.followersCount ?? 0}</strong> Followers</span>
-        <span><strong className="text-text-primary">{user.followingCount ?? 0}</strong> Following</span>
-        <span><strong className="text-text-primary">{user.friendsCount ?? 0}</strong> Friends</span>
-      </div>
-      {isOwnProfile && (
-        <Button variant="ghost" size="sm" className="px-0 text-primary" onClick={() => setEditing(true)}>
-          Edit profile
-        </Button>
-      )}
     </div>
   );
 }
