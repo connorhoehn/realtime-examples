@@ -22,7 +22,16 @@ describe('Session Recovery (Reconnection Handler)', () => {
     };
 
     mockMessageRouter = {
-      subscribeToChannel: jest.fn().mockResolvedValue(true)
+      subscribeToChannel: jest.fn().mockResolvedValue(true),
+      // getClientData/sendError: subscription restore now runs each channel
+      // through the same enforceChannelPermission interceptor a fresh
+      // subscribe uses (security fix — restore used to skip authz
+      // entirely). Permissive (isAdmin) context so these tests, which
+      // aren't about authz, keep their original behavior.
+      getClientData: jest.fn().mockReturnValue({
+        userContext: { userId: 'user-789', isAdmin: true, channels: [] }
+      }),
+      sendError: jest.fn()
     };
 
     mockLogger = {

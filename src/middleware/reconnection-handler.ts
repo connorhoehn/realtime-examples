@@ -3,6 +3,8 @@ import * as url from 'url';
 import * as crypto from 'crypto';
 import * as promMetrics from '../observability/metrics';
 import * as http from 'http';
+import { enforceChannelPermission } from '../realtime-fanout/authz-interceptor';
+import { ErrorCodes } from '../utils/error-codes';
 
 interface ReconnectionResult {
     clientId: string;
@@ -67,33 +69,107 @@ async function resolveReconnection(
 }
 
 /**
+ * Adapter satisfying the shape `enforceChannelPermission` expects off a
+ * "service" instance (`messageRouter` / `logger` / `metricsCollector` /
+ * `sendError(clientId, message, code?)`), so subscription restoration runs
+ * through the SAME authz interceptor a fresh `{service:'subscribe',
+ * action:'subscribe'}` (or chat/cursor/reaction/etc) call uses. The router's
+ * own `sendError(clientId, code, message)` takes the opposite argument
+ * order, hence the small wrapper rather than passing messageRouter through
+ * directly.
+ */
+function authzServiceFor(messageRouter: any, logger: any, metricsCollector: any) {
+    return {
+        messageRouter,
+        logger,
+        metricsCollector,
+        sendError(clientId: string, message: string, code: string = ErrorCodes.INVALID_MESSAGE): void {
+            if (messageRouter && typeof messageRouter.sendError === 'function') {
+                messageRouter.sendError(clientId, code, message);
+            }
+        },
+    };
+}
+
+/**
  * Restore a reconnected client's channel subscriptions through the
  * messageRouter, with rollback on failure. The caller MUST have already
  * invoked `messageRouter.registerLocalClient(clientId, ...)`; otherwise
  * `subscribeToChannel` returns false (unknown client) and subscriptions
  * are silently lost.
  *
- * On any subscribe failure, all already-restored channels are
- * unsubscribed and the function returns `{ ok: false }`. On success
- * returns `{ ok: true, restoredCount }`.
+ * Every channel is re-checked against the CURRENT (post-reconnect) authz
+ * state before it is restored — the same two-layer contract a fresh
+ * `subscribe` action goes through (see subscribe-service.ts):
+ *
+ *   1. `enforceChannelPermission` — resolves the client's userContext off
+ *      the (already-registered) messageRouter and runs
+ *      `checkChannelPermission`. A revoked channel (removed from the
+ *      user's current token/context) is denied here. On denial the
+ *      interceptor has already sent the client an AUTHZ_CHANNEL_DENIED
+ *      error frame.
+ *   2. `messageRouter.subscribeToChannel(...)` — operator-pushed channel
+ *      config (disabled channel / role not permitted). Returns `false` on
+ *      denial (never throws) and has ALREADY sent the client an error
+ *      frame in that case too.
+ *
+ * A denial at either layer means that one channel is skipped — it is
+ * NOT restored, and does not throw or trigger the rollback path — while
+ * every other channel is still evaluated. Only a thrown error (transport/
+ * unexpected failure) rolls back the channels already restored so far and
+ * returns `{ ok: false }`. On success (no thrown error) returns
+ * `{ ok: true, restoredCount, deniedChannels }`.
  */
 async function restoreSubscriptions(
     messageRouter: any,
     clientId: string,
     subscriptions: string[],
     logger: any,
-): Promise<{ ok: true; restoredCount: number } | { ok: false; restoredCount: number; error: Error }> {
+    metricsCollector: any = null,
+): Promise<
+    | { ok: true; restoredCount: number; deniedChannels: string[] }
+    | { ok: false; restoredCount: number; error: Error }
+> {
     const restoredChannels: string[] = [];
+    const deniedChannels: string[] = [];
+    const authzService = authzServiceFor(messageRouter, logger, metricsCollector);
     try {
         for (const channel of subscriptions) {
-            await messageRouter.subscribeToChannel(clientId, channel);
+            // Layer 1 — same authz interceptor a fresh subscribe uses.
+            // Closes the "revoked access survives a reconnect" gap: restore
+            // used to skip authz entirely and just replay whatever the
+            // session had recorded.
+            if (!enforceChannelPermission(authzService, clientId, channel)) {
+                deniedChannels.push(channel);
+                logger.warn('Refusing to restore channel on reconnect — permission denied', {
+                    clientId,
+                    channel,
+                });
+                continue;
+            }
+
+            // Layer 2 — subscribeToChannel returns false (never throws) on
+            // router-level denial. That return value must be honored: a
+            // `false` here means the router already emitted the denial
+            // error frame, and this channel must NOT be treated as
+            // restored.
+            const ok = await messageRouter.subscribeToChannel(clientId, channel);
+            if (!ok) {
+                deniedChannels.push(channel);
+                logger.warn('Refusing to restore channel on reconnect — subscribeToChannel denied', {
+                    clientId,
+                    channel,
+                });
+                continue;
+            }
             restoredChannels.push(channel);
         }
         logger.info('Subscription restoration complete', {
             clientId,
             channelCount: restoredChannels.length,
+            deniedCount: deniedChannels.length,
         });
-        return { ok: true, restoredCount: restoredChannels.length };
+        return { ok: true, restoredCount: restoredChannels.length, deniedChannels };
     } catch (error: any) {
         logger.error(
             `Subscription restoration failed at channel ${restoredChannels.length + 1}/${subscriptions.length}, rolling back`,
@@ -141,7 +217,13 @@ async function handleReconnection(
         };
     }
 
-    const result = await restoreSubscriptions(messageRouter, resolved.clientId, resolved.subscriptions, logger);
+    const result = await restoreSubscriptions(
+        messageRouter,
+        resolved.clientId,
+        resolved.subscriptions,
+        logger,
+        metricsCollector,
+    );
 
     if (!result.ok) {
         if (metricsCollector) {

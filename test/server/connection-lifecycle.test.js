@@ -76,7 +76,7 @@ async function bootstrapConnection(ctx, ws, req, userContext) {
 
         if (restored && resolved.subscriptions.length > 0) {
             const subsResult = await ctx.restoreSubscriptions(
-                ctx.messageRouter, clientId, resolved.subscriptions, ctx.logger,
+                ctx.messageRouter, clientId, resolved.subscriptions, ctx.logger, ctx.metricsCollector,
             );
             if (!subsResult.ok) {
                 try { ctx.metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
@@ -378,7 +378,7 @@ describe('connection bootstrap — successful reconnection', () => {
         // Restored path does NOT mint a new session.
         expect(ctx.sessionService.createSession).not.toHaveBeenCalled();
         expect(ctx.restoreSubscriptions).toHaveBeenCalledWith(
-            ctx.messageRouter, 'restored-client', ['ch-a', 'ch-b'], ctx.logger,
+            ctx.messageRouter, 'restored-client', ['ch-a', 'ch-b'], ctx.logger, ctx.metricsCollector,
         );
         expect(ctx.metricsCollector.recordReconnectionSuccess).toHaveBeenCalledWith(1234);
         expect(ctx.promMetrics.recordReconnectionSuccess).toHaveBeenCalled();

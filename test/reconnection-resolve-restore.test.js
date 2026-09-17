@@ -42,10 +42,22 @@ function makeSessionService(session = null) {
     return { restoreSession: jest.fn().mockResolvedValue(session) };
 }
 
+// subscribeToChannel resolves `true` (its real contract — see
+// src/core/message-router.ts) rather than `undefined`; restoreSubscriptions
+// now honors that return value (a security fix — a `false`/falsy return
+// used to be silently discarded and the channel counted as restored
+// anyway). getClientData/sendError are required because subscription
+// restore now runs each channel through the same enforceChannelPermission
+// interceptor a fresh subscribe uses; default to a permissive (isAdmin)
+// context so these non-authz-focused tests keep their original behavior.
 function makeRouter() {
     return {
-        subscribeToChannel: jest.fn().mockResolvedValue(undefined),
+        subscribeToChannel: jest.fn().mockResolvedValue(true),
         unsubscribeFromChannel: jest.fn().mockResolvedValue(undefined),
+        getClientData: jest.fn().mockReturnValue({
+            userContext: { userId: 'u-1', isAdmin: true, channels: [] },
+        }),
+        sendError: jest.fn(),
     };
 }
 
@@ -199,7 +211,7 @@ describe('restoreSubscriptions — failure + rollback', () => {
     test('returns ok=false when subscribeToChannel throws', async () => {
         const router = makeRouter();
         router.subscribeToChannel
-            .mockResolvedValueOnce(undefined)  // room:1 succeeds
+            .mockResolvedValueOnce(true)  // room:1 succeeds
             .mockRejectedValueOnce(new Error('sub failed')); // room:2 fails
 
         const result = await restoreSubscriptions(
@@ -211,7 +223,7 @@ describe('restoreSubscriptions — failure + rollback', () => {
     test('rolls back already-subscribed channels on failure', async () => {
         const router = makeRouter();
         router.subscribeToChannel
-            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(true)
             .mockRejectedValueOnce(new Error('sub failed'));
 
         await restoreSubscriptions(router, 'c1', ['room:1', 'room:2'], new NoopLogger());
@@ -222,8 +234,8 @@ describe('restoreSubscriptions — failure + rollback', () => {
     test('restoredCount reflects how many succeeded before failure', async () => {
         const router = makeRouter();
         router.subscribeToChannel
-            .mockResolvedValueOnce(undefined)
-            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce(true)
+            .mockResolvedValueOnce(true)
             .mockRejectedValueOnce(new Error('third fails'));
 
         const result = await restoreSubscriptions(

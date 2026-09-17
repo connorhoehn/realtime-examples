@@ -70,9 +70,17 @@ describe('handleReconnection — subscription restore fails with metricsCollecto
         };
         const sessionService = { restoreSession: jest.fn().mockResolvedValue(session) };
         // messageRouter.subscribeToChannel throws → restoreSubscriptions returns { ok: false }
+        // getClientData/sendError: restoreSubscriptions now runs the channel
+        // through enforceChannelPermission before calling subscribeToChannel
+        // at all — permissive (isAdmin) context so this test still exercises
+        // the rejection/rollback path it's named for.
         const messageRouter = {
             subscribeToChannel: jest.fn().mockRejectedValue(new Error('subscribe failed')),
             unsubscribeFromChannel: jest.fn().mockResolvedValue(undefined),
+            getClientData: jest.fn().mockReturnValue({
+                userContext: { userId: 'u-4', isAdmin: true, channels: [] },
+            }),
+            sendError: jest.fn(),
         };
 
         const result = await handleReconnection({}, makeReq('tok-4'), sessionService, messageRouter, logger, metricsCollector);

@@ -2546,7 +2546,8 @@ class DistributedWebSocketServer {
                         this.messageRouter,
                         clientId,
                         resolved.subscriptions,
-                        this.logger
+                        this.logger,
+                        this.metricsCollector
                     );
                     if (!subsResult.ok) {
                         try { this.metricsCollector.recordReconnectionFailure('subscription_restore_failed'); } catch (e) { /* fail open */ }
