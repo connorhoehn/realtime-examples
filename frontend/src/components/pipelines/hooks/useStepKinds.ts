@@ -47,6 +47,8 @@ export function resetStepKindsCache(): void {
 export type KindStatus = 'unknown' | 'executable' | 'unrecognised';
 
 export interface UseStepKindsResult {
+  /** Every kind the server can execute, sorted. Empty until the catalog loads. */
+  kinds: string[];
   /**
    * What the server thinks of a kind.
    *
@@ -87,6 +89,7 @@ export function useStepKinds(): UseStepKindsResult {
   }, []);
 
   return {
+    kinds: kinds ? [...kinds].sort() : [],
     loaded: kinds !== null,
     statusOf: (kind: string): KindStatus => {
       if (!kinds) return 'unknown';
