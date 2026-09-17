@@ -15,6 +15,7 @@ import {
   Chip,
   EmptyState,
   FormField,
+  PageHeader,
   Switch,
   Input,
   SegmentedControl,
@@ -479,15 +480,24 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
   void onMessage;
 
   return (
-    // A settings page is a COLUMN, not a canvas. Left to the content area's
-    // full width, a 20-character "Display name" got a 1380px input and Save
-    // became a 1380px bar — controls whose size says they matter far more than
-    // they do, over a line length nothing here ever fills. Capped at the width
-    // a form is readable in and centred, which is what every settings surface
-    // does and what this page was the only one missing.
-    <div className="mx-auto w-full max-w-[44rem] px-4 py-6">
+    // The same shell Contacts, Calls and Recordings use — a PageHeader over the
+    // content, left-aligned, with the page's own padding. This was the only
+    // Social tab without one, which is a structural reason it read as a
+    // different application rather than a tab of the same one.
+    //
+    // The CONTENT is capped, though, where theirs is not: they are tables and
+    // lists that use the width, and this is a form that never will. Left at the
+    // full width a 20-character "Display name" got a 1380px input and Save
+    // became a 1380px bar — a control's size is a claim about how much it
+    // matters. Capped and left-aligned rather than centred, so it sits under
+    // the header instead of floating away from it.
+    <div data-testid="social-profile-page" className="flex h-full flex-col gap-4 p-6">
+      <PageHeader
+        title="Profile"
+        description="How you appear to everyone else in the workspace."
+      />
+      <div className="w-full max-w-[44rem]">
       <Card padding="lg">
-      <h2 className="mb-4 text-lg font-semibold text-text-primary">Profile</h2>
       {profileLoading && !currentUserProfile ? (
         <div className="p-10 text-center text-sm text-text-tertiary">
           Loading profile…
@@ -519,6 +529,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         </div>
       )}
       </Card>
+      </div>
     </div>
   );
 }
