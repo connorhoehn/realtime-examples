@@ -659,7 +659,7 @@ function SocialGraphSkeleton() {
 // ---------------------------------------------------------------------------
 
 export function SocialPanel({ idToken, onMessage }: { idToken: string | null; onMessage: OnMessageFn }) {
-  const { profile, loading: profileLoading, updateProfile } = useSocialProfile({ idToken });
+  const { profile, loading: profileLoading, loadError, reload, updateProfile } = useSocialProfile({ idToken });
   const { followers, following, friends, follow, unfollow } = useFriends({ idToken });
 
   // Derive follow states from live following array
@@ -736,6 +736,20 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
         <Card padding="lg">
           {profileLoading && !currentUserProfile ? (
             <ProfileCardSkeleton />
+          ) : loadError ? (
+            /* NOT the blank form. `profile === null` means "you have not made
+               one yet" on a 404 and "we could not find out" on anything else,
+               and the two used to render identically — so a transient 500
+               invited you to fill your profile in from scratch, and saving
+               from there PUTs over the real one with blanks. */
+            <div data-testid="profile-load-error">
+              <InlineAlert tone="error">{loadError}</InlineAlert>
+              <div className="mt-3 flex justify-end">
+                <Button variant="secondary" size="sm" onClick={reload}>
+                  Try again
+                </Button>
+              </div>
+            </div>
           ) : (
             /* No profile row yet -> open the form. This used to render
                `null`, so a brand-new account got a card with a heading and

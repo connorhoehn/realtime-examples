@@ -4,11 +4,11 @@
 // with the network card not rendered at all — so the page was one small box
 // and then, a moment later, two full ones. Everything moved. A skeleton that
 // matches the layout it stands in for is the point: nothing jumps.
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const profileState = { profile: null as unknown, loading: true, updateProfile: vi.fn() };
+const profileState = { profile: null as unknown, loading: true, loadError: null as string | null, reload: vi.fn(), updateProfile: vi.fn() };
 
 vi.mock('../../hooks/useSocialProfile', () => ({
   useSocialProfile: () => profileState,
@@ -24,7 +24,12 @@ const renderPanel = () => render(
   <MemoryRouter><SocialPanel idToken="t" onMessage={vi.fn()} /></MemoryRouter>,
 );
 
-beforeEach(() => { profileState.profile = null; profileState.loading = true; });
+beforeEach(() => {
+  profileState.profile = null;
+  profileState.loading = true;
+  profileState.loadError = null;
+  profileState.reload = vi.fn();
+});
 afterEach(cleanup);
 
 describe('SocialPanel — while the profile is loading', () => {
@@ -70,5 +75,55 @@ describe('SocialPanel — while the profile is loading', () => {
     renderPanel();
     expect(screen.queryByTestId('profile-card-skeleton')).toBeNull();
     expect(screen.getByText('Eve Thompson')).toBeInTheDocument();
+  });
+});
+
+// ---------------------------------------------------------------------------
+
+// A load that FAILED is not a new account.
+//
+// `profile === null` meant both "you have not made one yet" (a 404, where a
+// blank form is exactly right) and "we could not find out". They rendered
+// identically, so a transient 500 opened a blank editor over a profile that
+// already existed — and saving from there PUTs, overwriting a real bio and
+// avatar with the empty fields you were just shown.
+describe('SocialPanel — when the profile could not be loaded', () => {
+  const withLoadError = () => {
+    profileState.loading = false;
+    profileState.profile = null;
+    (profileState as Record<string, unknown>).loadError = 'Your profile could not be loaded. It has not been changed.';
+  };
+
+  it('says so, and says the profile is untouched', () => {
+    withLoadError();
+    renderPanel();
+    const box = screen.getByTestId('profile-load-error');
+    expect(box).toHaveTextContent(/could not be loaded/i);
+    expect(box).toHaveTextContent(/has not been changed/i);
+  });
+
+  it('offers no blank form to overwrite yourself with', () => {
+    withLoadError();
+    renderPanel();
+    expect(screen.queryByLabelText(/display name/i)).toBeNull();
+    expect(screen.queryByRole('button', { name: /save changes/i })).toBeNull();
+  });
+
+  it('offers a retry, because a failed read is worth another go', () => {
+    withLoadError();
+    renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(profileState.reload).toHaveBeenCalled();
+  });
+
+  it('still opens the form for a genuine new account', () => {
+    // The 404 path: no profile and NO error. This is the case the blank form
+    // exists for and it must keep working.
+    profileState.loading = false;
+    profileState.profile = null;
+    (profileState as Record<string, unknown>).loadError = null;
+    renderPanel();
+    expect(screen.getByLabelText(/display name/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('profile-load-error')).toBeNull();
   });
 });

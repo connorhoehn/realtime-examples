@@ -31,6 +31,14 @@ export interface UseSocialProfileReturn {
   profile: ProfileItem | null;
   loading: boolean;
   error: string | null;
+  /**
+   * Set when the initial LOAD failed — distinct from `profile === null`,
+   * which on its own cannot tell "you have not made one yet" (a 404) from
+   * "we could not find out" (anything else).
+   */
+  loadError: string | null;
+  /** Try the load again. */
+  reload: () => void;
   updateProfile: (updates: Partial<ProfileItem>) => Promise<void>;
   viewProfile: (userId: string) => Promise<ProfileItem | null>;
 }
@@ -47,6 +55,20 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
   const [profile, setProfile] = useState<ProfileItem | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /**
+   * A LOAD that failed, kept apart from `error`.
+   *
+   * `profile === null` meant two different things: "you have not made one
+   * yet" (a 404, the state every account starts in) and "we could not find
+   * out". The page could not tell them apart, so it did what it does for a
+   * new account and opened a blank edit form — presenting a transient 500 as
+   * an invitation to fill your profile in from scratch. Saving from there
+   * PUTs, so a server hiccup could overwrite a real bio and avatar with
+   * blanks.
+   */
+  const [loadError, setLoadError] = useState<string | null>(null);
+  /** Bumped by `reload()`; re-runs the mount fetch. */
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
 
@@ -68,11 +90,13 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
       sub = payload.sub as string;
     } catch {
       setError('Invalid token');
+      setLoadError('Your sign-in could not be read. Sign in again to see your profile.');
       return;
     }
 
     setLoading(true);
     setError(null);
+    setLoadError(null);
 
     fetch(`${baseUrl}/api/profiles/${sub}`, {
       headers: { Authorization: `Bearer ${idToken}` },
@@ -90,11 +114,13 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
       })
       .catch((err: Error) => {
         setError(err.message);
+        // Read by the page, which must NOT offer a blank form on this path.
+        setLoadError('Your profile could not be loaded. It has not been changed.');
       })
       .finally(() => {
         setLoading(false);
       });
-  }, [idToken, baseUrl]);  
+  }, [idToken, baseUrl, reloadNonce]);  
 
   // ---- updateProfile -------------------------------------------------------
 
@@ -167,5 +193,7 @@ export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocia
     }
   }, [idToken, baseUrl]);  
 
-  return { profile, loading, error, updateProfile, viewProfile };
+  const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
+
+  return { profile, loading, error, loadError, reload, updateProfile, viewProfile };
 }
