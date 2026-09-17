@@ -6,6 +6,35 @@ gateway:
   # EKS scenario D: force-killing 1 of 3 pods degraded linearly with
   # survivors unaffected — 3 replicas tolerate a single pod/spot loss
   # without a cliff. 2 replicas leave no headroom during a rollout.
+  # NOTE (F22, 2026-09-17): these three pods do NOT form a cluster, and that
+  # is a deliberate decision, not an oversight.
+  #
+  # There is no WSG_CLUSTER_TRANSPORT here, and cluster-bootstrap defaults to
+  # `in-memory`, so each pod is an isolated distributed-core node of one. Only
+  # values-eks-shape2.yaml sets `tcp`.
+  #
+  # What that costs today: each pod claims its own copy of the sweeper
+  # sentinels, so all three believe they are the leader and the call-invite and
+  # presence-stale sweeps run 3x. That is wasted work, not corruption —
+  # src/services/sweeper-leader.ts documents these sweeps as idempotent
+  # state-pruning that tolerates double-execution.
+  #
+  # What it does NOT cost: message fanout. That rides Redis pub/sub, which is a
+  # separate path and spans pods correctly. This is why nobody noticed.
+  #
+  # Why not just switch it on: ownership routing is dead anyway (nothing in the
+  # system claims a room entity — see the F13 verdict), so the cluster layer
+  # currently provides no live behaviour beyond the leader election it is
+  # failing at. And /ready was fixed on 2026-09-17 to actually work at N>1,
+  # which means it is now ARMED: turning on tcp here would gate live pods on a
+  # gossip formation nobody has validated in this environment, converting a
+  # quiet inefficiency into a possible outage.
+  #
+  # If real coordination is ever wanted, the correct substrate is the one that
+  # already spans these pods — Redis — not DC gossip. Elect the sweeper leader
+  # on a Redis lease and this whole question goes away without a transport
+  # change. Validate in staging with WSG_EXPECTED_CLUSTER_SIZE set before
+  # trusting /ready here.
   replicaCount: 3
   image:
     pullPolicy: Always
