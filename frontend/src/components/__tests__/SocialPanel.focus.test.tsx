@@ -1,0 +1,56 @@
+// Focus follows the form.
+//
+// Pressing "Edit profile" unmounts the button you just pressed. Focus fell to
+// <body>: a whole form appeared with nothing announcing it, and the next Tab
+// restarted at the top of the page instead of in the form. Closing it had the
+// mirror problem.
+import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ProfileCard } from '../SocialPanel';
+
+afterEach(cleanup);
+
+const grace = { id: 'dev-grace', displayName: 'Grace', bio: '', avatarUrl: null, visibility: 'public' as const };
+
+const editButton = () => screen.getByRole('button', { name: /edit profile/i });
+
+describe('ProfileCard — where focus goes', () => {
+  it('lands in the first field when the form opens', async () => {
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} />);
+    fireEvent.click(editButton());
+    await waitFor(() => expect(screen.getByLabelText(/display name/i)).toHaveFocus());
+  });
+
+  it('returns to the button you came in through when you discard', async () => {
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} />);
+    fireEvent.click(editButton());
+    await waitFor(() => expect(screen.getByLabelText(/display name/i)).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+    await waitFor(() => expect(editButton()).toHaveFocus());
+  });
+
+  it('returns to it after a save the server accepted', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<ProfileCard user={grace} isOwnProfile onSave={onSave} />);
+    fireEvent.click(editButton());
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await waitFor(() => expect(editButton()).toHaveFocus());
+  });
+
+  it('stays put when a save fails, because the form is still open', async () => {
+    const onSave = vi.fn().mockRejectedValue(new Error('nope'));
+    render(<ProfileCard user={grace} isOwnProfile onSave={onSave} />);
+    fireEvent.click(editButton());
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }));
+    await screen.findByTestId('profile-save-error');
+    expect(screen.queryByRole('button', { name: /edit profile/i })).toBeNull();
+    expect(screen.getByLabelText(/display name/i)).toBeInTheDocument();
+  });
+
+  it('grabs nothing on a brand-new account, where the form IS the page', () => {
+    // Nothing was pressed to get here and there is no button to go back to;
+    // stealing focus on load would move a reader who never asked to be moved.
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
+    expect(screen.getByLabelText(/display name/i)).not.toHaveFocus();
+  });
+});

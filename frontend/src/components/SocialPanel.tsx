@@ -7,7 +7,7 @@
 // Chip / FormField / Input / Textarea / SegmentedControl / Tabs / TabPanel /
 // EmptyState) + bundled Tailwind tokens. Zero inline styles (load-bearing rule).
 
-import { useCallback, useState, useEffect } from 'react';
+import { useCallback, useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router';
 import {
   Avatar,
@@ -222,6 +222,27 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
+  // Focus follows the form, in both directions.
+  //
+  // Pressing "Edit profile" unmounts the button you just pressed, so focus
+  // fell to <body>: a whole form appeared, nothing announced it, and the next
+  // Tab restarted from the top of the page rather than from the form. Closing
+  // the form had the mirror problem — the fields vanish and you are dropped at
+  // the top again, instead of back on the control you came in through.
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  // `startEditing` means the form IS the page (a brand-new account with no
+  // profile); nothing was pressed to get here and there is no button to go
+  // back to, so neither move applies.
+  const wasEditing = useRef(editing);
+  useEffect(() => {
+    if (!startEditing) {
+      if (editing && !wasEditing.current) nameInputRef.current?.focus();
+      else if (!editing && wasEditing.current) editButtonRef.current?.focus();
+    }
+    wasEditing.current = editing;
+  }, [editing, startEditing]);
+
   // Reset form fields when user prop changes
   useEffect(() => {
     setDisplayName(user.displayName);
@@ -283,6 +304,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
           {(wiring) => (
             <Input
               {...wiring}
+              ref={nameInputRef}
               value={displayName}
               onChange={e => setDisplayName(e.target.value.slice(0, 50))}
               placeholder="Your name"
@@ -454,6 +476,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             page, and it was the quietest thing on it. */}
         {isOwnProfile && (
           <Button
+            ref={editButtonRef}
             variant="secondary"
             size="sm"
             // Right-aligned wherever it lands: beside the identity when there
