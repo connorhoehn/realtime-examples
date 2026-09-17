@@ -11,6 +11,7 @@ import { Button, Chip, EmptyState, PageHeader, SearchInput, Table, TableBody, Ta
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
+import { useFriends } from '../hooks/useFriends';
 import { forwardingLabel, type CallForwarding } from '../hooks/useCallForwarding';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
@@ -39,6 +40,10 @@ function useForwardingDirectory(idToken: string | null, userIds: string[]): Map<
 export function ContactsPage() {
   const navigate = useNavigate();
   const { idToken } = useIdentityContext();
+  // Same source the profile page's Following tab reads, so pressing Follow here
+  // fills that list rather than a second idea of it.
+  const { following, follow, unfollow } = useFriends({ idToken });
+  const followingIds = useMemo(() => new Set(following.map((f) => f.userId)), [following]);
   const { openHangout } = useHangoutDomain();
   const people = usePeopleDirectory({ includeSelf: false });
   const forwarding = useForwardingDirectory(idToken, people.map((p) => p.userId));
@@ -86,6 +91,19 @@ export function ContactsPage() {
                   </TableTd>
                   <TableTd>
                     <span className="flex justify-end gap-1">
+                      {/* The only way into the follow feature. Its lists live
+                          on the profile page, but the Follow control used to
+                          exist ONLY on a row inside those lists — so an empty
+                          Following tab could never fill, from anywhere. This is
+                          where the people are, so this is where it belongs. */}
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => { void (followingIds.has(p.userId) ? unfollow(p.userId) : follow(p.userId)); }}
+                        data-testid={`contact-follow-${p.userId}`}
+                      >
+                        {followingIds.has(p.userId) ? 'Following' : 'Follow'}
+                      </Button>
                       <Button variant="ghost" size="sm" onClick={() => navigate(`/social/chat?dm=${encodeURIComponent(p.userId)}`)} data-testid={`contact-message-${p.userId}`}>Message</Button>
                       <Button variant="ghost" size="sm" onClick={() => openHangout(undefined, [p.userId], [p.displayName], true)} data-testid={`contact-call-${p.userId}`}>Call</Button>
                       <Button variant="ghost" size="sm" onClick={() => openHangout(undefined, [p.userId], [p.displayName], false)} data-testid={`contact-video-${p.userId}`}>Video</Button>
