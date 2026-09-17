@@ -2829,6 +2829,11 @@ function MessagesPageBody() {
                         messageId,
                         text: m.content,
                         author: m.displayName ?? 'Unknown',
+                        // When it was SAID. The panel stamps this rather than
+                        // the pin time, so a pinned entry can be matched
+                        // against the transcript; only this side is holding
+                        // the message, so only this side can supply it.
+                        sentAt: m.timestamp,
                       });
                     }}
                     onJumpToMessage={jumpToMessage}

@@ -792,11 +792,14 @@ function RoomChatThreadBody({
         // the same channel, which is the same `room:<slug>` this panel joined.
         {...(pins ? {
           pinnedMessageIds: pins.pinnedIds,
-          onTogglePin: (m: { id?: string; content: string; displayName?: string }) => {
+          onTogglePin: (m: { id?: string; content: string; displayName?: string; timestamp?: string }) => {
             const messageId = m.id ?? '';
             if (!messageId) return;
             if (pins.pinnedIds.has(messageId)) void pins.unpin(messageId);
-            else void pins.pin({ messageId, text: m.content, author: m.displayName ?? 'Unknown' });
+            // `sentAt` is when it was SAID: the panel stamps a pinned entry
+            // with that rather than the pin time, so it can be matched against
+            // the transcript, and this side is the one holding the message.
+            else void pins.pin({ messageId, text: m.content, author: m.displayName ?? 'Unknown', sentAt: m.timestamp });
           },
         } : {})}
         onOpenRecording={(id) => navigate(recordingPagePath(id))}
