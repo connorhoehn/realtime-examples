@@ -42,6 +42,14 @@ export const FRAME_PADDING = 0.16;
  */
 export const FRAME_MIN_ZOOM = 0.55;
 
+/** What framing did, for a caller that wants to tell the person about it. */
+export interface FrameResult {
+  /** True when the graph did not fit at a readable zoom and was anchored. */
+  clipped: boolean;
+  /** The zoom the view settled at. */
+  zoom: number;
+}
+
 /** How long to wait for `fitView` to commit before reading the viewport back. */
 const READ_BACK_MS = 60;
 
@@ -53,11 +61,16 @@ const ANCHOR_INSET = 32;
  *
  * `bounds` is the graph's top-left in flow coordinates — the caller has it
  * either from the layout it just computed or from the stored node positions.
+ *
+ * `onFramed` reports which of the two happened. Anchoring is the right default
+ * — a readable half of a pipeline beats a legible-to-nobody whole one — but it
+ * happens SILENTLY, and a chain of eleven steps that opens showing six looks
+ * exactly like a pipeline with six steps. The caller uses this to say so.
  */
 export function frameGraph(
   ports: FramePorts,
   bounds: Bounds,
-  opts: { duration?: number } = {},
+  opts: { duration?: number; onFramed?: (result: FrameResult) => void } = {},
 ): void {
   const duration = opts.duration ?? 240;
   ports.fitView({ padding: FRAME_PADDING, duration: 0, minZoom: FRAME_MIN_ZOOM });
@@ -70,7 +83,11 @@ export function frameGraph(
   const readBack = () => {
     const vp = ports.getViewport();
     // A zoom above the floor means the whole graph fitted; nothing to anchor.
-    if (vp.zoom > FRAME_MIN_ZOOM + 1e-3) return;
+    if (vp.zoom > FRAME_MIN_ZOOM + 1e-3) {
+      opts.onFramed?.({ clipped: false, zoom: vp.zoom });
+      return;
+    }
+    opts.onFramed?.({ clipped: true, zoom: vp.zoom });
     ports.setViewport(
       {
         zoom: vp.zoom,

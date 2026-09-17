@@ -45,6 +45,7 @@ import { topologicalNodeOrder } from './topologicalNodeOrder';
 // Re-exported for the callers that have always imported it from here.
 export { topologicalNodeOrder };
 import { useAutoLayoutOnLoad } from './layout/useAutoLayout';
+import { FRAME_PADDING } from './layout/frameGraph';
 
 export function isEditableTarget(el: EventTarget | null): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -117,6 +118,45 @@ const controlsStyleOverrides = `
 `;
 
 const resolvedNodeTypes = registeredNodeTypes as unknown as NodeTypes;
+
+/**
+ * The "there is more pipeline than you can see" line.
+ *
+ * Top-centre rather than bottom, so it does not collide with the connection
+ * hint and reads as a property of the view rather than of an action.
+ */
+const clipNoticeStyle: CSSProperties = {
+  position: 'absolute',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  top: 12,
+  zIndex: 6,
+  display: 'flex',
+  alignItems: 'center',
+  gap: 10,
+  maxWidth: '80%',
+  padding: '6px 10px 6px 12px',
+  borderRadius: 999,
+  border: `1px solid ${colors.border}`,
+  background: colors.surface,
+  boxShadow: '0 2px 8px rgba(0,0,0,0.10)',
+  color: colors.textSecondary,
+  fontSize: 12,
+  lineHeight: 1.4,
+};
+
+const clipNoticeButtonStyle: CSSProperties = {
+  border: `1px solid ${colors.border}`,
+  background: colors.surfacePanel,
+  color: colors.textPrimary,
+  borderRadius: 999,
+  padding: '3px 10px',
+  fontSize: 12,
+  fontWeight: 600,
+  fontFamily: 'inherit',
+  cursor: 'pointer',
+  whiteSpace: 'nowrap',
+};
 
 /** The "that connection isn't allowed, and here is why" line. */
 const connectionHintStyle: CSSProperties = {
@@ -241,6 +281,24 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
   );
 
   const nodesInitialized = useNodesInitialized();
+  // Whether the opening view had to clip the graph to keep labels readable.
+  //
+  // Clipping is the right default — a legible half of a pipeline beats a whole
+  // one rendered as grey smudges — but on its own it is a lie of omission: the
+  // eleven-step Content Moderation pipeline opens showing six steps and looks
+  // exactly like a pipeline with six steps. Saying so, with a way to see the
+  // rest, is the difference between a considered default and a bug.
+  const [clipped, setClipped] = useState(false);
+  const handleFramed = useCallback((result: { clipped: boolean }) => {
+    setClipped(result.clipped);
+  }, []);
+
+  /** Show the whole graph, zoom floor and all, because it was asked for. */
+  const showEverything = useCallback(() => {
+    fitView({ padding: FRAME_PADDING, duration: 240, minZoom: 0.05 });
+    setClipped(false);
+  }, [fitView]);
+
   useAutoLayoutOnLoad({
     definition,
     setPositions,
@@ -250,6 +308,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     setViewport,
     nodesInitialized,
     getCanvasWidth,
+    onFramed: handleFramed,
   });
 
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
@@ -930,6 +989,19 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         screenToFlowPosition={screenToFlowPosition}
         containerRef={containerRef}
       />
+      {clipped ? (
+        <div style={clipNoticeStyle} role="status" data-testid="canvas-clip-notice">
+          <span>Zoomed in to keep step names readable — some steps are off-screen.</span>
+          <button
+            type="button"
+            style={clipNoticeButtonStyle}
+            onClick={showEverything}
+            data-testid="canvas-show-everything"
+          >
+            Show all
+          </button>
+        </div>
+      ) : null}
       {connectionHint ? (
         <div style={connectionHintStyle} role="status" data-testid="connection-hint">
           {connectionHint}

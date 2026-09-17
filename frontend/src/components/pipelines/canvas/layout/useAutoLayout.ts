@@ -25,7 +25,7 @@ import type { PipelineDefinition } from '../../../../types/pipeline';
 import { layeredLayout } from './layeredLayout';
 import type { NodeSize } from './layeredLayout';
 import { assessLayout } from './layoutHealth';
-import { boundsOf, frameGraph } from './frameGraph';
+import { boundsOf, frameGraph, type FrameResult } from './frameGraph';
 import { widthBudget } from './widthBudget';
 
 /** Lift React Flow's measured boxes into the engine's size map. */
@@ -104,6 +104,14 @@ export interface AutoLayoutOnLoadArgs {
   enabled?: boolean;
   /** Called once when a re-layout actually happened; for telemetry / toasts. */
   onArranged?: (reason: string, detail: string) => void;
+  /**
+   * Called once the view has been framed, saying whether the whole graph fitted.
+   *
+   * Clipping is the deliberate choice — a readable half of a pipeline beats an
+   * illegible whole one — but it is invisible, and an eleven-step chain that
+   * opens showing six looks like a six-step pipeline.
+   */
+  onFramed?: (result: FrameResult) => void;
 }
 
 /**
@@ -129,6 +137,7 @@ export function useAutoLayoutOnLoad({
   getCanvasWidth,
   enabled = true,
   onArranged,
+  onFramed,
 }: AutoLayoutOnLoadArgs): void {
   const handled = useRef<string | null>(null);
 
@@ -169,7 +178,7 @@ export function useAutoLayoutOnLoad({
         frameGraph(
           { fitView, getViewport, setViewport },
           boundsOf(def.nodes.map((n) => ({ position: n.position }))),
-          { duration: 0 },
+          { duration: 0, onFramed },
         );
         return;
       }
@@ -187,7 +196,7 @@ export function useAutoLayoutOnLoad({
       // early frames the OLD bounding box.
       if (frameTimer.current !== undefined) clearTimeout(frameTimer.current);
       frameTimer.current = setTimeout(
-        () => frameGraph({ fitView, getViewport, setViewport }, boundsOf(positions)),
+        () => frameGraph({ fitView, getViewport, setViewport }, boundsOf(positions), { onFramed }),
         FIT_DELAY_MS,
       );
     };
