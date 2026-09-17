@@ -127,3 +127,61 @@ describe('a person in the graph is called by their name', () => {
     expect(publicProfileToUserProfile(p, 'following', nameOf).displayName).toBe('dev-ghost');
   });
 });
+
+describe('ProfileCard — Discard does not throw away typing silently', () => {
+  const saved = { ...grace, displayName: 'Grace', bio: 'Original bio' };
+
+  it('closes without asking when nothing has changed', () => {
+    // A prompt on a button that usually does nothing is a prompt people learn
+    // to dismiss without reading.
+    render(<ProfileCard user={saved} isOwnProfile onSave={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^discard$/i }));
+    expect(screen.queryByTestId('confirm-dialog-confirm')).not.toBeInTheDocument();
+    // Back to the read view.
+    expect(screen.getByRole('button', { name: /edit profile/i })).toBeInTheDocument();
+  });
+
+  it('asks before losing an edit, and keeps the form when you say no', () => {
+    render(<ProfileCard user={saved} isOwnProfile onSave={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
+    const bio = screen.getByPlaceholderText(/tell people a bit/i);
+    fireEvent.change(bio, { target: { value: 'Rewritten bio' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /^discard$/i }));
+    expect(screen.getByText('Discard your changes?')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    // Still editing, and the words are still there.
+    expect((screen.getByPlaceholderText(/tell people a bit/i) as HTMLTextAreaElement).value)
+      .toBe('Rewritten bio');
+  });
+
+  it('puts the form back to what is saved once you confirm', () => {
+    // The reset effect keys on `user.id`, which has not changed — so without
+    // this the discarded edit would still be sitting there on reopening.
+    render(<ProfileCard user={saved} isOwnProfile onSave={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
+    fireEvent.change(screen.getByPlaceholderText(/tell people a bit/i), { target: { value: 'Rewritten bio' } });
+    fireEvent.click(screen.getByRole('button', { name: /^discard$/i }));
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+    fireEvent.click(screen.getByRole('button', { name: /edit profile/i }));
+    expect((screen.getByPlaceholderText(/tell people a bit/i) as HTMLTextAreaElement).value)
+      .toBe('Original bio');
+  });
+});
+
+describe('ProfileCard — the bio says how much room is left', () => {
+  it('stays quiet until you are near the limit', () => {
+    render(<ProfileCard user={{ ...grace, bio: 'short' }} isOwnProfile onSave={vi.fn()} startEditing />);
+    expect(screen.queryByText(/characters left/i)).not.toBeInTheDocument();
+  });
+
+  it('counts down over the last twenty', () => {
+    // The box simply stopped accepting characters at 160 with nothing to say
+    // why, and the placeholder that announced the limit is gone by then.
+    render(<ProfileCard user={{ ...grace, bio: 'x'.repeat(150) }} isOwnProfile onSave={vi.fn()} startEditing />);
+    expect(screen.getByText('10 characters left')).toBeInTheDocument();
+  });
+});

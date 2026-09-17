@@ -14,6 +14,7 @@ import {
   Button,
   Card,
   Chip,
+  ConfirmDialog,
   EmptyState,
   FormField,
   PageHeader,
@@ -35,6 +36,9 @@ import type { PublicProfile } from '../hooks/useFriends';
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
+
+/** What the server stores. Announced to the writer only as they approach it. */
+const BIO_MAX = 160;
 
 type Visibility = 'public' | 'private';
 type FollowState = 'not-following' | 'following' | 'pending';
@@ -208,6 +212,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
   const [visibility, setVisibility] = useState<Visibility>(user.visibility);
   const [recordCalls, setRecordCalls] = useState(user.recordCalls === true);
   const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   // Reset form fields when user prop changes
   useEffect(() => {
@@ -217,6 +222,17 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
     setVisibility(user.visibility);
     setRecordCalls(user.recordCalls === true);
   }, [user]);
+
+  // Whether there is anything to lose. Discard threw typing away silently —
+  // press it after rewriting your bio and the words were simply gone. Asking
+  // every time would be a prompt on a button that usually does nothing, which
+  // is how people learn to dismiss prompts without reading them.
+  const dirty =
+    displayName !== user.displayName
+    || bio !== user.bio
+    || avatarUrl !== (user.avatarUrl ?? '')
+    || visibility !== user.visibility
+    || recordCalls !== (user.recordCalls === true);
 
   const handleSave = async () => {
     setSaving(true);
@@ -259,14 +275,24 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             />
           )}
         </FormField>
-        <FormField label="Bio" className="mb-3">
+        {/* The limit was announced in the placeholder and then invisible: the
+            box simply stopped accepting characters at 160 with nothing to say
+            why, and the placeholder is gone by the time you are near it. The
+            hint counts instead — and only starts warning near the end, because
+            a number that is always there is another thing to read on a field
+            most people fill once. */}
+        <FormField
+          label="Bio"
+          hint={bio.length >= BIO_MAX - 20 ? `${BIO_MAX - bio.length} characters left` : undefined}
+          className="mb-3"
+        >
           {(wiring) => (
             <Textarea
               {...wiring}
               value={bio}
-              onChange={e => setBio(e.target.value.slice(0, 160))}
-              placeholder="Tell people a bit about yourself (max 160 characters)"
-              maxLength={160}
+              onChange={e => setBio(e.target.value.slice(0, BIO_MAX))}
+              placeholder="Tell people a bit about yourself"
+              maxLength={BIO_MAX}
               rows={3}
             />
           )}
@@ -333,7 +359,7 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
               it would close the only form on the page and leave the card
               empty with nothing to click. */}
           {!startEditing && (
-            <Button variant="ghost" onClick={() => setEditing(false)}>
+            <Button variant="ghost" onClick={() => { if (dirty) setConfirmDiscard(true); else setEditing(false); }}>
               Discard
             </Button>
           )}
@@ -341,6 +367,26 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
         </div>
+        <ConfirmDialog
+          open={confirmDiscard}
+          tone="destructive"
+          title="Discard your changes?"
+          body="What you have typed here will be lost. Your saved profile stays as it was."
+          confirmLabel="Discard"
+          onCancel={() => setConfirmDiscard(false)}
+          onConfirm={() => {
+            // Put the form back to what is saved, so reopening it does not show
+            // the edits that were just thrown away — the reset effect keys on
+            // `user.id`, which has not changed.
+            setDisplayName(user.displayName);
+            setBio(user.bio);
+            setAvatarUrl(user.avatarUrl ?? '');
+            setVisibility(user.visibility);
+            setRecordCalls(user.recordCalls === true);
+            setConfirmDiscard(false);
+            setEditing(false);
+          }}
+        />
       </div>
     );
   }
