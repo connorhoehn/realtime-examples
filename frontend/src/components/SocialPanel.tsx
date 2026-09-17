@@ -414,9 +414,14 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
 
   return (
     <div>
-      <div className="mb-3 flex items-start gap-3">
+      {/* Wraps, and the identity block keeps a floor (basis-56) before it does.
+          Unwrapped, "Edit profile" held a column beside the text at EVERY
+          width: at 520px it left the bio about 130px to live in, so a one-line
+          sentence became three clipped ones while the card had room to spare.
+          An action is worth less than the thing it acts on. */}
+      <div className="mb-3 flex flex-wrap items-start gap-3">
         <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={56} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-48 flex-1">
           <div className="mb-1 flex flex-wrap items-center gap-2">
             <span className="text-xl font-semibold text-text-primary">{user.displayName}</span>
             <Chip tone={user.visibility === 'public' ? 'success' : 'neutral'} size="sm">
@@ -448,7 +453,14 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             borderless link. On your own profile this is the only action on the
             page, and it was the quietest thing on it. */}
         {isOwnProfile && (
-          <Button variant="secondary" size="sm" onClick={() => { setSaveError(null); setEditing(true); }}>
+          <Button
+            variant="secondary"
+            size="sm"
+            // Right-aligned wherever it lands: beside the identity when there
+            // is room, on its own line under it when there is not.
+            className="ml-auto"
+            onClick={() => { setSaveError(null); setEditing(true); }}
+          >
             Edit profile
           </Button>
         )}
@@ -524,8 +536,11 @@ export function SocialGraphPanel({ followers, following, friends, followStates, 
           <div key={user.id} className="flex h-14 items-center gap-2 border-b border-border-subtle last:border-b-0">
             <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
             <div className="flex-1 min-w-0">
-              <div className="text-base text-text-primary">{user.displayName}</div>
-              <div className="max-w-[240px] truncate text-sm text-text-secondary">
+              <div className="truncate text-base text-text-primary">{user.displayName}</div>
+              {/* The cap here was a fixed 240px, which truncated a bio that had
+                  500px of row to sit in and truncated again, narrower, when the
+                  row itself was smaller. The flex parent already bounds it. */}
+              <div className="truncate text-sm text-text-secondary">
                 {user.hasProfile === false ? (
                   <em className="text-text-tertiary">Hasn&rsquo;t set up a profile yet.</em>
                 ) : user.visibility === 'private' ? (
