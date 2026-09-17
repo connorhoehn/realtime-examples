@@ -39,8 +39,12 @@ describe('getOwnershipCleanupCoordinator — room-ownership-service with getRoom
         let coordinator;
         jest.isolateModules(() => {
             const svc = new EventEmitter();
+            // F21: getRoomOwnershipService() is async in the real module —
+            // mockResolvedValue (not mockReturnValue) matches that contract.
+            // A synchronous mockReturnValue here reproduced the F21 bug
+            // itself (assigning an un-awaited Promise as ownershipService).
             jest.mock('../src/services/room-ownership-service', () => ({
-                getRoomOwnershipService: jest.fn().mockReturnValue(svc),
+                getRoomOwnershipService: jest.fn().mockResolvedValue(svc),
             }), { virtual: false });
             const { getOwnershipCleanupCoordinator } = require('../src/services/ownership-cleanup-coordinator');
             const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };

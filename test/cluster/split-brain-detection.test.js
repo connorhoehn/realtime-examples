@@ -174,6 +174,22 @@ describe('cluster_split_brain_detected_total metric', () => {
 });
 
 describe('NodeManager + /ready + /health integration', () => {
+    // F20 — readinessProbeReady() now tolerates 'partitioned' / 0-peer
+    // snapshots inside a formation-grace window (WSG_CLUSTER_FORMATION_GRACE_MS,
+    // default 180s). A fresh jest worker's process.uptime() is always well
+    // under that default, so every readinessProbeReady() call here would be
+    // "in grace" (reporting ready regardless of the partitioned scenario under
+    // test) unless grace is disabled. These tests are exercising the strict,
+    // post-grace gate, so turn grace off for this block.
+    const ORIGINAL_GRACE_MS = process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+    beforeEach(() => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '0';
+    });
+    afterAll(() => {
+        if (ORIGINAL_GRACE_MS === undefined) delete process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+        else process.env.WSG_CLUSTER_FORMATION_GRACE_MS = ORIGINAL_GRACE_MS;
+    });
+
     // Stub PeriodicSweep ergonomics: we call _refreshClusterHealthSnapshot()
     // directly so the periodic sweep is never installed in tests (avoids
     // open-handle warnings under jest).

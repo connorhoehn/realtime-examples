@@ -334,7 +334,23 @@ class MessageRouter {
     this._pubSubSubscriptionIds = new Map(); // topic -> subscriptionId for pubSub.unsubscribe()
     this._channelConfigs = new Map(); // DC v0.36.0: channel name -> operator-pushed RealtimeChannelConfig
     this.validator = new MessageValidator();
-    this.rateLimiter = new RateLimiter(logger);
+    // audit #15 (sev-3): cluster-wide INCR config. clusterSize<=1 OR no
+    // redisPublisher → in-memory fast path verbatim. Mirrors the gate
+    // RateLimiter.isRedisBacked() uses (PR-W2.5). Computed here (rather than
+    // below, where it previously lived) so it exists before the RateLimiter
+    // below is constructed — F18(a): the limiter needs this same value to
+    // enable its own cross-node Redis path.
+    this._clusterSize = Number.isFinite(options.clusterSize as number)
+        && (options.clusterSize as number) >= 1
+            ? Math.floor(options.clusterSize as number)
+            : 1;
+    // F18(a): previously `new RateLimiter(logger)` — the Redis client and
+    // cluster size were never passed, so the per-user cap was enforced only
+    // per-node (effectively 60×N across N nodes) instead of cluster-wide.
+    this.rateLimiter = new RateLimiter(logger, {
+      redisClient: redisPublisher,
+      clusterSize: this._clusterSize,
+    });
     this.localClients = new Map(); // clientId -> WebSocket connection
     this.subscribedChannels = new Set();
     this.pendingChannels = new Set(); // channel -> deferred/failed subscribe attempt, awaiting redrive
@@ -346,13 +362,6 @@ class MessageRouter {
     this._channelSequencesTtlMs = CHANNEL_SEQUENCES_TTL_MS;
     this._channelSequencesSweepIntervalMs = CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS;
     this._channelSequencesSweepTimer = null;
-    // audit #15 (sev-3): cluster-wide INCR config. clusterSize<=1 OR no
-    // redisPublisher → in-memory fast path verbatim. Mirrors the gate
-    // RateLimiter.isRedisBacked() uses (PR-W2.5).
-    this._clusterSize = Number.isFinite(options.clusterSize as number)
-        && (options.clusterSize as number) >= 1
-            ? Math.floor(options.clusterSize as number)
-            : 1;
     this._seqRedisDegraded = false;
 
     // Redis health tracking

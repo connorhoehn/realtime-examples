@@ -28,6 +28,23 @@ function makeClusterManager({ state = 'joined', members = [] } = {}) {
     };
 }
 
+// F20 — readinessProbeReady() now checks a formation-grace window
+// (WSG_CLUSTER_FORMATION_GRACE_MS, default 180s — see cluster-health.ts)
+// before failing the 'partitioned' and peer-count gates. A fresh jest
+// worker's `process.uptime()` is always well under that default, so
+// EVERY test below would silently be "in grace" (probe reports ready
+// regardless of the scenario under test) unless grace is disabled here.
+// The dedicated "formation grace window" describe block below re-enables
+// it explicitly to test the grace behavior itself.
+const ORIGINAL_GRACE_MS = process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+beforeEach(() => {
+    process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '0';
+});
+afterEach(() => {
+    if (ORIGINAL_GRACE_MS === undefined) delete process.env.WSG_CLUSTER_FORMATION_GRACE_MS;
+    else process.env.WSG_CLUSTER_FORMATION_GRACE_MS = ORIGINAL_GRACE_MS;
+});
+
 // ─── default posture (nothing wired) ──────────────────────────────────────────
 
 describe('NodeManager.readinessProbeReady() — default posture', () => {
@@ -162,6 +179,105 @@ describe('NodeManager.readinessProbeReady() — peer-count gate (N>1)', () => {
         nm.markHttpReady(true);
         nm.attachClusterManager(makeClusterManager({ state: 'joined', members: [] }), 1);
         expect(nm.readinessProbeReady()).toBe(true);
+    });
+});
+
+// ─── F20: real distributed-core ClusterManager API surface ───────────────────
+//
+// distributed-core's ClusterManager has NO `getMembers()` method and NO
+// `.members` array — only `getMembership(): Map<id, MembershipEntry>` and
+// `getAliveMembers(): MembershipEntry[]`. The prior implementation probed for
+// the wrong surface, so `peers` was always `[]` against the real class and
+// `/ready` 503'd forever once WSG_EXPECTED_CLUSTER_SIZE > 1. These test
+// doubles expose ONLY the real API (no getMembers/.members) to catch that
+// regression returning.
+
+describe('NodeManager.readinessProbeReady() — real ClusterManager API (F20)', () => {
+    test('getAliveMembers() (self-inclusive) with 1 other member → ready', () => {
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        const cm = {
+            state: 'joined',
+            getAliveMembers: jest.fn().mockReturnValue([{ id: nm.nodeId }, { id: 'peer-2' }]),
+        };
+        nm.attachClusterManager(cm, 2);
+        expect(nm.readinessProbeReady()).toBe(true);
+    });
+
+    test('getAliveMembers() returning only self → not ready', () => {
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        const cm = {
+            state: 'joined',
+            getAliveMembers: jest.fn().mockReturnValue([{ id: nm.nodeId }]),
+        };
+        nm.attachClusterManager(cm, 2);
+        expect(nm.readinessProbeReady()).toBe(false);
+    });
+
+    test('falls back to getMembership() Map (self-inclusive) when getAliveMembers is absent', () => {
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        const membership = new Map([[nm.nodeId, {}], ['peer-2', {}]]);
+        const cm = {
+            state: 'joined',
+            getMembership: jest.fn().mockReturnValue(membership),
+        };
+        nm.attachClusterManager(cm, 2);
+        expect(nm.readinessProbeReady()).toBe(true);
+    });
+
+    test('getAliveMembers() is preferred over a stale getMembership()', () => {
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        const cm = {
+            state: 'joined',
+            getAliveMembers: jest.fn().mockReturnValue([{ id: nm.nodeId }, { id: 'peer-2' }]),
+            getMembership: jest.fn().mockReturnValue(new Map([[nm.nodeId, {}]])), // would say "no peers"
+        };
+        nm.attachClusterManager(cm, 2);
+        expect(nm.readinessProbeReady()).toBe(true);
+        expect(cm.getMembership).not.toHaveBeenCalled();
+    });
+});
+
+// ─── F20: formation grace window ──────────────────────────────────────────────
+
+describe('NodeManager.readinessProbeReady() — formation grace window (F20)', () => {
+    test('0 peers at N>1 is tolerated inside a generous grace window', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '600000'; // 10 min — far longer than this test run
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        nm.attachClusterManager(makeClusterManager({ state: 'joined', members: [] }), 2);
+        expect(nm.readinessProbeReady()).toBe(true);
+    });
+
+    test('a partitioned cluster-health snapshot is tolerated inside the grace window', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '600000';
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        nm._clusterHealthSnapshot = {
+            status: 'partitioned', gossipPeers: 0, redisPeers: 1, redisReachable: true,
+        };
+        expect(nm.readinessProbeReady()).toBe(true);
+    });
+
+    test('grace explicitly disabled (0) restores the strict partitioned 503', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '0';
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        nm._clusterHealthSnapshot = {
+            status: 'partitioned', gossipPeers: 0, redisPeers: 1, redisReachable: true,
+        };
+        expect(nm.readinessProbeReady()).toBe(false);
+    });
+
+    test('grace explicitly disabled (0) restores the strict 0-peer 503', () => {
+        process.env.WSG_CLUSTER_FORMATION_GRACE_MS = '0';
+        const nm = makeManager();
+        nm.markHttpReady(true);
+        nm.attachClusterManager(makeClusterManager({ state: 'joined', members: [] }), 2);
+        expect(nm.readinessProbeReady()).toBe(false);
     });
 });
 

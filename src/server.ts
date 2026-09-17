@@ -245,6 +245,12 @@ class DistributedWebSocketServer {
     // src/observability/liveness.ts). Lazily built like _healthHandler.
     _livenessHandler: ((req: any, res: any) => void) | null;
     _idempotencyCache: ReturnType<typeof createIdempotencyCache> | null;
+    // F18(b): the Phase 52 audit log, built in initializeServices() —
+    // stashed here (same pattern as _fileUploadRouteDeps below) so
+    // setupHttpServer's request closure (built in the constructor, before
+    // initializeServices ever runs) can read it at request time instead of
+    // closing over a same-method local that's out of scope there.
+    _auditLog: import('./services/audit-log').AuditLog | null;
     // File-upload HTTP-route deps (blob store + DDB metadata repo + cap),
     // populated in initializeServices() so setupHttpServer's PUT/GET
     // /api/uploads/:id handlers share the same backends as the WS service.
@@ -326,6 +332,11 @@ class DistributedWebSocketServer {
     // self-arms once the ownership service is up without any setter on either
     // service. Null ref = "this node sweeps" = pre-PR / N=1 behaviour.
     _sweeperLeaders: { call: SweeperLeader | null; presence: SweeperLeader | null };
+    // F21 — the OwnershipCleanupCoordinator singleton, once `.start()`ed
+    // from `_attachPeerMessagingWhenReady()` below. Stashed here purely so
+    // `shutdown()` can `.stop()` it symmetrically; `getOwnershipCleanupCoordinator()`
+    // remains the source of truth (this is just a convenience handle).
+    _ownershipCleanupCoordinator: any | null = null;
     // wave20-d2: AdmissionGate backpressure — limits concurrent in-flight
     // WS upgrade + auth operations so a thundering-herd storm of new
     // connections cannot saturate the server before it can respond.
@@ -372,7 +383,15 @@ class DistributedWebSocketServer {
         this.redisPublisher = null;
         this.redisSubscriber = null;
         this.redisConnected = false;
-        this._idempotencyCache = null; // built in connectToRedis once publisher is ready
+        // F18(c): hoisted here (in-memory-backed to start) instead of being
+        // left null until initializeRedis() succeeds. Previously the dispatch
+        // handler built a fresh `createIdempotencyCache(null)` per request
+        // whenever this stayed null, so a down Redis meant every request got
+        // its own empty cache and idempotency deduping silently never
+        // happened. initializeRedis() below still swaps this for the
+        // Redis-backed cache once the publisher connects.
+        this._idempotencyCache = createIdempotencyCache(null);
+        this._auditLog = null; // built in initializeServices()
         this._livenessHandler = null; // built on first /livez probe
         this._featureFlags = new InMemoryFeatureFlagStore();
         // Seed initial flags from FEATURE_FLAGS_JSON env if provided.
@@ -1886,6 +1905,10 @@ class DistributedWebSocketServer {
         const { tableName: auditTableName } = require('./lib/ddb-table-name') as typeof import('./lib/ddb-table-name');
         const auditTable = process.env.PIPELINE_AUDIT_LOG_TABLE || auditTableName('pipeline-audit');
         const auditLog = new AuditLog(this.dynamoClient || null, auditTable, { logger: this.logger });
+        // F18(b): stash for setupHttpServer's api-routes deps (see _auditLog
+        // field doc) — that closure is built in the constructor, well before
+        // this method runs, so it must read this off `this` at request time.
+        this._auditLog = auditLog;
         const approvalAuthz = createDefaultApprovalAuthz({ logger: this.logger });
 
         // Pipeline service
@@ -2206,9 +2229,22 @@ class DistributedWebSocketServer {
                         // and fileupload are registered unconditionally and
                         // appear in ENABLED_SERVICES for nobody.
                         hasService: (name: string) => !!this.services?.has?.(name),
-                        // Redis-backed idempotency cache (built in initializeRedis);
-                        // falls back to in-memory when Redis is unavailable.
-                        idempotency: this._idempotencyCache ?? createIdempotencyCache(null),
+                        // F18(b): previously omitted entirely, so
+                        // enforceRateLimit()/writeAuditLog() in api-routes.ts
+                        // always short-circuited (`if (!deps.rateLimiter)
+                        // return false`) — no 429s, no audit writes for this
+                        // HTTP surface, ever. Reuse the same limiter instance
+                        // the WS frame path uses (constructed once on
+                        // messageRouter — see F18(a)) rather than standing up
+                        // a second one.
+                        rateLimiter: this.messageRouter.rateLimiter,
+                        auditLog: this._auditLog,
+                        // F18(c): always set (constructed in-memory at boot,
+                        // swapped for a Redis-backed instance once
+                        // initializeRedis() connects) — never rebuilt here
+                        // per-request, so it persists dedup state across
+                        // requests even when Redis stays down.
+                        idempotency: this._idempotencyCache,
                     }).catch((err: any) => {
                         // Stack, not just message: this dispatcher fans out to
                         // every /api/* handler, so "dispatch failed" on its own
@@ -4238,6 +4274,36 @@ class DistributedWebSocketServer {
                     this.messageRouter.attachRoomOwnership(svc);
                 }
 
+                // F21 — OwnershipCleanupCoordinator.start() was never called
+                // anywhere, so every registered cleanup handler (chat buffer
+                // flush, cursor/reaction room cleanup, etc. — registered
+                // earlier at service-init time in initializeServices()) was
+                // inert: nothing ever subscribed to ownership:lost/gained.
+                // `svc` here is the properly-awaited RoomOwnershipService (or
+                // NullRoomOwnershipService when the flag is off) — pass it in
+                // so getOwnershipCleanupCoordinator() either creates the
+                // singleton with it directly, or (far more likely, since
+                // chat/cursor/reaction-service construction runs earlier and
+                // synchronously) rewires the already-created singleton off
+                // its synchronous placeholder onto this real service. Either
+                // way start() below is what actually subscribes.
+                try {
+                    // eslint-disable-next-line global-require
+                    const { getOwnershipCleanupCoordinator } = require('./services/ownership-cleanup-coordinator');
+                    const coordinator = getOwnershipCleanupCoordinator({
+                        ownershipService: svc,
+                        logger: this.logger,
+                    });
+                    coordinator.start();
+                    this._ownershipCleanupCoordinator = coordinator;
+                    this.logger.info('✅ Ownership-cleanup coordinator started');
+                } catch (err: any) {
+                    this.logger.warn(
+                        '[ownership-cleanup] failed to start coordinator',
+                        { error: err && err.message },
+                    );
+                }
+
                 // PR-W1.5 follow-up: hand the ClusterManager + the configured
                 // size to NodeManager so the readiness probe gate can know
                 // whether to wait for cluster JOIN + peer visibility. When
@@ -4420,6 +4486,37 @@ class DistributedWebSocketServer {
                     this.pipelineBridge.stop();
                 } catch (err: any) {
                     this.logger.warn('Error stopping pipeline bridge:', err.message);
+                }
+            }
+
+            // F21 — SweeperLeader.release() existed but was never invoked on
+            // shutdown, so a graceful pod exit left its sentinel(s) owned by
+            // a now-dead node until the lease timed out, instead of handing
+            // off to a peer immediately. Release both leader-election gates
+            // (call-sweep, presence-sweep) up front; no-op when ownership is
+            // disabled or the sentinel was never claimed.
+            for (const [name, leader] of Object.entries(this._sweeperLeaders)) {
+                if (!leader) continue;
+                try {
+                    await leader.release();
+                } catch (err: any) {
+                    this.logger.warn('Error releasing sweeper-leader sentinel during shutdown:', {
+                        sweeper: name,
+                        error: err && err.message,
+                    });
+                }
+            }
+
+            // F21 — stop the ownership-cleanup coordinator symmetrically
+            // with the start() call in _attachPeerMessagingWhenReady(). Not
+            // strictly required for correctness (the process is exiting
+            // either way) but avoids a dangling event-listener warning and
+            // matches every other service's stop-on-shutdown pattern here.
+            if (this._ownershipCleanupCoordinator) {
+                try {
+                    this._ownershipCleanupCoordinator.stop();
+                } catch (err: any) {
+                    this.logger.warn('Error stopping ownership-cleanup coordinator during shutdown:', err && err.message);
                 }
             }
 

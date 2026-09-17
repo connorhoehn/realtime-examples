@@ -139,7 +139,7 @@ interface RateLimiterLike {
         clientId: string,
         messageType: string,
         context?: { userId?: string | null },
-    ): RateLimitResultLike;
+    ): RateLimitResultLike | Promise<RateLimitResultLike>;
 }
 
 interface IdempotencyCacheLike {
@@ -383,18 +383,46 @@ function safeAudit(
  * The `clientId` argument is the verified `serviceId` so per-service
  * buckets stay separate even when multiple services share a process.
  */
+function finishRateLimitCheck(
+    res: http.ServerResponse,
+    result: RateLimitResultLike,
+    action: string,
+): boolean {
+    if (result.allowed) return false;
+    const remaining = typeof result.resetIn === 'number' ? result.resetIn : 1;
+    writeError(res, 429, 'RATE_LIMITED', `rate limit exceeded for ${action} (retry after ${remaining}s)`);
+    return true;
+}
+
+/**
+ * F18(b): checkLimit() is `RateLimitResultLike | Promise<RateLimitResultLike>`
+ * — synchronous on the N=1 in-memory fast path, a Promise on the N>=2
+ * Redis-backed path (see rate-limiter.ts). A bare (un-awaited) read of
+ * `.allowed` off a pending Promise is always `undefined` (falsy) — that
+ * would 429 every single request the moment a real rateLimiter is wired in
+ * under a multi-node deploy.
+ *
+ * This deliberately does NOT just `async`+`await` unconditionally: `await`
+ * always defers by one microtask tick even on a plain (non-Promise) value,
+ * and several call sites (e.g. handlePresenceQuery) are otherwise fully
+ * synchronous — existing tests call them without awaiting and assert on
+ * `res` synchronously right after. So the synchronous in-memory path here
+ * returns a plain `boolean`, touching no `await`, and only the genuinely
+ * Redis-backed path returns a `Promise<boolean>`. Callers branch on
+ * `typeof` before deciding whether to await (see the 4 call sites below).
+ */
 function enforceRateLimit(
     deps: ApiRoutesDeps,
     res: http.ServerResponse,
     serviceId: string,
     action: string,
-): boolean {
+): boolean | Promise<boolean> {
     if (!deps.rateLimiter) return false;
-    const result = deps.rateLimiter.checkLimit(serviceId, action, { userId: serviceId });
-    if (result.allowed) return false;
-    const remaining = typeof result.resetIn === 'number' ? result.resetIn : 1;
-    writeError(res, 429, 'RATE_LIMITED', `rate limit exceeded for ${action} (retry after ${remaining}s)`);
-    return true;
+    const raw = deps.rateLimiter.checkLimit(serviceId, action, { userId: serviceId });
+    if (raw && typeof (raw as any).then === 'function') {
+        return (raw as Promise<RateLimitResultLike>).then((result) => finishRateLimitCheck(res, result, action));
+    }
+    return finishRateLimitCheck(res, raw as RateLimitResultLike, action);
 }
 
 /**
@@ -541,7 +569,8 @@ export async function handleChannelPublish(
                     }
                 }
 
-                if (enforceRateLimit(deps, res, serviceId, RL_CHANNEL_PUBLISH)) {
+                const rlOutcome = enforceRateLimit(deps, res, serviceId, RL_CHANNEL_PUBLISH);
+                if (rlOutcome === true || (rlOutcome !== false && await rlOutcome)) {
                     return;
                 }
 
@@ -663,13 +692,14 @@ export async function handlePresenceQuery(
             'rpc.method': 'GET /api/presence/:channel',
             'channel.id': channel || '',
         },
-        (span) => {
+        async (span) => {
             try {
                 if (!channel) {
                     writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
                     return;
                 }
-                if (enforceRateLimit(deps, res, serviceId, RL_PRESENCE_READ)) {
+                const rlOutcome = enforceRateLimit(deps, res, serviceId, RL_PRESENCE_READ);
+                if (rlOutcome === true || (rlOutcome !== false && await rlOutcome)) {
                     return;
                 }
                 if (!deps.presenceService) {
@@ -726,7 +756,8 @@ export async function handleChatHistory(
                     writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
                     return;
                 }
-                if (enforceRateLimit(deps, res, serviceId, RL_CHAT_READ)) {
+                const rlOutcome = enforceRateLimit(deps, res, serviceId, RL_CHAT_READ);
+                if (rlOutcome === true || (rlOutcome !== false && await rlOutcome)) {
                     return;
                 }
                 if (!deps.chatService) {
@@ -819,7 +850,8 @@ export async function handleActivityHistory(
                     writeError(res, 400, 'BAD_REQUEST', 'channel id is required');
                     return;
                 }
-                if (enforceRateLimit(deps, res, serviceId, RL_ACTIVITY_READ)) {
+                const rlOutcome = enforceRateLimit(deps, res, serviceId, RL_ACTIVITY_READ);
+                if (rlOutcome === true || (rlOutcome !== false && await rlOutcome)) {
                     return;
                 }
                 if (!deps.activityService || !deps.activityService.historyStore) {

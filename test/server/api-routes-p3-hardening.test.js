@@ -332,6 +332,41 @@ describe('Rate-limiter 429 gate', () => {
         expect(res.calls.writeHead.status).toBe(200);
         expect(deps.activityService.historyStore.list).toHaveBeenCalled();
     });
+
+    // F18(b): the real RateLimiter's checkLimit() returns a Promise when
+    // it's Redis-backed (WSG_CLUSTER_SIZE >= 2 + Redis up — see
+    // rate-limiter.ts). enforceRateLimit() used to read `.allowed` straight
+    // off that return value without awaiting it: `.allowed` on a pending
+    // Promise is `undefined` (falsy), so every request would fall through
+    // to the 429 branch — a real rateLimiter wired in under a multi-node
+    // deploy would have rate-limited 100% of HTTP API traffic.
+    function promiseRateLimiter(result) {
+        return { checkLimit: jest.fn(() => Promise.resolve(result)) };
+    }
+
+    test('checkLimit resolving a Promise({allowed:true}) still lets the request through', async () => {
+        const req = makeReq({ method: 'GET', url: '/api/presence/room-1', headers: {} });
+        const res = createStubResponse();
+        const deps = makeDeps({ rateLimiter: promiseRateLimiter({ allowed: true, remaining: 10 }) });
+        const p = handlePresenceQuery(req, res, 'room-1', deps);
+        await p;
+
+        expect(res.calls.writeHead.status).toBe(200);
+        expect(deps.presenceService.getChannelPresence).toHaveBeenCalledWith('room-1');
+    });
+
+    test('checkLimit resolving a Promise({allowed:false}) still 429s (Redis-backed cluster path)', async () => {
+        const req = makeReq({ method: 'GET', url: '/api/activity/room-1/history', headers: {} });
+        const res = createStubResponse();
+        const deps = makeDeps({ rateLimiter: promiseRateLimiter({ allowed: false, resetIn: 7 }) });
+        const p = handleActivityHistory(req, res, 'room-1', deps);
+        await p;
+        await drainReq();
+
+        expect(res.calls.writeHead.status).toBe(429);
+        expect(parseBody(res).error.code).toBe('RATE_LIMITED');
+        expect(deps.activityService.historyStore.list).not.toHaveBeenCalled();
+    });
 });
 
 // ─────────────────────────────────────────────────────────────────────

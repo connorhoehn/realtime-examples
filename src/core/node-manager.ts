@@ -11,6 +11,8 @@ import {
   clusterHealth,
   emitSplitBrainMetric,
   ClusterHealthSnapshot,
+  formationGraceMs,
+  inFormationGrace,
 } from '../cluster/cluster-health';
 
 // PR-W3.4 — how often to refresh the cached cluster-health snapshot.
@@ -447,19 +449,32 @@ class NodeManager {
    * clusterManager.state === 'joined') AND (single-node OR peer count ≥ 1).
    *
    * The probe is intentionally conservative — when any signal is missing or
-   * a getMembers() call throws, the probe returns false so the ALB keeps the
+   * a peer-lookup call throws, the probe returns false so the ALB keeps the
    * pod out of rotation.
+   *
+   * F20 — the 'partitioned' gate and the peer-count gate below both allow a
+   * formation-grace exemption (see `inFormationGrace`/`DEFAULT_FORMATION_GRACE_MS`
+   * in cluster-health.ts): a freshly-booted pod legitimately sees 0 peers and a
+   * 'partitioned' cluster-health snapshot before gossip has had time to
+   * converge, and without this exemption THIS endpoint (unlike /health's
+   * `readinessVerdict`, which already special-cases grace) would 503 forever
+   * during a rolling deploy — the exact deadlock `readinessVerdict` was
+   * written to fix, just never applied here.
    */
   readinessProbeReady(): boolean {
     if (!this._httpReady) return false;
+
+    const inGrace = inFormationGrace(process.uptime() * 1000, formationGraceMs());
 
     // PR-W3.4 — split-brain gate. When the combined cluster-health
     // verdict is 'partitioned', the two substrates (gossip + Redis
     // register) disagree on liveness — pull this pod out of rotation.
     // 'degraded' (Redis unreachable but gossip OK) is still serveable,
     // so we keep returning ready=true and let /health surface the
-    // degradation signal to operators.
-    if (this._clusterHealthSnapshot.status === 'partitioned') return false;
+    // degradation signal to operators. F20: skip this gate during the
+    // formation grace window — a forming pod hasn't converged gossip yet
+    // and 'partitioned' there is expected, not a real split-brain.
+    if (this._clusterHealthSnapshot.status === 'partitioned' && !inGrace) return false;
 
     // Single-node legacy / Redis-only: no cluster substrate wired. The
     // existing registerNode() heartbeat is the source of truth; once HTTP
@@ -485,23 +500,42 @@ class NodeManager {
     }
 
     if (this._expectedClusterSize > 1) {
+      // F20: distributed-core's ClusterManager exposes membership via
+      // `getMembership(): Map<id, MembershipEntry>` / `getAliveMembers():
+      // MembershipEntry[]` — NOT `getMembers()`/`.members`. Those don't exist
+      // on the real class, so this always saw `peers = []` and 503'd forever
+      // once WSG_EXPECTED_CLUSTER_SIZE > 1. Mirrors the working pattern in
+      // `_refreshClusterHealthSnapshot()` above: prefer the real DC surface,
+      // fall back to the legacy probes last for test doubles that stub them.
       let peers: any[] = [];
+      let selfInclusive = true;
       try {
-        if (typeof this._clusterManager.getMembers === 'function') {
+        if (typeof this._clusterManager.getAliveMembers === 'function') {
+          peers = this._clusterManager.getAliveMembers() || [];
+        } else if (typeof this._clusterManager.getMembership === 'function') {
+          const m = this._clusterManager.getMembership();
+          peers = m instanceof Map ? Array.from(m.values()) : Array.isArray(m) ? m : [];
+        } else if (typeof this._clusterManager.getMembers === 'function') {
           peers = this._clusterManager.getMembers() || [];
+          selfInclusive = false; // legacy test doubles return peers-only lists
         } else if (Array.isArray(this._clusterManager.members)) {
           peers = this._clusterManager.members;
+          selfInclusive = false;
         }
       } catch (_err) {
-        return false;
+        if (!inGrace) return false;
+        peers = [];
       }
       // Filter out self if the member list includes us. At least one
-      // OTHER peer must be visible.
-      const otherPeers = peers.filter((m: any) => {
-        const id = m && (m.id || m.nodeId);
-        return id && id !== this.nodeId;
-      });
-      if (otherPeers.length < 1) return false;
+      // OTHER peer must be visible — unless still in the formation grace
+      // window, where 0 peers is expected while gossip converges.
+      const otherPeerCount = selfInclusive
+        ? Math.max(0, peers.length - 1)
+        : peers.filter((m: any) => {
+            const id = m && (m.id || m.nodeId);
+            return id && id !== this.nodeId;
+          }).length;
+      if (otherPeerCount < 1 && !inGrace) return false;
     }
 
     return true;

@@ -20,6 +20,7 @@
  * to a `crdt-editor` resource type.
  */
 
+import { EventEmitter } from 'events';
 import Logger from '../utils/logger';
 import { recordCoordDispatchSkipped } from '../observability/metrics';
 
@@ -212,6 +213,23 @@ class OwnershipCleanupCoordinator {
     }
 
     /**
+     * F21 — swap in the REAL room-ownership-service singleton once it
+     * resolves, replacing the synchronous EventEmitter placeholder that
+     * {@link getOwnershipCleanupCoordinator}'s lazy default path hands out
+     * (see that function's docs). No-op if `realService` is falsy or is
+     * already the current one. If already `start()`ed (against the
+     * placeholder, or a prior service), re-subscribes against the new
+     * service so no caller ever needs to know this happened.
+     */
+    _rewireOwnershipService(realService: any): void {
+        if (!realService || realService === this.ownershipService) return;
+        const wasStarted = this._started;
+        if (wasStarted) this.stop();
+        this.ownershipService = realService;
+        if (wasStarted) this.start();
+    }
+
+    /**
      * Dispatch an ownership event to all registered handlers in parallel.
      *
      * Dispatch model: every registered resource-type handler is invoked
@@ -331,14 +349,36 @@ let _singleton: OwnershipCleanupCoordinator | null = null;
 function getOwnershipCleanupCoordinator(opts: { ownershipService?: any; logger?: any } = {}): OwnershipCleanupCoordinator {
     if (_singleton) return _singleton;
 
+    const logger = opts.logger || new (Logger as any)('ownership-cleanup-coordinator');
     let ownershipService = opts.ownershipService;
+    let deferredRealService: Promise<any> | null = null;
     if (!ownershipService) {
         // Lazy require so this module loads even if room-ownership-service
         // hasn't been written yet (Wave 4b W1 is parallel to this task).
         // eslint-disable-next-line global-require
         const mod = require('./room-ownership-service');
         if (typeof mod.getRoomOwnershipService === 'function') {
-            ownershipService = mod.getRoomOwnershipService();
+            // F21: getRoomOwnershipService() is ASYNC (it bootstraps the
+            // cluster on first call, or polls an in-flight bootstrap — see
+            // room-ownership-service.ts). The prior code assigned its return
+            // value directly as `ownershipService`, i.e. handed the
+            // coordinator a raw, un-awaited Promise. A Promise has no
+            // `.on()`, so start() always fell into the "ownership service
+            // does not expose .on()" branch and logged the misleading
+            // "feature flag likely disabled" message — even when the flag
+            // was ON and a real service was one microtask away.
+            //
+            // Callers register cleanup handlers synchronously at
+            // service-init time (chat/cursor/reaction-service construction),
+            // well before the cluster bootstrap can possibly resolve, so
+            // this function must keep returning an immediately-usable
+            // coordinator. Hand it a real (but inert) EventEmitter as a
+            // placeholder ownershipService — start()/stop() work against it
+            // right away — and swap in the REAL resolved service via
+            // `_rewireOwnershipService()` once the promise settles, from
+            // wherever this file's caller is.
+            ownershipService = new EventEmitter();
+            deferredRealService = mod.getRoomOwnershipService();
         } else if (mod && typeof mod.on === 'function') {
             ownershipService = mod;
         } else {
@@ -346,11 +386,19 @@ function getOwnershipCleanupCoordinator(opts: { ownershipService?: any; logger?:
         }
     }
 
-    const logger = opts.logger || new (Logger as any)('ownership-cleanup-coordinator');
     const coord = new OwnershipCleanupCoordinator({ ownershipService, logger });
 
     registerStubHandlers(coord, logger);
     _singleton = coord;
+
+    if (deferredRealService) {
+        deferredRealService
+            .then((real: any) => coord._rewireOwnershipService(real))
+            .catch((err: any) => {
+                logger.warn('ownership-cleanup-coordinator: failed to resolve room-ownership-service', { err });
+            });
+    }
+
     return _singleton;
 }
 
