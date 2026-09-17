@@ -207,6 +207,23 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
   if (editing) {
     return (
       <div>
+        {/* What the form is about, shown as it will look. The avatar was a URL
+            field and nothing else, so the only way to find out whether you had
+            pasted a working image was to save and see — and a name typed here
+            changed nothing on screen until then either. Both are live now, and
+            Avatar falls back to initials on a URL that does not resolve, which
+            is the same thing everyone else will see. */}
+        <div className="mb-5 flex items-center gap-3 border-b border-border pb-5">
+          <Avatar name={displayName || 'You'} src={avatarUrl || undefined} size={56} />
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-[15px] font-semibold text-text-primary">
+              {displayName || 'Your name'}
+            </span>
+            <span className="truncate text-[13px] text-text-tertiary">
+              {bio || 'No bio yet'}
+            </span>
+          </span>
+        </div>
         <FormField label="Display name" className="mb-3">
           {(wiring) => (
             <Input
@@ -241,16 +258,28 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             />
           )}
         </FormField>
-        <div className="mb-4">
-          <SegmentedControl
-            value={visibility}
-            onChange={v => setVisibility(v as Visibility)}
-            options={[
-              { value: 'public', label: 'Public' },
-              { value: 'private', label: 'Private' },
-            ]}
-          />
-        </div>
+        {/* It sat unlabelled: two buttons reading "Public" and "Private" with
+            nothing saying what they governed. The hint is the half that
+            matters — "private" is worth knowing the consequence of before you
+            pick it, not after. */}
+        <FormField
+          label="Who can find you"
+          hint={visibility === 'public'
+            ? 'Anyone in the workspace can see your profile and follow you.'
+            : 'Only people you already share a conversation with can see your profile.'}
+          className="mb-4"
+        >
+          {() => (
+            <SegmentedControl
+              value={visibility}
+              onChange={v => setVisibility(v as Visibility)}
+              options={[
+                { value: 'public', label: 'Public' },
+                { value: 'private', label: 'Private' },
+              ]}
+            />
+          )}
+        </FormField>
         {/* Consent, not a preference: a DM records only when BOTH people have
             this on, so one person's switch never records the other. Rooms are
             governed by their own setting (Manage #room). */}
@@ -269,18 +298,24 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             />
           )}
         </FormField>
-        <div className="flex items-center gap-3">
-          <Button fullWidth onClick={() => { void handleSave(); }} disabled={saving}>
-            {saving ? 'Saving…' : 'Save Changes'}
-          </Button>
+        {/* Right-aligned and sized to their labels. `fullWidth` made Save a bar
+            across the whole page — the visual weight of a primary action
+            should say how big the act is, and saving a display name is not a
+            big act. Discard sits to its left, the way a dialog's Cancel does,
+            so the destructive one is never under the cursor that was reaching
+            for the other. */}
+        <div className="mt-6 flex items-center justify-end gap-2 border-t border-border pt-4">
           {/* No Discard when there is no saved profile to fall back to —
               it would close the only form on the page and leave the card
               empty with nothing to click. */}
           {!startEditing && (
             <Button variant="ghost" onClick={() => setEditing(false)}>
-              Discard Changes
+              Discard
             </Button>
           )}
+          <Button onClick={() => { void handleSave(); }} disabled={saving}>
+            {saving ? 'Saving…' : 'Save changes'}
+          </Button>
         </div>
       </div>
     );
@@ -446,8 +481,15 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
   void onMessage;
 
   return (
-    <Card padding="lg">
-      <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-text-tertiary">Social Profile</h2>
+    // A settings page is a COLUMN, not a canvas. Left to the content area's
+    // full width, a 20-character "Display name" got a 1380px input and Save
+    // became a 1380px bar — controls whose size says they matter far more than
+    // they do, over a line length nothing here ever fills. Capped at the width
+    // a form is readable in and centred, which is what every settings surface
+    // does and what this page was the only one missing.
+    <div className="mx-auto w-full max-w-[44rem] px-4 py-6">
+      <Card padding="lg">
+      <h2 className="mb-4 text-lg font-semibold text-text-primary">Profile</h2>
       {profileLoading && !currentUserProfile ? (
         <div className="p-10 text-center text-sm text-text-tertiary">
           Loading profile…
@@ -478,6 +520,7 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
           {formError}
         </div>
       )}
-    </Card>
+      </Card>
+    </div>
   );
 }
