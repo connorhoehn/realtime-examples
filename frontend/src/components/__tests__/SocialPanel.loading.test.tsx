@@ -127,3 +127,41 @@ describe('SocialPanel — when the profile could not be loaded', () => {
     expect(screen.queryByTestId('profile-load-error')).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+
+// The very first committed render must not claim the account has no profile.
+//
+// `loading` started false while the mount effect was about to fetch, so render
+// one said "not loading, no profile" — which this page answers with a blank
+// edit form. It was replaced by the skeleton a frame later: a mount and
+// unmount nobody asked for, and a flash of the wrong view on every visit.
+describe('useSocialProfile — the first render', () => {
+  it('reports loading straight away when there is a token to fetch with', async () => {
+    const actual = await vi.importActual<typeof import('../../hooks/useSocialProfile')>(
+      '../../hooks/useSocialProfile',
+    );
+    const seen: boolean[] = [];
+    const Probe = () => {
+      const { loading } = actual.useSocialProfile({ idToken: 'header.eyJzdWIiOiJkZXYtZXZlIn0.sig' });
+      seen.push(loading);
+      return null;
+    };
+    render(<Probe />);
+    expect(seen[0]).toBe(true);
+  });
+
+  it('reports nothing pending when there is no token, because nothing will be fetched', async () => {
+    const actual = await vi.importActual<typeof import('../../hooks/useSocialProfile')>(
+      '../../hooks/useSocialProfile',
+    );
+    const seen: boolean[] = [];
+    const Probe = () => {
+      const { loading } = actual.useSocialProfile({ idToken: null });
+      seen.push(loading);
+      return null;
+    };
+    render(<Probe />);
+    expect(seen[0]).toBe(false);
+  });
+});

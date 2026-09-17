@@ -53,7 +53,17 @@ export type OnMessageFn = (handler: (msg: GatewayMessage) => void) => () => void
 
 export function useSocialProfile({ idToken }: UseSocialProfileOptions): UseSocialProfileReturn {
   const [profile, setProfile] = useState<ProfileItem | null>(null);
-  const [loading, setLoading] = useState(false);
+  /**
+   * Starts TRUE when there is a token, because then a fetch is certain: the
+   * mount effect below runs unconditionally and sets it.
+   *
+   * Starting false meant the first committed render said "not loading, no
+   * profile" — which the page reads as "this account has never made one" and
+   * answers with a blank edit form. The effect then set loading and the form
+   * was thrown away again a frame later. A mount and unmount nobody asked
+   * for, and a one-frame flash of the wrong view on every visit.
+   */
+  const [loading, setLoading] = useState(Boolean(idToken));
   const [error, setError] = useState<string | null>(null);
   /**
    * A LOAD that failed, kept apart from `error`.
