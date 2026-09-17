@@ -18,6 +18,16 @@ import { useEffect, useState } from 'react';
 export interface StepKindInfo {
   kind: string;
   source: 'builtin' | 'registered';
+  /**
+   * What the step does, as the handler describes itself. Optional: a handler
+   * that has not been described yet simply omits it, and the panel falls back
+   * to saying what it can.
+   */
+  description?: string;
+  /** What it expects in the run context. */
+  reads?: string;
+  /** What it puts back. */
+  emits?: string;
 }
 
 interface StepKindsResponse {
@@ -25,18 +35,18 @@ interface StepKindsResponse {
 }
 
 /** In-flight or settled fetch, shared by every caller in the page. */
-let inFlight: Promise<Set<string>> | null = null;
+let inFlight: Promise<Map<string, StepKindInfo>> | null = null;
 
 function stepKindsUrl(): string {
   const base = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
   return `${base}/api/pipelines/step-kinds`;
 }
 
-async function fetchStepKinds(): Promise<Set<string>> {
+async function fetchStepKinds(): Promise<Map<string, StepKindInfo>> {
   const res = await fetch(stepKindsUrl(), { credentials: 'include' });
   if (!res.ok) throw new Error(`step-kinds failed (${res.status})`);
   const body = (await res.json()) as StepKindsResponse;
-  return new Set((body.kinds ?? []).map((k) => k.kind));
+  return new Map((body.kinds ?? []).map((k) => [k.kind, k]));
 }
 
 /** Drops the memoised catalog so the next mount refetches. Test seam. */
@@ -49,6 +59,12 @@ export type KindStatus = 'unknown' | 'executable' | 'unrecognised';
 export interface UseStepKindsResult {
   /** Every kind the server can execute, sorted. Empty until the catalog loads. */
   kinds: string[];
+  /**
+   * What the server says this kind does, when its handler describes itself.
+   * `null` while the catalog is loading, for an unrecognised kind, and for a
+   * registered kind whose handler carries no description yet.
+   */
+  describe: (kind: string) => StepKindInfo | null;
   /**
    * What the server thinks of a kind.
    *
@@ -68,7 +84,7 @@ export interface UseStepKindsResult {
  * about why it could not annotate itself.
  */
 export function useStepKinds(): UseStepKindsResult {
-  const [kinds, setKinds] = useState<Set<string> | null>(null);
+  const [kinds, setKinds] = useState<Map<string, StepKindInfo> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,8 +105,9 @@ export function useStepKinds(): UseStepKindsResult {
   }, []);
 
   return {
-    kinds: kinds ? [...kinds].sort() : [],
+    kinds: kinds ? [...kinds.keys()].sort() : [],
     loaded: kinds !== null,
+    describe: (kind: string): StepKindInfo | null => kinds?.get(kind) ?? null,
     statusOf: (kind: string): KindStatus => {
       if (!kinds) return 'unknown';
       return kinds.has(kind) ? 'executable' : 'unrecognised';

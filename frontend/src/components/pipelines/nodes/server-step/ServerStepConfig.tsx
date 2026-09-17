@@ -14,6 +14,7 @@ import type { CSSProperties } from 'react';
 import type { RetryPolicy } from '../../../../types/pipeline';
 import { fieldStyle, colors } from '../../../../constants/styles';
 import RetryPolicyEditor from '../RetryPolicyEditor';
+import { useStepKinds } from '../../hooks/useStepKinds';
 
 export interface ServerStepData {
   type?: string;
@@ -29,6 +30,30 @@ export interface ServerStepConfigProps {
 
 const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
 const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
+/**
+ * What the step does, when its handler says so.
+ *
+ * Every registered kind used to render the same paragraph — that it is
+ * registered, and that its inputs and outputs are fixed. True of all 51 of
+ * them, and so no help with any one of them: `document:review-plan` and
+ * `catalog:upsert` described themselves identically. The server now carries a
+ * description on the handler itself, and this is where it lands.
+ */
+const summaryStyle: CSSProperties = {
+  fontSize: 12,
+  lineHeight: 1.5,
+  color: colors.textSecondary,
+  margin: 0,
+};
+const ioLabelStyle: CSSProperties = {
+  fontSize: 10,
+  fontWeight: 700,
+  letterSpacing: 0.4,
+  textTransform: 'uppercase',
+  color: colors.textTertiary,
+};
+const ioValueStyle: CSSProperties = { fontSize: 11, color: colors.textSecondary };
+
 const kindStyle: CSSProperties = {
   ...fieldStyle,
   marginTop: 4,
@@ -38,6 +63,8 @@ const kindStyle: CSSProperties = {
 };
 
 export default function ServerStepConfig({ data, onChange }: ServerStepConfigProps) {
+  const { describe } = useStepKinds();
+  const info = data.type ? describe(data.type) : null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }} data-testid="server-step-config">
       <div>
@@ -47,6 +74,24 @@ export default function ServerStepConfig({ data, onChange }: ServerStepConfigPro
           Registered by the server. Its inputs and outputs are fixed by the executor; only the name, retries and whether it may be skipped are yours to set here.
         </div>
       </div>
+
+      {info?.description && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }} data-testid="server-step-description">
+          <p style={summaryStyle}>{info.description}</p>
+          {info.reads && (
+            <div>
+              <div style={ioLabelStyle}>Reads</div>
+              <div style={ioValueStyle}>{info.reads}</div>
+            </div>
+          )}
+          {info.emits && (
+            <div>
+              <div style={ioLabelStyle}>Emits</div>
+              <div style={ioValueStyle}>{info.emits}</div>
+            </div>
+          )}
+        </div>
+      )}
 
       <div>
         <label style={labelStyle}>Name</label>
