@@ -108,6 +108,7 @@ import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { isMuted, useConversations } from '../hooks/useConversations';
 import { channelOf, findTeamChannel, useTeams } from '../hooks/useTeams';
 import { useChannelPreviews } from '../hooks/useChannelPreviews';
+import { useNarrowViewport } from '../hooks/useNarrowViewport';
 import { useJumpToMessage } from '../hooks/useJumpToMessage';
 import { useChat } from '../hooks/useChat';
 import { useForwardMessage, type ForwardableMessage } from '../hooks/useForwardMessage';
@@ -390,6 +391,12 @@ function MessagesPageBody() {
       return false;
     }
   });
+  // Too narrow to spend 300px on navigation. This is a PRESENTATION override,
+  // not a preference: it never writes to storage, so widening the window gives
+  // back exactly the rail the reader had chosen. Same shape as the team tree's
+  // search filter — short-circuit above the stored state rather than into it.
+  const narrowViewport = useNarrowViewport();
+  const railCollapsedNow = narrowViewport || railCollapsed;
   // Which rail sections are folded away, remembered per browser.
   const sections = useCollapsedSections();
   const toggleRail = useCallback((next: boolean) => {
@@ -2431,7 +2438,7 @@ function MessagesPageBody() {
         }}
         onStartCall={hangout ? startCallIn : undefined}
         collapsible
-        collapsed={railCollapsed}
+        collapsed={railCollapsedNow}
         onToggleCollapse={toggleRail}
         // No "+ New chat" row: the + now lives on the heading of the section
         // it creates into, which is where Teams and Slack put it and where
