@@ -28,6 +28,13 @@ export interface StepKindInfo {
   reads?: string;
   /** What it puts back. */
   emits?: string;
+  /**
+   * The outgoing handles this kind routes on, when it declares them. Absent
+   * means the kind did not say — never "only the defaults".
+   */
+  outputs?: readonly string[];
+  /** The incoming handles, when declared. */
+  inputs?: readonly string[];
 }
 
 interface StepKindsResponse {

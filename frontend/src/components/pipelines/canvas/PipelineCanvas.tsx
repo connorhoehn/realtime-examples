@@ -28,6 +28,7 @@ import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { explainHandleConnection } from '../validation/handleCompatibility';
 import { wouldCreateCycle } from '../validation/detectCycles';
 import { explainPayloadConnection } from '../validation/payloadTypes';
+import { useStepKinds } from '../hooks/useStepKinds';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
@@ -537,6 +538,19 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     [onEdgesChange, removeDefEdge, virtuals.virtualEdgeIds],
   );
 
+  // What the server says each registered kind's handles are. Used so a kind
+  // that routes on something other than `out`/`error` — `llm:judge.fail` — is
+  // not refused on the strength of an assumption.
+  const { describe: describeKind } = useStepKinds();
+  const handlesFor = useCallback(
+    (type: string) => {
+      const info = describeKind(type);
+      if (!info) return undefined;
+      return { outputs: info.outputs, inputs: info.inputs };
+    },
+    [describeKind],
+  );
+
   const verdictFor = useCallback(
     (
       params: Edge | Connection,
@@ -561,6 +575,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         params.targetHandle ?? 'in',
         sourceNode.id,
         targetNode.id,
+        handlesFor,
       );
       if (!handles.ok) return handles;
 
@@ -584,7 +599,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         against ?? definition.edges,
       );
     },
-    [definition],
+    [definition, handlesFor],
   );
 
   const handleConnect: OnConnect = useCallback(

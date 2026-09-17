@@ -134,17 +134,18 @@ export function explainHandleConnection(
   targetHandle: string,
   sourceId?: string,
   targetId?: string,
+  handlesFor?: HandlesLookup,
 ): ConnectionVerdict {
   if (sourceId !== undefined && sourceId === targetId) {
     return { ok: false, reason: 'A step cannot connect to itself.' };
   }
-  if (!isValidOutputHandle(sourceType, sourceHandle)) {
+  if (!isValidOutputHandle(sourceType, sourceHandle, handlesFor?.(sourceType))) {
     return {
       ok: false,
       reason: `${label(sourceType)} has no "${sourceHandle}" output.`,
     };
   }
-  if (!isValidInputHandle(targetType, targetHandle)) {
+  if (!isValidInputHandle(targetType, targetHandle, handlesFor?.(targetType))) {
     // The trigger is the case worth naming: it is not a missing handle, it is
     // that a trigger is where a pipeline begins.
     if (targetType === 'trigger') {
@@ -191,17 +192,48 @@ function label(type: NodeType | string): string {
 const CUSTOM_KIND_OUTPUTS: readonly string[] = ['out', 'error'];
 const CUSTOM_KIND_INPUTS: readonly string[] = ['in'];
 
-function isValidOutputHandle(type: NodeType, handle: string): boolean {
-  const spec = (OUTPUT_HANDLES as Partial<Record<string, readonly string[] | 'fork'>>)[type]
-    ?? CUSTOM_KIND_OUTPUTS;
-  if (spec === 'fork') return isForkBranchHandle(handle);
-  return spec.includes(handle);
+/**
+ * What a registered kind says its own handles are.
+ *
+ * The `out`/`error` assumption above is a guess, and it was wrong in a way that
+ * cost a real connection: `llm:judge` routes on `fail` when a judgement does
+ * not pass — an answer, not an error — so the editor REFUSED a valid
+ * `llm:judge.fail → …` edge and there was no way to draw it. Handlers now
+ * declare their handles and the server serves them through
+ * `/api/pipelines/step-kinds`; when a declaration is available it wins over the
+ * guess. Nothing declared still falls back, which is no worse than before.
+ */
+export interface DeclaredHandles {
+  outputs?: readonly string[];
+  inputs?: readonly string[];
 }
 
-function isValidInputHandle(type: NodeType, handle: string): boolean {
+export type HandlesLookup = (type: string) => DeclaredHandles | undefined;
+
+function isValidOutputHandle(
+  type: NodeType,
+  handle: string,
+  declared?: DeclaredHandles,
+): boolean {
+  const spec = (OUTPUT_HANDLES as Partial<Record<string, readonly string[] | 'fork'>>)[type];
+  if (spec === 'fork') return isForkBranchHandle(handle);
+  if (spec) return spec.includes(handle);
+  // Unknown to the table: prefer what the kind declared over the assumption.
+  if (declared?.outputs?.length) return declared.outputs.includes(handle);
+  return CUSTOM_KIND_OUTPUTS.includes(handle);
+}
+
+function isValidInputHandle(
+  type: NodeType,
+  handle: string,
+  declared?: DeclaredHandles,
+): boolean {
   const spec = (INPUT_HANDLES as Partial<Record<string, readonly string[] | 'join' | null>>)[type];
   if (spec === null) return false; // Trigger — no inputs
-  if (spec === undefined) return CUSTOM_KIND_INPUTS.includes(handle);
+  if (spec === undefined) {
+    if (declared?.inputs?.length) return declared.inputs.includes(handle);
+    return CUSTOM_KIND_INPUTS.includes(handle);
+  }
   if (spec === 'join') return isJoinInputHandle(handle);
   return spec.includes(handle);
 }
