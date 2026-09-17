@@ -357,8 +357,13 @@ export function ProfileCard({ user, isOwnProfile, onSave, startEditing = false }
             : 'Only people you already share a conversation with can see your profile.'}
           className="mb-4"
         >
-          {() => (
+          {(p) => (
             <SegmentedControl
+              // Named by the label above it rather than a second copy of the
+              // wording: `role="group"` with no name announces as a bare
+              // "group", so this read as two unrelated toggles instead of one
+              // question with two answers. Same wiring as the switch below.
+              aria-labelledby={p.labelId}
               value={visibility}
               onChange={v => setVisibility(v as Visibility)}
               options={[

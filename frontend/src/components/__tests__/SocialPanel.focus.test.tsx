@@ -54,3 +54,23 @@ describe('ProfileCard — where focus goes', () => {
     expect(screen.getByLabelText(/display name/i)).not.toHaveFocus();
   });
 });
+
+// ---------------------------------------------------------------------------
+
+// "Who can find you" is one question with two answers, and it announced as
+// two unrelated toggle buttons under a nameless "group".
+describe('ProfileCard — the visibility choice announces as one setting', () => {
+  it('names the group with the label already on screen', () => {
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
+    expect(screen.getByRole('group', { name: 'Who can find you' })).toBeInTheDocument();
+  });
+
+  it('does not retype the wording — the name points at the visible label', () => {
+    // Two copies of a sentence is how the visible and announced versions
+    // drift apart; there must be exactly one.
+    render(<ProfileCard user={grace} isOwnProfile onSave={vi.fn()} startEditing />);
+    const group = screen.getByRole('group', { name: 'Who can find you' });
+    expect(group).not.toHaveAttribute('aria-label');
+    expect(group).toHaveAttribute('aria-labelledby');
+  });
+});
