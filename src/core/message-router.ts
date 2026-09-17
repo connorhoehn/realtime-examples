@@ -198,6 +198,13 @@ class MessageRouter {
   rateLimiter: any;
   localClients: Map<string, any>;
   subscribedChannels: Set<string>;
+  // Channels for which a subscribe was attempted but did NOT succeed
+  // (Redis was unavailable, or the subscribe call itself failed/timed
+  // out). Kept distinct from subscribedChannels so `has(channel)` never
+  // reports a false "already subscribed". Re-driven by
+  // _redrivePendingChannelSubscriptions() when redisSubscriber emits
+  // 'ready'. See subscribeToRedisChannel().
+  pendingChannels: Set<string>;
   channelSequences: Map<string, number>;
   channelSequenceLastTouch: Map<string, number>;
   _channelSequencesTtlMs: number;
@@ -330,6 +337,7 @@ class MessageRouter {
     this.rateLimiter = new RateLimiter(logger);
     this.localClients = new Map(); // clientId -> WebSocket connection
     this.subscribedChannels = new Set();
+    this.pendingChannels = new Set(); // channel -> deferred/failed subscribe attempt, awaiting redrive
     this.channelSequences = new Map(); // channel -> monotonic sequence counter
     // Last touch timestamp (ms) per channel for the send-only eviction
     // sweeper. Written on every getNextSequence() call; read by
@@ -1764,6 +1772,11 @@ class MessageRouter {
     this.redisSubscriber.on('ready', () => {
       this.redisAvailable = true;
       this.logger.info('Redis connection restored');
+      // Bug fix: channels deferred (or failed) while Redis was
+      // unavailable were previously marked "subscribed" and never
+      // retried, silently dropping messages on those channels forever.
+      // Re-drive them now that the subscriber is confirmed ready.
+      this._redrivePendingChannelSubscriptions();
     });
 
     this.logger.debug('Redis health monitoring initialized');
@@ -1987,8 +2000,14 @@ class MessageRouter {
     // Track subscription attempt even if Redis is unavailable
     if (!this.redisAvailable) {
       this.logger.debug(`Redis unavailable, deferring subscription to channel: ${channel}`);
-      // Still add to subscribedChannels to prevent repeated attempts
-      this.subscribedChannels.add(channel);
+      // Record as PENDING, not subscribed — subscribedChannels must only
+      // ever mean "actually subscribed at Redis". Deferred channels are
+      // re-driven from _redrivePendingChannelSubscriptions() once the
+      // redisSubscriber's 'ready' event fires (see
+      // setupRedisHealthMonitoring). Without this distinction the guard
+      // above (`subscribedChannels.has(channel)`) would short-circuit
+      // forever and the channel would never actually be subscribed.
+      this.pendingChannels.add(channel);
       return;
     }
 
@@ -2008,12 +2027,38 @@ class MessageRouter {
         );
       }
       this.subscribedChannels.add(channel);
+      this.pendingChannels.delete(channel);
 
       this.logger.debug('Subscribed to Redis channel', { redisChannel });
     } catch (error: any) {
       this.logger.error('Failed to subscribe to Redis channel', { channel, errorMessage: error && error.message });
-      // Still add to subscribedChannels to mark the attempt
-      this.subscribedChannels.add(channel);
+      // Same reasoning as the deferred-subscribe branch above: a failed
+      // attempt (timeout or Redis error) is NOT a subscription. Mark it
+      // pending so the next 'ready' transition retries it instead of
+      // silently dropping the channel forever.
+      this.pendingChannels.add(channel);
+    }
+  }
+
+  /**
+   * Re-drive channel subscriptions that were deferred (Redis was
+   * unavailable) or that failed outright, once Redis is confirmed ready
+   * again. Hooked from the redisSubscriber 'ready' handler in
+   * setupRedisHealthMonitoring(). Snapshots + clears pendingChannels
+   * first so a subscribe that fails again just re-adds itself, rather
+   * than mutating the set while iterating it.
+   */
+  _redrivePendingChannelSubscriptions(): void {
+    if (this.pendingChannels.size === 0) return;
+    const channels = Array.from(this.pendingChannels);
+    this.pendingChannels.clear();
+    for (const channel of channels) {
+      this.subscribeToRedisChannel(channel).catch((error: any) => {
+        this.logger.error('Failed to re-drive deferred Redis channel subscription', {
+          channel,
+          errorMessage: error && error.message,
+        });
+      });
     }
   }
 
@@ -2024,6 +2069,11 @@ class MessageRouter {
     // DC-PIPELINE-7: drop the peer-receive handler regardless of Redis
     // state so we don't accumulate stale registrations.
     this._unregisterPeerChannelHandler(channel);
+
+    // A channel that was only ever deferred (never actually subscribed)
+    // should not be resurrected by a later redrive once the caller has
+    // asked to unsubscribe.
+    this.pendingChannels.delete(channel);
 
     if (!this.redisSubscriber || !this.subscribedChannels.has(channel)) return;
 
@@ -3030,6 +3080,7 @@ class MessageRouter {
 
     this.localClients.clear();
     this.subscribedChannels.clear();
+    this.pendingChannels.clear();
     this.channelSequences.clear();
     this.channelSequenceLastTouch.clear();
 

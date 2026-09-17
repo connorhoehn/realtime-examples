@@ -231,7 +231,7 @@ describe('MessageRouter — subscribeToRedisChannel timeout (wave20-d1)', () => 
         }
     });
 
-    test('marks channel as attempted even when subscribe hangs past timeout', async () => {
+    test('tracks channel as pending (not falsely subscribed) when subscribe hangs past timeout', async () => {
         jest.useFakeTimers();
         const { router, sub } = makeRouter();
         try {
@@ -241,8 +241,13 @@ describe('MessageRouter — subscribeToRedisChannel timeout (wave20-d1)', () => 
             await jest.advanceTimersByTimeAsync(6_000);
 
             await promise;
-            // The catch block in subscribeToRedisChannel still adds the channel
-            expect(router.subscribedChannels.has('hung-channel')).toBe(true);
+            // Bug fix: a timed-out subscribe attempt must NOT be recorded as
+            // subscribed — that used to permanently block the real subscribe
+            // (the `subscribedChannels.has(channel)` guard short-circuits on
+            // every future call, and nothing ever retried it). It's tracked
+            // as pending instead, so a later Redis 'ready' event re-drives it.
+            expect(router.subscribedChannels.has('hung-channel')).toBe(false);
+            expect(router.pendingChannels.has('hung-channel')).toBe(true);
         } finally {
             jest.useRealTimers();
             router.cleanup().catch(() => {});

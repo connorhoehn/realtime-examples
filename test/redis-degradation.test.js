@@ -314,5 +314,43 @@ describe('MessageRouter Redis Degradation', () => {
                 await messageRouter.subscribeToRedisChannel('test-channel');
             }).not.toThrow();
         });
+
+        // Regression test for a silent, PERMANENT message-loss bug:
+        // subscribeToRedisChannel used to add the channel to
+        // `subscribedChannels` on the deferred-while-unavailable path, even
+        // though it never actually called redisSubscriber.subscribe(). The
+        // `subscribedChannels.has(channel)` guard at the top of the method
+        // then short-circuited forever, so the channel was NEVER actually
+        // subscribed even after Redis came back — clients on that channel
+        // got silence for the rest of the process lifetime, with no error
+        // anywhere.
+        test('a channel deferred during an outage is actually subscribed once Redis becomes ready again', async () => {
+            // Simulate Redis being down when the subscribe is attempted.
+            const error = new Error('Connection refused');
+            error.code = 'ECONNREFUSED';
+            mockRedisSubscriber.emit('error', error);
+            expect(messageRouter.redisAvailable).toBe(false);
+
+            await messageRouter.subscribeToRedisChannel('deferred-channel');
+
+            // It must NOT be recorded as subscribed — that would be a false
+            // positive that permanently blocks the real subscribe.
+            expect(messageRouter.subscribedChannels.has('deferred-channel')).toBe(false);
+            expect(mockRedisSubscriber.subscriptions.has('websocket:route:deferred-channel')).toBe(false);
+
+            // Redis comes back.
+            mockRedisSubscriber.emit('ready');
+            expect(messageRouter.redisAvailable).toBe(true);
+
+            // Let the redrive's async subscribeToRedisChannel() call settle.
+            await Promise.resolve();
+            await Promise.resolve();
+            await new Promise((resolve) => setImmediate(resolve));
+
+            // The channel must now be genuinely subscribed at the Redis
+            // client, and recorded as such — not left in limbo forever.
+            expect(mockRedisSubscriber.subscriptions.has('websocket:route:deferred-channel')).toBe(true);
+            expect(messageRouter.subscribedChannels.has('deferred-channel')).toBe(true);
+        });
     });
 });
