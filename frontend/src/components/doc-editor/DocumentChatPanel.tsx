@@ -59,7 +59,7 @@
 // unanswered. Chat errors carry no channel, so a panel that blamed itself for
 // every one of them would go red when an unrelated share failed.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, QuoteBlock, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
@@ -216,6 +216,7 @@ export interface DocumentChatPanelProps {
  */
 function ForwardFromDocumentChat({
   message,
+  anchor,
   channel,
   viewerId,
   idToken,
@@ -226,6 +227,8 @@ function ForwardFromDocumentChat({
   onDone,
 }: {
   message: ForwardableMessage;
+  /** The Forward button the picker opens against — see the panel's own ref. */
+  anchor: RefObject<HTMLElement | null>;
   channel: string;
   viewerId: string;
   idToken: string | null;
@@ -273,6 +276,7 @@ function ForwardFromDocumentChat({
   return (
     <ForwardMessageDialog
       open
+      anchor={anchor}
       onClose={() => { forwarder.clearError(); onDone(); }}
       destinations={destinations}
       originChannel={channel}
@@ -481,6 +485,10 @@ function RoomChatThreadBody({
    * dialog over the document.
    */
   const [forwardingMessage, setForwardingMessage] = useState<ForwardableMessage | null>(null);
+  // The Forward button the picker hangs off. A ref rather than state: it is
+  // read during the picker's layout, never rendered, so storing it alongside
+  // `forwardingMessage` would re-render the whole panel to move a popover.
+  const forwardAnchor = useRef<HTMLElement | null>(null);
 
   // ---- Membership, and history, watched on the same socket ----------------
   //
@@ -832,7 +840,10 @@ function RoomChatThreadBody({
         })}
         // Which messages offer this is ChatPanel's call — words only, never a
         // card or a notice. This panel only says where they can go.
-        onForwardMessage={(m: ForwardableMessage) => setForwardingMessage(m)}
+        onForwardMessage={(m: ForwardableMessage, trigger: HTMLElement) => {
+          forwardAnchor.current = trigger;
+          setForwardingMessage(m);
+        }}
         // With no messages yet, say what THIS conversation is for — the
         // document's own thread, not the room the reader may have come from
         // (`homeRoomNotice`, above, already covers that distinction once
@@ -874,6 +885,7 @@ function RoomChatThreadBody({
       {forwardingMessage && (
         <ForwardFromDocumentChat
           message={forwardingMessage}
+          anchor={forwardAnchor}
           channel={channel}
           viewerId={viewerId}
           idToken={idToken ?? null}

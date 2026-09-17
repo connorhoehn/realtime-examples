@@ -8,7 +8,10 @@
 //
 // ChatPanel is stubbed down to its `onForwardMessage` seam. Driving the real
 // composite would test the library's gate a second time, in the one place
-// that cannot see it until ui-components ships the prop.
+// that cannot see it until ui-components ships the prop. The stub does render
+// one real BUTTON, though: the picker is a popover anchored to the element the
+// action bar hands back, so a stub that called the handler out of thin air
+// left it with nothing to point at and it rendered nothing at all.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -20,7 +23,9 @@ const h = vi.hoisted(() => ({
   loadHistory: vi.fn(),
   messages: [] as Array<Record<string, unknown>>,
   /** The panel's own `onForwardMessage`, captured off the stubbed ChatPanel. */
-  forward: null as null | ((m: Record<string, unknown>) => void),
+  forward: null as null | ((m: Record<string, unknown>, trigger: HTMLElement) => void),
+  /** What the stub's Forward button hands over when it is clicked. */
+  pending: null as null | Record<string, unknown>,
 }));
 
 // The thread composite, cut down to the one prop this test is about.
@@ -28,9 +33,17 @@ vi.mock('@connorhoehn/ui-components', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    ChatPanel: (p: { onForwardMessage?: (m: Record<string, unknown>) => void; composer?: unknown }) => {
+    ChatPanel: (p: { onForwardMessage?: (m: Record<string, unknown>, trigger: HTMLElement) => void; composer?: unknown }) => {
       h.forward = p.onForwardMessage ?? null;
-      return <div data-testid="chat-panel-stub" />;
+      return (
+        <div data-testid="chat-panel-stub">
+          <button
+            type="button"
+            data-testid="stub-forward"
+            onClick={(e) => p.onForwardMessage?.(h.pending ?? {}, e.currentTarget)}
+          />
+        </div>
+      );
     },
   };
 });
@@ -132,9 +145,16 @@ function renderPanel() {
   return view;
 }
 
+/** The gesture the product actually makes: press Forward on a message. */
+function openPicker(message: Record<string, unknown> = ORIGINAL) {
+  h.pending = message;
+  fireEvent.click(screen.getByTestId('stub-forward'));
+}
+
 beforeEach(() => {
   h.messages = [];
   h.forward = null;
+  h.pending = null;
   h.send.mockClear();
 });
 afterEach(cleanup);
@@ -155,7 +175,7 @@ describe('forwarding from the document conversation', () => {
 
   it('opens on the conversations this person is in, minus this one', () => {
     renderPanel();
-    act(() => { h.forward!(ORIGINAL); });
+    openPicker();
     expect(screen.getByTestId('document-forward-message')).toBeInTheDocument();
     expect(screen.getByText('platform')).toBeInTheDocument();
     expect(screen.getByText('Grace Hopper')).toBeInTheDocument();
@@ -165,13 +185,13 @@ describe('forwarding from the document conversation', () => {
 
   it('says where the message will say it came from', () => {
     renderPanel();
-    act(() => { h.forward!(ORIGINAL); });
+    openPicker();
     expect(screen.getByTestId('document-forward-message-origin')).toHaveTextContent('#design');
   });
 
   it('joins the destination, then posts the message with its original author', async () => {
     renderPanel();
-    act(() => { h.forward!(ORIGINAL); });
+    openPicker();
     fireEvent.click(screen.getByText('platform'));
 
     expect(wire.sendMessage.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -195,7 +215,7 @@ describe('forwarding from the document conversation', () => {
   // Closing on the click would report a delivery nothing has confirmed.
   it('stays open until the destination echoes the message back', async () => {
     renderPanel();
-    act(() => { h.forward!(ORIGINAL); });
+    openPicker();
     fireEvent.click(screen.getByText('platform'));
     await wire.emit({ type: 'chat', action: 'joined', channel: 'room:platform' });
 
@@ -214,7 +234,7 @@ describe('forwarding from the document conversation', () => {
 
   it('keeps the picker open and says why when the gateway refuses', async () => {
     renderPanel();
-    act(() => { h.forward!(ORIGINAL); });
+    openPicker();
     fireEvent.click(screen.getByText('platform'));
     await wire.emit({
       type: 'error',

@@ -341,6 +341,11 @@ function MessagesPageBody() {
   const createChannelAnchor = useRef<HTMLElement | null>(null);
   const addToChatAnchor = useRef<HTMLElement | null>(null);
   const newChatAnchor = useRef<HTMLElement | null>(null);
+  // The Forward button of whichever message was clicked. One ref for a whole
+  // transcript of them, for the same reason as above: only the click that
+  // opens the picker can say which one it came from, and only one is ever
+  // open.
+  const forwardAnchor = useRef<HTMLElement | null>(null);
   // The rail's width survives a reload: collapsing it is a workspace
   // preference, not a per-visit accident.
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
@@ -2876,7 +2881,10 @@ function MessagesPageBody() {
                     // The panel decides WHICH messages offer this — words
                     // only, never a card or a notice; see `onForwardMessage`
                     // in ChatPanel. The page only has to say where it can go.
-                    onForwardMessage={(m: ForwardableMessage) => setForwardingMessage(m)}
+                    onForwardMessage={(m: ForwardableMessage, trigger: HTMLElement) => {
+                      forwardAnchor.current = trigger;
+                      setForwardingMessage(m);
+                    }}
                     composer={
                       <div className="flex flex-col gap-1.5">
                         {replyTo && (
@@ -3205,11 +3213,14 @@ function MessagesPageBody() {
         />
       </Modal>
 
-      {/* Page-level, like the pickers above: the transcript it was opened
-          from keeps scrolling underneath, and a dialog parented to a message
-          row would unmount the moment that row left the window. */}
+      {/* Rendered page-level but ANCHORED to the message's Forward button:
+          a dialog parented to the message row would unmount the moment that
+          row left the window, while the anchor ref survives — and
+          `InlinePopover` re-measures it on every scroll, so the panel rides
+          along with the message instead of being stranded mid-screen. */}
       <ForwardMessageDialog
         open={forwardingMessage !== null}
+        anchor={forwardAnchor}
         onClose={() => { setForwardingMessage(null); forwarder.clearError(); }}
         // The rail's own rows — every conversation this person is in, which
         // is the set the gateway will accept a send into. See the dialog.
