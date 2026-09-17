@@ -727,6 +727,26 @@ function RoomChatThreadBody({
       void runCommand(content, { ...scopeCtx, ...(command?.argument ? { argument: command.argument } : {}) })
         .then((outcome) => {
           if (!outcome) return;
+          // A PRIVATE outcome is never broadcast from here.
+          //
+          // `visibility: 'private'` means "show this to the person who ran it
+          // and nobody else" — MessagesPage keeps it as a local card with
+          // "Post to conversation" and "Dismiss" under it. This panel has no
+          // such card, and every branch below sends straight to the channel,
+          // so an outcome marked private would be published to everyone in
+          // the conversation: the exact opposite of what it asked for.
+          //
+          // No command reachable HERE returns one today — this panel provides
+          // only `/doc` — so this is a guard, not a fix for a live bug. It
+          // exists because adding one line to DOC_PANEL_COMMANDS would
+          // otherwise turn a privacy promise into a broadcast, silently.
+          if (outcome.kind === 'run' && outcome.visibility === 'private') {
+            toastApi?.toast(
+              'That command keeps its result private, which this conversation cannot do yet. Run it from the chat page.',
+              { type: 'error' },
+            );
+            return;
+          }
           if (outcome.kind === 'run') chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
           else if (outcome.kind === 'message') chat.send(outcome.text, { ...(extra ?? {}), ...(outcome.metadata ?? {}) });
           else if (outcome.kind === 'panel') openPanel(outcome.panel);
