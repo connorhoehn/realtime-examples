@@ -159,7 +159,17 @@ function FollowButton({ targetUser, followState, compact = false, onFollowChange
 
   if (followState === 'pending') {
     return (
-      <Button size={size} variant="secondary" className="min-w-[88px]" disabled aria-label={`Follow ${targetUser.displayName}`}>
+      <Button
+        size={size}
+        variant="secondary"
+        className="min-w-[88px]"
+        disabled
+        // Named for the STATE, not the action. "Follow Alice Chen, dimmed" is
+        // what a disabled control that is merely unavailable sounds like; this
+        // one is working.
+        aria-label={`Following ${targetUser.displayName}, in progress`}
+        data-testid="follow-button-pending"
+      >
         Following…
       </Button>
     );
@@ -802,9 +812,24 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
 
   // Derive follow states from live following array
   const followingIds = new Set(following.map(u => u.userId));
+  // Who has a follow/unfollow in flight right now.
+  //
+  // `FollowButton` has always had a `pending` branch — a disabled "Following…"
+  // — and nothing ever produced that state: `followStates` was derived purely
+  // from the server lists, so it only ever said following or not-following.
+  // The button therefore stayed enabled and unchanged from the press until the
+  // round-trip finished and the lists refetched. Press it twice on a slow
+  // connection and the second request is answered 409 "Already following",
+  // which is an error message for doing nothing wrong.
+  const [inFlight, setInFlight] = useState<ReadonlySet<string>>(() => new Set());
+
   const followStates: Record<string, FollowState> = {};
   [...followers, ...following, ...friends].forEach(u => {
-    followStates[u.userId] = followingIds.has(u.userId) ? 'following' : 'not-following';
+    // In flight beats both: it is the only one of the three that is about
+    // what is happening rather than what is stored.
+    followStates[u.userId] = inFlight.has(u.userId)
+      ? 'pending'
+      : followingIds.has(u.userId) ? 'following' : 'not-following';
   });
 
   // Optional: this panel renders in tests without a provider.
@@ -820,7 +845,9 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
   const [formError, setFormError] = useState<string | null>(null);
 
   const handleFollowChange = async (userId: string, newState: FollowState) => {
+    if (inFlight.has(userId)) return;
     setFormError(null);
+    setInFlight((prev) => new Set(prev).add(userId));
     try {
       if (newState === 'following' || newState === 'pending') {
         await follow(userId);
@@ -829,6 +856,12 @@ export function SocialPanel({ idToken, onMessage }: { idToken: string | null; on
       }
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Follow action failed');
+    } finally {
+      setInFlight((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
     }
   };
 
