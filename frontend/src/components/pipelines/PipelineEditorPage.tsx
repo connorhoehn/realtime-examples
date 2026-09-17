@@ -1573,8 +1573,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             // monotonic version bump that marks the current draft live/runnable.
             // (Tagging + deploying a specific version is a separate, future flow.)
             if (!canPublish) return;
-            publish();
-            toast('Pipeline published', { type: 'success' });
+            // Wait for the answer before claiming one. This used to fire the
+            // success toast the instant publish was CALLED, so a refusal —
+            // a validation gate, a version conflict, a dead server — still told
+            // the operator their pipeline was live.
+            void publish().then((outcome) => {
+              if (outcome.ok) {
+                toast('Pipeline published', { type: 'success' });
+              } else {
+                toast(outcome.reason, { type: 'error', durationMs: 8000 });
+              }
+            });
           }}
           title={
             !hasUnpublishedChanges

@@ -52,6 +52,11 @@ const HISTORY_LIMIT = 50;
 // Types
 // ---------------------------------------------------------------------------
 
+/** What happened when a publish was attempted. */
+export type PublishOutcome =
+  | { ok: true }
+  | { ok: false; reason: string };
+
 /** Why an autosave did not land. */
 export interface SaveError {
   kind: 'conflict' | 'failed';
@@ -81,7 +86,16 @@ export interface PipelineEditorValue {
     updates: Array<{ id: string; position: { x: number; y: number } }>,
   ) => void;
   save: () => void;
-  publish: () => void;
+  /**
+   * Publish the current draft.
+   *
+   * Resolves with the outcome rather than returning void: the caller used to
+   * fire a "Pipeline published" toast the instant this was CALLED, so a refused
+   * publish — a validation gate, a version conflict, a dead server — still told
+   * the operator their pipeline was live. Publishing is what makes a pipeline
+   * runnable; being wrong about it is worse than being silent about it.
+   */
+  publish: () => Promise<PublishOutcome>;
   revert: () => void;
   undo: () => void;
   redo: () => void;
@@ -737,14 +751,14 @@ export function PipelineEditorProvider({
       });
   }, [definition, pipelineId]);
 
-  const publish = useCallback((): void => {
-    if (!definition) return;
+  const publish = useCallback(async (): Promise<PublishOutcome> => {
+    if (!definition) return { ok: false, reason: 'No pipeline loaded.' };
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
     }
     const defId = definition.id;
-    const doPublish = async () => {
+    const doPublish = async (): Promise<PublishOutcome> => {
       if (dirty) {
         try {
           // Flush the current draft before publishing.
@@ -757,20 +771,30 @@ export function PipelineEditorProvider({
             const latest = await loadPipeline(pipelineId);
             if (latest) setDefinition(latest);
             setDirty(false);
-            return;
+            return {
+              ok: false,
+              reason: 'Someone else saved while you were publishing. The pipeline reloaded — check it, then publish again.',
+            };
           }
           throw err;
         }
       }
       const published = await publishPipelineStorage(defId);
       if (published) setDefinition(published);
+      return { ok: true };
     };
-    doPublish().catch((err) => {
-      // The Publish button is already validation-gated, but the storage layer
-      // now enforces the same gate (PublishBlockedError) — surface refusals
-      // in the console instead of an unhandled rejection PAGEERROR.
+    try {
+      return await doPublish();
+    } catch (err) {
+      // The Publish button is validation-gated and the storage layer enforces
+      // the same gate (PublishBlockedError), but a refusal still has to reach
+      // the operator rather than only the console.
       console.warn('[pipeline-editor] publish failed:', err);
-    });
+      return {
+        ok: false,
+        reason: err instanceof Error ? err.message : 'The pipeline could not be published.',
+      };
+    }
   }, [definition, dirty, pipelineId]);
 
   const revert = useCallback((): void => {

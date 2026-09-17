@@ -124,6 +124,22 @@ export async function publishPipelineRemote(id: string): Promise<PipelineDefinit
     credentials: 'include',
   });
   if (res.status === 404) return null;
+  if (res.status === 422) {
+    // platform-api's structural gate refused it. The response names every
+    // problem it found, and those sentences are the whole point of the gate —
+    // "publishPipelineRemote failed (422)" tells an operator nothing.
+    const body = (await res.json().catch(() => ({}))) as {
+      validation?: { errors?: Array<{ message?: string }> };
+    };
+    const reasons = (body.validation?.errors ?? [])
+      .map((e) => e.message)
+      .filter((m): m is string => typeof m === 'string' && m.length > 0);
+    throw new Error(
+      reasons.length > 0
+        ? `The server refused to publish this pipeline: ${reasons.join(' ')}`
+        : 'The server refused to publish this pipeline because its shape is not valid.',
+    );
+  }
   if (!res.ok) throw new Error(`publishPipelineRemote failed (${res.status})`);
   return (await res.json()) as PipelineDefinition;
 }
