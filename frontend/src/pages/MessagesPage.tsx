@@ -62,7 +62,7 @@ import {
   runPanelFullPagePath,
 } from '../chat/sidePanels';
 import { isWhiteboardDocument } from '../chat/whiteboard';
-import { channelDisplayName, roomNameIndex } from '../chat/roomNames';
+import { channelDisplayName, roomNameIndex, roomSlugOf } from '../chat/roomNames';
 import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
@@ -72,7 +72,7 @@ import {
   ActivityIcon, AtIcon, Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
-  Banner, Button, HangoutPreJoinShell, Modal,
+  Banner, Button, ConfirmDialog, HangoutPreJoinShell, Input, Modal,
   ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import {
@@ -101,6 +101,7 @@ import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
+import { updateRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { SplitPane } from '@connorhoehn/ui-components';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
@@ -523,6 +524,63 @@ function MessagesPageBody() {
     (channel: string) => channelDisplayName(channel, roomNames),
     [roomNames],
   );
+  /**
+   * Which rows may be renamed, answered per row.
+   *
+   * Only a ROOM has a name of its own — a DM is named by the people in it and
+   * a plain channel has no record behind it to rename — and of those, only
+   * the room's owner may, which is what the server enforces (`assertOwner`).
+   * Offering the row to anyone else would be a menu item that 403s.
+   */
+  const roomsBySlug = useMemo(() => {
+    const m = new Map<string, { slug: string; name: string; createdBy?: string }>();
+    for (const r of (hangoutForRooms?.hangoutRooms?.rooms ?? []) as Array<{ slug?: string; name?: string; createdBy?: string }>) {
+      if (r.slug) m.set(r.slug, { slug: r.slug, name: r.name ?? r.slug, createdBy: r.createdBy });
+    }
+    return m;
+  }, [hangoutForRooms?.hangoutRooms?.rooms]);
+  const canRenameChannel = useCallback((channel: string) => {
+    const slug = roomSlugOf(channel);
+    if (!slug) return false;
+    const room = roomsBySlug.get(slug);
+    return !!room && room.createdBy === identity.userId;
+  }, [roomsBySlug, identity.userId]);
+  /** The room being renamed, or null. Holds the slug, not the channel. */
+  const [renameSlug, setRenameSlug] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [renameBusy, setRenameBusy] = useState(false);
+  const openRename = useCallback((channel: string) => {
+    const slug = roomSlugOf(channel);
+    if (!slug) return;
+    setRenameSlug(slug);
+    setRenameDraft(roomsBySlug.get(slug)?.name ?? slug);
+  }, [roomsBySlug]);
+  const submitRename = useCallback(async () => {
+    if (!renameSlug) return;
+    const name = renameDraft.trim();
+    // Same floor the server applies, checked here so an empty box does not
+    // cost a round trip to be told what the button could have said.
+    if (!name) return;
+    setRenameBusy(true);
+    try {
+      await updateRoom(
+        { baseUrl: PLATFORM_API_URL, getAuthToken: () => identity.idToken ?? '' },
+        renameSlug,
+        { name },
+      );
+      // Refetch rather than trusting an echo. `useHangoutRooms` CAN patch its
+      // list in place from a `room.updated` frame, but only when it was given
+      // a `ws` subscriber — and this app does not give it one, so the rename
+      // landed on the server and the rail went on showing the old name.
+      // Checked in the browser, which is the only place that gap is visible.
+      await hangoutForRooms?.hangoutRooms?.refetch?.();
+      setRenameSlug(null);
+    } catch (err) {
+      toastApi?.toast(err instanceof Error ? err.message : 'Could not rename the channel', { type: 'error' });
+    } finally {
+      setRenameBusy(false);
+    }
+  }, [renameSlug, renameDraft, identity.idToken, toastApi, hangoutForRooms?.hangoutRooms]);
 
   // When each room was last alive, so a channel row carries a time the way a
   // DM row does and the rail's recency sort has something to sort rooms by.
@@ -2501,6 +2559,8 @@ function MessagesPageBody() {
         conversations={visibleItems}
         onTogglePin={(channel, next) => applyConversationPatch(channel, { pinned: next })}
         onToggleMute={(channel, next) => applyConversationPatch(channel, { muted: next })}
+        onRename={openRename}
+        canRename={(item) => canRenameChannel(item.channel)}
         // The boundary is the LAST MESSAGE's timestamp, not `now`. "Mark as
         // unread" means "I have not read that message", so the line has to
         // fall above it — a boundary stamped now sits after everything in the
@@ -3189,6 +3249,36 @@ function MessagesPageBody() {
                       </div>
                     }
                   />
+                  <ConfirmDialog
+                    open={renameSlug !== null}
+                    title="Rename this channel"
+                    confirmLabel={renameBusy ? 'Renaming…' : 'Rename'}
+                    confirmDisabled={renameBusy || !renameDraft.trim()}
+                    onConfirm={() => { void submitRename(); }}
+                    onCancel={() => setRenameSlug(null)}
+                  >
+                    <label htmlFor="rename-channel-name" className="mb-1 block text-sm text-text-primary">
+                      Name
+                    </label>
+                    <Input
+                      id="rename-channel-name"
+                      value={renameDraft}
+                      onChange={(e) => setRenameDraft(e.target.value.slice(0, 100))}
+                      placeholder="Channel name"
+                      maxLength={100}
+                      data-testid="rename-channel-input"
+                    />
+                    {/* The address does not move. Teams and Slack both keep
+                        the slug when the name changes, and so does the server
+                        — `updateRoom` is keyed by roomId and its update
+                        expression has no `slug` field — so every link anyone
+                        already holds keeps working. Said out loud because
+                        "will this break the URL I shared?" is the reason
+                        people do not press Rename. */}
+                    <p className="mt-2 mb-0 text-xs text-text-tertiary" data-testid="rename-channel-note">
+                      Links to #{renameSlug} keep working — only the name changes.
+                    </p>
+                  </ConfirmDialog>
                   <AddToChatDialog
                     open={addToChat.open}
                     anchor={addToChatAnchor}
