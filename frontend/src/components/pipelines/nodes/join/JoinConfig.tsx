@@ -23,16 +23,46 @@ const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors
 const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
 const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
 
+// Written from the executor's own firing predicate and merge, because the
+// question these settings actually raise is what happens to the branches that
+// did not arrive, and what happens when two of them set the same key. The old
+// hints answered neither — and `array-collect` named a context key,
+// `joinInputs`, that the executor has never written.
 const MODE_OPTIONS: Array<{ value: JoinMode; label: string; hint: string }> = [
-  { value: 'all',    label: 'All',     hint: 'Wait for every input.' },
-  { value: 'any',    label: 'Any',     hint: 'Fire on the first input.' },
-  { value: 'n_of_m', label: 'N of M',  hint: 'Fire after N inputs.' },
+  {
+    value: 'all',
+    label: 'All',
+    hint: 'Waits for every branch wired in to report. A branch that fails still counts as reported, so one failure cannot hang the join.',
+  },
+  {
+    value: 'any',
+    label: 'Any',
+    hint: 'Fires on the first branch to succeed and does not wait for the rest. If every branch reports and all of them failed, it fires anyway so the failure is visible.',
+  },
+  {
+    value: 'n_of_m',
+    label: 'N of M',
+    hint: 'Fires once N branches have succeeded. Gives up as soon as too few are left for N to be reachable.',
+  },
 ];
 
+// Only the branches that SUCCEEDED are merged, whichever strategy is chosen.
 const STRATEGY_OPTIONS: Array<{ value: JoinMergeStrategy; label: string; hint: string }> = [
-  { value: 'deep-merge',        label: 'Deep merge',        hint: 'Recursively merge input objects.' },
-  { value: 'array-collect',     label: 'Array collect',     hint: 'Writes inputs to context.joinInputs[].' },
-  { value: 'last-writer-wins',  label: 'Last writer wins',  hint: 'Most recent input replaces prior.' },
+  {
+    value: 'deep-merge',
+    label: 'Deep merge',
+    hint: 'Combines the branches key by key, descending into nested objects. When two set the same key, the later branch wins.',
+  },
+  {
+    value: 'array-collect',
+    label: 'Array collect',
+    hint: 'Keeps the branches separate as a list at context.joined — nothing is overwritten, and you index into it downstream.',
+  },
+  {
+    value: 'last-writer-wins',
+    label: 'Last writer wins',
+    hint: 'Top-level keys only: each branch replaces the whole value the one before it set. Simplest, and loses nested detail.',
+  },
 ];
 
 export default function JoinConfig({ data, onChange }: JoinConfigProps) {
@@ -71,15 +101,24 @@ export default function JoinConfig({ data, onChange }: JoinConfigProps) {
         </div>
 
         {data.mode === 'n_of_m' && (
-          <div style={{ marginTop: 8, display: 'flex', alignItems: 'center', gap: 8 }}>
-            <label style={{ ...labelStyle, fontSize: 11 }}>N</label>
-            <input
-              type="number"
-              min={1}
-              style={{ ...fieldStyle, width: 80 }}
-              value={data.n ?? 1}
-              onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-            />
+          <div style={{ marginTop: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <label style={{ ...labelStyle, fontSize: 11 }}>N</label>
+              <input
+                type="number"
+                min={1}
+                style={{ ...fieldStyle, width: 80 }}
+                value={data.n ?? 1}
+                onChange={(e) => onChange({ n: Math.max(1, parseInt(e.target.value, 10) || 1) })}
+              />
+            </div>
+            {/* A lone "N" next to a number box says nothing about what it
+                counts, and M is never named anywhere on the panel. */}
+            <div style={helpStyle}>
+              How many branches must succeed before this join fires. M is the
+              number of branches wired into it — set N higher than that and the
+              executor treats it as all of them.
+            </div>
           </div>
         )}
       </div>
