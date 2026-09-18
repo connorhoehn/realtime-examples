@@ -94,9 +94,20 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
           onChange={(e) => onChange({ outputKey: e.target.value || undefined })}
           placeholder="activeItems"
         />
+        {/* Both halves checked against the executor's own merge. The second
+            sentence is the one that matters: "merges into root context" is
+            true only for a plain object, and a transform that returns a list
+            is the ordinary case for this node. Without a key, that list is
+            reachable only at context.steps.<id>, and whoever wrote
+            {{ context.activeItems }} downstream gets nothing back. */}
         <div style={helpStyle}>
-          If set, writes to context.{data.outputKey || 'outputKey'}.
-          Otherwise merges into root context.
+          {data.outputKey
+            ? `Writes the result to context.${data.outputKey}.`
+            : 'With no key, an object result merges into the root context — but a list or a single value does not, and is reachable only at context.steps.<this step>. Name a key if the result is not an object.'}
+        </div>
+        <div style={helpStyle}>
+          Either way the result is always recorded at context.steps.
+          {'<this step>'}.
         </div>
       </div>
 
