@@ -537,8 +537,15 @@ function getInitialMode(): ViewMode | null {
  * reader chooses. A diagram has no gutter at all, so for it this is the one
  * dock there is.
  *
- * Nothing renders until the call is docked here — no dashed prompt, no
- * reserved band. The offer is in the widget's menu, not on the page.
+ * Nothing renders while the page is just sitting there — no reserved band.
+ * The offer appears only while a call is actually being dragged, as the
+ * `ghost` below; the rest of the time this is invisible.
+ *
+ * It used to say the offer was "in the widget's menu, not on the page". The
+ * widget has no such menu — it has a drag handle — and the ghost three lines
+ * down is the offer. A comment that contradicts the code under it is worse
+ * than none: it cost a debugging session that concluded, from the comment,
+ * that docking a call into a document was unreachable.
  */
 export function DocumentBottomRowDock() {
   const { session, registerDockTarget, activeDockId, dockTo, dockDragging } = useActiveSessionSafe();
