@@ -24,6 +24,13 @@ export interface ConversationRow {
   mutedUntil?: string | null;
   /** ISO: they marked it unread from this message onwards. */
   unreadFrom?: string | null;
+  /**
+   * A heading this person filed the thread under, their own — the Slack/Teams
+   * "custom section". Absent or null means the default grouping (Direct
+   * messages / Channels). Per person like `pinned`: how you file a channel is
+   * invisible to everyone else in it.
+   */
+  section?: string | null;
 }
 
 /** What a person can change about a conversation of theirs. */
@@ -32,6 +39,8 @@ export interface ConversationStatePatch {
   muted?: boolean;
   mutedUntil?: string | null;
   unreadFrom?: string | null;
+  /** A heading to file it under, or null to go back to the default grouping. */
+  section?: string | null;
 }
 
 /** True while `mutedUntil` is still in the future. */
@@ -137,6 +146,7 @@ export function useConversations(idToken: string | null): {
               ? { mutedUntil: patch.muted ? new Date(Date.now() + 100 * 365 * 24 * 3600_000).toISOString() : null }
               : {}),
           ...(patch.unreadFrom !== undefined ? { unreadFrom: patch.unreadFrom } : {}),
+          ...(patch.section !== undefined ? { section: patch.section } : {}),
         }
       : c)));
     try {

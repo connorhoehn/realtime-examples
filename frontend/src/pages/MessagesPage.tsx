@@ -582,6 +582,35 @@ function MessagesPageBody() {
     }
   }, [renameSlug, renameDraft, identity.idToken, toastApi, hangoutForRooms?.hangoutRooms]);
 
+  // ── Filing a conversation under a heading of your own ────────────────
+  //
+  // Per person and per conversation, stored on the row the gateway already
+  // keeps at (userId, channel) — so two people in one channel file it
+  // differently and neither sees the other's arrangement.
+  const [sectionChannel, setSectionChannel] = useState<string | null>(null);
+  const [sectionDraft, setSectionDraft] = useState('');
+  const openSectionPicker = useCallback((channel: string) => {
+    setSectionChannel(channel);
+    setSectionDraft(conversationState.get(channel)?.section ?? '');
+  }, [conversationState]);
+  /** The headings this person already uses, so the picker suggests rather than interrogates. */
+  const existingSections = useMemo(() => {
+    const names = new Set<string>();
+    for (const row of conversationState.values()) {
+      const name = (row.section ?? '').trim();
+      if (name) names.add(name);
+    }
+    return [...names].sort((a2, b2) => a2.localeCompare(b2));
+  }, [conversationState]);
+  const submitSection = useCallback(() => {
+    if (!sectionChannel) return;
+    const name = sectionDraft.trim();
+    // Empty means "back to the default grouping", which the gateway spells
+    // `null` — it REMOVEs the attribute rather than storing "".
+    void applyConversationPatch(sectionChannel, { section: name || null });
+    setSectionChannel(null);
+  }, [sectionChannel, sectionDraft, applyConversationPatch]);
+
   // When each room was last alive, so a channel row carries a time the way a
   // DM row does and the rail's recency sort has something to sort rooms by.
   const roomActivityAt = useMemo(() => {
@@ -687,6 +716,8 @@ function MessagesPageBody() {
       live: liveChannels.has(channel),
       pinned: conversationState.get(channel)?.pinned === true,
       muted: isMuted(conversationState.get(channel) ?? {}),
+      // The heading this person filed it under, theirs alone.
+      section: conversationState.get(channel)?.section ?? null,
     });
     const rows: ConversationItem[] = namedChannels.map((channel) => ({
       channel,
@@ -703,6 +734,7 @@ function MessagesPageBody() {
       mentioned: (mentionsByChannel.get(channel) ?? 0) > 0,
       live: liveChannels.has(channel),
       pinned: conversationState.get(channel)?.pinned === true,
+      section: conversationState.get(channel)?.section ?? null,
       muted: isMuted(conversationState.get(channel) ?? {}),
     }));
     // The conversations index now records channel traffic too (for recency
@@ -2561,6 +2593,7 @@ function MessagesPageBody() {
         onToggleMute={(channel, next) => applyConversationPatch(channel, { muted: next })}
         onRename={openRename}
         canRename={(item) => canRenameChannel(item.channel)}
+        onSetSection={openSectionPicker}
         // The boundary is the LAST MESSAGE's timestamp, not `now`. "Mark as
         // unread" means "I have not read that message", so the line has to
         // fall above it — a boundary stamped now sits after everything in the
@@ -3277,6 +3310,36 @@ function MessagesPageBody() {
                         people do not press Rename. */}
                     <p className="mt-2 mb-0 text-xs text-text-tertiary" data-testid="rename-channel-note">
                       Links to #{renameSlug} keep working — only the name changes.
+                    </p>
+                  </ConfirmDialog>
+                  <ConfirmDialog
+                    open={sectionChannel !== null}
+                    title="Move to a section"
+                    confirmLabel={sectionDraft.trim() ? 'Move' : 'Remove from section'}
+                    onConfirm={submitSection}
+                    onCancel={() => setSectionChannel(null)}
+                  >
+                    <label htmlFor="conversation-section-name" className="mb-1 block text-sm text-text-primary">
+                      Section
+                    </label>
+                    <Input
+                      id="conversation-section-name"
+                      value={sectionDraft}
+                      onChange={(e) => setSectionDraft(e.target.value.slice(0, 60))}
+                      placeholder="Work, Reading, Squad…"
+                      maxLength={60}
+                      list="conversation-sections"
+                      data-testid="conversation-section-input"
+                    />
+                    {/* The headings already in use, offered rather than asked
+                        for: the second thread you file belongs in a section
+                        that exists, and retyping it from memory is how you end
+                        up with "Work" and "work". */}
+                    <datalist id="conversation-sections">
+                      {existingSections.map((name) => <option key={name} value={name} />)}
+                    </datalist>
+                    <p className="mt-2 mb-0 text-xs text-text-tertiary" data-testid="conversation-section-note">
+                      Only you see this. Clear the box to move it back to the default groups.
                     </p>
                   </ConfirmDialog>
                   <AddToChatDialog
