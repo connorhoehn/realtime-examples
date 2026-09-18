@@ -11,6 +11,7 @@
 // With SKIP_AUTH=true the backend sets req.user = { sub: 'dev-user' }
 // automatically — no Authorization header needed for local dev.
 
+import { normaliseDefinition, normaliseDefinitions } from './normaliseDefinition';
 import type { PipelineDefinition, ValidationIssue } from '../../../types/pipeline';
 import {
   cachePipelineLocally,
@@ -53,7 +54,9 @@ export async function listPipelinesFullRemote(): Promise<PipelineDefinition[]> {
   checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`listPipelinesRemote failed (${res.status})`);
   const body = (await res.json()) as { pipelines: PipelineDefinition[] };
-  return body.pipelines ?? [];
+  // Repaired on the way in — see normaliseDefinition. The stats and cost pages
+  // read `node.data.type` off these straight away.
+  return normaliseDefinitions(body.pipelines ?? []);
 }
 
 export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
@@ -76,7 +79,7 @@ export async function loadPipelineRemote(id: string): Promise<PipelineDefinition
   if (res.status === 404) return null;
   checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`loadPipelineRemote failed (${res.status})`);
-  return (await res.json()) as PipelineDefinition;
+  return normaliseDefinition((await res.json()) as PipelineDefinition);
 }
 
 /**
@@ -105,7 +108,7 @@ export async function savePipelineRemote(def: PipelineDefinition): Promise<Pipel
     throw new VersionConflictError(body.currentVersion ?? 0);
   }
   if (!res.ok) throw new Error(`savePipelineRemote failed (${res.status})`);
-  return (await res.json()) as PipelineDefinition;
+  return normaliseDefinition((await res.json()) as PipelineDefinition);
 }
 
 export async function deletePipelineRemote(id: string): Promise<void> {
@@ -141,7 +144,7 @@ export async function publishPipelineRemote(id: string): Promise<PipelineDefinit
     );
   }
   if (!res.ok) throw new Error(`publishPipelineRemote failed (${res.status})`);
-  return (await res.json()) as PipelineDefinition;
+  return normaliseDefinition((await res.json()) as PipelineDefinition);
 }
 
 // ---------------------------------------------------------------------------

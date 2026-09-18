@@ -8,6 +8,7 @@
 //   ws_pipelines_v1_index          — PipelineIndexEntry[] for list views
 
 import Ajv from 'ajv';
+import { normaliseDefinition } from './normaliseDefinition';
 import type { ValidateFunction } from 'ajv';
 import pipelineSchema from '@schemas/pipeline.schema.json';
 import type {
@@ -131,7 +132,7 @@ export function loadPipeline(id: string): PipelineDefinition | null {
   try {
     const raw = localStorage.getItem(pipelineKey(id));
     if (!raw) return null;
-    return JSON.parse(raw) as PipelineDefinition;
+    return normaliseDefinition(JSON.parse(raw) as PipelineDefinition);
   } catch {
     return null;
   }
