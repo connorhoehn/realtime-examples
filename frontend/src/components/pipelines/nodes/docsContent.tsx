@@ -36,7 +36,7 @@ const docsContent: Record<NodeType, ReactNode> = {
       </ul>
 
       <h4>Wiring</h4>
-      <p>One output handle <code>out</code> that fires downstream with <code>{'{ trigger, payload }'}</code> as the initial context.</p>
+      <p>One output handle <code>out</code>. The initial context is the trigger payload itself — the executor returns it as the step&apos;s output, and an object output merges into the root — not a wrapper around it.</p>
     </>
   ),
 
@@ -55,7 +55,7 @@ const docsContent: Record<NodeType, ReactNode> = {
       </ul>
 
       <h4>Prompt templates</h4>
-      <p>Interpolate with <code>{'{{ context.steps.X.output }}'}</code> or any dotted path into the run context.</p>
+      <p>Interpolate with <code>{'{{ context.steps.X }}'}</code> — a step&apos;s output IS the value under its id, with no <code>.output</code> level — or any dotted path into the run context.</p>
 
       <h4>Streaming</h4>
       <p>Toggle on to emit <code>pipeline.llm.token</code> events as text arrives; off for a single response.</p>
@@ -117,7 +117,7 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Branches the flow based on a boolean expression evaluated over context.</p>
 
       <h4>Expression language</h4>
-      <p>JSONPath lookups combined with booleans and comparisons, e.g. <code>$.llm.output.sentiment == "positive"</code> or <code>$.score &gt; 0.8 &amp;&amp; $.reviewed</code>.</p>
+      <p>JSONPath lookups combined with booleans and comparisons, e.g. <code>$.steps.classify.sentiment == "positive"</code> or <code>$.score &gt; 0.8 &amp;&amp; $.reviewed</code>. There is no <code>.output</code> level: a step&apos;s output sits directly under its id, and an object output is also merged into the root.</p>
 
       <h4>Wiring</h4>
       <p>Two output handles: <code>true</code> and <code>false</code>. Connected branches run; unconnected branches are skipped and their step is marked <code>skipped</code>.</p>
@@ -262,7 +262,7 @@ const docsContent: Record<NodeType, ReactNode> = {
       <ul>
         <li>
           <code>itemsPath</code> <strong>(required)</strong> — JSONPath into context
-          resolving to an array (e.g. <code>$.steps.visionAnalyze.output.extracted.regions</code>).
+          resolving to an array (e.g. <code>$.steps.visionAnalyze.extracted.regions</code>).
         </li>
         <li>
           <code>itemAlias</code> — per-arm context key; defaults to <code>item</code>.
@@ -541,25 +541,25 @@ const docsContent: Record<NodeType, ReactNode> = {
   'image:vision-classify': (
     <>
       <h4>What it does</h4>
-      <p>Classify an image into one of a provided label set via a multimodal LLM (default: Haiku). Returns <code>{'{ label, confidence }'}</code> in <code>output.extracted</code>.</p>
+      <p>Classify an image into one of a provided label set via a multimodal LLM (default: Haiku). Returns <code>{'{ label, confidence }'}</code> in <code>extracted</code>.</p>
     </>
   ),
   'image:vision-describe': (
     <>
       <h4>What it does</h4>
-      <p>Generate a natural-language caption of an image via a multimodal LLM (default: Haiku). Returns <code>{'{ caption }'}</code> in <code>output.extracted</code>.</p>
+      <p>Generate a natural-language caption of an image via a multimodal LLM (default: Haiku). Returns the answer as <code>caption</code>. This is the one vision step with no schema, so there is no <code>extracted</code> field — use Classify or Tag when something downstream has to branch on the result.</p>
     </>
   ),
   'image:vision-tag': (
     <>
       <h4>What it does</h4>
-      <p>Extract a ranked tag set from an image via a multimodal LLM (default: Haiku). Optionally constrained to a candidate vocabulary. Returns <code>{'{ tags: string[] }'}</code> in <code>output.extracted</code>.</p>
+      <p>Extract a ranked tag set from an image via a multimodal LLM (default: Haiku). Optionally constrained to a candidate vocabulary. Returns <code>{'{ tags: string[] }'}</code> in <code>extracted</code>.</p>
     </>
   ),
   'image:vision-extract-text': (
     <>
       <h4>What it does</h4>
-      <p>Extract text from an image (OCR) via a multimodal LLM (default: Sonnet for accuracy). Returns <code>{'{ text, lines }'}</code> in <code>output.extracted</code>.</p>
+      <p>Extract text from an image (OCR) via a multimodal LLM (default: Sonnet for accuracy). Returns <code>{'{ text, lines }'}</code> in <code>extracted</code>.</p>
     </>
   ),
 
