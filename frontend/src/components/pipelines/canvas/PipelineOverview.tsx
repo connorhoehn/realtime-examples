@@ -129,6 +129,42 @@ const emptyStyle: CSSProperties = {
  * definition that uses it, and it does not have to happen before the rail
  * stops making things up.
  */
+/** The "if true" / "on failure" tag beside a step that sits on a branch. */
+const branchTagStyle: CSSProperties = {
+  marginLeft: 6,
+  padding: '1px 6px',
+  borderRadius: 999,
+  border: `1px solid ${colors.border}`,
+  background: colors.surfacePanel,
+  color: colors.textSecondary,
+  fontSize: 10,
+  fontWeight: 600,
+  whiteSpace: 'nowrap',
+};
+
+/**
+ * The second line of a step row: what tells this step apart from the next one
+ * of the same kind.
+ *
+ * It used to be the node id, which is fine for a seeded pipeline whose ids are
+ * words — `read`, `apply` — and useless for anything made in the app, where the
+ * id is a UUID. Content Moderation showed two Actions distinguished only by
+ * `71f87995-…` and `adc992b0-…`, which answers nothing anyone would ask.
+ *
+ * An authored label first, then the kind, which at least separates an
+ * `image:crop` from an `image:resize`. A UUID is never shown: it is not an
+ * answer to "which step is this".
+ */
+function subtitleFor(node: PipelineNode): string {
+  const label = (node.data as { label?: unknown } | undefined)?.label;
+  if (typeof label === 'string' && label.trim()) return label.trim();
+  // A namespaced kind adds something the title does not — the title says
+  // "Crop", this says `image:crop`. A built-in does not: "Action" over
+  // "action" is the same word twice, so it stays blank.
+  if (node.type?.includes(':')) return node.type;
+  return '';
+}
+
 function describeTrigger(node: PipelineNode | undefined): string {
   if (!node) return 'No trigger — this pipeline cannot start on its own.';
   const data = node.data as TriggerNodeData & { label?: unknown };
@@ -199,6 +235,37 @@ export default function PipelineOverview({
     [definition],
   );
 
+  /**
+   * Which branch a step sits on, when it sits on one.
+   *
+   * A flat numbered list is a lie about a branching pipeline. Content
+   * Moderation reads "4 Condition, 5 Action, 6 Action" — and 5 and 6 are not
+   * consecutive steps, they are the two SIDES of step 4. On the panel whose
+   * whole job is to convey shape, that was the one thing it got wrong.
+   *
+   * Only the handle carries this. `true`/`false` on a condition,
+   * `branch-N` on a fork, `approved`/`rejected` on an approval, `error`
+   * anywhere — a step reached by a plain `out` edge is not on a branch and
+   * gets nothing, so the common linear pipeline reads exactly as before.
+   */
+  const branchByNode = useMemo(() => {
+    const out = new Map<string, string>();
+    if (!definition) return out;
+    for (const edge of definition.edges) {
+      const handle = edge.sourceHandle;
+      if (!handle || handle === 'out' || handle.startsWith('in')) continue;
+      if (handle === 'true') out.set(edge.target, 'if true');
+      else if (handle === 'false') out.set(edge.target, 'if false');
+      else if (handle === 'approved') out.set(edge.target, 'if approved');
+      else if (handle === 'rejected') out.set(edge.target, 'if rejected');
+      else if (handle === 'error') out.set(edge.target, 'on failure');
+      else if (/^branch-\d+$/.test(handle)) {
+        out.set(edge.target, `branch ${Number(handle.slice('branch-'.length)) + 1}`);
+      } else out.set(edge.target, handle);
+    }
+    return out;
+  }, [definition]);
+
   const trigger = useMemo(
     () => definition?.nodes.find((n) => n.type === 'trigger'),
     [definition],
@@ -257,6 +324,7 @@ export default function PipelineOverview({
               if (!node) return null;
               const meta = metaFor(node.type);
               const issueHere = issues.find((i) => i.nodeId === id);
+              const branch = branchByNode.get(id);
               return (
                 <li key={id}>
                   <button
@@ -268,7 +336,16 @@ export default function PipelineOverview({
                     <span style={ordinalStyle}>{index + 1}</span>
                     <span aria-hidden="true">{meta.icon}</span>
                     <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'block', fontWeight: 550 }}>{meta.name}</span>
+                      <span style={{ display: 'block', fontWeight: 550 }}>
+                        {meta.name}
+                        {branch ? (
+                          // Says this step is a SIDE of the one that branched,
+                          // not the step after it.
+                          <span style={branchTagStyle} data-testid={`overview-branch-${id}`}>
+                            {branch}
+                          </span>
+                        ) : null}
+                      </span>
                       <span
                         style={{
                           display: 'block',
@@ -279,7 +356,7 @@ export default function PipelineOverview({
                           whiteSpace: 'nowrap',
                         }}
                       >
-                        {id}
+                        {subtitleFor(node)}
                       </span>
                     </span>
                     {issueHere ? (
