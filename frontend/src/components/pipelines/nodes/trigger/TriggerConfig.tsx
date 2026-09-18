@@ -181,8 +181,35 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
     data.triggerType === 'document.submit'   ? 'On submit for review' :
     data.triggerType === 'document.comment'  ? 'On comment added' : '';
 
+  // What the pipeline's author said actually starts this run.
+  //
+  // `triggerType` is a coarse enum with no value for "the platform starts this
+  // one", so the pipelines that ARE started that way carry the nearest
+  // placeholder and put the real answer in the node's label — "Suggestion
+  // reviewed", "/doc command", "Recording ready". Without this the pane picked
+  // the placeholder's explanation and contradicted the label sitting on the
+  // node: "nothing starts it on its own", on a pipeline that runs every time
+  // somebody accepts a suggestion.
+  const authoredLabel =
+    typeof (data as { label?: unknown }).label === 'string'
+      ? ((data as { label?: string }).label ?? '').trim()
+      : '';
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+      {authoredLabel && (
+        <div data-testid="trigger-authored-label">
+          <label style={labelStyle}>Starts on</label>
+          <div style={{ ...fieldStyle, marginTop: 4, background: colors.surfacePanel }}>
+            {authoredLabel}
+          </div>
+          <div style={helpStyle}>
+            How this pipeline is started, as its author described it. The type
+            below is the closest the executor has to that.
+          </div>
+        </div>
+      )}
+
       {/* Trigger type */}
       <div>
         <label style={labelStyle}>
