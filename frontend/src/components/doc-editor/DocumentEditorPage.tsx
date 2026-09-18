@@ -488,6 +488,16 @@ export interface DocumentEditorPageProps {
    * same live editor, the same macros, the same collaboration.
    */
   embedded?: boolean;
+  /**
+   * This embed IS the window — let the call dock into it after all.
+   *
+   * `embedded` normally turns the video dock off because a document beside a
+   * conversation is a reading pane and the call belongs to the thread next to
+   * it. A whiteboard is the other case: it takes the whole pane, the thread
+   * is not on screen, and two people drawing together are usually on a call
+   * while they do it. Defaults to `!embedded`.
+   */
+  callDock?: boolean;
   /** The live title (Y meta), for a host that frames the document and shows the name itself. */
   onTitleChange?: (title: string) => void;
   documentType?: string;  // template type for auto-populating sections
@@ -585,6 +595,7 @@ export function DocumentBottomRowDock() {
 function DocumentEditorPageBody({
   documentId,
   embedded = false,
+  callDock,
   onTitleChange,
   documentType,
   ws,
@@ -2081,8 +2092,11 @@ function DocumentEditorPageBody({
   // "dock into this document" is an offer about a live call, and there is
   // nothing to catch otherwise.
   // A document beside the chat is a reading pane, not a place for the call to
-  // land — the conversation it sits next to is where the call belongs.
-  const callCouldDockHere = isCallInFlight(docCallSession.phase) && !embedded;
+  // land — the conversation it sits next to is where the call belongs. A
+  // whiteboard embed overrides this with `callDock`: it has no conversation
+  // beside it to hand the call back to.
+  const callDockHere = callDock ?? !embedded;
+  const callCouldDockHere = isCallInFlight(docCallSession.phase) && callDockHere;
 
   // Single-mount VideoCallPanel. The portal container is a STABLE div (never
   // changes identity) — we move *that* div into either #inline-video-slot or
@@ -2309,7 +2323,7 @@ function DocumentEditorPageBody({
       {!isCanvas && !embedded && <DocumentCallAffordance />}
       {/* The bottom row is offered by every document — page, canvas, diagram.
           A diagram has no gutter, so this is the only dock it has. */}
-      {!embedded && <DocumentBottomRowDock />}
+      {callDockHere && <DocumentBottomRowDock />}
       <FollowModeBar
         followingUserId={followingUserId}
         participants={participants}

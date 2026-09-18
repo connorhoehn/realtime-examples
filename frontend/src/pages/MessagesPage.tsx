@@ -61,6 +61,7 @@ import {
   pipelinePanelFullPagePath,
   runPanelFullPagePath,
 } from '../chat/sidePanels';
+import { isWhiteboardDocument } from '../chat/whiteboard';
 import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
@@ -100,7 +101,7 @@ import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
-import { SplitPane } from '@connorhoehn/ui-components';
+import { SplitPane, type SplitPaneProps } from '@connorhoehn/ui-components';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -297,6 +298,28 @@ export { conversationPath };
 
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
+
+/**
+ * The conversation and whatever is open beside it.
+ *
+ * Normally a split: a document is something you read WHILE talking, so the
+ * thread keeps its column and the divider is yours to move. A whiteboard is
+ * the other case — you are drawing with somebody, not typing at them — and a
+ * canvas given half a window is a canvas you spend the session panning. So it
+ * takes the pane outright, and the conversation is one Close away rather than
+ * a column wide. The call follows: with no chat column left to hold it, the
+ * whiteboard embed opens its own dock (see `ChatSideDocument`).
+ */
+function ChatWorkspace({ fullCanvas, primary, secondary, ...split }: SplitPaneProps & { fullCanvas?: boolean }) {
+  if (fullCanvas && secondary) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-full-canvas">
+        {secondary}
+      </div>
+    );
+  }
+  return <SplitPane primary={primary} secondary={secondary} {...split} />;
+}
 
 /**
  * The conversation page, under the two registries its body reads: the slash
@@ -2363,6 +2386,15 @@ function MessagesPageBody() {
     [people],
   );
 
+  // A whiteboard open beside the conversation does not get a column, it gets
+  // the pane — see `isWhiteboardDocument`. Resolved from the documents list
+  // rather than the editor, because the layout has to be decided before the
+  // CRDT has loaded; an id we have not listed yet reads as "not a whiteboard"
+  // and splits, which is the safe way to be wrong.
+  const sidePanelIsWhiteboard = !!sidePanel
+    && sidePanel.kind === 'document'
+    && isWhiteboardDocument(docsDomain?.documents.find((d) => d.id === sidePanel.id));
+
   // One side pane for every view of this page: a conversation and the
   // Activity feed open the same thing beside themselves, from the same URL.
   const sidePane = sidePanel ? (
@@ -2608,7 +2640,8 @@ function MessagesPageBody() {
             }}
           />
         ) : activeChannel ? (
-          <SplitPane
+          <ChatWorkspace
+            fullCanvas={sidePanelIsWhiteboard}
             data-testid="chat-split"
             dividerLabel="Resize conversation and document"
             ratio={splitRatio}
@@ -2801,6 +2834,25 @@ function MessagesPageBody() {
                             // The binding is the whole point: a document started
                             // here has to come back here, not land loose in the
                             // workspace.
+                            channel: activeChannel ?? undefined,
+                          })
+                      : undefined
+                  }
+                  // The other half of the tab. `/diagram` could already make
+                  // one of these and the editor has drawn them for a while,
+                  // but nothing in a conversation offered it, so a whiteboard
+                  // was reachable only by someone who knew the slash command.
+                  // `type: 'diagram'` is what the layout and the call dock
+                  // read back — the `shape` is client-side and never lands on
+                  // the server (see `useDocuments.createDocument`).
+                  onCreateWhiteboard={
+                    docsDomain
+                      ? () =>
+                          docsDomain.createDocument({
+                            title: 'Untitled whiteboard',
+                            type: 'diagram',
+                            icon: '🧭',
+                            shape: 'diagram',
                             channel: activeChannel ?? undefined,
                           })
                       : undefined

@@ -17,6 +17,7 @@ import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
+import { isWhiteboardDocument } from '../../chat/whiteboard';
 
 export interface ChatSideDocumentProps {
   documentId: string;
@@ -31,6 +32,7 @@ export interface ChatSideDocumentProps {
   onTitleChange?: (title: string | null) => void;
 }
 
+
 const noopPublish = () => {};
 const noEvents: never[] = [];
 
@@ -44,6 +46,9 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
   const shownTitle = liveTitle || doc?.title || null;
+  // A whiteboard has taken the pane, so there is no conversation column left
+  // for the call to sit in — it docks here instead. See `isWhiteboardDocument`.
+  const whiteboard = isWhiteboardDocument(doc);
   useEffect(() => { onTitleChange?.(shownTitle); }, [onTitleChange, shownTitle]);
 
   return (
@@ -62,6 +67,7 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
           key={documentId}
           documentId={documentId}
           embedded
+          callDock={whiteboard}
           onTitleChange={setLiveTitle}
           ws={ws}
           userId={userId}
