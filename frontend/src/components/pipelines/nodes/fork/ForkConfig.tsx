@@ -73,6 +73,18 @@ export default function ForkConfig({ data, onChange }: ForkConfigProps) {
           onChange={(e) => setBranchCount(parseInt(e.target.value, 10) || MIN_BRANCHES)}
         />
         <div style={helpStyle}>Between {MIN_BRANCHES} and {MAX_BRANCHES} parallel branches.</div>
+        {/* What the panel never said, and what decides whether a fork is safe:
+            a failed branch does not fail the run. The executor delivers the
+            failure to the nearest Join downstream and lets that Join's mode
+            decide — and if there is no Join on the branch's path, in its own
+            words, "the branch dies silently". A fork whose branches never
+            converge will swallow their failures. */}
+        <div style={helpStyle}>
+          A branch that fails does not fail the run. Its failure is handed to
+          the first Join downstream, and that Join&apos;s mode decides what to do
+          with it. A branch with no Join ahead of it fails silently — wire the
+          branches back into a Join if a failure needs to be noticed.
+        </div>
       </div>
 
       {/* Branch labels */}
