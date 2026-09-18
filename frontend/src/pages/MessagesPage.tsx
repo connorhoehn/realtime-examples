@@ -2835,6 +2835,13 @@ function MessagesPageBody() {
                             // here has to come back here, not land loose in the
                             // workspace.
                             channel: activeChannel ?? undefined,
+                            // `open: true` is the DOCUMENTS page's mechanism —
+                            // it matches the title against a queue that nothing
+                            // on this page reads. So pressing New document put
+                            // a row in the list and left you looking at the
+                            // list. Opening it here is what the press meant.
+                            open: false,
+                            onCreated: (doc) => openDocument(doc.id),
                           })
                       : undefined
                   }
@@ -2854,6 +2861,8 @@ function MessagesPageBody() {
                             icon: '🧭',
                             shape: 'diagram',
                             channel: activeChannel ?? undefined,
+                            open: false,
+                            onCreated: (doc) => openDocument(doc.id),
                           })
                       : undefined
                   }

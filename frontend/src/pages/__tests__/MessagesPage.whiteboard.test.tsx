@@ -8,7 +8,7 @@
  * a diagram bound to THIS thread, a whiteboard opened beside the chat takes
  * the pane instead of a column, and a written document still splits.
  */
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -100,6 +100,19 @@ describe('starting a whiteboard from a conversation', () => {
     expect(createDocument.mock.calls[0][0]).toMatchObject({
       type: 'diagram', shape: 'diagram', channel: 'general',
     });
+  });
+
+  it('opens what it just made, rather than adding a row to the list', async () => {
+    // `open: true` is the documents PAGE's mechanism — it matches on title
+    // against a queue nothing on this page reads — so pressing the button used
+    // to leave you looking at the list you pressed it from.
+    await openDocumentsTab();
+    fireEvent.click(screen.getByTestId('channel-documents-create-whiteboard'));
+    const meta = createDocument.mock.calls[0][0];
+    expect(meta.open).toBe(false);
+    act(() => meta.onCreated({ id: 'doc-new' }));
+    await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
+    expect(screen.getByTestId('chat-side-document').getAttribute('data-document-id')).toBe('doc-new');
   });
 
   it('still makes a written document from the other row', async () => {
