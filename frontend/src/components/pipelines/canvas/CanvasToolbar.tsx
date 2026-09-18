@@ -18,6 +18,16 @@ export interface CanvasToolbarProps {
    */
   getNodes?: () => Node[];
   /**
+   * Told when the graph has been rearranged and refitted.
+   *
+   * The canvas shows a "some steps are off-screen" notice, decided once when
+   * the pipeline was framed on open. Arranging fixes exactly that condition —
+   * it reshapes a long chain into something that fits — so without this the
+   * notice stayed up claiming steps were hidden while every one of them was on
+   * screen.
+   */
+  onArranged?: () => void;
+  /**
    * Width of the canvas pane in CSS pixels, read at click time. The pane is the
    * smallest panel in the editor, so the arranged graph is wrapped to fit it.
    */
@@ -30,6 +40,7 @@ export default function CanvasToolbar({
   fitView,
   getNodes,
   getCanvasWidth,
+  onArranged,
 }: CanvasToolbarProps) {
   const fitViewBtnStyle = useMemo<CSSProperties>(
     () => ({
@@ -77,12 +88,16 @@ export default function CanvasToolbar({
     });
     if (positions.length === 0) return;
     setPositions(positions);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => fitView({ padding: 0.15, duration: 500 }));
-    } else {
+    const refit = () => {
       fitView({ padding: 0.15, duration: 500 });
+      onArranged?.();
+    };
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(refit);
+    } else {
+      refit();
     }
-  }, [definition, getCanvasWidth, getNodes, setPositions, fitView]);
+  }, [definition, getCanvasWidth, getNodes, setPositions, fitView, onArranged]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

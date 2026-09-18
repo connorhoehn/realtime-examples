@@ -939,6 +939,14 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     >
       <style>{controlsStyleOverrides}</style>
       <ReactFlow
+        // The notice describes the OPENING frame. Once the person moves the
+        // view themselves it is theirs, and whatever it says about what is
+        // off-screen is no longer their question. React Flow passes a null
+        // event for programmatic moves — including the fit that raises the
+        // notice in the first place — so only a real gesture clears it.
+        onMoveStart={(event) => {
+          if (event) setClipped(false);
+        }}
         nodes={mergedNodes}
         edges={decoratedEdges}
         nodeTypes={resolvedNodeTypes}
@@ -1028,6 +1036,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         fitView={fitView}
         getNodes={getNodes}
         getCanvasWidth={getCanvasWidth}
+        onArranged={() => setClipped(false)}
       />
       {nodeMenu ? (
         <CanvasContextMenu
