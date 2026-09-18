@@ -3826,7 +3826,7 @@ class DistributedWebSocketServer {
 
     /**
      * PATCH /api/chat/conversations/:channel — this person's own view of one
-     * conversation: `{ pinned?, muted?, mutedUntil?, unreadFrom? }`.
+     * conversation: `{ pinned?, muted?, mutedUntil?, unreadFrom?, section? }`.
      *
      * Self-scoped in the strong sense: the row written is always
      * (authenticated subject, channel), so there is no way to pin or mute a
@@ -3870,6 +3870,9 @@ class DistributedWebSocketServer {
             }
             if (parsed.patch.unreadFrom !== undefined) {
                 conversation = await store.setUnreadFrom(auth.userId, channel, parsed.patch.unreadFrom);
+            }
+            if (parsed.patch.section !== undefined) {
+                conversation = await store.setSection(auth.userId, channel, parsed.patch.section);
             }
             res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ conversation }));

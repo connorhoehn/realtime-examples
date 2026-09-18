@@ -19,11 +19,14 @@
  *     means not muted, a far-future value means muted indefinitely
  *   - `unreadFrom`   (S, ISO-8601) — they marked it unread from this
  *     message's time, so the rail can show it unread again
+ *   - `section`      (S) — a free-text label this person filed the thread
+ *     under (their own grouping, like Slack's custom sections); absent
+ *     means the default grouping
  *   - `ttl`          (N, epoch-sec, +90d rolling) — matches chat-messages
  *     retention so a thread's index row dies with its last message.
  *
- * The last three are PER PERSON, not per thread: the row is already keyed
- * (userId, channel), so pinning is just three more attributes on it. They
+ * The last four are PER PERSON, not per thread: the row is already keyed
+ * (userId, channel), so pinning is just four more attributes on it. They
  * are written by `PATCH /api/chat/conversations/:channel` and must survive
  * every message that lands afterwards — which is why `recordMessage` is an
  * UpdateItem over the message fields rather than a Put of the whole row.
@@ -55,6 +58,8 @@ export interface ConversationRow {
     mutedUntil?: string | null;
     /** ISO-8601: marked unread from this message's time. */
     unreadFrom?: string | null;
+    /** A free-text label this person filed the thread under. Absent or null: the default grouping. */
+    section?: string | null;
 }
 
 /** What one person can change about their own view of a conversation. */
@@ -62,6 +67,7 @@ export interface ConversationStatePatch {
     pinned?: boolean;
     mutedUntil?: string | null;
     unreadFrom?: string | null;
+    section?: string | null;
 }
 
 export interface DdbConversationsStoreOptions {
@@ -182,12 +188,17 @@ export class DdbConversationsStore {
         return this._patchState(userId, channel, { unreadFrom });
     }
 
+    /** File the thread under this label, or `null` to go back to the default grouping. */
+    async setSection(userId: string, channel: string, section: string | null): Promise<ConversationRow> {
+        return this._patchState(userId, channel, { section });
+    }
+
     /**
-     * Apply any of the three per-person fields in one round trip. `null`
-     * REMOVEs the attribute so "not muted" is an absent value rather than a
-     * null that every reader has to special-case; `peers` and the ttl are
-     * seeded the way `recordJoin` seeds them so a row created by pinning
-     * alone is well formed.
+     * Apply any of the four per-person fields in one round trip. `null`
+     * REMOVEs the attribute so "not muted" (or "no section") is an absent
+     * value rather than a null that every reader has to special-case;
+     * `peers` and the ttl are seeded the way `recordJoin` seeds them so a
+     * row created by pinning alone is well formed.
      */
     private async _patchState(userId: string, channel: string, patch: ConversationStatePatch): Promise<ConversationRow> {
         const sets: string[] = ['peers = if_not_exists(peers, :peers)', '#ttl = :ttl'];
@@ -213,6 +224,18 @@ export class DdbConversationsStore {
             else {
                 sets.push('unreadFrom = :unreadFrom');
                 values[':unreadFrom'] = { S: patch.unreadFrom };
+            }
+        }
+        if (patch.section !== undefined) {
+            // SECTION is a DynamoDB reserved word, so it can never appear bare
+            // in an UpdateExpression — same reason `ttl` is aliased above. A
+            // bare one is a ValidationException on the real service that no
+            // mocked ddb client will ever show you.
+            names['#section'] = 'section';
+            if (patch.section === null) removes.push('#section');
+            else {
+                sets.push('#section = :section');
+                values[':section'] = { S: patch.section };
             }
         }
         const res = await this.ddb.send(new UpdateItemCommand({
@@ -277,6 +300,7 @@ export class DdbConversationsStore {
             pinned: item.pinned?.BOOL === true,
             mutedUntil: item.mutedUntil?.S ?? null,
             unreadFrom: item.unreadFrom?.S ?? null,
+            section: item.section?.S ?? null,
         };
     }
 

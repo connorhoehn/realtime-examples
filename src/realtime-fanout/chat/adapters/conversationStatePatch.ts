@@ -18,6 +18,13 @@ import type { ConversationStatePatch } from './DdbConversationsStore';
 /** How long "mute" lasts when no end is given: long enough to mean "until I unmute". */
 export const MUTE_FOREVER_MS = 100 * 365 * 24 * 60 * 60 * 1000;
 
+/**
+ * A section label a person can render in a sidebar without wrapping or
+ * truncation surprises — long enough for a real name ("Work — Q3 launch
+ * team"), short enough that it never needs its own ellipsis handling.
+ */
+export const SECTION_MAX_LENGTH = 60;
+
 export type ParsedConversationPatch =
     | { patch: ConversationStatePatch }
     | { error: string };
@@ -31,9 +38,26 @@ function isoOrNull(value: unknown, field: string): { value: string | null } | { 
 }
 
 /**
- * Read `{ pinned?, muted?, mutedUntil?, unreadFrom? }`. Unknown fields are
- * ignored; a body that asks for nothing at all is an error rather than a
- * silent no-op, because it is always a caller bug.
+ * `section` is a free-text label, not a date, so it gets its own rule: trim
+ * surrounding whitespace, reject anything that isn't a string or `null`,
+ * reject empty-after-trim (send `null` to clear instead of `""`), and cap
+ * the length so one long paste can't blow out a sidebar row.
+ */
+function sectionOrNull(value: unknown): { value: string | null } | { error: string } {
+    if (value === null) return { value: null };
+    if (typeof value !== 'string') return { error: 'section must be a string or null' };
+    const trimmed = value.trim();
+    if (!trimmed) return { error: 'section must not be empty — send null to clear it' };
+    if (trimmed.length > SECTION_MAX_LENGTH) {
+        return { error: `section must be ${SECTION_MAX_LENGTH} characters or fewer` };
+    }
+    return { value: trimmed };
+}
+
+/**
+ * Read `{ pinned?, muted?, mutedUntil?, unreadFrom?, section? }`. Unknown
+ * fields are ignored; a body that asks for nothing at all is an error
+ * rather than a silent no-op, because it is always a caller bug.
  */
 export function parseConversationPatch(body: unknown, now = Date.now()): ParsedConversationPatch {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -63,8 +87,14 @@ export function parseConversationPatch(body: unknown, now = Date.now()): ParsedC
         patch.unreadFrom = parsed.value;
     }
 
+    if ('section' in b) {
+        const parsed = sectionOrNull(b.section);
+        if ('error' in parsed) return { error: parsed.error };
+        patch.section = parsed.value;
+    }
+
     if (Object.keys(patch).length === 0) {
-        return { error: 'nothing to change: send pinned, muted, mutedUntil or unreadFrom' };
+        return { error: 'nothing to change: send pinned, muted, mutedUntil, unreadFrom or section' };
     }
     return { patch };
 }

@@ -11,6 +11,7 @@
 const {
     parseConversationPatch,
     MUTE_FOREVER_MS,
+    SECTION_MAX_LENGTH,
 } = require('../../../src/realtime-fanout/chat/adapters/conversationStatePatch');
 
 const NOW = Date.parse('2026-09-16T12:00:00.000Z');
@@ -72,5 +73,33 @@ describe('parseConversationPatch', () => {
         expect(parseConversationPatch(null, NOW).error).toMatch(/JSON object/);
         expect(parseConversationPatch('pinned', NOW).error).toMatch(/JSON object/);
         expect(parseConversationPatch([{ pinned: true }], NOW).error).toMatch(/JSON object/);
+    });
+
+    describe('section', () => {
+        test('reads a trimmed label', () => {
+            expect(parseConversationPatch({ section: '  Work  ' }, NOW)).toEqual({ patch: { section: 'Work' } });
+        });
+
+        test('null clears it', () => {
+            expect(parseConversationPatch({ section: null }, NOW)).toEqual({ patch: { section: null } });
+        });
+
+        test('rejects a non-string, non-null value', () => {
+            expect(parseConversationPatch({ section: 42 }, NOW).error).toMatch(/section/);
+            expect(parseConversationPatch({ section: true }, NOW).error).toMatch(/section/);
+            expect(parseConversationPatch({ section: ['Work'] }, NOW).error).toMatch(/section/);
+        });
+
+        test('rejects empty-after-trim — send null to clear instead', () => {
+            expect(parseConversationPatch({ section: '' }, NOW).error).toMatch(/empty/);
+            expect(parseConversationPatch({ section: '   ' }, NOW).error).toMatch(/empty/);
+        });
+
+        test('accepts exactly the cap and rejects one over it', () => {
+            const atCap = 'x'.repeat(SECTION_MAX_LENGTH);
+            const overCap = 'x'.repeat(SECTION_MAX_LENGTH + 1);
+            expect(parseConversationPatch({ section: atCap }, NOW)).toEqual({ patch: { section: atCap } });
+            expect(parseConversationPatch({ section: overCap }, NOW).error).toMatch(/60 characters or fewer/);
+        });
     });
 });

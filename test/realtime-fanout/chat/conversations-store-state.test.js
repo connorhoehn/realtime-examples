@@ -65,10 +65,11 @@ describe('recordMessage', () => {
             expect(expr).toContain('lastMessageAt = :at');
             expect(expr).toContain('lastMessagePreview = :preview');
             expect(expr).toContain('lastMessageUserId = :sender');
-            // The three that belong to the reader, not to the message:
+            // The four that belong to the reader, not to the message:
             expect(expr).not.toMatch(/pinned/);
             expect(expr).not.toMatch(/mutedUntil/);
             expect(expr).not.toMatch(/unreadFrom/);
+            expect(expr).not.toMatch(/section/);
             expect(expr).not.toMatch(/REMOVE/);
         }
         expect(ddb.sent.map((c) => c.input.Key.userId.S)).toEqual(['dev-eve', 'dev-carol']);
@@ -142,6 +143,44 @@ describe('per-person state', () => {
         await store.setUnreadFrom('dev-eve', 'general', null);
         expect(ddb.sent[1].input.UpdateExpression).toMatch(/REMOVE unreadFrom/);
     });
+
+    test('setSection stores the label, and null REMOVEs it back to the default grouping', async () => {
+        const ddb = makeDdb([
+            { Attributes: { section: { S: 'Work' } } },
+            { Attributes: {} },
+        ]);
+        const store = makeStore(ddb);
+
+        const row = await store.setSection('dev-eve', 'general', 'Work');
+        // keyed (userId, channel) — dev-eve filing "general" under Work never
+        // touches, or is visible on, any other user's row for that channel.
+        expect(ddb.sent[0].input.Key).toEqual({ userId: { S: 'dev-eve' }, channel: { S: 'general' } });
+        expect(ddb.sent[0].input.UpdateExpression).toContain('#section = :section');
+        expect(ddb.sent[0].input.ExpressionAttributeValues[':section']).toEqual({ S: 'Work' });
+        expect(row).toMatchObject({ section: 'Work' });
+
+        await store.setSection('dev-eve', 'general', null);
+        expect(ddb.sent[1].input.UpdateExpression).toMatch(/REMOVE #section/);
+        expect(ddb.sent[1].input.ExpressionAttributeValues[':section']).toBeUndefined();
+    });
+
+    // SECTION is on DynamoDB's reserved-word list. A bare one parses fine in
+    // any mock and fails only on the real service, with a ValidationException
+    // at the moment somebody first files a chat under a label — so the rule is
+    // asserted here rather than left to be discovered in an environment that
+    // has a real table in it.
+    test('never names `section` bare in an expression — it is a reserved word', async () => {
+        const ddb = makeDdb([{ Attributes: {} }, { Attributes: {} }]);
+        const store = makeStore(ddb);
+        await store.setSection('dev-eve', 'general', 'Work');
+        await store.setSection('dev-eve', 'general', null);
+        for (const call of ddb.sent) {
+            expect(call.input.ExpressionAttributeNames['#section']).toBe('section');
+            // every occurrence is a placeholder — `#section` or `:section` —
+            // never the attribute name itself
+            expect(call.input.UpdateExpression).not.toMatch(/(^|[^#:\w])section\b/);
+        }
+    });
 });
 
 // ---------------------------------------------------------------------------
@@ -161,6 +200,7 @@ describe('listForUser', () => {
                     pinned: { BOOL: true },
                     mutedUntil: { S: '2026-09-17T00:00:00.000Z' },
                     unreadFrom: { S: '2026-09-16T09:00:00.000Z' },
+                    section: { S: 'Work' },
                 },
                 {
                     channel: { S: 'room:design' },
@@ -178,9 +218,10 @@ describe('listForUser', () => {
             pinned: true,
             mutedUntil: '2026-09-17T00:00:00.000Z',
             unreadFrom: '2026-09-16T09:00:00.000Z',
+            section: 'Work',
         });
         // a row that was never pinned or muted reads as plainly not pinned
-        expect(rows[0]).toMatchObject({ pinned: false, mutedUntil: null, unreadFrom: null });
+        expect(rows[0]).toMatchObject({ pinned: false, mutedUntil: null, unreadFrom: null, section: null });
     });
 });
 

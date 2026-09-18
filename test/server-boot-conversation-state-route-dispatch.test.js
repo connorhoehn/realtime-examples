@@ -71,6 +71,7 @@ describe('handleChatConversationState', () => {
         expect(body).toMatch(/setPinned\(auth\.userId/);
         expect(body).toMatch(/setMuted\(auth\.userId/);
         expect(body).toMatch(/setUnreadFrom\(auth\.userId/);
+        expect(body).toMatch(/setSection\(auth\.userId/);
         expect(body).not.toMatch(/body\.userId|body\?\.userId/);
     });
 
