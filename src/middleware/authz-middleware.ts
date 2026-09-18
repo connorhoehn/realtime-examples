@@ -88,23 +88,43 @@ function checkChannelPermission(
     const userOrg = userContext.orgId ?? null;
     const realAuth = process.env.SKIP_AUTH !== 'true';
 
+    // SHADOW BY DEFAULT. This rule is conditioned on something nobody has
+    // confirmed yet — whether the Cognito pool actually emits an org claim.
+    // Enforcing and measuring at the same time would mean learning the answer
+    // from locked-out users: if the claim is absent, every real user is
+    // refused every org-prefixed channel at once.
+    //
+    // So it counts and logs unconditionally, and refuses only once
+    // WSG_ORG_GATE_ENFORCE=true. Deploy, watch AuthzOrglessTokenDenied for a
+    // day, and flip it when the rate is zero. A non-zero rate means the pool
+    // is not emitting the claim — fix that in Cognito, because turning this
+    // rule off instead restores the bypass it exists to close.
     if (realAuth && channelOrg !== null && userOrg === null) {
+        const enforcing = process.env.WSG_ORG_GATE_ENFORCE === 'true';
         if (metricsCollector) {
-            metricsCollector.recordMetric('AuthorizationDenials', 1);
-            // Distinct from a cross-org denial: this one says the TOKEN had no
-            // org, which is a property of the issuer, not of the user. A
-            // non-zero rate here means the pool is not emitting an org claim.
+            // The measurement, recorded either way — this is the number that
+            // answers "does the issuer emit an org claim?".
             metricsCollector.recordMetric('AuthzOrglessTokenDenied', 1);
+            if (enforcing) metricsCollector.recordMetric('AuthorizationDenials', 1);
         }
         if (logger) {
-            logger.warn('Authorization denied - org-less token on org channel', {
-                userId: userContext.userId,
-                channelId,
-                channelOrg,
-                reason: 'orgless_token',
-            });
+            logger.warn(
+                enforcing
+                    ? 'Authorization denied - org-less token on org channel'
+                    : 'Org-less token on org channel (shadow mode - ALLOWED, would deny if WSG_ORG_GATE_ENFORCE=true)',
+                {
+                    userId: userContext.userId,
+                    channelId,
+                    channelOrg,
+                    reason: 'orgless_token',
+                    enforcing,
+                },
+            );
         }
-        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, 'No permission for channel');
+        if (enforcing) {
+            throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, 'No permission for channel');
+        }
+        // Shadow: fall through and let the pre-F23 rules decide, exactly as before.
     }
 
     // Public channels are accessible to all authenticated users. Below the org

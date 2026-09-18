@@ -91,10 +91,13 @@ describe('GAP B.1 org-boundary gate', () => {
         // fallback is not a tenant. That still holds; what changed (F23) is
         // the answer on the other side of it.
         const prev = process.env.SKIP_AUTH;
+        const prevEnforce = process.env.WSG_ORG_GATE_ENFORCE;
         try {
-            // Under real auth an org-less token is refused outright, which is
-            // the stronger form of "not a member of default-org".
+            // Under real auth WITH the gate enforcing, an org-less token is
+            // refused outright — the stronger form of "not a member of
+            // default-org". (Enforcement is opt-in; see the shadow-mode block.)
             delete process.env.SKIP_AUTH;
+            process.env.WSG_ORG_GATE_ENFORCE = 'true';
             expect(() => checkChannelPermission(u, 'org:default-org:x'))
                 .toThrow(expect.objectContaining({ code: ErrorCodes.AUTHZ_CHANNEL_DENIED }));
             // Under SKIP_AUTH it is admitted by fail-open — still not by being
@@ -103,6 +106,8 @@ describe('GAP B.1 org-boundary gate', () => {
             expect(checkChannelPermission(u, 'org:default-org:x')).toBe(true);
         } finally {
             if (prev === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prev;
+            if (prevEnforce === undefined) delete process.env.WSG_ORG_GATE_ENFORCE;
+            else process.env.WSG_ORG_GATE_ENFORCE = prevEnforce;
         }
     });
 });
@@ -124,9 +129,17 @@ describe('GAP B.1 org-boundary gate', () => {
 //                                room minted before B.2 Phase 1
 describe('F23 — org-less tokens under real auth', () => {
     const prev = process.env.SKIP_AUTH;
+    const prevEnforce = process.env.WSG_ORG_GATE_ENFORCE;
+    beforeEach(() => {
+        // These cases describe the ENFORCING rule. Shadow mode — the default —
+        // has its own block below.
+        process.env.WSG_ORG_GATE_ENFORCE = 'true';
+    });
     afterEach(() => {
         if (prev === undefined) delete process.env.SKIP_AUTH;
         else process.env.SKIP_AUTH = prev;
+        if (prevEnforce === undefined) delete process.env.WSG_ORG_GATE_ENFORCE;
+        else process.env.WSG_ORG_GATE_ENFORCE = prevEnforce;
     });
 
     test('DENIES an org-less token on an org-prefixed channel', () => {
@@ -165,5 +178,42 @@ describe('F23 — org-less tokens under real auth', () => {
         // claim — it answers "does Cognito emit it?" from telemetry rather
         // than from a console.
         expect(metrics.recordMetric).toHaveBeenCalledWith('AuthzOrglessTokenDenied', 1);
+    });
+});
+
+// F23 ships SHADOW BY DEFAULT. The rule is conditioned on whether the Cognito
+// pool emits an org claim, which nobody has confirmed — enforcing and measuring
+// at once would mean learning the answer from locked-out users. It counts, it
+// logs, and it allows, until WSG_ORG_GATE_ENFORCE=true.
+describe('F23 — shadow mode is the default', () => {
+    const prev = process.env.SKIP_AUTH;
+    const prevEnforce = process.env.WSG_ORG_GATE_ENFORCE;
+    afterEach(() => {
+        if (prev === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prev;
+        if (prevEnforce === undefined) delete process.env.WSG_ORG_GATE_ENFORCE;
+        else process.env.WSG_ORG_GATE_ENFORCE = prevEnforce;
+    });
+
+    test('ALLOWS the org-less token when the flag is unset — deploying changes nobody', () => {
+        delete process.env.SKIP_AUTH;
+        delete process.env.WSG_ORG_GATE_ENFORCE;
+        expect(checkChannelPermission(orgless, 'org:beta:team:eng')).toBe(true);
+    });
+
+    test('still counts it, so the metric answers the question before the flag is flipped', () => {
+        delete process.env.SKIP_AUTH;
+        delete process.env.WSG_ORG_GATE_ENFORCE;
+        const metrics = { recordMetric: jest.fn() };
+        expect(checkChannelPermission(orgless, 'org:beta:team:eng', null, metrics)).toBe(true);
+        expect(metrics.recordMetric).toHaveBeenCalledWith('AuthzOrglessTokenDenied', 1);
+        // Not a denial yet — that number must stay honest while shadowing.
+        expect(metrics.recordMetric).not.toHaveBeenCalledWith('AuthorizationDenials', 1);
+    });
+
+    test('cross-org denial is NOT shadowed — it shipped long ago and stays enforcing', () => {
+        delete process.env.SKIP_AUTH;
+        delete process.env.WSG_ORG_GATE_ENFORCE;
+        const u = { ...acme, channels: ['org:beta:team:eng'] };
+        expect(() => checkChannelPermission(u, 'org:beta:team:eng')).toThrow(AuthzError);
     });
 });
