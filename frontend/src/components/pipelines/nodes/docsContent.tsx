@@ -120,7 +120,7 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>JSONPath lookups combined with booleans and comparisons, e.g. <code>$.steps.classify.sentiment == "positive"</code> or <code>$.score &gt; 0.8 &amp;&amp; $.reviewed</code>. There is no <code>.output</code> level: a step&apos;s output sits directly under its id, and an object output is also merged into the root.</p>
 
       <h4>Wiring</h4>
-      <p>Two output handles: <code>true</code> and <code>false</code>. Connected branches run; unconnected branches are skipped and their step is marked <code>skipped</code>.</p>
+      <p>Two output handles: <code>true</code> and <code>false</code>. The branch the expression chooses runs; the other simply does not, and its steps get no record at all. A <code>skipped</code> status is not what that looks like — the executor writes that only when a run is CANCELLED, to account for everything it never reached.</p>
     </>
   ),
 
@@ -569,7 +569,8 @@ const docsContent: Record<NodeType, ReactNode> = {
   'image-source': (
     <>
       <h4>What it does</h4>
-      <p>Inject an existing image from the blob store into pipeline context by its <code>imageId</code>. Acts as a source node — no input handle. The <code>outputKey</code> controls where the id lands (default <code>imageRef</code>).</p>
+      <p>Brings an existing image into the run by its <code>imageId</code>, so the steps after it have pixels to work on. It does take an inbound edge — the usual shape is trigger &rarr; image-source, with the id read from the trigger payload.</p>
+      <p>Three modes: <code>trigger</code> (the default) reads <code>triggerPath</code>, default <code>$.trigger.imageRef</code>; <code>path</code> reads <code>imagePath</code> from anywhere in the context; <code>literal</code> uses the <code>imageId</code> on the node, for a pipeline with a specific image baked in. It emits <code>imageId</code>, <code>width</code> and <code>height</code> — there is no <code>outputKey</code> on this node.</p>
     </>
   ),
 };

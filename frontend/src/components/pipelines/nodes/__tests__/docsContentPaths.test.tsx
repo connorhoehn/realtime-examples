@@ -44,4 +44,22 @@ describe('docsContent context paths', () => {
     // execTrigger returns `output: this.triggerPayload` — the payload itself.
     expect(trig).not.toContain('{ trigger, payload }');
   });
+
+  // `status: 'skipped'` is written in exactly one place in the executor: the
+  // cancellation path, accounting for every node it never reached. A branch a
+  // condition did not take is not "skipped", it simply never ran.
+  it('does not claim an untaken condition branch is marked skipped', () => {
+    const cond = renderToStaticMarkup(docsContent.condition as React.ReactElement);
+    expect(cond).toContain('only when a run is CANCELLED');
+    expect(cond).not.toMatch(/unconnected branches are skipped/);
+  });
+
+  // The editor's own handle table gives image-source an `in`, and the handler
+  // has no outputKey field at all.
+  it('does not claim image-source has no input handle or an outputKey', () => {
+    const src = renderToStaticMarkup(docsContent['image-source'] as React.ReactElement);
+    expect(src).not.toContain('no input handle');
+    expect(src).not.toMatch(/<code>outputKey<\/code> controls/);
+    expect(src).toContain('triggerPath');
+  });
 });
