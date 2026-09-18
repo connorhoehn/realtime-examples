@@ -66,6 +66,7 @@ import {
 import { metaFor, isServerStepKind } from '../nodes/typeMeta';
 import NodeSummary from './NodeSummary';
 import docsContent from '../nodes/docsContent';
+import { useStepKinds } from '../hooks/useStepKinds';
 import { useAuthedImageUrl } from '../../../hooks/useAuthedAttachmentSrc';
 
 // ---------------------------------------------------------------------------
@@ -355,6 +356,13 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
     if (isMulti || effectiveIds.length === 0 || !definition) return null;
     return definition.nodes.find((n) => n.id === effectiveIds[0]) ?? null;
   }, [definition, effectiveIds, isMulti]);
+
+  // The server's own entry for this kind: description, reads and emits, each
+  // written from the handler or the executor. Never throws and never blocks —
+  // the catalog is an annotation, and a panel that works beats an accurate
+  // report about why it could not annotate itself.
+  const { describe: describeKind } = useStepKinds();
+  const kindInfo = selectedNode ? describeKind(selectedNode.type) : null;
 
   // PipelineRunsContext is read directly so the panel still mounts cleanly
   // when no provider is in scope (storybook / isolated tests). When the
@@ -716,11 +724,45 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
                   }
                 `}</style>
-                {docsContent[selectedNode.type] ?? (
-                  <p style={{ color: colors.textSecondary }}>
-                    No docs available for this node type.
-                  </p>
-                )}
+                {/* The contract, from the server's own step-kind catalog.
+                    Every one of those entries is written from the handler or
+                    the executor, so it is the source that cannot drift from
+                    what actually runs — unlike the prose below it, which
+                    accumulated thirteen wrong claims about context paths and
+                    defaults before this audit. Shown first for that reason,
+                    and shown even when there is no prose at all: a kind with
+                    no entry here used to render "No docs available". */}
+                {kindInfo ? (
+                  <div data-testid="docs-contract">
+                    {/* The prose below opens with its own "What it does", so
+                        the catalog's one-liner would be the same sentence
+                        twice. It leads only when there is no prose at all. */}
+                    {docsContent[selectedNode.type] ? null : (
+                      <>
+                        <h4>What it does</h4>
+                        <p>{kindInfo.description}</p>
+                      </>
+                    )}
+                    {kindInfo.reads ? (
+                      <>
+                        <h4>Reads</h4>
+                        <p>{kindInfo.reads}</p>
+                      </>
+                    ) : null}
+                    {kindInfo.emits ? (
+                      <>
+                        <h4>Emits</h4>
+                        <p>{kindInfo.emits}</p>
+                      </>
+                    ) : null}
+                  </div>
+                ) : null}
+                {docsContent[selectedNode.type] ??
+                  (kindInfo ? null : (
+                    <p style={{ color: colors.textSecondary }}>
+                      No docs available for this node type.
+                    </p>
+                  ))}
               </div>
             )}
           </div>
