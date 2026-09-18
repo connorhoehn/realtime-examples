@@ -57,7 +57,19 @@ export default function ConditionConfig({ data, onChange }: ConditionConfigProps
                 at run time. {CONDITION_GRAMMAR_HELP}
               </div>
             )
-            : <div style={helpStyle}>e.g. context.steps.classify.output.kind === "approved"</div>
+            : (
+              // The old example was `context.steps.classify.output.kind`. There
+              // is no `.output` level: the executor does
+              // `accumulateContext(node, context, outcome.output)` and stores
+              // that under `steps[node.id]`, so the step's output IS
+              // `context.steps.<id>`. Anyone who copied the shape got undefined
+              // and a condition that silently took the false branch.
+              <div style={helpStyle}>
+                e.g. context.steps.classify.kind === "approved" — a step&apos;s
+                output sits directly under its id. An object result is also
+                merged into the root, so context.safety.safe works too.
+              </div>
+            )
         }
       </div>
 
