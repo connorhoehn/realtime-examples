@@ -168,7 +168,17 @@ export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) 
             onChange({ requiredCount: clamped });
           }}
         />
-        <div style={helpStyle}>How many approvers must say yes.</div>
+        {/* The count governs APPROVALS only, and the asymmetry is the thing
+            worth knowing: the executor decides the gate on the first reject
+            without waiting for the rest, routes down `rejected`, and records a
+            run-level rejection so the run settles rejected rather than
+            completed. "How many approvers must say yes" was true and left the
+            reader to assume the mirror image, which is not how it works. */}
+        <div style={helpStyle}>
+          How many approvers must say yes. One rejection decides it either way:
+          the run takes the Rejected branch immediately, without waiting for the
+          others, and finishes as rejected rather than completed.
+        </div>
       </div>
 
       {/* Timeout */}
