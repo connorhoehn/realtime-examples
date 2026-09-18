@@ -61,6 +61,22 @@ export type NodeType =
 
 export type TriggerType =
   | 'manual'
+  /**
+   * Started by the platform rather than by a person, a schedule or an inbound
+   * webhook: a chat command (`/doc`, `/diagram`), an action somewhere in the
+   * app (accepting a suggestion, turning captions on), or a preceding pipeline
+   * handing off.
+   *
+   * Eight of the system pipelines work this way. Before this existed they
+   * carried `manual` as the nearest placeholder and put the real answer in the
+   * node's label, which left the config pane explaining that "nothing starts
+   * it on its own" beside a label reading "Suggestion reviewed".
+   *
+   * The label still carries the specifics — this type only says who starts it.
+   * It takes no configuration: what starts a platform pipeline lives in the
+   * code that starts it, not in the definition.
+   */
+  | 'platform'
   | 'document.finalize'
   | 'document.comment'
   | 'document.submit'

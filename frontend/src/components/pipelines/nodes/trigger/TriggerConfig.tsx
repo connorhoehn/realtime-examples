@@ -97,6 +97,8 @@ function readDocTypes(): StoredDocType[] {
 const TRIGGER_TYPE_HELP: Record<TriggerType, string> = {
   manual:
     'Fires only when someone presses Run, here or on the pipelines list. Nothing starts it on its own. The run context carries just the trigger itself.',
+  platform:
+    'Started by the platform, not from here: a chat command, an action somewhere in the app, or a preceding pipeline handing off. What starts it lives in the code that starts it, so there is nothing to configure — the name above says which event it is. Context carries whatever that caller passed.',
   'document.finalize':
     'Fires when a document of the chosen type is marked final — the end of its editing life, not each save. Context carries the document and who finalised it.',
   'document.submit':
@@ -111,6 +113,7 @@ const TRIGGER_TYPE_HELP: Record<TriggerType, string> = {
 
 const TRIGGER_TYPE_OPTIONS: Array<{ value: TriggerType; label: string }> = [
   { value: 'manual',            label: 'Manual' },
+  { value: 'platform',          label: 'Started by the platform' },
   { value: 'document.finalize', label: 'Document finalize' },
   { value: 'document.submit',   label: 'Document submit' },
   { value: 'document.comment',  label: 'Document comment' },
@@ -204,8 +207,13 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
             {authoredLabel}
           </div>
           <div style={helpStyle}>
-            How this pipeline is started, as its author described it. The type
-            below is the closest the executor has to that.
+            How this pipeline is started, as its author described it.
+            {data.triggerType !== 'platform' && (
+              // Only an approximation when the type below is standing in for
+              // something it cannot express. A `platform` trigger is not — it
+              // says exactly who starts this, and the label says which event.
+              <> The type below is the closest the executor has to that.</>
+            )}
           </div>
         </div>
       )}

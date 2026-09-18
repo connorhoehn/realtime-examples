@@ -33,4 +33,26 @@ describe('TriggerConfig — the authored label', () => {
     show({ label: '   ' });
     expect(screen.queryByTestId('trigger-authored-label')).toBeNull();
   });
+
+  // The type that exists because eight system pipelines did not fit any of the
+  // others. It configures nothing: what starts a platform pipeline lives in
+  // the code that starts it.
+  it('explains a platform trigger without contradicting its label', () => {
+    show({ triggerType: 'platform', label: 'Suggestion reviewed' });
+    expect(screen.getByTestId('trigger-authored-label')).toHaveTextContent('Suggestion reviewed');
+    const help = screen.getByTestId('trigger-type-help').textContent ?? '';
+    expect(help).toMatch(/Started by the platform/i);
+    expect(help).not.toMatch(/presses Run/i);
+  });
+
+  it('asks a platform trigger for no configuration', () => {
+    show({ triggerType: 'platform', label: '/doc command' });
+    expect(screen.queryByText(/Cron expression is required/i)).toBeNull();
+    expect(screen.queryByText(/Webhook path is required/i)).toBeNull();
+  });
+
+  it('still offers the platform option in the type list', () => {
+    show({ triggerType: 'manual' });
+    expect(screen.getByRole('option', { name: 'Started by the platform' })).toBeTruthy();
+  });
 });

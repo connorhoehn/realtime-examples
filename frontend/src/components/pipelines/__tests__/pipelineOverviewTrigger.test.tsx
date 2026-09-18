@@ -44,4 +44,14 @@ describe('PipelineOverview — how the pipeline starts', () => {
     show(defWith({ triggerType: 'webhook', webhookPath: '/hooks/x', label: 'Walker batch' }));
     expect(screen.getByText(/Runs when POSTed to \/hooks\/x\./)).toBeTruthy();
   });
+
+  it('reports a platform trigger by the event its label names', () => {
+    show(defWith({ triggerType: 'platform', label: 'Suggestion reviewed' }));
+    expect(screen.getByText(/Starts on: Suggestion reviewed\./)).toBeTruthy();
+  });
+
+  it('says who starts it when a platform trigger carries no label', () => {
+    show(defWith({ triggerType: 'platform' }));
+    expect(screen.getByText(/Started by the platform\./)).toBeTruthy();
+  });
 });

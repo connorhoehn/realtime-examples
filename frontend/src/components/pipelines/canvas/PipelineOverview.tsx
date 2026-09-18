@@ -136,6 +136,10 @@ function describeTrigger(node: PipelineNode | undefined): string {
   switch (data?.triggerType) {
     case 'manual':
       return label ? `Starts on: ${label}.` : 'Runs when someone presses Run.';
+    case 'platform':
+      // The type says who starts it; the label says which event. Without a
+      // label there is nothing more honest to say than who.
+      return label ? `Starts on: ${label}.` : 'Started by the platform.';
     case 'document.finalize':
       return data.documentTypeId
         ? `Runs when a ${data.documentTypeId} document is finalised.`
