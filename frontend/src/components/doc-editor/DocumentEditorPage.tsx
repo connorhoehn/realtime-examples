@@ -77,6 +77,7 @@ import ReviewMode from './ReviewMode';
 import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
 import CanvasDocumentPane from './canvas/CanvasDocumentPane';
+import { legacyBodyOffer } from './legacyBodyOffer';
 import DiagramDocumentPane from './canvas/DiagramDocumentPane';
 import type { DiagramPresenceActions } from '@connorhoehn/ui-components/diagram';
 import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
@@ -1958,12 +1959,6 @@ function DocumentEditorPageBody({
 
   // ------ Render ---------------------------------------------------------
 
-  // A canvas holds its content in `body`, not in `sections`, so the section
-  // count says nothing about whether the page is empty. Without this guard a
-  // converted document renders "No document content yet. Load Demo Document"
-  // on top of a page full of prose.
-  const isEmpty = !isCanvas && sections.length === 0 && !demoLoaded;
-
   // ------ Who may type ----------------------------------------------------
   //
   // Two locks, and `editable=false` has to be REAL read-only — the canvas hides
@@ -1975,6 +1970,18 @@ function DocumentEditorPageBody({
   //   - reader and review modes are not editing surfaces at all
   //   - `isFinalized` is the SERVER's lock — `finalized` or `approved`
   const canvasEditable = mode === 'editor' && !isFinalized;
+
+  // The body's ONE answer to "there is nothing to show here" — the demo
+  // loader, the conversion prompt, or neither, never two. Decided in
+  // `legacyBodyOffer`, whose header records the pair that used to appear
+  // together and contradict each other.
+  const bodyOffer = legacyBodyOffer({
+    isCanvas,
+    sectionCount: sections.length,
+    demoLoaded,
+    canConvert: canvasEditable,
+  });
+  const isEmpty = bodyOffer === 'empty';
 
   // Reviewing is reading plus remarking. Review is deliberately not an editing
   // surface, but hanging commenting off `editable` made it identical to Read.
@@ -2575,7 +2582,7 @@ function DocumentEditorPageBody({
             else, and pressing it runs `migrateLegacyDocument` over this
             document's real sections. Hidden when the page is read-only,
             because converting IS an edit. */}
-        {!isCanvas && ydoc && mode === 'editor' && canvasEditable && (
+        {bodyOffer === 'convert' && ydoc && (
           <div className="mb-3">
             <CanvasDocumentPane
               compact={embedded}
