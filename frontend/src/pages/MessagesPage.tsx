@@ -555,6 +555,27 @@ function MessagesPageBody() {
     setRenameSlug(slug);
     setRenameDraft(roomsBySlug.get(slug)?.name ?? slug);
   }, [roomsBySlug]);
+  /** One rename, wherever it was asked for — the row menu or the title. */
+  const renameChannelTo = useCallback(async (channel: string, name: string) => {
+    const slug = roomSlugOf(channel);
+    // The HEADER renders the name with a '#' in front of it, so editing the
+    // title in place hands back "#Design Guild" — and storing that would put
+    // the sigil in the room's actual name, where the next render would add a
+    // second one. The '#' is decoration the header adds; it is not part of
+    // what anything calls this room.
+    const cleaned = name.replace(/^#+/, '').trim();
+    if (!slug || !cleaned) return;
+    try {
+      await updateRoom(
+        { baseUrl: PLATFORM_API_URL, getAuthToken: () => identity.idToken ?? '' },
+        slug,
+        { name: cleaned },
+      );
+      await hangoutForRooms?.hangoutRooms?.refetch?.();
+    } catch (err) {
+      toastApi?.toast(err instanceof Error ? err.message : 'Could not rename the channel', { type: 'error' });
+    }
+  }, [identity.idToken, toastApi, hangoutForRooms?.hangoutRooms]);
   const submitRename = useCallback(async () => {
     if (!renameSlug) return;
     const name = renameDraft.trim();
@@ -2872,6 +2893,12 @@ function MessagesPageBody() {
                   </div>
                 )}
                 <WrappedConversationSurface
+                  // Double-click the title to rename, in place. Same gate as
+                  // the rail's Rename row — the server allows only the room's
+                  // owner — so the affordance is absent where it would 403.
+                  onRename={activeChannel && canRenameChannel(activeChannel)
+                    ? (next) => { void renameChannelTo(activeChannel, next); }
+                    : undefined}
                   canvas={chatCanvas}
                   className="min-h-0 flex-1"
                   // The audience on the control that offers it. `null` renders no
