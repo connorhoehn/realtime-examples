@@ -991,10 +991,21 @@ export default function PipelinesPage() {
 
   const handleDeleteConfirm = async () => {
     if (!deleteId) return;
-    await deletePipeline(deleteId);
-    setDeleteId(null);
-    void refresh();
-    toast('Pipeline deleted', { type: 'success' });
+    // `deletePipeline` removes the local copy FIRST and then calls the server.
+    // Without this catch a server failure was an unhandled rejection: the modal
+    // stayed open, nothing was said, and the pipeline was gone from this
+    // browser while still alive on the server — so it reappeared at the next
+    // refresh with no explanation. Refreshing on the way out is what makes the
+    // list tell the truth either way.
+    try {
+      await deletePipeline(deleteId);
+      toast('Pipeline deleted', { type: 'success' });
+    } catch (err) {
+      toast(`Could not delete the pipeline: ${(err as Error).message}`, { type: 'error' });
+    } finally {
+      setDeleteId(null);
+      void refresh();
+    }
   };
 
   const deleteRow = deleteId ? rows.find(r => r.id === deleteId) : null;
@@ -1050,11 +1061,28 @@ export default function PipelinesPage() {
 
   const handleBulkDeleteConfirm = async () => {
     const ids = Array.from(selected);
-    for (const id of ids) await deletePipeline(id);
+    // One failure used to abort the loop, leaving some deleted and some not,
+    // with no toast at all. Each is attempted and the count reported is the one
+    // that actually happened.
+    const failed: string[] = [];
+    for (const id of ids) {
+      try {
+        await deletePipeline(id);
+      } catch {
+        failed.push(id);
+      }
+    }
     setBulkDeleteOpen(false);
     clearSelection();
     void refresh();
-    toast(`Deleted ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
+    const deleted = ids.length - failed.length;
+    if (failed.length === 0) {
+      toast(`Deleted ${deleted} pipeline${deleted === 1 ? '' : 's'}`, { type: 'success' });
+    } else if (deleted === 0) {
+      toast(`Could not delete ${failed.length} pipeline${failed.length === 1 ? '' : 's'}`, { type: 'error' });
+    } else {
+      toast(`Deleted ${deleted} of ${ids.length}; ${failed.length} could not be deleted`, { type: 'error' });
+    }
   };
 
   // ─── New bulk actions: publish / archive / export-as-JSON / delete ─────────

@@ -52,6 +52,10 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
 
 // Delegate remote pipeline storage to localStorage so PipelinesPage loads
 // without spinning up a real API server.
+// Lets one test make the server refuse a delete. `vi.hoisted` because
+// `vi.mock` is hoisted above ordinary declarations.
+const remoteState = vi.hoisted(() => ({ deleteFails: false }));
+
 vi.mock('../persistence/pipelineStorageRemote', async () => {
   const local = await import('../persistence/pipelineStorage');
   return {
@@ -69,7 +73,14 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
       local.savePipeline(def);
       return Promise.resolve(def);
     },
-    deletePipeline: (id: string) => Promise.resolve(local.deletePipeline(id)),
+    deletePipeline: (id: string) => {
+      // The real one removes the LOCAL copy first and then calls the server,
+      // so a server failure leaves the browser and the server disagreeing.
+      local.deletePipeline(id);
+      return remoteState.deleteFails
+        ? Promise.reject(new Error('deletePipelineRemote failed (500)'))
+        : Promise.resolve();
+    },
     publishPipeline: (id: string) => Promise.resolve(local.publishPipeline(id)),
     createPipeline: (...args: Parameters<typeof local.createPipeline>) =>
       Promise.resolve(local.createPipeline(...args)),
@@ -365,6 +376,31 @@ describe('<PipelinesPage/> bulk actions (new toolbar)', () => {
     expect(screen.getByTestId(`pipeline-card-${idB}`)).toBeInTheDocument();
     expect(screen.queryByTestId(`pipeline-card-${idA}`)).not.toBeInTheDocument();
     expect(screen.queryByTestId(`pipeline-card-${idC}`)).not.toBeInTheDocument();
+  });
+
+  // A bulk delete used to abort the whole loop on the first failure, leaving
+  // some pipelines deleted and some not, and then said nothing at all — no
+  // toast, success or otherwise.
+  test('Delete selected reports the failures instead of going quiet', async () => {
+    const [idA, , idC] = seedThree();
+    await renderPage();
+
+    await enterSelectionMode();
+    fireEvent.click(screen.getByTestId(`pipeline-select-${idA}`));
+    fireEvent.click(screen.getByTestId(`pipeline-select-${idC}`));
+
+    remoteState.deleteFails = true;
+    try {
+      fireEvent.click(screen.getByTestId('bulk-delete-confirm-prompt'));
+      await act(async () => { fireEvent.click(screen.getByTestId('bulk-delete-confirm')); });
+    } finally {
+      remoteState.deleteFails = false;
+    }
+
+    // Both were attempted — the first failure does not abandon the second.
+    expect(screen.getByText(/could not delete 2 pipelines/i)).toBeInTheDocument();
+    // And it does not claim success.
+    expect(screen.queryByText(/^Deleted 2 pipelines$/)).not.toBeInTheDocument();
   });
 
   // -------------------------------------------------------------------------

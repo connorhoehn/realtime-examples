@@ -69,11 +69,21 @@ export interface PipelineRunsValue {
    * @param action  — 'continue' resumes to the next breakpoint;
    *                  'resume_all' ignores all remaining breakpoints
    */
+  /**
+   * Resolves a paused breakpoint. Never throws: the result says what happened.
+   *
+   * This used to be `void fetch(...).catch(console.error)`, which only catches
+   * a NETWORK failure — a 4xx or 5xx resolves the promise, so the response was
+   * never looked at. A refused resume was indistinguishable from a successful
+   * one: the run stayed paused while the editor carried on as though it had
+   * continued. Returning an outcome rather than throwing keeps the existing
+   * fire-and-forget call sites safe.
+   */
   resolveBreakpoint: (
     runId: string,
     stepId: string,
     action?: 'continue' | 'resume_all' | 'step_over',
-  ) => void;
+  ) => Promise<{ ok: boolean; error?: string }>;
   /**
    * hub#2226 — edit-and-continue: apply a paused-context patch via
    * platform-api. Resolves the executor's `PatchResult` (`{ patchId, before,
@@ -363,22 +373,32 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
   );
 
   const resolveBreakpoint = useCallback(
-    (runId: string, stepId: string, action: 'continue' | 'resume_all' | 'step_over' = 'continue'): void => {
+    async (
+      runId: string,
+      stepId: string,
+      action: 'continue' | 'resume_all' | 'step_over' = 'continue',
+    ): Promise<{ ok: boolean; error?: string }> => {
       const baseUrl = (import.meta.env as Record<string, string>).VITE_PLATFORM_API_URL ?? '';
       // Find the pipelineId from the run record if available.
       const run = runsRef.current[runId];
       const pipelineId = run?.pipelineId ?? 'unknown';
-      void fetch(
-        `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action }),
-        },
-      ).catch((err) => {
-        // eslint-disable-next-line no-console
-        console.error('[PipelineRuns] resolveBreakpoint API failed', err);
-      });
+      try {
+        const res = await fetch(
+          `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action }),
+          },
+        );
+        if (!res.ok) {
+          const detail = (await res.text().catch(() => '')).slice(0, 200);
+          return { ok: false, error: detail || `the server returned ${res.status}` };
+        }
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message };
+      }
     },
     [],
   );

@@ -758,23 +758,43 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
     }
   }, [breakpoints, runs, pipelineId]);
 
+  /**
+   * Resume the run, and say so if the server refused.
+   *
+   * The paused card is dismissed either way: leaving it up on failure implies
+   * the run is still yours to resolve here when the reason is on the server.
+   * The toast is what carries the truth.
+   */
+  const resumeRun = useCallback(
+    async (action: 'continue' | 'step_over' | 'resume_all', bp: { runId: string; stepId: string }) => {
+      const result = await runs.resolveBreakpoint(bp.runId, bp.stepId, action);
+      if (!result.ok) {
+        toast(`Could not resume the run: ${result.error ?? 'unknown error'}`, {
+          type: 'error',
+          durationMs: 8000,
+        });
+      }
+    },
+    [runs, toast],
+  );
+
   const handleBreakpointContinue = useCallback(() => {
     if (!pausedBreakpoint) return;
-    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'continue');
+    void resumeRun('continue', pausedBreakpoint);
     setPausedBreakpoint(null);
-  }, [pausedBreakpoint, runs]);
+  }, [pausedBreakpoint, resumeRun]);
 
   const handleBreakpointStepOver = useCallback(() => {
     if (!pausedBreakpoint) return;
-    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'step_over');
+    void resumeRun('step_over', pausedBreakpoint);
     setPausedBreakpoint(null);
-  }, [pausedBreakpoint, runs]);
+  }, [pausedBreakpoint, resumeRun]);
 
   const handleBreakpointResumeAll = useCallback(() => {
     if (!pausedBreakpoint) return;
-    runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'resume_all');
+    void resumeRun('resume_all', pausedBreakpoint);
     setPausedBreakpoint(null);
-  }, [pausedBreakpoint, runs]);
+  }, [pausedBreakpoint, resumeRun]);
 
   // hub#2226 Apply & Continue: POST the patch, then resolve the breakpoint.
   // 422 → keep edit mode open, surface the rejection reason via toast.
@@ -795,7 +815,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       setDirtyPatch(null);
       setDirtyPatchStepId(null);
       setResetEditBufferKey((k) => k + 1);
-      runs.resolveBreakpoint(pausedBreakpoint.runId, pausedBreakpoint.stepId, 'continue');
+      void resumeRun('continue', pausedBreakpoint);
       setPausedBreakpoint(null);
     } catch (err) {
       if (err instanceof PatchValidationRejectedError) {
