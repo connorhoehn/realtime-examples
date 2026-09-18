@@ -2287,7 +2287,17 @@ function DocumentEditorPageBody({
         // The room's conversation. No unread count is passed: this page has
         // no unread signal for a channel it is not subscribed to, and an
         // invented one would be a badge that is wrong rather than absent.
-        onToggleChat={onToggleChat}
+        //
+        // Withheld while the column IS the conversation. The room named
+        // itself three times on one screen — this button, the column's tab,
+        // and the panel's own header — and the button was the one pointing at
+        // something already occupying a third of the window. The column's tab
+        // is the control now; closing is the panel's ✕ or the column's own
+        // collapse, both of which sit next to what they close.
+        //
+        // The pill keeps the NAME (its other half is "Share to #room", which
+        // needs a subject); what goes is the second way to press it.
+        onToggleChat={asideShowsConversation ? undefined : onToggleChat}
         chatRoomName={docRoomLabel}
         myItemCount={myItems.length}
         commentCount={Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}
