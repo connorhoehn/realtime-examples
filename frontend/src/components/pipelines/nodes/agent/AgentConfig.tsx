@@ -71,11 +71,27 @@ const TOOL_CATALOG: ReadonlyArray<{ name: string; blurb: string }> = [
   { name: 'WebSearch', blurb: 'Search the web' },
 ];
 
+// Variables that actually exist at run time.
+//
+// These were `context.doc.body`, `context.doc.title` and
+// `context.trigger.userId`. None of them is real: nothing in platform-api
+// writes a `doc` or a `trigger` key, and these are CLICKABLE pills that paste
+// straight into the prompt — so clicking one produced a template that
+// substituted to nothing, silently, at run time.
+//
+// What is always true, from the executor's `accumulateContext`: every step's
+// output is recorded under its own id at `context.steps.<id>`, and an output
+// that is a plain object is also merged into the root. The real document
+// pipelines therefore read `context.documentOutline`, `context.instruction`
+// and `context.requestedByName` — root-merged keys from the steps before them.
+//
+// Beyond `context.steps` the keys depend on which steps run in THIS pipeline,
+// so the list stays short and honest rather than long and invented.
 const VARIABLES = [
-  'context.doc.body',
-  'context.doc.title',
-  'context.trigger.userId',
   'context.steps',
+  'context.documentOutline',
+  'context.instruction',
+  'context.requestedByName',
 ];
 
 export default function AgentConfig({ data, onChange }: AgentConfigProps) {

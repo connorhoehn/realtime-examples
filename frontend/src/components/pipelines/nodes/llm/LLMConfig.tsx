@@ -44,18 +44,36 @@ const MODELS_BY_PROVIDER: Record<LLMProvider, string[]> = {
   ],
 };
 
+// Variables that actually exist at run time.
+//
+// These were `context.doc.body`, `context.doc.title` and
+// `context.trigger.userId`. None of them is real: nothing in platform-api
+// writes a `doc` or a `trigger` key, and these are CLICKABLE pills that paste
+// straight into the prompt — so clicking one produced a template that
+// substituted to nothing, silently, at run time.
+//
+// What is always true, from the executor's `accumulateContext`: every step's
+// output is recorded under its own id at `context.steps.<id>`, and an output
+// that is a plain object is also merged into the root. The real document
+// pipelines therefore read `context.documentOutline`, `context.instruction`
+// and `context.requestedByName` — root-merged keys from the steps before them.
+//
+// Beyond `context.steps` the keys depend on which steps run in THIS pipeline,
+// so the list stays short and honest rather than long and invented.
 const VARIABLES = [
-  'context.doc.body',
-  'context.doc.title',
-  'context.trigger.userId',
   'context.steps',
+  'context.documentOutline',
+  'context.instruction',
+  'context.requestedByName',
 ];
 
+// Stand-ins for the preview only — shaped like what the real steps emit, so
+// the preview shows the kind of value that will actually arrive.
 const SAMPLE_CONTEXT: Record<string, string> = {
-  'context.doc.body': 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.',
-  'context.doc.title': 'Sample Document Title',
-  'context.trigger.userId': 'user_abc123',
-  'context.steps': '["step-1: fetched document", "step-2: validated schema"]',
+  'context.steps': '{"read": {"documentTitle": "Q3 audit"}}',
+  'context.documentOutline': '1. Overview\n2. Findings\n3. Owners and dates',
+  'context.instruction': 'Fill in the Name and Owner table',
+  'context.requestedByName': 'Eve Thompson',
 };
 
 function resolveTemplate(template: string): string {
