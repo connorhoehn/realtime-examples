@@ -155,6 +155,55 @@ const branchTagStyle: CSSProperties = {
  * `image:crop` from an `image:resize`. A UUID is never shown: it is not an
  * answer to "which step is this".
  */
+/**
+ * One entry per KIND of problem, not one per node.
+ *
+ * Content Moderation raises "has no error handler" five times, once per
+ * action. In the rail — 552px beside a conversation — that is a wall of the
+ * same sentence, and the reader has to diff near-identical lines to see how
+ * many steps are involved. The count is the information; the repetition is not.
+ *
+ * Grouped on the code AND the message, not the code alone. Most of these
+ * messages name their node — "llm node 'claude-sonnet-4-6' has no error
+ * handler" — so collapsing by code alone put one node's sentence over a group
+ * that included four others it was not about. Only sentences that are actually
+ * identical collapse, which compresses less and never misattributes.
+ *
+ * Errors stay one-per-node: a blocking problem is something you fix one at a
+ * time, and there are rarely five.
+ */
+interface GroupedIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  message: string;
+  nodeIds: string[];
+}
+
+export function groupIssues(issues: ValidationIssue[]): GroupedIssue[] {
+  const out: GroupedIssue[] = [];
+  const byCode = new Map<string, GroupedIssue>();
+  for (const issue of issues) {
+    const severity = issue.severity === 'error' ? 'error' : 'warning';
+    if (severity === 'error') {
+      out.push({ code: issue.code, severity, message: issue.message, nodeIds: issue.nodeId ? [issue.nodeId] : [] });
+      continue;
+    }
+    const key = `${issue.code}\u0000${issue.message}`;
+    const existing = byCode.get(key);
+    if (existing) {
+      if (issue.nodeId) existing.nodeIds.push(issue.nodeId);
+      continue;
+    }
+    const group: GroupedIssue = {
+      code: issue.code, severity, message: issue.message,
+      nodeIds: issue.nodeId ? [issue.nodeId] : [],
+    };
+    byCode.set(key, group);
+    out.push(group);
+  }
+  return out;
+}
+
 function subtitleFor(node: PipelineNode): string {
   const label = (node.data as { label?: unknown } | undefined)?.label;
   if (typeof label === 'string' && label.trim()) return label.trim();
@@ -381,13 +430,13 @@ export default function PipelineOverview({
             {errors.length > 0 ? 'Blocking publish' : 'Worth a look'}
           </p>
           <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-            {[...errors, ...warnings].map((issue, i) => (
-              <li key={`${issue.code}-${issue.nodeId ?? issue.edgeId ?? i}`}>
+            {groupIssues([...errors, ...warnings]).map((issue, i) => (
+              <li key={`${issue.code}-${issue.nodeIds[0] ?? i}`}>
                 <button
                   type="button"
                   style={rowStyle}
-                  disabled={!issue.nodeId}
-                  onClick={() => issue.nodeId && onSelectNode(issue.nodeId)}
+                  disabled={issue.nodeIds.length === 0}
+                  onClick={() => issue.nodeIds[0] && onSelectNode(issue.nodeIds[0])}
                   data-testid={`overview-issue-${issue.code}`}
                 >
                   <span
@@ -400,11 +449,21 @@ export default function PipelineOverview({
                     {issue.severity === 'error' ? '✗' : '⚠'}
                   </span>
                   <span style={{ flex: 1, minWidth: 0 }}>
-                    {issue.nodeId ? (
+                    {issue.nodeIds.length > 0 ? (
                       <span style={{ display: 'block', fontWeight: 550 }}>
-                        {nodeById.get(issue.nodeId)
-                          ? metaFor((nodeById.get(issue.nodeId) as PipelineNode).type).name
-                          : issue.nodeId}
+                        {issue.nodeIds
+                          .map((n) => {
+                            const found = nodeById.get(n);
+                            return found ? metaFor(found.type).name : n;
+                          })
+                          // Name them all: "which five steps" is the question
+                          // a grouped warning immediately raises.
+                          .join(', ')}
+                        {issue.nodeIds.length > 1 ? (
+                          <span style={{ color: colors.textSecondary, fontWeight: 400 }}>
+                            {` — ${issue.nodeIds.length} steps`}
+                          </span>
+                        ) : null}
                       </span>
                     ) : null}
                     <span style={{ display: 'block', color: colors.textSecondary, fontSize: 11 }}>
