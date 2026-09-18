@@ -34,24 +34,28 @@ describe('ActionConfig — idempotency checkbox', () => {
     expect(getByText('Dedup scope')).toBeInTheDocument();
   });
 
-  it('checking idempotent calls onChange with { idempotent: true }', () => {
+  // The box must write the MODE as well as the flag. The executor derives its
+  // dedup key from `idempotencyMode` alone; with the flag set and the mode
+  // unset there is no dedup gate at all, while the panel claimed "fire once
+  // regardless of retries".
+  it('checking idempotent also writes the dedup mode it displays', () => {
     const onChange = vi.fn();
     const { getByRole } = render(
       <ActionConfig data={baseData({ idempotent: false })} onChange={onChange} />,
     );
     const checkbox = getByRole('checkbox', { name: /idempotent/i });
     fireEvent.click(checkbox);
-    expect(onChange).toHaveBeenCalledWith({ idempotent: true });
+    expect(onChange).toHaveBeenCalledWith({ idempotent: true, idempotencyMode: 'per-step' });
   });
 
-  it('unchecking idempotent calls onChange with { idempotent: false }', () => {
+  it('unchecking idempotent clears the dedup mode with it', () => {
     const onChange = vi.fn();
     const { getByRole } = render(
       <ActionConfig data={baseData({ idempotent: true })} onChange={onChange} />,
     );
     const checkbox = getByRole('checkbox', { name: /idempotent/i });
     fireEvent.click(checkbox);
-    expect(onChange).toHaveBeenCalledWith({ idempotent: false });
+    expect(onChange).toHaveBeenCalledWith({ idempotent: false, idempotencyMode: undefined });
   });
 });
 
@@ -100,7 +104,7 @@ describe('ActionConfig — dedup scope dropdown (idempotencyMode)', () => {
       />,
     );
     expect(
-      getByText(/Retries skip this action if it already succeeded/i),
+      getByText(/every retry of it is deduplicated against the first/i),
     ).toBeInTheDocument();
   });
 
@@ -112,7 +116,7 @@ describe('ActionConfig — dedup scope dropdown (idempotencyMode)', () => {
       />,
     );
     expect(
-      getByText(/Each retry attempt can execute the action/i),
+      getByText(/a retry can fire the action again/i),
     ).toBeInTheDocument();
   });
 });

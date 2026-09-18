@@ -146,17 +146,35 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
         </div>
       </div>
 
-      {/* Idempotent */}
+      {/* Idempotent
+          The executor never reads `idempotent`. It derives a dedup key from
+          `idempotencyMode` alone, and with that field unset there is NO dedup
+          gate: the action fires again on every retry. Ticking this box used to
+          store the flag and leave the mode undefined, while the select below
+          rendered `?? 'per-step'` and told the reader "fire once regardless of
+          retries". For a post-comment or a notify, that reads as a promise not
+          to duplicate and was the opposite of what ran.
+
+          So the box now writes the mode it claims, and unticking clears it. */}
       <div>
         <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
           <input
             type="checkbox"
             checked={!!data.idempotent}
-            onChange={(e) => onChange({ idempotent: e.target.checked })}
+            onChange={(e) =>
+              onChange(
+                e.target.checked
+                  ? { idempotent: true, idempotencyMode: data.idempotencyMode ?? 'per-step' }
+                  : { idempotent: false, idempotencyMode: undefined },
+              )
+            }
           />
           Idempotent
         </label>
-        <div style={helpStyle}>This action is safe to retry.</div>
+        <div style={helpStyle}>
+          Safe to run twice. Leave this off and the action fires again on every
+          retry — which is what you want for a PUT and not for a comment.
+        </div>
       </div>
 
       {/* Idempotency mode — visible only when idempotent is checked */}
@@ -173,8 +191,8 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
           </select>
           <div style={helpStyle}>
             {(data.idempotencyMode ?? 'per-step') === 'per-step'
-              ? 'Retries skip this action if it already succeeded. Best for post-comment, notify.'
-              : 'Each retry attempt can execute the action. Best for idempotent PUTs/webhooks.'}
+              ? 'One key for the whole step, so every retry of it is deduplicated against the first. Best for a comment or a notification, where a second one is a bug.'
+              : 'A fresh key each attempt, so a retry can fire the action again. Only deduplicates a repeat dispatch inside one attempt. Best for a PUT that is safe to repeat.'}
           </div>
         </div>
       )}
