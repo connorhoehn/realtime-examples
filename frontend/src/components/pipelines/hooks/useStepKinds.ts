@@ -39,6 +39,11 @@ export interface StepKindInfo {
   consumes?: string;
   /** The payload class its success output carries, when declared. */
   produces?: string;
+  /**
+   * Fields a node of this kind must carry before it can be published, from the
+   * same table the server's publish gate checks.
+   */
+  requires?: readonly string[];
 }
 
 interface StepKindsResponse {

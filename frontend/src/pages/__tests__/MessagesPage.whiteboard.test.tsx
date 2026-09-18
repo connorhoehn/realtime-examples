@@ -155,3 +155,55 @@ describe('how a whiteboard is laid out beside the chat', () => {
     expect(screen.getByTestId('chat-side-panel-subtitle')).toHaveTextContent('#general');
   });
 });
+
+describe('giving the board the whole pane, on request', () => {
+  // The default keeps the thread — a board that swallowed the conversation
+  // stopped reading as part of a channel. But "give me the room" is a real
+  // thing to want mid-sketch, so it is a control rather than a rule.
+  const openBoard = async () => {
+    renderAt('/social/chat?channel=general&doc=doc-board');
+    await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
+  };
+
+  it('starts split, with the chat still there', async () => {
+    await openBoard();
+    expect(screen.getByTestId('chat-split')).toBeInTheDocument();
+    expect(screen.queryByTestId('chat-board-expanded')).toBeNull();
+  });
+
+  it('hands the board the pane when asked, and gives it back', async () => {
+    await openBoard();
+    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
+    expect(screen.queryByTestId('chat-split')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    await waitFor(() => expect(screen.getByTestId('chat-split')).toBeInTheDocument());
+  });
+
+  it('still says which conversation it belongs to while expanded', async () => {
+    // The whole reason the first full-canvas attempt was wrong: it read as a
+    // separate app. Expanded is only acceptable while it still says #general.
+    await openBoard();
+    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
+    expect(screen.getByTestId('chat-side-panel-subtitle')).toHaveTextContent('#general');
+  });
+
+  it('offers nothing to expand on a written document', async () => {
+    renderAt('/social/chat?channel=general&doc=doc-page');
+    await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
+    expect(screen.queryByTestId('chat-board-expand')).toBeNull();
+  });
+
+  it('puts the thread back when the board is closed', async () => {
+    // Otherwise the next thing opened here inherits the board's full width and
+    // the conversation stays hidden behind something that never asked for it.
+    await openBoard();
+    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('chat-side-panel-close'));
+    await waitFor(() => expect(screen.getByTestId('chat-split')).toBeInTheDocument());
+    expect(screen.queryByTestId('chat-board-expanded')).toBeNull();
+  });
+});

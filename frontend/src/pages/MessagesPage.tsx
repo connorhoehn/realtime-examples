@@ -1150,6 +1150,20 @@ function MessagesPageBody() {
     setBoardRatio(r);
     try { localStorage.setItem('chat-board-split-ratio', String(r)); } catch { /* per-viewer convenience */ }
   }, []);
+  /**
+   * A board, given the whole pane, on request.
+   *
+   * The default keeps the thread: you are sketching WITH the people in it, and
+   * a board that swallowed the conversation stopped reading as part of a
+   * channel. But a canvas does sometimes want everything — you are drawing,
+   * not talking, and the column is in the way. So it is a control rather than
+   * a rule, and the header says which way it currently is.
+   *
+   * Not remembered across sessions on purpose: "give me the room, now" is
+   * about the next few minutes, and coming back tomorrow to a hidden
+   * conversation is the thing that was wrong with making it the default.
+   */
+  const [boardExpanded, setBoardExpanded] = useState(false);
   const [view, setView] = useState<ConversationFeature>('chat');
   /**
    * A destination from the shelf, which is NOT a conversation.
@@ -2385,6 +2399,14 @@ function MessagesPageBody() {
     && sidePanel.kind === 'document'
     && isWhiteboardDocument(docsDomain?.documents.find((d) => d.id === sidePanel.id));
 
+  // Closing the board, or swapping it for a written document, puts the thread
+  // back. Without this a page document would inherit a whiteboard's full
+  // width and the conversation would stay hidden behind something that never
+  // asked for the room.
+  useEffect(() => {
+    if (!sidePanelIsWhiteboard && boardExpanded) setBoardExpanded(false);
+  }, [sidePanelIsWhiteboard, boardExpanded]);
+
   // One side pane for every view of this page: a conversation and the
   // Activity feed open the same thing beside themselves, from the same URL.
   const sidePane = sidePanel ? (
@@ -2397,6 +2419,18 @@ function MessagesPageBody() {
       // that names it also names the channel it was written in. A panel opened
       // from a shelf view has no conversation to claim, and says nothing.
       subtitle={activeChannel ? `in #${channelLabel(activeChannel)}` : undefined}
+      // Only a board offers this: a written document beside a thread is the
+      // point of a written document, and there is nothing to expand away from.
+      actions={sidePanelIsWhiteboard ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setBoardExpanded((v) => !v)}
+          data-testid="chat-board-expand"
+        >
+          {boardExpanded ? 'Show chat' : 'Expand board'}
+        </Button>
+      ) : undefined}
       onOpenFullPage={
         sidePanel.kind === 'document'
           ? (p) => navigate(`/documents/${p.id}`)
@@ -2635,16 +2669,23 @@ function MessagesPageBody() {
               jumpToMessage(messageId);
             }}
           />
+        ) : activeChannel && sidePanelIsWhiteboard && boardExpanded ? (
+          // The board, given everything, because it was ASKED for — see
+          // `boardExpanded`. The header keeps saying which channel this is
+          // and carries "Show chat", so the way back is one press and the
+          // thing is still visibly part of a conversation.
+          <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-board-expanded">
+            {sidePane}
+          </div>
         ) : activeChannel ? (
           <SplitPane
             data-testid="chat-split"
             dividerLabel="Resize conversation and document"
             // A board and a page want different amounts of room, and the
             // person's answer to "where does the line go" is different for
-            // each — so they are remembered separately. What they are NEVER
-            // allowed to be is one pane: a whiteboard that swallowed the
-            // thread stopped looking like part of a channel and started
-            // looking like a separate app the link had navigated to.
+            // each — so they are remembered separately. The default for a
+            // board still keeps the thread: you sketch WITH the people in it.
+            // Expanding is a control (above), not the default.
             ratio={sidePanelIsWhiteboard ? boardRatio : splitRatio}
             onRatioChange={sidePanelIsWhiteboard ? onBoardSplitChange : onSplitChange}
             minPrimaryPx={280}
