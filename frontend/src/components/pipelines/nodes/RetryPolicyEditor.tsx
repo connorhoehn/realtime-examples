@@ -23,7 +23,6 @@ const DEFAULT_POLICY: RetryPolicy = {
   backoffMultiplier: 2,
 };
 
-const MAX_BACKOFF_CAP_MS = 30_000;
 
 function formatMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -32,14 +31,22 @@ function formatMs(ms: number): string {
 }
 
 /**
- * Compute the per-attempt delay schedule. Mirrors the executor's formula
- * (`backoffMs * backoffMultiplier^(attempt-1)`) capped at 30s per ADR D4.
+ * Compute the per-attempt delay schedule.
+ *
+ * Mirrors the executor's formula exactly —
+ * `backoffMs * backoffMultiplier^(attempt-1)` — and, unlike this function
+ * used to, does not cap it. The 30s cap cited ADR D4 and exists nowhere in
+ * the code that runs: distributed-core sleeps `nextBackoffMs` as computed,
+ * and platform-api never clamps it on the way through. So a policy whose
+ * third wait is really 90 seconds was shown as 30, and the "this could take a
+ * while" warning was computed from the capped total and under-fired to match.
+ * Someone sizing a retry policy against this panel underestimated the tail by
+ * however much the cap swallowed.
  */
 function computeDelays(p: RetryPolicy): number[] {
   const delays: number[] = [];
   for (let attempt = 1; attempt < p.maxAttempts; attempt++) {
-    const raw = p.backoffMs * Math.pow(p.backoffMultiplier, attempt - 1);
-    delays.push(Math.min(raw, MAX_BACKOFF_CAP_MS));
+    delays.push(p.backoffMs * Math.pow(p.backoffMultiplier, attempt - 1));
   }
   return delays;
 }
@@ -123,6 +130,20 @@ export default function RetryPolicyEditor({ value, onChange }: RetryPolicyEditor
                 ? `Retries up to ${policy.maxAttempts}× with no delay.`
                 : `Retries up to ${policy.maxAttempts}× with delays: ${delays.map(formatMs).join(', ')}.`}
           </div>
+          {/* "Retries up to N×" reads as unconditional, and it is not: the
+              executor classifies the failure first and only retries a
+              transient one, unless the policy opts in to retrying the
+              unclassifiable too. A step that fails on bad input is not retried
+              at all, whatever this number says. */}
+          {policy.maxAttempts > 1 && (
+            <div style={helpStyle}>
+              Only failures the executor judges transient are retried
+              {policy.retryUnknown === false
+                ? ' — this policy skips the ones it cannot classify.'
+                : ', plus the ones it cannot classify.'}{' '}
+              A step that fails on bad input is not retried at all.
+            </div>
+          )}
           {tailRiskMs && (
             <div style={warningStyle} data-testid="retry-policy-tail-warning">
               ⚠ Total backoff &gt;5min — long-tail latency risk on persistent failures.

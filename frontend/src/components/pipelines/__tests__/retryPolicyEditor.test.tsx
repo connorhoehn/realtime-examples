@@ -53,7 +53,12 @@ describe('RetryPolicyEditor', () => {
     expect(preview.textContent).toContain('4.0s');
   });
 
-  it('caps delays at 30s in the preview', () => {
+  // The preview used to clamp every delay to 30s, citing a cap that exists
+  // nowhere in the code that runs: distributed-core sleeps `nextBackoffMs` as
+  // computed and platform-api never clamps it. This policy really waits over
+  // an hour on its last retry; the panel showed 30s and the >5min warning
+  // never fired, so anyone sizing a policy here underestimated the tail badly.
+  it('shows the delays the executor will really sleep, uncapped', () => {
     const { getByTestId } = render(
       <RetryPolicyEditor
         value={{ maxAttempts: 8, backoffMs: 1000, backoffMultiplier: 4 }}
@@ -61,21 +66,41 @@ describe('RetryPolicyEditor', () => {
       />,
     );
     const preview = getByTestId('retry-policy-preview');
-    // Without cap: 1, 4, 16, 64, 256, 1024, 4096s. With cap: 1, 4, 16, 30, 30, 30, 30
-    expect(preview.textContent).toContain('30s');
-    // Should NOT see anything > 30s (no minutes)
-    expect(preview.textContent).not.toContain('m,');
+    expect(preview.textContent).toContain('1.0s');
+    expect(preview.textContent).toContain('16s');
+    // 4^6 seconds is over an hour, and the panel now says so.
+    expect(preview.textContent).toMatch(/68m/);
   });
 
-  it('warns when total backoff exceeds 5 minutes', () => {
+  it('warns on a tail that really does exceed 5 minutes', () => {
     const { getByTestId } = render(
       <RetryPolicyEditor
-        value={{ maxAttempts: 10, backoffMs: 30000, backoffMultiplier: 1 }}
+        value={{ maxAttempts: 8, backoffMs: 1000, backoffMultiplier: 4 }}
         onChange={() => {}}
       />,
     );
-    // 9 delays × 30s = 270s = 4.5min — under threshold
+    expect(getByTestId('retry-policy-tail-warning')).toBeTruthy();
+  });
+
+  it('stays quiet for a tail genuinely under the threshold', () => {
+    const { getByTestId } = render(
+      <RetryPolicyEditor
+        value={{ maxAttempts: 4, backoffMs: 1000, backoffMultiplier: 2 }}
+        onChange={() => {}}
+      />,
+    );
+    // 1s + 2s + 4s = 7s.
     expect(() => getByTestId('retry-policy-tail-warning')).toThrow();
+  });
+
+  it('says retries are limited to failures the executor judges retryable', () => {
+    const { getByTestId } = render(
+      <RetryPolicyEditor
+        value={{ maxAttempts: 3, backoffMs: 1000, backoffMultiplier: 2 }}
+        onChange={() => {}}
+      />,
+    );
+    expect(getByTestId('retry-policy-editor').textContent).toMatch(/judges transient/i);
   });
 
   it('flags maxAttempts=1 as effectively no retry', () => {

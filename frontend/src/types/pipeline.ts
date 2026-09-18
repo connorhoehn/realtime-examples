@@ -695,6 +695,16 @@ export interface RetryPolicy {
   maxAttempts: number;
   backoffMs: number;
   backoffMultiplier: number;
+  /**
+   * Whether a failure the executor cannot classify is retried. Defaults to
+   * true — only an explicit `false` makes it retry transient failures alone.
+   *
+   * Real definitions already set this (platform-api's document steps use
+   * `retryUnknown: true`), and distributed-core reads it as
+   * `retryPolicy.retryUnknown !== false`. It was simply missing from this
+   * type, so the editor could neither show nor preserve it.
+   */
+  retryUnknown?: boolean;
 }
 
 /**
