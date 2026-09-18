@@ -62,4 +62,14 @@ describe('docsContent context paths', () => {
     expect(src).not.toMatch(/<code>outputKey<\/code> controls/);
     expect(src).toContain('triggerPath');
   });
+
+  // The executor builds an arm as
+  // `{ ...context, scatter: { item, index, total, parentStepId }, [alias]: item }`.
+  // `$.scatter.item` is real; `$.scatter.<alias>` is not — the same confusion
+  // the scatter config pane had.
+  it('puts the scatter alias at the root, not under scatter', () => {
+    const sc = renderToStaticMarkup(docsContent.scatter as React.ReactElement);
+    expect(sc).toContain('resolves to nothing');
+    expect(sc).toContain('$.scatter.index');
+  });
 });

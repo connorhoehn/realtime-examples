@@ -255,7 +255,11 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>
         Fans out execution over an array in pipeline context, spawning one
         concurrent arm per element. Each arm carries its item at{' '}
-        <code>{'$.scatter.<itemAlias>'}</code> (default: <code>$.scatter.item</code>).
+        <code>{'$.<itemAlias>'}</code> — at the ROOT of the arm context, so
+        <code>$.item</code> by default. The executor also puts the element at{' '}
+        <code>$.scatter.item</code> alongside <code>$.scatter.index</code> and{' '}
+        <code>$.scatter.total</code>, whatever the alias is. There is no{' '}
+        <code>{'$.scatter.<itemAlias>'}</code>: that path resolves to nothing.
       </p>
 
       <h4>Fields</h4>
@@ -308,12 +312,16 @@ const docsContent: Record<NodeType, ReactNode> = {
       <ul>
         <li>
           <code>sourceImagePath</code> — JSONPath to the source imageId.
-          Server default: <code>$.scatter.parentImageId</code>.
+          Server default: <code>$.imageId</code>, falling back to{' '}
+          <code>$.scatter.parentImageId</code> and the trigger&apos;s{' '}
+          <code>imageRef</code>/<code>imageId</code>.
         </li>
         <li>
           <code>bboxPath</code> — JSONPath to a{' '}
           <code>{'{ x, y, width, height }'}</code> object in pixels.
-          Server default: <code>$.scatter.item.bbox</code>.
+          Server default: <code>$.scatter.item</code> — the arm&apos;s item itself,
+          which may carry the box nested under <code>bbox</code> or flat as{' '}
+          <code>{'{x, y, width, height}'}</code>.
         </li>
         <li>
           <code>bbox</code> — hardcoded bounding box (written by Freeze Run to
@@ -361,7 +369,9 @@ const docsContent: Record<NodeType, ReactNode> = {
       <ul>
         <li>
           <code>sourceImagePath</code> — JSONPath to the source imageId.
-          Server default: <code>$.scatter.parentImageId</code>.
+          Server default: <code>$.imageId</code>, falling back to{' '}
+          <code>$.scatter.parentImageId</code> and the trigger&apos;s{' '}
+          <code>imageRef</code>/<code>imageId</code>.
         </li>
         <li>
           <code>algorithm</code> — greyscale conversion method:
@@ -435,7 +445,9 @@ const docsContent: Record<NodeType, ReactNode> = {
       <ul>
         <li>
           <code>sourceImagePath</code> — JSONPath to the source imageId.
-          Server default: <code>$.scatter.parentImageId</code>.
+          Server default: <code>$.imageId</code>, falling back to{' '}
+          <code>$.scatter.parentImageId</code> and the trigger&apos;s{' '}
+          <code>imageRef</code>/<code>imageId</code>.
         </li>
         <li>
           <code>filenameTemplate</code> — output filename. Supports:
