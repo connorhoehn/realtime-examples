@@ -81,17 +81,30 @@ const closeButtonStyle: CSSProperties = {
   fontSize: 13,
 };
 
-/** Reads the remembered choice. Defaults to collapsed. */
-function readStoredOpen(): boolean {
+/**
+ * The remembered choice, or null when there is none.
+ *
+ * `null` matters: an explicit "I closed it" and "I have never touched it" are
+ * different, and only the second should be overridden for an empty pipeline.
+ */
+function readStoredOpen(): boolean | null {
   try {
-    return window.localStorage.getItem(STORAGE_KEY) === 'true';
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw === null ? null : raw === 'true';
   } catch {
     // Private browsing, or storage disabled. Not worth failing the editor over.
-    return false;
+    return null;
   }
 }
 
 export interface PaletteRailProps {
+  /**
+   * Whether the pipeline on screen has no steps at all.
+   *
+   * Only consulted when the person has never opened or closed the palette
+   * themselves; an explicit choice is always kept.
+   */
+  isEmptyPipeline?: boolean;
   /** Types that already exist once and cannot be added again (e.g. Trigger). */
   disabledTypes?: NodeType[];
   /**
@@ -121,8 +134,22 @@ export default function PaletteRail({
   contextTypes,
   serverKinds,
   onToggle,
+  isEmptyPipeline,
 }: PaletteRailProps) {
-  const [open, setOpen] = useState<boolean>(readStoredOpen);
+  /**
+   * Collapsed by default, because a person opening an existing pipeline is
+   * reading it — except on an EMPTY one, where the palette is the only thing
+   * that can help. A blank pipeline says "must have exactly one Trigger node"
+   * in the rail and hid the one place to get a trigger from, which is a
+   * strange way to greet someone who has just made one.
+   *
+   * An explicit choice still wins: this only applies when nothing is stored.
+   */
+  const [open, setOpen] = useState<boolean>(() => {
+    const stored = readStoredOpen();
+    if (stored !== null) return stored;
+    return isEmptyPipeline === true;
+  });
 
   useEffect(() => {
     try {

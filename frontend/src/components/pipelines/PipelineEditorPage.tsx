@@ -1830,6 +1830,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           disabledTypes={disabledTypes}
           contextTypes={definition?.nodes.map((n) => n.type) ?? []}
           serverKinds={serverKinds}
+          // A pipeline with no steps is the one case where the palette is the
+          // only useful thing on screen. `definition` is null while loading,
+          // which is not the same as empty, so the check is explicit.
+          isEmptyPipeline={definition ? definition.nodes.length === 0 : false}
         />
         <div style={canvasAreaStyle}>
           <PipelineCanvas
