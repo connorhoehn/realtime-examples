@@ -123,26 +123,35 @@ describe('starting a whiteboard from a conversation', () => {
 });
 
 describe('how a whiteboard is laid out beside the chat', () => {
-  it('gives the board the whole pane', async () => {
+  // The first version gave the board the whole pane and hid the thread. That
+  // was wrong: you sketch WITH the people in the conversation, their messages
+  // are half of it, and a board that swallowed the thread stopped reading as
+  // part of a channel and started reading as a separate app the link had
+  // navigated to.
+  it('keeps the conversation on screen', async () => {
     renderAt('/social/chat?channel=general&doc=doc-board');
-    await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
-    expect(screen.getByTestId('chat-full-canvas')).toBeInTheDocument();
-    // No divider to drag, because there is nothing on the other side of it.
-    expect(screen.queryByTestId('chat-split')).toBeNull();
-  });
-
-  it('keeps the split for a written document — that one you read while talking', async () => {
-    renderAt('/social/chat?channel=general&doc=doc-page');
     await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
     expect(screen.getByTestId('chat-split')).toBeInTheDocument();
     expect(screen.queryByTestId('chat-full-canvas')).toBeNull();
   });
 
-  it('splits for a document it has never heard of rather than hiding the thread', async () => {
-    // The list is a subscription; an id that arrived in a link before the
-    // frame did must not blank the conversation on a guess.
-    renderAt('/social/chat?channel=general&doc=doc-unknown');
+  it('gives the board more of the width than a document gets', async () => {
+    // Remembered separately, because "where does the line go" has a different
+    // answer for a canvas than for a page.
+    renderAt('/social/chat?channel=general&doc=doc-board');
     await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
-    expect(screen.getByTestId('chat-split')).toBeInTheDocument();
+    const board = Number(screen.getByRole('separator').getAttribute('aria-valuenow'));
+    cleanup();
+    renderAt('/social/chat?channel=general&doc=doc-page');
+    await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
+    const page = Number(screen.getByRole('separator').getAttribute('aria-valuenow'));
+    expect(board).toBeLessThan(page);
+  });
+
+  it('names the conversation the panel belongs to', async () => {
+    // The rail highlight is a long way from the thing you are reading.
+    renderAt('/social/chat?channel=general&doc=doc-board');
+    await waitFor(() => expect(screen.getByTestId('chat-side-panel-subtitle')).toBeInTheDocument());
+    expect(screen.getByTestId('chat-side-panel-subtitle')).toHaveTextContent('#general');
   });
 });

@@ -101,7 +101,7 @@ import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
-import { SplitPane, type SplitPaneProps } from '@connorhoehn/ui-components';
+import { SplitPane } from '@connorhoehn/ui-components';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';
@@ -299,27 +299,6 @@ export { conversationPath };
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
 
-/**
- * The conversation and whatever is open beside it.
- *
- * Normally a split: a document is something you read WHILE talking, so the
- * thread keeps its column and the divider is yours to move. A whiteboard is
- * the other case — you are drawing with somebody, not typing at them — and a
- * canvas given half a window is a canvas you spend the session panning. So it
- * takes the pane outright, and the conversation is one Close away rather than
- * a column wide. The call follows: with no chat column left to hold it, the
- * whiteboard embed opens its own dock (see `ChatSideDocument`).
- */
-function ChatWorkspace({ fullCanvas, primary, secondary, ...split }: SplitPaneProps & { fullCanvas?: boolean }) {
-  if (fullCanvas && secondary) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col" data-testid="chat-full-canvas">
-        {secondary}
-      </div>
-    );
-  }
-  return <SplitPane primary={primary} secondary={secondary} {...split} />;
-}
 
 /**
  * The conversation page, under the two registries its body reads: the slash
@@ -1159,6 +1138,17 @@ function MessagesPageBody() {
   const onSplitChange = useCallback((r: number) => {
     setSplitRatio(r);
     try { localStorage.setItem('chat-doc-split-ratio', String(r)); } catch { /* per-viewer convenience */ }
+  }, []);
+  // A whiteboard starts narrower on the chat side than a document does: a
+  // canvas needs the room, and you are mostly drawing rather than reading.
+  // The thread stays — you are sketching WITH the people in it, and their
+  // messages are half the conversation.
+  const [boardRatio, setBoardRatio] = useState<number>(() => {
+    try { const v = Number(localStorage.getItem('chat-board-split-ratio')); return v > 0 && v < 1 ? v : 0.32; } catch { return 0.32; }
+  });
+  const onBoardSplitChange = useCallback((r: number) => {
+    setBoardRatio(r);
+    try { localStorage.setItem('chat-board-split-ratio', String(r)); } catch { /* per-viewer convenience */ }
   }, []);
   const [view, setView] = useState<ConversationFeature>('chat');
   /**
@@ -2401,6 +2391,12 @@ function MessagesPageBody() {
     <ChatSidePanel
       panel={sidePanel}
       onClose={closeSidePanel}
+      // WHERE this is, not just what it is. A document's title over a blank
+      // pane says nothing about which conversation it belongs to, and the rail
+      // highlight is a long way from the thing you are reading — so the header
+      // that names it also names the channel it was written in. A panel opened
+      // from a shelf view has no conversation to claim, and says nothing.
+      subtitle={activeChannel ? `in #${channelLabel(activeChannel)}` : undefined}
       onOpenFullPage={
         sidePanel.kind === 'document'
           ? (p) => navigate(`/documents/${p.id}`)
@@ -2640,14 +2636,23 @@ function MessagesPageBody() {
             }}
           />
         ) : activeChannel ? (
-          <ChatWorkspace
-            fullCanvas={sidePanelIsWhiteboard}
+          <SplitPane
             data-testid="chat-split"
             dividerLabel="Resize conversation and document"
-            ratio={splitRatio}
-            onRatioChange={onSplitChange}
-            minPrimaryPx={320}
-            minSecondaryPx={420}
+            // A board and a page want different amounts of room, and the
+            // person's answer to "where does the line go" is different for
+            // each — so they are remembered separately. What they are NEVER
+            // allowed to be is one pane: a whiteboard that swallowed the
+            // thread stopped looking like part of a channel and started
+            // looking like a separate app the link had navigated to.
+            ratio={sidePanelIsWhiteboard ? boardRatio : splitRatio}
+            onRatioChange={sidePanelIsWhiteboard ? onBoardSplitChange : onSplitChange}
+            minPrimaryPx={280}
+            // A board's toolbar does not wrap: below about 800px Excalidraw
+            // keeps its desktop bar and the Library button walks off the right
+            // edge of the pane. Measured, not guessed — 847px fits, 740px
+            // clips. So a whiteboard gets a floor a document does not need.
+            minSecondaryPx={sidePanelIsWhiteboard ? 820 : 420}
             primary={
           <>
                 {/* The audience has to be TOLD.
