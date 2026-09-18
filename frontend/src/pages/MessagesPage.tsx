@@ -62,6 +62,7 @@ import {
   runPanelFullPagePath,
 } from '../chat/sidePanels';
 import { isWhiteboardDocument } from '../chat/whiteboard';
+import { channelDisplayName, roomNameIndex } from '../chat/roomNames';
 import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
@@ -509,6 +510,20 @@ function MessagesPageBody() {
         .filter(Boolean),
     [hangoutForRooms?.hangoutRooms?.rooms],
   );
+  // What each room is CALLED. The rail used to show the slug — the URL-safe
+  // derivation of the name at the moment the room was made — so a room named
+  // "Embedded chat audit" read as "embedded-chat-audit", and a renamed room
+  // kept answering to its old name forever. See `channelDisplayName`.
+  const roomNames = useMemo(
+    () => roomNameIndex(hangoutForRooms?.hangoutRooms?.rooms as Array<{ slug?: string; name?: string }> | undefined),
+    [hangoutForRooms?.hangoutRooms?.rooms],
+  );
+  /** The name to SHOW for a channel; `channelLabel` remains the key-stripper. */
+  const nameOfChannel = useCallback(
+    (channel: string) => channelDisplayName(channel, roomNames),
+    [roomNames],
+  );
+
   // When each room was last alive, so a channel row carries a time the way a
   // DM row does and the rail's recency sort has something to sort rooms by.
   const roomActivityAt = useMemo(() => {
@@ -620,7 +635,7 @@ function MessagesPageBody() {
       kind: 'channel' as const,
       // A channel is not the sum of its members: #general does not want forty
       // stacked avatars, and its identity survives everyone leaving.
-      name: channelLabel(channel),
+      name: nameOfChannel(channel),
       peers: [],
       // The last thing said, the way a DM row reads it; the room's own
       // activity time stands in until the first message is read.
@@ -1412,7 +1427,7 @@ function MessagesPageBody() {
   const conversationName =
     activePeers.map((p) => p.displayName).join(', ')
     || (activeChannel && namedChannels.includes(activeChannel)
-      ? `#${teamChannelName ?? channelLabel(activeChannel)}`
+      ? `#${teamChannelName ?? nameOfChannel(activeChannel)}`
       : 'Conversation');
 
   // The tail of the conversation, shaped for the stream's overlay ticker.
@@ -2147,7 +2162,7 @@ function MessagesPageBody() {
     if (connectionState !== 'connected') return;
     pendingAnnounceRef.current = null;
     sendAndRefresh(
-      `🔴 ${identity.displayName} started a broadcast in #${channelLabel(activeChannel)} — press Watch to join the audience.`,
+      `🔴 ${identity.displayName} started a broadcast in #${nameOfChannel(activeChannel)} — press Watch to join the audience.`,
       // A plain-text announcement, deliberately: a card kind nothing renders
       // yet would be an invisible message, and the ticker over the stream can
       // only show a sentence. The metadata is there for whatever decides to
@@ -2371,7 +2386,7 @@ function MessagesPageBody() {
   // messages; the page says so and goes home rather than showing a frozen room.
   useEffect(() => {
     if (!membership.removed || !activeChannel) return;
-    toastApi?.toast(`You were removed from #${channelLabel(activeChannel)}.`, { type: 'error' });
+    toastApi?.toast(`You were removed from #${nameOfChannel(activeChannel)}.`, { type: 'error' });
     navigate('/social/chat');
   }, [membership.removed, activeChannel, toastApi, navigate]);
   const removeMember = useCallback((userId: string) => {
@@ -2418,7 +2433,7 @@ function MessagesPageBody() {
       // highlight is a long way from the thing you are reading — so the header
       // that names it also names the channel it was written in. A panel opened
       // from a shelf view has no conversation to claim, and says nothing.
-      subtitle={activeChannel ? `in #${channelLabel(activeChannel)}` : undefined}
+      subtitle={activeChannel ? `in #${nameOfChannel(activeChannel)}` : undefined}
       // Only a board offers this: a written document beside a thread is the
       // point of a written document, and there is nothing to expand away from.
       actions={sidePanelIsWhiteboard ? (
@@ -2812,7 +2827,7 @@ function MessagesPageBody() {
                               : 'unstable'
                         }
                         // Named, so the social cost of the press is concrete.
-                        channelName={`#${channelLabel(activeChannel)}`}
+                        channelName={`#${nameOfChannel(activeChannel)}`}
                         // What the press will actually do — an audio-only room,
                         // and the session it is about to replace. See `goLiveLabel`.
                         label={goLiveLabel}
@@ -3177,7 +3192,7 @@ function MessagesPageBody() {
                   <AddToChatDialog
                     open={addToChat.open}
                     anchor={addToChatAnchor}
-                    conversationName={activeChannel ? `#${channelLabel(activeChannel)}` : 'this chat'}
+                    conversationName={activeChannel ? `#${nameOfChannel(activeChannel)}` : 'this chat'}
                     people={addToChatPeople}
                     preselectedIds={addToChat.preselected}
                     onAdd={async (userIds, history) => {
@@ -3382,7 +3397,7 @@ function MessagesPageBody() {
       >
         <HangoutPreJoinShell
           eyebrow="Before you go live"
-          channelName={`#${activeChannel ? channelLabel(activeChannel) : ''}`}
+          channelName={`#${activeChannel ? nameOfChannel(activeChannel) : ''}`}
           localIdentity={{
             displayName: identity.displayName,
             avatarSrc: peopleById.get(identity.userId)?.avatarUrl,
@@ -3414,7 +3429,7 @@ function MessagesPageBody() {
           joinDisabled={false}
           // The audience, and the message, said once more where the decision
           // is actually made.
-          subtitleOverride={`Everyone in #${activeChannel ? channelLabel(activeChannel) : ''} will be told, and can watch.`}
+          subtitleOverride={`Everyone in #${activeChannel ? nameOfChannel(activeChannel) : ''} will be told, and can watch.`}
           onJoin={confirmGoLive}
           onCancel={() => setPreflight(false)}
           data-testid="go-live-prejoin-shell"
@@ -3444,7 +3459,7 @@ function MessagesPageBody() {
           const message = forwardingMessage;
           if (!message) return;
           const destination = items.find((it) => it.channel === channel);
-          const label = destination ? conversationTitle(destination) : channelLabel(channel);
+          const label = destination ? conversationTitle(destination) : nameOfChannel(channel);
           const ok = await forwarder.forward(
             {
               messageId: message.id ?? '',
