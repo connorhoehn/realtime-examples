@@ -1,0 +1,246 @@
+import type { WorkGraphQueryScope } from '@connorhoehn/realtime-modules/work-graph';
+
+import { WorkGraphCursorCodec } from '../../src/work-graph/signedCursor';
+import {
+  type StoredWorkGraphDeltaBatch,
+  type WorkGraphAccessDecision,
+  type WorkGraphLiveEvent,
+  type WorkGraphOutboundFrame,
+  WorkGraphSubscriptionService,
+} from '../../src/work-graph/subscriptionService';
+
+const secret = 'test-only-work-graph-cursor-secret-32-bytes-long';
+const nowMs = Date.parse('2026-09-19T16:00:00.000Z');
+const viewer = { viewerId: 'viewer-1', organizationId: 'org-1', conversationIds: ['conversation-1'] };
+const baseScope: WorkGraphQueryScope = {
+  organizationId: viewer.organizationId,
+  viewerId: viewer.viewerId,
+  personId: 'person-1',
+  day: '2026-09-19',
+  timezone: 'America/New_York',
+  policyRevision: 'policy-1',
+};
+
+function delta(previousWatermark: number, watermark: number): StoredWorkGraphDeltaBatch {
+  return {
+    previousWatermark,
+    watermark,
+    policyRevision: 'policy-1',
+    committedAt: new Date(nowMs).toISOString(),
+    operations: [{
+      kind: 'upsert-node',
+      node: {
+        id: `node-${watermark}`,
+        kind: 'task',
+        title: `Task ${watermark}`,
+        status: 'running',
+        disclosure: 'summary',
+        updatedAt: new Date(nowMs).toISOString(),
+        capabilities: [],
+      },
+    }],
+  };
+}
+
+function tick(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function makeHarness(options: {
+  cursorWatermark?: number;
+  barrierWatermark?: number;
+  replay?: StoredWorkGraphDeltaBatch[];
+  replayComplete?: boolean;
+  duringReplay?: (emit: (event: WorkGraphLiveEvent) => void) => void;
+} = {}) {
+  const frames: WorkGraphOutboundFrame[] = [];
+  let emit: (event: WorkGraphLiveEvent) => void = () => undefined;
+  let closeCount = 0;
+  let access: WorkGraphAccessDecision = {
+    decision: 'allow',
+    grantState: 'active',
+    policyRevision: 'policy-1',
+    expiresAt: new Date(nowMs + 60 * 60 * 1_000).toISOString(),
+  };
+  const cursorCodec = new WorkGraphCursorCodec({ secret, now: () => nowMs });
+  const cursor = cursorCodec.issue({
+    scope: baseScope,
+    watermark: options.cursorWatermark ?? 0,
+    subscriptionGeneration: 'snapshot-generation',
+  });
+  const service = new WorkGraphSubscriptionService({
+    cursorCodec,
+    now: () => nowMs,
+    enabled: true,
+    resolveViewer: () => viewer,
+    authorization: { authorize: async () => access },
+    source: {
+      openLive: async (_scope, _after, onEvent) => {
+        emit = onEvent;
+        return {
+          barrierWatermark: options.barrierWatermark ?? options.cursorWatermark ?? 0,
+          close: () => { closeCount += 1; },
+        };
+      },
+      replay: async () => {
+        options.duringReplay?.(emit);
+        return { batches: options.replay ?? [], complete: options.replayComplete ?? true };
+      },
+    },
+    transport: { send: async (_clientId, frame) => { frames.push(frame); } },
+  });
+  const frame = {
+    personId: baseScope.personId,
+    day: baseScope.day,
+    timezone: baseScope.timezone,
+    cursor,
+    subscriptionGeneration: 'client-generation',
+  };
+  return {
+    service,
+    frame,
+    frames,
+    emit: (event: WorkGraphLiveEvent) => emit(event),
+    setAccess: (next: WorkGraphAccessDecision) => { access = next; },
+    getCloseCount: () => closeCount,
+  };
+}
+
+function streamPayloads(frames: WorkGraphOutboundFrame[]) {
+  return frames.filter((frame): frame is Extract<WorkGraphOutboundFrame, { type: 'work-graph' }> => frame.type === 'work-graph')
+    .map((frame) => frame.payload);
+}
+
+describe('WorkGraphSubscriptionService', () => {
+  it('accepts the gateway-native service/action data and emits the canonical stream envelope', async () => {
+    const harness = makeHarness({
+      cursorWatermark: 0,
+      barrierWatermark: 1,
+      replay: [delta(0, 1)],
+    });
+    await harness.service.handleAction('client-1', 'subscribe', harness.frame);
+    expect(harness.frames[0]).toMatchObject({
+      type: 'work-graph',
+      action: 'stream',
+      payload: { kind: 'delta', batch: { subscriptionGeneration: 'client-generation', watermark: 1 } },
+    });
+    await harness.service.handleAction('client-1', 'unsubscribe', {
+      subscriptionGeneration: 'client-generation',
+    });
+    expect(harness.service.getStats().activeSubscriptions).toBe(0);
+  });
+
+  it('closes the snapshot-subscribe race with a live barrier and ordered replay', async () => {
+    const harness = makeHarness({
+      cursorWatermark: 5,
+      barrierWatermark: 6,
+      replay: [delta(5, 6)],
+      duringReplay: (emit) => emit({ kind: 'delta', batch: delta(6, 7) }),
+    });
+
+    await harness.service.subscribe('client-1', harness.frame);
+    const payloads = streamPayloads(harness.frames);
+    expect(payloads.map((payload) => payload.kind === 'delta' ? payload.batch.watermark : payload.kind)).toEqual([6, 7]);
+    expect(payloads.every((payload) => payload.kind !== 'delta'
+      || payload.batch.subscriptionGeneration === 'client-generation')).toBe(true);
+  });
+
+  it('forces a reset on a replay gap instead of delivering later data', async () => {
+    const harness = makeHarness({ cursorWatermark: 0, barrierWatermark: 2, replay: [delta(1, 2)] });
+    await harness.service.subscribe('client-1', harness.frame);
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'reset-required',
+      subscriptionGeneration: 'client-generation',
+      reason: 'gap',
+    }]);
+    expect(harness.getCloseCount()).toBe(1);
+  });
+
+  it('refuses replay beyond the 1,000-batch bound', async () => {
+    const replay = Array.from({ length: 1_001 }, (_, index) => delta(index, index + 1));
+    const harness = makeHarness({ cursorWatermark: 0, barrierWatermark: 1_001, replay });
+    await harness.service.subscribe('client-1', harness.frame);
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'reset-required',
+      subscriptionGeneration: 'client-generation',
+      reason: 'replay-unavailable',
+    }]);
+  });
+
+  it('rejects tampered cursors without opening a live source', async () => {
+    const harness = makeHarness();
+    harness.frame.cursor = `${harness.frame.cursor.slice(0, -1)}x`;
+    await harness.service.subscribe('client-1', harness.frame);
+    expect(harness.frames).toEqual([expect.objectContaining({
+      type: 'error',
+      service: 'work-graph',
+      code: 'WORK_GRAPH_INVALID_CURSOR',
+    })]);
+    expect(harness.service.getStats().activeSubscriptions).toBe(0);
+  });
+
+  it('invalidates on grant revocation and rejects delayed old-generation packets', async () => {
+    const harness = makeHarness();
+    await harness.service.subscribe('client-1', harness.frame);
+    harness.emit({ kind: 'delta', batch: delta(0, 1) });
+    await tick();
+    harness.setAccess({ decision: 'deny', grantState: 'stopped', policyRevision: 'policy-2' });
+    harness.emit({ kind: 'delta', batch: delta(1, 2) });
+    await tick();
+    // A queued callback from the old feed after close must not restore data.
+    harness.emit({ kind: 'delta', batch: delta(2, 3) });
+    await tick();
+
+    const payloads = streamPayloads(harness.frames);
+    expect(payloads.filter((payload) => payload.kind === 'delta')).toHaveLength(1);
+    expect(payloads.at(-1)).toEqual({
+      kind: 'invalidate',
+      subscriptionGeneration: 'client-generation',
+      reason: 'sharing-stopped',
+    });
+    expect(harness.getCloseCount()).toBe(1);
+  });
+
+  it('actively invalidates subscriptions when the feature kill switch turns off', async () => {
+    const harness = makeHarness();
+    await harness.service.subscribe('client-1', harness.frame);
+    await harness.service.setEnabled(false);
+    harness.emit({ kind: 'delta', batch: delta(0, 1) });
+    await tick();
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'invalidate',
+      subscriptionGeneration: 'client-generation',
+      reason: 'policy-changed',
+    }]);
+    expect(harness.service.getStats()).toEqual({ activeSubscriptions: 0, enabled: false });
+  });
+
+  it('fences a live generation when a source ACL invalidation is committed', async () => {
+    const harness = makeHarness();
+    await harness.service.subscribe('client-1', harness.frame);
+    await harness.service.invalidateMatching(
+      { organizationId: 'org-1', viewerId: 'viewer-1', personId: 'person-1' },
+      'source-authorization-unavailable',
+    );
+    harness.emit({ kind: 'delta', batch: delta(0, 1) });
+    await tick();
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'invalidate',
+      subscriptionGeneration: 'client-generation',
+      reason: 'source-authorization-unavailable',
+    }]);
+  });
+
+  it.each([
+    [{ decision: 'deny', grantState: 'paused', policyRevision: 'policy-1' }, 'sharing-paused'],
+    [{ decision: 'deny', grantState: 'expired', policyRevision: 'policy-1' }, 'sharing-expired'],
+    [{ decision: 'unavailable', grantState: 'active', policyRevision: 'policy-1' }, 'source-authorization-unavailable'],
+  ] as const)('fails closed before replay for %j', async (decision, reason) => {
+    const harness = makeHarness();
+    harness.setAccess(decision);
+    await harness.service.subscribe('client-1', harness.frame);
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'invalidate', subscriptionGeneration: 'client-generation', reason,
+    }]);
+  });
+});
