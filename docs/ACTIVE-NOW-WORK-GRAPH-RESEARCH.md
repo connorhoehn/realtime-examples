@@ -203,7 +203,13 @@ The largest integration risks are compute ownership/observer permissions, consis
 
 ## Parallel implementation backlog for smaller models
 
-All tasks below are **not started**. This revision supplies an implementation backlog; the current work is the requested plan audit and task breakdown. A completed mapper, mock, component, or contract test is not evidence that the feature works end to end.
+This section preserves the implementation task definitions. Current status:
+C0/C0.1 and T01–T26 source implementations are integrated on isolated feature
+branches; C1/C2 composition, T27, and C3 acceptance remain incomplete. See the
+[implementation log](ACTIVE-NOW-IMPLEMENTATION-LOG.md) and
+[Claude Code handoff](ACTIVE-NOW-CLAUDE-HANDOFF.md) for evidence and resume order.
+A completed mapper, mock, component, or contract test is not evidence that the
+feature works end to end.
 
 ### Assignment rules and shared boundaries
 

@@ -272,6 +272,13 @@ graphs; it does not erase retained private projection data.
 
 | Task | Status | Evidence / next dependency |
 | --- | --- | --- |
-| C0 | complete | contracts and this integration record above |
-| T01–T27 | queued | dispatch begins only from the C0 commits |
-| C1–C3 | queued | coordinator-owned integration gates |
+| C0 / C0.1 | implemented | current contract commits and corrections above |
+| T01–T26 | source implemented and integrated | focused verification above; repository/live/installed-consumer acceptance remains incomplete |
+| C1 | partial | repositories, outbox transaction, and provisioning exist; routes, source ACL orchestration, delivery, and collaboration remain |
+| C2 | not integrated | components and URL helpers exist; actual provider/routes/chat wiring remains |
+| T27 | not completed | requires real two-identity API/WS and isolated runtime verification |
+| C3 | partial preparation only | private tarballs built; consumer installation/release/live verification and coordinated rollout remain |
+
+Resume instructions and exact verified integration heads are in
+[the Claude Code handoff](ACTIVE-NOW-CLAUDE-HANDOFF.md). The prior Codex run
+has ended; the unfinished integration work requires continued implementation.
