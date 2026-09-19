@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createWorkGraphTransport } from '../transport';
+
+const scope = {
+  viewerId: 'reader',
+  personId: 'owner',
+  day: '2026-09-19',
+  timezone: 'America/New_York',
+};
+
+describe('work graph gateway transport', () => {
+  it('uses the authenticated shared gateway and exact subscribe/unsubscribe framing', () => {
+    let inbound: ((message: unknown) => void) | null = null;
+    const remove = vi.fn();
+    const gateway = {
+      send: vi.fn(),
+      onMessage: vi.fn((handler: (message: unknown) => void) => {
+        inbound = handler;
+        return remove;
+      }),
+    };
+    const onMessage = vi.fn();
+    const transport = createWorkGraphTransport({ getGraph: vi.fn() }, gateway);
+    const onClose = vi.fn();
+    const socket = transport.openWebSocket({
+      scope,
+      cursor: 'signed.cursor',
+      subscriptionGeneration: 'generation-1',
+      onMessage,
+      onClose,
+      onError: vi.fn(),
+    });
+
+    expect(gateway.send).toHaveBeenCalledWith({
+      service: 'work-graph', action: 'subscribe', personId: 'owner',
+      day: '2026-09-19', timezone: 'America/New_York', cursor: 'signed.cursor',
+      subscriptionGeneration: 'generation-1',
+    });
+    expect(gateway.send.mock.calls[0][0]).not.toHaveProperty('viewerId');
+    expect(gateway.send.mock.calls[0][0]).not.toHaveProperty('token');
+
+    inbound?.({ type: 'work-graph', action: 'stream', payload: { kind: 'invalidate' } });
+    inbound?.({ type: 'work-graph', action: 'snapshot', payload: { private: true } });
+    inbound?.({ type: 'chat', action: 'stream', payload: { private: true } });
+    expect(onMessage).toHaveBeenCalledOnce();
+    expect(onMessage).toHaveBeenCalledWith({ kind: 'invalidate' });
+
+    window.dispatchEvent(new CustomEvent('websocket:resync'));
+    expect(onClose).toHaveBeenCalledOnce();
+
+    socket.close();
+    socket.close();
+    window.dispatchEvent(new CustomEvent('websocket:resync'));
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(remove).toHaveBeenCalledOnce();
+    expect(gateway.send).toHaveBeenLastCalledWith({
+      service: 'work-graph', action: 'unsubscribe', subscriptionGeneration: 'generation-1',
+    });
+    expect(gateway.send).toHaveBeenCalledTimes(2);
+  });
+
+  it('delegates snapshots without forwarding viewer identity', async () => {
+    const getGraph = vi.fn().mockResolvedValue({ cursor: 'signed' });
+    const transport = createWorkGraphTransport(
+      { getGraph },
+      { send: vi.fn(), onMessage: vi.fn(() => vi.fn()) },
+    );
+    const controller = new AbortController();
+    await transport.fetchSnapshot({ scope, signal: controller.signal });
+    expect(getGraph).toHaveBeenCalledWith(
+      { personId: 'owner', day: '2026-09-19', timezone: 'America/New_York' },
+      controller.signal,
+    );
+  });
+});
