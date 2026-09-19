@@ -115,6 +115,14 @@ quarantine the event.
 
 ### Persistence and delivery choices
 
+C0.1 correction (storage integration): the initial repository interface took
+only a viewer ID, which could not safely evaluate conversation audiences, and
+accepted only live grants, which would have dropped the separate history
+grant's day range. The producer contract now requires a server-resolved viewer
+context (`viewerId` plus authenticated conversation IDs) and stores/returns the
+live/history grant union. This is a type-level tightening; browsers still
+cannot assert audience membership and missing conversation evidence denies.
+
 Platform-api is the single durable owner. The implementation uses existing
 DynamoDB repository conventions and a dedicated message-queue subscription;
 it does not add a graph database or consume another service's queue
