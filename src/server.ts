@@ -2208,6 +2208,8 @@ class DistributedWebSocketServer {
                 const apiMatch = matchApiRoute(req.method || 'GET', urlPathOnly);
                 if (apiMatch) {
                     dispatchApiRoute(req, res, apiMatch, {
+                        authenticateCapabilityReader: async (request, response) =>
+                            (await this._authBrowserRoute(request, response))?.userId ?? null,
                         messageRouter: this.messageRouter,
                         presenceService: this.services && this.services.get
                             ? this.services.get('presence')

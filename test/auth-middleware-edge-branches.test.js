@@ -43,6 +43,14 @@ beforeEach(() => {
   jwksRsa.mockReturnValue({ getSigningKey: mockGetSigningKey });
 });
 
+// Bind the signing-key mock to the instance, since source and test imports
+// may resolve different nested copies of jwks-rsa. Keep real JWT verification.
+function makeMiddleware(logger = makeLogger()) {
+  const mw = new AuthMiddleware(logger);
+  mw.jwksClient = { getSigningKey: mockGetSigningKey };
+  return mw;
+}
+
 // ── jwt.decode() throws (lines 141-142) ────────────────────────────────────
 
 describe('auth-middleware — jwt.decode throws (lines 141-142)', () => {
@@ -51,7 +59,7 @@ describe('auth-middleware — jwt.decode throws (lines 141-142)', () => {
       throw new Error('decode exploded');
     });
     try {
-      const mw = new AuthMiddleware(makeLogger());
+      const mw = makeMiddleware();
       await expect(
         mw.validateToken(makeReq({ url: 'ws://localhost/?token=anything' })),
       ).rejects.toMatchObject({ statusCode: 401 });
@@ -78,7 +86,7 @@ describe('auth-middleware — jwt.verify non-expired failure (line 171)', () => 
       header: { kid: 'key-1' },
     });
 
-    const mw = new AuthMiddleware(makeLogger());
+    const mw = makeMiddleware();
     await expect(
       mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` })),
     ).rejects.toMatchObject({ code: 'AUTH_FAILED', statusCode: 401 });
@@ -109,7 +117,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
     );
 
     const logger = makeLogger();
-    const mw = new AuthMiddleware(logger);
+    const mw = makeMiddleware(logger);
     const ctx = await mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` }));
 
     expect(ctx.userId).toBe('u-custom');
@@ -134,7 +142,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
       { algorithm: 'RS256', header: { kid: 'key-1' } },
     );
 
-    const mw = new AuthMiddleware(makeLogger());
+    const mw = makeMiddleware();
     const ctx = await mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` }));
     expect(ctx.displayName).toBe('email-only@test.com');
     expect(ctx.email).toBe('email-only@test.com');
@@ -153,7 +161,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
       { algorithm: 'RS256', header: { kid: 'key-1' } },
     );
 
-    const mw = new AuthMiddleware(makeLogger());
+    const mw = makeMiddleware();
     const ctx = await mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` }));
     expect(ctx.email).toBeNull();
     expect(ctx.channels).toEqual([]);
@@ -166,7 +174,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
 
 describe('auth-middleware — protocol header missing bearer-token-v1 marker (line 114 false)', () => {
   test('header present but no bearer-token-v1 → falls to URL, no URL token → AUTH_FAILED', async () => {
-    const mw = new AuthMiddleware(makeLogger());
+    const mw = makeMiddleware();
     // Protocol header exists but doesn't contain 'bearer-token-v1' → markerIdx === -1 → false branch
     const req = makeReq({
       url: 'ws://localhost/',
@@ -181,7 +189,7 @@ describe('auth-middleware — protocol header missing bearer-token-v1 marker (li
 describe('auth-middleware — outer non-AuthError catch (lines 198, 204)', () => {
   test('unexpected TypeError from null headers is caught and thrown as AUTH_FAILED', async () => {
     const logger = makeLogger();
-    const mw = new AuthMiddleware(logger);
+    const mw = makeMiddleware(logger);
     // headers: null forces req.headers['sec-websocket-protocol'] → TypeError (not AuthError)
     const req = { url: 'ws://localhost/?token=x', headers: null };
     await expect(mw.validateToken(req)).rejects.toMatchObject({

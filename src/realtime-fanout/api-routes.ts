@@ -51,9 +51,10 @@
 // handlers still behave identically to the pre-Phase-3 baseline. This
 // keeps the existing 69 unit tests passing unchanged.
 //
-// Auth: every route is gated behind the gateway's fail-closed service-auth
-// guard (HMAC envelope via X-Service-Auth) — these are server-to-server
-// endpoints, NOT user-facing. When SERVICE_AUTH_SECRET is unset the gate
+// Auth: proxy routes use the gateway's fail-closed service-auth guard
+// (HMAC envelope via X-Service-Auth). Capability discovery alone also accepts
+// a browser JWT through an injected verifier, with DM membership enforcement
+// and no ACL metadata in the response. When SERVICE_AUTH_SECRET is unset the gate
 // FAILS CLOSED (503) unless SERVICE_AUTH_DEV_OPEN=true is explicitly set —
 // a missing secret can no longer silently open these routes. See
 // middleware/service-auth-guard.ts.
@@ -178,6 +179,8 @@ interface ApiRoutesDeps {
      * the truthful signal; this is the read-only view of it.
      */
     hasService?: (name: string) => boolean;
+    /** Validates a browser JWT for capability reads only; writes rejection on failure. */
+    authenticateCapabilityReader?: (req: http.IncomingMessage, res: http.ServerResponse) => Promise<string | null>;
 }
 
 /** A feature-flag store that can enumerate its full flag set. */
@@ -968,6 +971,7 @@ export async function handleCapabilityQuery(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     deps: ApiRoutesDeps,
+    includePermissions = true,
 ): Promise<void> {
     const url = new URL(req.url || '/', 'http://localhost');
     const name = url.searchParams.get('name');
@@ -1037,7 +1041,7 @@ export async function handleCapabilityQuery(
         name,
         channel: channel ?? null,
         bundle: config.eventBundle ?? null,
-        metadata: { permissions: config.permissions ?? {} },
+        ...(includePermissions ? { metadata: { permissions: config.permissions ?? {} } } : {}),
     });
 }
 
@@ -1186,6 +1190,23 @@ async function _dispatchApiRouteInner(
         return;
     }
 
+    // Browser discovery uses the same verified user identity as chat. Keep
+    // this exception confined to capability reads: all other proxy routes
+    // still require service authentication, even with a valid browser token.
+    if (match.kind === 'capability-query'
+        && deps.authenticateCapabilityReader
+        && /^Bearer\s+\S+/i.test(String(req.headers.authorization ?? ''))) {
+        const userId = await deps.authenticateCapabilityReader(req, res);
+        if (!userId) return;
+        const channel = new URL(req.url || '/', 'http://localhost').searchParams.get('channel');
+        if (channel?.startsWith('chat:dm:') && !channel.split(':').slice(2).includes(userId)) {
+            writeError(res, 403, 'CHAT_DM_FORBIDDEN', 'not a member of this conversation');
+            return;
+        }
+        // A feature gate needs availability, not the channel's ACL contents.
+        return handleCapabilityQuery(req, res, deps, false);
+    }
+
     // For POST /api/channels/:id/messages we must read the body up
     // front so we can both (a) verify the HMAC envelope when
     // service-auth is configured and (b) hand the same bytes to the
@@ -1205,8 +1226,8 @@ async function _dispatchApiRouteInner(
         }
     }
 
-    // All routes are server-to-server — gate behind the fail-closed
-    // service-auth guard. It writes its own 401 (bad/missing signature) /
+    // All remaining routes require the fail-closed service-auth guard.
+    // It writes its own 401 (bad/missing signature) /
     // 503 (no secret + no dev-open opt-in) on reject. For POST we hand it the
     // already-buffered body via readBody; for GET it reads '' from a
     // (no-op) drain of the stream. Secret + allow-list are read from
