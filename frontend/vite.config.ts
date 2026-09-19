@@ -38,6 +38,28 @@ export default defineConfig(() => {
   // @local-ivs is excluded to avoid re-bundling its WebRTC native bindings.
   optimizeDeps: {
     include: [
+      // Load runtime singletons before serving the first page. The library is
+      // excluded below, so its lazy imports are invisible to the cold scan.
+      // Discovering these later can mix old and new optimizer URLs in a tab.
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react/jsx-runtime',
+      'react/jsx-dev-runtime',
+      'yjs',
+      'y-protocols/awareness',
+      'y-protocols/sync',
+      // ESM peers reached by the excluded collaboration editor. Warm them as
+      // one graph rather than re-optimizing when the first document opens.
+      'lib0/buffer', 'lib0/mutex', 'lib0/math', 'lib0/object', 'lib0/set',
+      'lib0/diff', 'lib0/error', 'lib0/random', 'lib0/environment',
+      'lib0/dom', 'lib0/eventloop', 'lib0/map', 'lib0/hash/sha256',
+      '@tiptap/starter-kit',
+      '@tiptap/extension-task-list',
+      '@tiptap/extension-task-item',
+      '@tiptap/extension-placeholder',
+      '@tiptap/extension-collaboration',
+
       '@connorhoehn/realtime-modules',
       '@connorhoehn/realtime-modules/client',
       '@connorhoehn/realtime-modules/client/ws',
@@ -199,7 +221,7 @@ export default defineConfig(() => {
   },
   resolve: {
     preserveSymlinks: true,
-    dedupe: ['react', 'react-dom'],
+    dedupe: ['react', 'react-dom', 'yjs', 'y-protocols', 'lib0'],
     alias: {
       // Force a single copy of React even when consumed via symlinked file:
       // deps (realtime-modules, ui-components). Without this, the symlinked

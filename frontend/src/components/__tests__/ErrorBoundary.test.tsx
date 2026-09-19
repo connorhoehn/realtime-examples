@@ -24,3 +24,13 @@ describe('page load recovery', () => {
     expect(screen.getByText('Cannot render this view')).toBeTruthy();
   });
 });
+
+
+it('offers a full reload for a disconnected React hook dispatcher', () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const reload = vi.fn();
+  vi.stubGlobal('location', { reload });
+  render(<ErrorBoundary name="documents"><Broken message="Cannot read properties of null (reading 'useState')" /></ErrorBoundary>);
+  fireEvent.click(screen.getByRole('button', { name: 'Reload page' }));
+  expect(reload).toHaveBeenCalledOnce();
+});
