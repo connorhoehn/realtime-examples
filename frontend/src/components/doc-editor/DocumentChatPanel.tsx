@@ -785,6 +785,11 @@ function RoomChatThreadBody({
 
   return (
     <div ref={threadRef} className="flex min-h-0 flex-1 flex-col" data-testid="document-chat-thread">
+      {pins?.error && (
+        <Banner variant="error" title="Pinned messages could not be updated" data-testid="document-chat-pins-error">
+          {pins.error.message}
+        </Banner>
+      )}
       <ChatPanel
         // Same contract as the chat page: one panel per conversation, so the
         // composer draft and the unread boundary cannot ride a channel change.

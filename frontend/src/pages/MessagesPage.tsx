@@ -2884,6 +2884,11 @@ function MessagesPageBody() {
                     </Banner>
                   </div>
                 )}
+                {pins.error && (
+                  <Banner variant="error" title="Pinned messages could not be updated" data-testid="chat-pins-error">
+                    {pins.error.message}
+                  </Banner>
+                )}
                 <WrappedConversationSurface
                   // Double-click the title to rename, in place. Same gate as
                   // the rail's Rename row — the server allows only the room's

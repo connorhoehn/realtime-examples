@@ -9,7 +9,7 @@ vi.mock('../../contexts/IdentityContext', () => ({
   useIdentityContext: () => ({ idToken: 'tok', userId: 'dev-alice' }),
 }));
 vi.mock('../../hooks/useAuthedAttachmentSrc', () => ({
-  useAuthedImageUrl: () => (id: string) => `blob:${id}`,
+  useAuthedMediaSrc: () => (url: string) => url.includes('missing') ? null : `blob:${url}`,
 }));
 
 import { MediaCatalogPage } from '../MediaCatalogPage';
@@ -29,6 +29,23 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('MediaCatalogPage', () => {
+  it('explains when a search has no matches', async () => {
+    items = [row(1)];
+    render(<MediaCatalogPage />);
+    await screen.findByTestId('media-grid');
+    fireEvent.change(screen.getByRole('textbox', { name: /Search paths/ }), { target: { value: 'no-such-photo' } });
+    expect(screen.getByText('No matching media')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByTestId('media-grid')).toBeInTheDocument();
+    expect(screen.queryByText('No matching media')).toBeNull();
+  });
+
+  it('labels missing and failed previews instead of showing blank tiles', async () => {
+    items = [row(1, { imageId: null }), row(2, { imageId: 'missing' })];
+    render(<MediaCatalogPage />);
+    await screen.findByTestId('media-grid');
+    expect(screen.getAllByText('Preview unavailable')).toHaveLength(2);
+  });
   it('shows one frame per burst, badged with the count, and every frame on demand', async () => {
     items = [
       row(1, { burstId: 'burst-1', burstSize: 3, isRepresentative: false }),

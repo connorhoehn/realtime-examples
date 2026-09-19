@@ -534,19 +534,13 @@ function getInitialMode(): ViewMode | null {
  * The gutter dock holds the call in a column beside the text — right when the
  * call is what you are doing. When the document is what you are doing and the
  * call is company, the people belong along the bottom, out of the page's
- * width. So the page offers both; the widget's "move to…" lists both; the
- * reader chooses. A diagram has no gutter at all, so for it this is the one
- * dock there is.
+ * width. The reader chooses a destination by dragging the call. A diagram
+ * has no gutter, so for it this is the only dock.
  *
  * Nothing renders while the page is just sitting there — no reserved band.
  * The offer appears only while a call is actually being dragged, as the
  * `ghost` below; the rest of the time this is invisible.
  *
- * It used to say the offer was "in the widget's menu, not on the page". The
- * widget has no such menu — it has a drag handle — and the ghost three lines
- * down is the offer. A comment that contradicts the code under it is worse
- * than none: it cost a debugging session that concluded, from the comment,
- * that docking a call into a document was unreachable.
  */
 export function DocumentBottomRowDock() {
   const { session, registerDockTarget, activeDockId, dockTo, dockDragging } = useActiveSessionSafe();
@@ -2108,8 +2102,8 @@ function DocumentEditorPageBody({
   // nothing to catch otherwise.
   // A document beside the chat is a reading pane, not a place for the call to
   // land — the conversation it sits next to is where the call belongs. A
-  // whiteboard embed overrides this with `callDock`: it has no conversation
-  // beside it to hand the call back to.
+  // whiteboard embed overrides this with `callDock` to offer a bottom row
+  // while keeping the conversation beside the canvas.
   const callDockHere = callDock ?? !embedded;
   const callCouldDockHere = isCallInFlight(docCallSession.phase) && callDockHere;
 

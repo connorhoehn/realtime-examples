@@ -9,7 +9,8 @@ import { useMemo, useState } from 'react';
 import { Button, Chip, EmptyState, FilterChip, ImageThumbnail, PageHeader, SearchInput } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useMediaCatalog, type MediaCatalogRow } from '../hooks/useMediaCatalog';
-import { useAuthedImageUrl } from '../hooks/useAuthedAttachmentSrc';
+import { useAuthedMediaSrc } from '../hooks/useAuthedAttachmentSrc';
+import { PLATFORM_API_URL } from '../utils/platformApi';
 
 function basename(p: string): string {
   const i = p.lastIndexOf('/');
@@ -24,7 +25,7 @@ function shotLabel(iso: string): string {
 export function MediaCatalogPage() {
   const { idToken } = useIdentityContext();
   const catalog = useMediaCatalog(idToken);
-  const imageUrl = useAuthedImageUrl();
+  const imageSrc = useAuthedMediaSrc();
   const [query, setQuery] = useState('');
   const [scene, setScene] = useState<string | null>(null);
   const [showAllFrames, setShowAllFrames] = useState(false);
@@ -98,9 +99,13 @@ export function MediaCatalogPage() {
         />
       )}
 
+      {!catalog.error && !catalog.loading && catalog.items.length > 0 && shown.length === 0 && (
+        <EmptyState title="No matching media" description="Try a different search or clear the filters." />
+      )}
+
       {shown.length > 0 && (
         <div className="grid min-h-0 flex-1 auto-rows-max grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 overflow-y-auto" data-testid="media-grid">
-          {shown.map((r) => <MediaCard key={r.fileId} row={r} src={r.imageId ? imageUrl(r.imageId) : ''} />)}
+          {shown.map((r) => <MediaCard key={r.fileId} row={r} src={r.imageId ? imageSrc(`${PLATFORM_API_URL}/api/images/${encodeURIComponent(r.imageId)}`) : null} />)}
         </div>
       )}
 
@@ -115,19 +120,19 @@ export function MediaCatalogPage() {
   );
 }
 
-function MediaCard({ row, src }: { row: MediaCatalogRow; src: string }) {
+function MediaCard({ row, src }: { row: MediaCatalogRow; src: string | null | undefined }) {
   const name = basename(row.relPath);
   return (
     <figure className="m-0 flex flex-col gap-1 rounded-lg border border-border bg-surface p-2" data-testid={`media-card-${row.fileId.slice(0, 12)}`}>
       <div className="relative">
         <ImageThumbnail
-          src={src}
+          src={src ?? ''}
           alt={row.caption ?? name}
           size="lg"
           aspectRatio="square"
           loading="lazy"
           className="w-full"
-          fallback={<span className="text-xs text-text-tertiary">{row.kind === 'video' ? 'video' : 'no preview'}</span>}
+          fallback={<span className="text-xs text-text-tertiary">{src === undefined ? 'Loading preview…' : 'Preview unavailable'}</span>}
         />
         {row.burstSize > 1 && (
           <span className="absolute right-1 top-1" data-testid="media-burst-badge">

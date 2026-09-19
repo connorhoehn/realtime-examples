@@ -46,8 +46,7 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
   const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
   const shownTitle = liveTitle || doc?.title || null;
-  // A whiteboard has taken the pane, so there is no conversation column left
-  // for the call to sit in — it docks here instead. See `isWhiteboardDocument`.
+  // Whiteboards offer a bottom-row call dock alongside the conversation.
   const whiteboard = isWhiteboardDocument(doc);
   useEffect(() => { onTitleChange?.(shownTitle); }, [onTitleChange, shownTitle]);
 

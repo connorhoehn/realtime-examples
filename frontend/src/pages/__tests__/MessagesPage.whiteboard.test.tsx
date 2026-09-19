@@ -12,6 +12,8 @@ import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-libra
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+const pinState = vi.hoisted(() => ({ error: undefined as Error | undefined }));
+
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useGateway: () => ({
     send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected',
@@ -23,7 +25,7 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
     markRead: vi.fn(), readersOf: () => [], readCountOf: () => 0, refresh: vi.fn(),
   }),
   useReactions: () => ({ reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn() }),
-  usePins: () => ({ pins: [], pinnedIds: new Set(), pin: vi.fn(), unpin: vi.fn(), refresh: vi.fn(), isLoading: false }),
+  usePins: () => ({ pins: [], pinnedIds: new Set(), pin: vi.fn(), unpin: vi.fn(), refresh: vi.fn(), isLoading: false, error: pinState.error }),
   // The surface renders the INTERSECTION of what the app declares and what
   // the gateway provisions, so an empty map here hides the Documents tab
   // entirely and every assertion below would pass for the wrong reason.
@@ -72,7 +74,7 @@ vi.mock('../../providers/DocumentsDomainProvider', () => ({
 import MessagesPage from '../MessagesPage';
 
 afterEach(cleanup);
-beforeEach(() => createDocument.mockClear());
+beforeEach(() => { createDocument.mockClear(); pinState.error = undefined; });
 
 const renderAt = (path: string) =>
   render(<MemoryRouter initialEntries={[path]}><MessagesPage /></MemoryRouter>);
@@ -84,6 +86,11 @@ const openDocumentsTab = async () => {
 };
 
 describe('starting a whiteboard from a conversation', () => {
+  it('surfaces pin failures in the conversation', async () => {
+    pinState.error = new Error('The server refused this pin');
+    renderAt('/social/chat?channel=general');
+    expect(await screen.findByTestId('chat-pins-error')).toHaveTextContent('The server refused this pin');
+  });
   it('offers it beside "new document", not instead of it', async () => {
     await openDocumentsTab();
     expect(screen.getByTestId('channel-documents-create')).toBeInTheDocument();

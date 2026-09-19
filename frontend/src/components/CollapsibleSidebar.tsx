@@ -5,6 +5,7 @@
 // sidebar in AppLayout.
 
 import { useState, useMemo } from 'react';
+import { isDmChatChannel } from '../lib/dmChannel';
 import { ConversationList } from '@connorhoehn/ui-components/social';
 import { Button, Chip, CollapsibleSection, SidebarRow } from '@connorhoehn/ui-components';
 import type { ActivityEvent } from '../hooks/useActivityBus';
@@ -222,6 +223,9 @@ export function CollapsibleSidebar({
     ];
 
     for (const c of conversations) {
+      // The index also includes channel traffic. Only DM entries belong in
+      // this peer list; the current channel already has its own row above.
+      if (!isDmChatChannel(c.channel)) continue;
       const peers = c.peers.filter((p) => p !== userId);
       if (peers.length === 0) continue;
       rows.push({
