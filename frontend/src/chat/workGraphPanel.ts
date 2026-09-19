@@ -1,0 +1,109 @@
+import { sidePanelFromSearch, sidePanelToSearch, type ChatSidePanelRef } from '@connorhoehn/ui-components/social';
+
+export type WorkGraphPanelSelection = { kind: 'node' | 'edge'; id: string };
+
+export interface WorkGraphPanelState {
+  personId: string;
+  day: string;
+  timezone: string;
+  selection?: WorkGraphPanelSelection;
+}
+
+const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+
+function validDay(value: string): boolean {
+  const match = DATE.exec(value);
+  if (!match) return false;
+  const [year, month, day] = match.slice(1).map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+function validTimezone(value: string): boolean {
+  if (!value || value.length > 64) return false;
+  try { new Intl.DateTimeFormat('en-US', { timeZone: value }); return true; } catch { return false; }
+}
+
+function validState(state: WorkGraphPanelState): boolean {
+  return SAFE_ID.test(state.personId) && validDay(state.day) && validTimezone(state.timezone)
+    && (!state.selection || SAFE_ID.test(state.selection.id));
+}
+
+export function workGraphPanelRef(state: WorkGraphPanelState): ChatSidePanelRef {
+  if (!validState(state)) throw new RangeError('invalid work graph panel state');
+  return {
+    kind: 'work-graph',
+    id: state.personId,
+    params: {
+      day: state.day,
+      timezone: state.timezone,
+      ...(state.selection ? { selectionKind: state.selection.kind, selectionId: state.selection.id } : {}),
+    },
+  };
+}
+
+export function parseWorkGraphPanel(panel: ChatSidePanelRef): WorkGraphPanelState | null {
+  if (panel.kind !== 'work-graph') return null;
+  const day = panel.params?.day;
+  const timezone = panel.params?.timezone;
+  if (!day || !timezone) return null;
+  const selectionKind = panel.params?.selectionKind;
+  const selectionId = panel.params?.selectionId;
+  if ((selectionKind === undefined) !== (selectionId === undefined)) return null;
+  if (selectionKind !== undefined && selectionKind !== 'node' && selectionKind !== 'edge') return null;
+  const state: WorkGraphPanelState = {
+    personId: panel.id,
+    day,
+    timezone,
+    ...(selectionKind && selectionId ? { selection: { kind: selectionKind, id: selectionId } } : {}),
+  };
+  return validState(state) ? state : null;
+}
+
+export function workGraphPanelFromSearch(search: string | URLSearchParams): WorkGraphPanelState | null {
+  const panel = sidePanelFromSearch(search);
+  return panel ? parseWorkGraphPanel(panel) : null;
+}
+
+/** Writes or restores split-panel state while retaining unrelated query keys. */
+export function workGraphPanelToSearch(state: WorkGraphPanelState, search?: string | URLSearchParams): URLSearchParams {
+  return sidePanelToSearch(workGraphPanelRef(state), search);
+}
+
+/** Closes any side panel while retaining unrelated query keys. */
+export function closeWorkGraphPanel(search?: string | URLSearchParams): URLSearchParams {
+  return sidePanelToSearch(null, search);
+}
+
+/** Full-page view of the same person/day/selection. Viewport stays in scoped memory. */
+export function workGraphFullPagePath(state: WorkGraphPanelState, search?: string | URLSearchParams): string {
+  if (!validState(state)) throw new RangeError('invalid work graph panel state');
+  const params = search instanceof URLSearchParams ? new URLSearchParams(search) : new URLSearchParams(search ?? '');
+  for (const key of ['day', 'timezone', 'selectionKind', 'selectionId', 'panel', 'doc']) params.delete(key);
+  for (const key of [...params.keys()]) if (key.startsWith('panel.')) params.delete(key);
+  params.set('day', state.day);
+  params.set('timezone', state.timezone);
+  if (state.selection) {
+    params.set('selectionKind', state.selection.kind);
+    params.set('selectionId', state.selection.id);
+  }
+  return `/social/work-graph/${encodeURIComponent(state.personId)}?${params.toString()}`;
+}
+
+export function workGraphStateFromFullPage(personId: string, search: string | URLSearchParams): WorkGraphPanelState | null {
+  const params = search instanceof URLSearchParams ? search : new URLSearchParams(search);
+  const day = params.get('day');
+  const timezone = params.get('timezone');
+  const selectionKind = params.get('selectionKind');
+  const selectionId = params.get('selectionId');
+  if (!day || !timezone || ((selectionKind === null) !== (selectionId === null))) return null;
+  if (selectionKind !== null && selectionKind !== 'node' && selectionKind !== 'edge') return null;
+  const state: WorkGraphPanelState = {
+    personId,
+    day,
+    timezone,
+    ...(selectionKind && selectionId ? { selection: { kind: selectionKind, id: selectionId } } : {}),
+  };
+  return validState(state) ? state : null;
+}
