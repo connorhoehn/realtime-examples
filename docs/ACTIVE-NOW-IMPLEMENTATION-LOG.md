@@ -5,6 +5,77 @@ This log records implementation evidence for
 The original checkouts are read-only during this run. Supporting changes live
 under `/Users/dev/Projects/active-now-worktrees` on feature branches.
 
+## Implementation wave result
+
+Status: **source tickets complete; coordinator gates incomplete**.
+
+| Repository / branch | Integrated head | Implemented scope |
+| --- | --- | --- |
+| realtime-examples `codex/active-now` | `8eafe9ff` plus final log commit | T17, T19, T25, C0 evidence |
+| realtime-modules `codex/active-now-contracts` | `c646565` | C0/C0.1, T01–T07, T23, T26 |
+| ui-components `codex/active-now-contracts` | `5d098e72` | C0, T08–T14, T24 |
+| platform-api `codex/active-now-integration` | `12fc8df` | T18, T20–T22, atomic outbox, table/GSI/TTL provisioning and feature-gated startup |
+| aws-agentcore `codex/active-now-integration` | `ca96266` | T15–T16 and mapper barrel |
+
+Private consumer artifacts (not published) are:
+
+- `/Users/dev/Projects/active-now-worktrees/artifacts/connorhoehn-realtime-modules-0.69.0.tgz`
+  (`sha1 ebadaa8ff1d2afe25e2ce7def3d9f994ca66a5ba`);
+- `/Users/dev/Projects/active-now-worktrees/artifacts/connorhoehnslalom-ui-components-2.330.0.tgz`
+  (`sha1 798057d364648ae04ef321a032918815a11983e0`).
+
+The tarballs were inspected for the `work-graph` contracts/client hook and
+graph presentation exports. No manifest pin, original checkout, published
+package, shared service, browser session, database, deployment, or main branch
+was changed.
+
+### Integrated verification
+
+- realtime-modules: build/export verification passed; 9 focused suites, 66 tests.
+- ui-components: build passed; 8 affected suites, 53 tests; source/demo lint had
+  passed before the final canvas/reference integrations and those integrations
+  passed their own full lint runs.
+- AWS middleware: 2 suites, 22 tests; typecheck passed.
+- realtime-examples gateway: document/conversation mapper suite, 7 tests;
+  gateway build passed. T25 frontend tests (5) and frontend typecheck passed.
+- platform-api: projection repository 9 tests and sharing repository 9 tests;
+  pipeline mapper 17 and meeting mapper 15 focused tests. Full repository
+  typecheck remains red on pre-existing unrelated test diagnostics; each new
+  file passed focused strict TypeScript. No isolated real DynamoDB service was
+  available without touching the other session's shared LocalStack.
+
+### Coordinator review corrections
+
+- Existence-only viewer nodes use viewer-local opaque IDs; sanitized labels are
+  not duplicated into identifiers.
+- Work status and sharing freshness are separate inputs all the way through the
+  node/status presentation.
+- Conversation audience membership and history date ranges were restored in
+  C0.1 instead of granting from a viewer ID alone or dropping history fields.
+- Projection entity writes, checkpoint/revision, event dedupe, and a bounded
+  outbox row now share one DynamoDB `TransactWrite`.
+- Work-graph table creation provisions `PK/SK`, the grant lookup GSI, and TTL on
+  `expiresAt`, guarded by `ACTIVE_NOW_WORK_GRAPH_ENABLED`.
+
+### Remaining release blockers
+
+The following are not represented as complete:
+
+1. Platform authenticated HTTP handlers and orchestration that join every
+   source-owner ACL to sharing selection before calling `filterForViewer`.
+2. Dedicated queue consumer and outbox drainer/reconciliation wired to the
+   versioned declarations.
+3. Gateway cursor signing/replay/WebSocket delivery and invalidation on live
+   pause/stop/expiry/policy changes.
+4. Collaboration request persistence plus source-specific accept/decline,
+   observe/control enforcement, and active-session revocation.
+5. Frontend provider, split/full routes, MessagesPage sharing-summary merge,
+   draft/reference send and recipient resolution, and source drilldowns.
+6. T27 two-identity adversarial payload tests and isolated real DynamoDB/runtime
+   verification. Shared Chrome/Tilt/ports/databases were deliberately untouched.
+7. Coordinated producer publishing, exact consumer pins, deployment, feature
+   rollout, rollback pins, and live visual verification.
+
 ## C0 — frozen contracts and integration choices
 
 Status: **complete** on 2026-09-19.

@@ -495,6 +495,25 @@ This is a dependency graph, not a demand to run dozens of agents at once. A thre
 
 ### Validation and handoff commands
 
+### Implementation status — 2026-09-19 isolated run
+
+| Scope | Status | Evidence |
+| --- | --- | --- |
+| C0 / C0.1 | Complete | Contracts, fixtures, limits, pins, source decisions, and the conversation/history repository correction are committed and recorded in the implementation log. |
+| T01–T07 | Complete | Realtime validation, day windows, reducer, lifecycle, viewer filtering, client reducer, and references: 9 integrated suites / 66 tests with T23/T26 included; package build/export verification passed. |
+| T08–T14, T24 | Complete | Status, nodes, edges, inspector/list, controls, Active now tile affordance, canvas, and reference card: 8 integrated files / 53 tests; package build passed. |
+| T15–T16 | Complete | AWS cloud/local compute structural mappers: 22 tests and middleware typecheck passed. |
+| T17–T20 | Complete | Document/conversation/pipeline/meeting mappers committed; focused suites passed (7, 17, and 15 tests respectively). |
+| T21–T22 | Complete in source; live DDB pending | Projection/outbox and sharing repositories committed with 18 focused tests. SDK transaction/index evidence passed; shared LocalStack was intentionally not used. |
+| T23–T26 | Complete | Scoped live hook, reference card, URL state, and event declarations committed and packaged privately. |
+| C1 | Partial | Durable schema/startup gate, repositories, outbox row, declarations, and source mappers exist. Authenticated routes, dedicated consumer/drainer, gateway WS adapter, source ACL joins, collaboration persistence/action revocation, and real two-identity policy-change proof remain. |
+| C2 | Partial | Shared presentation and panel URL state exist. App provider/routes, MessagesPage/side-panel integration, composer reference send/resolve, split/full rendering, and source drilldowns remain. |
+| T27 | Not runnable | Requires the missing C1/C2 harness; no production bypass or weakened test was added. |
+| C3 | Handoff boundary | Private tarballs were built and exports inspected; publishing, consumer pin changes, deployment, shared-service/browser verification, and release merging were intentionally not performed. |
+
+The source-ticket rows are implementation evidence, not a claim that the full
+feature is release-complete. C1, C2, T27, and C3 remain explicit gates.
+
 Run commands in the named package directory; replace `<test-path>` with the exact task-owned test, never an unbounded pattern supplied by a worker. Tests listed here are future implementation gates, not results from this documentation audit.
 
 | Package | Focused worker check | Coordinator check after integration |
