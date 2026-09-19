@@ -45,7 +45,15 @@ export interface OpenCapabilitySessionRequest {
   requestId: string;
   target: WorkReferenceTarget;
   capability: CollaborationCapability;
-  open(): CapabilitySessionHandle | Promise<CapabilitySessionHandle>;
+  /** Source adapters should abort pending attachment when this signal fires. */
+  open(signal: AbortSignal): CapabilitySessionHandle | Promise<CapabilitySessionHandle>;
+}
+
+interface PendingCapabilitySession {
+  request: OpenCapabilitySessionRequest;
+  controller: AbortController;
+  expiresAt?: number;
+  reason?: CapabilitySessionCloseReason;
 }
 
 interface ActiveCapabilitySession {
@@ -78,6 +86,7 @@ function closeReason(decision: CollaborationCapabilityDecision, now: number): Ca
  */
 export class WorkGraphCapabilitySessionGuard {
   private readonly sessions = new Map<string, ActiveCapabilitySession>();
+  private readonly pending = new Set<PendingCapabilitySession>();
   private enabled = true;
 
   constructor(
@@ -88,38 +97,43 @@ export class WorkGraphCapabilitySessionGuard {
 
   async open(request: OpenCapabilitySessionRequest): Promise<string | null> {
     if (!this.enabled) return null;
-    const decision = await this.authorizer.authorize(
-      request.viewer,
-      request.requestId,
-      request.target,
-      request.capability,
-    );
-    const expiresAt = Date.parse(decision.expiresAt);
-    if (decision.decision !== 'allow'
-      || decision.requestState !== 'accepted'
-      || !sameTarget(decision.target, request.target)
-      || decision.capability !== request.capability
-      || !Number.isFinite(expiresAt)
-      || expiresAt <= this.now()) {
-      return null;
-    }
+    // Reserve before either await so invalidation also fences pending opens.
+    const pending: PendingCapabilitySession = { request, controller: new AbortController() };
+    this.pending.add(pending);
+    let handle: CapabilitySessionHandle | undefined;
+    let registered = false;
+    try {
+      const decision = await this.authorizer.authorize(
+        request.viewer, request.requestId, request.target, request.capability,
+      );
+      if (!this.canOpen(pending, decision)) return null;
+      pending.expiresAt = Date.parse(decision.expiresAt);
 
-    // Authorization happens before source activation, so graph viewing alone
-    // never opens a shell or inherits the owner's writable terminal session.
-    const handle = await request.open();
-    const id = this.createId();
-    this.sessions.set(id, {
-      id,
-      viewer: request.viewer,
-      requestId: request.requestId,
-      target: request.target,
-      capability: request.capability,
-      expiresAt,
-      policyRevision: decision.policyRevision,
-      handle,
-      closed: false,
-    });
-    return id;
+      // Graph visibility does not activate a source. Only an exact accepted
+      // capability may begin attachment, and revocation can cancel it.
+      handle = await request.open(pending.controller.signal);
+      if (pending.reason || !this.enabled || pending.expiresAt <= this.now()) return null;
+
+      const latest = await this.authorizer.authorize(
+        request.viewer, request.requestId, request.target, request.capability,
+      );
+      if (!this.canOpen(pending, latest)
+        || latest.policyRevision !== decision.policyRevision
+        || pending.expiresAt <= this.now()) return null;
+
+      const id = this.createId();
+      this.sessions.set(id, {
+        id, viewer: request.viewer, requestId: request.requestId,
+        target: request.target, capability: request.capability,
+        expiresAt: Math.min(pending.expiresAt, Date.parse(latest.expiresAt)),
+        policyRevision: latest.policyRevision, handle, closed: false,
+      });
+      registered = true;
+      return id;
+    } finally {
+      this.pending.delete(pending);
+      if (handle && !registered) await handle.close(pending.reason ?? 'policy-changed');
+    }
   }
 
   /** Reauthorize immediately before each source observe/control operation. */
@@ -130,37 +144,49 @@ export class WorkGraphCapabilitySessionGuard {
       await this.close(session, 'expired');
       return null;
     }
-    const decision = await this.authorizer.authorize(
-      session.viewer,
-      session.requestId,
-      session.target,
-      session.capability,
-    );
+    let decision: CollaborationCapabilityDecision;
+    try {
+      decision = await this.authorizer.authorize(
+        session.viewer, session.requestId, session.target, session.capability,
+      );
+    } catch {
+      await this.close(session, 'source-authorization-unavailable');
+      return null;
+    }
+    // Revocation or the kill switch may have run while authorization awaited.
+    if (session.closed || !this.enabled || this.sessions.get(sessionId) !== session) return null;
+    const expiresAt = Date.parse(decision.expiresAt);
     if (decision.decision !== 'allow'
       || decision.requestState !== 'accepted'
       || decision.policyRevision !== session.policyRevision
       || decision.capability !== session.capability
       || !sameTarget(decision.target, session.target)
-      || Date.parse(decision.expiresAt) <= this.now()) {
+      || !Number.isFinite(expiresAt)
+      || expiresAt <= this.now()
+      || session.expiresAt <= this.now()) {
       await this.close(session, closeReason(decision, this.now()));
       return null;
     }
+    session.expiresAt = Math.min(session.expiresAt, expiresAt);
     return operation();
   }
 
   /** Invoke after persisting request revocation or a source ACL revision. */
   async invalidateRequest(requestId: string, reason: CapabilitySessionCloseReason = 'revoked'): Promise<void> {
+    this.cancelPending((pending) => pending.request.requestId === requestId, reason);
     const matches = [...this.sessions.values()].filter((session) => session.requestId === requestId);
     await Promise.all(matches.map((session) => this.close(session, reason)));
   }
 
   async invalidateTarget(target: WorkReferenceTarget, reason: CapabilitySessionCloseReason): Promise<void> {
+    this.cancelPending((pending) => sameTarget(pending.request.target, target), reason);
     const matches = [...this.sessions.values()].filter((session) => sameTarget(session.target, target));
     await Promise.all(matches.map((session) => this.close(session, reason)));
   }
 
   async sweepExpired(): Promise<void> {
     const now = this.now();
+    this.cancelPending((pending) => pending.expiresAt !== undefined && pending.expiresAt <= now, 'expired');
     const expired = [...this.sessions.values()].filter((session) => session.expiresAt <= now);
     await Promise.all(expired.map((session) => this.close(session, 'expired')));
   }
@@ -168,6 +194,7 @@ export class WorkGraphCapabilitySessionGuard {
   async setEnabled(enabled: boolean): Promise<void> {
     this.enabled = enabled;
     if (!enabled) {
+      this.cancelPending(() => true, 'feature-disabled');
       await Promise.all([...this.sessions.values()].map((session) => this.close(session, 'feature-disabled')));
     }
   }
@@ -179,6 +206,23 @@ export class WorkGraphCapabilitySessionGuard {
 
   get activeSessionCount(): number {
     return this.sessions.size;
+  }
+
+  private canOpen(pending: PendingCapabilitySession, decision: CollaborationCapabilityDecision): boolean {
+    const expiresAt = Date.parse(decision.expiresAt);
+    return !pending.reason && this.enabled
+      && decision.decision === 'allow' && decision.requestState === 'accepted'
+      && sameTarget(decision.target, pending.request.target)
+      && decision.capability === pending.request.capability
+      && Number.isFinite(expiresAt) && expiresAt > this.now();
+  }
+
+  private cancelPending(matches: (pending: PendingCapabilitySession) => boolean, reason: CapabilitySessionCloseReason): void {
+    for (const pending of this.pending) {
+      if (!matches(pending) || pending.reason) continue;
+      pending.reason = reason;
+      pending.controller.abort();
+    }
   }
 
   private async close(session: ActiveCapabilitySession, reason: CapabilitySessionCloseReason): Promise<void> {

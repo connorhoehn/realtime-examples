@@ -9,6 +9,12 @@ const viewer = { viewerId: 'viewer-1', organizationId: 'org-1', conversationIds:
 const target = { kind: 'node' as const, id: 'terminal-1' };
 const nowMs = Date.parse('2026-09-19T16:00:00.000Z');
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe('WorkGraphCapabilitySessionGuard', () => {
   function harness(capability: CollaborationCapability = 'observe-terminal') {
     let decision: CollaborationCapabilityDecision = {
@@ -21,12 +27,13 @@ describe('WorkGraphCapabilitySessionGuard', () => {
     };
     const close = jest.fn();
     const open = jest.fn(() => ({ close }));
+    const authorize = jest.fn(async () => decision);
     const guard = new WorkGraphCapabilitySessionGuard(
-      { authorize: async () => decision },
+      { authorize },
       () => nowMs,
       () => 'session-1',
     );
-    return { guard, open, close, setDecision: (next: CollaborationCapabilityDecision) => { decision = next; } };
+    return { guard, open, close, authorize, getDecision: () => decision, setDecision: (next: CollaborationCapabilityDecision) => { decision = next; } };
   }
 
   it('opens only the exact accepted capability and reauthorizes every use', async () => {
@@ -63,5 +70,100 @@ describe('WorkGraphCapabilitySessionGuard', () => {
     await guard.invalidateTarget(target, 'source-authorization-unavailable');
     expect(close).toHaveBeenCalledWith('source-authorization-unavailable');
     expect(guard.activeSessionCount).toBe(0);
+  });
+
+  it('rejects delayed authorization after a request is revoked during open', async () => {
+    const { guard, open, authorize, getDecision } = harness();
+    const authorization = deferred<CollaborationCapabilityDecision>();
+    authorize.mockImplementationOnce(() => authorization.promise);
+    const opening = guard.open({ viewer, requestId: 'request-1', target, capability: 'observe-terminal', open });
+    await guard.invalidateRequest('request-1');
+    authorization.resolve(getDecision());
+    expect(await opening).toBeNull();
+    expect(open).not.toHaveBeenCalled();
+    expect(guard.activeSessionCount).toBe(0);
+  });
+
+  it('aborts and closes a source that finishes attachment after revocation', async () => {
+    const { guard, close } = harness();
+    let signal: AbortSignal | undefined;
+    const id = await guard.open({
+      viewer, requestId: 'request-1', target, capability: 'observe-terminal',
+      open: async (pendingSignal) => {
+        signal = pendingSignal;
+        await guard.invalidateRequest('request-1');
+        return { close };
+      },
+    });
+    expect(id).toBeNull();
+    expect(signal?.aborted).toBe(true);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledWith('revoked');
+    expect(guard.activeSessionCount).toBe(0);
+  });
+
+  it('does not resurrect an in-flight attachment if the kill switch is re-enabled', async () => {
+    const { guard, close } = harness();
+    const id = await guard.open({
+      viewer, requestId: 'request-1', target, capability: 'observe-terminal',
+      open: async () => {
+        await guard.setEnabled(false);
+        await guard.setEnabled(true);
+        return { close };
+      },
+    });
+    expect(id).toBeNull();
+    expect(close).toHaveBeenCalledWith('feature-disabled');
+    expect(guard.activeSessionCount).toBe(0);
+  });
+
+  it('reauthorizes after source attachment and closes on an intervening denial', async () => {
+    const { guard, close, getDecision, setDecision } = harness();
+    const id = await guard.open({
+      viewer, requestId: 'request-1', target, capability: 'observe-terminal',
+      open: () => {
+        setDecision({ ...getDecision(), decision: 'deny', requestState: 'revoked' });
+        return { close };
+      },
+    });
+    expect(id).toBeNull();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(guard.activeSessionCount).toBe(0);
+  });
+
+  it.each(['request', 'target', 'kill-switch'] as const)('rejects delayed operation approval after %s invalidation', async (invalidation) => {
+    const { guard, open, authorize, getDecision, close } = harness('control-terminal');
+    const id = await guard.open({ viewer, requestId: 'request-1', target, capability: 'control-terminal', open });
+    const authorization = deferred<CollaborationCapabilityDecision>();
+    authorize.mockImplementationOnce(() => authorization.promise);
+    const operation = jest.fn(() => 'wrote input');
+    const using = guard.use(id!, operation);
+    if (invalidation === 'request') await guard.invalidateRequest('request-1');
+    if (invalidation === 'target') await guard.invalidateTarget(target, 'policy-changed');
+    if (invalidation === 'kill-switch') await guard.setEnabled(false);
+    authorization.resolve(getDecision());
+    expect(await using).toBeNull();
+    expect(operation).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the session if later authorization returns an invalid expiry', async () => {
+    const { guard, open, setDecision, getDecision, close } = harness();
+    const id = await guard.open({ viewer, requestId: 'request-1', target, capability: 'observe-terminal', open });
+    setDecision({ ...getDecision(), expiresAt: 'invalid' });
+    const operation = jest.fn();
+    expect(await guard.use(id!, operation)).toBeNull();
+    expect(operation).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the session if source authorization becomes unavailable', async () => {
+    const { guard, open, authorize, close } = harness();
+    const id = await guard.open({ viewer, requestId: 'request-1', target, capability: 'observe-terminal', open });
+    authorize.mockRejectedValueOnce(new Error('unavailable'));
+    const operation = jest.fn();
+    expect(await guard.use(id!, operation)).toBeNull();
+    expect(operation).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledWith('source-authorization-unavailable');
   });
 });
