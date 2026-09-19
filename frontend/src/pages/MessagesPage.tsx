@@ -2567,7 +2567,7 @@ function MessagesPageBody() {
     // "as tall as the content" — a long thread grew the document and walked
     // the composer off the bottom of the window instead of scrolling inside
     // the list. ViewportFillRegion pins the pane to the window.
-    <ViewportFillRegion bottomGap={24} className="flex" data-testid="messages-page">
+    <ViewportFillRegion className="flex" data-testid="messages-page">
       {/* The rail owns one selection, not two: the shelf and the list both
           answer "what is the pane showing", and a host that tracks them
           separately eventually highlights both. Mentions sit above the churn
@@ -2710,27 +2710,12 @@ function MessagesPageBody() {
             )}
           </>
         }
-        header={
-          <div className="flex flex-col gap-2 px-2 pb-1 pt-2">
-            {/* pr-7 keeps the title clear of the rail's own collapse button,
-                which is pinned in the corner rather than laid out here. */}
-            <div className="flex items-center gap-1 pr-7">
-              <span className="min-w-0 flex-1 truncate text-[13px] font-semibold text-text-primary">Chat</span>
-              {/* The + on the Direct messages heading is the other way in, and
-                  that heading does not exist until you have a DM. This one is
-                  always here. */}
-              <IconButton
-                aria-label="New chat"
-                title="New chat"
-                size="sm"
-                icon={<PlusIcon size={14} />}
-                onClick={(e) => { newChatAnchor.current = e.currentTarget; setPickerOpen(true); }}
-                data-testid="rail-new-chat-header"
-              />
-            </div>
-            <SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" className="w-full" data-testid="rail-search" />
-          </div>
+        title="Chat"
+        actions={
+          <IconButton aria-label="New chat" title="New chat" size="sm" variant="ghost" icon={<PlusIcon size={14} />}
+            onClick={(e) => { newChatAnchor.current = e.currentTarget; setPickerOpen(true); }} data-testid="rail-new-chat-header" />
         }
+        header={<SearchInput value={railQuery} onChange={setRailQuery} placeholder="Find a chat" className="w-full" data-testid="rail-search" />}
         // "No conversations yet" is true for a new account and a LIE for a
         // gateway that is down or a token that has expired — and until now
         // the rail said it in both cases, because the hook swallowed the

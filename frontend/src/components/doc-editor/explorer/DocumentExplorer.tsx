@@ -84,6 +84,9 @@ import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
+  ActivityIcon, AtIcon, DocumentIcon, FolderIcon, CodeIcon,
+  ConversationShelf, RailSectionHeader, Stack,
+  type ConversationShelfItem,
   Banner,
   Chip,
   DropdownMenu,
@@ -322,16 +325,11 @@ export function filterDocumentsForQuery(
   return documents.filter((d) => keep.has(d.id));
 }
 
-function viewNodes(counts: DocumentExplorerCounts, total: number): TreeNode[] {
-  const count = (n: number, tone: 'neutral' | 'warning') =>
-    n > 0 ? <Chip size="xs" mono tone={tone}>{n}</Chip> : undefined;
+function viewNodes(counts: DocumentExplorerCounts, total: number): ConversationShelfItem[] {
   return [
-    { id: VIEW_ALL, parentId: null, title: 'All documents', badge: count(total, 'neutral') },
-    { id: VIEW_INBOX, parentId: null, title: 'Inbox', badge: count(counts.inbox, 'warning') },
-    { id: VIEW_NOTICES, parentId: null, title: 'Notices', badge: count(counts.notices, 'warning') },
-    // Templates and reusable fields share the document workspace.
-    { id: VIEW_TYPES, parentId: null, title: 'Templates' },
-    { id: VIEW_DATA_TYPES, parentId: null, title: 'Data types' },
+    { id: VIEW_ALL, label: 'All documents', icon: <DocumentIcon />, count: total },
+    { id: VIEW_INBOX, label: 'Inbox', icon: <ActivityIcon />, count: counts.inbox },
+    { id: VIEW_NOTICES, label: 'Notices', icon: <AtIcon />, count: counts.notices },
   ];
 }
 
@@ -606,20 +604,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
           </Banner>
         </div>
       ) : null}
-      {/* "Browse", not "Views": these are the places to look — the whole list,
-          what is waiting on you, what was said to you — and a reader asked
-          what a "view" was. */}
-      <RailSection title="Browse">
-        <TreeView nodes={views} selectedId={activeView} onSelect={openView} data-testid="explorer-views" />
-      </RailSection>
-      <RailSection title={`Documents · ${documents.length}`}>
-        <SearchInput
-          value={query}
-          onChange={setQuery}
-          onClear={() => setQuery('')}
-          placeholder="Search documents"
-          data-testid="explorer-search"
-        />
+      <Stack gap="none" className="px-3.5 pb-2">
+        <ConversationShelf compact items={views} activeId={activeView} onSelect={openView} data-testid="explorer-views" />
+      </Stack>
+      <Stack gap="xs" className="px-2 pb-3">
+        <RailSectionHeader label={`Documents · ${documents.length}`} presentational={false} />
         {documents.length === 0 ? (
           <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
         ) : tree.length === 0 ? (
@@ -636,7 +625,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
             data-testid="explorer-documents"
           />
         )}
-      </RailSection>
+      </Stack>
     </>
   );
 
@@ -773,6 +762,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     <ViewportFillRegion data-testid="document-explorer">
       <ExplorerLayout
         rail={rail}
+        railHeader={<SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search documents" className="w-full" data-testid="explorer-search" />}
+        railFooter={
+          <Stack gap="xs">
+            <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
+            <ConversationShelf compact items={[
+              { id: VIEW_TYPES, label: 'Templates', icon: <FolderIcon /> },
+              { id: VIEW_DATA_TYPES, label: 'Data types', icon: <CodeIcon /> },
+            ]} activeId={activeView} onSelect={openView} data-testid="explorer-manage" />
+          </Stack>
+        }
         {...(aside ? { aside } : {})}
         panePadding="none"
         railCollapsed={railCollapsed}
