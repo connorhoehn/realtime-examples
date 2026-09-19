@@ -215,6 +215,14 @@ All tasks below are **not started**. This revision supplies an implementation ba
 
 ### C0 — Freeze the contracts and integration choices (coordinator, first)
 
+**Implementation status (2026-09-19): COMPLETE.** Frozen contracts are
+committed in realtime-modules `b481ace` and ui-components `c18bf64`.
+Consumer pins, source/authorization decisions, numeric bounds, repository and
+cursor choices, owned worktrees, checks, and remaining source gaps are recorded
+in [the implementation log](ACTIVE-NOW-IMPLEMENTATION-LOG.md). Subsequent task
+status and verification evidence is maintained in that log; no later task may
+replace the C0 vocabulary or relax its deny-by-default boundaries.
+
 **Deliverable:** a committed contract package and integration note, not just a chat instruction. Inspect the current instructions and dirty state in every touched sibling without overwriting unrelated work. Record producer/consumer package names, exact installed pins, and the commits workers should use, including the realtime-modules fork used by AWS AgentCore.
 
 Freeze these inputs before dispatch:

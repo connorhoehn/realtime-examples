@@ -1,0 +1,198 @@
+# Active now work graph implementation log
+
+This log records implementation evidence for
+[`ACTIVE-NOW-WORK-GRAPH-RESEARCH.md`](ACTIVE-NOW-WORK-GRAPH-RESEARCH.md).
+The original checkouts are read-only during this run. Supporting changes live
+under `/Users/dev/Projects/active-now-worktrees` on feature branches.
+
+## C0 — frozen contracts and integration choices
+
+Status: **complete** on 2026-09-19.
+
+### Owned worktrees and commits
+
+| Repository | Worktree | Branch | Base | C0 commit |
+| --- | --- | --- | --- | --- |
+| realtime-examples | `/Users/dev/Projects/realtime-examples-active-now` | `codex/active-now` | `d2ae0a015e5ede1c51c03513b36745e483405b08` | this log and plan status |
+| realtime-modules | `/Users/dev/Projects/active-now-worktrees/realtime-modules-contracts` | `codex/active-now-contracts` | `27c66b22689d82d9f4ae5bd016359e8f54f87093` | `b481aceca977a9ee8e0ce8b61bc91799e777a069` |
+| ui-components | `/Users/dev/Projects/active-now-worktrees/ui-components-contracts` | `codex/active-now-contracts` | `3b0a7e57fcb91a107b1aeeaa6087b76523c75e55` | `c18bf6435fa85ce79eb64eecfdefd11ff8b97a65` |
+
+The `aws-agentcore` original checkout was already heavily dirty. Its relevant
+working files were inspected read-only; no worktree was populated from those
+uncommitted bytes. Any AWS implementation branch starts from committed
+`818b6baac10fa0759b47357cbf404cde3c9c2103` and must explicitly re-audit the
+authorization changes before integration.
+
+### Consumer pins verified from package manifests and lockfiles
+
+| Consumer | Dependency | Declared / resolved commit | Installed package version in lock |
+| --- | --- | --- | --- |
+| gateway | realtime-modules | `08771183e29b6a560912a66328879c9e442518be` | `0.51.0` |
+| frontend | realtime-modules | `df2b0aff9b708cc08d46d9cffe28d58175d4e049` | `0.51.0` |
+| frontend | ui-components | `3b0a7e57fcb91a107b1aeeaa6087b76523c75e55` | `2.330.0` |
+| gateway | distributed-core | `52d1bb77c7d5b42eec24ec8f9c2f152398fc4b5d` | `0.45.5` |
+| platform-api | distributed-core | `ab89e3b0fc348ec2c385366049872794b7477ac7` | `0.45.8` |
+| gateway and platform-api | event-catalog | `474ed44e6df286e92abaaeb705fcd79e871178b5` | `0.3.59` |
+| gateway and platform-api | service-runtime | `7b93fa32ed93b1863ec6fc9f3a819101908f6ad8` | `0.3.4` |
+| platform-api | pipeline-runtime | `9c308b0b15b62f7f0644cca1c5e8ba8f928b7668` | `1.2.1` |
+| AWS middleware and portal | slalom realtime-modules fork | `ccf37b6c2b97aa3c5339444c348847c5c5595023` | `0.17.0` |
+| AWS portal | ui-components | `81dca942d3bd55cc897e8c58576ab2af893238b5` | `2.277.2` |
+
+The realtime-modules source checkout is `0.69.0` at `27c66b2`; it is newer
+than both realtime-examples pins. The AWS fork is a separate package scope and
+version line. C3 must build and install private artifacts deliberately; source
+checkout success is not installed-consumer evidence.
+
+### Frozen public vocabulary
+
+The canonical dependency-free contracts are in
+`realtime-modules/src/work-graph/contracts.ts` at C0 commit `b481ace`.
+They freeze:
+
+- schema version `1`, opaque IDs, authenticated actor and producer identities;
+- sources `cloud-compute`, `local-compute`, `document`, `pipeline`,
+  `conversation`, and `meeting`;
+- nodes `project`, `terminal`, `agent`, `run`, `document`, `change`,
+  `conversation`, `meeting`, `transcript`, and `task`;
+- relationships `works-on`, `runs-in`, `operates-on`, `produced`, `edited`,
+  `attended`, `discussed`, and `derived-from`;
+- work status `idle`, `running`, `waiting`, `completed`, `error`, `stopped`,
+  and `stale`, independent from sharing freshness;
+- separate current and history grants with optimistic revisions and explicit
+  `active`, `paused`, `stopped`, and `expired` states;
+- browser-safe node/edge DTOs without source refs or policy IDs;
+- viewer/org/person/day/timezone/policy-revision-bound cursor claims;
+- atomic snapshot/delta operations and stream invalidation/reset messages;
+- node-or-edge references without copied private labels or URLs; and
+- capability-specific requests for message, document view/edit, conversation
+  or meeting join, terminal observe/control, transcript/run view, and dispatch.
+
+Presentation-only mirrors and callback names are frozen in
+`ui-components/src/components/graph/work/types.ts` at `c18bf64`. The renderer
+has no API/auth dependency and accepts only sanitized viewer data.
+
+### Numeric limits and retention
+
+These are server validation limits, not UI hints:
+
+| Limit | Value |
+| --- | --- |
+| source event | 32 KiB |
+| serialized reference | 2 KiB |
+| ID / title / description | 128 / 160 / 1,000 characters |
+| page | 100 nodes and 200 edges |
+| snapshot | 250 nodes and 500 edges |
+| delta batch | 200 operations and 256 KiB |
+| replay | 1,000 batches or 15 minutes, whichever is reached first |
+| fresh / stale heartbeat | 45 seconds / 5 minutes |
+| normalized event retention | 30 days |
+| sharing expiry | minimum 5 minutes, maximum 24 hours |
+| explicit history grant | maximum 7 days |
+| collaboration request | maximum 24 hours |
+
+An erase request removes the actor/day projection and emits tombstones for
+live viewers. Stopping disclosure does not erase private history. References
+to erased, denied, deleted, expired, or revoked targets all resolve to the
+same generic unavailable shape.
+
+### Source and authorization decisions
+
+| Source | Authoritative lifecycle | Allowed normalized fields | Authorization and capability owner | Known gap / denial rule |
+| --- | --- | --- | --- | --- |
+| Cloud compute | AWS `agent-jobs` durable row transitions plus both `jobEvents` and `dispatcherEvents`; box lifecycle from `devbox-fleet` | box/job/agent/project stable IDs, attempt, lifecycle, server-approved safe label | AWS middleware maps verified service subject to platform actor/org; source adapter decides summary, `requireBoxAccess`-equivalent observe, and separate management/control | `currentTask`, prompt, output, shell URL, tokens, credentials are forbidden. Missing account/org mapping denies. Existing tail auth is connection-time only; control cannot ship until active revocation exists. |
+| Local compute | authenticated machine announce/session end, durable job transitions, heartbeat freshness | machine/session/job/project IDs, lifecycle, heartbeat, safe label | AWS owner-scoped local-compute policy; accepted observer grant is additive and never upgrades to control | Worktree path, repo detail, intent, logs, and session detail are forbidden by default. Offline or incomplete heartbeats produce partial/stale data, never inferred human presence. |
+| Document/change | authoritative server save/version record with authenticated actor | document/revision IDs, save/delete lifecycle, attributed actor only when recorded, explicit produced-by run, safe label | existing document read/edit membership checks in the source owner | Current CRDT/browser activity does not provide durable per-revision actor attribution. Until a server write records it, mapper returns partial/unsupported rather than inventing edits. Open/view events are never edits. |
+| Pipeline | canonical pipeline-runtime run snapshot/transition and explicit artifacts | pipeline/run ID, attempt, lifecycle, artifact IDs, safe label | platform-api pipeline read policy; dispatch remains a distinct source action | Browser relay state is non-authoritative. Synthetic event-trigger actors are not converted into a human actor. |
+| Conversation | authenticated persisted chat contribution and membership mutation | conversation ID/kind, contribution or membership lifecycle, explicit related resource | gateway chat membership/channel audience policy | Message content and read/presence events are forbidden. A viewer must be authorized for both the sharing grant and conversation disclosure. |
+| Meeting/transcript | call attendance binding, LVS recording lifecycle, platform-api transcript status transitions | meeting/recording/transcript IDs, attendance and readiness/failure/delete states, recording owner ID, safe label | platform-api recording participation/policy checks; join meeting and transcript view are separate | Transcript text, join secrets, playback/share tokens are forbidden. Attendance is not recording ownership. No authorization response means withhold the affected entity. |
+
+Producer authentication uses the installed service-runtime HMAC/JWT/context
+seams. A valid service credential authenticates the producer only; it cannot
+assert an arbitrary actor or organization. Platform-api resolves the tuple
+`(source, producer organization, source subject)` through a server-owned
+account mapping. Missing, ambiguous, or cross-organization mappings deny and
+quarantine the event.
+
+### Persistence and delivery choices
+
+Platform-api is the single durable owner. The implementation uses existing
+DynamoDB repository conventions and a dedicated message-queue subscription;
+it does not add a graph database or consume another service's queue
+competitively.
+
+Frozen logical keys:
+
+- projection item: `PK=WG#<org>#<actor>#<day>`, `SK=NODE#<id>`,
+  `EDGE#<id>`, `SESSION#<id>`, or `META`;
+- event dedupe/checkpoint: same partition, `SK=EVENT#<source>#<eventId>` and
+  source checkpoint fields on `META`;
+- grant item: `PK=WGGRANT#<org>#<owner>`, `SK=GRANT#<id>`;
+- viewer query index: audience-specific, opaque audience key plus expiry;
+- collaboration item: `PK=WGCOLLAB#<org>#<owner>`, `SK=REQUEST#<id>` with a
+  requester index.
+
+Projection mutations, event dedupe marker, source checkpoint, revision, and
+an outbox row commit in one `TransactWrite`. Expected revisions use DynamoDB
+condition expressions. Expiry is checked synchronously on every read; TTL is
+cleanup only. Source hooks that cannot share that transaction use an outbox or
+periodic source reconciliation before they count as durable evidence.
+
+Snapshots use the committed projection revision as the watermark. HTTP
+returns a viewer-specific snapshot plus an opaque signed cursor. The gateway
+subscribes using that cursor, replays mutations strictly after the watermark,
+then switches to live delivery. Cursors expire after the replay window and
+are bound to the complete query scope and policy revision. A gap, reused
+scope, expired cursor, or policy change forces reset/refetch. Revocation first
+increments the policy revision and commits invalidation/removals, then closes
+or downgrades affected source observation/control sessions; delayed packets
+from the prior subscription generation are discarded.
+
+### HTTP, WebSocket, and panel contract
+
+All HTTP routes require browser JWT/session authentication and derive viewer
+and organization from that context:
+
+- `GET /api/work-graph/people`
+- `GET /api/work-graph/people/:personId/graph?day=YYYY-MM-DD&timezone=<IANA>&cursor=<opaque>`
+- `GET /api/work-graph/nodes/:id`
+- `GET /api/work-graph/edges/:id`
+- `POST /api/work-graph/sharing-grants`
+- `PATCH /api/work-graph/sharing-grants/:id`
+- `POST /api/work-graph/references/resolve`
+- `POST /api/work-graph/collaboration-requests`
+- `PATCH /api/work-graph/collaboration-requests/:id`
+
+Malformed input is `400`; unauthenticated is `401`; stale expected revision is
+`409`; rate/size limits are `413` or `429`; source authorization outage is
+`503` with affected sources marked partial. Missing, denied, stopped, expired,
+deleted, and revoked node/edge/reference detail all return `404` with
+`WORK_GRAPH_UNAVAILABLE` and no distinguishable private metadata.
+
+The gateway work subscription uses its existing authenticated WebSocket and a
+single subscription per person/day graph, never one socket per node. The panel
+kind is exactly `work-graph`. URL state may contain only person ID, date,
+timezone, and selected opaque node/edge ID. Viewport remains scoped in memory
+and is preserved while switching split/full mode; URLs contain no labels,
+source refs, paths, credentials, or capabilities.
+
+The feature flag is `ACTIVE_NOW_WORK_GRAPH_ENABLED`, default `false`. The kill
+switch prevents new reads/subscriptions and sends invalidation to clear client
+graphs; it does not erase retained private projection data.
+
+### C0 checks
+
+- `realtime-modules`: `npm run typecheck` — passed against source commit
+  `b481ace` using the original checkout's dependency installation.
+- `ui-components`: `npm run lint -- --pretty false` — passed against source
+  commit `c18bf64` using the original checkout's dependency installation.
+- Both original supporting worktrees remained unmodified. No service, shared
+  port, database, Chrome tab, deployment, package publication, or consumer pin
+  was changed.
+
+## Task status
+
+| Task | Status | Evidence / next dependency |
+| --- | --- | --- |
+| C0 | complete | contracts and this integration record above |
+| T01–T27 | queued | dispatch begins only from the C0 commits |
+| C1–C3 | queued | coordinator-owned integration gates |
