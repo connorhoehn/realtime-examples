@@ -2,8 +2,12 @@
 
 This log records implementation evidence for
 [`ACTIVE-NOW-WORK-GRAPH-RESEARCH.md`](ACTIVE-NOW-WORK-GRAPH-RESEARCH.md).
-The original checkouts are read-only during this run. Supporting changes live
-under `/Users/dev/Projects/active-now-worktrees` on feature branches.
+The initial run used isolated feature worktrees. The user subsequently asked
+to merge the work even if incomplete: all five feature tips are now merged
+into each repository's local `main`. Resume from the normal project checkouts.
+The [Claude handoff](ACTIVE-NOW-CLAUDE-HANDOFF.md) records current merged heads.
+Historical worktree/branch tables below describe the initial run. No remote
+push or deployment was performed during consolidation.
 
 ## Implementation wave result
 

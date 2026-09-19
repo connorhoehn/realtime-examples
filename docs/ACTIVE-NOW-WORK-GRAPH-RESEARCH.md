@@ -204,8 +204,10 @@ The largest integration risks are compute ownership/observer permissions, consis
 ## Parallel implementation backlog for smaller models
 
 This section preserves the implementation task definitions. Current status:
-C0/C0.1 and T01–T26 source implementations are integrated on isolated feature
-branches; C1/C2 composition, T27, and C3 acceptance remain incomplete. See the
+C0/C0.1 and T01–T26 source implementations have been merged into each repo's
+local main at the user's request; C1/C2 composition, T27, and C3 acceptance
+remain incomplete. The handoff supersedes the historical worktree-only
+execution instructions below for the continuation session. See the
 [implementation log](ACTIVE-NOW-IMPLEMENTATION-LOG.md) and
 [Claude Code handoff](ACTIVE-NOW-CLAUDE-HANDOFF.md) for evidence and resume order.
 A completed mapper, mock, component, or contract test is not evidence that the

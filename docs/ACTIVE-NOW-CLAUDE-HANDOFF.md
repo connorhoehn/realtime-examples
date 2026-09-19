@@ -1,6 +1,6 @@
 # Active now work graph — Claude Code handoff
 
-Prepared 2026-09-19 from current worktree heads and the completed Codex run. Resume implementation in the existing feature worktrees. Do not restart the research or recreate the already-integrated source tickets.
+Prepared 2026-09-19 from current source and the completed Codex run. The user subsequently requested consolidation, even if unfinished/broken. All five feature branches are now merged into their repositories' **local main checkouts**. Resume there; do not recreate the completed source tickets or merge the historical worker branches again.
 
 ## Outcome and current state
 
@@ -12,7 +12,7 @@ Codex coordinator session `01a0bb57-0b7c-7173-857d-e116728e200c` ended normally 
 
 ## Start here
 
-Working directory: `/Users/dev/Projects/realtime-examples-active-now`.
+Working directory: `/Users/dev/Projects/realtime-examples`.
 
 Read, in order:
 
@@ -24,33 +24,40 @@ Read, in order:
 
 The plan is the intended product scope. Current code and tests are authoritative about what exists. Historical research/C0 notes may describe proposed behavior in the present tense; they are not proof that a route, consumer, or permission check is wired.
 
-## Worktree and commit inventory
+## Consolidated checkout and commit inventory
 
-All five integration worktrees were clean when this handoff was prepared. The app head below is the implementation baseline before the documentation-only handoff commit.
+All five local main checkouts were clean after consolidation. All feature tips
+are verified ancestors of their corresponding main branches. Source merging
+is complete; installation, integration, and release verification are not.
+The app head below precedes the final documentation-only consolidation commit.
 
-| Repository | Absolute worktree | Branch | Verified implementation head |
+| Repository | Resume directory | Branch | Verified merged source head |
 | --- | --- | --- | --- |
-| App/gateway | `/Users/dev/Projects/realtime-examples-active-now` | `codex/active-now` | `eb46d966d8ab61d3a5e6b4a0c267d3cfaff9e127` |
-| Realtime library | `/Users/dev/Projects/active-now-worktrees/realtime-modules-contracts` | `codex/active-now-contracts` | `c64656539b168a1ffafcf730983fe70f9d0c2128` |
-| UI library | `/Users/dev/Projects/active-now-worktrees/ui-components-contracts` | `codex/active-now-contracts` | `5d098e72b5dd29c9ba5c2a7e20b998c4b6400fbe` |
-| Platform API | `/Users/dev/Projects/active-now-worktrees/platform-api-integration` | `codex/active-now-integration` | `12fc8dfb09adc64b70e202f76e74059eba68fe5b` |
-| AWS AgentCore | `/Users/dev/Projects/active-now-worktrees/aws-agentcore-integration` | `codex/active-now-integration` | `ca96266ca6ff32ab73a28478ccdbb7c81c3097ec` |
+| App/gateway | `/Users/dev/Projects/realtime-examples` | `main` | `10ea917404117697d5c770fda85ee9565ca35791` |
+| Realtime library | `/Users/dev/Projects/realtime-modules` | `main` | `c64656539b168a1ffafcf730983fe70f9d0c2128` |
+| UI library | `/Users/dev/Projects/ui-components` | `main` | `5d098e72b5dd29c9ba5c2a7e20b998c4b6400fbe` |
+| Platform API | `/Users/dev/Projects/platform-api` | `main` | `12fc8dfb09adc64b70e202f76e74059eba68fe5b` |
+| AWS AgentCore | `/Users/dev/Projects/aws-agentcore` | `main` | `95d5053baaee79351a41142c480b4cb15705973a` |
 
-Other directories named `*-t01`, `*-t05`, `*-t08`, etc. under `active-now-worktrees` are historical worker branches. Their work was integrated, sometimes with coordinator corrections. Continue from the five integration heads above; do not blindly cherry-pick worker commits again.
+Four merges fast-forwarded. AWS main had advanced to `f837bd68c5a688e32cf7ab3d10c0780c95551a0e`; merge commit `95d5053b` preserves that work AND feature tip `ca96266ca6ff32ab73a28478ccdbb7c81c3097ec`. No conflicts or uncommitted changes were discarded.
 
-## Isolation agreement
+These are separate Git repositories, consolidated onto their own local main branches, not converted into a monorepo. Nothing was pushed remotely or deployed as part of consolidation. Consumer pins and installed packages still need coordinated updating; merging a library source branch does not update applications consuming an older Git SHA. Tracked library bundles were not rebuilt on main for this merge.
 
-Another session is using the original checkouts and live environment. Preserve that separation unless the user explicitly changes it.
+The former app worktree `/Users/dev/Projects/realtime-examples-active-now` and worktrees under `/Users/dev/Projects/active-now-worktrees` are retained as historical checkpoints. They are no longer the resume targets. Do not cherry-pick their already-merged commits again or delete unrelated worktrees.
 
-- Original repos are under `/Users/dev/Projects/<repo>`. Read them as needed; edit only feature worktrees. The original `aws-agentcore` checkout has extensive unrelated uncommitted changes. Its feature branch was based on committed `818b6baac10fa0759b47357cbf404cde3c9c2103`; reconcile relevant later authorization changes deliberately, without copying all dirty files.
-- Keep commits on feature branches. Do not merge/push main, publish packages, change original dependency pins, or deploy during isolated implementation. Prepare a concrete cross-repo integration handoff after verification.
-- Leave shared Chrome, Tilt, existing processes/ports, and existing databases alone. Use separate ports and isolated data for runtime checks. A worktree alone does not isolate those resources.
-- If parallelizing, assign at most three workers disjoint tasks/worktrees. The coordinator owns central exports, lockfiles, routes/startup, `MessagesPage.tsx`, generated library bundles, and integration. Review each handoff before accepting it.
-- Supporting worktrees currently have no local `node_modules` at the usual package roots inspected here. Earlier tests temporarily reused original dependencies. Establish private dependency installations/artifacts before mutation-heavy package operations; never install through a symlink into the other session's dependencies. Inspect relative `file:` dependencies because these worktrees are nested differently from original checkouts.
+## Current ownership and runtime boundaries
+
+The user's consolidation request supersedes the earlier rule to edit only feature worktrees. Continue in the main checkouts above, inspecting their current status first and preserving any new unrelated work. The original AWS audit/security changes are now in its main history; revalidate compute integration against that combined state rather than the old feature base.
+
+The earlier session used shared Chrome, Tilt, ports, and databases. No manual service restart, package publication, or deployment was performed for consolidation. Running file watchers may observe merged source; the live environment was not revalidated. Keep runtime tests isolated unless the user has coordinated shared-environment use.
+
+If parallelizing, use disjoint worker worktrees and one integration owner. That owner handles central exports, lockfiles, routes/startup, `MessagesPage.tsx`, generated bundles, and review. Do not let several workers mutate the same main checkout concurrently.
+
+Main checkouts have their existing dependency installations, which may still reflect old consumer pins. Verify what is actually installed. Private tarballs below are available as a starting point; rebuild after source changes. Never run package installation through a symlink into a concurrently used dependency tree.
 
 ## Implemented source to reuse
 
-Paths below are relative to the corresponding integration worktree.
+Paths below are relative to the corresponding main checkout.
 
 | Owner | Existing implementation |
 | --- | --- |
@@ -95,7 +102,7 @@ First inspect current store/contracts and expose a minimal authenticated owner/v
 
 Use two identities and real selected resources to test sharing off/on, mixed-permission recipients, hidden node/edge payloads, source outage, stopped/expired grants, policy changes during a stream, reconnect gaps, restart/day boundaries, and read-to-control escalation. Test two terminals/agents/projects plus earlier document/conversation/meeting/transcript work. Inspect HTTP/WS payloads, not just the screenshot.
 
-Run relevant builds/typechecks/regressions against the installed private packages, then verify the isolated live UI. Track remaining gaps explicitly. Only after this evidence, prepare exact producer SHAs, consumer pin changes, rollout/rollback instructions, and the coordinated main/deployment handoff. Do not equate T01–T26 source availability with a finished feature.
+Run relevant builds/typechecks/regressions against the installed private packages, then verify the isolated live UI. Track remaining gaps explicitly. Only after this evidence, prepare exact producer SHAs, consumer pin changes, rollout/rollback instructions, and the coordinated publication/deployment handoff. Do not equate T01–T26 source availability with a finished feature.
 
 ## Reuse the supporting stack
 
@@ -136,4 +143,4 @@ These are existing snapshots, not published releases. Rebuild/repack after chang
 
 Detailed prior events: `/Users/dev/.codex/task-runs/active-now-20260919/events.jsonl`. Prior final response: `final.md` in the same directory. `state.json` records the finished run. Consult those only for a concrete missing detail; they are large and should not be reread wholesale.
 
-Continue meaningful implementation until the full product is verified or a genuine external blocker remains. Update the implementation log with current task status, evidence, and exact branches. Preserve the original scope and all isolation boundaries. The first useful work is C1 backend composition with real source authorization, while an independent worker can prepare C2's isolated app integration against the frozen viewer contracts.
+Continue meaningful implementation until the full product is verified or a genuine external blocker remains. Update the implementation log with current task status, evidence, and exact branches. Preserve the original scope and the current ownership/runtime boundaries above. The first useful work is C1 backend composition with real source authorization, while an independent worker can prepare C2's isolated app integration against the frozen viewer contracts.
