@@ -3,11 +3,13 @@ import type {
   ViewerWorkEdge,
   ViewerWorkNode,
   WorkGraphCapability,
+  WorkGraphActionResponse,
   WorkGraphSnapshot,
   WorkReference,
   WorkReferenceResolution,
   WorkReferenceTarget,
 } from './contracts';
+import { parseWorkGraphActionResponse } from './drilldowns';
 
 export type SharingAudience =
   | { kind: 'people'; personIds: string[] }
@@ -77,6 +79,7 @@ export type WorkGraphApiFailure =
   | 'source-unavailable'
   | 'invalid-request'
   | 'rate-limited'
+  | 'invalid-response'
   | 'unexpected';
 
 export class WorkGraphApiError extends Error {
@@ -149,6 +152,14 @@ export function createWorkGraphApiClient({
       request<ViewerWorkNode>(`/api/work-graph/nodes/${encodeURIComponent(id)}`, { signal }),
     getEdge: (id: string, signal?: AbortSignal) =>
       request<ViewerWorkEdge>(`/api/work-graph/edges/${encodeURIComponent(id)}`, { signal }),
+    exchangeAction: async (body: { target: WorkReferenceTarget; capability: WorkGraphCapability }) => {
+      const value = await request<unknown>('/api/work-graph/actions', {
+        method: 'POST', body: JSON.stringify(body),
+      });
+      const action = parseWorkGraphActionResponse(value, body.capability);
+      if (!action) throw new WorkGraphApiError('invalid-response', 200);
+      return action as WorkGraphActionResponse;
+    },
     createSharingGrant: (body: CreateSharingGrantRequest) => request<SharingGrantMutationResult>('/api/work-graph/sharing-grants', {
       method: 'POST', body: JSON.stringify(body),
     }),

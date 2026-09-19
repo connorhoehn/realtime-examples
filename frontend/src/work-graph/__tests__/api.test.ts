@@ -80,4 +80,37 @@ describe('work graph API client', () => {
     await expect(api.listPeople()).rejects.toEqual(new WorkGraphApiError('unauthenticated', null));
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it('posts an authenticated action exchange and validates its requested capability', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(response({
+      kind: 'route', capability: 'view-document', path: '/documents/doc-1',
+    }));
+    const api = createWorkGraphApiClient({ baseUrl: 'https://platform.test', getAccessToken: () => 'jwt', fetchImpl });
+    const result = await api.exchangeAction({
+      target: { kind: 'node', id: 'opaque-node' }, capability: 'view-document',
+    });
+
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://platform.test/api/work-graph/actions');
+    expect(init.method).toBe('POST');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt');
+    expect(JSON.parse(init.body as string)).toEqual({
+      target: { kind: 'node', id: 'opaque-node' }, capability: 'view-document',
+    });
+    expect(result).toEqual({ kind: 'route', capability: 'view-document', path: '/documents/doc-1' });
+  });
+
+  it.each([
+    { kind: 'route', capability: 'view-run', path: '/documents/doc-1' },
+    { kind: 'route', capability: 'view-document', path: 'https://evil.test/doc-1' },
+    { kind: 'route', capability: 'view-document', path: '//evil.test/doc-1' },
+    { kind: 'route', capability: 'view-document', path: '/documents/doc-1?token=secret' },
+    { kind: 'source-session', capability: 'control-terminal', sessionId: 'session', connectPath: '/compute/session', expiresAt: '2026-09-19T18:00:00.000Z' },
+  ])('rejects an unsafe or mismatched action exchange response', async (action) => {
+    const fetchImpl = vi.fn().mockResolvedValue(response(action));
+    const api = createWorkGraphApiClient({ baseUrl: '', getAccessToken: () => 'jwt', fetchImpl });
+    await expect(api.exchangeAction({
+      target: { kind: 'node', id: 'opaque-node' }, capability: 'view-document',
+    })).rejects.toMatchObject({ failure: 'invalid-response', status: 200 });
+  });
 });

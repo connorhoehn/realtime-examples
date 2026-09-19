@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { authorizedOpenCapability } from '../drilldowns';
+import {
+  authorizedOpenCapability,
+  isSafeWorkGraphActionPath,
+  parseWorkGraphActionResponse,
+  workGraphDrilldownDestination,
+} from '../drilldowns';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
 
 const baseNode: ViewerWorkNode = {
@@ -25,5 +30,46 @@ describe('source-approved drilldown selection', () => {
     };
     expect(authorizedOpenCapability({ kind: 'edge', id: edge.id }, [], [edge])).toBeNull();
     expect(authorizedOpenCapability({ kind: 'node', id: 'missing' }, [], [edge])).toBeNull();
+  });
+
+  it.each(['/documents/doc-1', '/pipelines/run-1', '/compute/session-1'])('accepts same-origin action path %s', (path) => {
+    expect(isSafeWorkGraphActionPath(path)).toBe(true);
+  });
+
+  it.each([
+    'documents/doc-1',
+    '//evil.test/doc-1',
+    '/\\evil.test/doc-1',
+    'https://evil.test/doc-1',
+    '/documents/doc-1?token=secret',
+    '/documents/doc-1#fragment',
+  ])('rejects unsafe action path %s', (path) => {
+    expect(isSafeWorkGraphActionPath(path)).toBe(false);
+  });
+
+  it('routes ordinary drilldowns and observe-only source sessions', () => {
+    const route = parseWorkGraphActionResponse(
+      { kind: 'route', capability: 'view-run', path: '/pipelines/run-1' },
+      'view-run',
+    );
+    const observe = parseWorkGraphActionResponse({
+      kind: 'source-session', capability: 'observe-terminal', sessionId: 'session-1',
+      connectPath: '/compute/sessions/session-1', expiresAt: '2026-09-19T18:00:00.000Z',
+    }, 'observe-terminal');
+
+    expect(route && workGraphDrilldownDestination(route)).toEqual({
+      kind: 'route', path: '/pipelines/run-1',
+    });
+    expect(observe && workGraphDrilldownDestination(observe)).toEqual({
+      kind: 'source-session', path: '/compute/sessions/session-1', sessionId: 'session-1',
+      expiresAt: '2026-09-19T18:00:00.000Z',
+    });
+    expect(parseWorkGraphActionResponse({
+      kind: 'source-session', capability: 'control-terminal', sessionId: 'session-2',
+      connectPath: '/compute/sessions/session-2', expiresAt: '2026-09-19T18:00:00.000Z',
+    }, 'control-terminal')).toBeNull();
+    expect(workGraphDrilldownDestination({
+      kind: 'route', capability: 'control-terminal', path: '/compute/control/session-2',
+    })).toBeNull();
   });
 });

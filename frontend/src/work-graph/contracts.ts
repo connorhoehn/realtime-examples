@@ -151,6 +151,20 @@ export interface CollaborationRequest {
   revision: number;
 }
 
+export type WorkGraphActionResponse =
+  | {
+    kind: 'route';
+    capability: WorkGraphCapability;
+    path: string;
+  }
+  | {
+    kind: 'source-session';
+    capability: WorkGraphCapability;
+    sessionId: string;
+    connectPath: string;
+    expiresAt: string;
+  };
+
 export interface WorkGraphClientScope {
   viewerId: string;
   personId: string;
