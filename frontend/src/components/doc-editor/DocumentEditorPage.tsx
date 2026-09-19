@@ -1394,8 +1394,9 @@ function DocumentEditorPageBody({
     if (isVideoDocked) onUndockVideo?.();
   }, [isVideoDocked, onUndockVideo]);
 
-  // Cmd+M / Ctrl+M to toggle My Items panel
+  // Personal items belong to text documents, not the whiteboard surface.
   useEffect(() => {
+    if (isDiagramDoc) return;
     const handler = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key === 'm') {
         e.preventDefault();
@@ -1404,7 +1405,7 @@ function DocumentEditorPageBody({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [handleToggleMyItems]);
+  }, [handleToggleMyItems, isDiagramDoc]);
 
   // ------ Version history --------------------------------------------------
 
@@ -2283,7 +2284,7 @@ function DocumentEditorPageBody({
         onClearDocument={handleClearDocument}
         onJumpToUser={handleJumpToUser}
         sections={sections.map(s => ({ id: s.id, title: s.title }))}
-        onToggleMyItems={handleToggleMyItems}
+        onToggleMyItems={isDiagramDoc ? undefined : handleToggleMyItems}
         // The room's conversation. No unread count is passed: this page has
         // no unread signal for a channel it is not subscribed to, and an
         // invented one would be a badge that is wrong rather than absent.
@@ -2821,7 +2822,7 @@ function DocumentEditorPageBody({
           column beside the page (see `gutterLead` above); the floating form
           is for a surface with no margin to dock into — a legacy section
           document, or a diagram (see `hasMarginColumn`). */}
-      {showMyItems && !hasMarginColumn && (
+      {showMyItems && !isDiagramDoc && !hasMarginColumn && (
         <MyMentionsPanel
           items={myItems}
           onNavigateToSection={handleNavigateToSection}

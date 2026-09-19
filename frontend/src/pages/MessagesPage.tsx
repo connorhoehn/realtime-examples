@@ -2547,16 +2547,8 @@ function MessagesPageBody() {
       subtitle={activeChannel ? `in #${nameOfChannel(activeChannel)}` : undefined}
       // Only a board offers this: a written document beside a thread is the
       // point of a written document, and there is nothing to expand away from.
-      actions={sidePanelIsWhiteboard ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setBoardExpanded((v) => !v)}
-          data-testid="chat-board-expand"
-        >
-          {boardExpanded ? 'Show chat' : 'Expand board'}
-        </Button>
-      ) : undefined}
+      expanded={boardExpanded}
+      onToggleExpanded={sidePanelIsWhiteboard ? () => setBoardExpanded((v) => !v) : undefined}
       onOpenFullPage={
         sidePanel.kind === 'document'
           ? (p) => navigate(`/documents/${p.id}`)

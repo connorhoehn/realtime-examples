@@ -192,7 +192,7 @@ vi.mock('../ReviewMode', () => ({ default: () => null }));
 vi.mock('../ReaderMode', () => ({ default: () => null }));
 vi.mock('../VersionHistoryPanel', () => ({ default: () => null }));
 vi.mock('../VideoHistoryPanel', () => ({ default: () => null }));
-vi.mock('../MyMentionsPanel', () => ({ default: () => null }));
+vi.mock('../MyMentionsPanel', () => ({ default: () => <div data-testid="my-items-panel" /> }));
 vi.mock('../AttachmentsPanel', () => ({ default: () => null }));
 vi.mock('../SectionComments', () => ({ default: () => null }));
 vi.mock('../TableOfContents', () => ({ default: () => null }));
@@ -293,5 +293,25 @@ describe('a diagram has the conversation too', () => {
 
     expect(screen.getByTestId('document-chat-header')).toBeTruthy();
     expect(chat.calls[0].currentChannel).toBe(roomFeedChannel('room:design'));
+  });
+});
+
+
+describe('personal items match the document surface', () => {
+  it('omits My Items and its shortcut on a whiteboard', () => {
+    shape.docShape = 'diagram';
+    shape.isCanvas = true;
+    renderPage();
+    expect(screen.queryByRole('button', { name: /My Items/ })).toBeNull();
+    fireEvent.keyDown(window, { key: 'm', ctrlKey: true });
+    expect(screen.queryByTestId('my-items-panel')).toBeNull();
+    fireEvent.keyDown(window, { key: 'm', metaKey: true });
+    expect(screen.queryByTestId('my-items-panel')).toBeNull();
+  });
+
+  it('keeps My Items available for a text document', () => {
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /My Items/ }));
+    expect(screen.getByTestId('my-items-panel')).toBeTruthy();
   });
 });

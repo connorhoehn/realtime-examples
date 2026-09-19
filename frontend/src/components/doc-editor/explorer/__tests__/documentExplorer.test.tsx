@@ -1,7 +1,8 @@
 // The two derivations the explorer's rail and aside are built from. The frame
 // itself is ui-components' `ExplorerLayout` and is tested there.
 import { describe, expect, it } from 'vitest';
-import { activityForDocument, documentTreeNodes, filterDocumentsForQuery, planMove } from '../DocumentExplorer';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { selectedDocumentId, activityForDocument, documentTreeNodes, filterDocumentsForQuery, planMove } from '../DocumentExplorer';
 import type { DocumentInfo } from '../../DocumentListPage';
 import type { ActivityEvent } from '../../../../hooks/useActivityBus';
 
@@ -138,5 +139,40 @@ describe('filterDocumentsForQuery', () => {
   });
   it('keeps everything for an empty or blank query', () => {
     expect(filterDocumentsForQuery(docs, '  ')).toBe(docs);
+  });
+});
+
+
+describe('document collaborators in the rail', () => {
+  it('hides self across tabs and renders one avatar per other backend identity', () => {
+    const presence = { d: [
+      { userId: 'me', displayName: 'Me', color: '#111' },
+      { userId: 'me', displayName: 'Me', color: '#111' },
+      { userId: 'peer', displayName: 'Ada', color: '#222', avatarUrl: '/ada.png' },
+      { userId: 'peer', displayName: 'Ada', color: '#222', avatarUrl: '/ada.png' },
+    ] };
+    const row = documentTreeNodes([doc({})], presence, {}, 'me').find(n => n.id === 'd')!;
+    const html = renderToStaticMarkup(<>{row.badge}</>);
+    expect(html).toContain('Ada');
+    expect(html).toContain('/ada.png');
+    expect(html).not.toContain('Me');
+    expect(html).not.toContain(' here');
+    expect((html.match(/role="listitem"/g) ?? []).length).toBe(1);
+    const alone = documentTreeNodes([doc({})], { d: presence.d.slice(0, 2) }, {}, 'me').find(n => n.id === 'd')!;
+    expect(alone.badge).toBeUndefined();
+    const departed = documentTreeNodes([doc({})], {}, {}, 'me').find(n => n.id === 'd')!;
+    expect(departed.badge).toBeUndefined();
+  });
+});
+
+
+describe('document workspace routes', () => {
+  it('does not mistake workspace settings or inbox for an open document', () => {
+    for (const route of ['inbox', 'templates', 'data-types']) {
+      expect(selectedDocumentId(`/documents/${route}`, {})).toBeNull();
+      expect(selectedDocumentId(`/documents/${route}`, { documentId: route })).toBeNull();
+    }
+    expect(selectedDocumentId('/documents/doc-123', { documentId: 'doc-123' })).toBe('doc-123');
+    expect(selectedDocumentId('/documents', {})).toBeNull();
   });
 });

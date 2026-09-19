@@ -4,7 +4,12 @@
 // logs them, and displays a user-friendly fallback UI with a retry button.
 
 import { Component } from 'react';
+import { Button, EmptyState } from '@connorhoehn/ui-components';
 import type { ReactNode, ErrorInfo } from 'react';
+
+export function isModuleLoadError(error: Error | null): boolean {
+  return !!error && /Failed to fetch dynamically imported module|Importing a module script failed|Loading chunk .+ failed|error loading dynamically imported module/i.test(error.message);
+}
 
 interface ErrorBoundaryProps {
   /** Identifier for which boundary caught the error (logged to console). */
@@ -32,46 +37,25 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   }
 
   handleRetry = () => {
+    // React.lazy retains rejected imports. Resetting the boundary cannot
+    // replace an old chunk URL after a deployment or local library rebuild.
+    if (isModuleLoadError(this.state.error)) {
+      globalThis.location.reload();
+      return;
+    }
     this.setState({ hasError: false, error: null });
   };
 
   render() {
     if (this.state.hasError) {
       return (
-        <div
-          style={{
-            background: 'var(--color-danger-bg)',
-            border: '1px solid var(--color-danger-border)',
-            borderRadius: 8,
-            padding: '1.5rem',
-            textAlign: 'center',
-            fontFamily: 'system-ui, -apple-system, sans-serif',
-          }}
-        >
-          <p style={{ margin: '0 0 0.5rem', fontSize: '0.95rem', fontWeight: 600, color: 'var(--color-danger-fg)' }}>
-            Something went wrong
-          </p>
-          <p style={{ margin: '0 0 1rem', fontSize: '0.8rem', color: 'var(--color-danger-fg)' }}>
-            {this.state.error?.message ?? 'An unexpected error occurred.'}
-          </p>
-          <button
-            onClick={this.handleRetry}
-            style={{
-              background: 'var(--color-danger)',
-              // On a solid danger fill — stays white in both themes.
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 6,
-              padding: '0.4rem 1rem',
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <EmptyState
+          title={isModuleLoadError(this.state.error) ? 'This page needs a refresh' : 'Something went wrong'}
+          body={isModuleLoadError(this.state.error)
+            ? 'The app was updated or part of this page could not be loaded. Reload to try again.'
+            : this.state.error?.message ?? 'An unexpected error occurred.'}
+          action={<Button onClick={this.handleRetry}>{isModuleLoadError(this.state.error) ? 'Reload page' : 'Retry'}</Button>}
+        />
       );
     }
 

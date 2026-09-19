@@ -173,19 +173,21 @@ describe('giving the board the whole pane, on request', () => {
 
   it('hands the board the pane when asked, and gives it back', async () => {
     await openBoard();
-    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    fireEvent.click(screen.getByTestId('chat-side-panel-expand'));
     await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
     expect(screen.queryByTestId('chat-split')).toBeNull();
 
-    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    expect(screen.getByRole('button', { name: 'Show chat' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Show chat' }));
     await waitFor(() => expect(screen.getByTestId('chat-split')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Expand board' })).toHaveAttribute('aria-pressed', 'false');
   });
 
   it('still says which conversation it belongs to while expanded', async () => {
     // The whole reason the first full-canvas attempt was wrong: it read as a
     // separate app. Expanded is only acceptable while it still says #general.
     await openBoard();
-    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    fireEvent.click(screen.getByTestId('chat-side-panel-expand'));
     await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
     expect(screen.getByTestId('chat-side-panel-subtitle')).toHaveTextContent('#general');
   });
@@ -193,14 +195,14 @@ describe('giving the board the whole pane, on request', () => {
   it('offers nothing to expand on a written document', async () => {
     renderAt('/social/chat?channel=general&doc=doc-page');
     await waitFor(() => expect(screen.getByTestId('chat-side-document')).toBeInTheDocument());
-    expect(screen.queryByTestId('chat-board-expand')).toBeNull();
+    expect(screen.queryByTestId('chat-side-panel-expand')).toBeNull();
   });
 
   it('puts the thread back when the board is closed', async () => {
     // Otherwise the next thing opened here inherits the board's full width and
     // the conversation stays hidden behind something that never asked for it.
     await openBoard();
-    fireEvent.click(screen.getByTestId('chat-board-expand'));
+    fireEvent.click(screen.getByTestId('chat-side-panel-expand'));
     await waitFor(() => expect(screen.getByTestId('chat-board-expanded')).toBeInTheDocument());
     fireEvent.click(screen.getByTestId('chat-side-panel-close'));
     await waitFor(() => expect(screen.getByTestId('chat-split')).toBeInTheDocument());

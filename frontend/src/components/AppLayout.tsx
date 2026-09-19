@@ -424,27 +424,6 @@ function AppLayoutInner({
     [unreadBadge, missedBadge],
   );
 
-  const docNavItems = useMemo(
-    () => [
-      { label: 'Documents', to: '/documents' },
-      // Work waiting on you across every document — assigned items, and agent
-      // callouts that need a human decision. Deliberately without a count:
-      // useInboxItems needs a token, an identity, the live activity stream and
-      // the document-title map, and mounting a second copy here just to number
-      // a badge would double the polling InboxPage already does. A badge is
-      // worth adding once there is one shared count source; a badge computed
-      // from a second, differently-scoped query would be a number that
-      // disagrees with the page it points at.
-      { label: 'Inbox', to: '/documents/inbox' },
-      // ONE trailing entry for the type admin, not two first-class tabs. The
-      // document system's premise is that a type is a shape a light model
-      // moves content between — kick-start from a known type, transform into
-      // another — so authoring types field-by-field is upkeep, not the front
-      // door. Data types live one click inside it.
-      { label: 'Manage types', to: '/document-types' },
-    ],
-    [],
-  );
 
   const pipelineNavItems = useMemo(
     () => [
@@ -561,15 +540,8 @@ function AppLayoutInner({
    * body row's minimum height.
    */
   const sectionNav = (() => {
-    // Not `doc-editor`: every documents route renders inside the explorer,
-    // whose rail is titled and already lists the places the band named
-    // (all documents, the inbox, the type admin). A band above a rail is the
-    // same list twice, and at the global nav's inset it hung ~140px right of
-    // the rail it duplicated. The type-admin pages have no rail, so the band
-    // is still how they name their section.
-    const inContent = activeView === 'doc-types' || activeView === 'field-types';
+    // Documents, Inbox and template settings share the explorer's vertical rail.
     const inSocial = activeView === 'social' || activeView === 'messages' || activeView === 'recordings';
-    if (inContent) return { label: 'Documents', items: docNavItems, activeHref: location.pathname };
     if (inSocial) return { label: 'Social', items: socialNavItems, activeHref: location.pathname };
     if (activeView === 'pipelines') return { label: 'Pipelines', items: pipelineNavItems, activeHref: pipelineNavActiveHref };
     return null;

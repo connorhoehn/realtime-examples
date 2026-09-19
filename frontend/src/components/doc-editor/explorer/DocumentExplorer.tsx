@@ -90,6 +90,7 @@ import {
   ExplorerLayout,
   IconButton,
   PlusIcon,
+  PresenceAvatars,
   ContextColumn,
   type ContextColumnState,
   type ContextColumnPanel,
@@ -103,6 +104,8 @@ import {
   type DropdownMenuSection,
   type TreeNode,
 } from '@connorhoehn/ui-components';
+import { usePresenceContextOptional } from '../../../contexts/PresenceContext';
+import { useOptionalIdentity } from '../../../contexts/IdentityContext';
 import { useDocumentShare, documentShareUrl } from '../../../hooks/useDocumentShare';
 import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainProvider';
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
@@ -113,6 +116,7 @@ const VIEW_ALL = 'view:all';
 const VIEW_INBOX = 'view:inbox';
 const VIEW_NOTICES = 'view:notices';
 const VIEW_TYPES = 'view:types';
+const VIEW_DATA_TYPES = 'view:data-types';
 
 /** The folder a typeless document sits under. A visible group, not a scatter of roots. */
 const UNTYPED = 'type:__untyped';
@@ -144,10 +148,10 @@ function writePref(key: string, on: boolean): void {
   try { window.localStorage.setItem(key, on ? '1' : '0'); } catch { /* remembered next time, or not */ }
 }
 
-function selectedDocumentId(pathname: string, params: { documentId?: string }): string | null {
-  if (params.documentId && params.documentId !== 'inbox') return params.documentId;
-  const m = /^\/documents\/([^/?#]+)/.exec(pathname);
-  return m && m[1] !== 'inbox' ? decodeURIComponent(m[1]!) : null;
+export function selectedDocumentId(pathname: string, params: { documentId?: string }): string | null {
+  const reserved = new Set(['inbox', 'templates', 'data-types']);
+  const segment = params.documentId ?? /^\/documents\/([^/?#]+)/.exec(pathname)?.[1];
+  return segment && !reserved.has(segment) ? decodeURIComponent(segment) : null;
 }
 
 /** Sibling order: `position` first, then most recently touched. */
@@ -178,6 +182,8 @@ export function documentTreeNodes(
   documents: readonly DocumentInfo[],
   presence: Readonly<Record<string, PresenceInfo[]>>,
   status: Readonly<Record<string, 'pending' | 'moved'>> = {},
+  currentUserId?: string,
+  avatarUrls: Readonly<Record<string, string>> = {},
 ): TreeNode[] {
   const byId = new Map(documents.map((d) => [d.id, d]));
   const children = new Map<string, DocumentInfo[]>();
@@ -208,12 +214,16 @@ export function documentTreeNodes(
   const nodes: TreeNode[] = [];
   const seen = new Set<string>();
   const leaf = (doc: DocumentInfo, parentId: string): TreeNode => {
-    const here = presence[doc.id]?.length ?? 0;
+    const others = [...new Map((presence[doc.id] ?? [])
+      .filter((user) => user.userId && user.userId !== currentUserId)
+      .map((user) => [user.userId, user])).values()];
     return {
       id: doc.id,
       parentId,
       title: doc.title || 'Untitled',
-      ...(here > 0 ? { badge: <Chip size="xs" tone="info">{here} here</Chip> } : {}),
+      ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
+        id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? avatarUrls[user.userId],
+      }))} /> } : {}),
       ...(status[doc.id] ? { status: status[doc.id] } : {}),
     };
   };
@@ -319,9 +329,9 @@ function viewNodes(counts: DocumentExplorerCounts, total: number): TreeNode[] {
     { id: VIEW_ALL, parentId: null, title: 'All documents', badge: count(total, 'neutral') },
     { id: VIEW_INBOX, parentId: null, title: 'Inbox', badge: count(counts.inbox, 'warning') },
     { id: VIEW_NOTICES, parentId: null, title: 'Notices', badge: count(counts.notices, 'warning') },
-    // The type admin is a place to browse too — the last one, because types
-    // are upkeep here, not the front door (see docNavItems in AppLayout).
-    { id: VIEW_TYPES, parentId: null, title: 'Manage types' },
+    // Templates and reusable fields share the document workspace.
+    { id: VIEW_TYPES, parentId: null, title: 'Templates' },
+    { id: VIEW_DATA_TYPES, parentId: null, title: 'Data types' },
   ];
 }
 
@@ -367,6 +377,13 @@ export function activityForDocument(
 }
 
 export function DocumentExplorer({ documents, presence, counts, activityEvents }: DocumentExplorerProps) {
+  const identity = useOptionalIdentity();
+  const roster = usePresenceContextOptional();
+  // The document service decides who is here. Global presence only enriches
+  // those identities with profile photos; it never adds occupants to a row.
+  const avatarUrls = useMemo(() => Object.fromEntries((roster?.presenceUsers ?? [])
+    .filter(user => typeof user.metadata?.userId === 'string' && typeof user.metadata?.avatarUrl === 'string')
+    .map(user => [user.metadata!.userId as string, user.metadata!.avatarUrl as string])), [roster?.presenceUsers]);
   const navigate = useNavigate();
   const location = useLocation();
   const params = useParams<{ documentId?: string }>();
@@ -388,6 +405,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
       ? onNoticesLane
         ? VIEW_NOTICES
         : VIEW_INBOX
+      : location.pathname === '/documents/templates' ? VIEW_TYPES
+      : location.pathname === '/documents/data-types' ? VIEW_DATA_TYPES
       : location.pathname === '/documents'
         ? VIEW_ALL
         : null;
@@ -476,7 +495,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
 
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterDocumentsForQuery(drawn, query), [drawn, query]);
-  const tree = useMemo(() => documentTreeNodes(shown, presence, status), [shown, presence, status]);
+  const tree = useMemo(() => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls), [shown, presence, status, identity?.userId, avatarUrls]);
   // Under a query every folder and every kept parent is open: a match you
   // have to dig for is not a search result.
   const expandedForQuery = useMemo(
@@ -566,7 +585,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   const openView = (id: string) => {
     if (id === VIEW_INBOX) navigate('/documents/inbox');
     else if (id === VIEW_NOTICES) navigate('/documents/inbox?lane=notices');
-    else if (id === VIEW_TYPES) navigate('/document-types');
+    else if (id === VIEW_TYPES) navigate('/documents/templates');
+    else if (id === VIEW_DATA_TYPES) navigate('/documents/data-types');
     else navigate('/documents');
   };
 

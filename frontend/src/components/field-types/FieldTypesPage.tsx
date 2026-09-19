@@ -46,7 +46,7 @@ import {
   Button,
   Checkbox,
   Chip,
-  EmptyState,
+  PageHeader,
   FormField,
   IconButton,
   Inline,
@@ -551,23 +551,17 @@ export default function FieldTypesPage() {
   };
 
   return (
-    <div className="relative flex h-full min-h-0">
+    <Stack gap="md" className="h-full min-h-0 overflow-auto px-5 py-4">
 
-      {/* Left sidebar */}
-      <div className="flex w-[264px] shrink-0 flex-col overflow-y-auto border-r border-border bg-surface-inset">
-        <Inline justify="between" align="center" className="px-3.5 pb-2.5 pt-4">
-          <SectionLabel as="h2">Data Types</SectionLabel>
-          <Button
-            data-testid="new-data-type-button"
-            variant="primary"
-            size="sm"
-            onClick={() => { setMode('create'); setEditingId(null); }}
-          >
-            + New
-          </Button>
-        </Inline>
+      {/* Field catalog */}
+      <Stack gap="md" className="shrink-0">
+        <PageHeader
+          title="Data types"
+          description="Reusable fields for document templates. Browse built-in fields or define a custom label and display configuration."
+          actions={<Button data-testid="new-data-type-button" size="sm" onClick={() => { setMode('create'); setEditingId(null); }}>New data type</Button>}
+        />
 
-        <div className="flex-1 overflow-y-auto px-2 py-1">
+        <Stack gap="sm" className={mode === 'idle' ? '' : 'hidden'}>
           {/* The built-ins, listed rather than only described.
               This page's own body copy promises "Text, Long text, Integer,
               Boolean, and more" and the sidebar showed none of them — the list
@@ -578,6 +572,7 @@ export default function FieldTypesPage() {
           <SectionLabel as="h3" data-testid="builtin-types-heading" className="px-3 pb-1 pt-2">
             Built in
           </SectionLabel>
+          <Stack gap="sm" className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
           {builtinTypes.map(ft => (
             <div
               key={ft.type}
@@ -597,6 +592,7 @@ export default function FieldTypesPage() {
               </div>
             </div>
           ))}
+          </Stack>
 
           <SectionLabel as="h3" className="px-3 pb-1 pt-3.5">Custom</SectionLabel>
           {customTypes.length === 0 ? (
@@ -617,7 +613,7 @@ export default function FieldTypesPage() {
               ))}
             </Stack>
           )}
-        </div>
+        </Stack>
 
         {/* Save feedback. `Banner` carries `role="status"` and `aria-live`, so
             this is now announced instead of being a green rectangle that only
@@ -627,27 +623,12 @@ export default function FieldTypesPage() {
             {saveMessage.text}
           </Banner>
         )}
-      </div>
+      </Stack>
 
-      {/* Right panel */}
+      {/* Editor */}
       <div className="min-w-0 flex-1 overflow-y-auto">
-        {mode === 'idle' && (
-          <EmptyState
-            testId="field-types-idle"
-            title="Data Types"
-            body={
-              'Data types define the primitive storage type a document section holds — Text, ' +
-              'Long text, Integer, Boolean, and more. Create custom types to give sections ' +
-              'distinct labels and display configuration.'
-            }
-            actionLabel="+ New Data Type"
-            actionTestId="new-data-type-empty-btn"
-            onAction={() => setMode('create')}
-          />
-        )}
-
         {(mode === 'create' || mode === 'edit') && (
-          <div className="px-8 py-7">
+          <div className="py-1">
             <h2 className="m-0 mb-6 text-lg font-bold text-text-primary">
               {mode === 'create' ? 'New Data Type' : `Edit: ${editingType?.name ?? ''}`}
             </h2>
@@ -697,6 +678,6 @@ export default function FieldTypesPage() {
           the picker for new sections.
         </p>
       </Modal>
-    </div>
+    </Stack>
   );
 }

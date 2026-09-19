@@ -1,8 +1,8 @@
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
-import { NavTabs } from '@connorhoehn/ui-components';
-import { Routes, Route, Navigate, Link, Outlet, useLocation, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { Stack, Breadcrumbs, Button } from '@connorhoehn/ui-components';
+import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -629,6 +629,12 @@ function GatewayDemo({
                     />
                   </ErrorBoundary>
                 } />
+                <Route path="/documents/templates" element={
+                  <ErrorBoundary name="Templates"><DocumentTypesRoute idToken={auth.idToken} /></ErrorBoundary>
+                } />
+                <Route path="/documents/data-types" element={
+                  <ErrorBoundary name="Data types"><DocumentSettingsFrame title="Data types"><FieldTypesPage /></DocumentSettingsFrame></ErrorBoundary>
+                } />
                 <Route path="/documents/:documentId" element={
                   <ErrorBoundary name="DocumentEditor">
                     <DocumentEditorRoute
@@ -642,21 +648,8 @@ function GatewayDemo({
                   </ErrorBoundary>
                 } />
               </Route>
-              {/* "Manage types" is ONE entry in the documents nav; the two
-                  admin pages sit under it as a second-level strip. Types are
-                  upkeep in this system, not the front door — see docNavItems. */}
-              <Route element={<TypesAdminRoute />}>
-                <Route path="/document-types" element={
-                  <ErrorBoundary name="DocumentTypes">
-                    <DocumentTypesRoute idToken={auth.idToken} />
-                  </ErrorBoundary>
-                } />
-                <Route path="/field-types" element={
-                  <ErrorBoundary name="FieldTypes">
-                    <FieldTypesPage />
-                  </ErrorBoundary>
-                } />
-              </Route>
+              <Route path="/document-types" element={<Navigate to="/documents/templates" replace />} />
+              <Route path="/field-types" element={<Navigate to="/documents/data-types" replace />} />
 
               <Route path="/pipelines" element={
                 <ErrorBoundary name="Pipelines">
@@ -927,8 +920,24 @@ function DocumentListRoute(props: {
   );
 }
 
+/** Settings share the explorer rail and use one compact breadcrumb. */
+function DocumentSettingsFrame({ title, children }: { title: string; children: React.ReactNode }) {
+  const navigate = useNavigate();
+  return (
+    <Stack gap="none" className="h-full min-h-0 min-w-0">
+      <Stack gap="none" className="border-b border-border px-5 py-3">
+        <Breadcrumbs items={[
+          { label: 'Documents', href: '/documents', onClick: (event) => { event.preventDefault(); navigate('/documents'); } },
+          { label: title },
+        ]} />
+      </Stack>
+      <Stack gap="none" className="min-h-0 min-w-0 flex-1 overflow-auto">{children}</Stack>
+    </Stack>
+  );
+}
+
 /**
- * `/document-types`.
+ * `/documents/templates`.
  *
  * The one thing this wrapper adds is the ability to USE a type. The page lists
  * the types you have installed and, until now, could only edit or delete them
@@ -940,47 +949,29 @@ function DocumentListRoute(props: {
  * template by type NAME, and a document called after its type is what every
  * other creation path produces.
  */
-/** The second-level strip under "Manage types": document types, data types. */
-function TypesAdminRoute() {
-  const location = useLocation();
-  const chrome = useOutletContext<unknown>();
-  return (
-    <>
-      <NavTabs
-        variant="pill"
-        aria-label="Type administration"
-        activeHref={location.pathname}
-        items={[
-          { label: 'Document types', to: '/document-types' },
-          { label: 'Data types', to: '/field-types' },
-        ]}
-        renderLink={(item, props) => (
-          <Link to={item.to} {...(props as object)}>{item.label}</Link>
-        )}
-      />
-      <Outlet context={chrome} />
-    </>
-  );
-}
-
 function DocumentTypesRoute({ idToken }: { idToken: string | null }) {
   const { createDocument } = useDocumentsDomain();
+  const navigate = useNavigate();
   return (
-    <DocumentTypesPage
-      idToken={idToken}
-      onCreateDocument={(type) => {
-        createDocument({
-          title: type.name,
-          type: type.name,
-          icon: type.icon,
-          documentTypeId: type.id,
-          // A type's fields are materialised into sections, which is the
-          // sectioned shape — the same choice NewDocumentModal makes for a
-          // cookbook.
-          shape: 'sections',
-        });
-      }}
-    />
+    <DocumentSettingsFrame title="Templates">
+      <DocumentTypesPage
+        layout="workspace"
+        processingAction={<Button variant="secondary" size="sm" onClick={() => navigate('/pipelines')}>Processing pipelines</Button>}
+        idToken={idToken}
+        onCreateDocument={(type) => {
+          createDocument({
+            title: type.name,
+            type: type.name,
+            icon: type.icon,
+            documentTypeId: type.id,
+            // A type's fields are materialised into sections, which is the
+            // sectioned shape — the same choice NewDocumentModal makes for a
+            // cookbook.
+            shape: 'sections',
+          });
+        }}
+      />
+    </DocumentSettingsFrame>
   );
 }
 

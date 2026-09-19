@@ -625,10 +625,12 @@ export default function DocumentHeader({
             <div ref={formatActionsRef} className="flex items-center gap-2" />
           )}
 
-          {/* My Items — always visible */}
-          <Button variant="secondary" size="sm" onClick={onToggleMyItems}>
-            My Items{myItemCount ? ` (${myItemCount})` : ''}
-          </Button>
+          {/* Only document surfaces that support the personal-items panel offer it. */}
+          {onToggleMyItems && (
+            <Button variant="secondary" size="sm" onClick={onToggleMyItems}>
+              My Items{myItemCount ? ` (${myItemCount})` : ''}
+            </Button>
+          )}
 
           {/* The room this page lives in — ONE control, not three.
 

@@ -120,6 +120,7 @@ export interface DocumentInfo {
 }
 
 export interface PresenceInfo {
+  avatarUrl?: string;
   userId: string;
   displayName: string;
   color: string;
