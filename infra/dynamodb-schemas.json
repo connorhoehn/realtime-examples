@@ -1,5 +1,6 @@
 {
-  "_comment": "Single source of truth for all DynamoDB table schemas. Key names derived from application code (crdt-service.js, platform-api routes, lambda handlers). Consumed by Tiltfile, LocalStack bootstrap, and CDK stacks.",
+  "_comment": "Local gateway/platform table contract. Consumed by scripts/setup-dynamodb.sh and middleware foundation initialization. CDK adoption is pending; do not claim cloud stacks consume this automatically.",
+  "schemaVersion": 1,
   "tables": [
     {
       "tableName": "crdt-snapshots",
@@ -10,15 +11,6 @@
       "rangeKey": {
         "name": "timestamp",
         "type": "N"
-      },
-      "billing": "PAY_PER_REQUEST",
-      "_note": "Hash key is documentId per _ensureTable(), retrieveLatestSnapshot(), and crdt-snapshot Lambda. NOTE: writeSnapshot direct-write path incorrectly uses 'channelId' attribute \u2014 that is a code bug to fix separately."
-    },
-    {
-      "tableName": "crdt-documents",
-      "hashKey": {
-        "name": "documentId",
-        "type": "S"
       },
       "billing": "PAY_PER_REQUEST"
     },
@@ -57,24 +49,26 @@
       ]
     },
     {
-      "tableName": "social-groups",
+      "tableName": "social-outbox",
       "hashKey": {
-        "name": "groupId",
+        "name": "outboxId",
         "type": "S"
       },
-      "billing": "PAY_PER_REQUEST"
-    },
-    {
-      "tableName": "social-group-members",
-      "hashKey": {
-        "name": "groupId",
-        "type": "S"
-      },
-      "rangeKey": {
-        "name": "userId",
-        "type": "S"
-      },
-      "billing": "PAY_PER_REQUEST"
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
     },
     {
       "tableName": "social-rooms",
@@ -109,6 +103,26 @@
           "projection": "ALL"
         }
       ]
+    },
+    {
+      "tableName": "social-groups",
+      "hashKey": {
+        "name": "groupId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-group-members",
+      "hashKey": {
+        "name": "groupId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
     },
     {
       "tableName": "social-posts",
@@ -173,26 +187,12 @@
       "billing": "PAY_PER_REQUEST"
     },
     {
-      "tableName": "social-outbox",
+      "tableName": "crdt-documents",
       "hashKey": {
-        "name": "outboxId",
+        "name": "documentId",
         "type": "S"
       },
-      "billing": "PAY_PER_REQUEST",
-      "gsi": [
-        {
-          "indexName": "status-index",
-          "hashKey": {
-            "name": "status",
-            "type": "S"
-          },
-          "rangeKey": {
-            "name": "createdAt",
-            "type": "S"
-          },
-          "projection": "ALL"
-        }
-      ]
+      "billing": "PAY_PER_REQUEST"
     },
     {
       "tableName": "chat-messages",
@@ -204,8 +204,31 @@
         "name": "messageId",
         "type": "S"
       },
-      "billing": "PAY_PER_REQUEST",
-      "_note": "Chat message persistence. messageId is base36(timestamp)+random for chronological sort. TTL attribute: ttl (epoch seconds, 90-day retention)."
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-members",
+      "hashKey": {
+        "name": "channel",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-reads",
+      "hashKey": {
+        "name": "channel",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
     },
     {
       "tableName": "chat-conversations",
@@ -218,7 +241,227 @@
         "type": "S"
       },
       "billing": "PAY_PER_REQUEST",
-      "_note": "Per-user DM conversations index (peers JSON, lastMessageAt/Preview/UserId). Written fire-and-forget from the ChatService onDmMessage seam; TTL attribute: ttl (epoch seconds, 90-day rolling)."
+      "gsi": [
+        {
+          "indexName": "channel-index",
+          "hashKey": {
+            "name": "channel",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "chat-reactions",
+      "hashKey": {
+        "name": "channelId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "reactionKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-pins",
+      "hashKey": {
+        "name": "channelId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "messageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "document-video-sessions",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sessionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "call-session-bindings",
+      "hashKey": {
+        "name": "callId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sessionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "sessionId-index",
+          "hashKey": {
+            "name": "sessionId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "lobbyName-index",
+          "hashKey": {
+            "name": "lobbyName",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "video-call-recordings",
+      "hashKey": {
+        "name": "callId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "recordingId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "recordingId-index",
+          "hashKey": {
+            "name": "recordingId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ],
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "video-call-recording-participants",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "startedAtRecordingId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "call-reactions",
+      "hashKey": {
+        "name": "lobbyKey",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sk",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "video-recording-share-links",
+      "hashKey": {
+        "name": "shareToken",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "section-items",
+      "hashKey": {
+        "name": "sectionKey",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "itemId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "assignee-status-index",
+          "hashKey": {
+            "name": "assignee",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "assigneeId-status-index",
+          "hashKey": {
+            "name": "assigneeId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "document-sections",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sectionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "approval-workflows",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "workflowId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "workflowStatus",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
     },
     {
       "tableName": "document-comments",
@@ -285,47 +528,21 @@
       ]
     },
     {
-      "tableName": "section-items",
+      "tableName": "document-lifecycle",
       "hashKey": {
-        "name": "sectionKey",
-        "type": "S"
-      },
-      "rangeKey": {
-        "name": "itemId",
+        "name": "documentId",
         "type": "S"
       },
       "billing": "PAY_PER_REQUEST",
       "gsi": [
         {
-          "indexName": "assignee-status-index",
+          "indexName": "status-updatedAt-index",
           "hashKey": {
-            "name": "assignee",
-            "type": "S"
-          },
-          "rangeKey": {
             "name": "status",
             "type": "S"
           },
-          "projection": "ALL",
-          "note": "assignee is the HUMAN LABEL. Legacy index, kept because voice work items and the summary projector wrote a real userId into it before the label/identity split."
-        },
-        {
-          "indexName": "assigneeId-status-index",
-          "hashKey": {
-            "name": "assigneeId",
-            "type": "S"
-          },
           "rangeKey": {
-            "name": "status",
-            "type": "S"
-          },
-          "projection": "ALL",
-          "note": "assigneeId is the auth subject. GET /api/items/mine is keyed here; keying it on the label index is what left the cross-document task lane structurally empty."
-        },
-        {
-          "indexName": "documentId-index",
-          "hashKey": {
-            "name": "documentId",
+            "name": "updatedAt",
             "type": "S"
           },
           "projection": "ALL"
@@ -333,25 +550,44 @@
       ]
     },
     {
-      "tableName": "document-sections",
+      "tableName": "document-review-requests",
       "hashKey": {
         "name": "documentId",
         "type": "S"
       },
       "rangeKey": {
-        "name": "sectionId",
+        "name": "requestKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "reviewerId-createdAt-index",
+          "hashKey": {
+            "name": "reviewerId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ],
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "document-types",
+      "hashKey": {
+        "name": "typeId",
         "type": "S"
       },
       "billing": "PAY_PER_REQUEST"
     },
     {
-      "tableName": "document-video-sessions",
+      "tableName": "typed-documents",
       "hashKey": {
         "name": "documentId",
-        "type": "S"
-      },
-      "rangeKey": {
-        "name": "sessionId",
         "type": "S"
       },
       "billing": "PAY_PER_REQUEST"
@@ -391,53 +627,54 @@
             "type": "S"
           },
           "projection": "ALL"
-        },
-        {
-          "indexName": "triggeredBy-startedAt-index",
-          "hashKey": {
-            "name": "triggeredBy",
-            "type": "S"
-          },
-          "rangeKey": {
-            "name": "startedAt",
-            "type": "S"
-          },
-          "projection": "ALL"
         }
-      ],
-      "_note": "TTL attribute: ttl (epoch seconds). Set by application for auto-expiry of old runs."
+      ]
     },
     {
-      "tableName": "document-types",
+      "tableName": "pipeline-audit",
       "hashKey": {
-        "name": "typeId",
-        "type": "S"
-      },
-      "billing": "PAY_PER_REQUEST",
-      "_note": "Phase 51 Phase A \u2014 schema definitions for typed documents. Each DocumentType describes fields, validation, and display modes. Used by auto-form generator."
-    },
-    {
-      "tableName": "typed-documents",
-      "hashKey": {
-        "name": "documentId",
+        "name": "auditId",
         "type": "S"
       },
       "billing": "PAY_PER_REQUEST",
       "gsi": [
         {
-          "indexName": "typeId-createdAt-index",
+          "indexName": "actor-time-index",
           "hashKey": {
-            "name": "typeId",
+            "name": "actorUserId",
             "type": "S"
           },
           "rangeKey": {
-            "name": "createdAt",
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "runId-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
             "type": "S"
           },
           "projection": "ALL"
         }
-      ],
-      "_note": "Phase 51 Phase A \u2014 instances conforming to DocumentType schemas. GSI on typeId enables efficient list-by-type queries (currently Scan fallback in code, GSI provisioned for future)."
+      ]
     },
     {
       "tableName": "pipeline-dlq",
@@ -450,7 +687,7 @@
         {
           "indexName": "failedAt-index",
           "hashKey": {
-            "name": "status",
+            "name": "partitionKey",
             "type": "S"
           },
           "rangeKey": {
@@ -459,8 +696,398 @@
           },
           "projection": "ALL"
         }
+      ]
+    },
+    {
+      "tableName": "pipeline-images",
+      "hashKey": {
+        "name": "imageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-vision-results",
+      "hashKey": {
+        "name": "visionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "analyzedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "run-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "analyzedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "media-catalog",
+      "hashKey": {
+        "name": "fileId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "time-index",
+          "hashKey": {
+            "name": "bucket",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "shotAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "burst-index",
+          "hashKey": {
+            "name": "burstId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "shotAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-judgments",
+      "hashKey": {
+        "name": "judgmentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "run-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "rubric-time-index",
+          "hashKey": {
+            "name": "rubricId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-judgment-rawtext",
+      "hashKey": {
+        "name": "judgmentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-judgment-aggregates",
+      "hashKey": {
+        "name": "aggregateKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-day-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "dayBucket",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-writeback-events",
+      "hashKey": {
+        "name": "eventId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "statusUpdatedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "at",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-writeback-conflicts",
+      "hashKey": {
+        "name": "conflictId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "detectedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "detectedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "hangout-rooms",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "orgId-slug-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "slug",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "orgId-lastActiveAt-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "lastActiveAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "teamId-index",
+          "hashKey": {
+            "name": "teamId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
       ],
-      "_note": "TTL attribute: ttl (epoch seconds, 30-day retention). DLQ entries auto-expire."
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "hangout-room-members",
+      "hashKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-roomId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "roomId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "teams",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "teamId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "orgId-slug-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "slug",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "team-members",
+      "hashKey": {
+        "name": "teamId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "work-graph",
+      "hashKey": {
+        "name": "PK",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "SK",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "work-graph-grant-lookup",
+          "hashKey": {
+            "name": "grantLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "grantLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "work-graph-collaboration-lookup",
+          "hashKey": {
+            "name": "collaborationLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "collaborationLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "work-graph-target-lookup",
+          "hashKey": {
+            "name": "targetLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "targetLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
     }
   ]
 }

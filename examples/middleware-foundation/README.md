@@ -3,8 +3,9 @@
 This example verifies the existing message-queue service against
 managed-nosql-store's existing single-voter Raft mode, with Redis available
 for MQ fanout. DC and realtime-modules are libraries, not separate services.
-It is a local acceptance foundation for the gateway/platform deployment;
-it does not start the application services or claim to validate the full stack.
+The optional `application` profile starts the existing gateway and platform API.
+It validates selected durable application flows; media, authenticated deployment,
+and the full feature matrix remain outside this gate.
 
 ## Build and run
 
@@ -48,6 +49,39 @@ local stack: it has a different network/volume lifecycle. Do not merge volumes
 from standalone MNS into Raft storage. Stop with `down` to retain data;
 `down --volumes` deliberately deletes this project's persisted data.
 
+## Application bootstrap and recovery
+
+The schema initializer reads `infra/dynamodb-schemas.json` (51 application
+tables), the same contract used by Tilt's `scripts/setup-dynamodb.sh`. It checks
+existing primary keys and indexes, adds missing GSIs without replacing tables,
+configures declared TTLs, and fails on mismatches or database errors. Startup
+has bounded SDK timeouts and a readiness deadline. MQ and application services
+wait for the init job to complete successfully. Re-running it is part of the gate.
+MQ's adapter separately creates its own table in this local endpoint profile.
+
+```bash
+docker build --ssh default -f ../platform-api/Dockerfile -t platform-api:foundation ..
+docker build --target server-runtime --ssh default -t realtime-examples:foundation .
+export PLATFORM_API_IMAGE=platform-api:foundation
+export GATEWAY_IMAGE=realtime-examples:foundation
+python3 examples/middleware-foundation/acceptance.py --application
+```
+
+Both application images now install their committed lockfiles and fail their
+builds on TypeScript errors. The server manifest is `src/package.json`; its
+compile-time dependencies are declared there and omitted in the runtime layer.
+Base image tags and global development tools still need immutable release pins.
+The optional frontend build remains a separate unresolved reproducibility path.
+
+The application gate creates a team with an owner and General channel, replaces
+the API/store, and reads them through the API. It also creates a document through
+the gateway WebSocket protocol, applies binary Yjs content, saves a named
+snapshot, kills/replaces gateway/store, deletes only that document's Redis
+snapshot key, and checks both content and document metadata after reconnect.
+It uses development identities on the isolated network; it is not a production
+authorization test. Catalog library consumers run inside the API, but the
+standalone catalog inventory service and media services are not started here.
+
 ## Verified boundary and remaining work
 
 | Capability | Status |
@@ -62,8 +96,9 @@ from standalone MNS into Raft storage. Stop with `down` to retain data;
 | Delays, FIFO deduplication and consumer-group shadow queues across restart | Not established; several paths remain in-memory |
 | Redis document/state persistence | Not established by this gate; AOF everysec can lose recent writes |
 | Authentication/ACLs | Disabled for the isolated test; production remains gated |
-| Application tables/GSIs and gateway/platform bootstrap | Not part of this foundation; require a separate idempotent init job |
-| Full realtime document authorization and snapshot persistence | Require library/adaptor acceptance before adoption |
+| Application tables/GSIs and gateway/platform bootstrap | 51-table init job plus application profile; repeated initialization tested |
+| Realtime document persistence | Existing gateway/adapters recover snapshot and metadata with hot cache absent |
+| Full document authorization and snapshot outage semantics | Separate library fixes/adoption still required |
 
 MNS leadership gates MQ startup; an HTTP listener alone is insufficient.
 Compose `service_healthy` waits for dependency health, while a future schema

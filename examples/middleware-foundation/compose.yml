@@ -16,6 +16,20 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  ddb-init:
+    image: ${MQ_IMAGE:?Set MQ_IMAGE to the tested message-queue image}
+    command: [node, /app/scripts/init-dynamodb.cjs]
+    environment:
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      AWS_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+    volumes:
+      - ../../scripts/init-dynamodb.cjs:/app/scripts/init-dynamodb.cjs:ro
+      - ../../infra/dynamodb-schemas.json:/app/infra/dynamodb-schemas.json:ro
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+    restart: "no"
   redis:
     image: ${REDIS_IMAGE:?Set REDIS_IMAGE to a tested Redis image}
     command: [redis-server, --appendonly, "yes", --appendfsync, everysec]
@@ -42,6 +56,8 @@ services:
       SCHEMA_VALIDATION_ENABLED: "false"
       AUTH_ENABLED: "false"
     depends_on:
+      ddb-init:
+        condition: service_completed_successfully
       dynamodb:
         condition: service_healthy
       redis:
@@ -51,6 +67,78 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  platform-api:
+    profiles: [application]
+    image: ${PLATFORM_API_IMAGE:-platform-api:foundation}
+    command: [node, dist/index.js]
+    environment:
+      NODE_ENV: development
+      PORT: "3001"
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      REDIS_URL: redis://redis:6379
+      REDIS_ENDPOINT: redis
+      MESSAGE_QUEUE_URL: http://message-queue:3000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local-bootstrap
+      AWS_SECRET_ACCESS_KEY: local-bootstrap
+      AWS_EC2_METADATA_DISABLED: "true"
+      OTEL_SDK_DISABLED: "true"
+      SKIP_AUTH: "true"
+      COGNITO_REQUIRED: "false"
+      COGNITO_REGION: us-east-1
+      COGNITO_USER_POOL_ID: us-east-1_localdev000
+      VIDEO_SECRETS_REQUIRED: "false"
+    depends_on:
+      ddb-init:
+        condition: service_completed_successfully
+      message-queue:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3001/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  gateway:
+    profiles: [application]
+    image: ${GATEWAY_IMAGE:-realtime-examples:foundation}
+    environment:
+      NODE_ENV: development
+      PORT: "8080"
+      ENABLED_SERVICES: chat,presence,cursor,reaction,crdt,subscribe
+      REDIS_ENDPOINT: redis
+      REDIS_PORT: "6379"
+      REDIS_URL: redis://redis:6379
+      LOCALSTACK_ENDPOINT: http://dynamodb:8000
+      DYNAMODB_CRDT_TABLE: crdt-snapshots
+      DIRECT_DYNAMO_WRITE: "true"
+      PLATFORM_API_URL: http://platform-api:3001
+      MESSAGE_QUEUE_URL: http://message-queue:3000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local-bootstrap
+      AWS_SECRET_ACCESS_KEY: local-bootstrap
+      AWS_EC2_METADATA_DISABLED: "true"
+      OTEL_SDK_DISABLED: "true"
+      SKIP_AUTH: "true"
+      COGNITO_REGION: us-east-1
+      COGNITO_USER_POOL_ID: us-east-1_localdev000
+    volumes:
+      - ./document-probe.cjs:/app/document-probe.cjs:ro
+    depends_on:
+      ddb-init:
+        condition: service_completed_successfully
+      platform-api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
 volumes:
   store-data:
   redis-data:
