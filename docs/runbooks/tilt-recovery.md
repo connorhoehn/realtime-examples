@@ -15,6 +15,7 @@ If a hangout test isn't working, run these checks in order. Each one names a spe
 | ICE timeout out-of-the-box on a fresh `tilt up` | `MEDIASOUP_ANNOUNCED_IP` doesn't match current colima VM | §4 |
 | `kubectl exec` works but pod refuses media | Pod hostPort not actually exposed (k3s race) | §2 |
 | Gateway logs `Could not load credentials from any providers` | AWS creds dir empty — non-blocking in dev | §5 |
+| API `/health` returns 503 with `Requested resource not found: social-profiles` | Missing tables or API connected to the separate in-memory MNS store | §7 |
 
 ## §1 — Stale Tilt session holding host ports
 
@@ -97,6 +98,43 @@ grep -n "MEDIASOUP_ANNOUNCED_IP" Tiltfile
 **Cause:** React.StrictMode in `frontend/src/main.tsx` double-invokes effects in dev. The WS hook in `frontend/src/hooks/useWebSocket.ts` re-opens on every effect re-run; the loser of each race shows as `closed before established`. Gateway absorbs these fine (each is a clean Redis lookup).
 
 **Disposition:** Cosmetic in dev; harmless in prod (StrictMode doesn't apply there). Wave 1 of `.agent/WAVE-PLAN-2026-06-01.md` includes a real fix.
+
+## §7 — Missing DynamoDB tables / documents unavailable
+
+The gateway and platform-api must use the same database. In standalone Tilt,
+both use `DYNAMODB_ENDPOINT=http://wsg-realtime-examples-dynamodb:8000`.
+Keep platform-api's `LOCAL_DDB_ENDPOINT` empty: it overrides that endpoint
+unconditionally and does not provide runtime failover. The separate MNS
+instance on host port 18001 runs in-memory standalone mode; `DATA_DIR` alone
+does not make its item data durable. Pointing only platform-api there causes
+split data and missing tables after MNS restarts.
+
+Use the idempotent bootstrap to restore missing tables and indexes without
+deleting existing data:
+
+```bash
+tilt trigger dynamodb-setup --port 11350
+tilt logs dynamodb-setup --port 11350 --tail 60
+curl -s http://localhost:13001/health
+```
+
+The local bootstrap access key must be alphanumeric. DynamoDB Local rejects
+hyphenated IDs such as `local-bootstrap`, even though MNS accepts them.
+
+If an endpoint ConfigMap was corrected, restart the API so its process reads
+the new environment; a ConfigMap update alone does not restart this chart's
+pods:
+
+```bash
+kubectl rollout restart deployment/wsg-realtime-examples-platform-api -n realtime-examples
+kubectl rollout status deployment/wsg-realtime-examples-platform-api -n realtime-examples --timeout=60s
+```
+
+Verify the Documents page lists existing documents and open a document to
+check its API-backed comments, reviews and lifecycle. A green `/health`
+alone cannot detect that two services were pointed at different stores.
+DynamoDB-local's current `emptyDir` survives container restarts, but not pod
+replacement: back up its data before replacing the database pod.
 
 ## Heavyweight resets (last resort)
 

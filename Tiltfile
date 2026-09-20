@@ -77,8 +77,9 @@ PIPELINE_IMAGES_DIR = os.getcwd() + '/.tilt-pipeline-images'
 
 # --- managed-nosql-store (MNS) ---
 # DynamoDB wire-compatible local store. Runs alongside dynamodb-local
-# during the incremental rollout; platform-api points at MNS via
-# LOCAL_DDB_ENDPOINT once both are confirmed stable.
+# for isolated store development. Application traffic stays on the same
+# DynamoDB-local database for both gateway and platform-api; standalone
+# MNS keeps item data in memory and cannot survive process restarts.
 # Source lives at ~/Projects/managed-nosql-store — built independently
 # of the gateway's build context.
 docker_build(
@@ -638,12 +639,11 @@ k8s_yaml(helm(
         # so the prefix tracks together — having it explicit here
         # prevents silent drift if one side is changed later.
         'gateway.env.DDB_TABLE_PREFIX=',
-        # Route platform-api DynamoDB traffic to managed-nosql-store (MNS).
-        # LOCAL_DDB_ENDPOINT is checked first in lib/ddb-client.ts and
-        # lib/aws-clients.ts, ahead of DYNAMODB_ENDPOINT (dynamodb-local).
-        # dynamodb-local pod stays running in the cluster as a fallback during
-        # the rollout — aws-clients falls through to it if MNS is unavailable.
-        'platformApi.env.LOCAL_DDB_ENDPOINT=http://managed-nosql-store:8000',
+        # Use the chart's DYNAMODB_ENDPOINT, exactly as the gateway does.
+        # LOCAL_DDB_ENDPOINT is an unconditional override, NOT failover.
+        # Pointing only the API at standalone MNS split documents across
+        # stores and lost the API's tables whenever that process restarted.
+        'platformApi.env.LOCAL_DDB_ENDPOINT=',
         # Image blob storage — selects VolumeImageBlobStore (fs-backed) so
         # full-resolution pipeline images are written to the hostPath volume
         # mounted at /var/lib/pipeline-images (see extraVolumes[2] above).
@@ -894,11 +894,9 @@ local_resource(
     env=(
         {'DDB_TABLE_PREFIX': 'gateway_'}
         if SHARED_MODE
-        # Standalone mode: seed BOTH stores. DynamoDB-local is what the
-        # gateway uses; managed-nosql-store (:18001) is what platform-api
-        # actually reads, since LOCAL_DDB_ENDPOINT wins in aws-clients.ts.
-        # Seeding only the first leaves platform-api on a store with no
-        # tables — the recurring "table/GSI vanished after tilt up" bug.
+        # Bootstrap the application's shared DynamoDB-local store plus
+        # the separate MNS development instance. Neither application
+        # service depends on the lifetime of MNS's in-memory tables.
         else {'DYNAMODB_ENDPOINTS': 'http://localhost:' + str(HOST_PORT_DYNAMODB)
                                     + ',http://localhost:' + str(HOST_PORT_MNS)}
     ),

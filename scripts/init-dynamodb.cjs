@@ -123,7 +123,8 @@ async function main() {
     const url = new URL(endpoint);
     if (!['http:', 'https:'].includes(url.protocol) || /(^|\.)amazonaws\.com(?:\.cn)?$/.test(url.hostname)) throw Error('This initializer is for explicit local endpoints; use CDK for AWS tables');
     const client = new DynamoDBClient({ endpoint, region: process.env.AWS_REGION || 'us-east-1',
-      credentials: { accessKeyId: 'local-bootstrap', secretAccessKey: 'local-bootstrap' }, maxAttempts: 2,
+      // DynamoDB Local accepts only alphanumeric access key IDs.
+      credentials: { accessKeyId: 'localbootstrap', secretAccessKey: 'localbootstrap' }, maxAttempts: 2,
       requestHandler: { connectionTimeout: 2000, requestTimeout: 5000 } });
     try { await initialize(client, schema, { prefix: process.env.DDB_TABLE_PREFIX || '' }); }
     finally { client.destroy(); }
