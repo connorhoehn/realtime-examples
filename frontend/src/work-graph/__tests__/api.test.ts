@@ -81,6 +81,26 @@ describe('work graph API client', () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it('loads owner sharing grants and incoming collaboration requests with bearer auth', async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(response([])));
+    const api = createWorkGraphApiClient({
+      baseUrl: 'https://platform.test',
+      getAccessToken: () => 'owner-token',
+      fetchImpl,
+    });
+
+    await api.listSharingGrants();
+    await api.listCollaborationRequests();
+
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      'https://platform.test/api/work-graph/sharing-grants',
+      'https://platform.test/api/work-graph/collaboration-requests',
+    ]);
+    expect(fetchImpl.mock.calls.every(([, init]) => (
+      new Headers(init.headers).get('Authorization') === 'Bearer owner-token'
+    ))).toBe(true);
+  });
+
   it('posts an authenticated action exchange and validates its requested capability', async () => {
     const fetchImpl = vi.fn().mockResolvedValue(response({
       kind: 'route', capability: 'view-document', path: '/documents/doc-1',

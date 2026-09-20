@@ -160,6 +160,10 @@ export function createWorkGraphApiClient({
       if (!action) throw new WorkGraphApiError('invalid-response', 200);
       return action as WorkGraphActionResponse;
     },
+    listSharingGrants: (signal?: AbortSignal) => request<WorkSharingGrant[]>(
+      '/api/work-graph/sharing-grants',
+      { signal },
+    ),
     createSharingGrant: (body: CreateSharingGrantRequest) => request<SharingGrantMutationResult>('/api/work-graph/sharing-grants', {
       method: 'POST', body: JSON.stringify(body),
     }),
@@ -174,6 +178,10 @@ export function createWorkGraphApiClient({
     createCollaborationRequest: (body: CreateCollaborationRequest) => request<CollaborationRequest>(
       '/api/work-graph/collaboration-requests',
       { method: 'POST', body: JSON.stringify(body) },
+    ),
+    listCollaborationRequests: (signal?: AbortSignal) => request<CollaborationRequest[]>(
+      '/api/work-graph/collaboration-requests',
+      { signal },
     ),
     updateCollaborationRequest: (
       id: string,
