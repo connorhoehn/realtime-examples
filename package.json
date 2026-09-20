@@ -53,7 +53,7 @@
     "@aws-sdk/client-eventbridge": "^3.1029.0",
     "@aws-sdk/client-ivschat": "^3.1000.0",
     "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#21a2cc2ab71f9ce9723cc612707185170ddfa60f",
-    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#c89571eb0b20fb881d1cba74fde7761be9355b5c",
+    "@connorhoehn/realtime-modules": "github:connorhoehn/realtime-modules#37e70c945678d77534c1b0863a1a5a3cca5d730b",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#7a0e338764ff82cbc482927f3878b77561067d8a",
     "@opentelemetry/api": "^1.9.1",
     "@opentelemetry/auto-instrumentations-node": "^0.77.0",
