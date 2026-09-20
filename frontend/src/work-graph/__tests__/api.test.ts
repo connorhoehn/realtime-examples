@@ -133,4 +133,45 @@ describe('work graph API client', () => {
       target: { kind: 'node', id: 'opaque-node' }, capability: 'view-document',
     })).rejects.toMatchObject({ failure: 'invalid-response', status: 200 });
   });
+
+  it('authenticates and encodes compute session get/use/close requests', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(response({
+        sessionId: 'session/1', capability: 'observe-terminal',
+        expiresAt: '2026-09-19T18:00:00.000Z', active: true,
+      }))
+      .mockResolvedValueOnce(response({
+        capability: 'observe-terminal', result: { status: 'running' },
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const api = createWorkGraphApiClient({
+      baseUrl: 'https://platform.test/', getAccessToken: () => 'compute-jwt', fetchImpl,
+    });
+    const target = { personId: 'person/a', requestKey: 'request:b', sessionId: 'session/1' };
+
+    await api.getComputeSession(target);
+    await api.useComputeSession(target, 'observe-terminal');
+    await api.closeComputeSession(target);
+
+    const expected = 'https://platform.test/api/work-graph/compute-sessions/person%2Fa/request%3Ab/session%2F1';
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([expected, `${expected}/use`, expected]);
+    expect(fetchImpl.mock.calls.map(([, init]) => new Headers(init.headers).get('Authorization')))
+      .toEqual(['Bearer compute-jwt', 'Bearer compute-jwt', 'Bearer compute-jwt']);
+    expect(fetchImpl.mock.calls[1][1]).toMatchObject({ method: 'POST' });
+    expect(JSON.parse(fetchImpl.mock.calls[1][1].body as string)).toEqual({ capability: 'observe-terminal' });
+    expect(fetchImpl.mock.calls[2][1]).toMatchObject({ method: 'DELETE' });
+  });
+
+  it('rejects mismatched capabilities and unrecognized source status at the API boundary', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(response({ capability: 'control-terminal', result: { status: 'cancelled' } }))
+      .mockResolvedValueOnce(response({ capability: 'observe-terminal', result: { status: 'private-owner-state' } }));
+    const api = createWorkGraphApiClient({ baseUrl: '', getAccessToken: () => 'jwt', fetchImpl });
+    const target = { personId: 'owner', requestKey: 'request', sessionId: 'session' };
+
+    await expect(api.useComputeSession(target, 'observe-terminal'))
+      .rejects.toMatchObject({ failure: 'invalid-response' });
+    await expect(api.useComputeSession(target, 'observe-terminal'))
+      .rejects.toMatchObject({ failure: 'invalid-response' });
+  });
 });

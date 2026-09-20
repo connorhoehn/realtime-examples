@@ -50,6 +50,37 @@ export interface WorkGraphPeopleSummary {
   updatedAt: string;
 }
 
+export type ComputeSessionCapability = Extract<
+  WorkGraphCapability,
+  'observe-terminal' | 'control-terminal'
+>;
+
+export type ComputeSessionStatus =
+  | 'available'
+  | 'running'
+  | 'waiting'
+  | 'stopped'
+  | 'failed'
+  | 'cancelled';
+
+export interface ComputeSessionRef {
+  personId: string;
+  requestKey: string;
+  sessionId: string;
+}
+
+export interface ComputeCapabilitySession {
+  sessionId: string;
+  capability: ComputeSessionCapability;
+  expiresAt: string;
+  active: true;
+}
+
+export interface ComputeSessionUseResult {
+  capability: ComputeSessionCapability;
+  result: { status?: ComputeSessionStatus; cancelled?: boolean };
+}
+
 export type SharingGrantMutationResult = WorkSharingGrant | {
   grant: WorkSharingGrant;
   historyGrant?: WorkSharingGrant;
@@ -117,6 +148,53 @@ function endpoint(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`;
 }
 
+const computeStatuses = new Set<ComputeSessionStatus>([
+  'available', 'running', 'waiting', 'stopped', 'failed', 'cancelled',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function computeCapability(value: unknown): ComputeSessionCapability | null {
+  return value === 'observe-terminal' || value === 'control-terminal' ? value : null;
+}
+
+function parseComputeSession(value: unknown): ComputeCapabilitySession | null {
+  if (!isRecord(value)) return null;
+  const capability = computeCapability(value.capability);
+  return typeof value.sessionId === 'string'
+    && value.sessionId.length > 0
+    && capability
+    && typeof value.expiresAt === 'string'
+    && Number.isFinite(Date.parse(value.expiresAt))
+    && value.active === true
+    ? { sessionId: value.sessionId, capability, expiresAt: value.expiresAt, active: true }
+    : null;
+}
+
+function parseComputeUseResult(
+  value: unknown,
+  requestedCapability: ComputeSessionCapability,
+): ComputeSessionUseResult | null {
+  if (!isRecord(value) || value.capability !== requestedCapability || !isRecord(value.result)) return null;
+  const result: ComputeSessionUseResult['result'] = {};
+  if (value.result.status !== undefined) {
+    if (typeof value.result.status !== 'string' || !computeStatuses.has(value.result.status as ComputeSessionStatus)) return null;
+    result.status = value.result.status as ComputeSessionStatus;
+  }
+  if (value.result.cancelled !== undefined) {
+    if (typeof value.result.cancelled !== 'boolean') return null;
+    result.cancelled = value.result.cancelled;
+  }
+  return { capability: requestedCapability, result };
+}
+
+function computeSessionPath(session: ComputeSessionRef): string {
+  return '/api/work-graph/compute-sessions/'
+    + `${encodeURIComponent(session.personId)}/${encodeURIComponent(session.requestKey)}/${encodeURIComponent(session.sessionId)}`;
+}
+
 export function createWorkGraphApiClient({
   baseUrl,
   getAccessToken,
@@ -131,6 +209,7 @@ export function createWorkGraphApiClient({
     if (init.body !== undefined) headers.set('Content-Type', 'application/json');
     const response = await fetchImpl(endpoint(baseUrl, path), { ...init, headers });
     if (!response.ok) throw new WorkGraphApiError(apiFailure(response.status), response.status);
+    if (response.status === 204) return undefined as T;
     return response.json() as Promise<T>;
   }
 
@@ -188,6 +267,21 @@ export function createWorkGraphApiClient({
       body: { expectedRevision: number; action: 'accept' | 'decline' | 'revoke' },
     ) => request<CollaborationRequest>(`/api/work-graph/collaboration-requests/${encodeURIComponent(id)}`, {
       method: 'PATCH', body: JSON.stringify(body),
+    }),
+    getComputeSession: async (session: ComputeSessionRef, signal?: AbortSignal) => {
+      const value = parseComputeSession(await request<unknown>(computeSessionPath(session), { signal }));
+      if (!value || value.sessionId !== session.sessionId) throw new WorkGraphApiError('invalid-response', 200);
+      return value;
+    },
+    useComputeSession: async (session: ComputeSessionRef, capability: ComputeSessionCapability) => {
+      const value = parseComputeUseResult(await request<unknown>(`${computeSessionPath(session)}/use`, {
+        method: 'POST', body: JSON.stringify({ capability }),
+      }), capability);
+      if (!value) throw new WorkGraphApiError('invalid-response', 200);
+      return value;
+    },
+    closeComputeSession: (session: ComputeSessionRef) => request<void>(computeSessionPath(session), {
+      method: 'DELETE',
     }),
   };
 }

@@ -47,7 +47,7 @@ describe('source-approved drilldown selection', () => {
     expect(isSafeWorkGraphActionPath(path)).toBe(false);
   });
 
-  it('routes ordinary drilldowns and observe-only source sessions', () => {
+  it('routes ordinary drilldowns and requires an explicit control request for control sessions', () => {
     const route = parseWorkGraphActionResponse(
       { kind: 'route', capability: 'view-run', path: '/pipelines/run-1' },
       'view-run',
@@ -64,10 +64,16 @@ describe('source-approved drilldown selection', () => {
       kind: 'source-session', path: '/compute/sessions/session-1', sessionId: 'session-1',
       expiresAt: '2026-09-19T18:00:00.000Z',
     });
-    expect(parseWorkGraphActionResponse({
+    const control = parseWorkGraphActionResponse({
       kind: 'source-session', capability: 'control-terminal', sessionId: 'session-2',
       connectPath: '/compute/sessions/session-2', expiresAt: '2026-09-19T18:00:00.000Z',
-    }, 'control-terminal')).toBeNull();
+    }, 'control-terminal');
+    expect(control).not.toBeNull();
+    expect(control && workGraphDrilldownDestination(control)).toBeNull();
+    expect(control && workGraphDrilldownDestination(control, 'control-terminal')).toEqual({
+      kind: 'source-session', path: '/compute/sessions/session-2', sessionId: 'session-2',
+      expiresAt: '2026-09-19T18:00:00.000Z',
+    });
     expect(workGraphDrilldownDestination({
       kind: 'route', capability: 'control-terminal', path: '/compute/control/session-2',
     })).toBeNull();

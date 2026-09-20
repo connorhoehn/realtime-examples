@@ -70,7 +70,7 @@ export function parseWorkGraphActionResponse(
   if (isExactRecord(value, ['kind', 'capability', 'sessionId', 'connectPath', 'expiresAt'])) {
     return value.kind === 'source-session'
       && value.capability === requestedCapability
-      && requestedCapability === 'observe-terminal'
+      && (requestedCapability === 'observe-terminal' || requestedCapability === 'control-terminal')
       && typeof value.sessionId === 'string'
       && value.sessionId.length > 0
       && isSafeWorkGraphActionPath(value.connectPath)
@@ -85,10 +85,11 @@ export function parseWorkGraphActionResponse(
 /** Turns a verified exchange response into the host router's navigation input. */
 export function workGraphDrilldownDestination(
   action: WorkGraphActionResponse,
+  explicitlyRequestedCapability?: WorkGraphCapability,
 ): WorkGraphDrilldownDestination | null {
-  if (action.capability === 'control-terminal') return null;
+  if (action.capability === 'control-terminal' && explicitlyRequestedCapability !== 'control-terminal') return null;
   if (action.kind === 'route') return { kind: 'route', path: action.path };
-  if (action.capability !== 'observe-terminal') return null;
+  if (action.capability !== 'observe-terminal' && action.capability !== 'control-terminal') return null;
   return {
     kind: 'source-session',
     path: action.connectPath,
