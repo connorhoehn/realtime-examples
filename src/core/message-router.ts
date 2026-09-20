@@ -2,6 +2,7 @@
 
 import { ValidationError, MessageValidator } from '../validators/message-validator';
 import RateLimiter from '../middleware/rate-limiter';
+import { isOwnershipRoutingEnabled } from '../cluster/cluster-bootstrap';
 import {
   BROADCAST_BATCH_SIZE,
   EGRESS_SHED_WATERMARK_BYTES,
@@ -798,17 +799,7 @@ class MessageRouter {
     return clientRoles.some((r) => allowed.includes(r));
   }
 
-  /**
-   * Subscribe a client to a channel
-   */
-  async subscribeToChannel(clientId: string, channel: string): Promise<boolean> {
-    const client = this.localClients.get(clientId);
-    if (!client) {
-      this.logger.warn('Attempted to subscribe unknown client', { clientId, channel });
-      return false;
-    }
-
-    // ---- DC v0.36.0: enforce operator-pushed channel config ----------------
+  private _subscriptionPermitted(clientId: string, channel: string): boolean {
     const channelCfg = this.getChannelConfig(channel);
     if (channelCfg !== null) {
       if (channelCfg.enabled === false) {
@@ -823,7 +814,30 @@ class MessageRouter {
         return false;
       }
     }
-    // -----------------------------------------------------------------------
+    return true;
+  }
+
+  /**
+   * Subscribe a client to a channel
+   */
+  async subscribeToChannel(clientId: string, channel: string): Promise<boolean> {
+    const client = this.localClients.get(clientId);
+    if (!client) {
+      this.logger.warn('Attempted to subscribe unknown client', { clientId, channel });
+      return false;
+    }
+
+    if (!this._subscriptionPermitted(clientId, channel)) return false;
+
+    if (channel.startsWith('doc:') && isOwnershipRoutingEnabled()) {
+      const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
+      if (!svc?.isEnabled?.() || typeof svc.ensureLocalDocumentOwner !== 'function') {
+        throw new Error('Document ownership is not ready; retry the subscription');
+      }
+      await svc.ensureLocalDocumentOwner(channel);
+      // A disconnect/reconnect while claiming must not register the old client.
+      if (this.localClients.get(clientId) !== client || !this._subscriptionPermitted(clientId, channel)) return false;
+    }
 
     client.channels.add(channel);
     await this.nodeManager.subscribeClientToChannel(clientId, channel);

@@ -16,7 +16,7 @@ Use sibling checkouts containing the documented fixes:
 - distributed-core `ad0cec61` / `v0.46.1` (durable removal hooks + ESM loading)
 - message-queue `46fd5e0` (durable acknowledgements, readiness, shutdown and service authentication)
 - service-runtime `7a0e338` / `0.4.0` (HTTP request-bound HMAC helpers)
-- realtime-modules `cb16b02` / `0.69.2` (snapshot commits, policy and cold-load fixes)
+- realtime-modules `c89571e` / `0.69.3` (snapshot commits, policy, cold loads and subscription admission)
 - event-catalog library `21a2cc2` / `0.7.0` (per-request signing), server
   `63495a4` / `0.7.1` (required production registry authentication)
 
@@ -95,14 +95,15 @@ succeed. Corrupt cold snapshot bytes must produce a load error; after repairing
 only those test bytes, reconnect must recover content without restarting the
 gateway. The gateway client factory bounds connection/request timeouts and SDK
 attempts so a disconnected store does not leave Save waiting indefinitely.
-This profile explicitly disables gateway ownership routing and runs one gateway.
-When routing is enabled, snapshot writes now reject unknown/nonlocal ownership
-and failed bootstrap instead of acknowledging bytes that were never stored.
-Library/adapter regressions verify rejected saves retain dirty state and succeed
-after ownership resolves. This is an admission check, not storage fencing:
-already admitted writes can finish after a handoff. The ordinary subscription
-path does not currently claim document rooms, so clustered room admission and
-owner-directed saves still require integration before enabling that deployment.
+This profile enables gateway ownership routing with one expected gateway.
+An authorized document subscription claims its room through the existing DC
+ownership service before joining. Concurrent local subscribers share the claim;
+failed claims can be retried. Rejected subscriptions must not hydrate documents
+or send success. Snapshot writes reject unknown/nonlocal ownership and failed
+bootstrap while retaining dirty state. This is admission checking, not storage
+fencing: already admitted writes can finish after a handoff. A configured fleet
+cannot auto-claim unassigned rooms here, and a remote owner rejects local document
+admission; owner selection and forwarding remain prerequisites for that deployment.
 MQ runs with production authentication enabled; the gate creates an ephemeral
 receiver-specific secret when none is supplied. Unsigned HTTP and WebSocket
 requests must be rejected; signed requests must succeed. A separate network-free

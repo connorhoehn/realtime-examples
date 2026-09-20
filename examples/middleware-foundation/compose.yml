@@ -138,8 +138,9 @@ services:
       NODE_ENV: development
       PORT: "8080"
       ENABLED_SERVICES: chat,presence,cursor,reaction,crdt,subscribe
-      # This profile verifies one writer; it does not establish clustered ownership.
-      WSG_ENABLE_OWNERSHIP_ROUTING: "false"
+      # Exercise real room admission in the supported single-gateway deployment.
+      WSG_ENABLE_OWNERSHIP_ROUTING: "true"
+      WSG_EXPECTED_CLUSTER_SIZE: "1"
       REDIS_ENDPOINT: redis
       REDIS_PORT: "6379"
       REDIS_URL: redis://redis:6379

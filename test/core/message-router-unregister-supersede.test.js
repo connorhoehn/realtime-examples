@@ -45,7 +45,9 @@ function makeRouter() {
         removeClientFromAllChannels: jest.fn(),
         removeUserClient: jest.fn().mockResolvedValue(undefined),
     };
-    return new MessageRouter(nodeManager, makeRedis(), makeRedis(), new NoopLogger());
+    const router = new MessageRouter(nodeManager, makeRedis(), makeRedis(), new NoopLogger());
+    router.attachRoomOwnership({ isEnabled: () => true, ensureLocalDocumentOwner: async () => {} });
+    return router;
 }
 
 const ws = () => ({ readyState: 1, send: jest.fn() });

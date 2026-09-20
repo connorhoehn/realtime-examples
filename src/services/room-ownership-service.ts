@@ -71,6 +71,7 @@ class RoomOwnershipService extends EventEmitter {
     logger: any;
     lastKnownOwnerMap: Map<string, string>;
     ownedRooms: Set<string>;
+    private readonly documentClaims = new Map<string, Promise<void>>();
     _listenersAttached: boolean;
     _useScope: boolean;
     _enabled: boolean;
@@ -359,6 +360,35 @@ class RoomOwnershipService extends EventEmitter {
         // ResourceHandle can be the entity record or a wrapped object across
         // distributed-core versions; resourceId is the input.
         return (handle && (handle.resourceId || handle.entityId)) || roomId;
+    }
+
+    /**
+     * Admission for document edits in the supported single-gateway deployment.
+     * Reuse the DC claim, coalescing simultaneous local subscribers. Unknown
+     * rooms in a configured fleet need owner selection/forwarding first; never
+     * let every replica independently claim them here. This is not fencing.
+     */
+    async ensureLocalDocumentOwner(roomId: string): Promise<void> {
+        if (!this._enabled) throw new Error('Document ownership is unavailable');
+        const owner = this.getOwner(roomId);
+        if (owner) {
+            if (!owner.isLocal) throw new Error('Document belongs to another gateway owner');
+            return;
+        }
+        if (this.expectedClusterSize !== 1) {
+            throw new Error('Document owner must be assigned before joining a gateway fleet');
+        }
+        const pending = this.documentClaims.get(roomId);
+        if (pending) return pending;
+        const claim = (async () => {
+            await this.claim(roomId);
+            if (this.getOwner(roomId)?.isLocal !== true) {
+                throw new Error('Document ownership changed during admission');
+            }
+        })();
+        this.documentClaims.set(roomId, claim);
+        try { await claim; }
+        finally { if (this.documentClaims.get(roomId) === claim) this.documentClaims.delete(roomId); }
     }
 
     /**

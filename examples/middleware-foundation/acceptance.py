@@ -201,6 +201,9 @@ try:
         teams = platform('GET', '/teams')['teams']
         found = next((team for team in teams if team['teamId'] == team_id), None)
         assert found and len(found['channels']) == 1, teams
+        ownership_config = json.loads(compose('exec', '-T', 'gateway', 'node', '-e',
+            "console.log(JSON.stringify({routing:process.env.WSG_ENABLE_OWNERSHIP_ROUTING,replicas:process.env.WSG_EXPECTED_CLUSTER_SIZE}))"))
+        assert ownership_config == {'routing': 'true', 'replicas': '1'}, ownership_config
         written = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'write'))
         probe = subprocess.Popen([*base, 'exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'fail-save', written['documentId']],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -263,7 +266,8 @@ try:
                               'documentRecoveredWithoutHotCache': True, 'documentSaveOutageRejected': True,
                               'namedSnapshotKeyRetrievable': True, 'corruptColdLoadRejected': True,
                               'coldLoadRetryRecoveredContent': True, 'catalogRegistrySurvivedReplacement': True, 'catalogMutationAuthentication': True, 'catalogMissingProductionTokenRefused': True,
-                              'catalogAcknowledgementFailureRedelivered': True}
+                              'catalogAcknowledgementFailureRedelivered': True,
+                              'documentOwnershipRoutingEnabled': True, 'gatewayReplicas': 1}
 
     print(json.dumps({'images': images, **application_checks, 'publishSurvivedReplacement': True,
                       'recoveredReceiptDeletedBody': True, 'deleteSurvivedReplacement': True,
