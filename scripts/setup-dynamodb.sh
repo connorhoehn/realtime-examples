@@ -470,4 +470,15 @@ ct --table-name "${PREFIX}team-members" \
 # gains the index instead of silently 500ing every channel list.
 add_gsi "${PREFIX}hangout-rooms" teamId teamId-index
 
+# Active now's private projection, sharing grants, collaboration requests, and
+# outbox share one table. Keep these indexes aligned with platform-api's
+# ensureWorkGraphTable so a fresh managed-nosql-store can serve the graph.
+ct --table-name "${PREFIX}work-graph" \
+   --attribute-definitions AttributeName=PK,AttributeType=S AttributeName=SK,AttributeType=S \
+     AttributeName=grantLookupPk,AttributeType=S AttributeName=grantLookupSk,AttributeType=S \
+     AttributeName=collaborationLookupPk,AttributeType=S AttributeName=collaborationLookupSk,AttributeType=S \
+     AttributeName=targetLookupPk,AttributeType=S AttributeName=targetLookupSk,AttributeType=S \
+   --key-schema AttributeName=PK,KeyType=HASH AttributeName=SK,KeyType=RANGE \
+   --global-secondary-indexes '[{"IndexName":"work-graph-grant-lookup","KeySchema":[{"AttributeName":"grantLookupPk","KeyType":"HASH"},{"AttributeName":"grantLookupSk","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"work-graph-collaboration-lookup","KeySchema":[{"AttributeName":"collaborationLookupPk","KeyType":"HASH"},{"AttributeName":"collaborationLookupSk","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}},{"IndexName":"work-graph-target-lookup","KeySchema":[{"AttributeName":"targetLookupPk","KeyType":"HASH"},{"AttributeName":"targetLookupSk","KeyType":"RANGE"}],"Projection":{"ProjectionType":"ALL"}}]'
+
 echo "All tables ready"
