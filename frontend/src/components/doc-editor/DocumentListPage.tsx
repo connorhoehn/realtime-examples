@@ -42,6 +42,7 @@
 import { useState, useCallback, useMemo, useEffect } from 'react';
 import {
   Banner,
+  Breadcrumbs,
   Button,
   Chip,
   ConfirmDialog,
@@ -145,6 +146,8 @@ export interface DocumentListPageProps {
   }) => void;
   onDeleteDocument: (documentId: string) => void;
   onJumpToUser: (documentId: string, userId: string) => void;
+  /** Open the editor with its revision history panel visible. */
+  onOpenHistory?: (documentId: string) => void;
   /** Hide the header row (title + new button) when controlled externally */
   hideHeader?: boolean;
 }
@@ -202,7 +205,7 @@ type SortDir = 'asc' | 'desc';
 const SORT_LABELS: Record<SortKey, string> = {
   title: 'Name',
   owner: 'Owner',
-  updated: 'Last updated',
+  updated: 'Last changed',
 };
 
 /** Which way a freshly-picked column should read first. */
@@ -320,6 +323,7 @@ export default function DocumentListPage({
   onCreateDocument,
   onDeleteDocument,
   onJumpToUser,
+  onOpenHistory,
   hideHeader,
 }: DocumentListPageProps) {
   const [showModal, setShowModal] = useState(false);
@@ -615,7 +619,7 @@ export default function DocumentListPage({
   }, [selectedDocs, onDeleteDocument, clearSelection]);
 
   return (
-    <div className="px-4">
+    <div className="px-5 py-5">
       {/* Two regions rather than one, because they report two unrelated things
           and a single region would have the later message overwrite the
           earlier one mid-sentence. Both are screen-reader-only and both stay
@@ -628,17 +632,20 @@ export default function DocumentListPage({
       />
       {/* Header — hidden when controlled externally (button in toolbar) */}
       {!hideHeader && (
-        <PageHeader
-          title="Documents"
-          description="Everything in this workspace."
-          className="mb-4"
-          actions={
-            <Button data-testid="new-document-btn" variant="primary" onClick={() => setShowModal(true)}>
-              <span className="text-base leading-none">+</span>
-              New Document
-            </Button>
-          }
-        />
+        <div className="mb-6 border-b border-border pb-5">
+          <Breadcrumbs items={[{ label: 'Documents' }, { label: 'All documents' }]} />
+          <PageHeader
+            title="All documents"
+            description="Find your work, see who owns it, and open its revision history."
+            className="mt-3"
+            actions={
+              <Button data-testid="new-document-btn" variant="primary" onClick={() => setShowModal(true)}>
+                <span className="mr-1 text-base leading-none" aria-hidden="true">+</span>
+                New document
+              </Button>
+            }
+          />
+        </div>
       )}
 
       {/* Controls: search and the count. The bulk sectioned → page conversion
@@ -907,7 +914,7 @@ export default function DocumentListPage({
                       <span
                         data-testid="document-card-updated"
                         title={absoluteTime(doc.updatedAt)}
-                        className="whitespace-nowrap text-xs text-text-tertiary"
+                        className="whitespace-nowrap text-sm text-text-secondary"
                       >
                         {relativeTime(doc.updatedAt)}
                       </span>
@@ -915,6 +922,16 @@ export default function DocumentListPage({
 
                     <TableTd className="py-2 text-right">
                       <Inline gap="sm" align="center" justify="end" wrap={false}>
+                        {onOpenHistory && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            data-testid={`document-history-${doc.id}`}
+                            onClick={(e) => { e.stopPropagation(); onOpenHistory(doc.id); }}
+                          >
+                            History
+                          </Button>
+                        )}
                         {users.length > 0 && (
                           <PresenceAvatars
                             users={users.map(toPresenceUser)}
@@ -963,6 +980,7 @@ export default function DocumentListPage({
                               {
                                 items: [
                                   { label: 'Open', onSelect: () => onOpenDocument(doc.id) },
+                                  ...(onOpenHistory ? [{ label: 'View revision history', onSelect: () => onOpenHistory(doc.id) }] : []),
                                   { label: 'Open in new tab', onSelect: () => openInNewTab(doc.id) },
                                   { label: 'Copy link', onSelect: () => copyLinks([doc]) },
                                 ],

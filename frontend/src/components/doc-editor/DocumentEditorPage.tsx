@@ -630,7 +630,11 @@ function DocumentEditorPageBody({
     toggleMyItems: panelToggleMyItems,
     toggleVideoHistory: panelToggleVideoHistory,
     closePanel,
-  } = useSidebarPanels();
+  } = useSidebarPanels({
+    initialPanel: typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('history') === '1'
+      ? 'history'
+      : null,
+  });
   const [showVideoCall, setShowVideoCall] = useState(isVideoDocked ?? false);
   // How many changes are proposed: the Suggestions tab in the side column
   // registers only when there is at least one, and wears the count.

@@ -919,12 +919,12 @@ function DocumentListRoute(props: {
     <DocumentListPage
       documents={documents}
       presence={docPresence}
-      hideHeader
       onOpenDocument={(id: string) => {
         const doc = documents.find(d => d.id === id);
         const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
         navigate(`/documents/${id}${typeParam}`);
       }}
+      onOpenHistory={(id: string) => navigate(`/documents/${id}?history=1`)}
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(`/documents/${docId}`)}
@@ -939,7 +939,7 @@ function DocumentSettingsFrame({ title, children }: { title: string; children: R
     <Stack gap="none" className="h-full min-h-0 min-w-0">
       <Stack gap="none" className="border-b border-border px-5 py-3">
         <Breadcrumbs items={[
-          { label: 'Documents', href: '/documents', onClick: (event) => { event.preventDefault(); navigate('/documents'); } },
+          { label: 'All documents', href: '/documents', onClick: (event) => { event.preventDefault(); navigate('/documents'); } },
           { label: title },
         ]} />
       </Stack>

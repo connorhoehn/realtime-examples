@@ -106,6 +106,28 @@ describe('finding a document', () => {
   });
 });
 
+describe('revision history entry', () => {
+  it('opens the selected document history without also opening its row', () => {
+    const onOpenDocument = vi.fn();
+    const onOpenHistory = vi.fn();
+    render(
+      <DocumentListPage
+        documents={[doc()]}
+        presence={{}}
+        onOpenDocument={onOpenDocument}
+        onOpenHistory={onOpenHistory}
+        onCreateDocument={vi.fn()}
+        onDeleteDocument={vi.fn()}
+        onJumpToUser={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('document-history-doc-1'));
+    expect(onOpenHistory).toHaveBeenCalledWith('doc-1');
+    expect(onOpenDocument).not.toHaveBeenCalled();
+  });
+});
+
 // ---------------------------------------------------------------------------
 
 describe('ordering the list', () => {
