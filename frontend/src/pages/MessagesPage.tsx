@@ -894,11 +894,14 @@ function MessagesPageBody() {
 
 
   const handleSelect = useCallback((channel: string) => {
+    // References belong to the conversation in which they were picked.
+    // A new thread must never inherit an unsent reference from this one.
+    if (channel !== activeChannel) workGraphWorkspace.clearReferences();
     setActiveChannel(channel);
     // Opening a conversation leaves the shelf: two things cannot both own the
     // pane, and the one you just clicked is the one you meant.
     setShelfView(null);
-  }, []);
+  }, [activeChannel, workGraphWorkspace.clearReferences]);
 
   // Path → state. A named channel arriving by URL is one you have visited.
   useEffect(() => {
@@ -1927,29 +1930,29 @@ function MessagesPageBody() {
     [privateRuns, activeChannel],
   );
 
-  const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>) => {
+  const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>): boolean => {
     switch (outcome.kind) {
       case 'run':
         if (outcome.visibility === 'private' && activeChannel) {
           holdPrivateRun(activeChannel, outcome, content, extra);
-          return;
+          return true;
         }
         // The command still lands in the thread — as the run's card — so
         // everyone here sees what was asked and what happened, the way they
         // would a shared document or a call.
         chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
         window.setTimeout(refresh, 800);
-        return;
+        return true;
       case 'panel':
         openSidePanel(outcome.panel);
-        if (outcome.echo) { chat.send(outcome.echo, extra); window.setTimeout(refresh, 800); }
-        return;
+        if (outcome.echo) { chat.send(outcome.echo, extra); window.setTimeout(refresh, 800); return true; }
+        return false;
       case 'message':
         chat.send(outcome.text, { ...(extra ?? {}), ...(outcome.metadata ?? {}) });
         window.setTimeout(refresh, 800);
-        return;
+        return true;
       default:
-        return;
+        return false;
     }
   }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
 
@@ -1957,7 +1960,6 @@ function MessagesPageBody() {
     const outboundExtra = workGraphWorkspace.pendingReferences.length > 0
       ? { ...(extra ?? {}), workReferences: workGraphWorkspace.pendingReferences }
       : extra;
-    workGraphWorkspace.clearReferences();
     const parsed = parseChatCommand(content, commands);
     if (parsed) {
       setReplyTo(null);
@@ -1970,7 +1972,9 @@ function MessagesPageBody() {
       const argument = command?.argument
         ?? commandArgumentFromMessageDocuments(parsed.argumentText, outboundExtra?.documents as Array<{ id: string; label: string }> | undefined);
       void runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
-        .then((outcome) => { if (outcome) postOutcome(outcome, content, outboundExtra); })
+        .then((outcome) => {
+          if (outcome && postOutcome(outcome, content, outboundExtra)) workGraphWorkspace.clearReferences();
+        })
         .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
       return;
     }
@@ -1978,6 +1982,7 @@ function MessagesPageBody() {
     // replays verbatim — so a reply keeps its context through history and a
     // reload, with no second store to reconcile.
     chat.send(content, replyTo ? { ...(outboundExtra ?? {}), replyTo } : outboundExtra);
+    workGraphWorkspace.clearReferences();
     setReplyTo(null);
     window.setTimeout(refresh, 800);
   }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast, workGraphWorkspace]);
