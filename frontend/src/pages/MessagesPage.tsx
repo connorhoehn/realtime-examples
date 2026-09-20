@@ -2756,8 +2756,7 @@ function MessagesPageBody() {
             {/* Who is around, before the list of places to talk. Presence was
                 already on every row as a dot you had to hunt for; as faces it
                 answers "is anyone there" without reading the rail. */}
-            {activeNow.length > 0 && (
-              <div data-testid="rail-active-now-section">
+            <div data-testid="rail-active-now-section">
                 <RailSectionHeader
                   label="Active now"
                   presentational={false}
@@ -2767,6 +2766,7 @@ function MessagesPageBody() {
                 />
                 {!sections.isCollapsed('Active now') && <ActivePeopleGrid
                   people={activeNow}
+                  emptyLabel="Nobody is sharing work or online right now."
                   maxVisible={8}
                   onSelectPerson={(userId) => {
                     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -2779,7 +2779,6 @@ function MessagesPageBody() {
                   data-testid="rail-active-now"
                 />}
               </div>
-            )}
             {(teamTree.length > 0 || !teamsApi.loading) && (
               <TeamChannelTree
                 // The same box that filters the flat rows below. Without it a
@@ -2893,6 +2892,7 @@ function MessagesPageBody() {
           <div className={`flex min-h-0 w-full flex-1 ${workGraphExpanded ? 'invisible pointer-events-none' : ''}`}>
           <SplitPane
             data-testid="chat-split"
+            className="w-full flex-1"
             dividerLabel="Resize conversation and document"
             // A board and a page want different amounts of room, and the
             // person's answer to "where does the line go" is different for
