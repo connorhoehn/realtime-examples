@@ -67,6 +67,25 @@ services:
       interval: 2s
       timeout: 3s
       retries: 20
+  event-catalog:
+    profiles: [application]
+    image: ${CATALOG_IMAGE:-event-catalog:foundation}
+    environment:
+      NODE_ENV: development
+      PORT: "3010"
+      REDIS_URL: redis://redis:6379
+      MESSAGE_QUEUE_URL: http://message-queue:3000
+      OTEL_SDK_DISABLED: "true"
+    depends_on:
+      message-queue:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3010/health',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 4s
+      retries: 30
   platform-api:
     profiles: [application]
     image: ${PLATFORM_API_IMAGE:-platform-api:foundation}
@@ -78,6 +97,7 @@ services:
       REDIS_URL: redis://redis:6379
       REDIS_ENDPOINT: redis
       MESSAGE_QUEUE_URL: http://message-queue:3000
+      EVENT_CATALOG_URL: http://event-catalog:3010
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: local-bootstrap
       AWS_SECRET_ACCESS_KEY: local-bootstrap
@@ -88,7 +108,11 @@ services:
       COGNITO_REGION: us-east-1
       COGNITO_USER_POOL_ID: us-east-1_localdev000
       VIDEO_SECRETS_REQUIRED: "false"
+    volumes:
+      - ./catalog-probe.cjs:/app/catalog-probe.cjs:ro
     depends_on:
+      event-catalog:
+        condition: service_healthy
       ddb-init:
         condition: service_completed_successfully
       message-queue:
@@ -116,6 +140,7 @@ services:
       DIRECT_DYNAMO_WRITE: "true"
       PLATFORM_API_URL: http://platform-api:3001
       MESSAGE_QUEUE_URL: http://message-queue:3000
+      EVENT_CATALOG_URL: http://event-catalog:3010
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: local-bootstrap
       AWS_SECRET_ACCESS_KEY: local-bootstrap

@@ -63,7 +63,7 @@ def ack(receipt, expect=200):
 
 # Refuse missing or remote images before creating any resources.
 images = {}
-for key in ('MNS_IMAGE', 'MQ_IMAGE', 'REDIS_IMAGE') + (('PLATFORM_API_IMAGE', 'GATEWAY_IMAGE') if args.application else ()):
+for key in ('MNS_IMAGE', 'MQ_IMAGE', 'REDIS_IMAGE') + (('PLATFORM_API_IMAGE', 'GATEWAY_IMAGE', 'CATALOG_IMAGE') if args.application else ()):
     image = os.environ[key]
     images[key] = subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], text=True).strip()
 
@@ -117,6 +117,33 @@ try:
     ack(graceful[0]['receipt_handle'])
     application_checks = {}
     if args.application:
+        declaration = {'name': 'foundation:registered', 'transport': 'durable', 'producer': 'acceptance',
+                       'schema': {'type': 'object', 'properties': {'retained': {'type': 'boolean'}}}}
+        api('POST', '/events', declaration, expect=201, origin='http://event-catalog:3010/api')
+        compose('kill', '-s', 'SIGKILL', 'event-catalog')
+        up('event-catalog', replace=True)
+        registered = api('GET', '/events/foundation%3Aregistered', origin='http://event-catalog:3010/api')
+        assert registered['name'] == declaration['name'], registered
+        catalog_probe = subprocess.Popen([*base, 'exec', '-T', 'platform-api', 'node', 'catalog-probe.cjs'],
+                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(catalog_probe.stdout, selectors.EVENT_READ)
+                assert selector.select(30), 'Catalog consumer did not receive the message'
+                assert json.loads(catalog_probe.stdout.readline())['readyForOutage']
+                compose('kill', '-s', 'SIGKILL', 'dynamodb')
+                catalog_probe.stdin.write('release\n'); catalog_probe.stdin.flush()
+                assert selector.select(30), 'Catalog consumer did not observe failed acknowledgement'
+                assert json.loads(catalog_probe.stdout.readline())['acknowledgementFailureObserved']
+            up('dynamodb')
+            output, error = catalog_probe.communicate('recover\n', timeout=35)
+            assert catalog_probe.returncode == 0, error
+            assert json.loads(output)['redeliveryRecovered']
+        finally:
+            if catalog_probe.poll() is None:
+                catalog_probe.kill()
+                catalog_probe.communicate()
+
         def encode(value):
             return base64.urlsafe_b64encode(json.dumps(value).encode()).decode().rstrip('=')
         # Development identity only, in this isolated SKIP_AUTH profile.
@@ -154,9 +181,46 @@ try:
         up('dynamodb', 'gateway', replace=True)
         recovered = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'read', written['documentId']))
         assert recovered['contentVerified']
+        # Keep metadata available but corrupt this test document's durable bytes.
+        # After a cold restart, the library must reject loading rather than expose
+        # an empty editable document. Repair the bytes and retry without restart.
+        snapshot_program = """
+          const {DynamoDBClient, QueryCommand, PutItemCommand} = require('@aws-sdk/client-dynamodb');
+          const ddb = new DynamoDBClient({region:'us-east-1',endpoint:'http://dynamodb:8000',
+            credentials:{accessKeyId:'local',secretAccessKey:'local'}});
+          const table = 'crdt-snapshots';
+        """
+        read_program = snapshot_program + f"""
+          const result = await ddb.send(new QueryCommand({{TableName:table,
+            KeyConditionExpression:'documentId = :id',ExpressionAttributeValues:{{':id':{{S:{json.dumps('doc:' + written['documentId'])}}}}},
+            ScanIndexForward:false,Limit:1}}));
+          const item=result.Items[0];
+          const original=Buffer.from(item.snapshot.B).toString('base64');
+          item.snapshot.B=Buffer.from('corrupt test snapshot');
+          await ddb.send(new PutItemCommand({{TableName:table,Item:item}}));
+          item.snapshot.B=original;
+          console.log(JSON.stringify(item)); ddb.destroy();
+        """
+        def snapshot_exec(program):
+            return compose('exec', '-T', 'message-queue', 'node', '-e',
+                           '(async()=>{' + program + '})().catch(e=>{console.error(e);process.exitCode=1})')
+        original = json.loads(snapshot_exec(read_program))
+        compose('kill', '-s', 'SIGKILL', 'gateway')
+        compose('exec', '-T', 'redis', 'redis-cli', 'DEL', 'crdt:snapshot:doc:' + written['documentId'])
+        up('gateway', replace=True)
+        failed_load = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'fail-load', written['documentId']))
+        assert failed_load['loadRejected']
+        snapshot_exec(snapshot_program + f"""
+          const item={json.dumps(original)}; item.snapshot.B=Buffer.from(item.snapshot.B,'base64');
+          await ddb.send(new PutItemCommand({{TableName:table,Item:item}})); ddb.destroy();
+        """)
+        retried = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'read', written['documentId']))
+        assert retried['contentVerified']
         application_checks = {'teamAndChannelSurvivedReplacement': True,
                               'documentRecoveredWithoutHotCache': True, 'documentSaveOutageRejected': True,
-                              'namedSnapshotKeyRetrievable': True}
+                              'namedSnapshotKeyRetrievable': True, 'corruptColdLoadRejected': True,
+                              'coldLoadRetryRecoveredContent': True, 'catalogRegistrySurvivedReplacement': True,
+                              'catalogAcknowledgementFailureRedelivered': True}
 
     print(json.dumps({'images': images, **application_checks, 'publishSurvivedReplacement': True,
                       'recoveredReceiptDeletedBody': True, 'deleteSurvivedReplacement': True,
@@ -165,8 +229,17 @@ try:
                       'applicationSchemaInitializedTwice': True, 'initializedTables': len(schema['tables']), 'mqReplicas': 1, 'storeVoters': 1, 'hostPorts': False,
                       'externalNetwork': False}, indent=2))
 except Exception:
-    print(compose('logs', '--no-color', '--tail', '30'), file=sys.stderr)
+    try:
+        print(compose('logs', '--no-color', '--tail', '30'), file=sys.stderr)
+    except Exception as log_error:
+        print(f'Could not collect logs for {project}: {log_error}', file=sys.stderr)
     raise
 finally:
     # Only this script's UUID-named project; never touches an existing stack.
-    compose('down', '--volumes', '--timeout', '10')
+    failing = sys.exc_info()[0] is not None
+    try:
+        compose('down', '--volumes', '--timeout', '10')
+    except Exception as cleanup_error:
+        print(f'Cleanup incomplete for owned project {project}: {cleanup_error}', file=sys.stderr)
+        if not failing:
+            raise

@@ -1,5 +1,5 @@
 {
-  "_comment": "Local gateway/platform table contract. Consumed by scripts/setup-dynamodb.sh and middleware foundation initialization. CDK adoption is pending; do not claim cloud stacks consume this automatically.",
+  "_comment": "Gateway/platform table contract. Consumed by scripts/setup-dynamodb.sh, middleware foundation initialization and the opt-in ApplicationTables CDK construct. Existing default cloud stacks are not automatically changed.",
   "schemaVersion": 1,
   "tables": [
     {

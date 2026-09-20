@@ -3,7 +3,8 @@
 This example verifies the existing message-queue service against
 managed-nosql-store's existing single-voter Raft mode, with Redis available
 for MQ fanout. DC and realtime-modules are libraries, not separate services.
-The optional `application` profile starts the existing gateway and platform API.
+The optional `application` profile starts the existing gateway, platform API and
+event-catalog registry service.
 It validates selected durable application flows; media, authenticated deployment,
 and the full feature matrix remain outside this gate.
 
@@ -14,7 +15,8 @@ Use sibling checkouts containing the documented fixes:
 - managed-nosql-store `48bf834` or later (Raft startup + clean Linux build)
 - distributed-core `ad0cec61` / `v0.46.1` (durable removal hooks + ESM loading)
 - message-queue `160d0c0` (durable acknowledgements, readiness and bounded shutdown)
-- realtime-modules `58ac165` / `0.69.1` (snapshot commit and update-policy fixes, pinned by the gateway)
+- realtime-modules `cb16b02` / `0.69.2` (snapshot commits, policy and cold-load fixes)
+- event-catalog `947b5fb` / `0.6.5` (acknowledgement failure handling, pinned by both applications)
 
 ```bash
 # From realtime-examples; private Git dependencies require a loaded SSH agent.
@@ -65,6 +67,8 @@ MQ's adapter separately creates its own table in this local endpoint profile.
 ```bash
 docker build --ssh default -f ../platform-api/Dockerfile -t platform-api:foundation ..
 docker build --target server-runtime --ssh default -t realtime-examples:foundation .
+docker build --ssh default -f ../event-catalog/Dockerfile -t event-catalog:foundation ..
+export CATALOG_IMAGE=event-catalog:foundation
 export PLATFORM_API_IMAGE=platform-api:foundation
 export GATEWAY_IMAGE=realtime-examples:foundation
 python3 examples/middleware-foundation/acceptance.py --application
@@ -83,11 +87,17 @@ snapshot, kills/replaces gateway/store, deletes only that document's Redis
 snapshot key, and checks both content and document metadata after reconnect.
 Returned version timestamps must retrieve the exact saved bytes. A named save
 after storage is interrupted must return an error; saving after recovery must
-succeed. The gateway client factory bounds connection/request timeouts and SDK
+succeed. Corrupt cold snapshot bytes must produce a load error; after repairing
+only those test bytes, reconnect must recover content without restarting the
+gateway. The gateway client factory bounds connection/request timeouts and SDK
 attempts so a disconnected store does not leave Save waiting indefinitely.
 It uses development identities on the isolated network; it is not a production
 authorization test. Catalog library consumers run inside the API, but the
-standalone catalog inventory service and media services are not started here.
+registry service is included; media services are not started here. The registry
+must recover a test declaration after replacement. A consumer using the API
+image's installed catalog library must observe failed receipt deletion during
+a store outage, preserve the handler's poison budget and process redelivery
+successfully after recovery.
 
 ## Verified boundary and remaining work
 
@@ -106,7 +116,9 @@ standalone catalog inventory service and media services are not started here.
 | Application tables/GSIs and gateway/platform bootstrap | 51-table init job plus application profile; repeated initialization tested |
 | Realtime document persistence | Existing gateway/adapters recover snapshot and metadata with hot cache absent |
 | Failed named snapshot save and retrievable version key | Covered through actual gateway wire protocol |
-| Full document authorization and cold-load error semantics | Further library/adopter work required |
+| Corrupt cold snapshot and load retry | Gateway protocol gate; storage outage covered by library regressions |
+| Full document authorization | Collection/history policies still require deployment review |
+| Catalog registry and consumer acknowledgement | Registry replacement and MQ outage/redelivery gate |
 | MQ dependency readiness and graceful stop | Storage outage/recovery and completed lifecycle hooks covered |
 
 MNS leadership gates MQ startup; an HTTP listener alone is insufficient.
@@ -119,7 +131,42 @@ For AWS, reuse the DDB adapters with managed DynamoDB and task IAM grants.
 Do not put MNS single-voter data on disposable Fargate task storage. MQ must
 remain single-owner: `desiredCount: 1` alone does not prevent overlap during
 an ECS rolling deployment. Until ownership fencing exists, a stop-before-start
-deployment is required, with explicit availability impact. ECS uses
-`minimumHealthyPercent` and `maximumPercent` to control deployment overlap:
-[ECS rolling deployments](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/deployment-type-ecs.html).
+deployment is required, with explicit availability impact. Do not treat
+`minimumHealthyPercent: 0` / `maximumPercent: 100` as writer fencing:
+[maximumPercent counts RUNNING/PENDING tasks](https://docs.aws.amazon.com/AmazonECS/latest/APIReference/API_DeploymentConfiguration.html),
+while a [STOPPING process can still run until its stop timeout](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/task-lifecycle-explanation.html).
+Our inference is that safe replacement requires confirming the previous task
+is STOPPED before starting its successor, or implementing storage-enforced
+ownership fencing. This sequence has not been tested against AWS.
 This is a constraint for CDK implementation, not a production deployment recipe.
+
+
+## AWS table construct (synth only)
+
+`lib/application-tables.ts` exposes an opt-in `ApplicationTables` construct
+using the same JSON contract. Supply a required namespace, optionally select a
+feature's tables, and inject existing `ITable` resources by logical table name.
+New tables use on-demand billing, encryption, PITR, deletion protection and
+retain-on-removal/replacement. Imported resources are referenced unchanged;
+the caller must verify their schemas before deploying. The construct does not
+change the existing default stacks or migrate existing data.
+
+```ts
+const tables = new ApplicationTables(scope, 'RealtimeData', {
+  tablePrefix: 'orgiq-realtime-',
+  tableNames: ['crdt-snapshots', 'crdt-documents'],
+});
+tables.grantReadWriteData(gatewayTask.taskRole, ['crdt-snapshots', 'crdt-documents']);
+```
+
+Choose logical names from the manifest. Pass the resulting table names to each
+service's existing configuration; this construct does not claim every runtime
+adapter supports arbitrary remapping. MQ's own `pk`/`sk` table is separate.
+IAM grants are explicit per task/table set. ECS service composition, identities,
+private routing and production service authentication are still pending. No
+cloud resources were deployed by the synthesis tests.
+
+Build application images one at a time before running acceptance. Concurrent
+multi-stage installs plus the running stack exhausted the local Colima VM in
+one audit run; that interrupted run is not passing evidence. The gate prints
+its owned project name if Docker becomes unavailable during cleanup.

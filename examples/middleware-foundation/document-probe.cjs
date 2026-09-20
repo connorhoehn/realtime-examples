@@ -12,7 +12,7 @@ let failure;
 ws.on('message', raw => {
   const frame = JSON.parse(raw.toString());
   frames.push(frame);
-  if ((frame.type === 'error' || frame.action === 'error') && mode !== 'fail-save') failure = Error(JSON.stringify(frame));
+  if ((frame.type === 'error' || frame.action === 'error') && mode !== 'fail-save' && mode !== 'fail-load') failure = Error(JSON.stringify(frame));
   for (const wake of waiters) wake();
 });
 ws.on('error', error => { failure = error; for (const wake of waiters) wake(); });
@@ -42,6 +42,12 @@ const send = (action, data) => ws.send(JSON.stringify({ service: 'crdt', action,
   }
   const channel = 'doc:' + documentId;
   send('subscribe', { channel });
+  if (mode === 'fail-load') {
+    await wait(f => f.type === 'error' && f.service === 'crdt');
+    assert(!frames.some(f => f.channel === channel && (f.action === 'subscribed' || f.type === 'crdt:snapshot')));
+    console.log(JSON.stringify({ documentId, loadRejected: true }));
+    return;
+  }
   await wait(f => f.action === 'subscribed' && f.channel === channel);
   const initial = await wait(f => f.type === 'crdt:snapshot' && f.channel === channel);
   if (mode === 'write' || mode === 'checkpoint' || mode === 'fail-save') {
