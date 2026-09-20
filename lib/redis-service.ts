@@ -9,7 +9,7 @@ import {
   OperatingSystemFamily,
   Cluster,
 } from 'aws-cdk-lib/aws-ecs';
-import { SecurityGroup, Vpc, SubnetType, Port } from 'aws-cdk-lib/aws-ec2';
+import { SecurityGroup, Vpc, SubnetType, SubnetSelection, Port } from 'aws-cdk-lib/aws-ec2';
 import { RetentionDays } from 'aws-cdk-lib/aws-logs';
 import { DnsRecordType, PrivateDnsNamespace } from 'aws-cdk-lib/aws-servicediscovery';
 import { Role, ServicePrincipal, ManagedPolicy } from 'aws-cdk-lib/aws-iam';
@@ -18,6 +18,9 @@ export interface RedisServiceProps {
   vpc: Vpc;
   cluster: Cluster;
   namespace: PrivateDnsNamespace;
+  image?: ContainerImage;
+  cpuArchitecture?: CpuArchitecture;
+  subnets?: SubnetSelection;
 }
 
 export interface RedisServiceResult {
@@ -50,13 +53,13 @@ export class RedisService extends Construct {
       memoryLimitMiB: 512,
       executionRole,
       runtimePlatform: {
-        cpuArchitecture: CpuArchitecture.ARM64,
+        cpuArchitecture: props.cpuArchitecture ?? CpuArchitecture.ARM64,
         operatingSystemFamily: OperatingSystemFamily.LINUX,
       },
     });
 
     taskDef.addContainer('RedisContainer', {
-      image: ContainerImage.fromRegistry(`${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/redis:7-alpine`),
+      image: props.image ?? ContainerImage.fromRegistry(`${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/redis:7-alpine`),
       memoryLimitMiB: 512,
       portMappings: [{ containerPort: 6379 }],
       essential: true,
@@ -86,7 +89,7 @@ export class RedisService extends Construct {
       minHealthyPercent: 0, // Single replica — allow 0 during deployment
       maxHealthyPercent: 100,
       assignPublicIp: false,
-      vpcSubnets: {
+      vpcSubnets: props.subnets ?? {
         subnetType: SubnetType.PRIVATE_ISOLATED,
       },
       securityGroups: [this.securityGroup],

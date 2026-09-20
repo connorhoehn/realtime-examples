@@ -29,12 +29,12 @@ class RedisService extends constructs_1.Construct {
             memoryLimitMiB: 512,
             executionRole,
             runtimePlatform: {
-                cpuArchitecture: aws_ecs_1.CpuArchitecture.ARM64,
+                cpuArchitecture: props.cpuArchitecture ?? aws_ecs_1.CpuArchitecture.ARM64,
                 operatingSystemFamily: aws_ecs_1.OperatingSystemFamily.LINUX,
             },
         });
         taskDef.addContainer('RedisContainer', {
-            image: aws_ecs_1.ContainerImage.fromRegistry(`${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/redis:7-alpine`),
+            image: props.image ?? aws_ecs_1.ContainerImage.fromRegistry(`${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/redis:7-alpine`),
             memoryLimitMiB: 512,
             portMappings: [{ containerPort: 6379 }],
             essential: true,
@@ -62,7 +62,7 @@ class RedisService extends constructs_1.Construct {
             minHealthyPercent: 0, // Single replica — allow 0 during deployment
             maxHealthyPercent: 100,
             assignPublicIp: false,
-            vpcSubnets: {
+            vpcSubnets: props.subnets ?? {
                 subnetType: aws_ec2_1.SubnetType.PRIVATE_ISOLATED,
             },
             securityGroups: [this.securityGroup],

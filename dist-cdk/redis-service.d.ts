@@ -1,11 +1,14 @@
 import { Construct } from 'constructs';
-import { FargateService, Cluster } from 'aws-cdk-lib/aws-ecs';
-import { SecurityGroup, Vpc } from 'aws-cdk-lib/aws-ec2';
+import { ContainerImage, CpuArchitecture, FargateService, Cluster } from 'aws-cdk-lib/aws-ecs';
+import { SecurityGroup, Vpc, SubnetSelection } from 'aws-cdk-lib/aws-ec2';
 import { PrivateDnsNamespace } from 'aws-cdk-lib/aws-servicediscovery';
 export interface RedisServiceProps {
     vpc: Vpc;
     cluster: Cluster;
     namespace: PrivateDnsNamespace;
+    image?: ContainerImage;
+    cpuArchitecture?: CpuArchitecture;
+    subnets?: SubnetSelection;
 }
 export interface RedisServiceResult {
     service: FargateService;
