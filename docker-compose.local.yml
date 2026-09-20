@@ -1,8 +1,12 @@
-# One-command boot for the full local stack.
+# Local integration stack (development authentication; not a production profile).
 # Covers: chat · collab doc editing · pipelines · LVS hangouts
 #
 # Usage:
+#   Load a GitHub SSH key with ssh-add; LVS also needs GH_TOKEN for its build secret.
 #   docker compose -f docker-compose.local.yml up --build
+#
+# Known remaining gaps: application table initialization and durable backing-store
+# configuration. See docs/runbooks/container-deployment-audit-2026-09-20.md.
 #
 # Host port map:
 #   6379  → redis
@@ -39,10 +43,13 @@ services:
     container_name: dynamodb
     ports:
       - "8000:8000"
+    environment:
+      - DATA_DIR=/var/lib/ddb/raft
+      - BACKUP_DIR=/var/lib/ddb/backups
     networks:
       - local-network
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8000/health"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000',{method:'POST',headers:{'content-type':'application/x-amz-json-1.0','x-amz-target':'DynamoDB_20120810.ListTables'},body:JSON.stringify({Limit:1}),signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -55,11 +62,14 @@ services:
       # Dockerfile copies ui-components/ from sibling dir → context must be parent
       context: ..
       dockerfile: event-catalog/Dockerfile
+      ssh:
+        - default
     container_name: event-catalog-local
     ports:
       - "3010:3010"
     environment:
       - PORT=3010
+      - MESSAGE_QUEUE_URL=http://message-queue:3002
       - REDIS_URL=redis://redis:6379
       - DYNAMODB_ENDPOINT=http://dynamodb:8000
       - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
@@ -69,6 +79,8 @@ services:
     networks:
       - local-network
     depends_on:
+      message-queue:
+        condition: service_healthy
       redis:
         condition: service_healthy
       dynamodb:
@@ -84,11 +96,16 @@ services:
     build:
       context: ../message-queue
       dockerfile: Dockerfile
+      ssh:
+        - default
     container_name: message-queue-local
     ports:
       - "3002:3002"
     environment:
       - PORT=3002
+      - EVENT_CATALOG_URL=http://event-catalog:3010
+      # Explicit until the backing store has a verified restart-persistence path.
+      - MESSAGE_QUEUE_STORE=memory
       - REDIS_URL=redis://redis:6379
       - DYNAMODB_ENDPOINT=http://dynamodb:8000
       - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
@@ -113,6 +130,8 @@ services:
     build:
       context: ../live-video-streaming
       dockerfile: Dockerfile
+      secrets:
+        - gh-token
     container_name: lvs-local
     ports:
       - "3003:3001"   # host:3003 → container:3001 (avoids collision with platform-api)
@@ -146,6 +165,8 @@ services:
       # Dockerfile references platform-api/ paths → context must be parent dir
       context: ..
       dockerfile: platform-api/Dockerfile
+      ssh:
+        - default
     container_name: platform-api-local
     ports:
       - "3001:3001"
@@ -191,6 +212,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      target: server-runtime
+      ssh:
+        - default
     container_name: realtime-examples-local
     ports:
       - "8080:8080"
@@ -234,9 +258,6 @@ services:
         condition: service_healthy
       lvs:
         condition: service_healthy
-    volumes:
-      - ./src:/app/src:ro
-    command: node src/server.js
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/health"]
       interval: 5s
@@ -250,3 +271,7 @@ networks:
 
 volumes:
   dynamodb-data:
+
+secrets:
+  gh-token:
+    environment: GH_TOKEN
