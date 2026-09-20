@@ -23,6 +23,13 @@ const metrics = require('../src/observability/metrics');
 const THIS_NODE = 'node-local';
 const REMOTE_NODE = 'node-remote';
 
+const routers = new Set();
+function createTrackedRouter(...args) {
+    const router = new MessageRouter(...args);
+    routers.add(router);
+    return router;
+}
+
 class SilentLogger {
     debug() {} info() {} warn() {} error() {}
 }
@@ -78,7 +85,9 @@ function channelPublishCount(outcome) {
 // the peer/fail-open branches are reachable; individual tests override as noted.
 const _origOwnershipEnv = process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
 beforeEach(() => { delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING; });
-afterEach(() => {
+afterEach(async () => {
+    for (const router of routers) await router.cleanup();
+    routers.clear();
     jest.restoreAllMocks();
     jest.clearAllMocks();
     if (_origOwnershipEnv == null) delete process.env.WSG_ENABLE_OWNERSHIP_ROUTING;
@@ -98,7 +107,7 @@ describe('owner-routing fail-open (RoomOwnershipService null / disabled)', () =>
             getNodesForChannel: jest.fn().mockResolvedValue([REMOTE_NODE]),
         });
         const pub = makeRedis();
-        const router = new MessageRouter(nodeManager, pub, makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(nodeManager, pub, makeRedis(), new SilentLogger());
         // Defeat the lazy room-ownership-service bootstrap so the branch reads a
         // resolved-null cache (the on-cluster "ownership not enabled" posture).
         router._roomOwnershipServiceCached = null;
@@ -114,7 +123,7 @@ describe('owner-routing fail-open (RoomOwnershipService null / disabled)', () =>
             getNodesForChannel: jest.fn().mockResolvedValue([REMOTE_NODE]),
         });
         const pub = makeRedis();
-        const router = new MessageRouter(nodeManager, pub, makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(nodeManager, pub, makeRedis(), new SilentLogger());
         router.attachRoomOwnership({
             isEnabled: () => false,            // disabled → skip peer routing
             getOwner: jest.fn(),               // must NOT be consulted
@@ -133,7 +142,7 @@ describe('owner-routing fail-open (RoomOwnershipService null / disabled)', () =>
             getNodesForChannel: jest.fn().mockResolvedValue([REMOTE_NODE]),
         });
         const pub = makeRedis();
-        const router = new MessageRouter(nodeManager, pub, makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(nodeManager, pub, makeRedis(), new SilentLogger());
         const getOwner = jest.fn();
         router.attachRoomOwnership({ isEnabled: () => true, getOwner, getPeerMessaging: jest.fn() });
 
@@ -163,7 +172,7 @@ describe('peer-route failure fallback (WSG_HINTED_HANDOFF off vs on)', () => {
             getNodesForChannel: jest.fn().mockResolvedValue([REMOTE_NODE]),
         });
         const pub = makeRedis();
-        const router = new MessageRouter(nodeManager, pub, makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(nodeManager, pub, makeRedis(), new SilentLogger());
         const sendToPeer = jest.fn().mockRejectedValue(
             Object.assign(new Error('ECONNRESET'), { code: 'ECONNRESET' }));
         router.attachRoomOwnership(makeRemoteOwnershipSvc(sendToPeer));
@@ -184,7 +193,7 @@ describe('peer-route failure fallback (WSG_HINTED_HANDOFF off vs on)', () => {
                 getClientsForChannel: jest.fn().mockReturnValue(new Set(['local-sub'])),
             });
             const pub = makeRedis();
-            const router = new MessageRouter(nodeManager, pub, makeRedis(), new SilentLogger());
+            const router = createTrackedRouter(nodeManager, pub, makeRedis(), new SilentLogger());
             const broadcastSpy = jest.spyOn(router, 'broadcastToLocalChannel').mockImplementation(() => {});
             const sendToPeer = jest.fn().mockRejectedValue(
                 Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' }));
@@ -211,7 +220,7 @@ describe('peer-route failure fallback (WSG_HINTED_HANDOFF off vs on)', () => {
 
 describe('sendToLocalClient drop paths', () => {
     function makeRouter() {
-        return new MessageRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
+        return createTrackedRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
     }
 
     test('CLOSED socket (readyState=3) → returns false + ticks socket_state drop, never calls send', () => {
@@ -279,7 +288,7 @@ describe('send-admission rejection (lossless frames, WSG_SEND_ADMISSION)', () =>
     });
 
     function makeRouter() {
-        const router = new MessageRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
         const sentErrors = [];
         jest.spyOn(router, 'sendError').mockImplementation((clientId, code, message, details) => {
             sentErrors.push({ clientId, code, message, details });
@@ -349,7 +358,7 @@ describe('send-admission rejection (lossless frames, WSG_SEND_ADMISSION)', () =>
 
 describe('rate-limit-exceeded rejection', () => {
     function makeRouter() {
-        const router = new MessageRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
+        const router = createTrackedRouter(makeNodeManager(), makeRedis(), makeRedis(), new SilentLogger());
         const sentErrors = [];
         jest.spyOn(router, 'sendError').mockImplementation((clientId, code, message, details) => {
             sentErrors.push({ clientId, code, message, details });
