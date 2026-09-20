@@ -1,0 +1,67 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
+import { WorkGraphFullPage } from '../WorkGraphFullPage';
+
+const captured = vi.hoisted(() => ({
+  panel: null as ChatSidePanelRef | null,
+  api: null as ChatSidePanelApi | null,
+}));
+
+vi.mock('../WorkGraphPanel', () => ({
+  ActiveWorkGraphPanel: ({ panel, api }: { panel: ChatSidePanelRef; api: ChatSidePanelApi }) => {
+    captured.panel = panel;
+    captured.api = api;
+    return <div data-testid="authorized-work-graph-panel" />;
+  },
+}));
+
+function renderPath(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/social/work-graph/:personId" element={<WorkGraphFullPage />} />
+        <Route path="/social/chat" element={<div data-testid="chat-route" />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  captured.panel = null;
+  captured.api = null;
+});
+
+describe('standalone Work Graph route', () => {
+  it('translates a direct full-page link into the existing authorized panel contract', () => {
+    renderPath('/social/work-graph/person%3Aada?day=2026-09-19&timezone=America%2FNew_York&selectionKind=edge&selectionId=edge%3A1');
+
+    expect(screen.getByTestId('work-graph-full-page')).toBeInTheDocument();
+    expect(screen.getByTestId('authorized-work-graph-panel')).toBeInTheDocument();
+    expect(captured.panel).toEqual({
+      kind: 'work-graph',
+      id: 'person:ada',
+      params: {
+        day: '2026-09-19',
+        timezone: 'America/New_York',
+        selectionKind: 'edge',
+        selectionId: 'edge:1',
+      },
+    });
+  });
+
+  it('passes malformed links to the panel as disabled invalid state instead of inventing a scope', () => {
+    renderPath('/social/work-graph/person%3Aada?day=not-a-day&timezone=UTC');
+    expect(captured.panel).toEqual({ kind: 'work-graph', id: 'person:ada', params: {} });
+  });
+
+  it('uses panel title and close APIs in the standalone frame', () => {
+    renderPath('/social/work-graph/person%3Aada?day=2026-09-19&timezone=UTC');
+    act(() => captured.api?.setTitle('Ada’s active work'));
+    expect(screen.getByText('Ada’s active work')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(screen.getByTestId('chat-route')).toBeInTheDocument();
+  });
+});

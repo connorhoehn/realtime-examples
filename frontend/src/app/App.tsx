@@ -99,6 +99,7 @@ const RecordingsPage = lazy(() => import('../pages/RecordingsPage').then(m => ({
 const CallsPage = lazy(() => import('../pages/CallsPage').then(m => ({ default: m.CallsPage })));
 const ContactsPage = lazy(() => import('../pages/ContactsPage').then(m => ({ default: m.ContactsPage })));
 const MessagesPage = lazy(() => import('../pages/MessagesPage').then(m => ({ default: m.MessagesPage })));
+const WorkGraphFullPage = lazy(() => import('../work-graph/WorkGraphFullPage').then(m => ({ default: m.WorkGraphFullPage })));
 const SocialPanel = lazy(() => import('../components/SocialPanel').then(m => ({ default: m.SocialPanel })));
 const RoomsPage = lazy(() => import('../pages/RoomsPage').then(m => ({ default: m.RoomsPage })));
 const RoomAdminPage = lazy(() => import('../pages/RoomAdminPage').then(m => ({ default: m.RoomAdminPage })));
@@ -566,6 +567,11 @@ function GatewayDemo({
               <Route path="/social/chat" element={
                 <ErrorBoundary name="Messages">
                   <MessagesPage />
+                </ErrorBoundary>
+              } />
+              <Route path="/social/work-graph/:personId" element={
+                <ErrorBoundary name="WorkGraph">
+                  <WorkGraphFullPage />
                 </ErrorBoundary>
               } />
               {/* The open conversation is in the path, so a chat is a place you
