@@ -1,5 +1,7 @@
 # Active now work graph — Claude Code handoff
 
+**Latest continuation:** Read [the resume checkpoint](ACTIVE-NOW-RESUME-CHECKPOINT.md) first. It supersedes the historical status and heads below. Integration advanced, then stopped on a model-capacity error; audited fixes are now on local main.
+
 Prepared 2026-09-19 from current source and the completed Codex run. The user subsequently requested consolidation, even if unfinished/broken. All five feature branches are now merged into their repositories' **local main checkouts**. Resume there; do not recreate the completed source tickets or merge the historical worker branches again.
 
 ## Outcome and current state

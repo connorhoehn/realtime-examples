@@ -286,3 +286,52 @@ graphs; it does not erase retained private projection data.
 Resume instructions and exact verified integration heads are in
 [the Claude Code handoff](ACTIVE-NOW-CLAUDE-HANDOFF.md). The prior Codex run
 has ended; the unfinished integration work requires continued implementation.
+
+## 2026-09-19 — C1 runtime integration milestone
+
+- Mounted the authenticated `/api/work-graph` router in platform-api's real
+  route tree. Browser identity and organization continue to come only from the
+  verified request context; conversation audiences are resolved from the
+  server-owned membership table.
+- Started the shared-queue projection consumer and work-graph outbox drainer
+  only after event-catalog connection and work-graph table/index provisioning,
+  and registered both in graceful shutdown.
+- Added the HMAC-authenticated platform boundary used by the gateway for
+  authorization/barrier reads and viewer-filtered replay. It uses the existing
+  `service-runtime` `v1` envelope and the shared `wg1` cursor codec; no new token
+  or broker format was introduced.
+- Registered the gateway `work-graph` service against authenticated socket
+  metadata. Snapshot/replay/live handoff uses a platform revision barrier,
+  periodic durable replay, per-batch reauthorization, a one-second policy
+  revalidation safety net, generation fencing, and fail-closed invalidation.
+- Corrected DynamoDB cleanup fields to the provisioned `ttl` attribute, added
+  target and collaboration indexes, stored 30-minute contiguous delta rows,
+  and made current+history grant creation atomic.
+- Installed and consumed locally packed `realtime-modules` and
+  `pipeline-runtime` artifacts. Event declarations are JSON-materialized at
+  registration because event-catalog 0.3.x incorrectly classifies shared
+  schema object references as cycles.
+
+Verification:
+
+- Platform focused suites: 61 tests passed (policy/orchestrator/source mappers,
+  authenticated routes, repository, consumer, and outbox).
+- Gateway production TypeScript build passed with the installed
+  `realtime-modules` artifact.
+- Isolated DynamoDB Local runs at `localhost:18000` under table prefix
+  `active_now_` (separate from shared Tilt state). Provisioning produced an
+  ACTIVE table with all three ACTIVE GSIs and TTL enabled on `ttl`.
+- The opt-in real-DynamoDB integration test passed end-to-end: server-owned
+  source-account join, durable consumer, atomic projection/dedupe/delta/outbox,
+  idempotent redelivery, target lookup, contiguous replay, and outbox publish.
+
+Remaining in this milestone: producer transition hooks, live two-identity
+HTTP/WS revocation tests, and C2 application mounting/ref rendering.
+
+## 2026-09-19 — capacity interruption and audited main checkpoint
+
+The integration coordinator stopped with exit 1: `Selected model is at capacity. Please try a different model.` The queued follow-up did not start. This is not evidence of quota exhaustion. Estimated feature completion is about 65%; full source hooks, C2 mounting, and live multi-user acceptance remain.
+
+Integrated the parent audit fixes on local main: RTM `c75d2c8` + `103c373`, generated output `3a31faa`, gateway `d2c0bf58`. Do not reapply their original worktree commits. Current-main verification: RTM 10 suites / 80 tests plus build/export checks; gateway 4 suites / 39 tests plus production TypeScript build. An obsolete nested RTM installation shadowing the root package was preserved outside source resolution, fixing the gateway test/runtime import failure. Latest producer fixes still need consumer repack/install verification.
+
+Runtime integration changes in app/platform-api remain in their main working trees and must be preserved. The complete current resume state, remaining privacy findings, applied-commit mapping, and execution paths are in [ACTIVE-NOW-RESUME-CHECKPOINT.md](ACTIVE-NOW-RESUME-CHECKPOINT.md). No remote push, cloud deployment, or shared-service restart was performed for this checkpoint.
