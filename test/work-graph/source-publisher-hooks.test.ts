@@ -141,6 +141,18 @@ describe('GatewayWorkGraphSourceHooks', () => {
     expect(JSON.stringify(published)).not.toContain('forged');
   });
 
+  it('labels a channel from its identifier without copying message content', async () => {
+    const { hooks: sourceHooks, requests } = hooks();
+    await sourceHooks.onConversationMessage({
+      id: 'm-channel', clientId: 'client-1', userId: 'user-1',
+      channel: 'room:active-now-browser-room', timestamp: '2026-09-19T15:00:00.000Z',
+      message: 'private draft details',
+    });
+    const published = JSON.parse(requests[0].init.body as string) as AuthenticatedWorkEvent;
+    expect(published.payload).toMatchObject({ safeLabel: '#active-now-browser-room' });
+    expect(JSON.stringify(published)).not.toContain('private draft details');
+  });
+
   it('publishes a document revision only after CRDT snapshot persistence and emits a deletion after metadata removal', async () => {
     const { hooks: sourceHooks, requests } = hooks();
     const metadata = new Map([['doc-1', { documentId: 'doc-1' }]]);

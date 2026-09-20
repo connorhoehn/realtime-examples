@@ -62,6 +62,13 @@ function conversationKind(channel: string): 'dm' | 'channel' {
   return channel.startsWith('chat:dm:') || channel.startsWith('chat:dmg:') ? 'dm' : 'channel';
 }
 
+/** Derive a short label from the server's channel identifier, never message text. */
+function conversationLabel(channel: string): string | undefined {
+  if (conversationKind(channel) === 'dm') return 'Direct message';
+  const name = channel.startsWith('room:') ? channel.slice(5) : channel;
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$/.test(name) ? `#${name}` : undefined;
+}
+
 function documentIdFromChannel(channel: unknown): string | null {
   if (!text(channel) || !channel.startsWith('doc:')) return null;
   const documentId = channel.slice('doc:'.length);
@@ -155,6 +162,7 @@ export class GatewayWorkGraphSourceHooks {
       occurredAt: message.timestamp,
       contributorSubject: identity.sourceSubject,
       membershipVerified: true,
+      safeLabel: conversationLabel(message.channel),
       ...(relatedResource ? { relatedResource } : {}),
     }, this.context(identity));
     if (!mapped.supported) {
@@ -189,6 +197,7 @@ export class GatewayWorkGraphSourceHooks {
       occurredAt: input.occurredAt,
       actorSubject: identity.sourceSubject,
       membershipVerified: true,
+      safeLabel: conversationLabel(input.channel),
     }, this.context(identity));
     if (!mapped.supported) {
       this.fail({ transition: 'conversation-membership', reason: mapped.reason, resourceId: input.channel });
