@@ -238,34 +238,13 @@ COPY src/package*.json ./
 # you thought you fixed. Cost a full debug cycle on 2026-08-29, when
 # ./content was added to distributed-core: root said a23756e5, src/ still
 # said b6f38f57. Repin BOTH, or confirm the image digest actually changed.
-# --no-package-lock works around an npm 10.x bug that fires on certain
-# transitive-dep shapes pulled in by realtime-modules: 'Cannot destructure
-# property package of node.target as it is null'. Per npm's own warning
-# the workaround is a fresh install with no lockfile. node_modules
-# resolves correctly without the lockfile write. 2026-06-08 workaround;
-# safe to remove if/when the Docker image bumps to npm 11+.
-RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --legacy-peer-deps --ignore-scripts --no-package-lock
-# Compile-only devDeps — not added to src/package.json so they don't bloat
-# the runtime install. Pinned to root package.json versions. Includes the
-# transitive deps that src/ imports but doesn't declare (pino, opentelemetry)
-# — needed only for tsc to resolve them under moduleResolution=Node16.
-# --no-package-lock prevents npm from re-resolving the github: deps from the
-# first install (lockfile interaction with --no-save corrupts the tree).
-RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --no-save --no-package-lock --legacy-peer-deps --ignore-scripts \
-      typescript@5.9.3 \
-      @types/node@22.7.9 \
-      @types/ws@^8.18.1 \
-      @types/jsonwebtoken@^9.0.6 \
-      pino@^9.14.0 \
-      @opentelemetry/api@^1.9.1
+# The committed server lockfile includes compile-only dev dependencies.
+# Install one exact graph; production uses the same lock with dev omitted.
+RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 COPY tsconfig.json tsconfig.server.json ./
 COPY src/ ./src/
-# --noCheck skips semantic type checking but still emits JS. The strict check
-# is too sensitive to Node16 moduleResolution + sibling deps' package.json
-# `exports` quirks (service-runtime + event-catalog don't declare an exports
-# map, so subpath imports fail under strict-mode even though they work at
-# runtime). Transpilation is what we actually need.
-RUN npx tsc --project tsconfig.server.json --noCheck && test -f dist/server.js
+# Type errors must fail the image build, not be hidden by transpilation.
+RUN npx tsc --project tsconfig.server.json && test -f dist/server.js
 
 # Stage 3: Production runtime — compiled JS only, no TS toolchain.
 # Named `server-runtime` so `--target server-runtime` builds the gateway
@@ -287,8 +266,7 @@ WORKDIR /app
 COPY src/package*.json ./
 # Runtime install — same github: pins, prod-only. SSH agent forwarding
 # required (distributed-core is a private repo).
-# --no-package-lock: same npm 10.x bug as the server-build stage.
-RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm install --only=production --legacy-peer-deps --ignore-scripts --no-package-lock
+RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm ci --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./
