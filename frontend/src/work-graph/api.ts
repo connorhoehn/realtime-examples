@@ -81,9 +81,9 @@ export interface ComputeSessionUseResult {
   result: { status?: ComputeSessionStatus; cancelled?: boolean };
 }
 
-export type SharingGrantMutationResult = WorkSharingGrant | {
-  grant: WorkSharingGrant;
-  historyGrant?: WorkSharingGrant;
+export type SharingGrantMutationResult = {
+  current: WorkSharingGrant;
+  history?: WorkSharingGrant;
 };
 
 export interface WorkSharingGrant {
@@ -146,6 +146,18 @@ function apiFailure(status: number): WorkGraphApiFailure {
 
 function endpoint(baseUrl: string, path: string): string {
   return `${baseUrl.replace(/\/$/, '')}${path}`;
+}
+
+function peopleSummaries(value: unknown): WorkGraphPeopleSummary[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is WorkGraphPeopleSummary => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) return false;
+    const summary = item as Partial<WorkGraphPeopleSummary>;
+    return typeof summary.personId === 'string'
+      && (summary.sharing === 'active' || summary.sharing === 'historical')
+      && typeof summary.fresh === 'boolean'
+      && typeof summary.updatedAt === 'string';
+  });
 }
 
 const computeStatuses = new Set<ComputeSessionStatus>([
@@ -214,7 +226,9 @@ export function createWorkGraphApiClient({
   }
 
   return {
-    listPeople: (signal?: AbortSignal) => request<WorkGraphPeopleSummary[]>('/api/work-graph/people', { signal }),
+    listPeople: async (signal?: AbortSignal) => peopleSummaries(
+      await request<unknown>('/api/work-graph/people', { signal }),
+    ),
     getGraph: (
       scope: { personId: string; day: string; timezone: string },
       signal?: AbortSignal,
@@ -227,10 +241,14 @@ export function createWorkGraphApiClient({
         { signal },
       );
     },
-    getNode: (id: string, signal?: AbortSignal) =>
-      request<ViewerWorkNode>(`/api/work-graph/nodes/${encodeURIComponent(id)}`, { signal }),
-    getEdge: (id: string, signal?: AbortSignal) =>
-      request<ViewerWorkEdge>(`/api/work-graph/edges/${encodeURIComponent(id)}`, { signal }),
+    getNode: (scope: { personId: string; day: string; timezone: string }, id: string, signal?: AbortSignal) => {
+      const query = new URLSearchParams(scope);
+      return request<ViewerWorkNode>(`/api/work-graph/nodes/${encodeURIComponent(id)}?${query.toString()}`, { signal });
+    },
+    getEdge: (scope: { personId: string; day: string; timezone: string }, id: string, signal?: AbortSignal) => {
+      const query = new URLSearchParams(scope);
+      return request<ViewerWorkEdge>(`/api/work-graph/edges/${encodeURIComponent(id)}?${query.toString()}`, { signal });
+    },
     exchangeAction: async (body: { target: WorkReferenceTarget; capability: WorkGraphCapability }) => {
       const value = await request<unknown>('/api/work-graph/actions', {
         method: 'POST', body: JSON.stringify(body),
@@ -246,7 +264,7 @@ export function createWorkGraphApiClient({
     createSharingGrant: (body: CreateSharingGrantRequest) => request<SharingGrantMutationResult>('/api/work-graph/sharing-grants', {
       method: 'POST', body: JSON.stringify(body),
     }),
-    updateSharingGrant: (id: string, body: UpdateSharingGrantRequest) => request<SharingGrantMutationResult>(
+    updateSharingGrant: (id: string, body: UpdateSharingGrantRequest) => request<WorkSharingGrant>(
       `/api/work-graph/sharing-grants/${encodeURIComponent(id)}`,
       { method: 'PATCH', body: JSON.stringify(body) },
     ),

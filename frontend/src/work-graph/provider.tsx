@@ -25,7 +25,15 @@ export function WorkGraphProvider({
   useWorkGraphHook,
   children,
 }: WorkGraphProviderProps) {
-  const transport = useMemo(() => createWorkGraphTransport(api, gateway), [api, gateway]);
+  // GatewayContext also carries connection status and session metadata, so its
+  // wrapper object changes on ordinary socket traffic. A graph handshake must
+  // not restart for those unrelated changes: only the two methods used by the
+  // transport are dependencies.
+  const { send, onMessage } = gateway;
+  const transport = useMemo(
+    () => createWorkGraphTransport(api, { send, onMessage }),
+    [api, send, onMessage],
+  );
   const result = useWorkGraphHook({ scope, transport, enabled });
   return <WorkGraphContext.Provider value={result}>{children}</WorkGraphContext.Provider>;
 }

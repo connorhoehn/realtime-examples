@@ -9,7 +9,7 @@
 // its own provider to add kinds; these are the two every deployment has.
 
 import { createGraphPanelRenderer, type GraphPanelData } from '@connorhoehn/ui-components/graph';
-import { createRunPanelRenderer, parseRunPanelId, sidePanelToSearch, type AgentRunResult, type ChatSidePanelRef, type ChatSidePanelRenderers } from '@connorhoehn/ui-components/social';
+import { createRunPanelRenderer, parseRunPanelId, sidePanelToSearch, type AgentRunResult, type ChatSidePanelRef, type ChatSidePanelRenderer, type ChatSidePanelRenderers } from '@connorhoehn/ui-components/social';
 import { ChatSideDocument } from '../components/social/ChatSideDocument';
 import ChatSidePipeline from '../components/social/ChatSidePipeline';
 import { conversationPath } from './conversationPath';
@@ -29,6 +29,8 @@ export interface AppSidePanelRendererOptions {
   onOpenDocument?: (documentId: string) => void;
   /** Open a finished run's result — a panel beside the chat, a document, a link. */
   onOpenResult?: (result: AgentRunResult) => void;
+  /** The authenticated live work graph; kept injectable so this registry stays presentation-only. */
+  workGraphRenderer?: ChatSidePanelRenderer;
 }
 
 /** Where a graph panel's data lives: the panel id, percent-encoded, under the dispatcher's panels route. */
@@ -59,7 +61,7 @@ export function dmPathFor(userId: string): string {
  * no profile-by-id route (`/social/profile` is your own), so the graph's
  * people offer Message and not Open.
  */
-export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me = '', commandFor, onOpenDocument, onOpenResult }: AppSidePanelRendererOptions): ChatSidePanelRenderers {
+export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me = '', commandFor, onOpenDocument, onOpenResult, workGraphRenderer }: AppSidePanelRendererOptions): ChatSidePanelRenderers {
   return {
     document: (panel, api) => (
       <ChatSideDocument documentId={panel.id} onClose={api.close} frameless onTitleChange={api.setTitle} />
@@ -99,6 +101,7 @@ export function buildAppSidePanelRenderers({ apiBaseUrl, idToken, navigate, me =
         onOpenNode={(pipelineId) => navigate(pipelinePagePath(pipelineId))}
       />
     ),
+    ...(workGraphRenderer ? { 'work-graph': workGraphRenderer } : {}),
   };
 }
 

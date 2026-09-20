@@ -335,3 +335,99 @@ The integration coordinator stopped with exit 1: `Selected model is at capacity.
 Integrated the parent audit fixes on local main: RTM `c75d2c8` + `103c373`, generated output `3a31faa`, gateway `d2c0bf58`. Do not reapply their original worktree commits. Current-main verification: RTM 10 suites / 80 tests plus build/export checks; gateway 4 suites / 39 tests plus production TypeScript build. An obsolete nested RTM installation shadowing the root package was preserved outside source resolution, fixing the gateway test/runtime import failure. Latest producer fixes still need consumer repack/install verification.
 
 Runtime integration changes in app/platform-api remain in their main working trees and must be preserved. The complete current resume state, remaining privacy findings, applied-commit mapping, and execution paths are in [ACTIVE-NOW-RESUME-CHECKPOINT.md](ACTIVE-NOW-RESUME-CHECKPOINT.md). No remote push, cloud deployment, or shared-service restart was performed for this checkpoint.
+
+## 2026-09-19 — resumed C1/C2 and real adversarial verification
+
+- Installed the audited RTM tarball from current main into the gateway,
+  platform-api, and frontend using the package alias explicitly; verified that
+  Node resolves the root installation rather than the retired nested copy.
+- Wired authenticated gateway chat, membership, and CRDT transition hooks to
+  synchronous HMAC ingestion, and integrated AWS cloud/local compute lifecycle
+  producers plus startup/session reconciliation. Platform pipeline/meeting
+  producers now persist organization attribution and reconcile startup state.
+- Integrated the real Messages page provider, `Active now` people entry,
+  split/full graph state, sharing controls, message node/edge references,
+  per-reader resolution, and a standalone `/social/work-graph/:personId`
+  route. Drafts remain in the mounted composer during split/full changes.
+- Corrected the replay boundary contract: the gateway intentionally requests
+  1,001 batches to detect truncation, so the platform repository now accepts
+  that sentinel limit rather than returning a 500.
+- Added a gated real HTTP/WS adversarial suite against isolated DynamoDB Local
+  (`localhost:18000`, `active_now_`). It starts the actual platform Express app,
+  exercises the actual gateway platform client/subscription service, and uses
+  distinct owner, reader, same-org outsider, and cross-org identities.
+
+Verified by the real suite: valid signed producer ingestion; denial of a
+signed producer claiming a conflicting durable source account; owner and
+recipient reads; same/cross-org non-disclosure; edge-with-hidden-endpoints
+suppression; live-only grants denied for a historical day; reader-specific
+reference resolution; read-to-control non-escalation; mutation replay across
+the HTTP snapshot/WS subscribe race; expired cursor rejection; immediate
+sharing revocation invalidation; post-revocation HTTP/reference denial; and
+active stream invalidation when platform authorization becomes unavailable.
+The suite passes with `WORK_GRAPH_REAL_HTTP=true` against the isolated real
+storage namespace. No shared service, Chrome session, cloud resource, or
+remote branch was changed.
+
+Remaining after this milestone: finish and wire source-owned compute
+capability sessions, commit/package current generated artifacts, run complete
+cross-repository builds/typechecks, and perform isolated browser acceptance.
+
+## 2026-09-19 — local integration acceptance and installed-artifact gate
+
+- Completed source-owned compute observe/control sessions in platform-api and
+  the AWS middleware. Session open/use now rechecks the accepted capability,
+  target, requester, expiry, source authorization, and cancellation signal;
+  grant/source-policy changes cancel already-open sessions and delayed use is
+  denied. Platform commits are `90f769e` and `874b732`; AWS is `5ff0fd06`.
+- Corrected the shared cursor limit in realtime-modules so a valid signed
+  viewer/org/person/day/timezone/policy cursor is not rejected by the generic
+  128-byte resource-ID limit. Current RTM is `4aa5cba`; its focused regression
+  tests and build/export checks pass.
+- Repacked RTM from that head and installed it into the gateway, frontend, and
+  platform-api. SHA-256 is
+  `850b084c27be42c802eca9118183d982bcac61a23380cea4b7ebf066d364e5fe`.
+  A recursive comparison of every packaged file (excluding npm's additional
+  dependency directory) matches the tarball in all three consumers. The
+  frontend UI artifact likewise matches exactly; its SHA-256 is
+  `97cd71dbf5aba148ee07a5df3d02e8e90b44e909f8b2dcc041f6d57b7811eb99`.
+- Fixed a runtime provider loop found only in the real browser: gateway socket
+  traffic replaced the context wrapper, which recreated the work-graph
+  transport and restarted the snapshot effect indefinitely. The provider now
+  depends on stable `send`/`onMessage` functions, with a regression test.
+- Made live invalidation preserve grant lifecycle semantics: paused, stopped
+  or missing, expired, and unavailable authorization now remain distinct from
+  a generic policy-revision fence. The real revocation test uses explicit
+  post-commit revalidation to avoid conflating that proof with the independent
+  fast-poll policy race; the source-outage case still uses live polling.
+
+Final local evidence from installed artifacts:
+
+- Actual platform Express app + actual gateway client/subscription service +
+  isolated DynamoDB Local: the two-identity adversarial suite passes. It covers
+  producer/account joins, same- and cross-org denial, hidden endpoints/edges,
+  historical-day denial for live-only grants, recipient-specific node/edge
+  references, read-to-control denial, capability acceptance and cancellation,
+  snapshot/subscription replay, expired cursors, pause revocation, post-pause
+  graph/session/reference denial, and authorization-outage invalidation.
+- Isolated Chromium against Vite `24179`, gateway `28080`, platform `23001`,
+  Redis `16380`, and DynamoDB Local `18000`: 1/1 acceptance passed. Two browser
+  identities see the exact `Active now` entry and authorized shared graph;
+  an actual graph node renders; split/full/split preserves composer draft,
+  selection, and URL-safe graph state; no work-graph HTTP request fails.
+- Gateway production build passed; 5 focused unit suites / 47 tests passed,
+  and the gated real HTTP/WS suite passed separately.
+- Frontend production build passed, including emitted `MessagesPage`,
+  `WorkGraphPanel`, full-view, and compute-session chunks. The final focused
+  run passed 13 files / 54 tests; the broader work-graph/MessagesPage run passed
+  24 files / 163 tests.
+- Platform production build passed. The final explicit repository/routes/
+  consumer/outbox/policy/source run passed 10 suites / 71 tests; the broader
+  focused run passed 9 suites / 83 tests. AWS middleware production build
+  passed. RTM's current focused cursor validation passed and all 29 exported
+  subpaths verified; its full 105-suite / 1,328-test assertion run was green,
+  although Jest retained a pre-existing open handle after reporting results.
+
+The feature flag remains off by default. No shared Tilt/Chrome/service was
+restarted, and no cloud deployment, package publication, remote push, or
+production data migration was performed.

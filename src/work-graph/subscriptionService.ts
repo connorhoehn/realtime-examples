@@ -343,6 +343,31 @@ export class WorkGraphSubscriptionService {
     await Promise.all(matches.map((state) => this.invalidateAndClose(state, reason)));
   }
 
+  /**
+   * Periodic safety net for policy changes that do not coincide with a graph
+   * mutation. The platform remains the decision point; this only closes stale
+   * generations promptly when a grant, membership, or source ACL is revoked.
+   */
+  async revalidateAll(): Promise<void> {
+    await Promise.all([...this.activeByClient.values()].map(async (state) => {
+      if (!this.isCurrent(state)) return;
+      let access: WorkGraphAccessDecision;
+      try {
+        access = await this.options.authorization.authorize(state.viewer, state.query);
+      } catch {
+        await this.invalidateAndClose(state, 'source-authorization-unavailable');
+        return;
+      }
+      if (!this.isCurrent(state)) return;
+      const now = this.now();
+      if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
+        await this.invalidateAndClose(state, denyReason(access, now));
+      } else if (access.policyRevision !== state.scope.policyRevision) {
+        await this.invalidateAndClose(state, 'policy-changed');
+      }
+    }));
+  }
+
   getStats(): { activeSubscriptions: number; enabled: boolean } {
     return { activeSubscriptions: this.activeByClient.size, enabled: this.enabled };
   }

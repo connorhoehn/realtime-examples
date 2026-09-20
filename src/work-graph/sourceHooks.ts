@@ -168,11 +168,14 @@ export class GatewayWorkGraphSourceHooks {
   async onConversationMembership(input: {
     channel: string;
     actorUserId: string;
+    actorClientId?: string;
     targetUserId: string;
     lifecycle: 'membership-added' | 'membership-removed';
     occurredAt: string;
   }): Promise<void> {
-    const identity = await this.options.identities.resolveUser(input.actorUserId);
+    const identity = input.actorClientId
+      ? await this.options.identities.resolveClient(input.actorClientId)
+      : await this.options.identities.resolveUser(input.actorUserId);
     if (!identity) {
       const reason = 'source-identity-unmapped';
       this.fail({ transition: 'conversation-membership', reason, resourceId: input.channel });
@@ -287,6 +290,7 @@ export class GatewayWorkGraphSourceHooks {
             await this.onConversationMembership({
               channel,
               actorUserId,
+              actorClientId: clientId,
               targetUserId: member.userId,
               lifecycle,
               occurredAt: lifecycle === 'membership-added' ? member.addedAt : member.removedAt,

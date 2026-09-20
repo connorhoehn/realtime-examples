@@ -7,6 +7,46 @@ import type { WorkGraphComponentProps } from '../contracts';
 const scope = { viewerId: 'reader', personId: 'owner', day: '2026-09-19', timezone: 'UTC' };
 
 describe('shared work graph rendering', () => {
+  it('keeps the graph transport stable when only gateway session metadata changes', () => {
+    const send = vi.fn();
+    const onMessage = vi.fn(() => vi.fn());
+    const api = { getGraph: vi.fn() } as never;
+    const transports: unknown[] = [];
+    const graph = {
+      scope: { personId: 'owner', day: '2026-09-19', timezone: 'UTC' },
+      subscriptionGeneration: 'generation',
+      nodes: {}, edges: {}, sources: {}, status: 'ready' as const,
+    };
+    const useWorkGraphHook = vi.fn((options: { transport: unknown }) => {
+      transports.push(options.transport);
+      return { graph, status: 'ready' as const, error: null, retry: vi.fn() };
+    });
+    const view = render(
+      <WorkGraphProvider
+        scope={scope}
+        api={api}
+        gateway={{ send, onMessage }}
+        useWorkGraphHook={useWorkGraphHook as never}
+      >
+        <div />
+      </WorkGraphProvider>,
+    );
+
+    view.rerender(
+      <WorkGraphProvider
+        scope={scope}
+        api={api}
+        gateway={{ send, onMessage, connectionState: 'connected' } as never}
+        useWorkGraphHook={useWorkGraphHook as never}
+      >
+        <div />
+      </WorkGraphProvider>,
+    );
+
+    expect(transports).toHaveLength(2);
+    expect(transports[1]).toBe(transports[0]);
+  });
+
   it.each([
     ['split', WorkGraphView],
     ['full', WorkGraphFullPageView],

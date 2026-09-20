@@ -69,9 +69,21 @@ describe('work graph API client', () => {
     const fetchImpl = vi.fn().mockResolvedValue(response({ secret: 'must not surface' }, status));
     const api = createWorkGraphApiClient({ baseUrl: '', getAccessToken: () => 'token', fetchImpl });
 
-    const rejected = api.getNode('opaque');
+    const rejected = api.getNode({ personId: 'owner', day: '2026-09-19', timezone: 'UTC' }, 'opaque');
     await expect(rejected).rejects.toMatchObject({ failure, status });
     await expect(rejected).rejects.not.toThrow('must not surface');
+  });
+
+  it('binds node and edge detail requests to the same person/day/timezone scope', async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(response({ id: 'opaque' })));
+    const api = createWorkGraphApiClient({ baseUrl: '', getAccessToken: () => 'token', fetchImpl });
+    const scope = { personId: 'owner', day: '2026-09-19', timezone: 'America/New_York' };
+    await api.getNode(scope, 'node/1');
+    await api.getEdge(scope, 'edge/1');
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      '/api/work-graph/nodes/node%2F1?personId=owner&day=2026-09-19&timezone=America%2FNew_York',
+      '/api/work-graph/edges/edge%2F1?personId=owner&day=2026-09-19&timezone=America%2FNew_York',
+    ]);
   });
 
   it('does not issue an unauthenticated request', async () => {

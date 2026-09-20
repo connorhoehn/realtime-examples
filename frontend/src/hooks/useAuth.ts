@@ -187,11 +187,16 @@ function mintDevIdentitySub(
   last: string,
 ): { token: string; email: string } {
   const email = `${first.toLowerCase()}.${last.toLowerCase()}@local.dev`;
+  // Tenant-aware local APIs require the same organization claim as production
+  // JWTs. Isolated browser runs can choose a namespace without changing the
+  // stable per-person development subject.
+  const organizationId = import.meta.env.VITE_DEV_ORGANIZATION_ID || 'dev-org';
   const payload = btoa(JSON.stringify({
     sub,
     email,
     given_name: first,
     family_name: last,
+    org_id: organizationId,
     exp: 9999999999,
   })).replace(/=/g, '');
   const token = `eyJhbGciOiJub25lIn0.${payload}.dev`;

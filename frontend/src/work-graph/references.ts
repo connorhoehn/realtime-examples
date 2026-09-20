@@ -57,7 +57,7 @@ function referenceKey(reference: WorkReference): string {
   ]);
 }
 
-function isWorkReference(value: unknown): value is WorkReference {
+export function isWorkReference(value: unknown): value is WorkReference {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const ref = value as Partial<WorkReference>;
   return ref.version === 1
@@ -68,4 +68,9 @@ function isWorkReference(value: unknown): value is WorkReference {
     && typeof ref.target === 'object'
     && (ref.target.kind === 'node' || ref.target.kind === 'edge')
     && typeof ref.target.id === 'string';
+}
+
+export function workReferencesFromMetadata(metadata: Record<string, unknown> | undefined): WorkReference[] {
+  if (!Array.isArray(metadata?.workReferences)) return [];
+  return metadata.workReferences.filter(isWorkReference).slice(0, 100);
 }

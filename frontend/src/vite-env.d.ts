@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_PLATFORM_API_URL: string;
   readonly VITE_PIPELINE_SOURCE: string;
   readonly VITE_DEV_BYPASS_AUTH: string;
+  readonly VITE_DEV_ORGANIZATION_ID?: string;
   readonly VITE_VIDEO_ENDPOINT: string;
 }
 

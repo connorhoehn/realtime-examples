@@ -135,6 +135,13 @@ import {
   dmChatChannelFor, dmChannelMembers, isDmChatChannel, isHashedDmGroupChannel,
 } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
+import { ActiveWorkGraphPanel } from '../work-graph/WorkGraphPanel';
+import { WorkGraphWorkspaceProvider, useWorkGraphWorkspace } from '../work-graph/workspace';
+import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-graph/api';
+import { workGraphPanelRef } from '../chat/workGraphPanel';
+import { MessageWorkReferences } from '../work-graph/MessageWorkReferences';
+import { authorizedOpenCapability, workGraphDrilldownDestination } from '../work-graph/drilldowns';
+import type { WorkReference, WorkReferenceResolution } from '../work-graph/contracts';
 
 /**
  * A card only this viewer sees — a `visibility: 'private'` command outcome
@@ -301,6 +308,17 @@ export { conversationPath };
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
 
+function localCalendarDay(timezone: string, now = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now);
+  const value = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${value.year}-${value.month}-${value.day}`;
+}
+
 
 /**
  * The conversation page, under the two registries its body reads: the slash
@@ -339,6 +357,7 @@ export function MessagesPage() {
         else if (result.kind === 'document') openSidePanel({ kind: 'document', id: result.documentId });
         else window.open(result.href, '_blank', 'noopener,noreferrer');
       },
+      workGraphRenderer: (panel, api) => <ActiveWorkGraphPanel panel={panel} api={api} />,
     }),
     [identity.idToken, identity.userId, navigate, commandFor, openSidePanel],
   );
@@ -352,9 +371,11 @@ export function MessagesPage() {
           page means the margin and the card share what they know.
           `SuggestionModeProvider` yields to this one when it finds it. */}
       <SuggestionModeProvider user={{ id: identity.userId, name: identity.displayName }}>
-        <ChatSidePanelProvider renderers={renderers}>
-          <MessagesPageBody />
-        </ChatSidePanelProvider>
+        <WorkGraphWorkspaceProvider>
+          <ChatSidePanelProvider renderers={renderers}>
+            <MessagesPageBody />
+          </ChatSidePanelProvider>
+        </WorkGraphWorkspaceProvider>
       </SuggestionModeProvider>
     </ChatCommandProvider>
   );
@@ -363,6 +384,19 @@ export function MessagesPage() {
 function MessagesPageBody() {
   const identity = useIdentityContext();
   const gateway = useGateway();
+  const workGraphWorkspace = useWorkGraphWorkspace();
+  const workGraphApi = useMemo(() => createWorkGraphApiClient({
+    baseUrl: PLATFORM_API_URL,
+    getAccessToken: () => identity.idToken,
+  }), [identity.idToken]);
+  const [workGraphPeople, setWorkGraphPeople] = useState<WorkGraphPeopleSummary[]>([]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void workGraphApi.listPeople(controller.signal)
+      .then(setWorkGraphPeople)
+      .catch(() => { if (!controller.signal.aborted) setWorkGraphPeople([]); });
+    return () => controller.abort();
+  }, [workGraphApi]);
   const people = usePeopleDirectory();
   const { conversations, patchConversation, error: conversationsError, refresh } = useConversations(identity.idToken);
   // Teams and their channels. A channel is a room, so it would otherwise
@@ -1244,10 +1278,18 @@ function MessagesPageBody() {
   // AFTER a fetch, and a snapshot taken when the command was sent would put
   // back whatever the URL said then.
   const openSidePanel = useCallback((panel: ChatSidePanelRef) => {
-    setSearchParams((prev) => sidePanelToSearch(panel, prev));
+    setSearchParams((prev) => {
+      const next = sidePanelToSearch(panel, prev);
+      if (panel.kind !== 'work-graph') next.delete('workGraphFull');
+      return next;
+    });
   }, [setSearchParams]);
   const closeSidePanel = useCallback(() => {
-    setSearchParams((prev) => sidePanelToSearch(null, prev));
+    setSearchParams((prev) => {
+      const next = sidePanelToSearch(null, prev);
+      next.delete('workGraphFull');
+      return next;
+    });
   }, [setSearchParams]);
   const openDocument = useCallback((documentId: string) => openSidePanel({ kind: 'document', id: documentId }), [openSidePanel]);
   /** A finished run's "Open": a panel opens beside, a document opens as one, a link leaves. */
@@ -1460,20 +1502,29 @@ function MessagesPageBody() {
   // "online" — it is the difference between someone you can message and
   // someone you can join.
   const activeNow = useMemo(
-    () =>
-      people
-        .filter((p) => p.online)
+    () => {
+      const sharing = new Map(workGraphPeople.map((summary) => [summary.personId, summary]));
+      return people
+        .filter((p) => p.online || sharing.has(p.userId))
         .map((p) => {
           const call = hangout?.inCallUserCalls.get(p.userId);
+          const sharedWork = sharing.get(p.userId);
           return {
             userId: p.userId,
             displayName: p.displayName,
             avatarUrl: p.avatarUrl,
             inCall: !!call,
-            ...(call ? { activity: 'In a call' } : {}),
+            ...(call
+              ? { activity: 'In a call' }
+              : sharedWork?.fresh
+                ? { activity: 'Sharing work now' }
+                : sharedWork
+                  ? { activity: 'Shared work' }
+                  : {}),
           };
-        }),
-    [people, hangout],
+        });
+    },
+    [people, hangout, workGraphPeople],
   );
 
   // A `room:` conversation is a PLACE, not a set of people: you enter it
@@ -1903,6 +1954,10 @@ function MessagesPageBody() {
   }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
 
   const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
+    const outboundExtra = workGraphWorkspace.pendingReferences.length > 0
+      ? { ...(extra ?? {}), workReferences: workGraphWorkspace.pendingReferences }
+      : extra;
+    workGraphWorkspace.clearReferences();
     const parsed = parseChatCommand(content, commands);
     if (parsed) {
       setReplyTo(null);
@@ -1913,19 +1968,19 @@ function MessagesPageBody() {
       // for those — see `commandArgumentFromMessageDocuments`'s own comment
       // for why a menu pick and a mention pick otherwise land differently.
       const argument = command?.argument
-        ?? commandArgumentFromMessageDocuments(parsed.argumentText, extra?.documents as Array<{ id: string; label: string }> | undefined);
+        ?? commandArgumentFromMessageDocuments(parsed.argumentText, outboundExtra?.documents as Array<{ id: string; label: string }> | undefined);
       void runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
-        .then((outcome) => { if (outcome) postOutcome(outcome, content, extra); })
+        .then((outcome) => { if (outcome) postOutcome(outcome, content, outboundExtra); })
         .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
       return;
     }
     // The quote rides `metadata.replyTo`, which DdbChatStore persists and
     // replays verbatim — so a reply keeps its context through history and a
     // reload, with no second store to reconcile.
-    chat.send(content, replyTo ? { ...(extra ?? {}), replyTo } : extra);
+    chat.send(content, replyTo ? { ...(outboundExtra ?? {}), replyTo } : outboundExtra);
     setReplyTo(null);
     window.setTimeout(refresh, 800);
-  }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast]);
+  }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast, workGraphWorkspace]);
 
   // An argument pick that IS the command (`/open <document>`): the composer
   // has cleared the draft and nothing goes through `onSend`.
@@ -2524,6 +2579,15 @@ function MessagesPageBody() {
   const sidePanelIsWhiteboard = !!sidePanel
     && sidePanel.kind === 'document'
     && isWhiteboardDocument(docsDomain?.documents.find((d) => d.id === sidePanel.id));
+  const workGraphExpanded = sidePanel?.kind === 'work-graph' && searchParams.get('workGraphFull') === '1';
+  const toggleWorkGraphExpanded = useCallback(() => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      if (next.get('workGraphFull') === '1') next.delete('workGraphFull');
+      else next.set('workGraphFull', '1');
+      return next;
+    });
+  }, [setSearchParams]);
 
   // Closing the board, or swapping it for a written document, puts the thread
   // back. Without this a page document would inherit a whiteboard's full
@@ -2547,8 +2611,12 @@ function MessagesPageBody() {
       subtitle={activeChannel ? `in #${nameOfChannel(activeChannel)}` : undefined}
       // Only a board offers this: a written document beside a thread is the
       // point of a written document, and there is nothing to expand away from.
-      expanded={boardExpanded}
-      onToggleExpanded={sidePanelIsWhiteboard ? () => setBoardExpanded((v) => !v) : undefined}
+      expanded={boardExpanded || workGraphExpanded}
+      onToggleExpanded={sidePanelIsWhiteboard
+        ? () => setBoardExpanded((v) => !v)
+        : sidePanel.kind === 'work-graph'
+          ? toggleWorkGraphExpanded
+          : undefined}
       onOpenFullPage={
         sidePanel.kind === 'document'
           ? (p) => navigate(`/documents/${p.id}`)
@@ -2556,11 +2624,36 @@ function MessagesPageBody() {
             ? (p) => { const path = runPanelFullPagePath(p); if (path) navigate(path); }
             : sidePanel.kind === 'pipeline'
               ? (p) => { const path = pipelinePanelFullPagePath(p); if (path) navigate(path); }
+              : sidePanel.kind === 'work-graph'
+                ? toggleWorkGraphExpanded
               : undefined
       }
       data-testid="chat-side-panel"
     />
   ) : null;
+
+  const selectMessageWorkReference = useCallback((reference: WorkReference) => {
+    openSidePanel(workGraphPanelRef({
+      personId: reference.personId,
+      day: reference.day,
+      timezone: reference.timezone,
+      selection: reference.target,
+    }));
+  }, [openSidePanel]);
+  const openMessageWorkReference = useCallback(async (resolution: WorkReferenceResolution) => {
+    if (resolution.state !== 'available') return;
+    const capability = authorizedOpenCapability(
+      resolution.reference.target,
+      resolution.node ? [resolution.node] : [],
+      resolution.edge ? [resolution.edge] : [],
+    );
+    if (!capability) return;
+    const destination = workGraphDrilldownDestination(await workGraphApi.exchangeAction({
+      target: resolution.reference.target,
+      capability,
+    }));
+    if (destination) navigate(destination.path);
+  }, [navigate, workGraphApi]);
 
   return (
     // The app shell is min-height:100vh, so `h-full` here resolved to
@@ -2670,7 +2763,14 @@ function MessagesPageBody() {
                 {!sections.isCollapsed('Active now') && <ActivePeopleGrid
                   people={activeNow}
                   maxVisible={8}
-                  onSelectPerson={(userId) => { void handlePick([userId]); }}
+                  onSelectPerson={(userId) => {
+                    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+                    openSidePanel(workGraphPanelRef({
+                      personId: userId,
+                      day: localCalendarDay(timezone),
+                      timezone,
+                    }));
+                  }}
                   data-testid="rail-active-now"
                 />}
               </div>
@@ -2784,6 +2884,8 @@ function MessagesPageBody() {
             {sidePane}
           </div>
         ) : activeChannel ? (
+          <div className="relative flex min-h-0 flex-1" data-testid={workGraphExpanded ? 'work-graph-full-view' : undefined}>
+          <div className={`flex min-h-0 w-full flex-1 ${workGraphExpanded ? 'invisible pointer-events-none' : ''}`}>
           <SplitPane
             data-testid="chat-split"
             dividerLabel="Resize conversation and document"
@@ -3181,6 +3283,14 @@ function MessagesPageBody() {
                     onManageRecordingExpiry={setExpiryRecordingId}
                     recordingStatus={recordingCards.statusFor}
                     onOpenDocument={openDocument}
+                    renderMessageReferences={(message) => (
+                      <MessageWorkReferences
+                        metadata={message.metadata}
+                        api={workGraphApi}
+                        onSelect={selectMessageWorkReference}
+                        onOpen={(resolution) => { void openMessageWorkReference(resolution); }}
+                      />
+                    )}
                     // Threading in CHANNELS, not in DMs — which is the split
                     // Teams makes, and for the same reason: a channel is many
                     // conversations sharing one room, and a DM is one.
@@ -3276,16 +3386,29 @@ function MessagesPageBody() {
                           // message, so the control lives in the composer's
                           // toolbar with attach and emoji — not as a loose
                           // pill under it. Offered only where documents exist.
-                          toolbarExtras={docsDomain ? (
-                            <IconButton
-                              aria-label="Share a document"
-                              title="Share a document"
-                              variant="ghost"
-                              size="sm"
-                              icon={<DocumentIcon size={14} />}
-                              onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
-                              data-testid="share-document-open"
-                            />
+                          toolbarExtras={(docsDomain || workGraphWorkspace.pendingReferences.length > 0) ? (
+                            <>
+                              {workGraphWorkspace.pendingReferences.length > 0 && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={workGraphWorkspace.clearReferences}
+                                  title="Remove work references from this draft"
+                                  data-testid="draft-work-references"
+                                >
+                                  {workGraphWorkspace.pendingReferences.length} work {workGraphWorkspace.pendingReferences.length === 1 ? 'reference' : 'references'}
+                                </Button>
+                              )}
+                              {docsDomain && <IconButton
+                                aria-label="Share a document"
+                                title="Share a document"
+                                variant="ghost"
+                                size="sm"
+                                icon={<DocumentIcon size={14} />}
+                                onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
+                                data-testid="share-document-open"
+                              />}
+                            </>
                           ) : undefined}
                         />
                       </div>
@@ -3373,8 +3496,15 @@ function MessagesPageBody() {
               </WrappedConversationSurface>
               </>
                 }
-            secondary={sidePane}
+            secondary={workGraphExpanded ? null : sidePane}
           />
+          </div>
+          {workGraphExpanded && (
+            <div className="absolute inset-0 flex min-h-0 flex-col bg-surface" data-testid="work-graph-full-panel">
+              {sidePane}
+            </div>
+          )}
+          </div>
         ) : (
           <div
             className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"

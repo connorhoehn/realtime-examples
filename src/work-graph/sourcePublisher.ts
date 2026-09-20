@@ -4,6 +4,7 @@ import {
   validateAuthenticatedWorkEvent,
   type AuthenticatedWorkEvent,
 } from '@connorhoehn/realtime-modules/work-graph';
+import type { WorkGraphSourceOutbox } from './sourceOutbox';
 
 export interface WorkGraphSourcePublisherLogger {
   warn?(message: string, fields?: Record<string, unknown>): void;
@@ -21,6 +22,7 @@ export interface GatewayWorkGraphSourcePublisherOptions {
   logger?: WorkGraphSourcePublisherLogger;
   retryDelaysMs?: readonly number[];
   sleep?: (milliseconds: number) => Promise<void>;
+  outbox?: WorkGraphSourceOutbox;
 }
 
 export class WorkGraphSourcePublishError extends Error {
@@ -75,13 +77,23 @@ export class GatewayWorkGraphSourcePublisher {
     if (!this.credentialId) throw new Error('GatewayWorkGraphSourcePublisher: credentialId is required');
   }
 
-  async publish(event: AuthenticatedWorkEvent): Promise<void> {
+  private validate(event: AuthenticatedWorkEvent): void {
     if (!isWithinWorkGraphEventLimit(event) || !validateAuthenticatedWorkEvent(event).ok) {
       throw new WorkGraphSourcePublishError(event?.eventId ?? 'invalid-event', 0, undefined, new Error('invalid-work-graph-event'));
     }
     if (event.producer.serviceId !== SERVICE_ID || event.producer.credentialId !== this.credentialId) {
       throw new WorkGraphSourcePublishError(event.eventId, 0, undefined, new Error('gateway-producer-identity-mismatch'));
     }
+  }
+
+  async publish(event: AuthenticatedWorkEvent): Promise<void> {
+    this.validate(event);
+    await this.options.outbox?.put(event);
+    await this.deliver(event);
+    await this.options.outbox?.remove(event.eventId);
+  }
+
+  private async deliver(event: AuthenticatedWorkEvent): Promise<void> {
 
     let lastStatus: number | undefined;
     let lastError: unknown;
@@ -126,6 +138,24 @@ export class GatewayWorkGraphSourcePublisher {
       source: event.source,
     });
     throw error;
+  }
+
+  async drainOnce(limit = 25): Promise<{ delivered: number; retained: number }> {
+    if (!this.options.outbox) return { delivered: 0, retained: 0 };
+    const events = await this.options.outbox.list(limit);
+    let delivered = 0;
+    let retained = 0;
+    for (const event of events) {
+      try {
+        this.validate(event);
+        await this.deliver(event);
+        await this.options.outbox.remove(event.eventId);
+        delivered += 1;
+      } catch {
+        retained += 1;
+      }
+    }
+    return { delivered, retained };
   }
 }
 

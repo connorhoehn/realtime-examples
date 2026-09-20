@@ -192,6 +192,14 @@ import { createIdempotencyCache } from './services/idempotency-cache';
 import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
 import { InMemoryFeatureFlagStore } from './feature-flags/InMemoryFeatureFlagStore';
 import { CapabilityService } from './realtime-fanout/capability-service';
+import {
+    PlatformWorkGraphClient,
+    WorkGraphCursorCodec,
+    WorkGraphSubscriptionService,
+} from './work-graph';
+import { GatewayWorkGraphSourcePublisher } from './work-graph/sourcePublisher';
+import { GatewayWorkGraphSourceHooks, type GatewayWorkGraphIdentity } from './work-graph/sourceHooks';
+import { DdbWorkGraphSourceOutbox } from './work-graph/sourceOutbox';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -988,6 +996,65 @@ class DistributedWebSocketServer {
                 // broken chat.
                 ...(this._readReceiptsStore ? { readReceiptStore: this._readReceiptsStore } : {}),
             });
+            if (process.env.ACTIVE_NOW_WORK_GRAPH_ENABLED === 'true') {
+                const serviceAuthSecret = (process.env.SERVICE_AUTH_SECRET || '').trim();
+                const credentialId = (process.env.WORK_GRAPH_GATEWAY_CREDENTIAL_ID || '').trim();
+                if (!serviceAuthSecret || !credentialId) {
+                    throw new Error('SERVICE_AUTH_SECRET and WORK_GRAPH_GATEWAY_CREDENTIAL_ID are required for work graph source publishing');
+                }
+                const identityForClient = async (clientId: string): Promise<GatewayWorkGraphIdentity | null> => {
+                    const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
+                    const ctx = entry?.metadata?.userContext;
+                    const actorId = typeof ctx?.userId === 'string' ? ctx.userId : '';
+                    const organizationId = typeof ctx?.orgId === 'string' ? ctx.orgId : '';
+                    return actorId && organizationId
+                        ? { actorId, organizationId, sourceSubject: actorId }
+                        : null;
+                };
+                const identityForUser = async (userId: string): Promise<GatewayWorkGraphIdentity | null> => {
+                    const matches: GatewayWorkGraphIdentity[] = [];
+                    for (const entry of (this.messageRouter as any).localClients?.values?.() ?? []) {
+                        const ctx = entry?.metadata?.userContext;
+                        if (ctx?.userId === userId && typeof ctx.orgId === 'string' && ctx.orgId) {
+                            matches.push({ actorId: userId, organizationId: ctx.orgId, sourceSubject: userId });
+                        }
+                    }
+                    const organizations = new Set(matches.map((identity) => identity.organizationId));
+                    return organizations.size === 1 ? (matches[0] ?? null) : null;
+                };
+                const sourcePublisher = new GatewayWorkGraphSourcePublisher({
+                        platformApiUrl: process.env.PLATFORM_API_URL || 'http://platform-api:3001',
+                        serviceAuthSecret,
+                        credentialId,
+                        outbox: new DdbWorkGraphSourceOutbox({
+                            ddbClient: this.dynamoClient!,
+                            tableName: chatTableName,
+                        }),
+                        logger: {
+                            warn: (message, fields) => this.logger.warn(fields ?? {}, message),
+                            error: (message, fields) => this.logger.error(fields ?? {}, message),
+                        },
+                    });
+                const sourceHooks = new GatewayWorkGraphSourceHooks({
+                    publisher: sourcePublisher,
+                    identities: { resolveClient: identityForClient, resolveUser: identityForUser },
+                    logger: {
+                        warn: (message, fields) => this.logger.warn(fields ?? {}, message),
+                        error: (message, fields) => this.logger.error(fields ?? {}, message),
+                    },
+                });
+                sourceHooks.attachChatService(chatService);
+                const sourceDrain = setInterval(() => { void sourcePublisher.drainOnce(); }, 1_000);
+                sourceDrain.unref?.();
+                void sourcePublisher.drainOnce();
+                Object.assign(sourceHooks, {
+                    shutdown: async () => {
+                        clearInterval(sourceDrain);
+                        await sourcePublisher.drainOnce(100);
+                    },
+                });
+                this.services.set('work-graph-source-hooks', sourceHooks);
+            }
             this.services.set('chat', chatService);
 
             // Wire ownership cleanup at the adapter layer (gateway-specific).
@@ -1330,6 +1397,8 @@ class DistributedWebSocketServer {
                     );
                 },
             });
+            const sourceHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
+            sourceHooks?.attachCrdtService(crdtService);
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');
         }
@@ -1747,6 +1816,48 @@ class DistributedWebSocketServer {
         });
         this.services.set('document-events', docEventsService);
         this.logger.info('✅ Document events service initialized');
+
+        if (process.env.ACTIVE_NOW_WORK_GRAPH_ENABLED === 'true') {
+            const secret = (process.env.WORK_GRAPH_CURSOR_SECRET || process.env.SERVICE_AUTH_SECRET || '').trim();
+            if (Buffer.byteLength(secret, 'utf8') < 32) {
+                throw new Error('WORK_GRAPH_CURSOR_SECRET (or SERVICE_AUTH_SECRET) must contain at least 32 bytes');
+            }
+            const platform = new PlatformWorkGraphClient({
+                platformApiUrl: process.env.PLATFORM_API_URL || 'http://platform-api:3001',
+                serviceAuthSecret: (process.env.SERVICE_AUTH_SECRET || '').trim(),
+                serviceId: process.env.SERVICE_AUTH_SERVICE_ID || 'realtime-examples',
+            });
+            if (!(process.env.SERVICE_AUTH_SECRET || '').trim()) {
+                throw new Error('SERVICE_AUTH_SECRET is required for the work graph gateway boundary');
+            }
+            const workGraph = new WorkGraphSubscriptionService({
+                cursorCodec: new WorkGraphCursorCodec({ secret }),
+                enabled: true,
+                authorization: platform,
+                source: platform,
+                resolveViewer: (clientId) => {
+                    const context = this.connections.get(clientId)?.metadata?.userContext;
+                    return context?.userId && context?.orgId
+                        ? { viewerId: context.userId, organizationId: context.orgId, conversationIds: [] }
+                        : null;
+                },
+                transport: { send: (clientId, frame) => this.sendToClient(clientId, frame) },
+                logger: {
+                    warn: (message, fields) => this.logger.warn(message, fields),
+                    error: (message, fields) => this.logger.error(message, fields),
+                },
+            });
+            const revalidation = setInterval(() => { void workGraph.revalidateAll(); }, 1_000);
+            revalidation.unref?.();
+            const service = Object.assign(workGraph, {
+                shutdown: async () => {
+                    clearInterval(revalidation);
+                    await workGraph.setEnabled(false);
+                },
+            });
+            this.services.set('work-graph', service);
+            this.logger.info('✅ Active now work graph service initialized');
+        }
 
         // File-upload service — gateway-native upload lifecycle. Closes the
         // long-standing gap where useFileUpload was a beta hook with no

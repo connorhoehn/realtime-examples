@@ -2,6 +2,7 @@ import { verifyEnvelope, SERVICE_AUTH_HEADER } from '@connorhoehn/service-runtim
 import type { AuthenticatedWorkEvent } from '@connorhoehn/realtime-modules/work-graph';
 import { GatewayWorkGraphSourcePublisher, WorkGraphSourcePublishError } from '../../src/work-graph/sourcePublisher';
 import { GatewayWorkGraphSourceHooks } from '../../src/work-graph/sourceHooks';
+import type { WorkGraphSourceOutbox } from '../../src/work-graph/sourceOutbox';
 
 const event = (): AuthenticatedWorkEvent => ({
   schemaVersion: 1,
@@ -72,6 +73,30 @@ describe('GatewayWorkGraphSourcePublisher', () => {
     await expect(instance.publish(event())).rejects.toBeInstanceOf(WorkGraphSourcePublishError);
     expect(fetch).toHaveBeenCalledTimes(3);
     expect(errors).toEqual(['work graph source delivery exhausted']);
+  });
+
+  it('retains a committed source event durably and drains it after platform recovery', async () => {
+    const rows = new Map<string, AuthenticatedWorkEvent>();
+    const outbox: WorkGraphSourceOutbox = {
+      put: async (value) => { if (!rows.has(value.eventId)) rows.set(value.eventId, value); },
+      list: async (limit) => [...rows.values()].slice(0, limit),
+      remove: async (eventId) => { rows.delete(eventId); },
+    };
+    let available = false;
+    const fetch = jest.fn(async () => ({ ok: available, status: available ? 202 : 503 } as Response)) as unknown as typeof globalThis.fetch;
+    const instance = new GatewayWorkGraphSourcePublisher({
+      platformApiUrl: 'http://platform.test',
+      serviceAuthSecret: 'shared-secret',
+      credentialId: 'gateway-credential-1',
+      fetch,
+      retryDelaysMs: [],
+      outbox,
+    });
+    await expect(instance.publish(event())).rejects.toBeInstanceOf(WorkGraphSourcePublishError);
+    expect([...rows.keys()]).toEqual([event().eventId]);
+    available = true;
+    await expect(instance.drainOnce()).resolves.toEqual({ delivered: 1, retained: 0 });
+    expect(rows.size).toBe(0);
   });
 });
 
