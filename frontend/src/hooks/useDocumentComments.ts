@@ -113,12 +113,19 @@ function groupBySectionAndBuildTrees(
 export function useDocumentComments(
   options: UseDocumentCommentsOptions,
 ): UseDocumentCommentsReturn {
-  const { documentId, idToken, sendMessage, onMessage } = options;
+  const { documentId, idToken, sendMessage, onMessage, connectionState } = options;
 
   // ---- State ---------------------------------------------------------------
   // Store flat comments internally; derive trees via useMemo
   const [flatComments, setFlatComments] = useState<CommentData[]>([]);
   const [loading, setLoading] = useState(false);
+  type CommentUpdate = (comments: CommentData[]) => CommentData[];
+  const pendingUpdates = useRef<CommentUpdate[] | null>(null);
+  const loadedDocument = useRef<string | undefined>(undefined);
+  const applyUpdate = useCallback((update: CommentUpdate) => {
+    pendingUpdates.current?.push(update);
+    setFlatComments(update);
+  }, []);
 
   // ---- Stable refs ----------------------------------------------------------
   const sendMessageRef = useRef(sendMessage);
@@ -133,28 +140,46 @@ export function useDocumentComments(
     return headers;
   }, [idToken]);
 
-  // ---- Fetch initial comments on mount / documentId change -----------------
+  // Durable REST state is authoritative after reconnect. Replay notifications
+  // received during pagination so a slower snapshot cannot resurrect a delete.
   useEffect(() => {
-    if (!documentId || !idToken) return;
-
+    if (!documentId || !idToken) { pendingUpdates.current = null; setFlatComments([]); setLoading(false); return; }
+    const controller = new AbortController();
+    let active = true;
+    if (loadedDocument.current !== documentId) {
+      setFlatComments([]);
+      loadedDocument.current = documentId;
+    }
+    const updates: CommentUpdate[] = [];
+    pendingUpdates.current = updates;
     setLoading(true);
-    fetch(`${PLATFORM_API_URL}/api/documents/${documentId}/comments`, {
-      headers: { Authorization: `Bearer ${idToken}` },
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`Failed to load comments (${res.status})`);
-        return res.json() as Promise<{ comments: CommentData[] }>;
-      })
-      .then((data) => {
-        setFlatComments((data.comments ?? []).map((c) => normalizeComment(c as unknown as Record<string, unknown>)));
-      })
-      .catch((err: Error) => {
-        console.warn('[useDocumentComments] fetch error:', err.message);
-      })
-      .finally(() => {
-        setLoading(false);
-      });
-  }, [documentId, idToken]);
+    void (async () => {
+      let cursor: string | undefined;
+      const seen = new Set<string>();
+      const all: CommentData[] = [];
+      do {
+        const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+        const response = await fetch(`${PLATFORM_API_URL}/api/documents/${documentId}/comments${query}`, {
+          headers: { Authorization: `Bearer ${idToken}` }, signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`Failed to load comments (${response.status})`);
+        const data = await response.json() as { comments?: Record<string, unknown>[]; nextCursor?: string };
+        all.push(...(data.comments ?? []).map(normalizeComment));
+        cursor = data.nextCursor;
+        if (cursor && seen.has(cursor)) throw new Error('Repeated comments cursor');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      if (active) {
+        const unique = [...new Map(all.map(comment => [comment.id, comment])).values()];
+        setFlatComments(updates.reduce((comments, update) => update(comments), unique));
+      }
+    })().catch((err: Error) => {
+      if (active) console.warn('[useDocumentComments] fetch error:', err.message);
+    }).finally(() => {
+      if (active) { pendingUpdates.current = null; setLoading(false); }
+    });
+    return () => { active = false; controller.abort(); };
+  }, [documentId, idToken, connectionState]);
 
   // NOTE: document-events subscription is managed centrally by DocumentEditorPage,
   // not by individual hooks. This avoids one hook's cleanup unsubscribing all hooks.
@@ -170,14 +195,15 @@ export function useDocumentComments(
 
       // Only handle events for our document
       const msgDocId = payload.documentId as string | undefined;
-      if (msgDocId && msgDocId !== documentIdRef.current) return;
+      if (msgDocId !== documentIdRef.current) return;
 
-      if (eventType === 'doc:comment_added') {
+      if (eventType === 'doc:comment_added' || eventType === 'doc:comment_updated') {
         const raw = payload.comment as Record<string, unknown> | undefined;
         if (!raw) return;
         const comment = normalizeComment(raw);
-        setFlatComments((prev) => {
-          if (prev.some((c) => c.id === comment.id)) return prev;
+        applyUpdate((prev) => {
+          if (prev.some((c) => c.id === comment.id)) return eventType === 'doc:comment_updated'
+            ? prev.map(c => c.id === comment.id ? comment : c) : prev;
           return [...prev, comment];
         });
         return;
@@ -187,7 +213,7 @@ export function useDocumentComments(
         const commentId = payload.commentId as string | undefined;
         const resolved = payload.resolved as boolean;
         if (!commentId) return;
-        setFlatComments((prev) =>
+        applyUpdate((prev) =>
           prev.map((c) =>
             c.id === commentId
               ? {
@@ -209,13 +235,13 @@ export function useDocumentComments(
       if (eventType === 'doc:comment_deleted') {
         const commentId = payload.commentId as string | undefined;
         if (!commentId) return;
-        setFlatComments((prev) => prev.filter((c) => c.id !== commentId));
+        applyUpdate((prev) => prev.filter((c) => c.id !== commentId));
         return;
       }
     });
 
     return unregister;
-  }, [onMessage]);
+  }, [onMessage, applyUpdate]);
 
   // ---- Derived: grouped + threaded comments --------------------------------
   const comments = useMemo(
@@ -232,6 +258,7 @@ export function useDocumentComments(
       anchor?: CommentAnchor | null,
     ): Promise<void> => {
       if (!idToken) return;
+      const requestDocumentId = documentIdRef.current;
 
       // `UNSECTIONED` is this hook's own routing key for comments that have no
       // section — sending it back to the API would persist a section id that
@@ -239,7 +266,7 @@ export function useDocumentComments(
       const realSectionId = sectionId && sectionId !== UNSECTIONED ? sectionId : undefined;
 
       const res = await fetch(
-        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments`,
+        `${PLATFORM_API_URL}/api/documents/${requestDocumentId}/comments`,
         {
           method: 'POST',
           headers: authHeaders,
@@ -248,6 +275,7 @@ export function useDocumentComments(
             ...(realSectionId ? { sectionId: realSectionId } : {}),
             ...(parentCommentId ? { parentCommentId } : {}),
             ...(anchor ? { anchor } : {}),
+            ...(!realSectionId && !parentCommentId && !anchor ? { scope: 'document' } : {}),
           }),
         },
       );
@@ -258,22 +286,24 @@ export function useDocumentComments(
 
       // The broadcast will update other clients; optimistically add to local state
       const data = (await res.json()) as { comment: Record<string, unknown> };
+      if (documentIdRef.current !== requestDocumentId) return;
       const normalized = normalizeComment(data.comment);
-      setFlatComments((prev) => {
+      applyUpdate((prev) => {
         if (prev.some((c) => c.id === normalized.id)) return prev;
         return [...prev, normalized];
       });
     },
-    [idToken, authHeaders],
+    [idToken, authHeaders, applyUpdate],
   );
 
   // ---- resolveThread --------------------------------------------------------
   const resolveThread = useCallback(
     async (_sectionId: string, commentId: string): Promise<void> => {
       if (!idToken) return;
+      const requestDocumentId = documentIdRef.current;
 
       const res = await fetch(
-        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
+        `${PLATFORM_API_URL}/api/documents/${requestDocumentId}/comments/${commentId}`,
         {
           method: 'PATCH',
           headers: authHeaders,
@@ -287,7 +317,8 @@ export function useDocumentComments(
 
       // Optimistic update
       const data = (await res.json()) as { comment: { resolvedBy?: string; resolvedAt?: string } };
-      setFlatComments((prev) =>
+      if (documentIdRef.current !== requestDocumentId) return;
+      applyUpdate((prev) =>
         prev.map((c) =>
           c.id === commentId
             ? {
@@ -300,16 +331,17 @@ export function useDocumentComments(
         ),
       );
     },
-    [idToken, authHeaders],
+    [idToken, authHeaders, applyUpdate],
   );
 
   // ---- unresolveThread ------------------------------------------------------
   const unresolveThread = useCallback(
     async (_sectionId: string, commentId: string): Promise<void> => {
       if (!idToken) return;
+      const requestDocumentId = documentIdRef.current;
 
       const res = await fetch(
-        `${PLATFORM_API_URL}/api/documents/${documentIdRef.current}/comments/${commentId}`,
+        `${PLATFORM_API_URL}/api/documents/${requestDocumentId}/comments/${commentId}`,
         {
           method: 'PATCH',
           headers: authHeaders,
@@ -322,7 +354,8 @@ export function useDocumentComments(
       }
 
       // Optimistic update
-      setFlatComments((prev) =>
+      if (documentIdRef.current !== requestDocumentId) return;
+      applyUpdate((prev) =>
         prev.map((c) =>
           c.id === commentId
             ? { ...c, resolved: false, resolvedBy: undefined, resolvedAt: undefined }
@@ -330,7 +363,7 @@ export function useDocumentComments(
         ),
       );
     },
-    [idToken, authHeaders],
+    [idToken, authHeaders, applyUpdate],
   );
 
   return { comments, addComment, resolveThread, unresolveThread, loading };
