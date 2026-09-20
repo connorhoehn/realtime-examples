@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "rootDir": "lib",
+    "outDir": "dist-cdk",
+    "inlineSourceMap": false,
+    "inlineSources": false,
+    "declaration": true
+  },
+  "include": ["lib/document-workspace-services.ts"],
+  "exclude": ["node_modules"]
+}

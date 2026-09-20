@@ -1088,6 +1088,15 @@
           "projection": "ALL"
         }
       ]
+    },
+    {
+      "tableName": "file-uploads",
+      "hashKey": {
+        "name": "uploadId",
+        "type": "S"
+      },
+      "ttlAttribute": "ttl",
+      "billing": "PAY_PER_REQUEST"
     }
   ]
 }

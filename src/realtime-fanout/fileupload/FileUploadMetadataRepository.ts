@@ -17,7 +17,7 @@
 // The bytes live on the filesystem (see FileBlobStore) — never in DDB.
 //
 // TTL: rows carry a `ttl` epoch-seconds attribute (30 days) so abandoned
-// 'pending' rows and old completed metadata self-expire. The blob GC for
+// unfinished rows self-expire. Completed document assets do not expire. The blob GC for
 // the filesystem side is a future concern (noted in the service).
 
 import {
@@ -32,7 +32,7 @@ import { tableName } from '../../lib/ddb-table-name';
 
 const TABLE = (): string => tableName(process.env.FILEUPLOAD_TABLE || 'file-uploads');
 
-/** 30 days — abandoned uploads + stale metadata self-expire. */
+/** 30 days — abandoned uploads self-expire; completed document assets persist. */
 const TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export type FileUploadStatus =
@@ -85,7 +85,7 @@ export class FileUploadMetadataRepository {
             size: n(row.size),
             status: s(row.status),
             createdAt: s(createdAt),
-            ttl: n(ttl),
+            ...(row.status === 'completed' ? {} : { ttl: n(ttl) }),
         };
         if (row.correlationId) item.correlationId = s(row.correlationId);
         if (row.contentType) item.contentType = s(row.contentType);
@@ -102,6 +102,18 @@ export class FileUploadMetadataRepository {
             Key: { uploadId: s(uploadId) },
         }));
         if (!out.Item) return null;
+        // Repair existing completed rows before DynamoDB TTL can remove the
+        // only metadata needed to serve a durable document image. Conditional
+        // removal cannot resurrect a deleted row or change its lifecycle.
+        if (out.Item.status?.S === 'completed' && out.Item.ttl) {
+            await this.client.send(new UpdateItemCommand({
+                TableName: TABLE(), Key: { uploadId: s(uploadId) },
+                UpdateExpression: 'REMOVE #ttl',
+                ConditionExpression: 'attribute_exists(uploadId) AND #status = :completed',
+                ExpressionAttributeNames: { '#ttl': 'ttl', '#status': 'status' },
+                ExpressionAttributeValues: { ':completed': s('completed') },
+            }));
+        }
         return this.unmarshal(out.Item);
     }
 
@@ -130,9 +142,14 @@ export class FileUploadMetadataRepository {
             values[':ct'] = s(patch.contentType);
             expr += ', #ct = :ct';
         }
+        if (status === 'completed') {
+            names['#ttl'] = 'ttl';
+            expr += ' REMOVE #ttl';
+        }
         await this.client.send(new UpdateItemCommand({
             TableName: TABLE(),
             Key: { uploadId: s(uploadId) },
+            ConditionExpression: 'attribute_exists(uploadId)',
             UpdateExpression: expr,
             ExpressionAttributeNames: names,
             ExpressionAttributeValues: values,

@@ -1,0 +1,44 @@
+# Opt-in authenticated document profile. Merge after compose.yml. The BFF issuer
+# and epoch endpoint are external: never mount its private signing key here.
+services:
+  platform-api:
+    image: ${PLATFORM_API_IMAGE:?Set the immutable tested platform-api image}
+    environment:
+      NODE_ENV: production
+      SKIP_AUTH: "false"
+      COGNITO_REQUIRED: "true"
+      COGNITO_REGION: ${COGNITO_REGION:?Set the normal identity region}
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:?Set the normal identity pool}
+      VIDEO_SECRETS_REQUIRED: "true"
+      LVS_WEBHOOK_SECRET: ${LVS_WEBHOOK_SECRET:?Set the existing platform startup secret}
+      VIDEO_ADMIN_TOKEN: ${VIDEO_ADMIN_TOKEN:?Set the existing platform startup secret}
+      DOCUMENT_AUTH_MODE: grants
+      DOCUMENT_TENANT_ID: ${DOCUMENT_TENANT_ID:?Set this deployment tenant}
+      DOCUMENT_GRANT_ISSUER: ${DOCUMENT_GRANT_ISSUER:?Set the trusted BFF issuer}
+      DOCUMENT_GRANT_KEY_ID: ${DOCUMENT_GRANT_KEY_ID:?Set the trusted signing key id}
+      DOCUMENT_GRANT_PUBLIC_KEY: ${DOCUMENT_GRANT_PUBLIC_KEY:?Set the Ed25519 public key}
+      DOCUMENT_SESSION_EPOCH_URL: ${DOCUMENT_SESSION_EPOCH_URL:?Set the reachable BFF session policy URL}
+      DOCUMENT_POLICY_SECRET: ${DOCUMENT_POLICY_SECRET:?Set the BFF policy credential}
+      SERVICE_AUTH_SECRET: ${GATEWAY_SERVICE_AUTH_SECRET:?Set the gateway service credential}
+  gateway:
+    image: ${GATEWAY_IMAGE:?Set the immutable tested gateway image}
+    environment:
+      NODE_ENV: production
+      SKIP_AUTH: "false"
+      COGNITO_REGION: ${COGNITO_REGION:?Set the normal identity region}
+      COGNITO_USER_POOL_ID: ${COGNITO_USER_POOL_ID:?Set the normal identity pool}
+      ENABLED_SERVICES: presence,cursor,crdt,subscribe,document-events,fileupload
+      DOCUMENT_AUTH_MODE: grants
+      DOCUMENT_TENANT_ID: ${DOCUMENT_TENANT_ID:?Set this deployment tenant}
+      DOCUMENT_GRANT_ISSUER: ${DOCUMENT_GRANT_ISSUER:?Set the trusted BFF issuer}
+      DOCUMENT_GRANT_KEY_ID: ${DOCUMENT_GRANT_KEY_ID:?Set the trusted signing key id}
+      DOCUMENT_GRANT_PUBLIC_KEY: ${DOCUMENT_GRANT_PUBLIC_KEY:?Set the Ed25519 public key}
+      DOCUMENT_SESSION_EPOCH_URL: ${DOCUMENT_SESSION_EPOCH_URL:?Set the reachable BFF session policy URL}
+      DOCUMENT_POLICY_SECRET: ${DOCUMENT_POLICY_SECRET:?Set the BFF policy credential}
+      SERVICE_AUTH_SECRET: ${GATEWAY_SERVICE_AUTH_SECRET:?Set the gateway service credential}
+      SERVICE_AUTH_ALLOWED_SERVICES: platform-api
+      FILEUPLOAD_BLOB_DIR: /var/lib/document-uploads
+    volumes:
+      - document-upload-data:/var/lib/document-uploads
+volumes:
+  document-upload-data:

@@ -60,7 +60,7 @@ from standalone MNS into Raft storage. Stop with `down` to retain data;
 
 ## Application bootstrap and recovery
 
-The schema initializer reads `infra/dynamodb-schemas.json` (51 application
+The schema initializer reads `infra/dynamodb-schemas.json` (52 application
 tables), the same contract used by Tilt's `scripts/setup-dynamodb.sh`. It checks
 existing primary keys and indexes, adds missing GSIs without replacing tables,
 configures declared TTLs, and fails on mismatches or database errors. Startup
@@ -239,3 +239,5 @@ so its unsigned local callers keep working. It is separate from this authenticat
 acceptance profile. The older MQ Helm 3/5-node presets describe a retired Raft
 topology and are not a supported production deployment path for today's
 single-owner queue. No Kubernetes or AWS apply command was run in this audit.
+
+The authenticated document extension, including the package-exported CDK composition and durable upload volume, is documented in [DOCUMENT-WORKSPACE.md](DOCUMENT-WORKSPACE.md). The earlier 51-table acceptance snapshot above predates the added file-uploads schema.

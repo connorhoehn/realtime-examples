@@ -10,7 +10,7 @@ test('synthesizes the shared application schema with retention, PITR, TTLs and G
   const s = stack();
   new ApplicationTables(s, 'Tables', { tablePrefix: 'test-realtime-' });
   const template = Template.fromStack(s);
-  template.resourceCountIs('AWS::DynamoDB::Table', 51);
+  template.resourceCountIs('AWS::DynamoDB::Table', 52);
   const resources = Object.values(template.findResources('AWS::DynamoDB::Table')) as any[];
   for (const spec of schema.tables) {
     const resource = resources.find(r => r.Properties.TableName === 'test-realtime-' + spec.tableName);

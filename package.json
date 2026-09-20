@@ -19,7 +19,8 @@
     "check:sibling-pins": "bash scripts/cross-repo-health.sh --consistency --strict",
     "lint": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js'",
     "lint:fix": "eslint 'src/**/*.ts' 'test/**/*.ts' 'test/**/*.js' --fix",
-    "test:integration": "NODE_OPTIONS=--max-old-space-size=4096 npx jest --config jest.integration.config.cjs --maxWorkers=2"
+    "test:integration": "NODE_OPTIONS=--max-old-space-size=4096 npx jest --config jest.integration.config.cjs --maxWorkers=2",
+    "build:cdk:package": "tsc --project tsconfig.cdk-package.json"
   },
   "devDependencies": {
     "@eslint/js": "^9.0.0",
@@ -73,5 +74,12 @@
     "ws": "^8.14.0",
     "y-protocols": "^1.0.7",
     "yjs": "^13.6.30"
+  },
+  "exports": {
+    "./cdk/document-workspace": {
+      "types": "./dist-cdk/document-workspace-services.d.ts",
+      "require": "./dist-cdk/document-workspace-services.js",
+      "default": "./dist-cdk/document-workspace-services.js"
+    }
   }
 }

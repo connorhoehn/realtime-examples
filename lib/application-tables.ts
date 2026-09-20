@@ -28,10 +28,12 @@ function attribute(key: Key): Attribute {
 
 /** Opt-in data resources only. Does not create identity, networking or services. */
 export class ApplicationTables extends Construct {
+  public readonly tablePrefix: string;
   public readonly tables: ReadonlyMap<string, ITable>;
 
   constructor(scope: Construct, id: string, props: ApplicationTablesProps) {
     super(scope, id);
+    this.tablePrefix = props.tablePrefix;
     if (!/^[A-Za-z0-9_.-]+$/.test(props.tablePrefix)) {
       throw new Error('tablePrefix must be a non-empty DynamoDB table namespace');
     }
