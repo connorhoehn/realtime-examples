@@ -4,7 +4,7 @@
 // Pins the service-auth wiring on outbound MQ calls from
 // src/pipeline-bridge/event-bus-subscriber.ts.
 //
-// Module-scope env reads (SERVICE_AUTH_SECRET, SERVICE_AUTH_SERVICE_ID) mean
+// Module-scope env reads (MQ_SERVICE_AUTH_SECRET, SERVICE_AUTH_SERVICE_ID) mean
 // each test must isolate via jest.resetModules() + per-test process.env
 // mutation BEFORE requiring the subscriber. We restore env in afterEach so
 // the rest of the suite (and parallel files) see the original values.
@@ -13,8 +13,7 @@
 //   1. Secret UNSET → no X-Service-Auth header on any outbound call,
 //      lifecycle warn logged once at subscriber start.
 //   2. Secret SET → every outbound (probe, receive, delete) carries
-//      X-Service-Auth header with the v1 envelope format (and the body
-//      handed to signEnvelope is the empty-string canonical for GET/DELETE).
+//      X-Service-Auth header bound to the HTTP operation.
 //   3. Custom SERVICE_AUTH_SERVICE_ID overrides the default 'realtime-examples'.
 
 const EventEmitter = require('events');
@@ -91,20 +90,20 @@ async function drainOnce(subscriber) {
 }
 
 describe('event-bus-subscriber service-auth wiring', () => {
-    const originalSecret = process.env.SERVICE_AUTH_SECRET;
+    const originalSecret = process.env.MQ_SERVICE_AUTH_SECRET;
     const originalServiceId = process.env.SERVICE_AUTH_SERVICE_ID;
 
     afterEach(() => {
         // Restore env to whatever it was before this suite mutated it.
-        if (originalSecret === undefined) delete process.env.SERVICE_AUTH_SECRET;
-        else process.env.SERVICE_AUTH_SECRET = originalSecret;
+        if (originalSecret === undefined) delete process.env.MQ_SERVICE_AUTH_SECRET;
+        else process.env.MQ_SERVICE_AUTH_SECRET = originalSecret;
         if (originalServiceId === undefined) delete process.env.SERVICE_AUTH_SERVICE_ID;
         else process.env.SERVICE_AUTH_SERVICE_ID = originalServiceId;
         jest.resetModules();
     });
 
     test('with secret UNSET: no X-Service-Auth header on any outbound; warn logged once at start', async () => {
-        delete process.env.SERVICE_AUTH_SECRET;
+        delete process.env.MQ_SERVICE_AUTH_SECRET;
         delete process.env.SERVICE_AUTH_SERVICE_ID;
         jest.resetModules();
 
@@ -141,13 +140,13 @@ describe('event-bus-subscriber service-auth wiring', () => {
 
         // Lifecycle warn fired exactly once at subscriber boot.
         const unsetWarnCalls = logger.warn.mock.calls.filter(
-            ([msg]) => typeof msg === 'string' && msg.includes('SERVICE_AUTH_SECRET unset'),
+            ([msg]) => typeof msg === 'string' && msg.includes('MQ_SERVICE_AUTH_SECRET unset'),
         );
         expect(unsetWarnCalls).toHaveLength(1);
     });
 
     test('with secret SET: every outbound carries X-Service-Auth header in v1 envelope format', async () => {
-        process.env.SERVICE_AUTH_SECRET = SECRET;
+        process.env.MQ_SERVICE_AUTH_SECRET = SECRET;
         delete process.env.SERVICE_AUTH_SERVICE_ID;
         jest.resetModules();
 
@@ -191,13 +190,13 @@ describe('event-bus-subscriber service-auth wiring', () => {
 
         // No unset-secret warn when secret is configured.
         const unsetWarnCalls = logger.warn.mock.calls.filter(
-            ([msg]) => typeof msg === 'string' && msg.includes('SERVICE_AUTH_SECRET unset'),
+            ([msg]) => typeof msg === 'string' && msg.includes('MQ_SERVICE_AUTH_SECRET unset'),
         );
         expect(unsetWarnCalls).toHaveLength(0);
     });
 
     test('with secret SET + custom SERVICE_AUTH_SERVICE_ID: header carries the override service id', async () => {
-        process.env.SERVICE_AUTH_SECRET = SECRET;
+        process.env.MQ_SERVICE_AUTH_SECRET = SECRET;
         process.env.SERVICE_AUTH_SERVICE_ID = 'edge-gateway-east';
         jest.resetModules();
 
@@ -228,18 +227,13 @@ describe('event-bus-subscriber service-auth wiring', () => {
         expect(header).toMatch(/^v1\.edge-gateway-east\.\d+\.[A-Za-z0-9_-]+$/);
     });
 
-    test('with secret SET: signature is verifiable end-to-end via verifyEnvelope (canonical body = empty string)', async () => {
-        // Forward-compat pin: when MQ enables verifyEnvelope on inbound
-        // requests, our signature must verify against the same empty-string
-        // body that GET/DELETE carry. This test fails the day someone
-        // refactors buildAuthHeaders to sign a non-empty payload without
-        // also updating MQ-side verification.
-        process.env.SERVICE_AUTH_SECRET = SECRET;
+    test('with secret SET: signature is verifiable end-to-end via verifyServiceRequest (method, path and body bound)', async () => {
+        process.env.MQ_SERVICE_AUTH_SECRET = SECRET;
         delete process.env.SERVICE_AUTH_SERVICE_ID;
         jest.resetModules();
 
         const { startEventBusSubscriber } = require('../src/pipeline-bridge/event-bus-subscriber');
-        const { verifyEnvelope } = require('@connorhoehn/service-runtime');
+        const { verifyServiceRequest } = require('@connorhoehn/service-runtime');
 
         const eventSource = new EventEmitter();
         eventSource.on('event', () => { /* sink */ });
@@ -257,15 +251,13 @@ describe('event-bus-subscriber service-auth wiring', () => {
 
         await drainOnce(sub);
 
-        const probe = calls.find((c) => c.url.includes('/attributes'));
-        const header = probe.headers[SERVICE_AUTH_HEADER_LOWER] ?? probe.headers['X-Service-Auth'];
-
-        const result = verifyEnvelope(header, {
-            secret: SECRET,
-            allowedServices: ['realtime-examples'],
-            payload: '', // matches the empty-string body that GET/DELETE sign
-        });
-        expect(result.ok).toBe(true);
-        if (result.ok) expect(result.serviceId).toBe('realtime-examples');
+        for (const call of calls) {
+            const header = call.headers[SERVICE_AUTH_HEADER_LOWER] ?? call.headers['X-Service-Auth'];
+            const parsed = new URL(call.url);
+            const signedRequest = { method: call.method, target: parsed.pathname + parsed.search, body: '' };
+            const verifier = { secret: SECRET, allowedServices: ['realtime-examples'], audience: 'message-queue' };
+            expect(verifyServiceRequest(header, signedRequest, verifier)).toEqual({ ok: true, serviceId: 'realtime-examples' });
+            expect(verifyServiceRequest(header, { ...signedRequest, target: '/api/v1/queues/another' }, verifier).ok).toBe(false);
+        }
     });
 });

@@ -457,6 +457,10 @@ k8s_yaml(helm(
         'image.tag=latest',
         'image.pullPolicy=IfNotPresent',
         'config.clusterEnabled=false',
+        # This isolated local stack uses unsigned development callers.
+        # Production MQ requires its service secret and caller allowlist.
+        'extraEnv[0].name=NODE_ENV',
+        'extraEnv[0].value=development',
         'podDisruptionBudget.enabled=false',
         'persistence.enabled=false',
     ],

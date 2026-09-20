@@ -5,6 +5,7 @@ Requires MNS_IMAGE, MQ_IMAGE and REDIS_IMAGE pointing at locally present images.
 Optional application services use development identities on an isolated network.
 No host ports or cloud resources are used.
 """
+import secrets
 import argparse
 import base64
 import json
@@ -18,6 +19,9 @@ import uuid
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--application', action='store_true', help='Also verify platform API teams across replacement')
 args = parser.parse_args()
+
+os.environ.setdefault('MQ_SERVICE_AUTH_SECRET', secrets.token_urlsafe(32))
+os.environ.setdefault('EVENT_CATALOG_AUTH_TOKEN', secrets.token_urlsafe(32))
 
 project = 'middleware-gate-' + uuid.uuid4().hex[:12]
 compose_file = str(Path(__file__).with_name('compose.yml'))
@@ -34,15 +38,23 @@ def compose(*args):
         raise
 
 
-def api(method, path, body=None, expect=200, origin="http://127.0.0.1:3000/api/v1", headers=None):
+def api(method, path, body=None, expect=200, origin="http://127.0.0.1:3000/api/v1", headers=None, signed=True):
     program = (
-        f'const r=await fetch({json.dumps(origin)}+{json.dumps(path)},'
-        f'{{method:{json.dumps(method)},headers:{json.dumps({"content-type": "application/json", **(headers or {})})},'
-        + (f'body:JSON.stringify({json.dumps(body)}),' if body is not None else '')
-        + 'signal:AbortSignal.timeout(12000)});'
+        "import {createServiceRequestHeaders} from '@connorhoehn/service-runtime';"
+        f'const url={json.dumps(origin)}+{json.dumps(path)}, method={json.dumps(method)};'
+        f'const body={json.dumps(json.dumps(body) if body is not None else "")};'
+        f'const headers={json.dumps({"content-type": "application/json", **(headers or {})})};'
+        + ("Object.assign(headers,createServiceRequestHeaders({secret:process.env.MQ_SERVICE_AUTH_SECRET,serviceId:'acceptance',audience:'message-queue'})({url,method,body}));"
+           if signed and origin.startswith('http://127.0.0.1:3000') else '')
+        + ("headers.Authorization='Bearer '+process.env.EVENT_CATALOG_AUTH_TOKEN;"
+           if signed and origin.startswith('http://event-catalog:3010') else '')
+        + 'const r=await fetch(url,{method,headers,'
+        + ('body,' if body is not None else '')
+        + "redirect:'error',signal:AbortSignal.timeout(12000)});"
         'console.log(JSON.stringify({status:r.status,body:await r.json()}));'
     )
-    response = json.loads(compose('exec', '-T', 'message-queue', 'node', '--input-type=module', '-e', program))
+    runner = 'platform-api' if origin.startswith('http://event-catalog:3010') else 'message-queue'
+    response = json.loads(compose('exec', '-T', runner, 'node', '--input-type=module', '-e', program))
     assert response['status'] == expect, (method, path, response)
     return response['body']
 
@@ -68,7 +80,37 @@ for key in ('MNS_IMAGE', 'MQ_IMAGE', 'REDIS_IMAGE') + (('PLATFORM_API_IMAGE', 'G
     images[key] = subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], text=True).strip()
 
 try:
+    unconfigured = subprocess.run(['docker', 'run', '--rm', '--network', 'none',
+        '-e', 'NODE_ENV=production', os.environ['MQ_IMAGE']], capture_output=True, text=True, timeout=20)
+    assert unconfigured.returncode != 0, 'Unconfigured production MQ unexpectedly started'
+    assert 'MQ service authentication requires a secret and caller allowlist' in unconfigured.stdout + unconfigured.stderr
+    if args.application:
+        unconfigured_catalog = subprocess.run(['docker', 'run', '--rm', '--network', 'none',
+            '-e', 'NODE_ENV=production', '-e', 'REDIS_URL=redis://127.0.0.1:1', os.environ['CATALOG_IMAGE']],
+            capture_output=True, text=True, timeout=20)
+        assert unconfigured_catalog.returncode != 0
+        assert 'required in production' in unconfigured_catalog.stdout + unconfigured_catalog.stderr
     up()
+    api('GET', '/queues', expect=401, signed=False)
+    ws_auth = compose('exec', '-T', 'message-queue', 'node', '--input-type=module', '-e', """
+      import {WebSocket} from 'ws';
+      import {createServiceRequestHeaders} from '@connorhoehn/service-runtime';
+      const url='http://127.0.0.1:3000/ws';
+      async function connect(headers, admitted) {
+        await new Promise((resolve,reject)=>{
+          const ws=new WebSocket(url.replace('http:','ws:'),{headers});
+          const timeout=setTimeout(()=>{ws.terminate();reject(Error('upgrade timeout'));},4000);
+          ws.on('open',()=>{clearTimeout(timeout);ws.close();admitted?resolve():reject(Error('unsigned upgrade admitted'));});
+          ws.on('error',error=>{clearTimeout(timeout);!admitted && error.message.includes('401')?resolve():reject(error);});
+        });
+      }
+      await connect({},false);
+      const headers=createServiceRequestHeaders({secret:process.env.MQ_SERVICE_AUTH_SECRET,serviceId:'acceptance',audience:'message-queue'})({url,method:'GET',body:''});
+      await connect(headers,true);
+      console.log('upgrades-verified');
+    """)
+    assert 'upgrades-verified' in ws_auth
+    api('DELETE', '/queues/recovery/messages/unknown', expect=401, signed=False)
     # An already initialized store must be safe to revisit without masking drift.
     revisit = compose('run', '--rm', '--no-deps', 'ddb-init')
     schema = json.loads(Path(compose_file).parents[2].joinpath('infra/dynamodb-schemas.json').read_text())
@@ -119,6 +161,7 @@ try:
     if args.application:
         declaration = {'name': 'foundation:registered', 'transport': 'durable', 'producer': 'acceptance',
                        'schema': {'type': 'object', 'properties': {'retained': {'type': 'boolean'}}}}
+        api('POST', '/events', declaration, expect=401, origin='http://event-catalog:3010/api', signed=False)
         api('POST', '/events', declaration, expect=201, origin='http://event-catalog:3010/api')
         compose('kill', '-s', 'SIGKILL', 'event-catalog')
         up('event-catalog', replace=True)
@@ -219,14 +262,14 @@ try:
         application_checks = {'teamAndChannelSurvivedReplacement': True,
                               'documentRecoveredWithoutHotCache': True, 'documentSaveOutageRejected': True,
                               'namedSnapshotKeyRetrievable': True, 'corruptColdLoadRejected': True,
-                              'coldLoadRetryRecoveredContent': True, 'catalogRegistrySurvivedReplacement': True,
+                              'coldLoadRetryRecoveredContent': True, 'catalogRegistrySurvivedReplacement': True, 'catalogMutationAuthentication': True, 'catalogMissingProductionTokenRefused': True,
                               'catalogAcknowledgementFailureRedelivered': True}
 
     print(json.dumps({'images': images, **application_checks, 'publishSurvivedReplacement': True,
                       'recoveredReceiptDeletedBody': True, 'deleteSurvivedReplacement': True,
                       'storeOutageRejectedAck': True, 'mqReadinessTracksStorage': True,
                       'mqGracefulShutdownCompleted': True, 'publishSurvivedGracefulStop': True, 'sameReceiptRetriedAfterOutage': True,
-                      'applicationSchemaInitializedTwice': True, 'initializedTables': len(schema['tables']), 'mqReplicas': 1, 'storeVoters': 1, 'hostPorts': False,
+                      'applicationSchemaInitializedTwice': True, 'initializedTables': len(schema['tables']), 'mqServiceAuthentication': True, 'mqMissingProductionSecretRefused': True, 'mqWebSocketAuthentication': True, 'mqReplicas': 1, 'storeVoters': 1, 'hostPorts': False,
                       'externalNetwork': False}, indent=2))
 except Exception:
     try:

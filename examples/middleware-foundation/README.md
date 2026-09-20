@@ -14,9 +14,11 @@ Use sibling checkouts containing the documented fixes:
 
 - managed-nosql-store `48bf834` or later (Raft startup + clean Linux build)
 - distributed-core `ad0cec61` / `v0.46.1` (durable removal hooks + ESM loading)
-- message-queue `160d0c0` (durable acknowledgements, readiness and bounded shutdown)
+- message-queue `46fd5e0` (durable acknowledgements, readiness, shutdown and service authentication)
+- service-runtime `7a0e338` / `0.4.0` (HTTP request-bound HMAC helpers)
 - realtime-modules `cb16b02` / `0.69.2` (snapshot commits, policy and cold-load fixes)
-- event-catalog `947b5fb` / `0.6.5` (acknowledgement failure handling, pinned by both applications)
+- event-catalog library `21a2cc2` / `0.7.0` (per-request signing), server
+  `63495a4` / `0.7.1` (required production registry authentication)
 
 ```bash
 # From realtime-examples; private Git dependencies require a loaded SSH agent.
@@ -44,6 +46,8 @@ Pin registry digests in CI and retain the emitted image IDs with its results.
 To retain a separate development project for integration:
 
 ```bash
+export MQ_SERVICE_AUTH_SECRET="$(openssl rand -hex 32)"
+export EVENT_CATALOG_AUTH_TOKEN="$(openssl rand -hex 32)"
 docker compose -p realtime-foundation -f examples/middleware-foundation/compose.yml up -d --wait
 ```
 
@@ -91,8 +95,11 @@ succeed. Corrupt cold snapshot bytes must produce a load error; after repairing
 only those test bytes, reconnect must recover content without restarting the
 gateway. The gateway client factory bounds connection/request timeouts and SDK
 attempts so a disconnected store does not leave Save waiting indefinitely.
-It uses development identities on the isolated network; it is not a production
-authorization test. Catalog library consumers run inside the API, but the
+MQ runs with production authentication enabled; the gate creates an ephemeral
+receiver-specific secret when none is supplied. Unsigned HTTP and WebSocket
+requests must be rejected; signed requests must succeed. A separate network-free
+container must refuse startup without production credentials. Application user
+identities remain development-only, so this is not complete user authorization. Catalog library consumers run inside the API, but the
 registry service is included; media services are not started here. The registry
 must recover a test declaration after replacement. A consumer using the API
 image's installed catalog library must observe failed receipt deletion during
@@ -112,7 +119,7 @@ successfully after recovery.
 | Concurrent MQ replicas | Unsupported by this profile; no message-level distributed fencing |
 | Delays, FIFO deduplication and consumer-group shadow queues across restart | Not established; several paths remain in-memory |
 | Redis document/state persistence | Not established by this gate; AOF everysec can lose recent writes |
-| Authentication/ACLs | Disabled for the isolated test; production remains gated |
+| MQ service authentication | Production configuration, unsigned HTTP/WS rejection and signed application recovery covered; fine-grained ACLs remain open |
 | Application tables/GSIs and gateway/platform bootstrap | 51-table init job plus application profile; repeated initialization tested |
 | Realtime document persistence | Existing gateway/adapters recover snapshot and metadata with hot cache absent |
 | Failed named snapshot save and retrievable version key | Covered through actual gateway wire protocol |
@@ -163,10 +170,63 @@ Choose logical names from the manifest. Pass the resulting table names to each
 service's existing configuration; this construct does not claim every runtime
 adapter supports arbitrary remapping. MQ's own `pk`/`sk` table is separate.
 IAM grants are explicit per task/table set. ECS service composition, identities,
-private routing and production service authentication are still pending. No
+private routing and application user authorization are still pending. No
 cloud resources were deployed by the synthesis tests.
 
 Build application images one at a time before running acceptance. Concurrent
 multi-stage installs plus the running stack exhausted the local Colima VM in
 one audit run; that interrupted run is not passing evidence. The gate prints
 its owned project name if Docker becomes unavailable during cleanup.
+
+MQ callers use `MQ_SERVICE_AUTH_SECRET`, separate from the gateway's inbound
+service key. Platform API catalog operations, gateway catalog operations and
+its pipeline subscriber sign each method/path/query/body. The receiver's
+allowlist names these trusted backend callers; it is not per-user authorization.
+Never deliver this secret to browser clients. The HMAC lifetime limits exposure
+but permits identical-request replay within its window, so mutations and event
+handlers still need idempotency. For cloud deployment inject Secrets Manager
+references and use private/TLS transport; this profile uses an isolated network.
+
+The catalog image disables dependency lifecycle scripts in both install stages.
+Its Git dependencies ship tracked dist, and this service still compiles strictly.
+Recursive Git prepare installs were measured consuming the VM's memory even
+with a single Docker build; skipping those rebuilds is part of reproducibility.
+
+## MQ task definition (synth only)
+
+`lib/message-queue-task.ts` supplies the opt-in `MessageQueueTask` construct.
+Inject the existing MQ table (`pk`/`sk` strings, `ttl` expiry), ECR repository
+and immutable digest, Secrets Manager key, explicit caller IDs and image CPU
+architecture. It grants the task access to that table, grants image/secret
+access to the execution role, injects the secret by reference, uses retained
+logs, defines the ECS liveness probe explicitly and allows a 60-second stop.
+An optional Redis URL also comes from Secrets Manager. No local credentials or
+DynamoDB endpoint override are emitted. Schema validation remains disabled
+until a reachable catalog and its policy are composed explicitly.
+
+It deliberately produces no ECS service, scaling rule, network or load balancer.
+That is an unfinished ownership boundary, not a cloud deployment recipe:
+scheduling MQ concurrently remains unsupported. A service controller must
+confirm the previous process has stopped, or a future store fencing protocol
+must reject stale owners. Provide private networking, managed DynamoDB with
+retention/PITR, service discovery and authenticated routing when composing it.
+No AWS apply was performed. See the earlier stop-before-start constraint.
+
+The probe is declared in the task because
+[ECS does not inherit image-only health checks](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/healthcheck.html).
+Secrets use [execution-role injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/specifying-sensitive-data-tutorial.html),
+not literal values in CloudFormation environment variables.
+
+The registry also runs in production mode with its existing bearer middleware
+enabled. Unsigned registry mutations must fail, configured producer registration
+must work, and an unconfigured production registry must refuse startup before
+opening dependencies. The gate generates an ephemeral registry token separately
+from the MQ secret. API and gateway reuse the catalog library's existing
+`EVENT_CATALOG_AUTH_TOKEN` support. Registry reads and observability remain
+private-network surfaces; this is not per-user catalog authorization.
+
+The existing Tilt development path explicitly sets MQ `NODE_ENV=development`
+so its unsigned local callers keep working. It is separate from this authenticated
+acceptance profile. The older MQ Helm 3/5-node presets describe a retired Raft
+topology and are not a supported production deployment path for today's
+single-owner queue. No Kubernetes or AWS apply command was run in this audit.

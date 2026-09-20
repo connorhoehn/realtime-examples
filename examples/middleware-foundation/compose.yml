@@ -1,5 +1,5 @@
 # Durable local foundation. No published ports or global container/volume names.
-# This is an acceptance profile, not production authentication configuration.
+# MQ uses service authentication; application user identities remain development-only.
 services:
   dynamodb:
     image: ${MNS_IMAGE:?Set MNS_IMAGE to the tested managed-nosql-store image}
@@ -45,7 +45,9 @@ services:
     environment:
       PORT: "3000"
       HOST: 0.0.0.0
-      NODE_ENV: development
+      NODE_ENV: production
+      MQ_SERVICE_AUTH_SECRET: ${MQ_SERVICE_AUTH_SECRET:?Set a receiver-specific MQ test secret}
+      MQ_SERVICE_AUTH_ALLOWED_SERVICES: platform-api,realtime-examples,event-catalog,acceptance,mq-cli
       MESSAGE_QUEUE_STORE: ddb
       MESSAGE_QUEUE_TABLE: mq-messages
       DYNAMODB_ENDPOINT: http://dynamodb:8000
@@ -71,10 +73,12 @@ services:
     profiles: [application]
     image: ${CATALOG_IMAGE:-event-catalog:foundation}
     environment:
-      NODE_ENV: development
+      NODE_ENV: production
+      EVENT_CATALOG_AUTH_TOKEN: ${EVENT_CATALOG_AUTH_TOKEN:?Set a registry test token}
       PORT: "3010"
       REDIS_URL: redis://redis:6379
       MESSAGE_QUEUE_URL: http://message-queue:3000
+      MQ_SERVICE_AUTH_SECRET: ${MQ_SERVICE_AUTH_SECRET:?Set a receiver-specific MQ test secret}
       OTEL_SDK_DISABLED: "true"
     depends_on:
       message-queue:
@@ -97,7 +101,9 @@ services:
       REDIS_URL: redis://redis:6379
       REDIS_ENDPOINT: redis
       MESSAGE_QUEUE_URL: http://message-queue:3000
+      MQ_SERVICE_AUTH_SECRET: ${MQ_SERVICE_AUTH_SECRET:?Set a receiver-specific MQ test secret}
       EVENT_CATALOG_URL: http://event-catalog:3010
+      EVENT_CATALOG_AUTH_TOKEN: ${EVENT_CATALOG_AUTH_TOKEN:?Set a registry test token}
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: local-bootstrap
       AWS_SECRET_ACCESS_KEY: local-bootstrap
@@ -140,7 +146,9 @@ services:
       DIRECT_DYNAMO_WRITE: "true"
       PLATFORM_API_URL: http://platform-api:3001
       MESSAGE_QUEUE_URL: http://message-queue:3000
+      MQ_SERVICE_AUTH_SECRET: ${MQ_SERVICE_AUTH_SECRET:?Set a receiver-specific MQ test secret}
       EVENT_CATALOG_URL: http://event-catalog:3010
+      EVENT_CATALOG_AUTH_TOKEN: ${EVENT_CATALOG_AUTH_TOKEN:?Set a registry test token}
       AWS_REGION: us-east-1
       AWS_ACCESS_KEY_ID: local-bootstrap
       AWS_SECRET_ACCESS_KEY: local-bootstrap

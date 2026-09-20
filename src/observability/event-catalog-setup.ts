@@ -25,6 +25,7 @@
 // (Wave 3). Re-evaluate when EC strict mode is on.
 
 import { PeriodicSweep } from 'distributed-core';
+import { createServiceRequestHeaders } from '@connorhoehn/service-runtime';
 import {
     ALL_DECLARATIONS,
     GATEWAY_EVENT_DECLARATIONS,
@@ -104,7 +105,10 @@ async function start({
         // Durable transport is not used by the gateway today; stub URL keeps the
         // EventCatalog constructor happy. Replace with a real URL when the
         // gateway begins publishing durable events (Phase 57+).
-        messageQueue: { url: messageQueueUrl || 'http://localhost:3004' },
+        messageQueue: { url: messageQueueUrl || 'http://localhost:3004',
+            requestHeaders: process.env.MQ_SERVICE_AUTH_SECRET?.trim() ? createServiceRequestHeaders({
+                secret: process.env.MQ_SERVICE_AUTH_SECRET, serviceId: serviceName, audience: 'message-queue',
+            }) : undefined },
         serviceName,
         registryUrl: registryUrl || undefined,
     });

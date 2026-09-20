@@ -3,8 +3,10 @@
 const assert = require('node:assert/strict');
 const readline = require('node:readline');
 const { DurableTransport } = require('@connorhoehn/event-catalog/durable');
+const { createServiceRequestHeaders } = require('@connorhoehn/service-runtime');
 const input = readline.createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 const transport = new DurableTransport({ url: 'http://message-queue:3000', maxProcessingAttempts: 1,
+  requestHeaders: createServiceRequestHeaders({ secret: process.env.MQ_SERVICE_AUTH_SECRET, serviceId: 'platform-api', audience: 'message-queue' }),
   acknowledgementTimeoutMs: 8000, logger: { debug() {}, info() {}, warn() {}, error() {} } });
 const queue = 'foundation-catalog-ack';
 async function until(predicate) {
