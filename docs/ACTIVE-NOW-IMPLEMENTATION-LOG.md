@@ -453,4 +453,6 @@ production data migration was performed.
   each consumer, but npm recursively spawned nested Git-package installs for
   over two minutes; the three isolated probes were stopped. Fresh-install
   completion and installed-byte parity from those new lockfiles remain
-  unverified. The consumer commits have not been pushed or deployed.
+  unverified. After the green application gates and a fast-forward remote
+  check, the app and platform-api consumer commits were pushed to `main`.
+  Nothing was deployed and the feature flag remains off by default.
