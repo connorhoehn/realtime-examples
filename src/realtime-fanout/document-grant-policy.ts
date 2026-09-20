@@ -16,11 +16,29 @@ export async function authorizeDocumentOperation(clientId: string, channel: stri
     if (process.env.NODE_ENV === 'production') return false;
     return enforceChannelPermission(service, clientId, channel);
   }
+  return authorizeDocumentTokenOperation(context.documentGrantToken, channel, actions[action]);
+}
+
+/** Shared socket/HTTP asset authority. Checking on each mutation also covers
+ * an editor whose connection predates approval or session revocation. */
+export async function authorizeDocumentTokenOperation(token: string, channel: string, operation: DocumentGrantOperation): Promise<boolean> {
   try {
     const verify = documentGrantVerifier();
     if (!verify || !process.env.DOCUMENT_TENANT_ID || !channel.startsWith('doc:')) return false;
-    const claims = await verify(context.documentGrantToken);
-    return documentGrantAllows(claims, { tenantId: process.env.DOCUMENT_TENANT_ID, documentId: channel.slice(4), operation: actions[action] });
+    const claims = await verify(token);
+    if (!documentGrantAllows(claims, { tenantId: process.env.DOCUMENT_TENANT_ID, documentId: channel.slice(4), operation })) return false;
+    if (operation !== 'edit' && operation !== 'manage') return true;
+    const configured = process.env.PLATFORM_API_URL;
+    if (!configured) return false;
+    const base = new URL(configured);
+    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== '/') return false;
+    const result = await fetch(new URL(`/api/documents/${claims.documentId}/lifecycle/write-policy`, base), {
+      method: 'GET', headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-store' },
+      signal: AbortSignal.timeout(3000), redirect: 'error',
+    });
+    if (!result.ok) return false;
+    const policy = await result.json() as { documentId?: unknown; canWrite?: unknown };
+    return policy.documentId === claims.documentId && policy.canWrite === true;
   } catch { return false; }
 }
 

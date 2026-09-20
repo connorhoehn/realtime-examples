@@ -1,19 +1,28 @@
 import { generateKeyPairSync } from 'node:crypto';
 import { createDocumentGrant } from '@connorhoehn/realtime-modules/server';
-import { authorizeDocumentOperation, filterDocumentGrantFrame, installDocumentGrantDeliveryGuard } from '../src/realtime-fanout/document-grant-policy';
+import { authorizeDocumentOperation, authorizeDocumentTokenOperation, filterDocumentGrantFrame, installDocumentGrantDeliveryGuard } from '../src/realtime-fanout/document-grant-policy';
 const key = generateKeyPairSync('ed25519');
 const documentId = '11111111-1111-4111-8111-111111111111';
 const channel = `doc:${documentId}`;
 const claims = { iss: 'assessment', sub: 'alice', tenantId: 'acme', documentId, operations: ['read', 'edit'] as ('read' | 'edit')[], sessionId: 'session', sessionEpoch: 1 };
 let epoch: number | null = 1;
+let canWrite = true;
+let policyUnavailable = false;
+let policyDocumentId = documentId;
 const originalFetch = global.fetch;
 const originalEnv = { ...process.env };
 beforeAll(() => {
-  Object.assign(process.env, { DOCUMENT_GRANT_ISSUER: 'assessment', DOCUMENT_GRANT_PUBLIC_KEY: key.publicKey.export({ type: 'spki', format: 'pem' }).toString(), DOCUMENT_GRANT_KEY_ID: 'one', DOCUMENT_TENANT_ID: 'acme', DOCUMENT_SESSION_EPOCH_URL: 'http://localhost/internal/session', DOCUMENT_POLICY_SECRET: 'test-secret' });
-  global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ epoch }) })) as any;
+  Object.assign(process.env, { DOCUMENT_GRANT_ISSUER: 'assessment', DOCUMENT_GRANT_PUBLIC_KEY: key.publicKey.export({ type: 'spki', format: 'pem' }).toString(), DOCUMENT_GRANT_KEY_ID: 'one', DOCUMENT_TENANT_ID: 'acme', DOCUMENT_SESSION_EPOCH_URL: 'http://localhost/internal/session', DOCUMENT_POLICY_SECRET: 'test-secret', PLATFORM_API_URL: 'http://platform:3001' });
+  global.fetch = jest.fn(async (url: URL | string) => {
+    if (String(url).includes('/lifecycle/write-policy')) {
+      if (policyUnavailable) throw new Error('Platform unavailable');
+      return { ok: true, json: async () => ({ documentId: policyDocumentId, canWrite }) };
+    }
+    return { ok: true, json: async () => ({ epoch }) };
+  }) as any;
 });
 afterAll(() => { process.env = originalEnv; global.fetch = originalFetch; });
-beforeEach(() => { epoch = 1; });
+beforeEach(() => { epoch = 1; canWrite = true; policyUnavailable = false; policyDocumentId = documentId; jest.clearAllMocks(); });
 function token() { return createDocumentGrant(claims, { privateKey: key.privateKey, keyId: 'one' }); }
 it('allows exact read/edit but denies restore, cross-document and revoked sessions', async () => {
   const service = { messageRouter: { getClientData: () => ({ userContext: { documentGrantToken: token() } }) } };
@@ -74,4 +83,43 @@ it('verifies document handshakes before dev bypass and rejects forged signatures
     epoch = null;
     await expect(auth.validateToken(request(signed))).rejects.toThrow('Document authentication failed');
   } finally { if (prior === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prior; }
+});
+
+
+it('denies an already connected editor after the authority locks content', async () => {
+  const signed = token();
+  const service = { messageRouter: { getClientData: () => ({ userContext: { documentGrantToken: signed } }) } };
+  expect(await authorizeDocumentOperation('client', channel, service, 'update')).toBe(true);
+  canWrite = false;
+  expect(await authorizeDocumentOperation('client', channel, service, 'update')).toBe(false);
+  expect(await authorizeDocumentOperation('client', channel, service, 'save')).toBe(false);
+  expect(await authorizeDocumentOperation('client', channel, service, 'read')).toBe(true);
+});
+it('applies the same live decision to restore, metadata and uploaded assets', async () => {
+  const signed = createDocumentGrant({ ...claims, operations: ['read', 'edit', 'manage'] }, { privateKey: key.privateKey, keyId: 'one' });
+  const service = { messageRouter: { getClientData: () => ({ userContext: { documentGrantToken: signed } }) } };
+  expect(await authorizeDocumentOperation('client', channel, service, 'restore')).toBe(true);
+  canWrite = false;
+  expect(await authorizeDocumentOperation('client', channel, service, 'restore')).toBe(false);
+  expect(await authorizeDocumentOperation('client', channel, service, 'metadata')).toBe(false);
+  expect(await authorizeDocumentTokenOperation(signed, channel, 'edit')).toBe(false);
+  expect(await authorizeDocumentTokenOperation(signed, channel, 'read')).toBe(true);
+});
+it('fails closed on an unavailable or cross-document write decision', async () => {
+  policyUnavailable = true;
+  expect(await authorizeDocumentTokenOperation(token(), channel, 'edit')).toBe(false);
+  expect(await authorizeDocumentTokenOperation(token(), channel, 'read')).toBe(true);
+  policyUnavailable = false; policyDocumentId = 'other';
+  expect(await authorizeDocumentTokenOperation(token(), channel, 'edit')).toBe(false);
+});
+it('does not treat an old allow decision as valid after session revocation', async () => {
+  const signed = token();
+  expect(await authorizeDocumentTokenOperation(signed, channel, 'edit')).toBe(true);
+  epoch = null;
+  expect(await authorizeDocumentTokenOperation(signed, channel, 'edit')).toBe(false);
+});
+it('uses a bounded private authenticated request without redirecting or caching', async () => {
+  const signed = token();
+  expect(await authorizeDocumentTokenOperation(signed, channel, 'edit')).toBe(true);
+  expect(fetch).toHaveBeenCalledWith(new URL(`http://platform:3001/api/documents/${documentId}/lifecycle/write-policy`), expect.objectContaining({ redirect: 'error', headers: { Authorization: `Bearer ${signed}`, 'Cache-Control': 'no-store' }, signal: expect.any(AbortSignal) }));
 });

@@ -1,4 +1,4 @@
-import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, documentGrantVerifier } from './realtime-fanout/document-grant-policy';
+import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
 //
@@ -4284,10 +4284,7 @@ class DistributedWebSocketServer {
         const scopedDeps = { ...deps, ...(documentGrantToken || process.env.NODE_ENV === 'production' ? {
             authorizeUpload: async (row: { channel: string }, operation: 'read' | 'edit') => {
                 if (!documentGrantToken) return row.channel.startsWith('doc:') ? false : undefined;
-                const verifier = documentGrantVerifier();
-                if (!verifier) return false;
-                try { const grant = await verifier(documentGrantToken); return grant.tenantId === process.env.DOCUMENT_TENANT_ID && row.channel === `doc:${grant.documentId}` && grant.operations.includes(operation); }
-                catch { return false; }
+                return authorizeDocumentTokenOperation(documentGrantToken, row.channel, operation);
             },
         } : {}) };
         try {
