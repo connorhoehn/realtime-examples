@@ -7,12 +7,14 @@ import { WorkGraphFullPage } from '../WorkGraphFullPage';
 const captured = vi.hoisted(() => ({
   panel: null as ChatSidePanelRef | null,
   api: null as ChatSidePanelApi | null,
+  fullPage: false,
 }));
 
 vi.mock('../WorkGraphPanel', () => ({
-  ActiveWorkGraphPanel: ({ panel, api }: { panel: ChatSidePanelRef; api: ChatSidePanelApi }) => {
+  ActiveWorkGraphPanel: ({ panel, api, fullPage }: { panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean }) => {
     captured.panel = panel;
     captured.api = api;
+    captured.fullPage = !!fullPage;
     return <div data-testid="authorized-work-graph-panel" />;
   },
 }));
@@ -31,6 +33,7 @@ function renderPath(path: string) {
 beforeEach(() => {
   captured.panel = null;
   captured.api = null;
+  captured.fullPage = false;
 });
 
 describe('standalone Work Graph route', () => {
@@ -39,6 +42,7 @@ describe('standalone Work Graph route', () => {
 
     expect(screen.getByTestId('work-graph-full-page')).toBeInTheDocument();
     expect(screen.getByTestId('authorized-work-graph-panel')).toBeInTheDocument();
+    expect(captured.fullPage).toBe(true);
     expect(captured.panel).toEqual({
       kind: 'work-graph',
       id: 'person:ada',

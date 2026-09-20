@@ -24,10 +24,12 @@ function WorkGraphPanelBody({
   panel,
   panelApi,
   graphApi,
+  fullPage,
 }: {
   panel: ChatSidePanelRef;
   panelApi: ChatSidePanelApi;
   graphApi: ReturnType<typeof createWorkGraphApiClient>;
+  fullPage: boolean;
 }) {
   const parsedValue = useMemo(() => parseWorkGraphPanel(panel), [panel]);
   const identity = useIdentityContext();
@@ -87,12 +89,12 @@ function WorkGraphPanelBody({
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 
   return (
-    <div className="flex min-h-0 h-full flex-col" data-testid="active-work-graph-panel">
+    <div className={fullPage ? 'work-graph-page-content' : 'flex min-h-0 h-full flex-col'} data-testid="active-work-graph-panel">
       <WorkGraphView
         component={WorkGraph}
         selection={stored.selection}
         viewport={stored.viewport}
-        className="min-h-0 flex-1"
+        className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}
         onOpen={(selection) => { void open(selection); }}
@@ -106,7 +108,7 @@ function WorkGraphPanelBody({
   );
 }
 
-export function ActiveWorkGraphPanel({ panel, api: panelApi }: { panel: ChatSidePanelRef; api: ChatSidePanelApi }) {
+export function ActiveWorkGraphPanel({ panel, api: panelApi, fullPage = false }: { panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean }) {
   const parsed = parseWorkGraphPanel(panel);
   const identity = useIdentityContext();
   const gateway = useGateway();
@@ -129,7 +131,7 @@ export function ActiveWorkGraphPanel({ panel, api: panelApi }: { panel: ChatSide
       gateway={gateway}
       useWorkGraphHook={useWorkGraph}
     >
-      <WorkGraphPanelBody panel={panel} panelApi={panelApi} graphApi={graphApi} />
+      <WorkGraphPanelBody panel={panel} panelApi={panelApi} graphApi={graphApi} fullPage={fullPage} />
     </WorkGraphProvider>
   );
 }

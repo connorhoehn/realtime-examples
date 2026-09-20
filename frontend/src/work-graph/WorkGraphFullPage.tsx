@@ -4,6 +4,7 @@ import { ChatSidePanelFrame, type ChatSidePanelApi, type ChatSidePanelRef } from
 import { workGraphPanelRef, workGraphStateFromFullPage } from '../chat/workGraphPanel';
 import { ActiveWorkGraphPanel } from './WorkGraphPanel';
 import { WorkGraphWorkspaceProvider } from './workspace';
+import './workGraphFullPage.css';
 
 const INVALID_PANEL: ChatSidePanelRef = { kind: 'work-graph', id: '', params: {} };
 
@@ -30,10 +31,10 @@ export function WorkGraphFullPage() {
       <ChatSidePanelFrame
         title={title}
         onClose={panelApi.close}
-        className="h-full min-h-0"
+        className="work-graph-page-frame h-full min-h-0"
         data-testid="work-graph-full-page"
       >
-        <ActiveWorkGraphPanel panel={panel} api={panelApi} />
+        <ActiveWorkGraphPanel panel={panel} api={panelApi} fullPage />
       </ChatSidePanelFrame>
     </WorkGraphWorkspaceProvider>
   );

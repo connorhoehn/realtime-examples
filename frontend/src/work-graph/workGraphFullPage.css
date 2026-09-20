@@ -1,0 +1,28 @@
+.work-graph-page-frame {
+  overflow-y: auto;
+}
+
+.work-graph-page-content {
+  width: min(100%, 1440px);
+  margin-inline: auto;
+  padding: clamp(12px, 2vw, 24px);
+}
+
+.work-graph-page-view {
+  width: 100%;
+}
+
+.work-graph-page-view [data-testid='work-graph-canvas'] {
+  height: clamp(280px, 38vh, 420px);
+}
+
+.work-graph-page-content [data-testid='work-graph-owner-controls'] {
+  margin-top: 20px;
+  padding: 20px 0 32px;
+}
+
+@media (max-width: 640px) {
+  .work-graph-page-view [data-testid='work-graph-canvas'] {
+    height: 280px;
+  }
+}
