@@ -72,7 +72,7 @@ describe('wire-up: OwnershipGatedSnapshotStore.onSkip → metrics.recordCrdtSnap
         });
 
         const before = getNotOwnerCounter('crdt_snapshot_writes_skipped_total');
-        await store.putSnapshot('ch-1', Buffer.from([1, 2, 3]), { timestamp: 1 });
+        await expect(store.putSnapshot('ch-1', Buffer.from([1, 2, 3]), { timestamp: 1 })).rejects.toThrow(/owner/i);
         const after = getNotOwnerCounter('crdt_snapshot_writes_skipped_total');
 
         expect(after).toBe(before + 1);

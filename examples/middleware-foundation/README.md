@@ -95,6 +95,14 @@ succeed. Corrupt cold snapshot bytes must produce a load error; after repairing
 only those test bytes, reconnect must recover content without restarting the
 gateway. The gateway client factory bounds connection/request timeouts and SDK
 attempts so a disconnected store does not leave Save waiting indefinitely.
+This profile explicitly disables gateway ownership routing and runs one gateway.
+When routing is enabled, snapshot writes now reject unknown/nonlocal ownership
+and failed bootstrap instead of acknowledging bytes that were never stored.
+Library/adapter regressions verify rejected saves retain dirty state and succeed
+after ownership resolves. This is an admission check, not storage fencing:
+already admitted writes can finish after a handoff. The ordinary subscription
+path does not currently claim document rooms, so clustered room admission and
+owner-directed saves still require integration before enabling that deployment.
 MQ runs with production authentication enabled; the gate creates an ephemeral
 receiver-specific secret when none is supplied. Unsigned HTTP and WebSocket
 requests must be rejected; signed requests must succeed. A separate network-free

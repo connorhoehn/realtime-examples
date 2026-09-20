@@ -15,37 +15,20 @@
  *
  * Semantics
  *
- *   - Single-node / ownership disabled: the predicate returns `true` for
- *     every channelId (the wrapper's `isLocal` callback is expected to
- *     fail-OPEN when the service is the NullRoomOwnershipService). All
- *     writes proceed. This preserves the N=1 contract.
+ *   - Explicitly disabled ownership routing: the gateway predicate returns
+ *     `true` for every channelId. Otherwise N=1 uses its actual local owner.
  *
  *   - Multi-node, owner replica: `isLocal(channelId) === true` → write
  *     forwards to the inner store. One owner per channel per interval.
  *
- *   - Multi-node, non-owner replica: `isLocal(channelId) === false` →
- *     write is a silent no-op. We emit a Prometheus counter
- *     (`crdt_snapshot_writes_skipped_total{reason="not_owner"}`) and a
- *     debug breadcrumb so 2-node testing can confirm the gate fired.
- *     Resolves with `undefined` to match the `SnapshotStore.putSnapshot`
- *     contract — the library's writer sees a successful write and moves
- *     on, exactly the behavior we want for "this node should not be
- *     writing right now."
+ *   - Non-owner or unknown ownership: reject the write. SnapshotManager must
+ *     not acknowledge a named version or clear dirty state for bytes that
+ *     never reached durable storage. Its periodic/debounced loops catch this
+ *     rejection and retry later; metrics/logging remain best-effort.
  *
- * Race safety under owner handoff
- *
- *   The gate is consulted once at call time, BEFORE the underlying
- *   network round-trip. If ownership transfers mid-write, the inner
- *   putSnapshot is already in flight and completes against DDB as
- *   normal — DDB sort-key `timestamp` makes a same-millisecond collision
- *   from the new owner extremely improbable and (when it does happen) is
- *   a last-write-wins overwrite on the same row, not a corrupted blob.
- *   The new owner takes the next interval. We never block the write
- *   loop on Redis or any ownership-service I/O.
- *
- *   Explicitly NOT supported: cross-replica lease/lock semantics. If
- *   you need strict at-most-one-writer-ever guarantees, do that in the
- *   library; this wrapper is the gateway-side leak-stopper.
+ * This is an admission check, not storage fencing. Ownership can change while
+ * an admitted network write is in flight. Strict concurrent-owner correctness
+ * still requires the backing store to reject stale owners atomically.
  */
 
 import type {
@@ -54,6 +37,17 @@ import type {
 } from '@connorhoehn/realtime-modules/server';
 
 export type IsLocalFn = (channelId: string) => boolean;
+
+/** A null service can mean failed bootstrap, not an explicit single-node opt-out. */
+export function snapshotOwnerIsLocal(
+    service: { isEnabled(): boolean; getOwner(channelId: string): { isLocal?: boolean } | null } | null,
+    channelId: string,
+    ownershipRoutingEnabled: boolean,
+): boolean {
+    if (!ownershipRoutingEnabled) return true;
+    if (!service || service.isEnabled() !== true) return false;
+    return service.getOwner(channelId)?.isLocal === true;
+}
 
 export interface OwnershipGatedSnapshotStoreOpts {
     /**
@@ -64,8 +58,8 @@ export interface OwnershipGatedSnapshotStoreOpts {
     inner: SnapshotStore;
     /**
      * Synchronous predicate returning `true` when the local node is the
-     * owner of `channelId` (or when ownership is undetermined / disabled —
-     * see "Semantics" above for the fail-open rationale).
+     * owner of `channelId`, or routing is explicitly disabled. Unknown
+     * ownership must never be treated as local.
      *
      * MUST NOT throw. MUST NOT do I/O. Callers compose this from the
      * already-bootstrapped `RoomOwnershipService` singleton at wire time.
@@ -113,15 +107,11 @@ export class OwnershipGatedSnapshotStore implements SnapshotStore {
         gzippedBytes: Buffer,
         meta: { timestamp: number; versionName?: string }
     ): Promise<void> {
-        // Predicate must be defensive — a thrown predicate would crash
-        // the library's snapshot-writer interval. Treat any throw as
-        // fail-OPEN: better to write a few extra snapshots than to halt
-        // the writer entirely on a transient ownership-service error.
         let owns: boolean;
         try {
-            owns = this.isLocal(channelId) !== false;
+            owns = this.isLocal(channelId) === true;
         } catch {
-            owns = true;
+            throw new Error('Snapshot ownership is unavailable; retry the save');
         }
 
         if (!owns) {
@@ -137,7 +127,7 @@ export class OwnershipGatedSnapshotStore implements SnapshotStore {
                     });
                 } catch { /* logging must never break the loop */ }
             }
-            return;
+            throw new Error('Snapshot write rejected: this node is not the document owner');
         }
 
         await this.inner.putSnapshot(channelId, gzippedBytes, meta);

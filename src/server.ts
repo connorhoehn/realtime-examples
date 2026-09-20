@@ -105,6 +105,8 @@ import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
 // @connorhoehn/realtime-modules/server. Gateway retains the concrete
 // DDB + Redis adapters and the authz hook.
 import { CRDTService } from '@connorhoehn/realtime-modules/server';
+import { isOwnershipRoutingEnabled } from './cluster/cluster-bootstrap';
+import { snapshotOwnerIsLocal } from './realtime-fanout/crdt/adapters/OwnershipGatedSnapshotStore';
 import {
     DdbSnapshotStore,
     DdbMetadataStore,
@@ -1304,26 +1306,15 @@ class DistributedWebSocketServer {
             // The `isLocal` predicate consults the late-bound
             // RoomOwnershipService singleton via `_roomOwnershipSvcRef.current`,
             // which is populated by `_attachPeerMessagingWhenReady` once the
-            // cluster bootstrap finishes. While the ref is null (early boot,
-            // or when the cluster flag is off → NullRoomOwnershipService) we
-            // fail OPEN — writes proceed, matching the single-node contract.
+            // cluster bootstrap finishes. Pending/failed bootstrap and unknown
+            // ownership reject writes. Only explicit routing opt-out bypasses
+            // the check; a fallback Null service is not proof of ownership.
             const ownershipRef = this._roomOwnershipSvcRef;
             const snapshotStore = new OwnershipGatedSnapshotStore({
                 inner: innerSnapshotStore,
-                isLocal: (channelId: string) => {
-                    const svc = ownershipRef.current;
-                    if (!svc || typeof svc.isEnabled !== 'function' || !svc.isEnabled()) {
-                        // No (real) ownership service wired → single-node /
-                        // disabled cluster → every node is its own owner.
-                        return true;
-                    }
-                    let owner: { isLocal?: boolean } | null = null;
-                    try { owner = svc.getOwner(channelId); } catch { owner = null; }
-                    // Strict false → skip. Null/undefined (room not yet
-                    // claimed in registry) → fail open so we never silently
-                    // black-hole snapshots when ownership tracking lags.
-                    return owner == null ? true : owner.isLocal !== false;
-                },
+                isLocal: (channelId: string) => snapshotOwnerIsLocal(
+                    ownershipRef.current, channelId, isOwnershipRoutingEnabled(),
+                ),
                 onSkip: (reason: 'not_owner') => {
                     try { promMetrics.recordCrdtSnapshotSkipped(reason); } catch { /* metric must never break the loop */ }
                 },

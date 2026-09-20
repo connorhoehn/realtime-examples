@@ -235,7 +235,7 @@ describe('DdbSnapshotStore x SnapshotManager — read roundtrip', () => {
         expect(ddb.sent[0].constructor.name).toBe('QueryCommand');
     });
 
-    test('edge: malformed snapshot bytes — gunzip fails, library logs and returns {data: null, timestamp: null}', async () => {
+    test('edge: malformed snapshot bytes reject loading instead of resembling a missing document', async () => {
         const errors = [];
         const ddb = makeStubDdb({
             seed: {
@@ -261,10 +261,8 @@ describe('DdbSnapshotStore x SnapshotManager — read roundtrip', () => {
             getChannelState: chans.get,
         });
 
-        // Library wraps the gunzip in try/catch and returns null — assert
-        // that's what we see, and that the error was logged (not thrown).
-        const result = await mgr.retrieveLatestSnapshot('chan-bad');
-        expect(result).toEqual({ data: null, timestamp: null });
+        // A corrupt durable snapshot must not permit hydration as a blank doc.
+        await expect(mgr.retrieveLatestSnapshot('chan-bad')).rejects.toThrow();
         expect(errors.length).toBeGreaterThan(0);
         // First arg should mention the channel id
         expect(String(errors[0][0])).toContain('chan-bad');

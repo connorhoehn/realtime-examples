@@ -798,4 +798,4 @@ const _internal = {
     resolveMetricsRegistry,
 };
 
-export { bootstrapGatewayCluster, _internal };
+export { bootstrapGatewayCluster, isOwnershipRoutingEnabled, _internal };

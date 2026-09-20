@@ -5,14 +5,13 @@
 // The wrapper sits between @connorhoehn/realtime-modules/server's
 // SnapshotManager (the periodic writer loop) and the gateway's DDB
 // adapter. Under N>1, only the owner replica's putSnapshot should hit
-// the underlying store; all other replicas must short-circuit silently.
+// the underlying store; all other replicas must reject before persistence.
 //
 // Coverage:
 //   - putSnapshot forwards to inner when isLocal=true.
-//   - putSnapshot no-ops when isLocal=false; metric + log fire; inner
+//   - putSnapshot rejects when isLocal=false; metric + log fire; inner
 //     receives ZERO calls.
-//   - putSnapshot fails OPEN when isLocal throws (predicate must never
-//     break the writer loop).
+//   - putSnapshot rejects when isLocal throws; the library retries dirty state.
 //   - Read paths (getLatestSnapshot, listVersions, getVersion) always
 //     pass through regardless of ownership state.
 //   - Ownership handoff race: a putSnapshot in flight when ownership
@@ -119,7 +118,7 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — owner', () => {
 // ---------------------------------------------------------------------------
 
 describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
-    test('no-ops when isLocal=false; inner receives zero calls', async () => {
+    test('rejects when isLocal=false; inner receives zero calls', async () => {
         const inner = makeInner();
         const onSkip = jest.fn();
         const logger = makeLogger();
@@ -131,7 +130,7 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
         });
 
         await expect(store.putSnapshot('ch-1', Buffer.from([1, 2]), { timestamp: 1000 }))
-            .resolves.toBeUndefined();
+            .rejects.toThrow(/owner/i);
 
         expect(inner.putSnapshot).not.toHaveBeenCalled();
     });
@@ -144,9 +143,9 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
             isLocal: () => false,
             onSkip,
         });
-        await store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 });
-        await store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 2 });
-        await store.putSnapshot('ch-2', Buffer.from([0]), { timestamp: 3 });
+        await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 })).rejects.toThrow(/owner/i);
+        await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 2 })).rejects.toThrow(/owner/i);
+        await expect(store.putSnapshot('ch-2', Buffer.from([0]), { timestamp: 3 })).rejects.toThrow(/owner/i);
 
         expect(onSkip).toHaveBeenCalledTimes(3);
         for (const call of onSkip.mock.calls) {
@@ -163,7 +162,7 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
             isLocal: () => false,
             logger,
         });
-        await store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1234 });
+        await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1234 })).rejects.toThrow(/owner/i);
 
         expect(logger.debug).toHaveBeenCalledTimes(1);
         const [msg, ctx] = logger.debug.mock.calls[0];
@@ -183,10 +182,9 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
             isLocal: () => false,
             onSkip,
         });
-        // Must NOT reject — a broken metric collector cannot be allowed
-        // to take down the realtime-modules snapshot interval.
+        // The ownership rejection must survive a broken metric collector.
         await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 }))
-            .resolves.toBeUndefined();
+            .rejects.toThrow(/owner/i);
         expect(inner.putSnapshot).not.toHaveBeenCalled();
     });
 
@@ -201,17 +199,17 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — non-owner', () => {
             logger,
         });
         await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 }))
-            .resolves.toBeUndefined();
+            .rejects.toThrow(/owner/i);
         expect(inner.putSnapshot).not.toHaveBeenCalled();
     });
 });
 
 // ---------------------------------------------------------------------------
-// putSnapshot — predicate exception handling (fail-OPEN)
+// putSnapshot — predicate exception handling (fail closed)
 // ---------------------------------------------------------------------------
 
 describe('OwnershipGatedSnapshotStore.putSnapshot — predicate failure', () => {
-    test('fails OPEN when isLocal throws (predicate must never halt writer)', async () => {
+    test('fails closed when isLocal throws', async () => {
         const inner = makeInner();
         const onSkip = jest.fn();
         const store = new OwnershipGatedSnapshotStore({
@@ -219,9 +217,9 @@ describe('OwnershipGatedSnapshotStore.putSnapshot — predicate failure', () => 
             isLocal: () => { throw new Error('ownership-service-down'); },
             onSkip,
         });
-        await store.putSnapshot('ch-1', Buffer.from([1]), { timestamp: 1 });
+        await expect(store.putSnapshot('ch-1', Buffer.from([1]), { timestamp: 1 })).rejects.toThrow(/owner/i);
 
-        expect(inner.putSnapshot).toHaveBeenCalledTimes(1);
+        expect(inner.putSnapshot).not.toHaveBeenCalled();
         expect(onSkip).not.toHaveBeenCalled();
     });
 });
@@ -318,8 +316,8 @@ describe('OwnershipGatedSnapshotStore — ownership handoff race', () => {
         // Handoff.
         isOwner = false;
 
-        // Second write — must skip; the new owner is the one writing.
-        await store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 2 });
+        // Second write must reject; the new owner is the one writing.
+        await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 2 })).rejects.toThrow(/owner/i);
         expect(inner.putSnapshot).toHaveBeenCalledTimes(1); // unchanged
         expect(onSkip).toHaveBeenCalledTimes(1);
         expect(onSkip).toHaveBeenCalledWith('not_owner', 'ch-1');
@@ -335,8 +333,8 @@ describe('OwnershipGatedSnapshotStore — ownership handoff race', () => {
             isLocal: () => isOwner,
         });
 
-        // Pre-handoff: skip.
-        await store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 });
+        // Pre-handoff: reject.
+        await expect(store.putSnapshot('ch-1', Buffer.from([0]), { timestamp: 1 })).rejects.toThrow(/owner/i);
         expect(inner.putSnapshot).not.toHaveBeenCalled();
 
         // Ownership gained.
