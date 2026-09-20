@@ -1,3 +1,4 @@
+import { documentGrantVerifier } from '../realtime-fanout/document-grant-policy';
 // middleware/auth-middleware.ts
 
 import * as jwt from 'jsonwebtoken';
@@ -24,6 +25,8 @@ class AuthError extends Error {
 
 interface UserContext {
     userId: string;
+    documentGrantToken?: string;
+    seedOwnerSub?: string;
     email: string | null;
     displayName: string | null;
     channels: string[];
@@ -59,7 +62,7 @@ class AuthMiddleware {
         const region = process.env.COGNITO_REGION;
         const userPoolId = process.env.COGNITO_USER_POOL_ID;
 
-        if (!region || !userPoolId) {
+        if ((!region || !userPoolId) && !documentGrantVerifier()) {
             throw new Error('Missing required environment variables: COGNITO_REGION and COGNITO_USER_POOL_ID must be set');
         }
 
@@ -96,6 +99,25 @@ class AuthMiddleware {
      * @returns User context extracted from token
      */
     async validateToken(req: http.IncomingMessage): Promise<UserContext> {
+        // The explicit marker is checked before dev bypass: a scoped grant can never become a dev admin.
+        const protocols = String(req.headers?.['sec-websocket-protocol'] ?? '').split(',').map(p => p.trim());
+        let grantIndex = protocols.indexOf('document-grant-v1');
+        if (grantIndex === -1) {
+            const bearerIndex = protocols.indexOf('bearer-token-v1');
+            const bearer = bearerIndex >= 0 ? protocols[bearerIndex + 1] : undefined;
+            // Decode only to select the verifier. This never authenticates a claim.
+            try { const header = JSON.parse(Buffer.from(bearer?.split('.')[0] ?? '', 'base64url').toString()); if (header.alg === 'EdDSA') grantIndex = bearerIndex; } catch { /* Cognito path below */ }
+        }
+        if (grantIndex !== -1) {
+            try {
+                const verify = documentGrantVerifier();
+                const token = protocols[grantIndex + 1];
+                if (!verify || !token) throw new Error('Document grant unavailable');
+                const grant = await verify(token);
+                if (!process.env.DOCUMENT_TENANT_ID || grant.tenantId !== process.env.DOCUMENT_TENANT_ID) throw new Error('Tenant denied');
+                return { userId: grant.sub, email: null, displayName: null, channels: [`doc:${grant.documentId}`], isAdmin: false, orgId: grant.tenantId, documentGrantToken: token, seedOwnerSub: grant.seedOwnerSub };
+            } catch { throw new AuthError(ErrorCodes.AUTH_FAILED, 401, 'Document authentication failed'); }
+        }
         // Local dev bypass — skip Cognito signature verification, but DO honor
         // the JWT's sub when the FE supplies one. Previously this path always
         // assigned a random `dev-user-XXXX` userId per connection, which broke

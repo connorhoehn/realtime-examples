@@ -56,7 +56,13 @@ export class DdbMetadataStore implements MetadataStore {
         this.tableName = opts.tableName;
     }
 
-    async putDocument(meta: DocumentMeta): Promise<void> {
+    async createDocumentIfAbsent(meta: DocumentMeta): Promise<boolean> {
+        try { await this.writeDocument(meta, true); return true; }
+        catch (error: any) { if (error?.name === 'ConditionalCheckFailedException') return false; throw error; }
+    }
+
+    async putDocument(meta: DocumentMeta): Promise<void> { await this.writeDocument(meta, false); }
+    private async writeDocument(meta: DocumentMeta, onlyIfAbsent: boolean): Promise<void> {
         const item: Record<string, any> = {
             documentId: { S: meta.documentId },
             title: { S: meta.title || 'Untitled' },
@@ -90,6 +96,7 @@ export class DdbMetadataStore implements MetadataStore {
         await this.ddbClient.send(new PutItemCommand({
             TableName: this.tableName,
             Item: item,
+            ...(onlyIfAbsent ? { ConditionExpression: 'attribute_not_exists(documentId)' } : {}),
         }));
     }
 

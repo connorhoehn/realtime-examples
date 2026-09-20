@@ -146,11 +146,13 @@ export class MessageValidator {
     validatePayloadSize(message: any): void {
         const payloadSize = Buffer.byteLength(JSON.stringify(message), 'utf8');
 
-        if (payloadSize > this.maxPayloadSize) {
+        // Initial binary migration is larger than an incremental edit; authorization still requires the narrow seed grant.
+        const limit = message?.service === 'crdt' && message?.action === 'seedDocument' ? 8 * 1024 * 1024 + 2048 : this.maxPayloadSize;
+        if (payloadSize > limit) {
             throw new ValidationError(
                 ErrorCodes.PAYLOAD_TOO_LARGE,
-                `Message exceeds 64KB limit: ${payloadSize} bytes > ${this.maxPayloadSize} bytes`,
-                { payloadSize, limit: this.maxPayloadSize }
+                `Message exceeds ${limit} byte limit: ${payloadSize} bytes > ${limit} bytes`,
+                { payloadSize, limit }
             );
         }
     }

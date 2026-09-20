@@ -6,6 +6,7 @@
 // isolation hole in this multi-tenant deployment.
 import type { FileUploadServiceOptions } from '@connorhoehn/realtime-modules/fileupload';
 import { enforceChannelPermission } from '../authz-interceptor';
+import { authorizeDocumentOperation } from '../document-grant-policy';
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { FileUploadService: LibFileUploadService } = require('@connorhoehn/realtime-modules/fileupload') as {
@@ -15,7 +16,7 @@ const { FileUploadService: LibFileUploadService } = require('@connorhoehn/realti
 export class FileUploadService extends LibFileUploadService {
     constructor(opts: FileUploadServiceOptions) {
         super({
-            authz: (service, clientId, channel) => enforceChannelPermission(service, clientId, channel),
+            authz: (service, clientId, channel) => channel.startsWith('doc:') ? authorizeDocumentOperation(clientId, channel, service, 'update') : enforceChannelPermission(service, clientId, channel),
             ...opts,
         });
     }

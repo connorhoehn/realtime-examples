@@ -294,3 +294,31 @@ describe('disconnect mid-upload tolerance', () => {
         expect(await deps.blobStore.stat('up-d')).toBeNull();
     });
 });
+
+describe('document grant asset policy', () => {
+    test('rejects a guessed asset in another document even for the same uploader', async () => {
+        const deps = makeDeps({ asset: { uploadId: 'asset', channel: 'doc:other', uploader: 'alice', filename: 'a.png', size: 1, status: 'uploaded' } });
+        deps.authorizeUpload = jest.fn(async () => false);
+        const get = makeRes();
+        await handleUploadGet({ headers: {} }, get, 'asset', 'alice', deps);
+        expect(get.statusCode).toBe(403);
+        const put = makeRes();
+        await handleUploadPut(makeReq('x'), put, 'asset', 'alice', deps);
+        expect(put.statusCode).toBe(403);
+        expect(await deps.blobStore.stat('asset')).toBeNull();
+        fs.rmSync(deps.blobStore.baseDir, { recursive: true, force: true });
+    });
+    test('verified document reader reloads image without live socket membership', async () => {
+        const deps = makeDeps({ asset: { uploadId: 'asset', channel: 'doc:one', uploader: 'alice', filename: 'a.png', size: 1, status: 'pending' } });
+        await handleUploadPut(makeReq('image-bytes'), makeRes(), 'asset', 'alice', deps);
+        deps.authorizeUpload = jest.fn(async (_row, operation) => operation === 'read');
+        deps.isChannelMember = jest.fn(() => false);
+        const get = makeRes();
+        await handleUploadGet({ headers: {} }, get, 'asset', 'bob', deps);
+        await waitFinish(get);
+        expect(get.statusCode).toBe(200);
+        expect(get.body().toString()).toBe('image-bytes');
+        expect(deps.isChannelMember).not.toHaveBeenCalled();
+        fs.rmSync(deps.blobStore.baseDir, { recursive: true, force: true });
+    });
+});

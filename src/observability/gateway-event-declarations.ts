@@ -206,6 +206,17 @@ const WS_FRAME_DECLARATIONS: any[] = [
         tags: ['service:call'],
     },
 
+    // Direct wire aliases share the canonical catalog schema; no second receipt contract.
+    ...['persisted', 'persistence-error', 'seeded'].map((action) => {
+        const canonical = importedGatewaySignalDeclarations.find((declaration) => declaration.name === `ws.crdt.${action}`);
+        return {
+            name: `crdt:${action}`, namespace: WS_NAMESPACE, transport: 'signal', producer: PRODUCER,
+            schema: canonical?.schema ?? baseFrameSchema(`crdt:${action}`),
+            description: canonical?.description ?? 'Correlated document persistence response.',
+            tags: ['service:crdt'],
+        };
+    }),
+
     // ---- CRDT family ----
     {
         name: 'crdt',

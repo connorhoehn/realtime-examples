@@ -26,12 +26,14 @@ import * as http from 'http';
 import { Transform } from 'stream';
 
 import type { FileBlobStore } from './FileBlobStore';
-import type { FileUploadMetadataRepository } from './FileUploadMetadataRepository';
+import type { FileUploadMetadataRepository, FileUploadRow } from './FileUploadMetadataRepository';
 
 export interface UploadRouteDeps {
     blobStore: FileBlobStore;
     metadataRepo: FileUploadMetadataRepository;
     maxBytes: number;
+    /** Authoritative document policy; success also grants GET independent of live socket membership. */
+    authorizeUpload?: (row: FileUploadRow, operation: 'read' | 'edit') => Promise<boolean | undefined>;
     logger: {
         debug?: (...args: unknown[]) => void;
         info?: (...args: unknown[]) => void;
@@ -119,6 +121,10 @@ export async function handleUploadPut(
     }
     if (!row) {
         writeJson(res, 404, { error: { code: 'UPLOAD_NOT_FOUND', message: 'no upload was requested for this id' } }, corsHeaders);
+        return;
+    }
+    if (deps.authorizeUpload && await deps.authorizeUpload(row, 'edit') === false) {
+        writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Document upload denied' } }, corsHeaders);
         return;
     }
     // Ownership: an upload may only be PUT by the user who requested it.
@@ -239,8 +245,10 @@ export async function handleUploadGet(
         return;
     }
 
-    // Authz: uploader OR channel member. 'anonymous' (SKIP_AUTH dev) bypasses.
-    if (authedUserId !== 'anonymous' && row.uploader !== authedUserId) {
+    const authorizedDocument = deps.authorizeUpload ? await deps.authorizeUpload(row, 'read') : undefined;
+    if (authorizedDocument === false) { writeJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Document asset denied' } }, corsHeaders); return; }
+    // An authorized grant works after reload with no live editor socket; legacy membership remains for other uploads.
+    if (authorizedDocument !== true && authedUserId !== 'anonymous' && row.uploader !== authedUserId) {
         let isMember = false;
         if (deps.isChannelMember) {
             try {

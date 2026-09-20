@@ -1,3 +1,4 @@
+import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, documentGrantVerifier } from './realtime-fanout/document-grant-policy';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
 //
@@ -181,6 +182,7 @@ import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pi
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const {
     FileUploadService,
+    FileUploadMetadataRepository,
     TenantScopedBlobStore,
     matchUploadRoute,
     handleUploadPut,
@@ -1357,8 +1359,7 @@ class DistributedWebSocketServer {
                 hotCache,
                 logger: this.logger,
                 metricsCollector: this.metricsCollector,
-                authz: (clientId: string, channel: string, svc: any) =>
-                    enforceChannelPermission(svc, clientId, channel),
+                authz: authorizeDocumentOperation,
                 // A document created inside a conversation says so in that
                 // conversation. The thread is where people look for what
                 // happened, and a document that appears only in a tab nobody
@@ -1884,6 +1885,7 @@ class DistributedWebSocketServer {
             logger: this.logger,
             metricsCollector: this.metricsCollector,
             blobStore: new TenantScopedBlobStore(),
+            metadataRepo: new FileUploadMetadataRepository(),
             mintUploadId: (clientId: string) => mintContentKey(tenantForClient(clientId)),
         });
         this.services.set('fileupload', fileUploadService);
@@ -2439,7 +2441,8 @@ class DistributedWebSocketServer {
                 const has = typeof protocols.has === 'function'
                     ? protocols.has('bearer-token-v1')
                     : protocols.includes('bearer-token-v1');
-                return has ? 'bearer-token-v1' : false;
+                const grant = typeof protocols.has === 'function' ? protocols.has('document-grant-v1') : protocols.includes('document-grant-v1');
+                return grant ? 'document-grant-v1' : has ? 'bearer-token-v1' : false;
             },
         });
 
@@ -2564,6 +2567,7 @@ class DistributedWebSocketServer {
         });
 
         this.wss.on('connection', async (ws: any, req: any, userContext: any) => {
+            installDocumentGrantDeliveryGuard(ws, userContext ?? {});
             const clientIP = req.socket.remoteAddress;
 
             // EKS finding #8 — attach the message listener SYNCHRONOUSLY,
@@ -2887,6 +2891,11 @@ class DistributedWebSocketServer {
             correlatedLogger.debug('Message received', { clientId, service: message.service, action: message.action });
 
             const { service, action, ...data } = message;
+            const documentContext = this.messageRouter.getClientData(clientId)?.userContext;
+            if (documentContext?.documentGrantToken && service !== 'crdt' && service !== 'fileupload') {
+                this.sendToClient(clientId, { type: 'error', code: 'DOCUMENT_SCOPE_REQUIRED', message: 'Document grants only authorize the document transport' });
+                return;
+            }
 
             const serviceInstance = this.services.get(service);
             if (!serviceInstance) {
@@ -4231,6 +4240,7 @@ class DistributedWebSocketServer {
 
         let authedUserId = 'anonymous';
         let callerOrgId: string | null = null;
+        let documentGrantToken: string | undefined;
         try {
             const fakeReq: any = {
                 headers: { 'sec-websocket-protocol': bearer ? `bearer-token-v1, ${bearer}` : '' },
@@ -4239,6 +4249,7 @@ class DistributedWebSocketServer {
             const userContext = await this.authMiddleware.validateToken(fakeReq);
             authedUserId = (userContext && userContext.userId) || 'anonymous';
             callerOrgId = (userContext && userContext.orgId) || null;
+            documentGrantToken = userContext?.documentGrantToken;
         } catch (err: any) {
             const status = (err && err.statusCode) || 401;
             const code = (err && err.code) || 'AUTH_FAILED';
@@ -4270,11 +4281,20 @@ class DistributedWebSocketServer {
             return;
         }
 
+        const scopedDeps = { ...deps, ...(documentGrantToken || process.env.NODE_ENV === 'production' ? {
+            authorizeUpload: async (row: { channel: string }, operation: 'read' | 'edit') => {
+                if (!documentGrantToken) return row.channel.startsWith('doc:') ? false : undefined;
+                const verifier = documentGrantVerifier();
+                if (!verifier) return false;
+                try { const grant = await verifier(documentGrantToken); return grant.tenantId === process.env.DOCUMENT_TENANT_ID && row.channel === `doc:${grant.documentId}` && grant.operations.includes(operation); }
+                catch { return false; }
+            },
+        } : {}) };
         try {
             if (req.method === 'PUT') {
-                await handleUploadPut(req, res, uploadId, authedUserId, deps, corsHeaders);
+                await handleUploadPut(req, res, uploadId, authedUserId, scopedDeps, corsHeaders);
             } else {
-                await handleUploadGet(req, res, uploadId, authedUserId, deps, corsHeaders);
+                await handleUploadGet(req, res, uploadId, authedUserId, scopedDeps, corsHeaders);
             }
         } catch (err: any) {
             this.logger.error('[upload-route] handler threw', { uploadId, method: req.method, error: err && err.message });
