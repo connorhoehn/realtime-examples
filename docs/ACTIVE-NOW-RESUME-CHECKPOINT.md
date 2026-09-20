@@ -1,3 +1,5 @@
+> **Current handoff (2026-09-20):** [Active Now revised-design checkpoint](design/active-now/README.md). Read it first; the status and percentages below are historical and refer to the earlier scope.
+
 # Active now — resume checkpoint, 2026-09-19
 
 Estimated full-feature completion: about 65%, an engineering estimate rather than a test-pass percentage. The feature is not complete or deployed.

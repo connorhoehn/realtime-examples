@@ -1,3 +1,5 @@
+> **Current handoff (2026-09-20):** [Active Now revised-design checkpoint](design/active-now/README.md). Read it first; the status and percentages below are historical and refer to the earlier scope.
+
 # Active now work graph — Claude Code handoff
 
 **Latest continuation:** Read [the resume checkpoint](ACTIVE-NOW-RESUME-CHECKPOINT.md) first. It supersedes the historical status and heads below. Integration advanced, then stopped on a model-capacity error; audited fixes are now on local main.
