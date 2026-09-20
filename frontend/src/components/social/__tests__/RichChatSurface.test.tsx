@@ -6,7 +6,7 @@
 // ui-components' business. What THIS surface owns is the props it hands the
 // composer and what it does with the ComposedMessage it gets back.
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, cleanup, render } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
 import { RichChatSurface } from '../RichChatSurface';
@@ -15,6 +15,8 @@ import type { DocumentInfo } from '../../../hooks/useDocuments';
 type ComposerProps = ComponentProps<typeof RichChatComposer>;
 
 const h = vi.hoisted(() => ({
+  upload: vi.fn(),
+  complete: null as null | ((transfer: Record<string, unknown>) => void),
   composerProps: null as ComposerProps | null,
   documents: null as DocumentInfo[] | null,
 }));
@@ -27,7 +29,7 @@ vi.mock('../../../contexts/IdentityContext', () => ({
 }));
 vi.mock('../../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => [] }));
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
-  useFileUpload: () => ({ upload: vi.fn(), transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn() }),
+  useFileUpload: (_channel: string, options: { onComplete: (transfer: Record<string, unknown>) => void }) => { h.complete = options.onComplete; return { upload: h.upload, transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn() }; },
 }));
 vi.mock('../../../providers/DocumentsDomainProvider', () => ({
   useDocumentsDomainOptional: () => (h.documents ? { documents: h.documents, createDocument: vi.fn(), presence: {}, updateDocumentMeta: vi.fn() } : null),
@@ -44,7 +46,7 @@ const DOCS: DocumentInfo[] = [
   doc('d-rm2', 'Old roadmap', '2026-01-01T00:00:00Z'),
 ];
 
-afterEach(() => { h.composerProps = null; h.documents = null; });
+afterEach(() => { cleanup(); h.composerProps = null; h.documents = null; h.complete = null; h.upload.mockReset(); });
 
 const composed = (over: Partial<Parameters<ComposerProps['onSend']>[0]>) => ({ html: '', text: '', mentions: [], files: [], ...over });
 
@@ -100,5 +102,48 @@ describe('RichChatSurface # document references', () => {
     render(<RichChatSurface channel="room:design" onSend={onSend} />);
     await h.composerProps!.onSend(composed({ text: 'hi', documents: [] }));
     expect(onSend).toHaveBeenCalledWith('hi', undefined, undefined);
+  });
+});
+
+
+describe('RichChatSurface send acceptance', () => {
+  it('returns an upload failure to the composer and never sends a promised attachment', async () => {
+    h.upload.mockRejectedValueOnce(new Error('Upload unavailable'));
+    const send = vi.fn(); const busy = vi.fn();
+    render(<RichChatSurface channel="general" onSend={send} onSendingChange={busy} />);
+    await act(async () => {
+      await expect(h.composerProps!.onSend(composed({ text: 'Review', files: [new File(['deck'], 'review.pptx')] }))).rejects.toThrow('Upload unavailable');
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(busy.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('waits for the authenticated completion before accepting a message with attachments', async () => {
+    h.upload.mockResolvedValueOnce({ transferId: 'server-transfer' });
+    const send = vi.fn();
+    render(<RichChatSurface channel="general" onSend={send} />);
+    let sending!: ReturnType<ComposerProps['onSend']>;
+    await act(async () => { sending = h.composerProps!.onSend(composed({ text: 'Review', files: [new File(['deck'], 'review.pptx')] })); });
+    expect(send).not.toHaveBeenCalled();
+    await act(async () => {
+      h.complete!({ mine: true, transferId: 'server-transfer', filename: 'review.pptx', size: 4, contentType: 'application/octet-stream', downloadUrl: '/download/server-transfer' });
+      await sending;
+    });
+    expect(send).toHaveBeenCalledWith('Review', { attachments: [expect.objectContaining({ id: 'server-transfer', name: 'review.pptx' })] }, undefined);
+  });
+
+  it('retains a draft when leaving during an upload instead of sending into the new conversation', async () => {
+    let uploadDone!: (value: { transferId: string }) => void;
+    h.upload.mockReturnValueOnce(new Promise((resolve) => { uploadDone = resolve; }));
+    const oldSend = vi.fn(); const newSend = vi.fn(); const busy = vi.fn();
+    const view = render(<RichChatSurface channel="general" onSend={oldSend} onSendingChange={busy} />);
+    let sending!: Promise<unknown>;
+    await act(async () => { sending = Promise.resolve(h.composerProps!.onSend(composed({ text: 'General only', files: [new File(['x'], 'note.txt')] }))); });
+    const rejected = expect(sending).rejects.toThrow('Conversation changed');
+    view.rerender(<RichChatSurface channel="peer-dm" onSend={newSend} />);
+    await act(async () => { await rejected; uploadDone({ transferId: 'late' }); });
+    expect(oldSend).not.toHaveBeenCalled(); expect(newSend).not.toHaveBeenCalled();
+    expect(busy.mock.calls).toEqual([[true], [false]]);
+    expect(h.composerProps!.disabled).toBe(false);
   });
 });

@@ -41,7 +41,7 @@ import MessagesPage from '../MessagesPage';
 
 function ChangeConversation() {
   const navigate = useNavigate();
-  return <button onClick={() => navigate('/social/chat?channel=other')}>Open another conversation</button>;
+  return <><button onClick={() => navigate('/social/chat?channel=other')}>Open another conversation</button><button onClick={() => navigate('/social/chat?channel=general')}>Return to general</button></>;
 }
 
 beforeEach(() => {
@@ -67,7 +67,7 @@ describe('work references in a chat draft', () => {
     expect(screen.getByTestId('reference-count')).toHaveTextContent('0');
   });
 
-  it('drops an unsent reference when another conversation opens', async () => {
+  it('keeps each conversation’s references separate and restores the unsent original', async () => {
     render(<MemoryRouter initialEntries={['/social/chat?channel=general']}><ChangeConversation /><MessagesPage /></MemoryRouter>);
     await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
     act(() => screen.getByRole('button', { name: 'Add reference' }).click());
@@ -76,5 +76,7 @@ describe('work references in a chat draft', () => {
     await waitFor(() => expect(screen.getByTestId('reference-count')).toHaveTextContent('0'));
     act(() => h.onSend!('message in other conversation'));
     expect(h.send).toHaveBeenCalledWith('message in other conversation', undefined);
+    act(() => screen.getByRole('button', { name: 'Return to general' }).click());
+    await waitFor(() => expect(screen.getByTestId('reference-count')).toHaveTextContent('1'));
   });
 });

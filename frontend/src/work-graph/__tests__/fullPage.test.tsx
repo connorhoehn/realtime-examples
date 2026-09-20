@@ -10,6 +10,8 @@ const captured = vi.hoisted(() => ({
   fullPage: false,
 }));
 
+vi.mock('../../contexts/IdentityContext', () => ({ useIdentityContext: () => ({ userId: 'viewer', idToken: 'token' }) }));
+
 vi.mock('../WorkGraphPanel', () => ({
   ActiveWorkGraphPanel: ({ panel, api, fullPage }: { panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean }) => {
     captured.panel = panel;

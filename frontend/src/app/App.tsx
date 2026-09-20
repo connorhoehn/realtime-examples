@@ -1,3 +1,5 @@
+import { WorkGraphWorkspaceProvider } from '../work-graph/workspace';
+import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
@@ -510,6 +512,7 @@ function GatewayDemo({
           <ThemeProvider>
           <ToastProvider>
           <JudgmentApiProvider value={judgmentApi}>
+          <WorkGraphWorkspaceProvider key={workGraphCacheIdentity(cognitoSub ?? 'anonymous', auth.idToken)}>
           <Routes>
             <Route element={<AppLayout {...layoutProps} />}>
               <Route path="/previews" element={
@@ -842,6 +845,7 @@ function GatewayDemo({
               <Route path="*" element={<Navigate to="/previews" replace />} />
             </Route>
           </Routes>
+          </WorkGraphWorkspaceProvider>
           </JudgmentApiProvider>
           </ToastProvider>
           </ThemeProvider>

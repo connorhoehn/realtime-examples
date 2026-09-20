@@ -37,7 +37,7 @@
 // attachments and mentions inherit ordering, history and retention from the
 // text they belong to — no second store to reconcile, and no gateway change.
 
-import { useCallback, useMemo, useRef, useState , type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState , type ReactNode } from 'react';
 import { RichChatComposer, type ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
 import type { ComponentProps } from 'react';
 
@@ -58,7 +58,10 @@ export interface RichChatSurfaceProps {
    * set when the draft addressed a slash command — the trigger, and the row
    * picked from its argument menu when the label is still in the text.
    */
-  onSend: (text: string, extraMetadata?: Record<string, unknown>, command?: ComposedMessage['command']) => void;
+  onSend: (text: string, extraMetadata?: Record<string, unknown>, command?: ComposedMessage['command']) => void | boolean | Promise<void | boolean>;
+  draft?: ComponentProps<typeof RichChatComposer>['draft'];
+  onDraftChange?: ComponentProps<typeof RichChatComposer>['onDraftChange'];
+  onSendingChange?: (sending: boolean) => void;
   /**
    * An argument pick that IS the message (`onPick → 'execute'`): the composer
    * has already cleared the draft and nothing goes through `onSend`.
@@ -110,6 +113,9 @@ export interface ChatAttachmentDescriptor {
 export function RichChatSurface({
   channel,
   onSend,
+  draft,
+  onDraftChange,
+  onSendingChange,
   disabled = false,
   placeholder,
   allowAttachments = true,
@@ -129,20 +135,34 @@ export function RichChatSurface({
   // to reference, and the composer takes a missing search as "no `#` here".
   const documents = useDocumentsDomainOptional()?.documents;
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const lifetime = useRef(new AbortController());
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    busyRef.current = false;
+    setBusy(false);
+    return () => controller.abort();
+  }, [channel]);
 
   // Completions arrive on EVERY participant's client. The sender's own are the
   // only ones this surface may turn into a message, and `mine` is the hook's
   // answer to which those are — see CompletedTransfer.mine.
-  const pending = useRef(new Map<string, (a: ChatAttachmentDescriptor) => void>());
+  const pending = useRef(new Map<string, { resolve: (a: ChatAttachmentDescriptor) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>());
+  useEffect(() => () => {
+    for (const waiter of pending.current.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('Conversation changed; draft retained.')); }
+    pending.current.clear();
+  }, [channel]);
 
   const { upload } = useFileUpload(channel, {
     displayName: identity.displayName,
     onComplete: (t) => {
       if (!t.mine) return;
-      const resolve = pending.current.get(t.transferId);
-      if (!resolve) return;
+      const waiter = pending.current.get(t.transferId);
+      if (!waiter) return;
       pending.current.delete(t.transferId);
-      resolve({
+      clearTimeout(waiter.timer);
+      waiter.resolve({
         id: t.transferId,
         name: t.filename,
         size: t.size,
@@ -197,7 +217,9 @@ export function RichChatSurface({
   /** Uploads one file and resolves once the gateway confirms it landed. */
   const uploadOne = useCallback(
     async (file: File): Promise<ChatAttachmentDescriptor> => {
+      const signal = lifetime.current.signal;
       const state = await upload(file);
+      signal.throwIfAborted();
       // ONLY the server-minted id — never a fallback to `state.id`, the local
       // correlation id. `onComplete` is keyed by `transferId`, so a pending
       // map keyed by anything else never matches and the composer sat wedged
@@ -207,14 +229,12 @@ export function RichChatSurface({
         throw new Error(`upload returned no transfer id: ${file.name}`);
       }
       return new Promise<ChatAttachmentDescriptor>((resolve, reject) => {
-        pending.current.set(transferId, resolve);
         // A transfer that never completes must not wedge the composer with the
         // user's text trapped inside it.
-        setTimeout(() => {
-          if (pending.current.delete(transferId)) {
-            reject(new Error(`upload timed out: ${file.name}`));
-          }
+        const timer = setTimeout(() => {
+          if (pending.current.delete(transferId)) reject(new Error(`upload timed out: ${file.name}`));
         }, 60_000);
+        pending.current.set(transferId, { resolve, reject, timer });
       });
     },
     [upload],
@@ -222,35 +242,42 @@ export function RichChatSurface({
 
   const handleSend = useCallback(
     async (msg: ComposedMessage) => {
-      if (disabled || busy) return;
+      if (disabled || busyRef.current) return false;
+      const signal = lifetime.current.signal;
+      signal.throwIfAborted();
       const metadata: Record<string, unknown> = {};
       if (msg.mentions.length > 0) metadata.mentions = msg.mentions;
       if (msg.documents && msg.documents.length > 0) metadata.documents = msg.documents;
       if (msg.html) metadata.html = msg.html;
-
-      if (msg.files.length === 0) {
-        onSend(msg.text, Object.keys(metadata).length ? metadata : undefined, msg.command);
-        return;
-      }
-
+      busyRef.current = true;
       setBusy(true);
+      onSendingChange?.(true);
+      let rejectOnLeave: (() => void) | undefined;
       try {
-        const attachments = await Promise.all(msg.files.map(uploadOne));
-        metadata.attachments = attachments;
-        // Sent once, AFTER the files land — a message promising a file that
-        // failed to upload is worse than a slightly later message.
-        onSend(msg.text, metadata, msg.command);
+        const leftConversation = new Promise<never>((_, reject) => {
+          rejectOnLeave = () => reject(new Error('Conversation changed; draft retained.'));
+          signal.addEventListener('abort', rejectOnLeave, { once: true });
+        });
+        if (msg.files.length > 0) metadata.attachments = await Promise.race([Promise.all(msg.files.map(uploadOne)), leftConversation]);
+        signal.throwIfAborted();
+        return await Promise.race([Promise.resolve(onSend(msg.text, Object.keys(metadata).length ? metadata : undefined, msg.command)), leftConversation]);
       } finally {
-        setBusy(false);
+        if (rejectOnLeave) signal.removeEventListener('abort', rejectOnLeave);
+        if (lifetime.current.signal === signal) busyRef.current = false;
+        if (!signal.aborted) setBusy(false);
+        onSendingChange?.(false);
       }
     },
-    [disabled, busy, onSend, uploadOne],
+    [disabled, onSend, uploadOne, onSendingChange],
   );
 
   const composer = useMemo(
     () => (
       <RichChatComposer
-        onSend={(m) => void handleSend(m)}
+        key={channel}
+        onSend={handleSend}
+        draft={draft}
+        onDraftChange={onDraftChange}
         onSearchPeople={allowMentions ? searchPeople : undefined}
         mentionMembers={memberIds ?? undefined}
         onMentionNonMember={onMentionNonMember}
@@ -265,7 +292,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
+    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;

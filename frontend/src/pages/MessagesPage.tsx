@@ -137,6 +137,7 @@ import {
 import type { ConnectionState } from '../types/gateway';
 import { ActiveWorkGraphPanel } from '../work-graph/WorkGraphPanel';
 import { WorkGraphWorkspaceProvider, useWorkGraphWorkspace } from '../work-graph/workspace';
+import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-graph/api';
 import { workGraphPanelRef } from '../chat/workGraphPanel';
 import { MessageWorkReferences } from '../work-graph/MessageWorkReferences';
@@ -371,7 +372,7 @@ export function MessagesPage() {
           page means the margin and the card share what they know.
           `SuggestionModeProvider` yields to this one when it finds it. */}
       <SuggestionModeProvider user={{ id: identity.userId, name: identity.displayName }}>
-        <WorkGraphWorkspaceProvider>
+        <WorkGraphWorkspaceProvider key={workGraphCacheIdentity(identity.userId, identity.idToken)}>
           <ChatSidePanelProvider renderers={renderers}>
             <MessagesPageBody />
           </ChatSidePanelProvider>
@@ -894,14 +895,13 @@ function MessagesPageBody() {
 
 
   const handleSelect = useCallback((channel: string) => {
-    // References belong to the conversation in which they were picked.
-    // A new thread must never inherit an unsent reference from this one.
-    if (channel !== activeChannel) workGraphWorkspace.clearReferences();
+    // Each conversation keeps its own unsent references, including on return.
+    workGraphWorkspace.selectConversation(channel);
     setActiveChannel(channel);
     // Opening a conversation leaves the shelf: two things cannot both own the
     // pane, and the one you just clicked is the one you meant.
     setShelfView(null);
-  }, [activeChannel, workGraphWorkspace.clearReferences]);
+  }, [workGraphWorkspace.selectConversation]);
 
   // Path → state. A named channel arriving by URL is one you have visited.
   useEffect(() => {
@@ -1100,9 +1100,9 @@ function MessagesPageBody() {
   // The message being quoted, held until send. Kept in the page rather than in
   // the composer because "reply" starts on a MESSAGE and ends in the composer:
   // two components, one intent.
-  const [replyTo, setReplyTo] = useState<{
-    messageId: string; author: string; text: string; timestamp?: string;
-  } | null>(null);
+  const conversationDraft = workGraphWorkspace.conversationState(activeChannel ?? '');
+  const replyTo = conversationDraft.replyTo;
+  const setReplyTo = useCallback((reply: typeof replyTo) => workGraphWorkspace.setReply(activeChannel ?? '', reply), [activeChannel, workGraphWorkspace.setReply]);
 
   // ── Forwarding ───────────────────────────────────────────────────────
   //
@@ -1973,7 +1973,7 @@ function MessagesPageBody() {
         ?? commandArgumentFromMessageDocuments(parsed.argumentText, outboundExtra?.documents as Array<{ id: string; label: string }> | undefined);
       void runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
         .then((outcome) => {
-          if (outcome && postOutcome(outcome, content, outboundExtra)) workGraphWorkspace.clearReferences();
+          if (outcome && postOutcome(outcome, content, outboundExtra)) workGraphWorkspace.clearReferences(activeChannel, workGraphWorkspace.pendingReferences);
         })
         .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
       return;
@@ -1982,10 +1982,10 @@ function MessagesPageBody() {
     // replays verbatim — so a reply keeps its context through history and a
     // reload, with no second store to reconcile.
     chat.send(content, replyTo ? { ...(outboundExtra ?? {}), replyTo } : outboundExtra);
-    workGraphWorkspace.clearReferences();
-    setReplyTo(null);
+    workGraphWorkspace.clearReferences(activeChannel, workGraphWorkspace.pendingReferences);
+    workGraphWorkspace.clearReply(activeChannel ?? '', replyTo);
     window.setTimeout(refresh, 800);
-  }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast, workGraphWorkspace]);
+  }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast, workGraphWorkspace, activeChannel]);
 
   // An argument pick that IS the command (`/open <document>`): the composer
   // has cleared the draft and nothing goes through `onSend`.
@@ -3373,7 +3373,12 @@ function MessagesPageBody() {
                             The library-side fix (keep the editor, update the
                             placeholder in place) is in ui-components source. */}
                         <RichChatSurface
+                          key={activeChannel ?? ''}
                           channel={activeChannel ?? ''}
+                          draft={conversationDraft.draft}
+                          onDraftChange={(next, previous) => workGraphWorkspace.updateDraft(activeChannel ?? '', next, previous)}
+                          disabled={conversationDraft.sending}
+                          onSendingChange={(sending) => workGraphWorkspace.setSending(activeChannel ?? '', sending)}
                           memberIds={membership.memberIds}
                           onMentionNonMember={(id) => {
                             // In a one-to-one DM there is nothing to add them TO:
@@ -3397,7 +3402,7 @@ function MessagesPageBody() {
                                 <Button
                                   variant="ghost"
                                   size="sm"
-                                  onClick={workGraphWorkspace.clearReferences}
+                                  onClick={() => workGraphWorkspace.clearReferences()}
                                   title="Remove work references from this draft"
                                   data-testid="draft-work-references"
                                 >

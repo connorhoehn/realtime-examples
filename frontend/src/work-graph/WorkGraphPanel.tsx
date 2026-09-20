@@ -15,6 +15,7 @@ import { useActiveWorkGraph } from './useActiveWorkGraph';
 import { useWorkGraphWorkspace } from './workspace';
 import { WorkGraphView } from './WorkGraphView';
 import { OwnerWorkGraphControls } from './OwnerWorkGraphControls';
+import { workGraphCacheIdentity } from './cacheIdentity';
 
 function scopeKey(personId: string, day: string, timezone: string): string {
   return `${personId}\u0000${day}\u0000${timezone}`;
@@ -43,7 +44,7 @@ function WorkGraphPanelBody({
     timezone: 'UTC',
   }, [identity.userId, parsedValue]);
 
-  const key = scopeKey(parsed.personId, parsed.day, parsed.timezone);
+  const key = `${workGraphCacheIdentity(identity.userId, identity.idToken)}\u0000${scopeKey(parsed.personId, parsed.day, parsed.timezone)}`;
   const stored = workspace.view(key, parsed.selection ?? null);
   const nodes = Object.values(graph.graph.nodes);
   const edges = Object.values(graph.graph.edges);
@@ -92,6 +93,8 @@ function WorkGraphPanelBody({
     <div className={fullPage ? 'work-graph-page-content' : 'flex min-h-0 h-full flex-col'} data-testid="active-work-graph-panel">
       <WorkGraphView
         component={WorkGraph}
+        day={parsed.day}
+        timezone={parsed.timezone}
         selection={stored.selection}
         viewport={stored.viewport}
         className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}

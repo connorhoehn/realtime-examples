@@ -11,6 +11,8 @@ export interface WorkGraphViewProps {
   selection: WorkGraphSelection;
   viewport: WorkGraphViewport;
   className?: string;
+  day?: string;
+  timezone?: string;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;

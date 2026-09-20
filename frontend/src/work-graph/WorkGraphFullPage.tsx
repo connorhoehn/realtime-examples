@@ -5,6 +5,8 @@ import { workGraphPanelRef, workGraphStateFromFullPage } from '../chat/workGraph
 import { ActiveWorkGraphPanel } from './WorkGraphPanel';
 import { WorkGraphWorkspaceProvider } from './workspace';
 import './workGraphFullPage.css';
+import { useIdentityContext } from '../contexts/IdentityContext';
+import { workGraphCacheIdentity } from './cacheIdentity';
 
 const INVALID_PANEL: ChatSidePanelRef = { kind: 'work-graph', id: '', params: {} };
 
@@ -14,6 +16,7 @@ const INVALID_PANEL: ChatSidePanelRef = { kind: 'work-graph', id: '', params: {}
  * exchange; this route only translates URL state and supplies page chrome.
  */
 export function WorkGraphFullPage() {
+  const identity = useIdentityContext();
   const { personId = '' } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -27,7 +30,7 @@ export function WorkGraphFullPage() {
   }), [navigate, updateTitle]);
 
   return (
-    <WorkGraphWorkspaceProvider>
+    <WorkGraphWorkspaceProvider key={workGraphCacheIdentity(identity.userId, identity.idToken)}>
       <ChatSidePanelFrame
         title={title}
         onClose={panelApi.close}
