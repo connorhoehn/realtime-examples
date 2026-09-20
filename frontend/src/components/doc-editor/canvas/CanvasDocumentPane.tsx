@@ -42,6 +42,7 @@ import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY, useGateway } from '@connorhoehn/realtime-modules/client';
 import type { UploadedFile } from '../../../hooks/useDocumentImageUpload';
 import {
+  createCanvasExtensions,
   MacroNode,
   HeadingAnchor,
   MarkdownClipboard,
@@ -51,7 +52,7 @@ import {
   type CanvasAnchor,
 } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { TextStyleKit } from '@tiptap/extension-text-style';
-import { AuthedImage } from './AuthedImage';
+import { AuthedImage, GatewayDocumentImages } from './AuthedImage';
 import { TableKit } from '@tiptap/extension-table';
 import {
   useSuggestionModeOptional,
@@ -88,30 +89,10 @@ import { useGutterPreference } from './useGutterPreference';
  * hazard; an extension added here and not there degraded every bulk-converted
  * document, silently.
  */
-export const CANVAS_EXTENSIONS = [
-  MacroNode,
-  HeadingAnchor,
-  MarkdownClipboard,
-  Callout,
-  CanvasTextAlign,
-  // Typeface, size and colour — what makes the toolbar a word processor's
-  // rather than a rich-text widget's. The kit registers the `textStyle` mark
-  // once and hangs the rest off it; registering the pieces separately would
-  // put several definitions of that mark in one schema.
-  TextStyleKit,
-  // Pictures. The node view fetches the bytes with the reader's credentials —
-  // the gateway serves an upload only to the uploader or a channel member, and
-  // a plain `<img src>` carries no credential at all. See AuthedImage.tsx.
-  AuthedImage,
-  // Tables. `TableKit` registers the whole family at once — table, row, cell,
-  // header — which is the point: registering them separately is how a schema
-  // ends up with a `table` node whose cells the parser cannot place.
-  //
-  // `resizable` is on because a table nobody can size is a table that either
-  // overflows the page or wastes half of it. The column handles are the
-  // extension's own; the paper stylesheet only has to not fight them.
-  TableKit.configure({ table: { resizable: true } }),
-] as const;
+export const CANVAS_EXTENSIONS = createCanvasExtensions({
+  MacroNode, HeadingAnchor, MarkdownClipboard, Callout, CanvasTextAlign,
+  TextStyleKit, Image: AuthedImage, TableKit,
+});
 
 /**
  * The comment highlight's stable half.
@@ -1100,7 +1081,7 @@ export default function CanvasDocumentPane({
   );
 
   return (
-    <>
+    <GatewayDocumentImages>
     <CanvasDocumentView
       isCanvas={canvas.isCanvas}
       body={canvas.body}
@@ -1219,6 +1200,6 @@ export default function CanvasDocumentPane({
       onResolve={(id) => onResolveThread('', id)}
       data-testid="canvas-comment-ghost"
     />
-    </>
+    </GatewayDocumentImages>
   );
 }

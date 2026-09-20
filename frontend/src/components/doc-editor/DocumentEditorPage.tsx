@@ -727,6 +727,9 @@ function DocumentEditorPageBody({
     meta,
     sections,
     synced,
+    persistenceState,
+    pendingUpdateCount,
+    retryPersistence,
     updateMeta,
     addSection,
     updateSection,
@@ -748,6 +751,12 @@ function DocumentEditorPageBody({
     color,
     onMessage,
   });
+  useEffect(() => {
+    if (!pendingUpdateCount) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [pendingUpdateCount]);
   // The host beside a chat shows the document's name itself; keep it true
   // to the Y meta rather than to a list fetched before the last rename.
   useEffect(() => { if (onTitleChange && typeof meta?.title === 'string') onTitleChange(meta.title); }, [meta?.title, onTitleChange]);
@@ -2192,6 +2201,10 @@ function DocumentEditorPageBody({
           page, close); the page header's modes, owner, share and tools are the
           full page's business. */}
       {!embedded && <DocumentHeader
+        saveState={persistenceState === 'idle' ? undefined : {
+          status: pendingUpdateCount > 0 && ws.connectionState !== 'connected' ? 'offline' : persistenceState,
+          ...(persistenceState === 'error' || ws.connectionState !== 'connected' ? { onRetry: retryPersistence } : {}),
+        }}
         extraMenuItems={[
           {
             id: 'automations',

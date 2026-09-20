@@ -50,6 +50,9 @@ export interface UseCollaborativeDocReturn {
   meta: DocumentMeta | null;
   sections: Section[];
   synced: boolean;
+  persistenceState: 'idle' | 'pending' | 'saved' | 'error';
+  pendingUpdateCount: number;
+  retryPersistence: () => void;
 
   updateMeta: (partial: Partial<DocumentMeta>) => void;
   addSection: (section: Section) => void;
@@ -122,7 +125,7 @@ export function useCollaborativeDoc(
     options;
 
   // Core Y.Doc + provider + WS wiring.
-  const { ydoc, provider, synced } = useYjsDoc({
+  const { ydoc, provider, synced, persistenceState, pendingUpdateCount, retryPersistence } = useYjsDoc({
     documentId,
     ws,
     onMessage,
@@ -203,6 +206,9 @@ export function useCollaborativeDoc(
     meta,
     sections: sectionApi.sections,
     synced,
+    persistenceState,
+    pendingUpdateCount,
+    retryPersistence,
 
     updateMeta,
     addSection: sectionApi.addSection,
