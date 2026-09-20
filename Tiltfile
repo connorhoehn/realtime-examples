@@ -581,6 +581,13 @@ k8s_yaml(helm(
         # Without it the gateway only polls MQ and the signal events go
         # unread → no live annotations in the pipeline UI.
         'gateway.env.PIPELINE_USE_REDIS_RELAY=true',
+        # Keep the local Active now UI backed by the live work-graph routes.
+        # Cursor secrets must be at least 32 bytes; this is a dev-only value.
+        'gateway.env.ACTIVE_NOW_WORK_GRAPH_ENABLED=true',
+        'platformApi.env.ACTIVE_NOW_WORK_GRAPH_ENABLED=true',
+        'gateway.env.WORK_GRAPH_CURSOR_SECRET=local-dev-work-graph-cursor-secret-2026',
+        'platformApi.env.WORK_GRAPH_CURSOR_SECRET=local-dev-work-graph-cursor-secret-2026',
+        'gateway.env.WORK_GRAPH_GATEWAY_CREDENTIAL_ID=local-gateway-tilt',
         # LVS proxy — platform-api (in colima k8s) POSTs /api/video/sessions
         # to the host-side SFU. The cluster-internal DNS name `lvs-sfu` is
         # gone (no k8s Service for the SFU anymore); use the colima VM's
