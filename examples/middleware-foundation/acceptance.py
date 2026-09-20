@@ -2,7 +2,8 @@
 """Test the real MQ -> MNS container contract in an owned temporary Compose project.
 
 Requires MNS_IMAGE, MQ_IMAGE and REDIS_IMAGE pointing at locally present images.
-No application services, host ports, credentials or cloud resources are used.
+Optional application services use development identities on an isolated network.
+No host ports or cloud resources are used.
 """
 import argparse
 import base64
@@ -10,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import selectors
 import sys
 import uuid
 
@@ -92,12 +94,27 @@ try:
     api('POST', '/queues/recovery/messages', {'message_body': 'retry-after-outage'}, expect=201)
     retry_receipt = receive()[0]['receipt_handle']
     compose('kill', '-s', 'SIGKILL', 'dynamodb')
+    api('GET', '/ready', expect=503, origin='http://127.0.0.1:3000')
+    api('GET', '/health', origin='http://127.0.0.1:3000')
     ack(retry_receipt, expect=500)
     up('dynamodb')
+    api('GET', '/ready', origin='http://127.0.0.1:3000')
     ack(retry_receipt)
     compose('kill', '-s', 'SIGKILL', 'message-queue', 'dynamodb')
     up('dynamodb', 'message-queue', replace=True)
     assert receive() == []
+    # SIGTERM must complete the lifecycle hooks, not wait for Docker's SIGKILL.
+    api('POST', '/queues/recovery/messages', {'message_body': 'before-graceful-stop'}, expect=201)
+    queue_container = compose('ps', '-q', 'message-queue')
+    compose('stop', '--timeout', '35', 'message-queue')
+    state = json.loads(subprocess.check_output(['docker', 'inspect', '--format', '{{json .State}}', queue_container], text=True))
+    assert state['ExitCode'] == 0 and not state['OOMKilled'], state
+    shutdown_logs = compose('logs', '--no-color', 'message-queue')
+    assert 'hook done: storage' in shutdown_logs and 'hook error:' not in shutdown_logs, shutdown_logs[-3000:]
+    up('message-queue')
+    graceful = receive()
+    assert len(graceful) == 1 and graceful[0]['body'] == 'before-graceful-stop', graceful
+    ack(graceful[0]['receipt_handle'])
     application_checks = {}
     if args.application:
         def encode(value):
@@ -115,17 +132,36 @@ try:
         found = next((team for team in teams if team['teamId'] == team_id), None)
         assert found and len(found['channels']) == 1, teams
         written = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'write'))
+        probe = subprocess.Popen([*base, 'exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'fail-save', written['documentId']],
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            with selectors.DefaultSelector() as selector:
+                selector.register(probe.stdout, selectors.EVENT_READ)
+                assert selector.select(25), 'Document probe did not subscribe before outage'
+                assert json.loads(probe.stdout.readline())['readyForOutage']
+            compose('kill', '-s', 'SIGKILL', 'dynamodb')
+            output, error = probe.communicate('save\n', timeout=30)
+            assert probe.returncode == 0, error
+            assert json.loads(output)['saveRejected']
+        finally:
+            if probe.poll() is None:
+                probe.kill()
+                probe.communicate()
+        up('dynamodb')
+        compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'checkpoint', written['documentId'])
         compose('kill', '-s', 'SIGKILL', 'gateway', 'dynamodb')
         compose('exec', '-T', 'redis', 'redis-cli', 'DEL', 'crdt:snapshot:doc:' + written['documentId'])
         up('dynamodb', 'gateway', replace=True)
         recovered = json.loads(compose('exec', '-T', 'gateway', 'node', 'document-probe.cjs', 'read', written['documentId']))
         assert recovered['contentVerified']
         application_checks = {'teamAndChannelSurvivedReplacement': True,
-                              'documentRecoveredWithoutHotCache': True}
+                              'documentRecoveredWithoutHotCache': True, 'documentSaveOutageRejected': True,
+                              'namedSnapshotKeyRetrievable': True}
 
     print(json.dumps({'images': images, **application_checks, 'publishSurvivedReplacement': True,
                       'recoveredReceiptDeletedBody': True, 'deleteSurvivedReplacement': True,
-                      'storeOutageRejectedAck': True, 'sameReceiptRetriedAfterOutage': True,
+                      'storeOutageRejectedAck': True, 'mqReadinessTracksStorage': True,
+                      'mqGracefulShutdownCompleted': True, 'publishSurvivedGracefulStop': True, 'sameReceiptRetriedAfterOutage': True,
                       'applicationSchemaInitializedTwice': True, 'initializedTables': len(schema['tables']), 'mqReplicas': 1, 'storeVoters': 1, 'hostPorts': False,
                       'externalNetwork': False}, indent=2))
 except Exception:

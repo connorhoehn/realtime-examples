@@ -14,7 +14,17 @@ import { DynamoDBClient, DynamoDBClientConfig } from '@aws-sdk/client-dynamodb';
  * @returns {DynamoDBClient}
  */
 export function createDynamoClient(): DynamoDBClient {
-    const opts: DynamoDBClientConfig = { region: process.env.AWS_REGION || 'us-east-1' };
+    // A lost store connection must surface to document/save callers instead
+    // of occupying a WebSocket request indefinitely. Bound each SDK attempt.
+    const opts: DynamoDBClientConfig = {
+        region: process.env.AWS_REGION || 'us-east-1',
+        maxAttempts: 2,
+        requestHandler: {
+            connectionTimeout: 1500,
+            requestTimeout: 3000,
+            throwOnRequestTimeout: true,
+        },
+    };
 
     const endpoint = process.env.DYNAMODB_ENDPOINT || process.env.LOCALSTACK_ENDPOINT;
     if (endpoint) {

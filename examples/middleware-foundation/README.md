@@ -13,7 +13,8 @@ Use sibling checkouts containing the documented fixes:
 
 - managed-nosql-store `48bf834` or later (Raft startup + clean Linux build)
 - distributed-core `ad0cec61` / `v0.46.1` (durable removal hooks + ESM loading)
-- message-queue `1f1ef3e` (durable acknowledgements and the DC pin)
+- message-queue `160d0c0` (durable acknowledgements, readiness and bounded shutdown)
+- realtime-modules `58ac165` / `0.69.1` (snapshot commit and update-policy fixes, pinned by the gateway)
 
 ```bash
 # From realtime-examples; private Git dependencies require a loaded SSH agent.
@@ -31,7 +32,9 @@ The gate uses a fresh UUID-named Compose project, an internal network, no
 published ports, and owned volumes. It tests HTTP publish, SIGKILL plus
 replacement of MQ and MNS, receipt acknowledgement after MQ replacement,
 absence of acknowledged messages after another replacement, and failed
-acknowledgement during a store outage followed by retry of the same receipt. It exits
+acknowledgement during a store outage followed by retry of the same receipt.
+It also checks readiness/liveness separation, readiness recovery and successful
+shutdown hooks on SIGTERM with an accepted message recovered after restart. It exits
 nonzero on failure, prints image IDs as evidence, and removes only its own
 project. Images must already exist locally; the gate does not pull or build.
 Pin registry digests in CI and retain the emitted image IDs with its results.
@@ -78,6 +81,10 @@ the API/store, and reads them through the API. It also creates a document throug
 the gateway WebSocket protocol, applies binary Yjs content, saves a named
 snapshot, kills/replaces gateway/store, deletes only that document's Redis
 snapshot key, and checks both content and document metadata after reconnect.
+Returned version timestamps must retrieve the exact saved bytes. A named save
+after storage is interrupted must return an error; saving after recovery must
+succeed. The gateway client factory bounds connection/request timeouts and SDK
+attempts so a disconnected store does not leave Save waiting indefinitely.
 It uses development identities on the isolated network; it is not a production
 authorization test. Catalog library consumers run inside the API, but the
 standalone catalog inventory service and media services are not started here.
@@ -98,11 +105,13 @@ standalone catalog inventory service and media services are not started here.
 | Authentication/ACLs | Disabled for the isolated test; production remains gated |
 | Application tables/GSIs and gateway/platform bootstrap | 51-table init job plus application profile; repeated initialization tested |
 | Realtime document persistence | Existing gateway/adapters recover snapshot and metadata with hot cache absent |
-| Full document authorization and snapshot outage semantics | Separate library fixes/adoption still required |
+| Failed named snapshot save and retrievable version key | Covered through actual gateway wire protocol |
+| Full document authorization and cold-load error semantics | Further library/adopter work required |
+| MQ dependency readiness and graceful stop | Storage outage/recovery and completed lifecycle hooks covered |
 
 MNS leadership gates MQ startup; an HTTP listener alone is insufficient.
-Compose `service_healthy` waits for dependency health, while a future schema
-initialization job must use `service_completed_successfully`.
+Compose `service_healthy` waits for dependency health, and the schema
+initialization job uses `service_completed_successfully`.
 See [Docker startup order](https://docs.docker.com/compose/how-tos/startup-order/)
 and [internal networks](https://docs.docker.com/reference/compose-file/networks/#internal).
 
