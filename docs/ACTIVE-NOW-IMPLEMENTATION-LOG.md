@@ -431,3 +431,26 @@ Final local evidence from installed artifacts:
 The feature flag remains off by default. No shared Tilt/Chrome/service was
 restarted, and no cloud deployment, package publication, remote push, or
 production data migration was performed.
+
+## 2026-09-19 — parallel audit fixes and durable dependency pins
+
+- The chat composer now retains selected work references when a synchronous
+  send fails and clears unsent references on conversation change. Two focused
+  regression tests, frontend typecheck, and production build pass. The send
+  hook accepts offline queueing without a delivery acknowledgement, so final
+  server delivery is outside this frontend check.
+- Platform API now rereads candidate sharing grants after paginated queries,
+  preventing a grant revoked between pages from authorizing that response.
+  The interleaved-revocation regression passes (12 repository tests total),
+  as does the platform production build.
+- Pushed RTM `4aa5cba1559a87098f8354d7a243f38c32c09698` and UI
+  `cd80421ee64462272dcf24fa03ddae8442e5d22d` to their producer remotes.
+  Root and frontend manifests/locks now pin these exact Git commits. Platform
+  API declares RTM as a production dependency at the same commit, with its
+  existing legacy peer-dependency resolution recorded in `.npmrc`.
+- Local installed RTM/UI package contents were previously verified against
+  those producer builds. A separate clean-`npm ci` probe was attempted for
+  each consumer, but npm recursively spawned nested Git-package installs for
+  over two minutes; the three isolated probes were stopped. Fresh-install
+  completion and installed-byte parity from those new lockfiles remain
+  unverified. The consumer commits have not been pushed or deployed.
