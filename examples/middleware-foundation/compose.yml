@@ -1,0 +1,59 @@
+# Durable local foundation. No published ports or global container/volume names.
+# This is an acceptance profile, not production authentication configuration.
+services:
+  dynamodb:
+    image: ${MNS_IMAGE:?Set MNS_IMAGE to the tested managed-nosql-store image}
+    environment:
+      NODE_ID: foundation-store
+      CLUSTER_NODES: ""
+      ANNOUNCE_ADDRESS: dynamodb
+      DATA_DIR: /var/lib/ddb/raft
+      BACKUP_DIR: /var/lib/ddb/backups
+    volumes:
+      - store-data:/var/lib/ddb
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8000/cluster/status',{signal:AbortSignal.timeout(2000)}).then(r=>r.json()).then(s=>process.exit(s.role==='leader'?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: ${REDIS_IMAGE:?Set REDIS_IMAGE to a tested Redis image}
+    command: [redis-server, --appendonly, "yes", --appendfsync, everysec]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  message-queue:
+    image: ${MQ_IMAGE:?Set MQ_IMAGE to the tested message-queue image}
+    environment:
+      PORT: "3000"
+      HOST: 0.0.0.0
+      NODE_ENV: development
+      MESSAGE_QUEUE_STORE: ddb
+      MESSAGE_QUEUE_TABLE: mq-messages
+      DYNAMODB_ENDPOINT: http://dynamodb:8000
+      AWS_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+      DDB_REQUIRED: "true"
+      REDIS_URL: redis://redis:6379
+      SCHEMA_VALIDATION_ENABLED: "false"
+      AUTH_ENABLED: "false"
+    depends_on:
+      dynamodb:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health',{signal:AbortSignal.timeout(2000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+volumes:
+  store-data:
+  redis-data:
+networks:
+  default:
+    internal: true

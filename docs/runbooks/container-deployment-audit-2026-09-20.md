@@ -4,7 +4,22 @@
 while adopting this middleware stack in aws-agentcore. The scope is the shared
 backend/container system, not another frontend implementation.
 
-## Changes in this pass
+## Verified durable foundation follow-up
+
+[Middleware foundation](../../examples/middleware-foundation/README.md) now
+provides an isolated Compose profile and a repeatable container acceptance gate.
+It clean-builds MNS from lockfile dependencies, starts its existing single-voter
+Raft mode, and runs MQ with DDB storage. Verified: publish survives SIGKILL and
+replacement; a pre-restart receipt deletes the recovered body; acknowledged
+deletion survives replacement; store outage rejects acknowledgement and the
+same receipt succeeds after recovery. The gate records actual image IDs.
+
+The default standalone MNS mode remains volatile. This closes the ordinary
+queue body/acknowledgement floor, not the full persistence or deployment scope.
+Restart visibility preservation, delays/dedup/groups, multi-owner fencing,
+application table initialization, auth/readiness and CDK remain open.
+
+## Changes in the initial pass
 
 - Both Compose files now use the gateway image's `node server.js` default. The
   old override `node src/server.js` pointed to a file absent from the image.
@@ -56,8 +71,8 @@ entrypoints and package pins rather than older milestone prose.
    schemas and add a bounded, idempotent initialization job that fails on real
    errors; gate app startup on its successful completion.
 3. **Build reproducibility:** gateway and platform-api still resolve dependencies
-   without committed lockfile enforcement inside their Docker builds. MNS still
-   copies host `node_modules`. Pin image digests and package commits, install
+   without committed lockfile enforcement inside their Docker builds. MNS now installs Linux dependencies from its lockfile; the earlier
+   host `node_modules` copy is fixed. Pin image digests and package commits, install
    Linux dependencies in a build stage, and verify the actual runtime imports.
 4. **Production configuration:** local auth bypasses and fixed host ports are
    development settings. Production needs identity verification, service auth,
