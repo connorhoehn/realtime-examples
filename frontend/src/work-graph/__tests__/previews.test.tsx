@@ -10,8 +10,14 @@ function Harness({ handles, scope, api }: {
   scope: { personId: string; day: string; timezone: string };
   api: { fetchPreview: ReturnType<typeof vi.fn> };
 }) {
-  const previewFor = useArtifactPreviews(handles, { api: api as never, scope });
-  return <div data-testid="out">{handles.map((handle) => <span key={handle}>{previewFor(handle, handle)}</span>)}</div>;
+  const previews = useArtifactPreviews(handles, { api: api as never, scope });
+  return (
+    <div data-testid="out">
+      {handles.map((handle) => (
+        <span key={handle} data-url={previews.url(handle) ?? ''}>{previews.render(handle, handle)}</span>
+      ))}
+    </div>
+  );
 }
 
 const scope = { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York' };

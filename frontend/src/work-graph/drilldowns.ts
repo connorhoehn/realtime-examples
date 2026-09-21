@@ -10,6 +10,38 @@ export type WorkGraphDrilldownDestination =
   | { kind: 'route'; path: string }
   | { kind: 'source-session'; path: string; sessionId: string; expiresAt: string };
 
+/**
+ * The exchange's target is the NODE, and only the node.
+ *
+ * `POST /api/work-graph/actions` validates its target as exactly `{kind, id}`
+ * and rejects anything else with 400 — so sending the pane's selection
+ * verbatim, revision and anchor included, failed every open from the artifact
+ * pane. Which revision the reader is looking at is a client-side detail of
+ * where to land, not part of the authorization question, so it is stripped
+ * here and put back on the route by `workGraphDrilldownPath`.
+ */
+export function workGraphActionTarget(
+  selection: Exclude<WorkGraphSelection, null>,
+): { kind: 'node' | 'edge'; id: string } {
+  return { kind: selection.kind, id: selection.id };
+}
+
+/**
+ * The authorized route, deep-linked to the revision and anchor the reader had
+ * open. The server's path is used exactly as validated (it can carry neither a
+ * query nor a fragment); these are appended after that check, never before it.
+ */
+export function workGraphDrilldownPath(
+  path: string,
+  selection: Exclude<WorkGraphSelection, null>,
+): string {
+  const params = new URLSearchParams();
+  if (selection.kind === 'node' && selection.revisionId) params.set('revision', selection.revisionId);
+  if (selection.kind === 'node' && selection.anchorId) params.set('anchor', selection.anchorId);
+  const query = params.toString();
+  return query ? `${path}?${query}` : path;
+}
+
 const preferredNodeCapability: Partial<Record<ViewerWorkNode['kind'], WorkGraphCapability>> = {
   document: 'view-document',
   conversation: 'join-conversation',

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
+import { ImageLightbox, useToastOptional } from '@connorhoehn/ui-components';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
@@ -13,13 +14,18 @@ import {
 } from '../chat/workGraphPanel';
 import { createWorkGraphApiClient } from './api';
 import type { WorkGraphCapability, WorkGraphSelection } from './contracts';
-import { authorizedOpenCapability, workGraphDrilldownDestination } from './drilldowns';
+import {
+  authorizedOpenCapability,
+  workGraphActionTarget,
+  workGraphDrilldownDestination,
+  workGraphDrilldownPath,
+} from './drilldowns';
 import { WorkGraphProvider } from './provider';
 import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
 import { useArtifactPreviews } from './previews';
 import type { WorkActivityAskAnswer } from './panes';
-import { createWorkReference, workReferenceLabels } from './references';
+import { createWorkReference, formatWorkReferenceLabel, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
 import { useWorkGraphWorkspace } from './workspace';
 import { WorkGraphView } from './WorkGraphView';
@@ -62,6 +68,8 @@ function WorkGraphPanelBody({
   const [, setSearchParams] = useSearchParams();
   const graph = useActiveWorkGraph();
   const workspace = useWorkGraphWorkspace();
+  const toastApi = useToastOptional();
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
   const parsed = useMemo(() => parsedValue ?? {
     personId: identity.userId,
     day: '1970-01-01',
@@ -87,8 +95,14 @@ function WorkGraphPanelBody({
   const openNode = useCallback((nodeId: string) => {
     openRef.current?.({ kind: 'node', id: nodeId });
   }, []);
+  const previewRef = useRef<((nodeId: string, revisionId: string, anchorId?: string) => void) | null>(null);
+  // "Open larger preview" stays in this app and on this page: the same
+  // authorized bytes the pane is already showing, in the shell's own image
+  // viewer. It deliberately does NOT navigate to the document route — that is
+  // what "Open presentation" is for — and it cannot be a new tab, because the
+  // preview is a `no-store` object URL that only this document holds.
   const openPreview = useCallback((nodeId: string, revisionId: string, anchorId?: string) => {
-    openRef.current?.({ kind: 'node', id: nodeId, revisionId, ...(anchorId ? { anchorId } : {}) });
+    previewRef.current?.(nodeId, revisionId, anchorId);
   }, []);
 
   const askTranscript = useCallback(async (nodeId: string, question: string): Promise<WorkActivityAskAnswer> => {
@@ -130,7 +144,8 @@ function WorkGraphPanelBody({
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],
   );
-  const previewFor = useArtifactPreviews(previewHandles, { api: graphApi, scope: previewScope });
+  const previews = useArtifactPreviews(previewHandles, { api: graphApi, scope: previewScope });
+  const previewFor = previews.render;
 
   const activityDetails = useMemo(
     () => workActivityData({
@@ -223,11 +238,41 @@ function WorkGraphPanelBody({
   const open = useCallback(async (selection: Exclude<WorkGraphSelection, null>) => {
     const capability = authorizedOpenCapability(selection, nodes, edges);
     if (!capability) return;
-    const destination = workGraphDrilldownDestination(await graphApi.exchangeAction({ target: selection, capability }));
-    if (destination) navigate(destination.path);
+    const action = await graphApi.exchangeAction({
+      // Only the node is exchanged — see `workGraphActionTarget`.
+      target: workGraphActionTarget(selection),
+      capability,
+    });
+    const destination = workGraphDrilldownDestination(action);
+    if (destination) navigate(workGraphDrilldownPath(destination.path, selection));
   }, [edges, graphApi, navigate, nodes]);
 
-  openRef.current = (selection) => { void open(selection); };
+  // A refused or failed open used to be an unhandled rejection: nothing moved,
+  // nothing was said, and the reader was left clicking a dead button.
+  openRef.current = (selection) => {
+    void open(selection).catch((error: unknown) => {
+      toastApi?.toast(
+        error instanceof Error && error.message ? error.message : 'That could not be opened.',
+        { type: 'error' },
+      );
+    });
+  };
+
+  previewRef.current = (nodeId, revisionId, anchorId) => {
+    const detail = (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === nodeId);
+    const revision = detail?.artifact?.revisions?.find((candidate) => candidate.id === revisionId);
+    const src = previews.url(revision?.previewHandle);
+    if (!src) {
+      toastApi?.toast('No preview is available for this revision.', { type: 'info' });
+      return;
+    }
+    const caption = formatWorkReferenceLabel(workReferenceLabels(
+      { kind: 'node', id: nodeId, revisionId, ...(anchorId ? { anchorId } : {}) },
+      graph.graph.nodes[nodeId],
+      activityDetails[nodeId],
+    ));
+    setLightbox({ src, alt: caption ?? 'Revision preview', ...(caption ? { caption } : {}) });
+  };
 
   const requestCollaboration = useCallback(async (
     selection: Exclude<WorkGraphSelection, null>,
@@ -328,6 +373,13 @@ function WorkGraphPanelBody({
       />
       {nodePane}
       </div>
+      {/* The shell's own image viewer, not a new tab: these bytes are a
+          viewer-scoped object URL this document holds and nothing else can. */}
+      <ImageLightbox
+        images={lightbox ? [lightbox] : []}
+        openIndex={lightbox ? 0 : null}
+        onClose={() => setLightbox(null)}
+      />
       {parsed.personId === identity.userId && (
         <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
       )}

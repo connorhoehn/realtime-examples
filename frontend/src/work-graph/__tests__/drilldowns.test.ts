@@ -3,7 +3,9 @@ import {
   authorizedOpenCapability,
   isSafeWorkGraphActionPath,
   parseWorkGraphActionResponse,
+  workGraphActionTarget,
   workGraphDrilldownDestination,
+  workGraphDrilldownPath,
 } from '../drilldowns';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
 
@@ -77,5 +79,28 @@ describe('source-approved drilldown selection', () => {
     expect(workGraphDrilldownDestination({
       kind: 'route', capability: 'control-terminal', path: '/compute/control/session-2',
     })).toBeNull();
+  });
+});
+
+describe('carrying a revision without breaking the exchange', () => {
+  it('exchanges the node alone, because the action route rejects any other key', () => {
+    expect(workGraphActionTarget({
+      kind: 'node', id: 'wg_node_deck', revisionId: 'v2', anchorId: 'slide-4',
+    })).toEqual({ kind: 'node', id: 'wg_node_deck' });
+    expect(workGraphActionTarget({ kind: 'edge', id: 'wg_edge_1' }))
+      .toEqual({ kind: 'edge', id: 'wg_edge_1' });
+  });
+
+  it('deep-links the authorized route to the revision and anchor the reader had open', () => {
+    expect(workGraphDrilldownPath('/documents/deck-1', {
+      kind: 'node', id: 'wg_node_deck', revisionId: 'v2', anchorId: 'slide-4',
+    })).toBe('/documents/deck-1?revision=v2&anchor=slide-4');
+    expect(workGraphDrilldownPath('/documents/deck-1', {
+      kind: 'node', id: 'wg_node_deck', revisionId: 'v2',
+    })).toBe('/documents/deck-1?revision=v2');
+    expect(workGraphDrilldownPath('/documents/deck-1', { kind: 'node', id: 'wg_node_deck' }))
+      .toBe('/documents/deck-1');
+    expect(workGraphDrilldownPath('/social/recordings/rec-1', { kind: 'edge', id: 'wg_edge_1' }))
+      .toBe('/social/recordings/rec-1');
   });
 });
