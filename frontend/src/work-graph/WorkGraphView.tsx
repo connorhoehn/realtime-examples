@@ -1,3 +1,12 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { WorkActivityView, WorkActivityWindow } from '@connorhoehn/ui-components/graph';
+import {
+  buildWorkActivityPresentation,
+  defaultWorkActivityWindow,
+  followingWorkActivityWindow,
+  workActivityDayBounds,
+  type WorkActivityV2Input,
+} from './activity';
 import type {
   WorkGraphCapability,
   WorkGraphComponent,
@@ -6,6 +15,16 @@ import type {
 } from './contracts';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
 
+/**
+ * How often a following window is advanced. Coarse on purpose: the point is
+ * that "now" keeps moving, not that it is accurate to the frame, and every
+ * tick is a state write in the host.
+ */
+export const FOLLOW_NOW_TICK_MS = 15_000;
+
+const FALLBACK_DAY = '1970-01-01';
+const FALLBACK_TIMEZONE = 'UTC';
+
 export interface WorkGraphViewProps {
   component: WorkGraphComponent;
   selection: WorkGraphSelection;
@@ -13,6 +32,14 @@ export interface WorkGraphViewProps {
   className?: string;
   day?: string;
   timezone?: string;
+  /** Split beside a conversation, or the deliberate full view. */
+  mode?: 'split' | 'full';
+  /** Persisted per viewer/person/day/timezone; a default is derived when absent. */
+  activityWindow?: WorkActivityWindow | null;
+  activityView?: WorkActivityView | null;
+  onActivityWindowChange?(window: WorkActivityWindow): void;
+  onActivityViewChange?(view: WorkActivityView): void;
+  onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -23,12 +50,26 @@ export interface WorkGraphViewProps {
   ): void;
 }
 
+function noop() { /* an uncontrolled host simply keeps the derived default */ }
+
 /** The same controlled body is used in chat split and full-page routes. */
-export function WorkGraphView({ component: Component, ...props }: WorkGraphViewProps) {
+export function WorkGraphView({
+  component: Component,
+  mode = 'split',
+  activityWindow = null,
+  activityView = null,
+  onActivityWindowChange,
+  onActivityViewChange,
+  onFeedback,
+  ...props
+}: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
-  const nodes = Object.values(result.graph.nodes);
-  const edges = Object.values(result.graph.edges);
-  const sources = Object.values(result.graph.sources);
+  // Stable identities: the reducer replaces these record maps only when the
+  // authorized graph actually changes, so the adapter is not rerun on every
+  // unrelated render (a follow-now tick included).
+  const nodes = useMemo(() => Object.values(result.graph.nodes), [result.graph.nodes]);
+  const edges = useMemo(() => Object.values(result.graph.edges), [result.graph.edges]);
+  const sources = useMemo(() => Object.values(result.graph.sources), [result.graph.sources]);
   const state = result.status === 'error'
     ? 'error'
     : result.status === 'loading' || result.status === 'idle'
@@ -39,6 +80,59 @@ export function WorkGraphView({ component: Component, ...props }: WorkGraphViewP
           ? 'partial'
           : 'ready';
 
+  const day = props.day ?? FALLBACK_DAY;
+  const timezone = props.timezone ?? FALLBACK_TIMEZONE;
+  const bounds = useMemo(() => workActivityDayBounds(day, timezone), [day, timezone]);
+
+  // `now` is state rather than a read per render, so one value drives lease
+  // expiry, the window and the presentation in a single pass.
+  const [now, setNow] = useState(() => Date.now());
+  // Memoised, not derived per render: an unstable default window would rerun
+  // the adapter on every render and hand the renderer a new object each time.
+  const derivedWindow = useMemo(() => defaultWorkActivityWindow(bounds, now), [bounds, now]);
+  const timeWindow = activityWindow ?? derivedWindow;
+  const following = timeWindow.following;
+  const windowRef = useRef(timeWindow);
+  windowRef.current = timeWindow;
+
+  useEffect(() => {
+    if (!following) return undefined;
+    const timer = setInterval(() => setNow(Date.now()), FOLLOW_NOW_TICK_MS);
+    return () => clearInterval(timer);
+  }, [following]);
+
+  // The tick moves the window and NOTHING else. View state — effort focus,
+  // unfolded sources, the canvas's own initialisation flag — is untouched, so
+  // following now never refits the canvas under the viewer.
+  const windowChange = onActivityWindowChange ?? noop;
+  useEffect(() => {
+    if (!following) return;
+    const next = followingWorkActivityWindow(windowRef.current, bounds, now);
+    if (next !== windowRef.current) windowChange(next);
+  }, [now, following, bounds, windowChange]);
+
+  // No producer writes v2 yet. When one does, the snapshot reducer surfaces
+  // these fields and the adapter takes the authorized path instead.
+  const v2 = (result.graph as { activity?: WorkActivityV2Input | null }).activity ?? null;
+
+  const activity = useMemo(() => buildWorkActivityPresentation({
+    nodes,
+    edges,
+    v2,
+    now,
+    day,
+    timezone,
+    mode,
+    window: timeWindow,
+    view: activityView,
+    onWindowChange: windowChange,
+    onViewChange: onActivityViewChange ?? noop,
+    ...(onFeedback ? { onFeedback } : {}),
+  }), [
+    nodes, edges, v2, now, day, timezone, mode,
+    timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
+  ]);
+
   return (
     <Component
       nodes={nodes}
@@ -47,6 +141,10 @@ export function WorkGraphView({ component: Component, ...props }: WorkGraphViewP
       state={state}
       errorMessage={result.error ? 'Shared work is unavailable.' : undefined}
       onRetry={result.retry}
+      // Omitted rather than passed as undefined: without at least one
+      // authorized effort the shared renderer must keep the legacy view, not
+      // draw an empty frame implying the person shared nothing.
+      {...(activity ? { activity } : {})}
       {...props}
     />
   );

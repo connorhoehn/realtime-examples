@@ -95,8 +95,16 @@ function WorkGraphPanelBody({
         component={WorkGraph}
         day={parsed.day}
         timezone={parsed.timezone}
+        mode={fullPage ? 'full' : 'split'}
         selection={stored.selection}
         viewport={stored.viewport}
+        // Time range, follow-now and effort focus survive leaving and coming
+        // back, keyed by viewer/organization/person/day/timezone like the
+        // selection and viewport already were.
+        activityWindow={stored.window}
+        activityView={stored.activityView}
+        onActivityWindowChange={(next) => workspace.updateWindow(key, next)}
+        onActivityViewChange={(next) => workspace.updateActivityView(key, next)}
         className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}

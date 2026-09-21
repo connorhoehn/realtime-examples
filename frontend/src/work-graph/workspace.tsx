@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from 'react';
 import type { ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
+import type { WorkActivityView, WorkActivityWindow } from '@connorhoehn/ui-components/graph';
 import type { WorkGraphSelection, WorkGraphViewport, WorkReference } from './contracts';
 import { DEFAULT_WORK_GRAPH_VIEWPORT } from './state';
 
@@ -15,15 +16,22 @@ export interface DraftReply { messageId: string; author: string; text: string; t
 interface ConversationState { draft?: ConversationDraft; sending: boolean; replyTo: DraftReply | null }
 const EMPTY_CONVERSATION: ConversationState = { sending: false, replyTo: null };
 
-interface StoredGraphView {
+export interface StoredGraphView {
+  /** Carries the inspector's exact revision and anchor, not just the node id. */
   selection: WorkGraphSelection;
   viewport: WorkGraphViewport;
+  /** Chosen time range and follow-now; null until the viewer or the tick sets one. */
+  window: WorkActivityWindow | null;
+  /** Effort focus and unfolded sources. Never written by a window change. */
+  activityView: WorkActivityView | null;
 }
 
 interface WorkGraphWorkspaceValue {
   view(scopeKey: string, initialSelection: WorkGraphSelection): StoredGraphView;
   updateSelection(scopeKey: string, selection: WorkGraphSelection): void;
   updateViewport(scopeKey: string, viewport: WorkGraphViewport): void;
+  updateWindow(scopeKey: string, window: WorkActivityWindow): void;
+  updateActivityView(scopeKey: string, activityView: WorkActivityView): void;
   pendingReferences: WorkReference[];
   conversationState(channel: string): ConversationState;
   updateDraft(channel: string, draft: ConversationDraft, previous: ConversationDraft | undefined): void;
@@ -63,28 +71,39 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
   const pendingReferences = references[conversation ?? ''] ?? [];
 
   const view = useCallback((scopeKey: string, initialSelection: WorkGraphSelection): StoredGraphView => (
-    views[scopeKey] ?? { selection: initialSelection, viewport: DEFAULT_WORK_GRAPH_VIEWPORT }
+    views[scopeKey] ?? {
+      selection: initialSelection,
+      viewport: DEFAULT_WORK_GRAPH_VIEWPORT,
+      window: null,
+      activityView: null,
+    }
   ), [views]);
-  const updateSelection = useCallback((scopeKey: string, selection: WorkGraphSelection) => {
+  // One patch for every field, so a follow-now tick can never drop the effort
+  // focus a viewer chose — a whole class of "the canvas keeps refitting" bugs.
+  const patchView = useCallback((scopeKey: string, patch: Partial<StoredGraphView>) => {
     setViews((current) => ({
       ...current,
       [scopeKey]: {
-        ...current[scopeKey],
-        selection,
-        viewport: current[scopeKey]?.viewport ?? DEFAULT_WORK_GRAPH_VIEWPORT,
-      },
-    }));
-  }, []);
-  const updateViewport = useCallback((scopeKey: string, viewport: WorkGraphViewport) => {
-    setViews((current) => ({
-      ...current,
-      [scopeKey]: {
-        ...current[scopeKey],
         selection: current[scopeKey]?.selection ?? null,
-        viewport,
+        viewport: current[scopeKey]?.viewport ?? DEFAULT_WORK_GRAPH_VIEWPORT,
+        window: current[scopeKey]?.window ?? null,
+        activityView: current[scopeKey]?.activityView ?? null,
+        ...patch,
       },
     }));
   }, []);
+  const updateSelection = useCallback((scopeKey: string, selection: WorkGraphSelection) => {
+    patchView(scopeKey, { selection });
+  }, [patchView]);
+  const updateViewport = useCallback((scopeKey: string, viewport: WorkGraphViewport) => {
+    patchView(scopeKey, { viewport });
+  }, [patchView]);
+  const updateWindow = useCallback((scopeKey: string, window: WorkActivityWindow) => {
+    patchView(scopeKey, { window });
+  }, [patchView]);
+  const updateActivityView = useCallback((scopeKey: string, activityView: WorkActivityView) => {
+    patchView(scopeKey, { activityView });
+  }, [patchView]);
   const addReference = useCallback((reference: WorkReference, channel = conversation) => {
     setReferences((current) => {
       const key = channel ?? '';
@@ -124,12 +143,14 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     view,
     updateSelection,
     updateViewport,
+    updateWindow,
+    updateActivityView,
     pendingReferences,
     conversationState, updateDraft, setSending, setReply, clearReply,
     selectConversation,
     addReference,
     clearReferences,
-  }), [view, updateSelection, updateViewport, pendingReferences, addReference, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
+  }), [view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
 
   return <WorkGraphWorkspaceContext.Provider value={value}>{children}</WorkGraphWorkspaceContext.Provider>;
 }
