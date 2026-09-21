@@ -1,7 +1,17 @@
 import type {
+  ViewerWorkActivityDetail,
+  ViewerWorkEffort,
+  ViewerWorkOperation,
   WorkGraphDeltaOperation,
   WorkGraphQueryScope,
+  WorkGraphQueryV2,
+  WorkGraphSnapshotV2,
   WorkGraphStreamMessage,
+} from '@connorhoehn/realtime-modules/work-graph';
+import {
+  WORK_GRAPH_LIMITS,
+  WORK_GRAPH_V2_LIMITS,
+  validateWorkGraphQueryV2,
 } from '@connorhoehn/realtime-modules/work-graph';
 
 import {
@@ -46,12 +56,58 @@ export interface WorkGraphAuthorization {
   ): Promise<WorkGraphAccessDecision>;
 }
 
+/**
+ * The additive v2 activity view. It travels beside the v1 delta operations
+ * rather than replacing them: `operations` here are freshness leases, a
+ * different thing from the graph mutations in `WorkGraphDeltaBatch.operations`.
+ */
+export interface WorkGraphViewV2 {
+  query: WorkGraphQueryV2;
+  temporal: WorkGraphSnapshotV2['temporal'];
+  efforts: ViewerWorkEffort[];
+  details: ViewerWorkActivityDetail[];
+  /** Live source leases. An expired lease is removed, never re-rendered. */
+  operations: ViewerWorkOperation[];
+  eventBuckets: Array<{ at: string; count: number }>;
+}
+
 export interface StoredWorkGraphDeltaBatch {
   previousWatermark: number;
   watermark: number;
   policyRevision: string;
   operations: WorkGraphDeltaOperation[];
   committedAt: string;
+  /** Only present when the platform answered a schemaVersion 2 replay. */
+  view?: WorkGraphViewV2;
+}
+
+/** v1 `WorkGraphDeltaBatch` plus the v2 view. v1 batches keep their shape. */
+export interface WorkGraphDeltaBatchV2 {
+  schemaVersion: 2;
+  subscriptionGeneration: string;
+  previousWatermark: number;
+  watermark: number;
+  cursor: string;
+  policyRevision: string;
+  operations: WorkGraphDeltaOperation[];
+  view: WorkGraphViewV2;
+}
+
+/**
+ * Additive stream messages sent only to schemaVersion 2 subscriptions.
+ * `operations-expired` withdraws freshness leases the revalidation loop has
+ * outlived; a reader must stop animating those edges on receipt.
+ */
+export type WorkGraphStreamMessageV2 =
+  | { kind: 'delta'; batch: WorkGraphDeltaBatchV2 }
+  | { kind: 'operations-expired'; subscriptionGeneration: string; edgeIds: string[]; observedAt: string };
+
+/** The platform cannot serve the requested schema version. */
+export class WorkGraphSchemaUnsupportedError extends Error {
+  constructor(readonly schemaVersion: number) {
+    super(`work graph schema version ${schemaVersion} is unavailable from the platform`);
+    this.name = 'WorkGraphSchemaUnsupportedError';
+  }
 }
 
 export type WorkGraphLiveEvent =
@@ -80,10 +136,18 @@ export interface WorkGraphReplaySource {
     scope: WorkGraphQueryScope,
     afterWatermark: number,
     onEvent: (event: WorkGraphLiveEvent) => void,
+    /** Present only for schemaVersion 2 subscriptions. */
+    view?: WorkGraphQueryV2,
   ): Promise<WorkGraphLiveSubscription>;
   replay(
     scope: WorkGraphQueryScope,
-    request: { afterWatermark: number; throughWatermark: number; since: string; limit: number },
+    request: {
+      afterWatermark: number;
+      throughWatermark: number;
+      since: string;
+      limit: number;
+      view?: WorkGraphQueryV2;
+    },
   ): Promise<WorkGraphReplayResult>;
 }
 
@@ -92,8 +156,15 @@ export interface WorkGraphSocketTransport {
 }
 
 export type WorkGraphOutboundFrame =
-  | { type: 'work-graph'; action: 'stream'; payload: WorkGraphStreamMessage }
+  | { type: 'work-graph'; action: 'stream'; payload: WorkGraphStreamMessage | WorkGraphStreamMessageV2 }
   | { type: 'error'; service: 'work-graph'; code: string; message: string; timestamp: string };
+
+/** The time window and reconstruction mode a v2 subscription asks for. */
+export interface WorkGraphSubscribeViewRequestV2 {
+  windowStart: string;
+  windowEnd: string;
+  mode: 'live' | 'as-of';
+}
 
 export interface WorkGraphSubscribeFrame {
   personId: string;
@@ -101,6 +172,9 @@ export interface WorkGraphSubscribeFrame {
   timezone: string;
   cursor: string;
   subscriptionGeneration: string;
+  /** Absent or 1 is the unchanged v1 frame. 2 additionally requires `view`. */
+  schemaVersion?: 1 | 2;
+  view?: WorkGraphSubscribeViewRequestV2;
 }
 
 export interface WorkGraphSubscriptionServiceOptions {
@@ -130,6 +204,10 @@ interface ActiveSubscription {
   live?: WorkGraphLiveSubscription;
   buffered: WorkGraphLiveEvent[];
   chain: Promise<void>;
+  /** Only set for schemaVersion 2; its absence is what keeps v1 identical. */
+  viewQuery?: WorkGraphQueryV2;
+  /** edgeId -> lease expiry, for the leases this client currently believes. */
+  leases: Map<string, number>;
 }
 
 function validString(value: unknown, maximum: number): value is string {
@@ -139,12 +217,80 @@ function validString(value: unknown, maximum: number): value is string {
 function validSubscribeFrame(value: unknown): value is WorkGraphSubscribeFrame {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const frame = value as Record<string, unknown>;
-  return validString(frame.personId, MAX_IDENTIFIER_LENGTH)
+  const base = validString(frame.personId, MAX_IDENTIFIER_LENGTH)
     && validString(frame.day, 10)
     && /^\d{4}-\d{2}-\d{2}$/.test(frame.day)
     && validString(frame.timezone, MAX_TIMEZONE_LENGTH)
     && validString(frame.cursor, 8 * 1_024)
     && validString(frame.subscriptionGeneration, MAX_IDENTIFIER_LENGTH);
+  if (!base) return false;
+  if (frame.schemaVersion === undefined || frame.schemaVersion === 1) return frame.view === undefined;
+  if (frame.schemaVersion !== 2) return false;
+  // The v2 window is validated by the shared contract, which also bounds it to
+  // the person's local day. A window the client widened is rejected here, not
+  // silently clamped downstream.
+  return subscribeViewQuery(frame as unknown as WorkGraphSubscribeFrame) !== null;
+}
+
+/** Composes and validates the shared v2 query from an accepted subscribe frame. */
+function subscribeViewQuery(frame: WorkGraphSubscribeFrame): WorkGraphQueryV2 | null {
+  const view = frame.view;
+  if (view === null || typeof view !== 'object' || Array.isArray(view)) return null;
+  const candidate = {
+    schemaVersion: 2,
+    personId: frame.personId,
+    day: frame.day,
+    timezone: frame.timezone,
+    ...(view as unknown as Record<string, unknown>),
+  };
+  const validated = validateWorkGraphQueryV2(candidate);
+  return validated.ok ? validated.value : null;
+}
+
+function isoInstant(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function validLease(value: unknown): value is ViewerWorkOperation {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const lease = value as Record<string, unknown>;
+  const observedAt = isoInstant(lease.observedAt);
+  const expiresAt = isoInstant(lease.expiresAt);
+  return validString(lease.edgeId, MAX_IDENTIFIER_LENGTH)
+    && validString(lease.processNodeId, MAX_IDENTIFIER_LENGTH)
+    && validString(lease.attemptId, MAX_IDENTIFIER_LENGTH)
+    && observedAt !== null && expiresAt !== null && observedAt < expiresAt;
+}
+
+/**
+ * Structural check on the platform's v2 view before it reaches a browser. The
+ * platform remains the authorization decision point; this only refuses a view
+ * that is not the one this subscription asked for, or that exceeds the shared
+ * limits.
+ */
+function validView(view: unknown, expected: WorkGraphQueryV2): view is WorkGraphViewV2 {
+  if (view === null || typeof view !== 'object' || Array.isArray(view)) return false;
+  const candidate = view as Record<string, unknown>;
+  const query = candidate.query as WorkGraphQueryV2 | undefined;
+  if (!query || !validateWorkGraphQueryV2(query).ok) return false;
+  if (query.personId !== expected.personId || query.day !== expected.day
+    || query.timezone !== expected.timezone || query.mode !== expected.mode
+    || query.windowStart !== expected.windowStart || query.windowEnd !== expected.windowEnd) return false;
+  const temporal = candidate.temporal as Record<string, unknown> | undefined;
+  const coverage = temporal?.coverage as Record<string, unknown> | undefined;
+  if (!temporal || !coverage
+    || !['live', 'as-of', 'recent'].includes(String(temporal.mode))
+    || isoInstant(temporal.observedAt) === null
+    || isoInstant(coverage.from) === null || isoInstant(coverage.through) === null
+    || typeof coverage.complete !== 'boolean') return false;
+  const { efforts, details, operations, eventBuckets } = candidate;
+  return Array.isArray(efforts) && efforts.length <= WORK_GRAPH_V2_LIMITS.efforts
+    && Array.isArray(details) && details.length <= WORK_GRAPH_LIMITS.snapshotNodes
+    && Array.isArray(operations) && operations.length <= WORK_GRAPH_LIMITS.snapshotEdges
+    && operations.every(validLease)
+    && Array.isArray(eventBuckets) && eventBuckets.length <= WORK_GRAPH_V2_LIMITS.eventBuckets;
 }
 
 function isExpired(expiresAt: string | undefined, now: number): boolean {
@@ -246,6 +392,12 @@ export class WorkGraphSubscriptionService {
       return;
     }
 
+    const viewQuery = frame.schemaVersion === 2 ? subscribeViewQuery(frame) : null;
+    if (frame.schemaVersion === 2 && !viewQuery) {
+      await this.sendError(clientId, 'WORK_GRAPH_INVALID_SUBSCRIPTION', 'Invalid work graph subscription.');
+      return;
+    }
+
     await this.closeClientSubscription(clientId);
     const state: ActiveSubscription = {
       clientId,
@@ -257,6 +409,8 @@ export class WorkGraphSubscriptionService {
       phase: 'opening',
       buffered: [],
       chain: Promise.resolve(),
+      ...(viewQuery ? { viewQuery } : {}),
+      leases: new Map(),
     };
     this.activeByClient.set(clientId, state);
 
@@ -270,7 +424,7 @@ export class WorkGraphSubscriptionService {
         state.chain = state.chain
           .then(() => this.handleLiveEvent(state, event))
           .catch((error: unknown) => this.failClosed(state, error));
-      });
+      }, viewQuery ?? undefined);
       if (!this.isCurrent(state)) {
         await Promise.resolve(live.close());
         return;
@@ -288,6 +442,7 @@ export class WorkGraphSubscriptionService {
         since: new Date(now - WORK_GRAPH_REPLAY_MAX_AGE_MS).toISOString(),
         // Request one extra so the adapter cannot silently truncate at 1,000.
         limit: MAX_REPLAY_BATCHES + 1,
+        ...(viewQuery ? { view: viewQuery } : {}),
       });
       if (!this.isCurrent(state)) return;
       if (!replay.complete || replay.batches.length > MAX_REPLAY_BATCHES) {
@@ -309,6 +464,10 @@ export class WorkGraphSubscriptionService {
       }
       if (this.isCurrent(state)) state.phase = 'active';
     } catch (error) {
+      if (error instanceof WorkGraphSchemaUnsupportedError) {
+        await this.closeUnsupported(state, error);
+        return;
+      }
       await this.failClosed(state, error);
     }
   }
@@ -364,8 +523,49 @@ export class WorkGraphSubscriptionService {
         await this.invalidateAndClose(state, denyReason(access, now));
       } else if (access.policyRevision !== state.scope.policyRevision) {
         await this.invalidateAndClose(state, 'policy-changed');
+      } else {
+        await this.expireLeases(state, now);
       }
     }));
+  }
+
+  /**
+   * A freshness lease is a source observation with an end, not a process
+   * lifecycle. When one runs out the edge is withdrawn from `operations`; the
+   * node's own status is untouched, because nothing about the work changed.
+   */
+  private async expireLeases(state: ActiveSubscription, now: number): Promise<void> {
+    if (!state.viewQuery || state.leases.size === 0) return;
+    const edgeIds: string[] = [];
+    for (const [edgeId, expiresAt] of state.leases) {
+      if (expiresAt <= now) {
+        edgeIds.push(edgeId);
+        state.leases.delete(edgeId);
+      }
+    }
+    if (edgeIds.length === 0 || !this.isCurrent(state)) return;
+    await this.options.transport.send(state.clientId, {
+      type: 'work-graph',
+      action: 'stream',
+      payload: {
+        kind: 'operations-expired',
+        subscriptionGeneration: state.generation,
+        edgeIds,
+        observedAt: new Date(now).toISOString(),
+      },
+    });
+  }
+
+  /** The platform cannot serve this schema version: say so, do not downgrade. */
+  private async closeUnsupported(state: ActiveSubscription, error: WorkGraphSchemaUnsupportedError): Promise<void> {
+    if (this.activeByClient.get(state.clientId) === state) this.activeByClient.delete(state.clientId);
+    state.phase = 'closed';
+    await this.sendError(
+      state.clientId,
+      'WORK_GRAPH_SCHEMA_UNSUPPORTED',
+      `Work graph schema version ${error.schemaVersion} is unavailable.`,
+    );
+    await this.closeLive(state);
   }
 
   getStats(): { activeSubscriptions: number; enabled: boolean } {
@@ -418,18 +618,31 @@ export class WorkGraphSubscriptionService {
       watermark: batch.watermark,
       subscriptionGeneration: state.generation,
     });
-    const message: WorkGraphStreamMessage = {
-      kind: 'delta',
-      batch: {
-        schemaVersion: 1,
-        subscriptionGeneration: state.generation,
-        previousWatermark: batch.previousWatermark,
-        watermark: batch.watermark,
-        cursor,
-        policyRevision: state.scope.policyRevision,
-        operations: batch.operations,
-      },
+    const common = {
+      subscriptionGeneration: state.generation,
+      previousWatermark: batch.previousWatermark,
+      watermark: batch.watermark,
+      cursor,
+      policyRevision: state.scope.policyRevision,
+      operations: batch.operations,
     };
+    let message: WorkGraphStreamMessage | WorkGraphStreamMessageV2;
+    if (state.viewQuery) {
+      if (!validView(batch.view, state.viewQuery)) {
+        await this.resetAndClose(state, 'replay-unavailable');
+        return false;
+      }
+      // A lease that has already run out is dropped here rather than sent and
+      // withdrawn a tick later: the reader must never animate a stale lease.
+      const live = batch.view.operations.filter((lease) => Date.parse(lease.expiresAt) > now);
+      state.leases = new Map(live.map((lease) => [lease.edgeId, Date.parse(lease.expiresAt)]));
+      message = {
+        kind: 'delta',
+        batch: { schemaVersion: 2, ...common, view: { ...batch.view, operations: live } },
+      };
+    } else {
+      message = { kind: 'delta', batch: { schemaVersion: 1, ...common } };
+    }
     if (!this.isCurrent(state)) return false;
     await this.options.transport.send(state.clientId, { type: 'work-graph', action: 'stream', payload: message });
     if (!this.isCurrent(state)) return false;

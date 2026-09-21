@@ -1,5 +1,6 @@
 import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime';
-import type { WorkGraphQueryScope } from '@connorhoehn/realtime-modules/work-graph';
+import type { WorkGraphQueryScope, WorkGraphQueryV2 } from '@connorhoehn/realtime-modules/work-graph';
+import { WorkGraphSchemaUnsupportedError } from './subscriptionService';
 import type {
   AuthenticatedWorkGraphViewer,
   StoredWorkGraphDeltaBatch,
@@ -15,6 +16,25 @@ type Query = Pick<WorkGraphQueryScope, 'personId' | 'day' | 'timezone'>;
 
 interface AuthorizationResponse extends WorkGraphAccessDecision {
   watermark: number;
+  /** Echoed by a v2-capable platform. Absent means the deployment is v1-only. */
+  schemaVersion?: 1 | 2;
+}
+
+/** The v2 window a request asks the platform to project, without the scope. */
+function viewBody(view: WorkGraphQueryV2 | undefined): Record<string, unknown> {
+  return view
+    ? {
+      schemaVersion: 2,
+      view: { windowStart: view.windowStart, windowEnd: view.windowEnd, mode: view.mode },
+    }
+    : {};
+}
+
+class PlatformRequestError extends Error {
+  constructor(readonly path: string, readonly status: number) {
+    super(`platform work graph ${path} failed (${status})`);
+    this.name = 'PlatformRequestError';
+  }
 }
 
 function invalidationReason(
@@ -60,34 +80,69 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       },
       body: JSON.stringify(body),
     });
-    if (!response.ok) throw new Error(`platform work graph ${path} failed (${response.status})`);
+    if (!response.ok) throw new PlatformRequestError(path, response.status);
     return response.json() as Promise<T>;
   }
 
-  async authorize(viewer: AuthenticatedWorkGraphViewer, query: Query): Promise<AuthorizationResponse> {
-    return this.post<AuthorizationResponse>('authorize', {
+  /**
+   * A v1-only platform rejects the additive `schemaVersion`/`view` fields
+   * outright (its request validators are exact-key). That is reported as an
+   * unsupported schema rather than dressed up as a transport failure, so the
+   * subscription can tell the browser the truth instead of silently serving v1.
+   */
+  private async postVersioned<T>(
+    path: string,
+    body: Record<string, unknown>,
+    view: WorkGraphQueryV2 | undefined,
+  ): Promise<T> {
+    try {
+      return await this.post<T>(path, { ...body, ...viewBody(view) });
+    } catch (error) {
+      if (view && error instanceof PlatformRequestError && (error.status === 400 || error.status === 404 || error.status === 501)) {
+        throw new WorkGraphSchemaUnsupportedError(2);
+      }
+      throw error;
+    }
+  }
+
+  async authorize(
+    viewer: AuthenticatedWorkGraphViewer,
+    query: Query,
+    view?: WorkGraphQueryV2,
+  ): Promise<AuthorizationResponse> {
+    const response = await this.postVersioned<AuthorizationResponse>('authorize', {
       organizationId: viewer.organizationId,
       viewerId: viewer.viewerId,
       query,
-    });
+    }, view);
+    if (view && response.schemaVersion !== 2) throw new WorkGraphSchemaUnsupportedError(2);
+    return response;
   }
 
   async replay(
     scope: WorkGraphQueryScope,
-    request: { afterWatermark: number; throughWatermark: number; since: string; limit: number },
+    request: {
+      afterWatermark: number;
+      throughWatermark: number;
+      since: string;
+      limit: number;
+      view?: WorkGraphQueryV2;
+    },
   ): Promise<WorkGraphReplayResult> {
-    return this.post<WorkGraphReplayResult>('replay', {
+    const { view, ...rest } = request;
+    return this.postVersioned<WorkGraphReplayResult>('replay', {
       organizationId: scope.organizationId,
       viewerId: scope.viewerId,
       query: { personId: scope.personId, day: scope.day, timezone: scope.timezone },
-      ...request,
-    });
+      ...rest,
+    }, view);
   }
 
   async openLive(
     scope: WorkGraphQueryScope,
     _afterWatermark: number,
     onEvent: (event: WorkGraphLiveEvent) => void,
+    view?: WorkGraphQueryV2,
   ): Promise<WorkGraphLiveSubscription> {
     const viewer: AuthenticatedWorkGraphViewer = {
       organizationId: scope.organizationId,
@@ -95,7 +150,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       conversationIds: [],
     };
     const query = { personId: scope.personId, day: scope.day, timezone: scope.timezone };
-    const initial = await this.authorize(viewer, query);
+    const initial = await this.authorize(viewer, query, view);
     if (initial.decision !== 'allow' || initial.policyRevision !== scope.policyRevision) {
       throw new Error('work graph live barrier authorization changed');
     }
@@ -107,7 +162,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       if (closed || polling) return;
       polling = true;
       try {
-        const access = await this.authorize(viewer, query);
+        const access = await this.authorize(viewer, query, view);
         if (closed) return;
         if (access.decision !== 'allow') {
           onEvent({ kind: 'invalidate', reason: invalidationReason(access) });
@@ -125,6 +180,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
           throughWatermark: access.watermark,
           since: new Date(Date.now() - 30 * 60_000).toISOString(),
           limit: 1_001,
+          ...(view ? { view } : {}),
         });
         if (!replay.complete) {
           onEvent({ kind: 'invalidate', reason: 'policy-changed' });
