@@ -60,6 +60,10 @@ HOST_PORT_MNS = 18001
 # Host-facing forward of the in-cluster message-queue. Needed by the
 # transcription-worker-host local_resource (host process → MQ long-poll).
 HOST_PORT_MQ = 13910
+# aws-agentcore/middleware running as a host process (Active now's cloud-
+# compute authority — see the agentcore-middleware local_resource below).
+# Confirmed free via `lsof -i tcp:14030` before picking it.
+HOST_PORT_AGENTCORE_MIDDLEWARE = 14030
 
 # Hostpath that LVS RecordingManager writes per-peer mp4 + transcript.json
 # files to. Referenced both by the lvs-sfu local_resource (further down)
@@ -592,6 +596,19 @@ k8s_yaml(helm(
         'platformApi.env.ACTIVE_NOW_WORK_GRAPH_ENABLED=true',
         'gateway.env.WORK_GRAPH_CURSOR_SECRET=local-dev-work-graph-cursor-secret-2026',
         'platformApi.env.WORK_GRAPH_CURSOR_SECRET=local-dev-work-graph-cursor-secret-2026',
+        # Compute authority for terminal/compute-backed Active now efforts
+        # (e.g. "Coverage checks"). platform-api asks this URL before
+        # disclosing a `terminal` node and fails closed without it — see
+        # DynamoSourceAclAdapter.authorizeRef in platform-api's
+        # src/work-graph/runtime.ts. The authority is aws-agentcore's
+        # middleware (the `agentcore-middleware` local_resource below), which
+        # platform-api (running inside colima k8s) reaches via
+        # host.docker.internal, same pattern as VIDEO_API_URL/UPSCALE_ENDPOINT_URL
+        # below. No separate shared secret needed: platform-api signs with
+        # SERVICE_AUTH_SECRET (falls back from WORK_GRAPH_SERVICE_AUTH_SECRET,
+        # unset here), which is already the same
+        # "local-dev-service-auth-secret" the middleware is started with.
+        'platformApi.env.WORK_GRAPH_COMPUTE_SOURCE_URL=http://host.docker.internal:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
         'gateway.env.WORK_GRAPH_GATEWAY_CREDENTIAL_ID=local-gateway-tilt',
         # LVS proxy — platform-api (in colima k8s) POSTs /api/video/sessions
         # to the host-side SFU. The cluster-internal DNS name `lvs-sfu` is
@@ -847,6 +864,60 @@ local_resource(
     labels=['app'],
     trigger_mode=TRIGGER_MODE_MANUAL,
     auto_init=False,
+)
+
+# --- aws-agentcore middleware as a host process (Active now compute authority) ---
+# Provides platform-api's WORK_GRAPH_COMPUTE_SOURCE_URL: the compute-source
+# ACL platform-api asks before disclosing a `terminal` (cloud-compute) node in
+# an Active now effort, e.g. the "Coverage checks" effort's cloud terminal
+# (see DynamoSourceAclAdapter.authorizeRef in platform-api's
+# src/work-graph/runtime.ts — it fails closed without this). Runs the same
+# offline, zero-AWS config as its own `npm run dev:mock` script (Aurora,
+# AgentCore, Cognito all mocked/disabled, so no AWS credentials needed
+# locally), plus WORK_GRAPH_ORGANIZATION_ID (must match the seed scripts'
+# `--org` / `WORK_GRAPH_ORG`, default 'dev-org') and SERVICE_AUTH_SECRET so
+# the signed envelope platform-api sends verifies. No new shared secret: this
+# is the same "local-dev-service-auth-secret" literal already in
+# k8s/helm/realtime-examples/values.yaml, which platform-api falls back to
+# when WORK_GRAPH_SERVICE_AUTH_SECRET is unset (which it is, here).
+#
+# scripts/seed-active-now-compute.mjs registers the one fleet box this
+# authority needs to answer about the seeded "Coverage checks" terminal.
+local_resource(
+    'agentcore-middleware',
+    serve_cmd=' '.join([
+        'cd ' + os.getenv('HOME', '/root') + '/Projects/aws-agentcore/middleware',
+        '&&', '(lsof -ti tcp:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE) + ' | xargs kill -9 2>/dev/null || true)',
+        '&&',
+        'PORT=' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
+        'MOCK_PERSIST_PAIRINGS=1',
+        'DEV_OFFLINE=true',
+        'MOCK_AURORA=true',
+        'MOCK_AGENTCORE=true',
+        'MOCK_GUARDRAILS=true',
+        'MOCK_CLOUDWATCH=true',
+        'POLICY_STORE_ID=',
+        'SESSION_SIGNING_SECRET_ARN=',
+        'COGNITO_USER_POOL_ID=',
+        'COGNITO_CLIENT_ID=',
+        'COGNITO_CLIENT_SECRET=',
+        'COGNITO_DOMAIN=',
+        'COGNITO_CALLBACK_URL=',
+        'NODE_ENV=development',
+        'AUTH_DEMO_MODE=true',
+        'WORK_GRAPH_ORGANIZATION_ID=dev-org',
+        'SERVICE_AUTH_SECRET=local-dev-service-auth-secret',
+        'npx tsx src/index.ts',
+    ]),
+    deps=[os.getenv('HOME', '/root') + '/Projects/aws-agentcore/middleware/src'],
+    labels=['app'],
+    links=['http://localhost:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE) + '/health'],
+    auto_init=True,
+    readiness_probe=probe(
+        period_secs=2,
+        initial_delay_secs=1,
+        http_get=http_get_action(host='localhost', port=HOST_PORT_AGENTCORE_MIDDLEWARE, path='/health'),
+    ),
 )
 
 # --- Frontend dev server (runs locally, not in K8s) ---

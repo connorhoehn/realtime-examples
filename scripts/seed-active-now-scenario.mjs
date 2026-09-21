@@ -416,8 +416,10 @@ async function main() {
     if (missingCompute) {
       console.warn('  cloud-compute: no local compute authority. platform-api asks the compute');
       console.warn('  service at WORK_GRAPH_COMPUTE_SOURCE_URL before disclosing a terminal or');
-      console.warn('  its project; with that unset it correctly withholds them, so the');
-      console.warn('  "Coverage checks" effort will not appear.');
+      console.warn('  its project; with that unset (or the box unknown to it) it correctly');
+      console.warn('  withholds them, so the "Coverage checks" effort will not appear. Run');
+      console.warn('  `node scripts/seed-active-now-compute.mjs` (registers this box with the');
+      console.warn('  aws-agentcore middleware) and re-run this seed, or just re-fetch the graph.');
     }
   }
   console.log(`\nViewer ${VIEWER} sees ${snapshot.efforts.length} efforts:`);
