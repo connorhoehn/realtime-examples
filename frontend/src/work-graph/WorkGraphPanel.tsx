@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
@@ -129,6 +129,18 @@ function WorkGraphPanelBody({
    * moving. One never implies another — "Sharing with you" stays true after
    * they close their laptop.
    */
+  // Measured, not guessed from the window: the panel is one column of a page
+  // whose other columns move.
+  const body = useRef<HTMLDivElement | null>(null);
+  const [panelWidth, setPanelWidth] = useState(Number.POSITIVE_INFINITY);
+  useEffect(() => {
+    const element = body.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => setPanelWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const people = usePeopleDirectory({ includeSelf: true });
   const person = people.find((candidate) => candidate.userId === parsed.personId);
   const isSelf = parsed.personId === identity.userId;
@@ -198,6 +210,10 @@ function WorkGraphPanelBody({
 
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 
+  // Below this, a 340px column would leave the canvas unreadable, so the pane
+  // lies over it instead. This is the one case the design allows an overlay.
+  const PANE_COLUMN_MIN_WIDTH = 820;
+
   // The fourth column of the Social grid — rail | chat | graph | pane. The
   // renderer would place it for us, but the host owns this page's layout, so
   // it asks for `none` and puts the pane in its own grid where the activity
@@ -206,6 +222,7 @@ function WorkGraphPanelBody({
   const selectedNode = stored.selection?.kind === 'node'
     ? graph.graph.nodes[stored.selection.id]
     : undefined;
+  const paneAsColumn = panelWidth >= PANE_COLUMN_MIN_WIDTH;
   const nodePane = selectedNode && stored.selection?.kind === 'node' ? (
     <WorkNodePane
       node={selectedNode}
@@ -215,8 +232,11 @@ function WorkGraphPanelBody({
       onClose={() => select(null)}
       onOpen={(selection) => { void open(selection); }}
       onReference={reference}
-      className="w-[340px] shrink-0 border-l border-border"
+      className={paneAsColumn
+        ? 'w-[340px] shrink-0 border-l border-border'
+        : 'absolute inset-y-0 right-0 z-10 w-[min(340px,85%)] border-l border-border shadow-lg'}
       data-testid="work-node-pane"
+      data-placement={paneAsColumn ? 'column' : 'overlay'}
     />
   ) : null;
 
@@ -236,7 +256,7 @@ function WorkGraphPanelBody({
         onClose={panelApi.close}
         data-testid="work-activity-header"
       />
-      <div className="flex min-h-0 flex-1">
+      <div ref={body} className="relative flex min-h-0 flex-1">
       <WorkGraphView
         component={WorkGraph}
         day={parsed.day}

@@ -2701,6 +2701,31 @@ function MessagesPageBody() {
   const workGraphPaneOpen = !!sidePanel
     && sidePanel.kind === 'work-graph'
     && !!parseWorkGraphPanel(sidePanel)?.selection;
+  /**
+   * The activity pane's floor, in the split's own terms.
+   *
+   * `minSecondaryPx` alone does not get there: the ratio is controlled by the
+   * person's remembered split, and a remembered split is not an instruction to
+   * squeeze a graph and a details pane into 600px. So the remembered value is
+   * capped — never raised — by what the graph actually needs, measured from
+   * the area the split is laid out in rather than from the window, which this
+   * page is only one column of.
+   */
+  const paneArea = useRef<HTMLElement | null>(null);
+  const [paneAreaWidth, setPaneAreaWidth] = useState(0);
+  useEffect(() => {
+    const element = paneArea.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(([entry]) => setPaneAreaWidth(entry.contentRect.width));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  // 860, not 820: the split floor is the OUTER width, and the pane column plus
+  // its border leave the measured body a little short of it.
+  const workGraphFloorPx = workGraphPaneOpen ? 860 : 480;
+  const workGraphRatio = sidePanel?.kind === 'work-graph' && paneAreaWidth > 0
+    ? Math.min(splitRatio, Math.max(0.2, (paneAreaWidth - workGraphFloorPx) / paneAreaWidth))
+    : splitRatio;
 
   // Closing the board, or swapping it for a written document, puts the thread
   // back. Without this a page document would inherit a whiteboard's full
@@ -3011,7 +3036,7 @@ function MessagesPageBody() {
         data-testid="dm-rail"
       />
 
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section ref={paneArea} className="flex min-w-0 flex-1 flex-col">
         {paneView === 'activity' ? (
           // The same split a conversation gets: a run opened from the feed
           // (`/social/chat?panel=run:…`, when the event knows no
@@ -3078,9 +3103,9 @@ function MessagesPageBody() {
             // each — so they are remembered separately. The default for a
             // board still keeps the thread: you sketch WITH the people in it.
             // Expanding is a control (above), not the default.
-            ratio={sidePanelIsWhiteboard ? boardRatio : splitRatio}
+            ratio={sidePanelIsWhiteboard ? boardRatio : workGraphRatio}
             onRatioChange={sidePanelIsWhiteboard ? onBoardSplitChange : onSplitChange}
-            minPrimaryPx={280}
+            minPrimaryPx={sidePanel?.kind === 'work-graph' ? 240 : 280}
             // A board's toolbar does not wrap: below about 800px Excalidraw
             // keeps its desktop bar and the Library button walks off the right
             // edge of the pane. Measured, not guessed — 847px fits, 740px
@@ -3088,7 +3113,7 @@ function MessagesPageBody() {
             minSecondaryPx={sidePanelIsWhiteboard
               ? 820
               : sidePanel?.kind === 'work-graph'
-                ? (workGraphPaneOpen ? 820 : 480)
+                ? workGraphFloorPx
                 : 420}
             primary={
           <>
