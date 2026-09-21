@@ -123,10 +123,16 @@ describe('v1 fallback efforts come only from real provenance anchors', () => {
     expect(data.activeEdgeIds).toEqual([]);
     expect(data.temporalMode).toBe('recent');
     // No artifact, tools, feedback or freshness is invented for v1 members.
-    expect(data.details['agent-1']).toEqual({ emphasis: 'current' });
-    expect(data.details['deck-1']).toEqual({ emphasis: 'earlier' });
-    expect(data.details['transcript-1']).toEqual({ emphasis: 'input' });
-    expect(data.details.orphan_1).toBeUndefined();
+    expect(data.details['agent-1']).toMatchObject({ emphasis: 'current' });
+    expect(data.details['deck-1']).toMatchObject({ emphasis: 'earlier' });
+    expect(data.details['transcript-1']).toMatchObject({ emphasis: 'input' });
+    for (const detail of Object.values(data.details)) {
+      expect(detail.artifact).toBeUndefined();
+      expect(detail.tools).toBeUndefined();
+      expect(detail.feedbackCount).toBeUndefined();
+      expect(detail.fresh).toBeUndefined();
+    }
+    expect(data.details['orphan-1']).toBeUndefined();
   });
 
   it('buckets real observed instants of effort members into time-strip events', () => {
@@ -225,7 +231,14 @@ describe('v2 snapshots are copied, not inferred', () => {
     expect(detail.feedbackCount).toBe(2);
     expect(detail.artifact?.revisions).toEqual([
       { id: 'v1', label: 'v1', createdAt: '2026-09-21T13:00:00.000Z' },
-      { id: 'v2', label: 'v2', createdAt: '2026-09-21T14:00:00.000Z', anchorId: 'slide-4', anchorLabel: 'Slide 4' },
+      {
+        id: 'v2',
+        label: 'v2',
+        createdAt: '2026-09-21T14:00:00.000Z',
+        anchorId: 'slide-4',
+        anchorLabel: 'Slide 4',
+        slides: [{ id: 'slide-4', index: 0, title: 'Slide 4' }],
+      },
     ]);
     expect(detail.artifact?.pending).toEqual({ id: 'v3', label: 'v3', status: 'generating' });
   });

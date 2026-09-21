@@ -1,0 +1,219 @@
+import { describe, expect, it } from 'vitest';
+import { ASK_UNAVAILABLE_REASON, workActivityPaneDetail } from '../panes';
+import { workActivityData } from '../activity';
+import type { WorkActivityV2Input } from '../activity';
+import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
+
+const NOW = Date.parse('2026-09-21T14:45:00.000Z');
+const ZONE = 'America/New_York';
+
+function node(partial: Partial<ViewerWorkNode> & Pick<ViewerWorkNode, 'id' | 'kind' | 'title'>): ViewerWorkNode {
+  return {
+    status: 'idle',
+    disclosure: 'summary',
+    updatedAt: '2026-09-21T14:30:00.000Z',
+    capabilities: [],
+    ...partial,
+  };
+}
+
+function edge(partial: Partial<ViewerWorkEdge> & Pick<ViewerWorkEdge, 'id' | 'fromId' | 'toId'>): ViewerWorkEdge {
+  return {
+    relation: 'produced',
+    status: 'running',
+    disclosure: 'summary',
+    updatedAt: '2026-09-21T14:40:00.000Z',
+    capabilities: [],
+    ...partial,
+  };
+}
+
+const meeting = node({
+  id: 'meeting',
+  kind: 'meeting',
+  title: 'Planning sync',
+  startedAt: '2026-09-21T12:30:00.000Z',
+  endedAt: '2026-09-21T13:00:00.000Z',
+});
+const transcript = node({ id: 'transcript', kind: 'transcript', title: 'Planning sync transcript', startedAt: '2026-09-21T12:30:00.000Z', endedAt: '2026-09-21T13:00:00.000Z' });
+const plan = node({ id: 'plan', kind: 'document', title: 'Release plan', description: 'Revision 6' });
+const agent = node({ id: 'agent', kind: 'agent', title: 'Generate Sprint review', status: 'running' });
+const deck = node({ id: 'deck', kind: 'document', title: 'Sprint review', status: 'running' });
+const workItem = node({ id: 'work-144', kind: 'task', title: 'WORK-144', description: 'Gateway · Coverage checks' });
+const terminal = node({ id: 'terminal', kind: 'terminal', title: 'Cloud terminal', status: 'running', startedAt: '2026-09-21T13:15:00.000Z' });
+
+const nodes = [meeting, transcript, plan, agent, deck, workItem, terminal];
+const nodesById = new Map(nodes.map((item) => [item.id, item]));
+const edges = [
+  edge({ id: 'e-meeting-transcript', fromId: 'meeting', toId: 'transcript' }),
+  edge({ id: 'e-transcript-agent', fromId: 'transcript', toId: 'agent' }),
+  edge({ id: 'e-plan-agent', fromId: 'plan', toId: 'agent' }),
+  edge({ id: 'e-agent-deck', fromId: 'agent', toId: 'deck' }),
+  edge({ id: 'e-work-terminal', fromId: 'work-144', toId: 'terminal' }),
+];
+
+const pane = (target: ViewerWorkNode, extra: Partial<Parameters<typeof workActivityPaneDetail>[0]> = {}) =>
+  workActivityPaneDetail({ node: target, nodesById, edges, timezone: ZONE, ...extra });
+
+describe('per-kind detail panes', () => {
+  it('names the kind and the sharing state in the subtitle, and Running for a live process', () => {
+    expect(pane(deck).subtitle).toBe('Document · Shared with you');
+    expect(pane(deck, { artifact: { revisions: [], mediaKind: 'presentation' } }).subtitle)
+      .toBe('Presentation · Shared with you');
+    expect(pane(transcript).subtitle).toBe('Meeting transcript · Shared with you');
+    expect(pane(workItem).subtitle).toBe('Work item · Shared with you');
+    expect(pane(agent).subtitle).toBe('Agent · Running');
+    expect(pane(terminal).subtitle).toBe('Cloud terminal · Running');
+  });
+
+  it('lists inputs and sources from supplied edges only, never from same-person-same-day', () => {
+    const sections = pane(agent).sections!;
+    expect(sections.inputs).toEqual(['Planning sync transcript', 'Release plan']);
+    expect(sections.sources?.map((source) => source.title)).toEqual(['Planning sync transcript', 'Release plan']);
+    expect(sections.sources?.[0]).toMatchObject({
+      id: 'transcript',
+      // Times are rendered in the person's own zone, not the browser's.
+      meta: 'Meeting transcript · 08:30–09:00',
+      selection: { kind: 'node', id: 'transcript' },
+    });
+    expect(sections.sources?.[1].meta).toBe('Document · Revision 6');
+    // A node with no incoming edge claims no inputs at all.
+    expect(pane(meeting).sections?.inputs).toBeUndefined();
+  });
+
+  it('gives the cloud terminal its work item from the task wired into it', () => {
+    expect(pane(terminal).sections?.workItem).toEqual({
+      id: 'work-144',
+      title: 'WORK-144',
+      meta: 'Work item · Gateway · Coverage checks',
+      selection: { kind: 'node', id: 'work-144' },
+    });
+    const banner = pane(terminal).banner!;
+    expect(banner.tone).toBe('info');
+    expect(banner.title).toBe('Cloud terminal running');
+    expect(banner.description).toBe('Session started 09:15 · Shared with you');
+  });
+
+  it('shows the v2 tool list and nothing when the snapshot sent none', () => {
+    expect(pane(agent, { tools: ['Slides', 'Charts', 'Files'] }).sections?.tools)
+      .toEqual(['Slides', 'Charts', 'Files']);
+    expect(pane(agent).sections?.tools).toBeUndefined();
+  });
+
+  it('banners a generating revision without implying it has landed', () => {
+    const banner = pane(deck, {
+      artifact: {
+        mediaKind: 'presentation',
+        revisions: [
+          { id: 'v1', label: 'v1', createdAt: '2026-09-21T12:00:00.000Z' },
+          { id: 'v2', label: 'v2', createdAt: '2026-09-21T13:00:00.000Z' },
+        ],
+        pending: { id: 'v3', label: 'v3', status: 'generating' },
+      },
+    }).banner!;
+    expect(banner).toEqual({
+      tone: 'info',
+      title: 'Generating v3',
+      description: 'v2 is available to review while the agent works',
+    });
+  });
+
+  it('banners a failed revision as an error that still offers the available one', () => {
+    const banner = pane(deck, {
+      artifact: {
+        mediaKind: 'presentation',
+        revisions: [{ id: 'v2', label: 'v2', createdAt: '2026-09-21T13:00:00.000Z' }],
+        pending: { id: 'v3', label: 'v3', status: 'failed' },
+      },
+    }).banner!;
+    expect(banner.tone).toBe('error');
+    expect(banner.title).toBe('v3 failed');
+    expect(banner.description).toBe('v2 is still available · inspect run');
+  });
+
+  it('prefers the run’s own failure message over the generic line', () => {
+    const banner = pane(deck, {
+      artifact: {
+        revisions: [{ id: 'v2', label: 'v2', createdAt: '2026-09-21T13:00:00.000Z' }],
+        pending: { id: 'v3', label: 'v3', status: 'failed', message: 'Slide renderer timed out' },
+      },
+    }).banner!;
+    expect(banner.description).toBe('Slide renderer timed out');
+  });
+
+  it('reports transcript Ask as unavailable rather than answering from nothing', () => {
+    const detail = pane(transcript);
+    expect(detail.transcript?.segments).toEqual([]);
+    expect(detail.transcript?.ask).toEqual({ enabled: false, unavailableReason: ASK_UNAVAILABLE_REASON });
+    expect(detail.transcript?.ask?.onAsk).toBeUndefined();
+    expect(detail.banner).toEqual({
+      tone: 'success',
+      title: 'Transcript ready',
+      description: 'Planning sync transcript · 08:30–09:00',
+    });
+    // Only a transcript or meeting pane offers Ask at all.
+    expect(pane(deck).transcript).toBeUndefined();
+  });
+});
+
+describe('pane details reach the presentation through both adapter paths', () => {
+  it('describes every v1 effort member without inventing artifact data', () => {
+    const data = workActivityData({ nodes, edges, now: NOW, timezone: ZONE });
+    const detail = data.details.agent;
+    expect(detail.subtitle).toBe('Agent · Running');
+    expect(detail.sections?.inputs).toEqual(['Planning sync transcript', 'Release plan']);
+    expect(detail.banner?.title).toBe('Generate Sprint review running');
+    expect(detail.artifact).toBeUndefined();
+  });
+
+  it('keeps the v2 artifact, tools and media kind alongside the derived pane chrome', () => {
+    const v2: WorkActivityV2Input = {
+      efforts: [{
+        id: 'effort',
+        anchorNodeId: 'deck',
+        title: 'Sprint review',
+        nodeIds: ['deck', 'agent', 'transcript', 'plan'],
+        edgeIds: ['e-agent-deck', 'e-transcript-agent', 'e-plan-agent'],
+        contextNodeIds: [],
+      }],
+      details: [{
+        nodeId: 'deck',
+        tools: ['Slides'],
+        artifact: {
+          mediaKind: 'presentation',
+          revisions: [{
+            id: 'v2',
+            label: 'v2',
+            createdAt: '2026-09-21T13:00:00.000Z',
+            anchors: [
+              { kind: 'slide', id: 'slide-1', label: '1. Agenda' },
+              { kind: 'slide', id: 'slide-4', label: '4. Release readiness' },
+            ],
+          }],
+          pending: {
+            revisionId: 'v3', attemptId: 'a1', label: 'v3', status: 'generating',
+            startedAt: '2026-09-21T14:40:00.000Z', updatedAt: '2026-09-21T14:44:00.000Z',
+          },
+        },
+      }],
+      temporal: {
+        mode: 'live',
+        observedAt: '2026-09-21T14:45:00.000Z',
+        coverage: { from: '2026-09-21T00:00:00.000Z', through: '2026-09-21T14:45:00.000Z', complete: true },
+      },
+    };
+    const detail = workActivityData({ nodes, edges, v2, now: NOW, timezone: ZONE }).details.deck;
+    expect(detail.subtitle).toBe('Presentation · Shared with you');
+    expect(detail.banner).toEqual({
+      tone: 'info',
+      title: 'Generating v3',
+      description: 'v2 is available to review while the agent works',
+    });
+    expect(detail.tools).toEqual(['Slides']);
+    expect(detail.artifact?.revisions[0].slides).toEqual([
+      { id: 'slide-1', index: 0, title: '1. Agenda' },
+      { id: 'slide-4', index: 1, title: '4. Release readiness' },
+    ]);
+    expect(detail.sections?.sources?.map((source) => source.title)).toEqual(['Generate Sprint review']);
+  });
+});

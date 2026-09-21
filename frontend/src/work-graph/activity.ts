@@ -43,8 +43,8 @@ import type {
   WorkActivityPresentation,
   WorkActivityView,
   WorkActivityWindow,
-  WorkArtifactRevision,
 } from '@connorhoehn/ui-components/graph';
+import { workActivityPaneDetail, type WorkActivityPaneDetail, type WorkActivityPaneRevision } from './panes';
 import type { ViewerWorkEdge, ViewerWorkNode, WorkGraphSelection } from './contracts';
 
 /** The default window the spec asks for: the latest quarter hour, following now. */
@@ -80,11 +80,13 @@ export interface WorkActivityDataInput {
   v2?: WorkActivityV2Input | null;
   /** Evaluation instant — lease expiry is read against this, never Date.now(). */
   now: number;
+  /** IANA zone the pane formats times in. Defaults to UTC rather than guessing. */
+  timezone?: string;
 }
 
 export interface WorkActivityData {
   efforts: WorkActivityEffort[];
-  details: Record<string, WorkActivityNodeDetail>;
+  details: Record<string, WorkActivityPaneDetail>;
   activeEdgeIds: string[];
   temporalMode: WorkActivityPresentation['temporalMode'];
   events: Array<{ at: number; count: number }>;
@@ -306,14 +308,20 @@ function v1Events(
     .slice(0, MAX_WORK_ACTIVITY_EVENTS);
 }
 
-function revisionsOf(detail: ViewerWorkActivityDetail): WorkArtifactRevision[] {
+function revisionsOf(detail: ViewerWorkActivityDetail): WorkActivityPaneRevision[] {
   return (detail.artifact?.revisions ?? []).map((revision) => {
     const anchor = revision.anchors?.[0];
+    // Slides and pages are the anchors a reference or a preview can point at;
+    // the order the snapshot lists them in is the deck's order.
+    const slides = (revision.anchors ?? [])
+      .filter((candidate) => candidate.kind === 'slide' || candidate.kind === 'page')
+      .map((candidate, index) => ({ id: candidate.id, index, title: candidate.label }));
     return {
       id: revision.id,
       label: revision.label,
       createdAt: revision.createdAt,
       ...(anchor ? { anchorId: anchor.id, anchorLabel: anchor.label } : {}),
+      ...(slides.length > 0 ? { slides } : {}),
     };
   });
 }
@@ -377,19 +385,37 @@ function v2Data(
     };
   }).filter((effort) => effort.nodeIds.length > 0);
 
-  const details: Record<string, WorkActivityNodeDetail> = {};
-  for (const detail of v2.details ?? []) {
-    if (!nodesById.has(detail.nodeId)) continue;
-    details[detail.nodeId] = detailFrom(detail, nodesById.get(detail.nodeId), input.now);
-  }
-  // Nodes a v2 snapshot said nothing about still get their lifecycle emphasis;
-  // they get nothing else.
-  for (const effort of efforts) {
-    for (const id of effort.nodeIds) {
-      const node = nodesById.get(id);
-      if (node && !details[id]) details[id] = { emphasis: emphasisOf(node) };
-    }
-  }
+  const timezone = input.timezone ?? 'UTC';
+  const byNodeId = new Map((v2.details ?? []).map((detail) => [detail.nodeId, detail]));
+  const details: Record<string, WorkActivityPaneDetail> = {};
+  const describe = (id: string) => {
+    const node = nodesById.get(id);
+    if (!node || details[id]) return;
+    const source = byNodeId.get(id);
+    const base = source ? detailFrom(source, node, input.now) : { emphasis: emphasisOf(node) };
+    details[id] = {
+      ...workActivityPaneDetail({
+        node,
+        nodesById,
+        edges: input.edges,
+        timezone,
+        ...(source?.tools ? { tools: source.tools } : {}),
+        ...(base.artifact
+          ? {
+            artifact: {
+              ...base.artifact,
+              ...(source?.artifact?.mediaKind ? { mediaKind: source.artifact.mediaKind } : {}),
+            },
+          }
+          : {}),
+      }),
+      ...base,
+    };
+  };
+  for (const detail of v2.details ?? []) describe(detail.nodeId);
+  // Nodes a v2 snapshot said nothing about still get their lifecycle emphasis
+  // and their pane chrome; they get no artifact, tools, feedback or freshness.
+  for (const effort of efforts) for (const id of effort.nodeIds) describe(id);
 
   const activeEdgeIds = (v2.operations ?? [])
     .filter((operation) => edgeIds.has(operation.edgeId) && leaseHolds(operation.expiresAt, input.now))
@@ -416,9 +442,15 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
   const efforts = v1Efforts(input.nodes, input.edges);
   const memberNodeIds = new Set(efforts.flatMap((effort) => effort.nodeIds));
   const memberEdgeIds = new Set(efforts.flatMap((effort) => effort.edgeIds));
-  const details: Record<string, WorkActivityNodeDetail> = {};
+  const timezone = input.timezone ?? 'UTC';
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const details: Record<string, WorkActivityPaneDetail> = {};
   for (const node of input.nodes) {
-    if (memberNodeIds.has(node.id)) details[node.id] = { emphasis: emphasisOf(node) };
+    if (!memberNodeIds.has(node.id)) continue;
+    details[node.id] = {
+      ...workActivityPaneDetail({ node, nodesById, edges: input.edges, timezone }),
+      emphasis: emphasisOf(node),
+    };
   }
   return {
     efforts,
