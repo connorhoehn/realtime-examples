@@ -1,0 +1,361 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  DEFAULT_WORK_ACTIVITY_WINDOW_MS,
+  buildWorkActivityPresentation,
+  defaultWorkActivityWindow,
+  followingWorkActivityWindow,
+  workActivityData,
+  workActivityDayBounds,
+} from '../activity';
+import type { WorkActivityV2Input } from '../activity';
+import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
+
+const NOW = Date.parse('2026-09-21T14:45:00.000Z');
+
+function node(partial: Partial<ViewerWorkNode> & Pick<ViewerWorkNode, 'id' | 'kind' | 'title'>): ViewerWorkNode {
+  return {
+    status: 'idle',
+    disclosure: 'summary',
+    updatedAt: '2026-09-21T14:30:00.000Z',
+    capabilities: [],
+    ...partial,
+  };
+}
+
+function edge(partial: Partial<ViewerWorkEdge> & Pick<ViewerWorkEdge, 'id' | 'fromId' | 'toId'>): ViewerWorkEdge {
+  return {
+    relation: 'produced',
+    status: 'running',
+    disclosure: 'summary',
+    updatedAt: '2026-09-21T14:40:00.000Z',
+    capabilities: [],
+    ...partial,
+  };
+}
+
+/** One project anchor, one meeting anchor, and a document shared between them. */
+const v1Nodes: ViewerWorkNode[] = [
+  node({ id: 'project-1', kind: 'project', title: 'Sprint review', status: 'running' }),
+  node({ id: 'agent-1', kind: 'agent', title: 'Presentation agent', status: 'running' }),
+  node({ id: 'deck-1', kind: 'document', title: 'Release readiness', endedAt: '2026-09-21T14:20:00.000Z' }),
+  node({ id: 'meeting-1', kind: 'meeting', title: 'Planning sync', endedAt: '2026-09-21T13:00:00.000Z' }),
+  node({ id: 'transcript-1', kind: 'transcript', title: 'Planning transcript' }),
+  node({ id: 'orphan-1', kind: 'change', title: 'Unattached change' }),
+];
+const v1Edges: ViewerWorkEdge[] = [
+  edge({ id: 'e-project-agent', fromId: 'project-1', toId: 'agent-1' }),
+  edge({ id: 'e-agent-deck', fromId: 'agent-1', toId: 'deck-1' }),
+  edge({ id: 'e-meeting-transcript', fromId: 'meeting-1', toId: 'transcript-1' }),
+  edge({ id: 'e-transcript-agent', fromId: 'transcript-1', toId: 'agent-1' }),
+];
+
+function presentationInput(overrides: Partial<Parameters<typeof buildWorkActivityPresentation>[0]> = {}) {
+  return {
+    nodes: v1Nodes,
+    edges: v1Edges,
+    now: NOW,
+    day: '2026-09-21',
+    timezone: 'UTC',
+    mode: 'split' as const,
+    onWindowChange: vi.fn(),
+    onViewChange: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('v1 fallback efforts come only from real provenance anchors', () => {
+  it('builds one effort per anchor from the nodes and edges reachable from it', () => {
+    const data = workActivityData({ nodes: v1Nodes, edges: v1Edges, now: NOW });
+    expect(data.efforts.map((effort) => effort.id)).toEqual(['project-1', 'meeting-1']);
+
+    const [project, meeting] = data.efforts;
+    expect(project.title).toBe('Sprint review');
+    // Owned members are disjoint: the transcript is one hop from the meeting
+    // and two from the project, so the meeting owns it.
+    expect([...project.nodeIds].sort()).toEqual(['agent-1', 'deck-1', 'project-1', 'transcript-1']);
+    expect(project.contextNodeIds).toEqual(['transcript-1']);
+    expect([...project.edgeIds].sort()).toEqual(['e-agent-deck', 'e-project-agent', 'e-transcript-agent']);
+    // The shared input appears in both frames under one canonical id, and the
+    // meeting's effort does not swallow the coding session behind it.
+    expect([...meeting.nodeIds].sort()).toEqual(['agent-1', 'meeting-1', 'transcript-1']);
+    expect(meeting.contextNodeIds).toEqual(['agent-1']);
+    expect([...meeting.edgeIds].sort()).toEqual(['e-meeting-transcript', 'e-transcript-agent']);
+    // An unattached node belongs to no anchor and is never grouped into one.
+    expect(data.efforts.some((effort) => effort.nodeIds.includes('orphan-1'))).toBe(false);
+  });
+
+  it('never merges two anchors into one effort through a connecting edge', () => {
+    const nodes = [
+      node({ id: 'project-a', kind: 'project', title: 'Gateway' }),
+      node({ id: 'project-b', kind: 'project', title: 'Coverage checks' }),
+      node({ id: 'run-a', kind: 'run', title: 'Nightly run' }),
+    ];
+    const edges = [
+      edge({ id: 'e-a-b', fromId: 'project-a', toId: 'project-b' }),
+      edge({ id: 'e-b-run', fromId: 'project-b', toId: 'run-a' }),
+    ];
+    const data = workActivityData({ nodes, edges, now: NOW });
+    expect(data.efforts.find((e) => e.id === 'project-a')?.nodeIds).not.toContain('run-a');
+    expect([...(data.efforts.find((e) => e.id === 'project-b')?.nodeIds ?? [])].sort())
+      .toEqual(['project-a', 'project-b', 'run-a']);
+  });
+
+  it('produces no efforts without an anchor, so the host keeps the legacy renderer', () => {
+    const nodes = [
+      node({ id: 'doc-1', kind: 'document', title: 'Loose page' }),
+      node({ id: 'agent-2', kind: 'agent', title: 'Agent' }),
+    ];
+    const edges = [edge({ id: 'e-1', fromId: 'agent-2', toId: 'doc-1' })];
+    expect(workActivityData({ nodes, edges, now: NOW }).efforts).toEqual([]);
+    expect(buildWorkActivityPresentation(presentationInput({ nodes, edges }))).toBeNull();
+  });
+
+  it('refuses to title an effort with an existence-only or locked placeholder', () => {
+    const nodes = [
+      node({ id: 'hidden', kind: 'project', title: 'Project', disclosure: 'existence' }),
+      node({ id: 'locked', kind: 'task', title: 'WORK-144', locked: true }),
+    ];
+    expect(workActivityData({ nodes, edges: [], now: NOW }).efforts).toEqual([]);
+  });
+
+  it('never animates an edge and never claims replay on the v1 path', () => {
+    const data = workActivityData({ nodes: v1Nodes, edges: v1Edges, now: NOW });
+    expect(data.activeEdgeIds).toEqual([]);
+    expect(data.temporalMode).toBe('recent');
+    // No artifact, tools, feedback or freshness is invented for v1 members.
+    expect(data.details['agent-1']).toEqual({ emphasis: 'current' });
+    expect(data.details['deck-1']).toEqual({ emphasis: 'earlier' });
+    expect(data.details['transcript-1']).toEqual({ emphasis: 'input' });
+    expect(data.details.orphan_1).toBeUndefined();
+  });
+
+  it('buckets real observed instants of effort members into time-strip events', () => {
+    const data = workActivityData({ nodes: v1Nodes, edges: v1Edges, now: NOW });
+    const at = (iso: string) => Math.floor(Date.parse(iso) / 60_000) * 60_000;
+    expect(data.events.find((event) => event.at === at('2026-09-21T14:40:00.000Z'))?.count).toBe(4);
+    expect(data.events.map((event) => event.at)).toEqual([...data.events.map((e) => e.at)].sort((a, b) => a - b));
+  });
+});
+
+describe('v2 snapshots are copied, not inferred', () => {
+  const nodes: ViewerWorkNode[] = [
+    node({ id: 'deck', kind: 'document', title: 'Sprint review', status: 'running' }),
+    node({ id: 'agent', kind: 'agent', title: 'Presentation agent', status: 'running' }),
+    node({ id: 'gone', kind: 'run', title: 'Filtered run' }),
+  ];
+  const edges: ViewerWorkEdge[] = [
+    edge({ id: 'e-generate', fromId: 'agent', toId: 'deck' }),
+    edge({ id: 'e-stale', fromId: 'agent', toId: 'deck' }),
+  ];
+  const v2: WorkActivityV2Input = {
+    efforts: [{
+      id: 'effort-1',
+      anchorNodeId: 'deck',
+      title: 'Sprint review',
+      nodeIds: ['deck', 'agent', 'not-authorized'],
+      edgeIds: ['e-generate', 'not-authorized-edge'],
+      contextNodeIds: ['gone'],
+    }],
+    details: [{
+      nodeId: 'deck',
+      freshness: { observedAt: '2026-09-21T14:44:00.000Z', expiresAt: '2026-09-21T14:46:00.000Z' },
+      tools: ['Slides', 'Charts'],
+      attention: {
+        kind: 'reviewing',
+        observedAt: '2026-09-21T14:44:00.000Z',
+        expiresAt: '2026-09-21T14:50:00.000Z',
+        revisionId: 'v2',
+      },
+      feedback: { count: 2, through: '2026-09-21T14:44:00.000Z' },
+      artifact: {
+        mediaKind: 'presentation',
+        revisions: [
+          { id: 'v1', label: 'v1', createdAt: '2026-09-21T13:00:00.000Z' },
+          {
+            id: 'v2',
+            label: 'v2',
+            createdAt: '2026-09-21T14:00:00.000Z',
+            anchors: [{ kind: 'slide', id: 'slide-4', label: 'Slide 4' }],
+          },
+        ],
+        pending: {
+          revisionId: 'v3',
+          attemptId: 'attempt-1',
+          label: 'v3',
+          status: 'generating',
+          startedAt: '2026-09-21T14:40:00.000Z',
+          updatedAt: '2026-09-21T14:44:00.000Z',
+        },
+      },
+    }],
+    operations: [
+      { edgeId: 'e-generate', processNodeId: 'agent', attemptId: 'attempt-1', observedAt: '2026-09-21T14:44:00.000Z', expiresAt: '2026-09-21T14:46:00.000Z' },
+      { edgeId: 'e-stale', processNodeId: 'agent', attemptId: 'attempt-0', observedAt: '2026-09-21T14:00:00.000Z', expiresAt: '2026-09-21T14:05:00.000Z' },
+    ],
+    eventBuckets: [{ at: '2026-09-21T14:40:00.000Z', count: 3 }, { at: 'not-a-time', count: 9 }],
+    temporal: {
+      mode: 'live',
+      observedAt: '2026-09-21T14:45:00.000Z',
+      coverage: { from: '2026-09-21T00:00:00.000Z', through: '2026-09-21T14:45:00.000Z', complete: true },
+    },
+  };
+
+  it('keeps explicit membership and drops ids the snapshot did not authorize', () => {
+    const data = workActivityData({ nodes, edges, v2, now: NOW });
+    expect(data.efforts).toEqual([{
+      id: 'effort-1',
+      title: 'Sprint review',
+      nodeIds: ['deck', 'agent'],
+      edgeIds: ['e-generate'],
+      contextNodeIds: ['gone'],
+    }]);
+  });
+
+  it('animates only an operation whose lease has not expired', () => {
+    expect(workActivityData({ nodes, edges, v2, now: NOW }).activeEdgeIds).toEqual(['e-generate']);
+    const later = workActivityData({ nodes, edges, v2, now: Date.parse('2026-09-21T14:47:00.000Z') });
+    expect(later.activeEdgeIds).toEqual([]);
+  });
+
+  it('carries revisions, anchors, tools, attention and feedback through unchanged', () => {
+    const detail = workActivityData({ nodes, edges, v2, now: NOW }).details.deck;
+    expect(detail.fresh).toBe(true);
+    expect(detail.tools).toEqual(['Slides', 'Charts']);
+    expect(detail.attentionLabel).toBe('Reviewing v2');
+    expect(detail.feedbackCount).toBe(2);
+    expect(detail.artifact?.revisions).toEqual([
+      { id: 'v1', label: 'v1', createdAt: '2026-09-21T13:00:00.000Z' },
+      { id: 'v2', label: 'v2', createdAt: '2026-09-21T14:00:00.000Z', anchorId: 'slide-4', anchorLabel: 'Slide 4' },
+    ]);
+    expect(detail.artifact?.pending).toEqual({ id: 'v3', label: 'v3', status: 'generating' });
+  });
+
+  it('drops freshness and attention once their leases expire', () => {
+    const detail = workActivityData({ nodes, edges, v2, now: Date.parse('2026-09-21T15:00:00.000Z') }).details.deck;
+    expect(detail.fresh).toBeUndefined();
+    expect(detail.attentionLabel).toBeUndefined();
+  });
+
+  it('keeps a failed pending attempt out of the selectable revisions', () => {
+    const failed: WorkActivityV2Input = {
+      ...v2,
+      details: [{
+        nodeId: 'deck',
+        artifact: {
+          mediaKind: 'presentation',
+          revisions: v2.details![0].artifact!.revisions,
+          pending: { ...v2.details![0].artifact!.pending!, status: 'failed' },
+        },
+      }],
+    };
+    const detail = workActivityData({ nodes, edges, v2: failed, now: NOW }).details.deck;
+    expect(detail.artifact?.pending).toEqual({ id: 'v3', label: 'v3', status: 'failed' });
+    expect(detail.artifact?.revisions.map((revision) => revision.id)).toEqual(['v1', 'v2']);
+    expect(detail.artifact?.revisions.some((revision) => revision.id === 'v3')).toBe(false);
+  });
+
+  it('calls a live latest-state result recent, and only an as-of result as-of', () => {
+    expect(workActivityData({ nodes, edges, v2, now: NOW }).temporalMode).toBe('recent');
+    expect(workActivityData({
+      nodes,
+      edges,
+      v2: { ...v2, temporal: { ...v2.temporal!, mode: 'recent' } },
+      now: NOW,
+    }).temporalMode).toBe('recent');
+    expect(workActivityData({
+      nodes,
+      edges,
+      v2: { ...v2, temporal: { ...v2.temporal!, mode: 'as-of' } },
+      now: NOW,
+    }).temporalMode).toBe('as-of');
+  });
+
+  it('uses the snapshot event buckets and ignores malformed ones', () => {
+    expect(workActivityData({ nodes, edges, v2, now: NOW }).events)
+      .toEqual([{ at: Date.parse('2026-09-21T14:40:00.000Z'), count: 3 }]);
+  });
+});
+
+describe('window and day bounds', () => {
+  it('uses real IANA bounds, including a 23-hour and a 25-hour day', () => {
+    const spring = workActivityDayBounds('2026-03-08', 'America/New_York');
+    expect(spring.end - spring.start).toBe(23 * 60 * 60_000);
+    const fall = workActivityDayBounds('2026-11-01', 'America/New_York');
+    expect(fall.end - fall.start).toBe(25 * 60 * 60_000);
+    const utc = workActivityDayBounds('2026-09-21', 'UTC');
+    expect(utc.start).toBe(Date.parse('2026-09-21T00:00:00.000Z'));
+    expect(utc.end).toBe(Date.parse('2026-09-22T00:00:00.000Z'));
+  });
+
+  it('defaults to the latest fifteen minutes, following now', () => {
+    const bounds = workActivityDayBounds('2026-09-21', 'UTC');
+    expect(defaultWorkActivityWindow(bounds, NOW)).toEqual({
+      start: NOW - DEFAULT_WORK_ACTIVITY_WINDOW_MS,
+      end: NOW,
+      following: true,
+    });
+  });
+
+  it('clamps the default to the start of a day that has only just begun', () => {
+    const bounds = workActivityDayBounds('2026-03-08', 'America/New_York');
+    const justAfterMidnight = bounds.start + 60_000;
+    expect(defaultWorkActivityWindow(bounds, justAfterMidnight)).toEqual({
+      start: bounds.start,
+      end: justAfterMidnight,
+      following: true,
+    });
+  });
+
+  it('stops following on a day that is already over', () => {
+    const bounds = workActivityDayBounds('2026-09-20', 'UTC');
+    const window = defaultWorkActivityWindow(bounds, NOW);
+    expect(window.following).toBe(false);
+    expect(window.end).toBe(bounds.end);
+  });
+
+  it('advances a following window without changing its length or leaving the day', () => {
+    const bounds = workActivityDayBounds('2026-09-21', 'UTC');
+    const window = defaultWorkActivityWindow(bounds, NOW);
+    const later = followingWorkActivityWindow(window, bounds, NOW + 60_000);
+    expect(later.end).toBe(NOW + 60_000);
+    expect(later.end - later.start).toBe(DEFAULT_WORK_ACTIVITY_WINDOW_MS);
+    // Past the end of the day it pins to the boundary rather than running on.
+    expect(followingWorkActivityWindow(window, bounds, bounds.end + 3_600_000).end).toBe(bounds.end);
+    // A paused window and a window with nowhere to go keep their identity.
+    const paused = { ...window, following: false };
+    expect(followingWorkActivityWindow(paused, bounds, NOW + 60_000)).toBe(paused);
+    expect(followingWorkActivityWindow(window, bounds, NOW)).toBe(window);
+  });
+});
+
+describe('presentation assembly', () => {
+  it('assembles a controlled presentation with the host window, view and callbacks', () => {
+    const onWindowChange = vi.fn();
+    const onViewChange = vi.fn();
+    const onFeedback = vi.fn();
+    const window = { start: NOW - 60_000, end: NOW, following: false };
+    const view = { focusedEffortId: 'project-1', expandedSourceEfforts: ['meeting-1'], canvasInitialized: true };
+    const presentation = buildWorkActivityPresentation(presentationInput({
+      window, view, onWindowChange, onViewChange, onFeedback, mode: 'full',
+    }))!;
+
+    expect(presentation.mode).toBe('full');
+    expect(presentation.window).toBe(window);
+    expect(presentation.view).toBe(view);
+    expect(presentation.bounds).toEqual(workActivityDayBounds('2026-09-21', 'UTC'));
+    expect(presentation.onWindowChange).toBe(onWindowChange);
+    expect(presentation.onViewChange).toBe(onViewChange);
+    expect(presentation.onFeedback).toBe(onFeedback);
+    expect(presentation.efforts).toHaveLength(2);
+  });
+
+  it('falls back to a closed inspector and a default window when the host has stored none', () => {
+    const presentation = buildWorkActivityPresentation(presentationInput())!;
+    expect(presentation.view).toEqual({ focusedEffortId: null, expandedSourceEfforts: [] });
+    expect(presentation.window).toEqual({
+      start: NOW - DEFAULT_WORK_ACTIVITY_WINDOW_MS,
+      end: NOW,
+      following: true,
+    });
+  });
+});

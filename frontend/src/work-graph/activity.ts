@@ -1,0 +1,464 @@
+// frontend/src/work-graph/activity.ts
+//
+// Host adapter: authorized snapshot → the shared renderer's controlled
+// `WorkActivityPresentation`.
+//
+// Two inputs, and the difference between them is the whole point of this file.
+//
+//   v2 — a producer sent explicit `efforts`, `details`, `operations` and
+//        `temporal` coverage. Every grouping decision was made by the server
+//        against the viewer's authorization, so this path copies rather than
+//        infers.
+//
+//   v1 — the snapshot is nodes and edges only. Efforts come ONLY from real
+//        provenance anchors (`project` / `task` / `meeting` nodes) and the
+//        nodes/edges reachable from them through edges the source actually
+//        supplied. No anchor means no effort, and the caller then falls back
+//        to the legacy renderer rather than presenting one invented group.
+//
+// Things this adapter deliberately never does:
+//
+//   * animate an edge on the v1 path. `activeEdgeIds` is fresh-operation
+//     evidence with a lease; v1 carries no lease, and a `running` status is
+//     lifecycle, not freshness. See the note on `activeEdgeIds` below.
+//   * claim historical replay. v1 (and a v2 `live`/`recent` snapshot) is
+//     latest projected state, so `temporalMode` is 'recent'. Only an explicit
+//     v2 `as-of` result is 'as-of'.
+//   * invent artifact revisions, tools, feedback counts or attention. Those
+//     exist only where a v2 detail carried them.
+//
+// Everything here is pure: `now` is a parameter, not a clock read, so the
+// lease and window behaviour is testable and the same value drives one render.
+
+import { workDayWindow } from '@connorhoehn/realtime-modules/work-graph';
+import type {
+  ViewerWorkActivityDetail,
+  ViewerWorkEffort,
+  ViewerWorkOperation,
+  WorkGraphSnapshotV2,
+} from '@connorhoehn/realtime-modules/work-graph';
+import type {
+  WorkActivityEffort,
+  WorkActivityNodeDetail,
+  WorkActivityPresentation,
+  WorkActivityView,
+  WorkActivityWindow,
+  WorkArtifactRevision,
+} from '@connorhoehn/ui-components/graph';
+import type { ViewerWorkEdge, ViewerWorkNode, WorkGraphSelection } from './contracts';
+
+/** The default window the spec asks for: the latest quarter hour, following now. */
+export const DEFAULT_WORK_ACTIVITY_WINDOW_MS = 15 * 60_000;
+
+/** Bounded so a long day cannot hand the time strip thousands of marks. */
+export const MAX_WORK_ACTIVITY_EVENTS = 1_500;
+
+/** Provenance anchors. An effort exists because one of these does, or not at all. */
+export const WORK_ACTIVITY_ANCHOR_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set([
+  'project',
+  'task',
+  'meeting',
+]);
+
+export interface WorkActivityDayBounds {
+  start: number;
+  end: number;
+}
+
+export interface WorkActivityV2Input {
+  efforts: readonly ViewerWorkEffort[];
+  details?: readonly ViewerWorkActivityDetail[];
+  operations?: readonly ViewerWorkOperation[];
+  eventBuckets?: WorkGraphSnapshotV2['eventBuckets'];
+  temporal?: WorkGraphSnapshotV2['temporal'];
+}
+
+export interface WorkActivityDataInput {
+  nodes: readonly ViewerWorkNode[];
+  edges: readonly ViewerWorkEdge[];
+  /** Present only when a producer sent an opt-in v2 snapshot for this scope. */
+  v2?: WorkActivityV2Input | null;
+  /** Evaluation instant — lease expiry is read against this, never Date.now(). */
+  now: number;
+}
+
+export interface WorkActivityData {
+  efforts: WorkActivityEffort[];
+  details: Record<string, WorkActivityNodeDetail>;
+  activeEdgeIds: string[];
+  temporalMode: WorkActivityPresentation['temporalMode'];
+  events: Array<{ at: number; count: number }>;
+}
+
+export interface WorkActivityPresentationInput extends WorkActivityDataInput {
+  /** Calendar day and IANA zone the host is showing; real DST bounds come from these. */
+  day: string;
+  timezone: string;
+  mode: WorkActivityPresentation['mode'];
+  /** Persisted window for this viewer/person/day/timezone; a default is derived when absent. */
+  window?: WorkActivityWindow | null;
+  view?: WorkActivityView | null;
+  onWindowChange(window: WorkActivityWindow): void;
+  onViewChange(view: WorkActivityView): void;
+  onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
+}
+
+export const EMPTY_WORK_ACTIVITY_VIEW: WorkActivityView = Object.freeze({
+  focusedEffortId: null,
+  expandedSourceEfforts: [],
+});
+
+function instant(value: string | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** An unexpired lease, measured as an instant. A missing or malformed one is not fresh. */
+function leaseHolds(expiresAt: string | undefined, now: number): boolean {
+  const expiry = instant(expiresAt);
+  return expiry !== null && expiry > now;
+}
+
+/**
+ * The person's calendar day as real UTC instants. `workDayWindow` resolves the
+ * IANA zone, so a 23-hour spring-forward day and a 25-hour fall-back day are
+ * the lengths they actually are rather than a hardcoded 86,400,000.
+ */
+export function workActivityDayBounds(day: string, timezone: string): WorkActivityDayBounds {
+  const window = workDayWindow(day, timezone);
+  return { start: Date.parse(window.start), end: Date.parse(window.end) };
+}
+
+function clamp(value: number, low: number, high: number): number {
+  return Math.min(Math.max(value, low), high);
+}
+
+/**
+ * Latest `durationMs` of the day, following now. `following` is false once the
+ * day is over: a lit "Following now" chip on a day that cannot move is a lie.
+ */
+export function defaultWorkActivityWindow(
+  bounds: WorkActivityDayBounds,
+  now: number,
+  durationMs: number = DEFAULT_WORK_ACTIVITY_WINDOW_MS,
+): WorkActivityWindow {
+  const end = clamp(now, bounds.start, bounds.end);
+  const span = Math.min(durationMs, bounds.end - bounds.start);
+  return {
+    start: Math.max(bounds.start, end - span),
+    end,
+    following: now < bounds.end,
+  };
+}
+
+/**
+ * Advance a following window to `now` without changing its length, and without
+ * touching view state — following must never refit the canvas. Returns the
+ * same object when the window is not following or has nowhere left to go, so a
+ * caller can compare identity before writing state.
+ */
+export function followingWorkActivityWindow(
+  window: WorkActivityWindow,
+  bounds: WorkActivityDayBounds,
+  now: number,
+): WorkActivityWindow {
+  if (!window.following) return window;
+  const end = clamp(now, bounds.start, bounds.end);
+  if (end === window.end) return window;
+  const span = Math.max(0, window.end - window.start);
+  return { start: Math.max(bounds.start, end - span), end, following: true };
+}
+
+/**
+ * Can this node name an effort? An existence-only or locked node is a
+ * placeholder the server deliberately withheld; titling a whole frame with it
+ * would put a redaction where the viewer reads a project name.
+ */
+function isAnchor(node: ViewerWorkNode): boolean {
+  return WORK_ACTIVITY_ANCHOR_KINDS.has(node.kind)
+    && node.disclosure !== 'existence'
+    && node.locked !== true;
+}
+
+/** Presentational weight, read off authorized lifecycle fields only. */
+function emphasisOf(node: ViewerWorkNode): WorkActivityNodeDetail['emphasis'] {
+  if (node.endedAt) return 'earlier';
+  if (node.status === 'running' || node.status === 'waiting') return 'current';
+  return 'input';
+}
+
+interface Adjacency {
+  byNode: Map<string, ViewerWorkEdge[]>;
+}
+
+function adjacency(edges: readonly ViewerWorkEdge[], nodeIds: ReadonlySet<string>): Adjacency {
+  const byNode = new Map<string, ViewerWorkEdge[]>();
+  for (const edge of edges) {
+    // A dangling endpoint is a filtered-out node, not a hidden one to guess at.
+    if (!nodeIds.has(edge.fromId) || !nodeIds.has(edge.toId)) continue;
+    for (const id of [edge.fromId, edge.toId]) {
+      const list = byNode.get(id);
+      if (list) list.push(edge);
+      else byNode.set(id, [edge]);
+    }
+  }
+  return { byNode };
+}
+
+/**
+ * One effort per anchor, and the hard part is which non-anchor nodes belong to
+ * which.
+ *
+ * Plain reachability does not work: a transcript that fed an agent gives the
+ * meeting a path to the whole coding session, and every effort ends up drawn
+ * as a near-copy of every other — the "a person's day is not one pipeline"
+ * failure the design names. So membership is a nearest-anchor partition: one
+ * simultaneous breadth-first walk from every anchor at once, each non-anchor
+ * node owned by the anchor that reaches it in the fewest supplied edges, ties
+ * going to the earlier anchor in the snapshot. Owned sets are disjoint.
+ *
+ * A node owned by a neighbouring effort but wired directly to one of these
+ * members is still real upstream context — the planning transcript beside the
+ * agent that read it — so it joins as foldable context, one hop only. That is
+ * the "shared inputs may appear in more than one group, with one canonical
+ * id" case, bounded so it cannot grow back into whole-day reachability.
+ */
+function v1Efforts(
+  nodes: readonly ViewerWorkNode[],
+  edges: readonly ViewerWorkEdge[],
+): WorkActivityEffort[] {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const { byNode } = adjacency(edges, new Set(byId.keys()));
+  const anchors = nodes.filter(isAnchor);
+  if (anchors.length === 0) return [];
+
+  // Nearest-anchor partition. Anchors own themselves and never change hands.
+  const owner = new Map<string, string>(anchors.map((anchor) => [anchor.id, anchor.id]));
+  let frontier = anchors.map((anchor) => anchor.id);
+  while (frontier.length > 0) {
+    const next: string[] = [];
+    for (const current of frontier) {
+      const claimant = owner.get(current)!;
+      for (const edge of byNode.get(current) ?? []) {
+        const neighbour = edge.fromId === current ? edge.toId : edge.fromId;
+        if (owner.has(neighbour)) continue;
+        owner.set(neighbour, claimant);
+        next.push(neighbour);
+      }
+    }
+    frontier = next;
+  }
+
+  return anchors.map((anchor) => {
+    const owned = new Set<string>([anchor.id]);
+    for (const [id, claimant] of owner) if (claimant === anchor.id) owned.add(id);
+    const context = new Set<string>();
+    for (const id of owned) {
+      for (const edge of byNode.get(id) ?? []) {
+        const neighbour = edge.fromId === id ? edge.toId : edge.fromId;
+        if (!owned.has(neighbour)) context.add(neighbour);
+      }
+    }
+    const members = new Set([...owned, ...context]);
+    const edgeIds = edges
+      .filter((edge) => members.has(edge.fromId) && members.has(edge.toId))
+      .map((edge) => edge.id);
+    return {
+      id: anchor.id,
+      title: anchor.title,
+      nodeIds: [...members],
+      edgeIds,
+      ...(context.size > 0 ? { contextNodeIds: [...context] } : {}),
+    };
+  });
+}
+
+/** Minute buckets of real observed instants, so the strip's marks are evidence. */
+function v1Events(
+  nodes: readonly ViewerWorkNode[],
+  edges: readonly ViewerWorkEdge[],
+  memberNodeIds: ReadonlySet<string>,
+  memberEdgeIds: ReadonlySet<string>,
+): Array<{ at: number; count: number }> {
+  const buckets = new Map<number, number>();
+  const add = (value: string | undefined) => {
+    const at = instant(value);
+    if (at === null) return;
+    const bucket = Math.floor(at / 60_000) * 60_000;
+    buckets.set(bucket, (buckets.get(bucket) ?? 0) + 1);
+  };
+  for (const node of nodes) {
+    if (!memberNodeIds.has(node.id)) continue;
+    add(node.startedAt);
+    add(node.updatedAt);
+    add(node.endedAt);
+  }
+  for (const edge of edges) {
+    if (!memberEdgeIds.has(edge.id)) continue;
+    add(edge.startedAt);
+    add(edge.updatedAt);
+    add(edge.endedAt);
+  }
+  return [...buckets.entries()]
+    .map(([at, count]) => ({ at, count }))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, MAX_WORK_ACTIVITY_EVENTS);
+}
+
+function revisionsOf(detail: ViewerWorkActivityDetail): WorkArtifactRevision[] {
+  return (detail.artifact?.revisions ?? []).map((revision) => {
+    const anchor = revision.anchors?.[0];
+    return {
+      id: revision.id,
+      label: revision.label,
+      createdAt: revision.createdAt,
+      ...(anchor ? { anchorId: anchor.id, anchorLabel: anchor.label } : {}),
+    };
+  });
+}
+
+function detailFrom(
+  detail: ViewerWorkActivityDetail,
+  node: ViewerWorkNode | undefined,
+  now: number,
+): WorkActivityNodeDetail {
+  const revisions = revisionsOf(detail);
+  const pending = detail.artifact?.pending;
+  const attention = detail.attention && leaseHolds(detail.attention.expiresAt, now)
+    ? detail.attention
+    : undefined;
+  const attentionRevision = attention?.revisionId
+    ? revisions.find((revision) => revision.id === attention.revisionId)
+    : undefined;
+  return {
+    ...(node ? { emphasis: emphasisOf(node) } : {}),
+    // Freshness is a source lease. An expired one is simply not fresh; it does
+    // not become "probably still running".
+    ...(leaseHolds(detail.freshness?.expiresAt, now) ? { fresh: true } : {}),
+    ...(detail.tools && detail.tools.length > 0 ? { tools: [...detail.tools] } : {}),
+    ...(attention
+      ? { attentionLabel: attentionRevision ? `Reviewing ${attentionRevision.label}` : 'Reviewing' }
+      : {}),
+    ...(detail.feedback ? { feedbackCount: detail.feedback.count } : {}),
+    ...(detail.artifact && (revisions.length > 0 || pending)
+      ? {
+        artifact: {
+          revisions,
+          // A pending attempt is never a selectable revision — that is the
+          // "selecting v2 must not silently switch to v3" rule, enforced by
+          // keeping the two lists apart rather than by ordering.
+          ...(pending
+            ? { pending: { id: pending.revisionId, label: pending.label, status: pending.status } }
+            : {}),
+        },
+      }
+      : {}),
+  };
+}
+
+function v2Data(
+  input: WorkActivityDataInput,
+  v2: WorkActivityV2Input,
+): WorkActivityData {
+  const nodesById = new Map(input.nodes.map((node) => [node.id, node]));
+  const edgeIds = new Set(input.edges.map((edge) => edge.id));
+  const keepNodes = (ids: readonly string[]) => ids.filter((id) => nodesById.has(id));
+  const keepEdges = (ids: readonly string[]) => ids.filter((id) => edgeIds.has(id));
+
+  const efforts: WorkActivityEffort[] = v2.efforts.map((effort) => {
+    const context = keepNodes(effort.contextNodeIds ?? []);
+    return {
+      id: effort.id,
+      title: effort.title,
+      nodeIds: keepNodes(effort.nodeIds),
+      edgeIds: keepEdges(effort.edgeIds),
+      ...(context.length > 0 ? { contextNodeIds: context } : {}),
+    };
+  }).filter((effort) => effort.nodeIds.length > 0);
+
+  const details: Record<string, WorkActivityNodeDetail> = {};
+  for (const detail of v2.details ?? []) {
+    if (!nodesById.has(detail.nodeId)) continue;
+    details[detail.nodeId] = detailFrom(detail, nodesById.get(detail.nodeId), input.now);
+  }
+  // Nodes a v2 snapshot said nothing about still get their lifecycle emphasis;
+  // they get nothing else.
+  for (const effort of efforts) {
+    for (const id of effort.nodeIds) {
+      const node = nodesById.get(id);
+      if (node && !details[id]) details[id] = { emphasis: emphasisOf(node) };
+    }
+  }
+
+  const activeEdgeIds = (v2.operations ?? [])
+    .filter((operation) => edgeIds.has(operation.edgeId) && leaseHolds(operation.expiresAt, input.now))
+    .map((operation) => operation.edgeId);
+
+  const events = (v2.eventBuckets ?? [])
+    .map((bucket) => ({ at: Date.parse(bucket.at), count: bucket.count }))
+    .filter((bucket) => Number.isFinite(bucket.at))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, MAX_WORK_ACTIVITY_EVENTS);
+
+  return {
+    efforts,
+    details,
+    activeEdgeIds: [...new Set(activeEdgeIds)],
+    // `live` is the latest projected state, not a replay of the selected
+    // instant, so it reads as recent work alongside v1.
+    temporalMode: v2.temporal?.mode === 'as-of' ? 'as-of' : 'recent',
+    events,
+  };
+}
+
+function v1Data(input: WorkActivityDataInput): WorkActivityData {
+  const efforts = v1Efforts(input.nodes, input.edges);
+  const memberNodeIds = new Set(efforts.flatMap((effort) => effort.nodeIds));
+  const memberEdgeIds = new Set(efforts.flatMap((effort) => effort.edgeIds));
+  const details: Record<string, WorkActivityNodeDetail> = {};
+  for (const node of input.nodes) {
+    if (memberNodeIds.has(node.id)) details[node.id] = { emphasis: emphasisOf(node) };
+  }
+  return {
+    efforts,
+    details,
+    // No lease exists in v1, so nothing animates. A `running` status says the
+    // process lifecycle, not that anything was observed moving just now.
+    activeEdgeIds: [],
+    temporalMode: 'recent',
+    events: v1Events(input.nodes, input.edges, memberNodeIds, memberEdgeIds),
+  };
+}
+
+/** The authorized effort/detail/freshness half of the presentation. */
+export function workActivityData(input: WorkActivityDataInput): WorkActivityData {
+  return input.v2 && input.v2.efforts.length > 0 ? v2Data(input, input.v2) : v1Data(input);
+}
+
+/**
+ * The complete controlled presentation, or `null` when no authorized effort
+ * exists — the caller then renders the legacy graph rather than an empty
+ * frame that implies the person shared nothing.
+ */
+export function buildWorkActivityPresentation(
+  input: WorkActivityPresentationInput,
+): WorkActivityPresentation | null {
+  const data = workActivityData(input);
+  if (data.efforts.length === 0) return null;
+  const bounds = workActivityDayBounds(input.day, input.timezone);
+  return {
+    efforts: data.efforts,
+    details: data.details,
+    activeEdgeIds: data.activeEdgeIds,
+    mode: input.mode,
+    window: input.window ?? defaultWorkActivityWindow(bounds, input.now),
+    bounds,
+    temporalMode: data.temporalMode,
+    ...(data.events.length > 0 ? { events: data.events } : {}),
+    view: input.view ?? EMPTY_WORK_ACTIVITY_VIEW,
+    onWindowChange: input.onWindowChange,
+    onViewChange: input.onViewChange,
+    ...(input.onFeedback ? { onFeedback: input.onFeedback } : {}),
+  };
+}
