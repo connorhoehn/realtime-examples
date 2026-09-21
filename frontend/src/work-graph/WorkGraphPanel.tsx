@@ -81,6 +81,13 @@ function WorkGraphPanelBody({
    * transcript does not say — and is shown as that rather than as a failure or,
    * worse, as an answer from somewhere else.
    */
+  // Declared before the details it feeds: a pane action that opens a run needs
+  // the same authorized exchange the canvas uses.
+  const openRef = useRef<((selection: Exclude<WorkGraphSelection, null>) => void) | null>(null);
+  const openNode = useCallback((nodeId: string) => {
+    openRef.current?.({ kind: 'node', id: nodeId });
+  }, []);
+
   const askTranscript = useCallback(async (nodeId: string, question: string): Promise<WorkActivityAskAnswer> => {
     const result = await graphApi.askTranscript(nodeId, {
       personId: parsed.personId,
@@ -133,8 +140,9 @@ function WorkGraphPanelBody({
       timezone: parsed.timezone,
       askTranscript,
       previewFor,
+      onOpenNode: openNode,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode],
   );
 
   /**
@@ -202,6 +210,8 @@ function WorkGraphPanelBody({
     const destination = workGraphDrilldownDestination(await graphApi.exchangeAction({ target: selection, capability }));
     if (destination) navigate(destination.path);
   }, [edges, graphApi, navigate, nodes]);
+
+  openRef.current = (selection) => { void open(selection); };
 
   const requestCollaboration = useCallback(async (
     selection: Exclude<WorkGraphSelection, null>,
@@ -282,6 +292,7 @@ function WorkGraphPanelBody({
         detailsPlacement="none"
         askTranscript={askTranscript}
         previewFor={previewFor}
+        onOpenNode={openNode}
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming

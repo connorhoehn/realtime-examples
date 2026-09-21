@@ -672,3 +672,58 @@ describe('what a card is allowed to say', () => {
     expect(details.transcript.emphasis).toBe('earlier');
   });
 });
+
+describe('newest work first', () => {
+  const twoEfforts = (overrides: { terminalUpdatedAt?: string; observedAt?: string } = {}) => {
+    const nodes = [
+      node({ id: 'meeting', kind: 'meeting', title: 'Planning sync', updatedAt: '2026-09-21T13:02:00.000Z' }),
+      node({ id: 'deck', kind: 'document', title: 'Sprint review', updatedAt: '2026-09-21T14:40:00.000Z' }),
+      node({ id: 'project', kind: 'project', title: 'Coverage checks', updatedAt: '2026-09-21T13:15:00.000Z' }),
+      node({
+        id: 'terminal',
+        kind: 'terminal',
+        title: 'Cloud terminal',
+        status: 'running',
+        updatedAt: overrides.terminalUpdatedAt ?? '2026-09-21T13:39:00.000Z',
+      }),
+    ];
+    const edges = [
+      edge({ id: 'e-deck', fromId: 'meeting', toId: 'deck', relation: 'produced' }),
+      edge({ id: 'e-terminal', fromId: 'terminal', toId: 'project', relation: 'works-on' }),
+    ];
+    const v2: WorkActivityV2Input = {
+      // Snapshot order deliberately puts the OLDER effort first.
+      efforts: [
+        { id: 'coverage', anchorNodeId: 'project', title: 'Coverage checks', nodeIds: ['project', 'terminal'], edgeIds: ['e-terminal'], contextNodeIds: [] },
+        { id: 'sprint', anchorNodeId: 'meeting', title: 'Sprint review', nodeIds: ['meeting', 'deck'], edgeIds: ['e-deck'], contextNodeIds: [] },
+      ],
+      ...(overrides.observedAt
+        ? {
+          operations: [{
+            edgeId: 'e-terminal',
+            processNodeId: 'terminal',
+            attemptId: 'a1',
+            observedAt: overrides.observedAt,
+            expiresAt: '2026-09-21T23:00:00.000Z',
+          }],
+        }
+        : {}),
+    };
+    return { nodes, edges, v2 };
+  };
+
+  it('puts the effort that moved most recently first, whatever order the snapshot used', () => {
+    const data = workActivityData({ ...twoEfforts(), now: NOW, timezone: 'UTC' });
+    expect(data.efforts.map((effort) => effort.title)).toEqual(['Sprint review', 'Coverage checks']);
+  });
+
+  it('counts an observed operation as the freshest thing that happened', () => {
+    // The terminal's own row is old, but a lease was observed a minute ago.
+    const data = workActivityData({
+      ...twoEfforts({ terminalUpdatedAt: '2026-09-21T09:00:00.000Z', observedAt: '2026-09-21T14:44:00.000Z' }),
+      now: NOW,
+      timezone: 'UTC',
+    });
+    expect(data.efforts.map((effort) => effort.title)).toEqual(['Coverage checks', 'Sprint review']);
+  });
+});

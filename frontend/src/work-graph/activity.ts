@@ -97,6 +97,8 @@ export interface WorkActivityDataInput {
    * for one that has not arrived — never a placeholder.
    */
   previewFor?(handle: string | undefined, alt: string): ReactNode;
+  /** Opens a node through the host's authorized action exchange. */
+  onOpenNode?(nodeId: string): void;
 }
 
 export interface WorkActivityData {
@@ -622,6 +624,25 @@ function v2Data(
           : {}),
         ...(source ? { authorized: source } : {}),
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
+        ...(input.onOpenNode ? { onOpenNode: input.onOpenNode } : {}),
+        artifactOf: (id) => {
+          const other = byNodeId.get(id);
+          if (!other?.artifact) return undefined;
+          return {
+            mediaKind: other.artifact.mediaKind,
+            revisions: revisionsOf(other, input.previewFor, nodesById.get(id)?.title ?? ''),
+            ...(other.artifact.pending
+              ? {
+                pending: {
+                  id: other.artifact.pending.revisionId,
+                  label: other.artifact.pending.label,
+                  status: other.artifact.pending.status,
+                  ...(other.artifact.pending.message ? { message: other.artifact.pending.message } : {}),
+                },
+              }
+              : {}),
+          };
+        },
       }),
       ...base,
     };
@@ -684,6 +705,27 @@ function v2Data(
       if (pending.status === 'failed') failedEdgeIds.push(edge.id);
     }
   }
+
+  /**
+   * Newest work first, which is what the footer promises.
+   *
+   * "Newest" is the freshest thing that actually happened in the effort: an
+   * operation the source observed, or failing that the latest update to any of
+   * its members. Snapshot order is whatever the projection happened to emit,
+   * and reading it as recency put a day-old effort above one that moved a
+   * minute ago.
+   */
+  const freshnessOf = (effort: WorkActivityEffort): number => {
+    const members = new Set(effort.nodeIds);
+    const edgeMembers = new Set(effort.edgeIds);
+    const observed = (v2.operations ?? [])
+      .filter((operation) => edgeMembers.has(operation.edgeId) || members.has(operation.processNodeId))
+      .map((operation) => instant(operation.observedAt) ?? 0);
+    const updated = effort.nodeIds.map((id) => instant(nodesById.get(id)?.updatedAt) ?? 0);
+    return Math.max(0, ...observed, ...updated);
+  };
+  const freshness = new Map(efforts.map((effort) => [effort.id, freshnessOf(effort)]));
+  efforts.sort((a, b) => (freshness.get(b.id) ?? 0) - (freshness.get(a.id) ?? 0));
 
   // Emphasis last: `input` means "this is where the effort started", which is
   // only knowable once the columns are settled.

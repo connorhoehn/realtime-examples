@@ -102,10 +102,43 @@ const KIND_LABELS: Record<ViewerWorkNode['kind'], string> = {
   document: 'Document',
   change: 'Change',
   conversation: 'Conversation',
-  meeting: 'Meeting',
+  // A shared meeting IS its transcript as far as a reader is concerned: that is
+  // what they can open, and what the pane shows.
+  meeting: 'Meeting transcript',
   transcript: 'Meeting transcript',
   task: 'Work item',
 };
+
+/**
+ * The agent behind a run, as the server named it.
+ *
+ * The contract has no field for it — the name arrives inside an authorized
+ * body line ("Presentation agent · 3 tools"), which is the only place it is
+ * said. Taking the clause before the separator is reading that line, not
+ * inventing a name: with no line, the pane falls back to the node's own title
+ * rather than guessing.
+ */
+export function workActivityAgentName(
+  node: ViewerWorkNode,
+  authorized: AuthorizedPaneDetail | undefined,
+): string {
+  const line = authorized?.lines?.find((candidate) => / agent\b/i.test(candidate));
+  const name = line?.split('·')[0]?.trim();
+  return name || node.title;
+}
+
+/** "08:30–09:00" where an authorized line leads with one. */
+function leadingTimeRange(lines: readonly string[] | undefined): string | undefined {
+  for (const line of lines ?? []) {
+    const match = /^(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})/.exec(line.trim());
+    if (match) return match[1].replace(/\s*[–-]\s*/, '–');
+  }
+  return undefined;
+}
+
+function isRunNode(node: ViewerWorkNode): boolean {
+  return node.kind === 'agent' || node.kind === 'run';
+}
 
 /** Live process states, as distinct from "the person is online" and "it is shared". */
 function isLive(node: ViewerWorkNode): boolean {
@@ -166,6 +199,7 @@ export function workActivityBanner(
   node: ViewerWorkNode,
   artifact: ArtifactState | undefined,
   timezone: string,
+  authorized?: AuthorizedPaneDetail,
 ): WorkActivityBanner {
   const latestReady = artifact?.revisions[artifact.revisions.length - 1];
   const pending = artifact?.pending;
@@ -186,27 +220,59 @@ export function workActivityBanner(
         : {}),
     };
   }
+  // A process is named by WHAT IS RUNNING IT, not by the node's own row label:
+  // "Presentation agent failed" tells a reader who to ask; "Generate
+  // presentation failed" repeats the title above it.
+  const isRun = node.kind === 'agent' || node.kind === 'run';
+  if (isRun) {
+    const agent = workActivityAgentName(node, authorized);
+    if (node.status === 'error') {
+      return {
+        tone: 'error',
+        title: `${agent} failed`,
+        // The failure the source reported, never a stack or a guess.
+        ...(authorized?.summary ? { description: authorized.summary } : {}),
+      };
+    }
+    if (isLive(node)) {
+      return {
+        tone: 'info',
+        title: `${agent} ${node.status === 'waiting' ? 'waiting' : 'running'}`,
+        // What it is doing — not when its session started, which the reader
+        // did not ask and which the design does not show here.
+        ...(authorized?.summary ? { description: authorized.summary } : {}),
+      };
+    }
+  }
   if (node.status === 'error') {
     return {
       tone: 'error',
       title: `${node.title} failed`,
-      ...(node.description ? { description: node.description } : {}),
+      ...(authorized?.summary ?? node.description
+        ? { description: authorized?.summary ?? node.description }
+        : {}),
     };
   }
   if (isLive(node)) {
     const started = timeOfDay(node.startedAt, timezone);
+    // "Tests running in cloud terminal": the authorized state word, then where.
+    const title = authorized?.badge
+      ? `${authorized.badge} in ${node.title.toLowerCase()}`
+      : `${node.title} ${node.status === 'waiting' ? 'waiting' : 'running'}`;
     return {
       tone: 'info',
-      title: `${node.title} ${node.status === 'waiting' ? 'waiting' : 'running'}`,
+      title,
       ...(started ? { description: `Session started ${started} · Shared with you` } : {}),
     };
   }
   if (node.kind === 'transcript' || node.kind === 'meeting') {
-    const range = workActivityTimeRange(node, timezone);
+    const range = leadingTimeRange(authorized?.lines) ?? workActivityTimeRange(node, timezone);
+    const speakers = authorized?.participants?.length;
     return {
       tone: 'success',
-      title: node.kind === 'transcript' ? 'Transcript ready' : node.title,
-      description: [node.title, range].filter(Boolean).join(' · '),
+      title: 'Transcript ready',
+      description: [node.title, range, speakers ? `${speakers} speakers` : undefined]
+        .filter(Boolean).join(' · '),
     };
   }
   if (latestReady) {
@@ -245,6 +311,10 @@ export interface WorkActivityPaneInput {
    * capability, Ask is live; absent, the pane says so rather than answering.
    */
   askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
+  /** The artifact a downstream node carries, for "Inspect available v2". */
+  artifactOf?(nodeId: string): ArtifactState | undefined;
+  /** Opens a node through the host's authorized action exchange. */
+  onOpenNode?(nodeId: string): void;
 }
 
 function linkRow(
@@ -316,10 +386,38 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   const latestReady = input.artifact?.revisions[input.artifact.revisions.length - 1];
   const actions: WorkActivityPaneAction[] = [];
   if (pending?.status === 'failed' && latestReady) {
-    actions.push({ id: 'inspect-available', label: `Inspect available ${latestReady.label}` });
+    actions.push({
+      id: 'inspect-available',
+      label: `Inspect available ${latestReady.label}`,
+      selection: { kind: 'node', id: node.id, revisionId: latestReady.id },
+    });
   }
 
-  const isProcess = node.kind === 'agent' || node.kind === 'run' || node.kind === 'terminal';
+  // A run's own pane offers the same way out: the revision that IS available,
+  // whatever happened to the one being generated. The artifact is found by the
+  // `produced` edge, so this only ever points at something the run made.
+  if (isRunNode(node)) {
+    const produced = edges
+      .filter((edge) => edge.fromId === node.id && edge.relation === 'produced')
+      .map((edge) => ({ id: edge.toId, artifact: input.artifactOf?.(edge.toId) }))
+      .find((candidate) => !!candidate.artifact);
+    const ready = produced?.artifact?.revisions[produced.artifact.revisions.length - 1];
+    if (produced && ready) {
+      actions.push({
+        id: 'inspect-available',
+        label: `Inspect available ${ready.label}`,
+        selection: { kind: 'node', id: produced.id, revisionId: ready.id },
+      });
+    }
+    // Only where the viewer actually holds the capability to look at the run.
+    if (node.status === 'error' && node.capabilities.includes('view-run') && input.onOpenNode) {
+      const open = input.onOpenNode;
+      actions.push({ id: 'inspect-run', label: 'Inspect run', onSelect: () => open(node.id) });
+    }
+  }
+
+  const isProcess = isRunNode(node) || node.kind === 'terminal';
+  const agentName = isRunNode(node) ? workActivityAgentName(node, authorized) : undefined;
   // Transcript tabs belong to a node that HAS a transcript. Offering them on a
   // meeting whose transcript lives on its own node produced a pane whose Ask
   // tab said "no transcript rows are shared with you" about a transcript that
@@ -356,9 +454,10 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       }
       : {}),
     ...(footer ? { footer } : {}),
-    banner: workActivityBanner(node, input.artifact, timezone),
-    subtitle: `${workActivityKindLabel(node, input.artifact?.mediaKind)} · ${
-      isProcess && isLive(node) ? 'Running' : 'Shared with you'
+    banner: workActivityBanner(node, input.artifact, timezone, authorized),
+    // A run is named by its agent; everything else by what kind of thing it is.
+    subtitle: `${agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind)} · ${
+      isProcess && isLive(node) ? 'Running' : node.status === 'error' ? 'Failed' : 'Shared with you'
     }`,
     ...(Object.keys(sections).length > 0 ? { sections } : {}),
     ...(actions.length > 0 ? { actions } : {}),
@@ -391,8 +490,10 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
           : { note: 'This pane shows the shared work context. Asking this transcript needs a capability this viewer does not hold.' }),
       }
       : {}),
-    ...(node.kind === 'terminal'
-      ? { note: 'This pane shows the session’s work context. Terminal output depends on an authorized observation capability.' }
+    // Said only to a reader who CANNOT look: telling someone who holds the
+    // capability that output "depends on a capability" is noise.
+    ...(node.kind === 'terminal' && !node.capabilities.includes('observe-terminal')
+      ? { note: 'This pane shows the session’s work context. Terminal output needs an observation capability this viewer does not hold.' }
       : {}),
   };
 }

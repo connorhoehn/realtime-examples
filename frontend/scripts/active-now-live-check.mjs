@@ -39,7 +39,12 @@ await page.getByRole('button', { name: /collapse|hide workspace|«/i }).first().
 await settle();
 
 console.log('HEADER', JSON.stringify(await page.locator('[data-testid="work-activity-header"]').first().innerText().catch(() => '(none)')));
-console.log('effort frames', await page.locator('.react-flow__node-effort').count());
+console.log('EFFORT ORDER', JSON.stringify(
+  await page.locator('.react-flow__node-effort').evaluateAll((els) => els.map((el) => {
+    const r = el.getBoundingClientRect();
+    return { title: (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 24), x: Math.round(r.x) };
+  }).sort((a, b) => a.x - b.x).map((e) => e.title)),
+));
 console.log('previews on canvas', await page.locator('[data-testid="work-artifact-preview"] img, [data-testid="work-artifact-preview"]').count());
 
 // Context sources fold behind a chip; unfold them so every card is on screen.
@@ -63,7 +68,12 @@ console.log('DM MESSAGES', JSON.stringify(
 await page.screenshot({ path: `${OUT}/live-split.png` });
 
 // Open each card in turn and capture the pane it produces.
-for (const [name, title] of [['artifact', 'Sprint review'], ['meeting', 'Planning sync']]) {
+for (const [name, title] of [
+  ['artifact', 'Sprint review'],
+  ['meeting', 'Planning sync'],
+  ['agent', 'Generate presentation'],
+  ['terminal', 'Cloud terminal'],
+]) {
   // By the card's OWN title, not by substring: "Generate presentation" also
   // mentions "Sprint review" in its body.
   const index = await page.locator('.react-flow__node-activity').evaluateAll(
@@ -78,8 +88,9 @@ for (const [name, title] of [['artifact', 'Sprint review'], ['meeting', 'Plannin
   await card.click({ timeout: 5000 }).catch((e) => console.log(`${name} click failed`, e.message.slice(0, 120)));
   await settle(900);
   const pane = page.locator('[data-testid="work-node-pane"]');
-  console.log(`PANE ${name}`, (await pane.count()) ? JSON.stringify((await pane.innerText()).replace(/\s+/g, ' ').slice(0, 260)) : '(none)');
+  console.log(`PANE ${name}`, (await pane.count()) ? JSON.stringify((await pane.innerText()).replace(/\s+/g, ' ').slice(0, 300)) : '(none)');
   console.log(`  preview in pane`, await pane.locator('img').count());
+  console.log(`  actions`, JSON.stringify(await pane.getByRole('button').allInnerTexts().catch(() => [])));
   await page.screenshot({ path: `${OUT}/live-pane-${name}.png` });
 }
 

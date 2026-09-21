@@ -61,8 +61,12 @@ describe('per-kind detail panes', () => {
     expect(pane(deck, { artifact: { revisions: [], mediaKind: 'presentation' } }).subtitle)
       .toBe('Presentation · Shared with you');
     expect(pane(transcript).subtitle).toBe('Meeting transcript · Shared with you');
+    expect(pane(meeting).subtitle).toBe('Meeting transcript · Shared with you');
     expect(pane(workItem).subtitle).toBe('Work item · Shared with you');
-    expect(pane(agent).subtitle).toBe('Agent · Running');
+    // A run is named by the agent carrying it out, which is who you would ask.
+    expect(pane(agent).subtitle).toBe('Generate Sprint review · Running');
+    expect(pane(agent, { authorized: { nodeId: 'agent', lines: ['Presentation agent · 3 tools'] } }).subtitle)
+      .toBe('Presentation agent · Running');
     expect(pane(terminal).subtitle).toBe('Cloud terminal · Running');
   });
 
@@ -170,7 +174,7 @@ describe('pane details reach the presentation through both adapter paths', () =>
   it('describes every v1 effort member without inventing artifact data', () => {
     const data = workActivityData({ nodes, edges, now: NOW, timezone: ZONE });
     const detail = data.details.agent;
-    expect(detail.subtitle).toBe('Agent · Running');
+    expect(detail.subtitle).toBe('Generate Sprint review · Running');
     expect(detail.sections?.inputs).toEqual(['Planning sync transcript', 'Release plan']);
     expect(detail.banner?.title).toBe('Generate Sprint review running');
     expect(detail.artifact).toBeUndefined();
@@ -331,5 +335,103 @@ describe('what a card lists as its inputs', () => {
     expect(detail.sections?.inputs).toEqual(['Generate Sprint review', 'Sprint review · revision']);
     // Source rows are per node, so both survive — they open different things.
     expect(detail.sections?.sources?.map((s) => s.id)).toEqual(['agent', 'rev-1', 'rev-2']);
+  });
+});
+
+describe('the pane a run opens', () => {
+  const running = node({ id: 'run', kind: 'run', title: 'Generate presentation', status: 'running', startedAt: '2026-09-21T13:15:00.000Z', capabilities: ['view-run'] });
+  const failed = { ...running, status: 'error' as const };
+  const deckArtifact = {
+    mediaKind: 'presentation' as const,
+    revisions: [{ id: 'v1', label: 'v1', createdAt: '2026-09-21T12:00:00.000Z' }, { id: 'v2', label: 'v2', createdAt: '2026-09-21T13:00:00.000Z' }],
+    pending: { id: 'v3', label: 'v3', status: 'generating' as const },
+  };
+  const runEdges = [edge({ id: 'e-run-deck', fromId: 'run', toId: 'deck', relation: 'produced' })];
+  const runPane = (target: ViewerWorkNode, extra: Partial<Parameters<typeof workActivityPaneDetail>[0]> = {}) =>
+    workActivityPaneDetail({
+      node: target,
+      nodesById: new Map([...nodesById, [target.id, target]]),
+      edges: runEdges,
+      timezone: ZONE,
+      authorized: { nodeId: 'run', summary: 'Creating the next revision of Sprint review', lines: ['Presentation agent · 3 tools'] },
+      artifactOf: (id) => (id === 'deck' ? deckArtifact : undefined),
+      ...extra,
+    });
+
+  it('names the agent, says what it is doing, and keeps the session time out of it', () => {
+    const detail = runPane(running);
+    expect(detail.subtitle).toBe('Presentation agent · Running');
+    expect(detail.banner).toEqual({
+      tone: 'info',
+      title: 'Presentation agent running',
+      description: 'Creating the next revision of Sprint review',
+    });
+    // The prototype does not put "Session started …" in this banner.
+    expect(detail.banner?.description).not.toContain('Session started');
+  });
+
+  it('reports a failure as the agent’s, with the reason the source gave', () => {
+    const detail = runPane(failed);
+    expect(detail.subtitle).toBe('Presentation agent · Failed');
+    expect(detail.banner?.tone).toBe('error');
+    expect(detail.banner?.title).toBe('Presentation agent failed');
+    expect(detail.banner?.description).toBe('Creating the next revision of Sprint review');
+  });
+
+  it('offers the revision that IS available, at that exact revision', () => {
+    expect(runPane(running).actions).toEqual([
+      { id: 'inspect-available', label: 'Inspect available v2', selection: { kind: 'node', id: 'deck', revisionId: 'v2' } },
+    ]);
+  });
+
+  it('offers Inspect run only when it failed and the viewer may look', async () => {
+    const onOpenNode = vi.fn();
+    const withCapability = runPane(failed, { onOpenNode }).actions ?? [];
+    expect(withCapability.map((action) => action.id)).toEqual(['inspect-available', 'inspect-run']);
+    withCapability[1].onSelect?.();
+    expect(onOpenNode).toHaveBeenCalledWith('run');
+
+    const withoutCapability = runPane({ ...failed, capabilities: [] }, { onOpenNode }).actions ?? [];
+    expect(withoutCapability.map((action) => action.id)).toEqual(['inspect-available']);
+    // A running one has nothing to inspect a failure of.
+    expect((runPane(running, { onOpenNode }).actions ?? []).map((a) => a.id)).toEqual(['inspect-available']);
+  });
+});
+
+describe('the pane a meeting and a terminal open', () => {
+  it('says the transcript is ready, with the range and the speaker count', () => {
+    const detail = workActivityPaneDetail({
+      node: meeting,
+      nodesById,
+      edges,
+      timezone: ZONE,
+      authorized: {
+        nodeId: 'meeting',
+        lines: ['08:30–09:00 · 30 min'],
+        participants: [{ id: 'a', label: 'Connor' }, { id: 'b', label: 'Frank' }],
+      },
+    });
+    expect(detail.subtitle).toBe('Meeting transcript · Shared with you');
+    expect(detail.banner).toEqual({
+      tone: 'success',
+      title: 'Transcript ready',
+      description: 'Planning sync · 08:30–09:00 · 2 speakers',
+    });
+  });
+
+  it('names the terminal’s own state, and warns about observation only when it must', () => {
+    const observing = { ...terminal, capabilities: ['observe-terminal' as const] };
+    const authorized = { nodeId: 'terminal', badge: 'Tests running', lines: ['Gateway / WORK-144'] };
+    const detail = workActivityPaneDetail({ node: observing, nodesById, edges, timezone: ZONE, authorized });
+    expect(detail.banner).toEqual({
+      tone: 'info',
+      title: 'Tests running in cloud terminal',
+      description: 'Session started 09:15 · Shared with you',
+    });
+    // Telling someone who CAN look that looking needs a capability is noise.
+    expect(detail.note).toBeUndefined();
+
+    const blind = workActivityPaneDetail({ node: { ...terminal, capabilities: [] }, nodesById, edges, timezone: ZONE, authorized });
+    expect(blind.note).toContain('does not hold');
   });
 });

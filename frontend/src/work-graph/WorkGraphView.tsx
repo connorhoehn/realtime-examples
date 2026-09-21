@@ -56,6 +56,8 @@ export interface WorkGraphViewProps {
   askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
   /** Host-owned preview resolution for authorized revision handles. */
   previewFor?(handle: string | undefined, alt: string): ReactNode;
+  /** Opens a node through the host's authorized action exchange. */
+  onOpenNode?(nodeId: string): void;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -86,6 +88,7 @@ export function WorkGraphView({
   onFeedback,
   askTranscript,
   previewFor,
+  onOpenNode,
   ...props
 }: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
@@ -151,6 +154,7 @@ export function WorkGraphView({
     mode,
     ...(askTranscript ? { askTranscript } : {}),
     ...(previewFor ? { previewFor } : {}),
+    ...(onOpenNode ? { onOpenNode } : {}),
     window: timeWindow,
     view: activityView,
     ...(detailsPlacement ? { detailsPlacement } : {}),
@@ -164,7 +168,7 @@ export function WorkGraphView({
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
-    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor,
+    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode,
     activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
   ]);
