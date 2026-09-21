@@ -313,8 +313,21 @@ export interface WorkActivityPaneInput {
   askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
   /** The artifact a downstream node carries, for "Inspect available v2". */
   artifactOf?(nodeId: string): ArtifactState | undefined;
+  /**
+   * How the reader SEES the graph, which is not how the sources declared it.
+   * `reversed` names the edges whose arrow was turned around; `folded` names
+   * the revision nodes that were merged into what they edit. A pane that
+   * ignores either lists a node's consumers as its inputs, and lists rows the
+   * canvas deliberately does not draw.
+   */
+  reversedEdgeIds?: ReadonlySet<string>;
+  foldedNodeIds?: ReadonlySet<string>;
+  /** The authorized detail of another node, for a pane that surfaces it. */
+  detailOf?(nodeId: string): AuthorizedPaneDetail | undefined;
   /** Opens a node through the host's authorized action exchange. */
   onOpenNode?(nodeId: string): void;
+  /** Opens one revision of an artifact at full size, through the same exchange. */
+  onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
 }
 
 function linkRow(
@@ -339,10 +352,22 @@ function linkRow(
  */
 export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivityPaneDetail {
   const { node, nodesById, edges, timezone } = input;
-  const upstream = edges
-    .filter((edge) => edge.toId === node.id)
-    .map((edge) => nodesById.get(edge.fromId))
+  const reversed = input.reversedEdgeIds ?? new Set<string>();
+  const folded = input.foldedNodeIds ?? new Set<string>();
+  // The arrow as DRAWN. A `derived-from` edge is declared consumer → source and
+  // drawn source → consumer, so reading `toId` blindly listed the run that
+  // consumed a document as one of that document's own inputs.
+  const neighbours = (wanted: 'upstream' | 'downstream') => edges
+    .map((edge) => {
+      const [from, to] = reversed.has(edge.id) ? [edge.toId, edge.fromId] : [edge.fromId, edge.toId];
+      if (wanted === 'upstream' && to === node.id) return from;
+      if (wanted === 'downstream' && from === node.id) return to;
+      return undefined;
+    })
+    .filter((id): id is string => !!id && !folded.has(id))
+    .map((id) => nodesById.get(id))
     .filter((candidate): candidate is ViewerWorkNode => !!candidate);
+  const upstream = neighbours('upstream');
 
   const authorized = input.authorized;
   const range = workActivityTimeRange(node, timezone);
@@ -358,15 +383,25 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     ? [summaryLine, ...(authorized?.lines ?? [])].filter((line): line is string => !!line)
     : (authorized ? [] : [derivedLine].filter((line): line is string => !!line));
 
-  // De-duplicated: two revisions of the same document are two nodes with one
-  // title, and a chip list that repeats "Sprint review · revision" twice says
-  // nothing the first one did not. (The renderer keys these chips by label.)
-  const inputs = [...new Set(authorized?.inputs
+  // Which sections this KIND has, per the design: a run says what it was
+  // given, an artifact says what it was made from, and a document or a task
+  // says neither — it just is. Where the server sends a list it is used
+  // exactly, and never augmented from the graph.
+  //
+  // De-duplicated by label because the renderer keys these chips by it: two
+  // revisions of one document are two nodes with one title, and repeating the
+  // chip says nothing the first one did not.
+  const inputLabels = authorized?.inputs
     ? authorized.inputs.map((link) => link.label)
-    : upstream.map((source) => source.title))];
+    : (isRunNode(node) ? upstream.map((source) => source.title) : []);
+  const inputs = [...new Set(inputLabels)];
   const sourceRows = authorized?.sources
     ? authorized.sources.map((link) => linkRow(link, nodesById))
-    : upstream.map((source) => referenceRow(source, timezone));
+    // Not when the server already listed them as INPUTS: the same two rows
+    // under two headings on one pane is the pane saying it twice.
+    : (!authorized?.inputs && (input.artifact || isRunNode(node))
+      ? upstream.map((source) => referenceRow(source, timezone))
+      : []);
   const seenSources = new Set<string>();
   const sources = sourceRows.filter((row) => !seenSources.has(row.id) && seenSources.add(row.id));
   const derivedWorkItem = upstream.find((source) => source.kind === 'task' || source.kind === 'project');
@@ -418,11 +453,23 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
 
   const isProcess = isRunNode(node) || node.kind === 'terminal';
   const agentName = isRunNode(node) ? workActivityAgentName(node, authorized) : undefined;
-  // Transcript tabs belong to a node that HAS a transcript. Offering them on a
-  // meeting whose transcript lives on its own node produced a pane whose Ask
-  // tab said "no transcript rows are shared with you" about a transcript that
-  // is shared, one card away.
-  const isTranscript = !!authorized?.transcript;
+  /**
+   * The transcript this pane can show.
+   *
+   * A meeting's own detail carries none — the transcript is a separate node it
+   * feeds — but the meeting pane is where a reader looks for it, so it
+   * surfaces the transcript of the node downstream of it. The transcript
+   * node's own pane still shows it too; both are the same authorized rows.
+   */
+  const transcriptDetail = authorized?.transcript
+    ?? neighbours('downstream')
+      .filter((candidate) => candidate.kind === 'transcript')
+      .map((candidate) => input.detailOf?.(candidate.id)?.transcript)
+      .find((candidate) => !!candidate);
+  const isTranscript = !!transcriptDetail;
+  const transcriptNodeId = authorized?.transcript
+    ? node.id
+    : (neighbours('downstream').find((candidate) => candidate.kind === 'transcript')?.id ?? node.id);
 
   // A badge is an authorized state WORD the source chose — "Ready", "Tests
   // running". Deriving one from `status` put a grey "Ready" on every meeting,
@@ -467,7 +514,7 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
           // Verbatim from the server, which already filtered them for this
           // viewer. Nothing is composed here; an absent set stays empty rather
           // than being filled with plausible-looking lines.
-          segments: (authorized?.transcript?.segments ?? []).map((segment) => ({
+          segments: (transcriptDetail?.segments ?? []).map((segment) => ({
             id: segment.id,
             at: timeOfDay(segment.at, timezone) ?? segment.at,
             speaker: segment.speaker,
@@ -477,15 +524,17 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
           // Live only when the viewer holds the capability AND the host has a
           // query to call. Either missing and it refuses rather than producing
           // an answer with no grounding behind it.
-          ask: authorized?.transcript?.askEnabled && input.askTranscript
+          ask: transcriptDetail?.askEnabled && input.askTranscript
             ? {
               enabled: true,
               placeholder: 'Anything for me?',
-              onAsk: (question: string) => input.askTranscript!(node.id, question),
+              // Asked of the node that HAS the transcript, which on a meeting
+              // pane is the transcript one card downstream.
+              onAsk: (question: string) => input.askTranscript!(transcriptNodeId, question),
             }
             : UNAVAILABLE_ASK,
         },
-        ...(authorized?.transcript?.askEnabled && input.askTranscript
+        ...(transcriptDetail?.askEnabled && input.askTranscript
           ? {}
           : { note: 'This pane shows the shared work context. Asking this transcript needs a capability this viewer does not hold.' }),
       }

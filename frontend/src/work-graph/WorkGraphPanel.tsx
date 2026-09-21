@@ -87,6 +87,9 @@ function WorkGraphPanelBody({
   const openNode = useCallback((nodeId: string) => {
     openRef.current?.({ kind: 'node', id: nodeId });
   }, []);
+  const openPreview = useCallback((nodeId: string, revisionId: string, anchorId?: string) => {
+    openRef.current?.({ kind: 'node', id: nodeId, revisionId, ...(anchorId ? { anchorId } : {}) });
+  }, []);
 
   const askTranscript = useCallback(async (nodeId: string, question: string): Promise<WorkActivityAskAnswer> => {
     const result = await graphApi.askTranscript(nodeId, {
@@ -141,8 +144,9 @@ function WorkGraphPanelBody({
       askTranscript,
       previewFor,
       onOpenNode: openNode,
+      onOpenPreview: openPreview,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview],
   );
 
   /**
@@ -181,7 +185,19 @@ function WorkGraphPanelBody({
     panelApi.setTitle(activityTitle);
   }, [panelApi, activityTitle]);
 
+  /**
+   * Clearing a selection is only believed once there is a graph to clear it
+   * FROM.
+   *
+   * The shared renderer drops a selection whose node it cannot find, which is
+   * every selection during the moment before the snapshot lands. On a deep
+   * link that fired immediately: the URL was rewritten without the selection
+   * and the pane never opened, and in split view it ate the first click on a
+   * card while the canvas was still settling. An empty graph is "not yet",
+   * not "that node is gone".
+   */
   const select = useCallback((selection: WorkGraphSelection) => {
+    if (!selection && Object.keys(graph.graph.nodes).length === 0) return;
     workspace.updateSelection(key, selection);
     setSearchParams((current) => {
       // The standalone route's parser reads UNPREFIXED day/timezone/selection
@@ -202,7 +218,7 @@ function WorkGraphPanelBody({
       for (const [name, value] of Object.entries(nextPanel.params ?? {})) next.set(`panel.${name}`, value);
       return next;
     });
-  }, [fullPage, key, parsed, setSearchParams, workspace]);
+  }, [fullPage, graph.graph.nodes, key, parsed, setSearchParams, workspace]);
 
   const open = useCallback(async (selection: Exclude<WorkGraphSelection, null>) => {
     const capability = authorizedOpenCapability(selection, nodes, edges);
@@ -293,6 +309,7 @@ function WorkGraphPanelBody({
         askTranscript={askTranscript}
         previewFor={previewFor}
         onOpenNode={openNode}
+        onOpenPreview={openPreview}
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming
@@ -340,7 +357,6 @@ export function ActiveWorkGraphPanel({
   const parsed = parseWorkGraphPanel(panel);
   const identity = useIdentityContext();
   const gateway = useGateway();
-  const workspace = useWorkGraphWorkspace();
   const graphApi = useMemo(() => createWorkGraphApiClient({
     baseUrl: PLATFORM_API_URL,
     getAccessToken: () => identity.idToken,
@@ -354,20 +370,13 @@ export function ActiveWorkGraphPanel({
     timezone: queryScope.timezone,
   }), [identity.userId, queryScope.personId, queryScope.day, queryScope.timezone]);
 
-  // The interval the SERVER is asked for. Memoized on the chosen range alone:
-  // the hook re-handshakes whenever this object's contents change, and while
-  // the viewer is following now that range is the whole local day, not the
-  // fifteen minutes on screen. Nothing else here may restart the handshake.
-  // Same initial selection the body passes, so this read cannot be the one
-  // that seeds the scope with "nothing selected" and drops a link's node.
-  const chosenWindow = workspace.view(viewKey(identity, queryScope), parsed?.selection ?? null).window;
-  const stableWindow = chosenWindow?.following === false
-    ? `${chosenWindow.start}\u0000${chosenWindow.end}`
-    : 'following';
+  // The interval the SERVER is asked for: the whole local day, and nothing
+  // about the visible window. Memoized on person/day/timezone alone — anything
+  // else in these deps restarts the subscription, which is what put "Loading
+  // shared work…" on screen every time a time handle moved.
   const queryWindow = useMemo(
-    () => workGraphQueryWindow(chosenWindow, workActivityDayBounds(queryScope.day, queryScope.timezone)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [stableWindow, queryScope.day, queryScope.timezone],
+    () => workGraphQueryWindow(workActivityDayBounds(queryScope.day, queryScope.timezone)),
+    [queryScope.day, queryScope.timezone],
   );
 
   return (

@@ -79,6 +79,29 @@ describe('the detail pane as the fourth column', () => {
     expect(screen.getAllByText('Connor’s activity')).toHaveLength(1);
   });
 
+  it('keeps a deep link’s selection through the moment before the graph lands', async () => {
+    const loaded = h.graph;
+    h.graph = { ...loaded, nodes: {}, status: 'loading' as const };
+    try {
+      const view = renderPanel(panel({ kind: 'node', id: 'deck' }));
+      // The renderer drops a selection whose node it cannot find; while the
+      // snapshot is in flight that is every selection, and believing it threw
+      // the link's own node away before the pane could open.
+      expect(screen.queryByTestId('work-node-pane')).not.toBeInTheDocument();
+      h.graph = loaded;
+      view.rerender(
+        <MemoryRouter>
+          <WorkGraphWorkspaceProvider>
+            <ActiveWorkGraphPanel panel={panel({ kind: 'node', id: 'deck' })} api={{ close: vi.fn(), setTitle: vi.fn() }} />
+          </WorkGraphWorkspaceProvider>
+        </MemoryRouter>,
+      );
+      expect(await screen.findByTestId('work-node-pane')).toHaveTextContent('Sprint review');
+    } finally {
+      h.graph = loaded;
+    }
+  });
+
   it('renders no pane when nothing is selected', async () => {
     renderPanel(panel());
     await waitFor(() => expect(screen.getByTestId('active-work-graph-panel')).toBeInTheDocument());

@@ -351,14 +351,16 @@ describe('presentation assembly', () => {
     const onWindowChange = vi.fn();
     const onViewChange = vi.fn();
     const onFeedback = vi.fn();
-    const window = { start: NOW - 60_000, end: NOW, following: false };
+    // Wide enough to keep every fixture member visible; narrowing is the
+    // client-side filter's job and is covered on its own below.
+    const window = { start: 0, end: NOW + 60_000, following: false };
     const view = { focusedEffortId: 'project-1', expandedSourceEfforts: ['meeting-1'], canvasInitialized: true };
     const presentation = buildWorkActivityPresentation(presentationInput({
       window, view, onWindowChange, onViewChange, onFeedback, mode: 'full',
     }))!;
 
     expect(presentation.mode).toBe('full');
-    expect(presentation.window).toBe(window);
+    expect(presentation.window).toEqual(window);
     expect(presentation.view).toBe(view);
     expect(presentation.bounds).toEqual(workActivityDayBounds('2026-09-21', 'UTC'));
     expect(presentation.onWindowChange).toBe(onWindowChange);
@@ -380,36 +382,23 @@ describe('presentation assembly', () => {
 
 describe('the interval the server is asked for', () => {
   const bounds = workActivityDayBounds('2026-09-21', 'America/New_York');
+  const wholeDay = {
+    start: new Date(bounds.start).toISOString(),
+    end: new Date(bounds.end).toISOString(),
+    mode: 'live' as const,
+  };
 
-  it('asks for the whole local day while following, so the tick cannot re-handshake', () => {
-    // The hook re-handshakes whenever this changes, and a following window
-    // moves every fifteen seconds. Two ticks apart must produce the SAME query.
-    const first = workGraphQueryWindow(defaultWorkActivityWindow(bounds, NOW), bounds);
-    const later = workGraphQueryWindow(defaultWorkActivityWindow(bounds, NOW + 60_000), bounds);
-    expect(first).toEqual({
-      start: new Date(bounds.start).toISOString(),
-      end: new Date(bounds.end).toISOString(),
-      mode: 'live',
-    });
-    expect(later).toEqual(first);
-    // No stored window yet is the same request, not a narrower one.
-    expect(workGraphQueryWindow(null, bounds)).toEqual(first);
+  it('is the whole local day, live, whatever the viewer is looking at', () => {
+    // Changing this restarts the subscription, and the panel says "Loading
+    // shared work…" while it does. Every visible window has to map to the SAME
+    // query, or dragging a time handle reloads the graph under the reader.
+    expect(workGraphQueryWindow(bounds)).toEqual(wholeDay);
+    expect(workGraphQueryWindow(bounds)).toEqual(workGraphQueryWindow(bounds));
   });
 
-  it('asks for the exact range as-of once the viewer stops following', () => {
-    const chosen = { start: bounds.start + 3_600_000, end: bounds.start + 5_400_000, following: false };
-    expect(workGraphQueryWindow(chosen, bounds)).toEqual({
-      start: new Date(chosen.start).toISOString(),
-      end: new Date(chosen.end).toISOString(),
-      mode: 'as-of',
-    });
-  });
-
-  it('never asks for an interval outside the person’s own local day', () => {
-    const outside = { start: bounds.start - 86_400_000, end: bounds.end + 86_400_000, following: false };
-    const query = workGraphQueryWindow(outside, bounds);
-    expect(Date.parse(query.start)).toBe(bounds.start);
-    expect(Date.parse(query.end)).toBe(bounds.end);
+  it('changes only when the DAY does', () => {
+    const yesterday = workActivityDayBounds('2026-09-20', 'America/New_York');
+    expect(workGraphQueryWindow(yesterday)).not.toEqual(wholeDay);
   });
 });
 

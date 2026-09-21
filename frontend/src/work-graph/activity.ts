@@ -99,6 +99,8 @@ export interface WorkActivityDataInput {
   previewFor?(handle: string | undefined, alt: string): ReactNode;
   /** Opens a node through the host's authorized action exchange. */
   onOpenNode?(nodeId: string): void;
+  /** Opens one revision of an artifact at full size, through the same exchange. */
+  onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
 }
 
 export interface WorkActivityData {
@@ -189,30 +191,26 @@ export function defaultWorkActivityWindow(
 }
 
 /**
- * The interval to ASK THE SERVER for, which is deliberately not the interval
- * on screen.
+ * The interval to ASK THE SERVER for, which is deliberately NOT the interval on
+ * screen. It is always the person's whole local day, live.
  *
- * The hook re-handshakes whenever this changes, so a following window — which
- * moves every fifteen seconds — must never be passed through: while following,
- * the query is the whole local day in `live` mode and the presentation adapter
- * trims to the visible minutes client-side. Only a viewer who has dragged to a
- * fixed historical range asks for that exact range, as `as-of`.
+ * Changing this restarts the subscription, and the panel says "Loading shared
+ * work…" while it does. Deriving it from the visible window meant every drag of
+ * a time handle tore down the handshake and reloaded the graph — the timeline
+ * became unusable for the one thing it is for. So the transport fetches the day
+ * once and the visible window is applied client-side; only choosing a different
+ * DAY is a different query.
+ *
+ * `temporalMode` stays 'recent' because the server is serving latest state, not
+ * a reconstruction of the selected minutes.
  */
 export function workGraphQueryWindow(
-  window: WorkActivityWindow | null | undefined,
   bounds: WorkActivityDayBounds,
 ): { start: string; end: string; mode: 'live' | 'as-of' } {
-  if (!window || window.following) {
-    return {
-      start: new Date(bounds.start).toISOString(),
-      end: new Date(bounds.end).toISOString(),
-      mode: 'live',
-    };
-  }
   return {
-    start: new Date(clamp(window.start, bounds.start, bounds.end)).toISOString(),
-    end: new Date(clamp(window.end, bounds.start, bounds.end)).toISOString(),
-    mode: 'as-of',
+    start: new Date(bounds.start).toISOString(),
+    end: new Date(bounds.end).toISOString(),
+    mode: 'live',
   };
 }
 
@@ -542,6 +540,7 @@ function detailFrom(
   now: number,
   previewFor: WorkActivityDataInput['previewFor'],
   title: string,
+  onOpenPreview?: WorkActivityDataInput['onOpenPreview'],
 ): WorkActivityNodeDetail {
   const revisions = revisionsOf(detail, previewFor, title);
   const pending = detail.artifact?.pending;
@@ -569,7 +568,23 @@ function detailFrom(
           // "selecting v2 must not silently switch to v3" rule, enforced by
           // keeping the two lists apart rather than by ordering.
           ...(pending
-            ? { pending: { id: pending.revisionId, label: pending.label, status: pending.status } }
+            ? {
+              pending: {
+                id: pending.revisionId,
+                label: pending.label,
+                status: pending.status,
+                ...(pending.message ? { message: pending.message } : {}),
+              },
+            }
+            : {}),
+          // "Open presentation" — the real document, at the revision the
+          // reader is looking at, through the same authorized exchange every
+          // other open uses.
+          ...(onOpenPreview
+            ? {
+              onOpenPreview: (revisionId: string, anchorId?: string) =>
+                onOpenPreview(detail.nodeId, revisionId, anchorId),
+            }
             : {}),
         },
       }
@@ -602,11 +617,21 @@ function v2Data(
   // Details are built first: folding a revision node into its artifact needs to
   // know which members actually carry an artifact.
   const details: Record<string, WorkActivityPaneDetail> = {};
+  // Panes need the graph as the reader SEES it, so the reversal and the folded
+  // set are computed first and handed to every pane.
+  const reversedIds = new Set(input.edges
+    .filter((edge) => REVERSED_RELATIONS.has(edge.relation))
+    .map((edge) => edge.id));
+  const foldedIds = new Set(draftEfforts.flatMap((effort) => [
+    ...foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById),
+  ]));
   const describe = (id: string) => {
     const node = nodesById.get(id);
     if (!node || details[id]) return;
     const source = byNodeId.get(id);
-    const base = source ? detailFrom(source, input.now, input.previewFor, node.title) : {};
+    const base = source
+      ? detailFrom(source, input.now, input.previewFor, node.title, input.onOpenPreview)
+      : {};
     details[id] = {
       ...workActivityPaneDetail({
         node,
@@ -625,6 +650,9 @@ function v2Data(
         ...(source ? { authorized: source } : {}),
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
         ...(input.onOpenNode ? { onOpenNode: input.onOpenNode } : {}),
+        reversedEdgeIds: reversedIds,
+        foldedNodeIds: foldedIds,
+        detailOf: (other) => byNodeId.get(other),
         artifactOf: (id) => {
           const other = byNodeId.get(id);
           if (!other?.artifact) return undefined;
@@ -652,9 +680,7 @@ function v2Data(
   // and their pane chrome; they get no artifact, tools, feedback or freshness.
   for (const effort of draftEfforts) for (const id of effort.nodeIds) describe(id);
 
-  const reversed = new Set(input.edges
-    .filter((edge) => REVERSED_RELATIONS.has(edge.relation))
-    .map((edge) => edge.id));
+  const reversed = reversedIds;
 
   const efforts: WorkActivityEffort[] = draftEfforts.map((effort) => {
     const folded = foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById);
@@ -788,6 +814,9 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
         edges: input.edges,
         timezone,
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
+        reversedEdgeIds: new Set(input.edges
+          .filter((edge) => REVERSED_RELATIONS.has(edge.relation))
+          .map((edge) => edge.id)),
       }),
     };
   }
@@ -833,6 +862,12 @@ export function buildWorkActivityPresentation(
   const data = workActivityData(input);
   if (data.efforts.length === 0) return null;
   const bounds = workActivityDayBounds(input.day, input.timezone);
+  // The visible window is a HIGHLIGHT over the day, not a membership filter.
+  // Dropping nodes outside it emptied the default view completely — the
+  // default is the latest fifteen minutes, and a person's day mostly is not in
+  // them. The strip and its event markers say when things happened; the frames
+  // say what the work was.
+  const window = input.window ?? defaultWorkActivityWindow(bounds, input.now);
   return {
     efforts: data.efforts,
     details: data.details,
@@ -848,7 +883,7 @@ export function buildWorkActivityPresentation(
     ...(input.onPopOut ? { onPopOut: input.onPopOut } : {}),
     ...(input.onClose ? { onClose: input.onClose } : {}),
     mode: input.mode,
-    window: input.window ?? defaultWorkActivityWindow(bounds, input.now),
+    window,
     bounds,
     temporalMode: data.temporalMode,
     ...(data.events.length > 0 ? { events: data.events } : {}),

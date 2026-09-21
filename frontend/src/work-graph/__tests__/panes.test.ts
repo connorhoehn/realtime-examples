@@ -331,10 +331,27 @@ describe('what a card lists as its inputs', () => {
       ],
       timezone: ZONE,
     });
-    // Two nodes, one title: repeating the chip says nothing the first said.
-    expect(detail.sections?.inputs).toEqual(['Generate Sprint review', 'Sprint review · revision']);
+    // A document pane lists neither: it is not a run and has no artifact here.
+    expect(detail.sections?.inputs).toBeUndefined();
+    expect(detail.sections?.sources).toBeUndefined();
+
+    // A run's pane does list them, de-duplicated by label because the renderer
+    // keys the chips by it — two revisions of one document share a title.
+    const runDetail = workActivityPaneDetail({
+      node: agent,
+      nodesById: byId,
+      edges: [
+        ...edges,
+        edge({ id: 'e-rev1-agent', fromId: 'rev-1', toId: 'agent', relation: 'edited' }),
+        edge({ id: 'e-rev2-agent', fromId: 'rev-2', toId: 'agent', relation: 'edited' }),
+      ],
+      timezone: ZONE,
+    });
+    expect(runDetail.sections?.inputs).toEqual([
+      'Planning sync transcript', 'Release plan', 'Sprint review · revision',
+    ]);
     // Source rows are per node, so both survive — they open different things.
-    expect(detail.sections?.sources?.map((s) => s.id)).toEqual(['agent', 'rev-1', 'rev-2']);
+    expect(runDetail.sections?.sources?.map((s) => s.id)).toEqual(['transcript', 'plan', 'rev-1', 'rev-2']);
   });
 });
 

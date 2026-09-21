@@ -22,6 +22,16 @@ import { useActiveWorkGraph } from './useActiveWorkGraph';
  */
 export const FOLLOW_NOW_TICK_MS = 15_000;
 
+/**
+ * How long a handshake may sit in `loading` before the panel says so.
+ *
+ * A snapshot that never answers is indistinguishable from one still on its
+ * way, and "Loading shared work…" forever is the worst version of that: it
+ * tells the reader nothing and offers them nothing. After this the panel says
+ * the work is unavailable and shows Retry, which is both honest and a way out.
+ */
+export const HANDSHAKE_STALL_MS = 20_000;
+
 const FALLBACK_DAY = '1970-01-01';
 const FALLBACK_TIMEZONE = 'UTC';
 
@@ -58,6 +68,8 @@ export interface WorkGraphViewProps {
   previewFor?(handle: string | undefined, alt: string): ReactNode;
   /** Opens a node through the host's authorized action exchange. */
   onOpenNode?(nodeId: string): void;
+  /** Opens one revision of an artifact at full size, through the same exchange. */
+  onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -89,6 +101,7 @@ export function WorkGraphView({
   askTranscript,
   previewFor,
   onOpenNode,
+  onOpenPreview,
   ...props
 }: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
@@ -98,9 +111,17 @@ export function WorkGraphView({
   const nodes = useMemo(() => Object.values(result.graph.nodes), [result.graph.nodes]);
   const edges = useMemo(() => Object.values(result.graph.edges), [result.graph.edges]);
   const sources = useMemo(() => Object.values(result.graph.sources), [result.graph.sources]);
-  const state = result.status === 'error'
+  const loading = result.status === 'loading' || result.status === 'idle';
+  const [stalled, setStalled] = useState(false);
+  useEffect(() => {
+    if (!loading) { setStalled(false); return undefined; }
+    const timer = setTimeout(() => setStalled(true), HANDSHAKE_STALL_MS);
+    return () => clearTimeout(timer);
+  }, [loading, result.graph.subscriptionGeneration]);
+
+  const state = result.status === 'error' || (loading && stalled)
     ? 'error'
-    : result.status === 'loading' || result.status === 'idle'
+    : loading
       ? 'loading'
       : nodes.length === 0
         ? 'empty'
@@ -155,6 +176,7 @@ export function WorkGraphView({
     ...(askTranscript ? { askTranscript } : {}),
     ...(previewFor ? { previewFor } : {}),
     ...(onOpenNode ? { onOpenNode } : {}),
+    ...(onOpenPreview ? { onOpenPreview } : {}),
     window: timeWindow,
     view: activityView,
     ...(detailsPlacement ? { detailsPlacement } : {}),
@@ -168,7 +190,7 @@ export function WorkGraphView({
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
-    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode,
+    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode, onOpenPreview,
     activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
   ]);
@@ -179,7 +201,7 @@ export function WorkGraphView({
       edges={edges}
       sources={sources}
       state={state}
-      errorMessage={result.error ? 'Shared work is unavailable.' : undefined}
+      errorMessage={result.error || stalled ? 'Shared work is unavailable.' : undefined}
       onRetry={result.retry}
       // Omitted rather than passed as undefined: without at least one
       // authorized effort the shared renderer must keep the legacy view, not

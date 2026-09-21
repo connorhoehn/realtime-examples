@@ -1,5 +1,5 @@
-import { render } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { act, render } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WorkGraphProvider } from '../provider';
 import { WorkGraphFullPageView, WorkGraphView } from '../WorkGraphView';
 import type { WorkGraphComponentProps } from '../contracts';
@@ -93,6 +93,48 @@ describe('shared work graph rendering', () => {
       selection: { kind: 'node', id: 'node' },
       viewport: { x: 9, y: 4, zoom: 1.2 },
       state: 'ready',
+    }));
+  });
+});
+
+afterEach(() => { vi.useRealTimers(); });
+
+describe('a handshake that never answers', () => {
+  it('stops saying "loading" and offers a way out', () => {
+    vi.useFakeTimers();
+    const received = vi.fn();
+    const Component = (props: WorkGraphComponentProps) => { received(props); return <div />; };
+    const retry = vi.fn();
+    const graph = {
+      scope: { personId: 'owner', day: '2026-09-19', timezone: 'UTC' },
+      subscriptionGeneration: 'generation',
+      nodes: {}, edges: {}, sources: {}, status: 'loading' as const,
+    };
+    render(
+      <WorkGraphProvider
+        scope={scope}
+        api={{ getGraph: vi.fn() } as never}
+        gateway={{ send: vi.fn(), onMessage: vi.fn(() => vi.fn()) }}
+        useWorkGraphHook={vi.fn(() => ({ graph, status: 'loading' as const, error: null, retry }))}
+      >
+        <WorkGraphView
+          component={Component}
+          selection={null}
+          viewport={{ x: 0, y: 0, zoom: 1 }}
+          onSelectionChange={vi.fn()}
+          onViewportChange={vi.fn()}
+        />
+      </WorkGraphProvider>,
+    );
+
+    expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ state: 'loading' }));
+    act(() => { vi.advanceTimersByTime(20_000); });
+    // "Loading shared work…" forever tells the reader nothing and offers them
+    // nothing; this says what happened and hands back Retry.
+    expect(received).toHaveBeenLastCalledWith(expect.objectContaining({
+      state: 'error',
+      errorMessage: 'Shared work is unavailable.',
+      onRetry: retry,
     }));
   });
 });
