@@ -452,3 +452,50 @@ describe('the pane a meeting and a terminal open', () => {
     expect(blind.note).toContain('does not hold');
   });
 });
+
+describe('reaching the recording a transcript came from', () => {
+  const transcriptNode = { ...transcript, capabilities: ['view-transcript' as const] };
+  const byId = new Map([...nodesById, [transcriptNode.id, transcriptNode]]);
+
+  it('offers Open in Recordings on the meeting pane, aimed at the transcript node', () => {
+    const onOpenNode = vi.fn();
+    const detail = workActivityPaneDetail({
+      node: meeting,
+      nodesById: byId,
+      edges,
+      timezone: ZONE,
+      detailOf: (id) => (id === 'transcript' ? { nodeId: 'transcript', transcript: { segments: [], askEnabled: true } } : undefined),
+      onOpenNode,
+    });
+    const action = detail.actions?.find((candidate) => candidate.id === 'open-recording');
+    expect(action?.label).toBe('Open in Recordings');
+    action?.onSelect?.();
+    // Aimed at the node that HOLDS the transcript, so the server answers with
+    // the recording route rather than the host guessing one.
+    expect(onOpenNode).toHaveBeenCalledWith('transcript');
+  });
+
+  it('offers it on the transcript’s own pane too', () => {
+    const detail = workActivityPaneDetail({
+      node: transcriptNode,
+      nodesById: byId,
+      edges,
+      timezone: ZONE,
+      authorized: { nodeId: 'transcript', transcript: { segments: [], askEnabled: true } },
+      onOpenNode: vi.fn(),
+    });
+    expect(detail.actions?.map((a) => a.id)).toContain('open-recording');
+  });
+
+  it('withholds it from a viewer who may not open the transcript', () => {
+    const detail = workActivityPaneDetail({
+      node: { ...transcript, capabilities: [] },
+      nodesById,
+      edges,
+      timezone: ZONE,
+      authorized: { nodeId: 'transcript', transcript: { segments: [], askEnabled: true } },
+      onOpenNode: vi.fn(),
+    });
+    expect(detail.actions?.map((a) => a.id) ?? []).not.toContain('open-recording');
+  });
+});

@@ -467,9 +467,24 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       .map((candidate) => input.detailOf?.(candidate.id)?.transcript)
       .find((candidate) => !!candidate);
   const isTranscript = !!transcriptDetail;
-  const transcriptNodeId = authorized?.transcript
-    ? node.id
-    : (neighbours('downstream').find((candidate) => candidate.kind === 'transcript')?.id ?? node.id);
+  const transcriptNode = authorized?.transcript
+    ? node
+    : neighbours('downstream').find((candidate) => candidate.kind === 'transcript');
+  const transcriptNodeId = transcriptNode?.id ?? node.id;
+
+  // The recording this transcript came from, opened in the Recordings tab.
+  // The destination is not built here: the authorized exchange answers with
+  // the route, so a viewer who may read the transcript but not the recording
+  // is refused by the server rather than by a guess in the UI.
+  if (isTranscript && input.onOpenNode && transcriptNode?.capabilities.includes('view-transcript')) {
+    const openRecording = input.onOpenNode;
+    const recordingTarget = transcriptNode.id;
+    actions.push({
+      id: 'open-recording',
+      label: 'Open in Recordings',
+      onSelect: () => openRecording(recordingTarget),
+    });
+  }
 
   // A badge is an authorized state WORD the source chose — "Ready", "Tests
   // running". Deriving one from `status` put a grey "Ready" on every meeting,
