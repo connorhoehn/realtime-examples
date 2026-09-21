@@ -228,10 +228,17 @@ function deckSlideSvg(revisionLabel, slideTitle, slideNumber, slideCount, progre
  * disclose a terminal or the project it works on, so without this the whole
  * "Coverage checks" effort correctly stays invisible. Both ids the event names
  * are registered: the project anchor is authorized as its own resource.
+ *
+ * `sharedWith` is the compute source's own, independent confirmation that this
+ * named viewer really was given the box — the same kind of check the document
+ * and conversation adapters make against real membership. Without it the
+ * authority allows the nodes but caps them at `summary`, so the terminal card
+ * renders with no lines, badge or footer even though the work-graph grant says
+ * `details`, and the effort has no context line to be named from.
  */
 async function registerComputeBoxes() {
   for (const [id, label] of [[R.box, 'Cloud terminal'], [R.project, 'WORK-144']]) {
-    const body = { id, ownerId: OWNER, label };
+    const body = { id, ownerId: OWNER, label, sharedWith: [VIEWER] };
     const response = await fetch(`${MIDDLEWARE}/internal/work-graph/compute-capabilities/fixtures/register-box`, {
       method: 'POST',
       headers: {
@@ -381,7 +388,7 @@ async function main() {
   await joinChannel(OWNER, [OWNER, VIEWER]);
   await joinChannel(VIEWER);
   await registerComputeBoxes();
-  console.log(`Identities ready: ${OWNER} (owner), ${VIEWER} (viewer); both in #${CHANNEL}; compute boxes registered.`);
+  console.log(`Identities ready: ${OWNER} (owner), ${VIEWER} (viewer); both in #${CHANNEL}; compute boxes registered and shared with ${VIEWER}.`);
 
   // 2. Source records. These are the rows platform-api's own ACL adapters and
   //    activity reader consult; the graph never stores a copy of them.

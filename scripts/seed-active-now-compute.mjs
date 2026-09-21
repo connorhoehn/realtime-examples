@@ -25,7 +25,17 @@
  * every graph read, not at ingest time) `seed-active-now-scenario.mjs`:
  *
  *   node scripts/seed-active-now-compute.mjs
- *   node scripts/seed-active-now-compute.mjs --owner dev-carol
+ *   node scripts/seed-active-now-compute.mjs --owner dev-carol --viewer dev-frank
+ *
+ * Each box is also registered as explicitly SHARED with `--viewer` (default
+ * dev-frank, matching the main seed's default), via the same fixture route's
+ * `sharedWith` field. Without it the compute authority still discloses the
+ * nodes' EXISTENCE to a non-owner viewer, but caps them at 'summary'
+ * (compute-capability-sessions.ts's `directAccess` used to be owner-only) —
+ * so the terminal card rendered with no lines/badge/footer even though the
+ * work-graph sharing grant itself said 'details'. `.share()` is the source's
+ * own, independent confirmation that this named viewer is real, mirroring
+ * the conversation/document adapters' real-membership checks.
  *
  * TWO boxes, not one. The seeded event also declares a `projectId`
  * ("WORK-144 · Coverage"), and the reducer that turns a cloud-compute event
@@ -59,6 +69,7 @@ function flag(name, fallback) {
   return index < 0 ? fallback : process.argv[index + 1];
 }
 const OWNER = flag('owner', 'dev-connor');
+const VIEWER = flag('viewer', 'dev-frank');
 // Must match SERVICE_AUTH_SECRET (or WORK_GRAPH_SERVICE_AUTH_SECRET) on both
 // platform-api and the middleware — see Tiltfile's `agentcore-middleware`
 // resource and `platformApi.env.WORK_GRAPH_COMPUTE_SOURCE_URL` block.
@@ -75,7 +86,7 @@ const RESOURCES = [
 ];
 
 async function registerBox({ id, label }) {
-  const body = { id, ownerId: OWNER, label };
+  const body = { id, ownerId: OWNER, label, sharedWith: [VIEWER] };
   const response = await fetch(`${MIDDLEWARE_URL}/internal/work-graph/compute-capabilities/fixtures/register-box`, {
     method: 'POST',
     headers: {
@@ -96,9 +107,9 @@ async function registerBox({ id, label }) {
 async function main() {
   for (const resource of RESOURCES) {
     const box = await registerBox(resource);
-    console.log(`Registered compute box ${box.id} (owner ${box.ownerId}, status ${box.status}) on ${MIDDLEWARE_URL}.`);
+    console.log(`Registered compute box ${box.id} (owner ${box.ownerId}, status ${box.status}, shared with ${VIEWER}) on ${MIDDLEWARE_URL}.`);
   }
-  console.log('platform-api can now honestly disclose the "Coverage checks" terminal + project nodes for these ids.');
+  console.log('platform-api can now honestly disclose the "Coverage checks" terminal + project nodes at \'details\' for this viewer.');
 }
 
 main().then(
