@@ -23,6 +23,11 @@ backlog priorities.
   "Shipped after the doc" table for commit SHAs). Remaining open
   items are cross-repo (platform-api C1, C2) or build-hardening
   notes (D1, D2 — operator-gated CI / runbook work).
+- **Active Now (2026-09-21):** `docs/design/active-now/README.md` top
+  section. Both Codex prototypes render in the real app; pins
+  ui-components 2.337.0 / realtime-modules 0.76.0; seed with
+  `node scripts/seed-active-now-scenario.mjs [--variant failed]`; audit
+  with `/loop 30m /active-now-audit`.
 - **Hub backlog:** agent-hub task IDs 963–1171 cover the multi-node
   sprint, audit closure, and recent self-driven test-coverage +
   ui-components migration work. hub#1074/#1076 remain blocked
