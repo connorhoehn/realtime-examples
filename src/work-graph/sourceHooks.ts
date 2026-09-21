@@ -3,6 +3,8 @@ import type { ChatMessage } from '@connorhoehn/realtime-modules/chat';
 import type { AuthenticatedWorkEvent } from '@connorhoehn/realtime-modules/work-graph';
 import { mapConversation, type ConversationRelatedResource } from './sources/mapConversation';
 import { mapDocument } from './sources/mapDocument';
+import { mapPipeline, type PipelineRunLifecycle } from './sources/mapPipeline';
+import { GatewayPipelineRunLedger } from './pipelineRuns';
 import {
   GatewayWorkGraphSourcePublisher,
   type WorkGraphSourcePublisherLogger,
@@ -28,7 +30,7 @@ export interface GatewayWorkGraphIdentityResolver {
 }
 
 export interface GatewayWorkGraphHookFailure {
-  transition: 'conversation-message' | 'conversation-membership' | 'document-revision' | 'document-deletion';
+  transition: 'conversation-message' | 'conversation-membership' | 'document-revision' | 'document-deletion' | 'pipeline-run';
   reason: string;
   resourceId: string;
   error?: unknown;
@@ -45,6 +47,8 @@ export interface GatewayWorkGraphHooksOptions {
    */
   resolveConversationRelatedResource?: (message: ChatMessage) => Promise<ConversationRelatedResource | undefined>;
   onFailure?: (failure: GatewayWorkGraphHookFailure) => void;
+  /** Shared with the pipeline hooks; a private one is created when omitted. */
+  pipelineRuns?: GatewayPipelineRunLedger;
 }
 
 export class WorkGraphSourceTransitionDeniedError extends Error {
@@ -87,13 +91,74 @@ interface DocumentAttribution {
   sourceSequence: string;
   occurredAt: string;
   identity: GatewayWorkGraphIdentity;
+  /** Set only when a run declared this document as one of its outputs. */
+  producedByRunId?: string;
+}
+
+/** The gateway-published revisions of a document, newest last. */
+const PUBLISHED_REVISION_HISTORY = 20;
+
+/** Maps the gateway's own pipeline wire events onto source lifecycle names. */
+const PIPELINE_LIFECYCLE: ReadonlyMap<string, PipelineRunLifecycle> = new Map([
+  ['pipeline.run.started', 'started'],
+  ['pipeline.run.waiting', 'waiting'],
+  ['pipeline.run.completed', 'completed'],
+  ['pipeline.run.failed', 'failed'],
+  ['pipeline.run.cancelled', 'cancelled'],
+]);
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => text(item)) : [];
+}
+
+function attemptNumber(value: unknown): number {
+  return Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : 0;
 }
 
 export class GatewayWorkGraphSourceHooks {
   private readonly now: () => Date;
+  /** Revisions this gateway has actually published, per document. */
+  private readonly publishedRevisions = new Map<string, string[]>();
+
+  readonly pipelineRuns: GatewayPipelineRunLedger;
+
+  private resolveRelatedResource?: (message: ChatMessage) => Promise<ConversationRelatedResource | undefined>;
 
   constructor(private readonly options: GatewayWorkGraphHooksOptions) {
     this.now = options.now ?? (() => new Date());
+    this.pipelineRuns = options.pipelineRuns ?? new GatewayPipelineRunLedger();
+    this.resolveRelatedResource = options.resolveConversationRelatedResource;
+  }
+
+  /**
+   * Installs the server-owned resolver after construction, for wiring orders
+   * where the document metadata store is built after the hooks.
+   */
+  setConversationRelatedResourceResolver(
+    resolver: (message: ChatMessage) => Promise<ConversationRelatedResource | undefined>,
+  ): void {
+    this.resolveRelatedResource = resolver;
+  }
+
+  /**
+   * True when the gateway itself published this revision of this document.
+   * A revision id a client merely claims is not evidence of anything, so a
+   * message reference is only versioned when it names one of these.
+   */
+  hasPublishedRevision(documentId: string, revision: string): boolean {
+    return this.publishedRevisions.get(documentId)?.includes(revision) === true;
+  }
+
+  private rememberRevision(documentId: string, revision: string): void {
+    const history = this.publishedRevisions.get(documentId) ?? [];
+    if (history.includes(revision)) return;
+    history.push(revision);
+    if (history.length > PUBLISHED_REVISION_HISTORY) history.shift();
+    this.publishedRevisions.set(documentId, history);
+    if (this.publishedRevisions.size > 1_000) {
+      const oldest = this.publishedRevisions.keys().next();
+      if (!oldest.done && oldest.value !== documentId) this.publishedRevisions.delete(oldest.value);
+    }
   }
 
   private fail(failure: GatewayWorkGraphHookFailure): void {
@@ -153,7 +218,7 @@ export class GatewayWorkGraphSourceHooks {
       this.fail({ transition: 'conversation-message', reason, resourceId: message.channel });
       throw new WorkGraphSourceTransitionDeniedError(reason);
     }
-    const relatedResource = await this.options.resolveConversationRelatedResource?.(message);
+    const relatedResource = await this.resolveRelatedResource?.(message);
     const mapped = mapConversation({
       kind: 'message-persisted',
       messageId: message.id,
@@ -207,6 +272,10 @@ export class GatewayWorkGraphSourceHooks {
   }
 
   async onDocumentRevisionSaved(attribution: DocumentAttribution): Promise<void> {
+    // Provenance, not coincidence: the run id is attached only when a run
+    // this gateway started declared this document among its own outputs.
+    const producedByRunId = attribution.producedByRunId
+      ?? this.pipelineRuns.runForArtifact(attribution.documentId)?.runId;
     const mapped = mapDocument({
       kind: 'revision-saved',
       documentId: attribution.documentId,
@@ -215,12 +284,57 @@ export class GatewayWorkGraphSourceHooks {
       occurredAt: attribution.occurredAt,
       attributedSubject: attribution.identity.sourceSubject,
       attributedActorId: attribution.identity.actorId,
+      ...(text(producedByRunId) ? { producedByRunId } : {}),
     }, this.context(attribution.identity));
     if (!mapped.supported) {
       this.fail({ transition: 'document-revision', reason: mapped.reason, resourceId: attribution.documentId });
       throw new WorkGraphSourceTransitionDeniedError(mapped.reason);
     }
     await this.publish(mapped.event as AuthenticatedWorkEvent, 'document-revision', attribution.documentId);
+    this.rememberRevision(attribution.documentId, attribution.revisionId);
+  }
+
+  /**
+   * Publishes a run lifecycle transition. The actor comes from the ledger
+   * entry captured at the authenticated trigger, never from the event payload.
+   */
+  async onPipelineRunTransition(input: {
+    runId: string;
+    lifecycle: PipelineRunLifecycle;
+    occurredAt?: string;
+    attempt?: number;
+    artifactIds?: readonly string[];
+    safeLabel?: string;
+  }): Promise<void> {
+    const run = this.pipelineRuns.get(input.runId);
+    if (!run) {
+      // A run this gateway did not start has no authenticated actor here. It
+      // is the executing service's event to publish, not ours to invent.
+      this.fail({ transition: 'pipeline-run', reason: 'run-not-attributed', resourceId: input.runId });
+      return;
+    }
+    const attempt = input.attempt ?? run.attempt;
+    const artifactIds = [...new Set([...run.artifactIds, ...(input.artifactIds ?? [])])];
+    // Redeliveries of the same transition are dropped before they reach the
+    // outbox; the event id would dedupe downstream anyway.
+    if (!this.pipelineRuns.claimTransition(input.runId, `${attempt}:${input.lifecycle}`)) return;
+    const mapped = mapPipeline({
+      kind: 'run-lifecycle',
+      lifecycle: input.lifecycle,
+      pipelineId: run.pipelineId,
+      runId: run.runId,
+      attempt,
+      occurredAt: input.occurredAt ?? this.now().toISOString(),
+      attributedSubject: run.identity.sourceSubject,
+      attributedActorId: run.identity.actorId,
+      ...(artifactIds.length > 0 ? { artifactIds } : {}),
+      ...(text(input.safeLabel) ? { safeLabel: input.safeLabel } : {}),
+    }, this.context(run.identity));
+    if (!mapped.supported) {
+      this.fail({ transition: 'pipeline-run', reason: mapped.reason, resourceId: input.runId });
+      throw new WorkGraphSourceTransitionDeniedError(mapped.reason);
+    }
+    await this.publish(mapped.event as AuthenticatedWorkEvent, 'pipeline-run', input.runId);
   }
 
   async onDocumentDeleted(input: { documentId: string; clientId: string; occurredAt?: string }): Promise<void> {
@@ -315,6 +429,76 @@ export class GatewayWorkGraphSourceHooks {
     chatService.__workGraphSourceHooksAttached = true;
   }
 
+  /**
+   * Binds the authenticated triggering identity to each run this gateway
+   * starts. Nothing is published here: a trigger is a request, and the run
+   * only exists once the executor says it started.
+   */
+  attachPipelineService(pipelineService: any): void {
+    if (pipelineService.__workGraphSourceHooksAttached) return;
+    if (typeof pipelineService.handleTrigger !== 'function' || typeof pipelineService._invokeTrigger !== 'function') {
+      throw new Error('GatewayWorkGraphSourceHooks: PipelineService trigger methods are required');
+    }
+    const ledger = this.pipelineRuns;
+    const originalTrigger = pipelineService.handleTrigger.bind(pipelineService);
+    pipelineService.handleTrigger = async (clientId: string, data: any): Promise<void> => {
+      const identity = await this.options.identities.resolveClient(clientId);
+      if (!identity) return originalTrigger(clientId, data);
+      // Async-local so a concurrent trigger from another connection cannot
+      // pick up this actor: the store follows this call's await chain only.
+      return ledger.withTriggerIdentity(identity, () => originalTrigger(clientId, data));
+    };
+
+    const originalInvoke = pipelineService._invokeTrigger.bind(pipelineService);
+    pipelineService._invokeTrigger = async (input: any): Promise<{ runId: string | undefined }> => {
+      const result = await originalInvoke(input);
+      const identity = ledger.currentTriggerIdentity();
+      const pipelineId = typeof input?.pipelineId === 'string' ? input.pipelineId : '';
+      // A webhook trigger has no authenticated connection, so it is left
+      // unattributed rather than credited to whoever the body names.
+      if (identity && text(result?.runId) && text(pipelineId)) {
+        ledger.register(pipelineId, result.runId as string, identity);
+      }
+      return result;
+    };
+    pipelineService.__workGraphSourceHooksAttached = true;
+  }
+
+  /**
+   * Observes run lifecycle on the bridge's single observability fan-out
+   * (`pipeline:all`), so a run publishes one work event per transition no
+   * matter how many subscriber channels it also reaches.
+   */
+  attachPipelineBridge(pipelineService: any): void {
+    if (pipelineService.__workGraphPipelineBridgeAttached) return;
+    if (typeof pipelineService.emitEvent !== 'function') {
+      throw new Error('GatewayWorkGraphSourceHooks: PipelineService.emitEvent is required');
+    }
+    const original = pipelineService.emitEvent.bind(pipelineService);
+    pipelineService.emitEvent = async (channel: string, eventType: string, payload: any, envelope?: unknown): Promise<unknown> => {
+      const result = await original(channel, eventType, payload, envelope);
+      if (channel !== 'pipeline:all') return result;
+      const lifecycle = PIPELINE_LIFECYCLE.get(eventType);
+      const runId = payload?.runId;
+      if (!lifecycle || !text(runId)) return result;
+      const artifactIds = stringList(payload?.artifactIds);
+      if (artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
+      try {
+        await this.onPipelineRunTransition({
+          runId,
+          lifecycle,
+          attempt: attemptNumber(payload?.attempt),
+          ...(text(payload?.occurredAt) ? { occurredAt: payload.occurredAt } : {}),
+          ...(artifactIds.length > 0 ? { artifactIds } : {}),
+        });
+      } catch {
+        // The run itself is unaffected; the failure was already recorded.
+      }
+      return result;
+    };
+    pipelineService.__workGraphPipelineBridgeAttached = true;
+  }
+
   attachCrdtService(crdtService: any): void {
     if (crdtService.__workGraphSourceHooksAttached) return;
     if (typeof crdtService.handleUpdate !== 'function' || typeof crdtService.handleAction !== 'function'
@@ -381,4 +565,63 @@ export class GatewayWorkGraphSourceHooks {
     };
     crdtService.__workGraphSourceHooksAttached = true;
   }
+}
+
+/** The gateway's own document metadata, the authority for a document edge. */
+export interface GatewayDocumentDirectory {
+  getDocument(documentId: string): Promise<{ channel?: string | null } | null | undefined>;
+}
+
+function claimedDocumentReference(metadata: unknown): { documentId: string; revisionId?: string } | null {
+  if (metadata === null || typeof metadata !== 'object') return null;
+  const record = metadata as Record<string, unknown>;
+  const nested = record.reference !== null && typeof record.reference === 'object'
+    ? record.reference as Record<string, unknown>
+    : {};
+  const documentId = text(record.documentId) ? record.documentId : (text(nested.documentId) ? nested.documentId : null);
+  if (!documentId || !/^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,127}$/.test(documentId)) return null;
+  const revisionId = text(record.revisionId) ? record.revisionId : (text(nested.revisionId) ? nested.revisionId : undefined);
+  return revisionId ? { documentId, revisionId } : { documentId };
+}
+
+/**
+ * Turns a message's claimed document reference into a `discussed` edge, or
+ * into nothing.
+ *
+ * The claim is a hint from a browser, so it is not the authority for anything:
+ * the document has to exist in the gateway's own metadata and belong to the
+ * very conversation the message was persisted in — chat already verified the
+ * sender's membership of that conversation, which is what makes the edge
+ * disclosable. A version is attached only when it names a revision this
+ * gateway itself published. An anchor (a slide or block within the revision)
+ * is deliberately never attached: the source contract carries no anchor, and
+ * writing v2 references is not the gateway's job.
+ */
+export function createDocumentReferenceResolver(options: {
+  documents: GatewayDocumentDirectory;
+  hooks: Pick<GatewayWorkGraphSourceHooks, 'hasPublishedRevision'>;
+  logger?: WorkGraphSourcePublisherLogger;
+}): (message: ChatMessage) => Promise<ConversationRelatedResource | undefined> {
+  return async (message: ChatMessage): Promise<ConversationRelatedResource | undefined> => {
+    const claim = claimedDocumentReference(message.metadata);
+    if (!claim || !text(message.channel)) return undefined;
+    let document: { channel?: string | null } | null | undefined;
+    try {
+      document = await options.documents.getDocument(claim.documentId);
+    } catch (error) {
+      options.logger?.warn?.('work graph document reference lookup failed', {
+        documentId: claim.documentId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return undefined;
+    }
+    if (!document || document.channel !== message.channel) return undefined;
+    const versioned = claim.revisionId !== undefined
+      && options.hooks.hasPublishedRevision(claim.documentId, claim.revisionId);
+    return {
+      source: 'document',
+      resourceId: claim.documentId,
+      ...(versioned ? { resourceVersion: claim.revisionId as string } : {}),
+    };
+  };
 }

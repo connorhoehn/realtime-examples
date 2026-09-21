@@ -202,7 +202,11 @@ import {
     WorkGraphSubscriptionService,
 } from './work-graph';
 import { GatewayWorkGraphSourcePublisher } from './work-graph/sourcePublisher';
-import { GatewayWorkGraphSourceHooks, type GatewayWorkGraphIdentity } from './work-graph/sourceHooks';
+import {
+    createDocumentReferenceResolver,
+    GatewayWorkGraphSourceHooks,
+    type GatewayWorkGraphIdentity,
+} from './work-graph/sourceHooks';
 import { DdbWorkGraphSourceOutbox } from './work-graph/sourceOutbox';
 
 // Middleware
@@ -1391,6 +1395,18 @@ class DistributedWebSocketServer {
             });
             const sourceHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
             sourceHooks?.attachCrdtService(crdtService);
+            // A message's document reference becomes a `discussed` edge only
+            // after the gateway's own metadata confirms the document belongs
+            // to that very conversation. The browser's claim is never enough.
+            if (sourceHooks && typeof (metadataStore as any)?.getDocument === 'function') {
+                sourceHooks.setConversationRelatedResourceResolver(createDocumentReferenceResolver({
+                    documents: metadataStore as any,
+                    hooks: sourceHooks,
+                    logger: {
+                        warn: (message, fields) => this.logger.warn(fields ?? {}, message),
+                    },
+                }));
+            }
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');
         }
@@ -2032,6 +2048,17 @@ class DistributedWebSocketServer {
         // This connects trigger / cancel / resolveApproval / getRun / getHistory to
         // real platform-api DC PipelineModule over HTTP instead of the dev mocks.
         wirePlatformApiPipelineClient(pipelineService, { logger: this.logger });
+
+        // Active now provenance: bind the authenticated trigger actor to each
+        // run, then publish its lifecycle as work events. Attached before the
+        // bridge starts so no transition is observed unattributed.
+        {
+            const workGraphHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
+            if (workGraphHooks) {
+                workGraphHooks.attachPipelineService(pipelineService);
+                workGraphHooks.attachPipelineBridge(pipelineService);
+            }
+        }
 
         this.logger.info('✅ Pipeline service initialized');
 
