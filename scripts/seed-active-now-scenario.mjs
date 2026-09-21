@@ -133,6 +133,7 @@ const R = {
   releasePlan: `active-now-${localDay}-release-plan`,
   pipeline: 'active-now-presentation-agent',
   run: `active-now-${localDay}-run-9`,
+  suggestRun: `active-now-${localDay}-run-8`,
   project: `active-now-${localDay}-work-144`,
   box: `active-now-${localDay}-cloud-terminal`,
 };
@@ -146,6 +147,8 @@ const T = {
   deckV1: localTime('09:27'),
   deckV2: localTime('09:31'),
   runStart: localTime('09:33'),
+  suggestStart: localTime('09:38'),
+  suggestEnd: localTime('09:39'),
 };
 
 /** A fresh lease needs a recent observation; the agent and terminal are live. */
@@ -341,8 +344,12 @@ function seedConversation(runId) {
         return;
       }
       if (message.action === 'history' || message.type === 'history') {
+        // All four lines or none. Sending only the missing ones would append
+        // them after whatever is already there, and the thread's order is the
+        // point. The card points at one run in both variants, so switching
+        // variants changes what that run says about itself, not the thread.
         const existing = new Set((message.messages || []).map((item) => item.message));
-        const pending = script.filter((line) => !existing.has(line.text));
+        const pending = script.some((line) => existing.has(line.text)) ? [] : script;
         if (pending.length === 0) return finish();
         for (const [index, line] of pending.entries()) {
           setTimeout(() => {
@@ -351,7 +358,7 @@ function seedConversation(runId) {
               ...(line.metadata ? { metadata: line.metadata } : {}),
             }));
             sent += 1;
-            if (sent === pending.length) setTimeout(() => finish(), 800);
+            if (sent === pending.length) setTimeout(() => finish(), 900);
           }, index * 250);
         }
       }
@@ -458,6 +465,53 @@ async function main() {
   });
 
   const failed = VARIANT === 'failed';
+
+  // The earlier `/doc` run: it finished, and what it left behind is a proposal
+  // in the document rather than an applied edit. `apply.mode: 'suggest'` with
+  // a suggestion key and a count is exactly what a real document-agent run
+  // writes, and it is what the card reads to say "3 changes suggested" and to
+  // offer Accept and Reject against a run that can record the verdict.
+  //
+  // It is the SAME run in both variants, so the card never has to be replaced
+  // and the thread keeps its order: only the run's own outcome differs.
+  const suggestionKey = `${OWNER}@${localDay}`;
+  await ddb.send(new PutCommand({
+    TableName: table('pipeline-runs'),
+    Item: {
+      pipelineId: R.pipeline,
+      runId: R.suggestRun,
+      status: failed ? 'failed' : 'completed',
+      triggeredBy: OWNER,
+      organizationId: ORG,
+      triggerType: 'manual',
+      startedAt: T.suggestStart,
+      completedAt: T.suggestEnd,
+      lastEventAt: T.suggestEnd,
+      ...(failed ? { error: 'apply: Slides tool timed out after 120s' } : {}),
+      stepsSummary: {
+        plan: { status: 'completed', startedAt: T.suggestStart, completedAt: T.suggestEnd },
+        apply: failed
+          ? {
+            status: 'failed',
+            startedAt: T.suggestStart,
+            completedAt: T.suggestEnd,
+            error: 'Slides tool timed out after 120s',
+          }
+          : {
+            status: 'completed',
+            startedAt: T.suggestStart,
+            completedAt: T.suggestEnd,
+            output: {
+              mode: 'suggest',
+              suggestionKey,
+              applied: 3,
+              documentId: R.deck,
+            },
+          },
+      },
+    },
+  }));
+
   const runObservedAt = recent(1);
   await ddb.send(new PutCommand({
     TableName: table('pipeline-runs'),
@@ -579,8 +633,8 @@ async function main() {
   const snapshot = await api(VIEWER, `${graphPath}&schemaVersion=2`
     + `&windowStart=${encodeURIComponent(windowStart)}`
     + `&windowEnd=${encodeURIComponent(windowEnd)}&mode=live`);
-  await seedConversation(R.run);
-  console.log(`Seeded Connor's side of ${dmChannel(OWNER, VIEWER)} (4 messages, sent once).`);
+  await seedConversation(R.suggestRun);
+  console.log(`Connor's side of ${dmChannel(OWNER, VIEWER)} is in place (4 messages, written once; clear the channel to rewrite them).`);
 
   const withheld = (snapshot.sources || []).filter((item) => item.health !== 'available');
   const missingCompute = !graph.nodes.some((item) => item.kind === 'terminal');
