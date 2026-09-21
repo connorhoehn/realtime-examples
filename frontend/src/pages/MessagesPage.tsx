@@ -139,9 +139,10 @@ import { ActiveWorkGraphPanel } from '../work-graph/WorkGraphPanel';
 import { WorkGraphWorkspaceProvider, useWorkGraphWorkspace } from '../work-graph/workspace';
 import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-graph/api';
-import { workGraphPanelRef } from '../chat/workGraphPanel';
+import { parseWorkGraphPanel, workGraphFullPagePath, workGraphPanelRef } from '../chat/workGraphPanel';
 import { MessageWorkReferences } from '../work-graph/MessageWorkReferences';
 import { authorizedOpenCapability, workGraphDrilldownDestination } from '../work-graph/drilldowns';
+import { formatWorkReferenceLabel } from '../work-graph/references';
 import type { WorkReference, WorkReferenceResolution } from '../work-graph/contracts';
 
 /**
@@ -924,6 +925,10 @@ function MessagesPageBody() {
   const [consumedJump, setConsumedJump] = useState<string | null>(null);
   useEffect(() => {
     if (!activeChannel) return;
+    // Only while this page still owns the address bar. The page stays mounted
+    // for a moment after a navigation away — the graph's pop-out, say — and
+    // without this it dragged the reader straight back to the conversation.
+    if (!location.pathname.startsWith('/social/chat')) return;
     const wanted = conversationPath(activeChannel, identity.userId);
     // `?dm=` / `?channel=` were the request; the path is now the answer, so
     // they do not travel along (the clear below would otherwise race this).
@@ -1930,7 +1935,23 @@ function MessagesPageBody() {
     [privateRuns, activeChannel],
   );
 
-  const postOutcome = useCallback((outcome: ChatCommandOutcome, content: string, extra?: Record<string, unknown>): boolean => {
+  // The conversation as it is NOW, for callbacks that were created while a
+  // different one was open. A command resolves after an await, and `chat.send`
+  // posts wherever the hook is currently joined.
+  const activeChannelRef = useRef(activeChannel);
+  activeChannelRef.current = activeChannel;
+
+  const postOutcome = useCallback((
+    outcome: ChatCommandOutcome,
+    content: string,
+    extra?: Record<string, unknown>,
+    /** Where the command was typed. A different conversation now means refuse. */
+    channel?: string | null,
+  ): boolean => {
+    // A slash command can take seconds. Posting its outcome into whatever
+    // thread the reader moved to meanwhile puts someone's words in the wrong
+    // conversation — so the outcome is dropped and the draft is kept instead.
+    if (channel !== undefined && channel !== activeChannelRef.current) return false;
     switch (outcome.kind) {
       case 'run':
         if (outcome.visibility === 'private' && activeChannel) {
@@ -1956,9 +1977,17 @@ function MessagesPageBody() {
     }
   }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
 
-  const sendAndRefresh = useCallback((content: string, extra?: Record<string, unknown>, command?: { trigger: string; argument?: ComposerArgumentItem }) => {
-    const outboundExtra = workGraphWorkspace.pendingReferences.length > 0
-      ? { ...(extra ?? {}), workReferences: workGraphWorkspace.pendingReferences }
+  const sendAndRefresh = useCallback((
+    content: string,
+    extra?: Record<string, unknown>,
+    command?: { trigger: string; argument?: ComposerArgumentItem },
+  ): void | boolean | Promise<boolean> => {
+    // Captured, not read later: everything below belongs to the conversation
+    // this was typed in, including the references it carries.
+    const channel = activeChannel;
+    const sentReferences = workGraphWorkspace.pendingReferences;
+    const outboundExtra = sentReferences.length > 0
+      ? { ...(extra ?? {}), workReferences: sentReferences }
       : extra;
     const parsed = parseChatCommand(content, commands);
     if (parsed) {
@@ -1971,19 +2000,32 @@ function MessagesPageBody() {
       // for why a menu pick and a mention pick otherwise land differently.
       const argument = command?.argument
         ?? commandArgumentFromMessageDocuments(parsed.argumentText, outboundExtra?.documents as Array<{ id: string; label: string }> | undefined);
-      void runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
+      // Returned, not fired and forgotten. The composer keeps the draft and
+      // its attachments until this resolves, so a command that fails — or one
+      // whose conversation the reader has left — does not clear the box with
+      // nothing to show for it.
+      return runCommand(content, { ...commandScopeCtx, ...(argument ? { argument } : {}) })
         .then((outcome) => {
-          if (outcome && postOutcome(outcome, content, outboundExtra)) workGraphWorkspace.clearReferences(activeChannel, workGraphWorkspace.pendingReferences);
+          if (!outcome) return false;
+          // Two different questions: did the command RUN (the composer may
+          // clear), and did it post a message (the references rode along).
+          // `/open` runs and posts nothing, and must still clear the draft.
+          if (postOutcome(outcome, content, outboundExtra, channel)) {
+            workGraphWorkspace.clearReferences(channel, sentReferences);
+          }
+          return channel === activeChannelRef.current;
         })
-        .catch((err: unknown) => toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 }));
-      return;
+        .catch((err: unknown) => {
+          toast(err instanceof Error ? err.message : 'That command failed', { type: 'error', durationMs: 6000 });
+          return false;
+        });
     }
     // The quote rides `metadata.replyTo`, which DdbChatStore persists and
     // replays verbatim — so a reply keeps its context through history and a
     // reload, with no second store to reconcile.
     chat.send(content, replyTo ? { ...(outboundExtra ?? {}), replyTo } : outboundExtra);
-    workGraphWorkspace.clearReferences(activeChannel, workGraphWorkspace.pendingReferences);
-    workGraphWorkspace.clearReply(activeChannel ?? '', replyTo);
+    workGraphWorkspace.clearReferences(channel, sentReferences);
+    workGraphWorkspace.clearReply(channel ?? '', replyTo);
     window.setTimeout(refresh, 800);
   }, [chat, refresh, replyTo, commands, runCommand, commandScopeCtx, postOutcome, toast, workGraphWorkspace, activeChannel]);
 
@@ -2593,6 +2635,25 @@ function MessagesPageBody() {
       return next;
     });
   }, [setSearchParams]);
+  // Pop-out is the OTHER gesture: expanding keeps the page (rail stays, chat
+  // hides behind "Show chat"), while this leaves for the standalone route and
+  // carries the thread it left so Close can come back to it.
+  const popOutWorkGraph = useCallback((panel: ChatSidePanelRef) => {
+    const state = parseWorkGraphPanel(panel);
+    if (!state) return;
+    navigate(workGraphFullPagePath(
+      state,
+      searchParams,
+      activeChannel ? conversationPath(activeChannel, identity.userId) : null,
+    ));
+  }, [activeChannel, identity.userId, navigate, searchParams]);
+  // A node selected in the graph opens the details pane as a fourth column, so
+  // the activity pane needs room for BOTH: ~480px of canvas plus the ~340px
+  // pane. Chat is the pane that gives first, which is what the split's own
+  // primary minimum already expresses.
+  const workGraphPaneOpen = !!sidePanel
+    && sidePanel.kind === 'work-graph'
+    && !!parseWorkGraphPanel(sidePanel)?.selection;
 
   // Closing the board, or swapping it for a written document, puts the thread
   // back. Without this a page document would inherit a whiteboard's full
@@ -2630,12 +2691,61 @@ function MessagesPageBody() {
             : sidePanel.kind === 'pipeline'
               ? (p) => { const path = pipelinePanelFullPagePath(p); if (path) navigate(path); }
               : sidePanel.kind === 'work-graph'
-                ? toggleWorkGraphExpanded
+                ? popOutWorkGraph
               : undefined
       }
       data-testid="chat-side-panel"
     />
   ) : null;
+
+  /**
+   * Clicking a person in Active Now is "let me look at THEIR work and talk to
+   * THEM about it" — so the graph opens beside an explicit one-to-one DM with
+   * that person, not beside whichever conversation happened to be open. A work
+   * card opened from a thread keeps its own conversation; that path never comes
+   * through here.
+   */
+  const openPersonWorkGraph = useCallback(async (userId: string) => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const panel = workGraphPanelRef({
+      personId: userId,
+      day: localCalendarDay(timezone),
+      timezone,
+    });
+    if (userId === identity.userId) { openSidePanel(panel); return; }
+    const channel = await dmChatChannelFor([identity.userId, userId]);
+    // Same refusal as the picker: a conversation whose membership cannot be
+    // read back out of its name delivers nothing, silently.
+    if (isHashedDmGroupChannel(channel)) { openSidePanel(panel); return; }
+    setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: [identity.userId, userId] }));
+    // The panel waits for the conversation to reach the path. Writing both at
+    // once loses the panel: the effect that puts a conversation in the path
+    // replaces the search with the one the router last committed, which was
+    // taken before the panel was added to it.
+    pendingWorkGraphPanel.current = { channel, panel };
+    handleSelect(channel);
+  }, [handleSelect, identity.userId, openSidePanel]);
+
+  /**
+   * The graph panel, written once the conversation it belongs beside has
+   * actually reached the path.
+   *
+   * Both halves at once does not work. The effect that writes a conversation
+   * into the path replaces the search with the one the router last committed,
+   * which was taken before the panel was added — so the panel is opened here,
+   * as one explicit navigation, after that has settled.
+   */
+  const pendingWorkGraphPanel = useRef<{ channel: string; panel: ChatSidePanelRef } | null>(null);
+  useEffect(() => {
+    const pending = pendingWorkGraphPanel.current;
+    if (!pending || !activeChannel || pending.channel !== activeChannel) return;
+    if (location.pathname !== conversationPath(activeChannel, identity.userId)) return;
+    pendingWorkGraphPanel.current = null;
+    navigate(
+      { pathname: location.pathname, search: `?${sidePanelToSearch(pending.panel, new URLSearchParams())}` },
+      { replace: true },
+    );
+  }, [activeChannel, identity.userId, location.pathname, navigate]);
 
   const selectMessageWorkReference = useCallback((reference: WorkReference) => {
     openSidePanel(workGraphPanelRef({
@@ -2768,14 +2878,11 @@ function MessagesPageBody() {
                   people={activeNow}
                   emptyLabel="Nobody is sharing work or online right now."
                   maxVisible={8}
-                  onSelectPerson={(userId) => {
-                    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-                    openSidePanel(workGraphPanelRef({
-                      personId: userId,
-                      day: localCalendarDay(timezone),
-                      timezone,
-                    }));
-                  }}
+                  onSelectPerson={(userId) => { void openPersonWorkGraph(userId); }}
+                  // The tile and its work glyph are the same gesture here:
+                  // looking at someone's shared work and talking to them about
+                  // it is one act, so both open the DM and the graph together.
+                  onSelectSharedWork={(userId) => { void openPersonWorkGraph(userId); }}
                   data-testid="rail-active-now"
                 />}
               </div>
@@ -2906,7 +3013,11 @@ function MessagesPageBody() {
             // keeps its desktop bar and the Library button walks off the right
             // edge of the pane. Measured, not guessed — 847px fits, 740px
             // clips. So a whiteboard gets a floor a document does not need.
-            minSecondaryPx={sidePanelIsWhiteboard ? 820 : 420}
+            minSecondaryPx={sidePanelIsWhiteboard
+              ? 820
+              : sidePanel?.kind === 'work-graph'
+                ? (workGraphPaneOpen ? 820 : 480)
+                : 420}
             primary={
           <>
                 {/* The audience has to be TOLD.
@@ -3398,17 +3509,28 @@ function MessagesPageBody() {
                           // pill under it. Offered only where documents exist.
                           toolbarExtras={(docsDomain || workGraphWorkspace.pendingReferences.length > 0) ? (
                             <>
-                              {workGraphWorkspace.pendingReferences.length > 0 && (
-                                <Button
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() => workGraphWorkspace.clearReferences()}
-                                  title="Remove work references from this draft"
-                                  data-testid="draft-work-references"
-                                >
-                                  {workGraphWorkspace.pendingReferences.length} work {workGraphWorkspace.pendingReferences.length === 1 ? 'reference' : 'references'}
-                                </Button>
-                              )}
+                              {/* One chip per reference, saying WHAT it points
+                                  at — "Sprint review · v2 · Slide 4" — rather
+                                  than a count. The labels are held locally
+                                  beside the reference; the reference itself
+                                  goes on the wire opaque, so each reader
+                                  resolves it against their own access. */}
+                              {workGraphWorkspace.pendingReferences.map((reference) => {
+                                const label = formatWorkReferenceLabel(workGraphWorkspace.referenceLabels(reference))
+                                  ?? 'Shared work item';
+                                return (
+                                  <Button
+                                    key={`${reference.personId}:${reference.target.kind}:${reference.target.id}`}
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => workGraphWorkspace.removeReference(reference)}
+                                    title={`Remove ${label} from this draft`}
+                                    data-testid="draft-work-reference"
+                                  >
+                                    {label}
+                                  </Button>
+                                );
+                              })}
                               {docsDomain && <IconButton
                                 aria-label="Share a document"
                                 title="Share a document"

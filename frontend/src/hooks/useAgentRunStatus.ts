@@ -13,7 +13,7 @@
 // The suggestion review (a run that SUGGESTED its edit and waits on a person)
 // rides through untouched: `suggestion` / `review` are the library's shapes.
 
-import { useCallback } from 'react';
+import { useCallback, useMemo } from 'react';
 import {
   usePipelineRunStatus,
   requestPipelineRun,
@@ -76,12 +76,35 @@ export type AgentRunReviewDecision = PipelineReviewDecision;
 export type AgentRunSuggestion = PipelineRunSuggestion;
 export type AgentRunRef = PipelineRunRef;
 
+/**
+ * What a failed run says when the pipeline reported no reason of its own.
+ *
+ * A failed card with a blank second line reads as though nothing happened; the
+ * badge alone ("Failed") does not tell the reader where to look. This names
+ * the state and points at the one place the actual reason lives — the run —
+ * and it is a fallback ONLY: a real `detail` or `details.error` always wins,
+ * because a specific failure beats a generic sentence every time.
+ */
+export const GENERATED_DOCUMENT_PIPELINES = new Set(['document-agent-edit', 'document-agent-review']);
+
+export function failedRunDetail(pipelineId: string | undefined): string {
+  return GENERATED_DOCUMENT_PIPELINES.has(pipelineId ?? '')
+    ? 'Generation failed · inspect run'
+    : 'Run failed · inspect run';
+}
+
 /** The card's shape from the library's: same phases, the result typed, the review kept. */
-export function toAgentRunStatus(status: PipelineRunStatus | undefined): AgentRunStatus | undefined {
+export function toAgentRunStatus(
+  status: PipelineRunStatus | undefined,
+  pipelineId?: string,
+): AgentRunStatus | undefined {
   if (!status) return undefined;
   const { result, ...rest } = status;
   const typed = agentRunResultFromMetadata(result);
-  return typed ? { ...rest, result: typed } : rest;
+  const card = typed ? { ...rest, result: typed } : rest;
+  return card.phase === 'failed' && !card.detail && !card.details?.error
+    ? { ...card, detail: failedRunDetail(pipelineId) }
+    : card;
 }
 
 /** Ask platform-api to run the document-agent-edit pipeline for `documentId`. */
@@ -120,7 +143,14 @@ export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string 
     ? { send: socket.sendMessage as PipelineRunTransport['send'], onMessage: socket.onMessage as PipelineRunTransport['onMessage'] }
     : null;
   const statusFor = usePipelineRunStatus(runs, { apiBaseUrl: PLATFORM_API_URL, idToken, transport, pipelineStepLabels: APP_PIPELINE_STEP_LABELS });
-  return useCallback((runId: string) => toAgentRunStatus(statusFor(runId)), [statusFor]);
+  const pipelineOf = useMemo(
+    () => new Map(runs.map((run) => [run.runId, run.pipelineId])),
+    [runs],
+  );
+  return useCallback(
+    (runId: string) => toAgentRunStatus(statusFor(runId), pipelineOf.get(runId)),
+    [pipelineOf, statusFor],
+  );
 }
 
 export default useAgentRunStatus;

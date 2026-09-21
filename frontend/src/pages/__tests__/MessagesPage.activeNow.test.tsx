@@ -1,0 +1,165 @@
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useWorkGraphWorkspace } from '../../work-graph/workspace';
+
+const h = vi.hoisted(() => ({
+  send: vi.fn(),
+  onSend: null as null | ((text: string, extra?: Record<string, unknown>, command?: unknown) => unknown),
+  runCommand: vi.fn(),
+  people: [
+    { userId: 'dev-carol', displayName: 'Carol Johnson', online: true },
+    { userId: 'dev-nora', displayName: 'Nora', online: true },
+  ],
+}));
+
+vi.mock('@connorhoehn/realtime-modules/client', () => ({
+  useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected', clientId: 'c1' }),
+  useGatewayOptional: () => null,
+  useChatReadReceipts: () => ({ receipts: [], enabled: false, reason: 'disabled', limit: 0, loading: false, markRead: vi.fn(), readersOf: () => [], readCountOf: () => 0, refresh: vi.fn() }),
+  useReactions: () => ({ reactions: [], react: vi.fn(), reactionsFor: () => [], unreact: vi.fn(), toggle: vi.fn() }),
+  usePins: () => ({ pins: [], pinnedIds: new Set(), pin: vi.fn(), unpin: vi.fn(), refresh: vi.fn(), isLoading: false }),
+  useCapabilities: () => ({ capabilities: {}, enabled: {}, isLoading: false }),
+  useFileUpload: () => ({ upload: vi.fn(), uploads: [], transfers: [], cancel: vi.fn(), cancelTransfer: vi.fn() }),
+  useAttachmentSrc: () => undefined,
+}));
+vi.mock('../../contexts/IdentityContext', () => ({ useIdentityContext: () => ({ userId: 'frank', displayName: 'Frank', idToken: 'tok' }) }));
+vi.mock('../../contexts/NotificationsContext', () => ({ useSharedNotifications: () => ({ notifications: [], markAsRead: vi.fn() }) }));
+vi.mock('../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => h.people }));
+vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConversations: () => ({ patchConversation: vi.fn(), conversations: [], loading: false, refresh: vi.fn() }) }));
+vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
+vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
+vi.mock('../../components/social/RichChatSurface', () => ({
+  RichChatSurface: (props: { channel: string; toolbarExtras?: unknown; onSend: (text: string, extra?: Record<string, unknown>, command?: unknown) => unknown }) => {
+    h.onSend = props.onSend;
+    const workspace = useWorkGraphWorkspace();
+    return (
+      <div data-testid="composer" data-channel={props.channel}>
+        {props.toolbarExtras as never}
+        <button onClick={() => workspace.addReference(
+          { version: 1, personId: 'dev-carol', day: '2026-09-21', timezone: 'UTC', target: { kind: 'node', id: 'deck', revisionId: 'v2', anchorId: 'slide-4' } },
+          undefined,
+          { title: 'Sprint review', revisionLabel: 'v2', anchorLabel: 'Slide 4' },
+        )}>
+          Add labelled reference
+        </button>
+        <button onClick={() => workspace.addReference(
+          { version: 1, personId: 'dev-carol', day: '2026-09-21', timezone: 'UTC', target: { kind: 'node', id: 'plain' } },
+        )}>
+          Add bare reference
+        </button>
+      </div>
+    );
+  },
+}));
+vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
+// The panel body owns an authenticated snapshot handshake and React Flow;
+// what is under test here is which conversation and which panel the URL names.
+vi.mock('../../work-graph/WorkGraphPanel', () => ({
+  ActiveWorkGraphPanel: ({ panel }: { panel: { id: string } }) => (
+    <div data-testid="work-graph-panel" data-person={panel.id} />
+  ),
+}));
+vi.mock('../../providers/DocumentsDomainProvider', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useDocumentsDomainOptional: () => ({ documents: [], presence: {}, createDocument: vi.fn() }),
+}));
+import MessagesPage from '../MessagesPage';
+
+function Location() {
+  const location = useLocation();
+  return <output data-testid="location">{`${location.pathname}${location.search}`}</output>;
+}
+
+function renderPage(entry = '/social/chat?channel=general') {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <Location />
+      <MessagesPage />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  h.send.mockReset();
+  h.runCommand.mockReset();
+  h.onSend = null;
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+  );
+});
+afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+describe('opening a person from Active Now', () => {
+  it('opens their graph beside an explicit one-to-one DM with that person', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('rail-active-now')).toBeInTheDocument());
+    const tile = await screen.findByTestId('rail-active-now-person-dev-carol');
+    fireEvent.click(tile);
+    await waitFor(() => {
+      const location = screen.getByTestId('location').textContent ?? '';
+      // The DM with Carol, not the channel that happened to be open.
+      expect(location).toContain('/social/chat/dm/dev-carol');
+      expect(location).toContain('panel=work-graph%3Adev-carol');
+    }, { timeout: 4000 });
+    await waitFor(
+      () => expect(screen.getByTestId('composer')).toHaveAttribute('data-channel', 'chat:dm:dev-carol:frank'),
+      { timeout: 4000 },
+    );
+  });
+
+  it('opens your own graph without starting a conversation with yourself', async () => {
+    h.people.push({ userId: 'frank', displayName: 'Frank', online: true });
+    try {
+      renderPage();
+      const tile = await screen.findByTestId('rail-active-now-person-frank');
+      fireEvent.click(tile);
+      await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('panel=work-graph%3Afrank'));
+      expect(screen.getByTestId('location').textContent).toContain('/social/chat/c/general');
+    } finally {
+      h.people.pop();
+    }
+  });
+});
+
+describe('the draft reference chip', () => {
+  it('names the revision and anchor it points at rather than a count', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
+    act(() => { screen.getByRole('button', { name: 'Add labelled reference' }).click(); });
+
+    const chip = await screen.findByTestId('draft-work-reference');
+    expect(chip).toHaveTextContent('Sprint review · v2 · Slide 4');
+    expect(chip).toHaveAttribute('title', 'Remove Sprint review · v2 · Slide 4 from this draft');
+
+    // A reference the snapshot could not label still says what kind of thing
+    // it is, rather than falling back to a number.
+    act(() => { screen.getByRole('button', { name: 'Add bare reference' }).click(); });
+    const chips = await screen.findAllByTestId('draft-work-reference');
+    expect(chips.map((item) => item.textContent)).toEqual(['Sprint review · v2 · Slide 4', 'Shared work item']);
+
+    // Each chip removes only itself.
+    act(() => { chips[0].click(); });
+    await waitFor(() => expect(screen.getAllByTestId('draft-work-reference')).toHaveLength(1));
+    expect(screen.getByTestId('draft-work-reference')).toHaveTextContent('Shared work item');
+  });
+
+  it('sends the reference opaque — the chip labels never ride the wire', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
+    act(() => { screen.getByRole('button', { name: 'Add labelled reference' }).click(); });
+    await screen.findByTestId('draft-work-reference');
+
+    act(() => { h.onSend!('take a look'); });
+    const [, metadata] = h.send.mock.calls[0];
+    const [reference] = (metadata as { workReferences: Array<Record<string, unknown>> }).workReferences;
+    expect(reference).toEqual({
+      version: 1,
+      personId: 'dev-carol',
+      day: '2026-09-21',
+      timezone: 'UTC',
+      target: { kind: 'node', id: 'deck', revisionId: 'v2', anchorId: 'slide-4' },
+    });
+    expect(JSON.stringify(metadata)).not.toContain('Sprint review');
+  });
+});
