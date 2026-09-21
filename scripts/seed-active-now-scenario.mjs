@@ -1,36 +1,38 @@
 #!/usr/bin/env node
 /**
  * Local demo only. Creates the Active Now prototype scenario as REAL source
- * records and REAL authenticated source events, then shares it with one
- * viewer through the normal grant API.
+ * records and REAL authenticated source events, then shares it through the
+ * normal grant API.
  *
  *   node scripts/seed-active-now-scenario.mjs
  *   node scripts/seed-active-now-scenario.mjs --variant failed
- *   node scripts/seed-active-now-scenario.mjs --owner dev-carol --viewer dev-frank
+ *   node scripts/seed-active-now-scenario.mjs --viewer dev-frank
+ *   node scripts/seed-active-now-scenario.mjs --viewers dev-carol,dev-eve
  *
  * Two efforts, exactly as the prototype shows them:
  *
- *   Sprint review   meeting "Planning sync" (08:30-09:00, recorded)
- *                     -> transcript "Transcript" (ready, 2 speakers, 1 action item)
- *                     -> agent run "Generate presentation" (Slides/Charts/Files)
- *                     -> artifact "Sprint review" v1 09:27, v2, pending v3
- *                   with "Release plan · rev 6 · 09:08" as a declared input.
- *   Coverage checks project "WORK-144 · Coverage"
- *                     -> cloud terminal "Cloud terminal" (running, shared 09:15)
+ *   Sprint review    meeting "Planning sync" (08:30-09:00, recorded)
+ *                      -> transcript "Transcript" (ready, 2 speakers, 1 action item)
+ *                      -> agent run "Generate presentation" (Slides/Charts/Files)
+ *                      -> artifact "Sprint review" v1 09:27, v2, pending v3
+ *                    with "Release plan · rev 6 · 09:08" as a declared input.
+ *   Coverage checks  project "WORK-144" ("Gateway · Coverage checks")
+ *                      -> cloud terminal "Cloud terminal" (running, shared 09:15)
  *
  * Nothing here fabricates the graph shape: the effort membership the panel
  * shows is derived by platform-api from the relationships these source events
  * declare (pipeline `inputs`, document `producedByRunId`, meeting
- * `transcriptId`, compute `projectId`). Re-running is idempotent — the same
- * resource ids, event ids and grant selection are reused.
+ * `transcriptId`, compute `projectId`).
  *
- * The prototype calls the person "Connor Hoehn". The frontend dev login
- * (`?as=<first>`) only mints the personas in `frontend/src/hooks/useAuth.ts`,
- * which today are Alice, Bob, Carol, Dave, Eve, Frank, Grace and Hank. The
- * owner here defaults to `dev-connor`, which the panel can display without the
- * browser ever logging in as him; pass `--owner dev-carol` to use an identity
- * that can also sign in, and once Connor Hoehn is added to DEV_NAMES the
- * default works from the browser too.
+ * The owner is `dev-connor` — Connor Hoehn, whom the prototype is about, and
+ * who is in the frontend's `DEV_NAMES`, so `?as=connor` reaches him too. The
+ * work is shared with every other dev identity by default, so any `?as=<name>`
+ * tab finds him under Active Now; `--viewer` or `--viewers` narrows that.
+ * Connor's side of the DM is written for one of them only, Frank.
+ *
+ * Re-running is idempotent: the same resource ids, the same event ids for the
+ * historical events, one grant, and a conversation that is written once.
+ * Bump SCRIPT_REVISION below when a historical event's payload changes.
  */
 import WebSocket from 'ws';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
@@ -54,17 +56,50 @@ function flag(name, fallback) {
 const VARIANT = flag('variant', 'generating');
 if (!['generating', 'failed'].includes(VARIANT)) throw new Error('--variant must be generating or failed');
 const OWNER = flag('owner', 'dev-connor');
-const VIEWER = flag('viewer', 'dev-frank');
 const ORG = process.env.WORK_GRAPH_ORG || 'dev-org';
 const PREFIX = process.env.DDB_TABLE_PREFIX || '';
 const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret';
 
+/**
+ * Everyone the browser can sign in as, mirroring `DEV_NAMES` in
+ * `frontend/src/hooks/useAuth.ts`. `dev-nora` is not in that list — she exists
+ * in seeded chat threads — so she is included here too, harmlessly: a share to
+ * an identity nobody logs in as simply goes unread.
+ */
 const PEOPLE = {
-  'dev-connor': { first: 'Connor', last: 'Hoehn' },
+  'dev-alice': { first: 'Alice', last: 'Chen' },
+  'dev-bob': { first: 'Bob', last: 'Martinez' },
   'dev-carol': { first: 'Carol', last: 'Johnson' },
+  'dev-connor': { first: 'Connor', last: 'Hoehn' },
+  'dev-dave': { first: 'Dave', last: 'Williams' },
+  'dev-eve': { first: 'Eve', last: 'Thompson' },
   'dev-frank': { first: 'Frank', last: 'Davis' },
+  'dev-grace': { first: 'Grace', last: 'Wilson' },
+  'dev-hank': { first: 'Hank', last: 'Anderson' },
   'dev-nora': { first: 'Nora', last: 'DaSilva' },
 };
+
+/**
+ * Who the work is shared with. Sharing with one person meant every other
+ * `?as=<name>` tab was told nobody was sharing anything — which is true for
+ * that account and useless for a demo, so the default audience is every dev
+ * identity. `--viewer` narrows it to one; `--viewers` names an explicit set.
+ * The owner is never in it: you do not share your own day with yourself.
+ */
+const VIEWERS = (() => {
+  const single = flag('viewer', null);
+  const named = flag('viewers', null);
+  const chosen = single
+    ? [single]
+    : named
+      ? named.split(',').map((value) => value.trim()).filter(Boolean)
+      : Object.keys(PEOPLE);
+  const unique = [...new Set(chosen)].filter((sub) => sub !== OWNER);
+  if (unique.length === 0) throw new Error('No viewers left to share with.');
+  return unique;
+})();
+/** The one the DM thread and the printed links are written for. */
+const VIEWER = VIEWERS.includes('dev-frank') ? 'dev-frank' : VIEWERS[0];
 
 function token(sub) {
   const person = PEOPLE[sub] ?? { first: sub.replace(/^dev-/, ''), last: 'Local' };
@@ -229,8 +264,8 @@ function deckSlideSvg(revisionLabel, slideTitle, slideNumber, slideCount, progre
  * "Coverage checks" effort correctly stays invisible. Both ids the event names
  * are registered: the project anchor is authorized as its own resource.
  *
- * `sharedWith` is the compute source's own, independent confirmation that this
- * named viewer really was given the box — the same kind of check the document
+ * `sharedWith` is the compute source's own, independent confirmation that these
+ * named viewers really were given the box — the same kind of check the document
  * and conversation adapters make against real membership. Without it the
  * authority allows the nodes but caps them at `summary`, so the terminal card
  * renders with no lines, badge or footer even though the work-graph grant says
@@ -238,7 +273,7 @@ function deckSlideSvg(revisionLabel, slideTitle, slideNumber, slideCount, progre
  */
 async function registerComputeBoxes() {
   for (const [id, label] of [[R.box, 'Cloud terminal'], [R.project, 'WORK-144']]) {
-    const body = { id, ownerId: OWNER, label, sharedWith: [VIEWER] };
+    const body = { id, ownerId: OWNER, label, sharedWith: VIEWERS };
     const response = await fetch(`${MIDDLEWARE}/internal/work-graph/compute-capabilities/fixtures/register-box`, {
       method: 'POST',
       headers: {
@@ -377,7 +412,7 @@ function seedConversation(runId) {
 async function main() {
   // 1. Register both identities. This is what creates the server-owned source
   //    account joins; without them every ingest is denied as unmapped.
-  for (const sub of [OWNER, VIEWER]) {
+  for (const sub of [OWNER, ...VIEWERS]) {
     await api(sub, '/api/work-graph/people');
     const profile = await fetch(`${API}/api/profiles/${sub}`, { headers: { Authorization: `Bearer ${token(sub)}` } });
     if (profile.status === 404) {
@@ -385,10 +420,11 @@ async function main() {
       await api(sub, '/api/profiles', { displayName: `${person.first} ${person.last}`, bio: 'Local demo profile' });
     }
   }
-  await joinChannel(OWNER, [OWNER, VIEWER]);
-  await joinChannel(VIEWER);
+  await joinChannel(OWNER, [OWNER, ...VIEWERS]);
+  for (const sub of VIEWERS) await joinChannel(sub);
   await registerComputeBoxes();
-  console.log(`Identities ready: ${OWNER} (owner), ${VIEWER} (viewer); both in #${CHANNEL}; compute boxes registered and shared with ${VIEWER}.`);
+  console.log(`Identities ready: ${OWNER} (owner) sharing with ${VIEWERS.length} `
+    + `viewer${VIEWERS.length === 1 ? '' : 's'} (${VIEWERS.join(', ')}); all in #${CHANNEL}; compute boxes registered.`);
 
   // 2. Source records. These are the rows platform-api's own ACL adapters and
   //    activity reader consult; the graph never stores a copy of them.
@@ -613,33 +649,48 @@ async function main() {
   if (nodeIds.length === 0) throw new Error('The projection produced no nodes; nothing to share.');
 
   const expiresAt = new Date(Date.now() + 8 * 3_600_000).toISOString();
-  const existing = (await api(OWNER, '/api/work-graph/sharing-grants')).find((grant) => !grant.dayFrom
+  const audience = { kind: 'people', personIds: VIEWERS };
+  const owned = await api(OWNER, '/api/work-graph/sharing-grants');
+  const existing = owned.find((grant) => !grant.dayFrom
     && grant.state === 'active'
     && grant.audience.kind === 'people'
-    && grant.audience.personIds.includes(VIEWER)
     && grant.selection.disclosure === 'details');
   const selection = { nodeIds, edgeIds, disclosure: 'details' };
   if (existing) {
+    // The audience travels with the update: an earlier run may have shared
+    // with one person, and re-running with the default must widen it rather
+    // than leave eight tabs looking at an empty rail.
     await api(OWNER, `/api/work-graph/sharing-grants/${existing.id}`, {
-      expectedRevision: existing.revision, selection, expiresAt,
+      expectedRevision: existing.revision, selection, audience, expiresAt,
     }, 'PATCH');
-    console.log(`Updated grant ${existing.id}: ${nodeIds.length} nodes, ${edgeIds.length} relationships.`);
+    console.log(`Updated grant ${existing.id}: ${nodeIds.length} nodes, ${edgeIds.length} relationships, `
+      + `${VIEWERS.length} viewer${VIEWERS.length === 1 ? '' : 's'}.`);
   } else {
     const created = await api(OWNER, '/api/work-graph/sharing-grants', {
-      audience: { kind: 'people', personIds: [VIEWER] },
+      audience,
       selection,
       expiresAt,
       history: { dayFrom: localDay, dayThrough: localDay, expiresAt },
     });
-    console.log(`Created grant ${created.current.id}: ${nodeIds.length} nodes, ${edgeIds.length} relationships.`);
+    console.log(`Created grant ${created.current.id}: ${nodeIds.length} nodes, ${edgeIds.length} relationships, `
+      + `${VIEWERS.length} viewer${VIEWERS.length === 1 ? '' : 's'}.`);
+  }
+  // The day-bounded companion is its own grant with its own audience, and the
+  // update above does not touch it. Left alone, yesterday's viewers keep
+  // history access that today's audience does not have.
+  for (const history of owned.filter((grant) => grant.dayFrom && grant.state === 'active')) {
+    await api(OWNER, `/api/work-graph/sharing-grants/${history.id}`, {
+      expectedRevision: history.revision, selection, audience, expiresAt,
+    }, 'PATCH');
   }
 
   // 5. Prove the viewer really gets the v2 activity layer.
   const windowEnd = new Date().toISOString();
   const windowStart = new Date(Date.parse(windowEnd) - 15 * 60_000).toISOString();
-  const snapshot = await api(VIEWER, `${graphPath}&schemaVersion=2`
+  const snapshotFor = (sub) => api(sub, `${graphPath}&schemaVersion=2`
     + `&windowStart=${encodeURIComponent(windowStart)}`
     + `&windowEnd=${encodeURIComponent(windowEnd)}&mode=live`);
+  const snapshot = await snapshotFor(VIEWER);
   await seedConversation(R.suggestRun);
   console.log(`Connor's side of ${dmChannel(OWNER, VIEWER)} is in place (4 messages, written once; clear the channel to rewrite them).`);
 
@@ -662,6 +713,20 @@ async function main() {
     console.log(`  ${effort.title}${effort.subtitle ? ` — ${effort.subtitle}` : ''} (${effort.nodeIds.length} nodes)`);
   }
   console.log(`  details: ${snapshot.details.length}, operations: ${snapshot.operations.length}, buckets: ${snapshot.eventBuckets.length}`);
+
+  // Every audience member, not just the one the DM was written for: a share
+  // only one tab can read is the bug the default audience exists to fix.
+  const others = VIEWERS.filter((sub) => sub !== VIEWER);
+  if (others.length) {
+    const counts = await Promise.all(others.map(async (sub) => {
+      try {
+        return `${sub}: ${(await snapshotFor(sub)).efforts.length}`;
+      } catch {
+        return `${sub}: unavailable`;
+      }
+    }));
+    console.log(`  efforts seen by the rest of the audience — ${counts.join(', ')}`);
+  }
   const params = new URLSearchParams({
     as: VIEWER.replace(/^dev-/, ''),
     panel: `work-graph:${OWNER}`,
