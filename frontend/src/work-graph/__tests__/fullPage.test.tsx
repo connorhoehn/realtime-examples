@@ -8,15 +8,19 @@ const captured = vi.hoisted(() => ({
   panel: null as ChatSidePanelRef | null,
   api: null as ChatSidePanelApi | null,
   fullPage: false,
+  referenceChannel: undefined as string | null | undefined,
 }));
 
 vi.mock('../../contexts/IdentityContext', () => ({ useIdentityContext: () => ({ userId: 'viewer', idToken: 'token' }) }));
 
 vi.mock('../WorkGraphPanel', () => ({
-  ActiveWorkGraphPanel: ({ panel, api, fullPage }: { panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean }) => {
+  ActiveWorkGraphPanel: ({ panel, api, fullPage, referenceChannel }: {
+    panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean; referenceChannel?: string | null;
+  }) => {
     captured.panel = panel;
     captured.api = api;
     captured.fullPage = !!fullPage;
+    captured.referenceChannel = referenceChannel;
     return <div data-testid="authorized-work-graph-panel" />;
   },
 }));
@@ -27,6 +31,8 @@ function renderPath(path: string) {
       <Routes>
         <Route path="/social/work-graph/:personId" element={<WorkGraphFullPage />} />
         <Route path="/social/chat" element={<div data-testid="chat-route" />} />
+        <Route path="/social/chat/dm/:peers" element={<div data-testid="dm-route" />} />
+        <Route path="/social/chat/c/:channel" element={<div data-testid="channel-route" />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -36,6 +42,7 @@ beforeEach(() => {
   captured.panel = null;
   captured.api = null;
   captured.fullPage = false;
+  captured.referenceChannel = undefined;
 });
 
 describe('standalone Work Graph route', () => {
@@ -69,5 +76,29 @@ describe('standalone Work Graph route', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
     expect(screen.getByTestId('chat-route')).toBeInTheDocument();
+  });
+
+  it('closes back into the conversation the graph was opened from', () => {
+    renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=%2Fsocial%2Fchat%2Fdm%2Fdev-carol');
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(screen.getByTestId('dm-route')).toBeInTheDocument();
+  });
+
+  it('refuses an off-site return destination and falls back to the conversation list', () => {
+    renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=https%3A%2F%2Fevil.test%2Fx');
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    expect(screen.getByTestId('chat-route')).toBeInTheDocument();
+  });
+
+  it('binds a reference made on this page to the originating conversation', () => {
+    renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=%2Fsocial%2Fchat%2Fdm%2Fdev-carol');
+    expect(captured.referenceChannel).toBe('chat:dm:dev-carol:viewer');
+
+    renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=%2Fsocial%2Fchat%2Fc%2Fgeneral');
+    expect(captured.referenceChannel).toBe('general');
+
+    // Nothing to bind to without an originating conversation.
+    renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC');
+    expect(captured.referenceChannel).toBeNull();
   });
 });

@@ -1,11 +1,12 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { ChatSidePanelFrame, type ChatSidePanelApi, type ChatSidePanelRef } from '@connorhoehn/ui-components/social';
-import { workGraphPanelRef, workGraphStateFromFullPage } from '../chat/workGraphPanel';
+import { workGraphFullPageReturnPath, workGraphPanelRef, workGraphStateFromFullPage } from '../chat/workGraphPanel';
 import { ActiveWorkGraphPanel } from './WorkGraphPanel';
 import { WorkGraphWorkspaceProvider } from './workspace';
 import './workGraphFullPage.css';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { channelFromConversationPath } from '../chat/conversationPath';
 import { workGraphCacheIdentity } from './cacheIdentity';
 
 const INVALID_PANEL: ChatSidePanelRef = { kind: 'work-graph', id: '', params: {} };
@@ -24,10 +25,18 @@ export function WorkGraphFullPage() {
   const panel = state ? workGraphPanelRef(state) : { ...INVALID_PANEL, id: personId };
   const [title, setTitle] = useState('Active work');
   const updateTitle = useCallback((next: string | null) => setTitle(next ?? 'Active work'), []);
+  // Close returns to the conversation the graph was opened beside, carried in
+  // `?from=` and validated as an in-app Social path. Without it a pop-out was
+  // a one-way trip: the viewer landed on a bare conversation list and had to
+  // find their way back to the thread they were reading.
+  const returnPath = workGraphFullPageReturnPath(searchParams);
+  // A reference made here belongs to the conversation the page was opened
+  // from, not to whichever thread the workspace last had selected.
+  const referenceChannel = channelFromConversationPath(returnPath, identity.userId);
   const panelApi = useMemo<ChatSidePanelApi>(() => ({
-    close: () => navigate('/social/chat'),
+    close: () => navigate(returnPath),
     setTitle: updateTitle,
-  }), [navigate, updateTitle]);
+  }), [navigate, returnPath, updateTitle]);
 
   return (
     <WorkGraphWorkspaceProvider key={workGraphCacheIdentity(identity.userId, identity.idToken)}>
@@ -37,7 +46,7 @@ export function WorkGraphFullPage() {
         className="work-graph-page-frame h-full min-h-0"
         data-testid="work-graph-full-page"
       >
-        <ActiveWorkGraphPanel panel={panel} api={panelApi} fullPage />
+        <ActiveWorkGraphPanel panel={panel} api={panelApi} fullPage referenceChannel={referenceChannel} />
       </ChatSidePanelFrame>
     </WorkGraphWorkspaceProvider>
   );

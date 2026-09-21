@@ -1,4 +1,48 @@
+import type { WorkActivityPaneDetail, WorkActivityPaneRevision } from './panes';
 import type { WorkGraphSelection, WorkReference } from './contracts';
+
+/**
+ * What the draft chip SAYS. Local to this browser and never sent: the wire
+ * reference stays opaque so every reader resolves it against their own
+ * authorization — a title travelling with it would leak whatever the sender
+ * could see. These labels come from the same authorized snapshot the viewer is
+ * already looking at, and exist only so the chip reads
+ * "Sprint review · v2 · Slide 4" instead of "1 work reference".
+ */
+export interface WorkReferenceLabels {
+  title?: string;
+  revisionLabel?: string;
+  anchorLabel?: string;
+}
+
+export function workReferenceLabels(
+  selection: Exclude<WorkGraphSelection, null>,
+  node: { title?: string } | undefined,
+  detail: WorkActivityPaneDetail | undefined,
+): WorkReferenceLabels | undefined {
+  if (selection.kind !== 'node') return node?.title ? { title: node.title } : undefined;
+  const revisions: WorkActivityPaneRevision[] = detail?.artifact?.revisions ?? [];
+  const revision = selection.revisionId
+    ? revisions.find((candidate) => candidate.id === selection.revisionId)
+    : undefined;
+  const anchor = selection.anchorId
+    ? (revision?.slides?.find((slide) => slide.id === selection.anchorId)?.title
+      ?? (revision?.anchorId === selection.anchorId ? revision.anchorLabel : undefined))
+    : undefined;
+  const labels: WorkReferenceLabels = {
+    ...(node?.title ? { title: node.title } : {}),
+    ...(revision ? { revisionLabel: revision.label } : {}),
+    ...(anchor ? { anchorLabel: anchor } : {}),
+  };
+  return Object.keys(labels).length > 0 ? labels : undefined;
+}
+
+/** "Sprint review · v2 · Slide 4", or as much of it as the snapshot knows. */
+export function formatWorkReferenceLabel(labels: WorkReferenceLabels | undefined): string | null {
+  const parts = [labels?.title, labels?.revisionLabel, labels?.anchorLabel]
+    .filter((part): part is string => !!part);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
 
 export interface WorkGraphDraft {
   text: string;

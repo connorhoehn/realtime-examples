@@ -8,6 +8,7 @@ import {
 } from 'react';
 import type { ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
 import type { WorkActivityView, WorkActivityWindow } from '@connorhoehn/ui-components/graph';
+import type { WorkReferenceLabels } from './references';
 import type { WorkGraphSelection, WorkGraphViewport, WorkReference } from './contracts';
 import { DEFAULT_WORK_GRAPH_VIEWPORT } from './state';
 
@@ -39,7 +40,11 @@ interface WorkGraphWorkspaceValue {
   setReply(channel: string, reply: DraftReply | null): void;
   clearReply(channel: string, expected: DraftReply | null): void;
   selectConversation(channel: string | null): void;
-  addReference(reference: WorkReference, channel?: string | null): void;
+  addReference(reference: WorkReference, channel?: string | null, labels?: WorkReferenceLabels): void;
+  /** Remove one chip from a draft. The wire reference is unchanged by this. */
+  removeReference(reference: WorkReference, channel?: string | null): void;
+  /** Viewer-local chip text for a pending reference; never sent with it. */
+  referenceLabels(reference: WorkReference): WorkReferenceLabels | undefined;
   /** Clear only the captured sent references when supplied; retain newer additions. */
   clearReferences(channel?: string | null, sent?: WorkReference[]): void;
 }
@@ -68,6 +73,7 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
   const [conversations, setConversations] = useState<Record<string, ConversationState>>({});
   const [conversation, selectConversation] = useState<string | null>(null);
   const [references, setReferences] = useState<Record<string, WorkReference[]>>({});
+  const [labels, setLabels] = useState<Record<string, WorkReferenceLabels>>({});
   const pendingReferences = references[conversation ?? ''] ?? [];
 
   const view = useCallback((scopeKey: string, initialSelection: WorkGraphSelection): StoredGraphView => (
@@ -104,7 +110,14 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
   const updateActivityView = useCallback((scopeKey: string, activityView: WorkActivityView) => {
     patchView(scopeKey, { activityView });
   }, [patchView]);
-  const addReference = useCallback((reference: WorkReference, channel = conversation) => {
+  const addReference = useCallback((
+    reference: WorkReference,
+    channel = conversation,
+    referenceLabelsFor?: WorkReferenceLabels,
+  ) => {
+    if (referenceLabelsFor) {
+      setLabels((current) => ({ ...current, [referenceKey(reference)]: referenceLabelsFor }));
+    }
     setReferences((current) => {
       const key = channel ?? '';
       const pending = current[key] ?? [];
@@ -113,6 +126,16 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
         : { ...current, [key]: [...pending, reference] };
     });
   }, [conversation]);
+  const removeReference = useCallback((reference: WorkReference, channel = conversation) => {
+    setReferences((current) => {
+      const key = channel ?? '';
+      return { ...current, [key]: (current[key] ?? []).filter((item) => referenceKey(item) !== referenceKey(reference)) };
+    });
+  }, [conversation]);
+  const referenceLabels = useCallback(
+    (reference: WorkReference) => labels[referenceKey(reference)],
+    [labels],
+  );
   const clearReferences = useCallback((channel = conversation, sent?: WorkReference[]) => {
     setReferences((current) => {
       const key = channel ?? '';
@@ -149,8 +172,10 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     conversationState, updateDraft, setSending, setReply, clearReply,
     selectConversation,
     addReference,
+    removeReference,
+    referenceLabels,
     clearReferences,
-  }), [view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
+  }), [view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, removeReference, referenceLabels, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
 
   return <WorkGraphWorkspaceContext.Provider value={value}>{children}</WorkGraphWorkspaceContext.Provider>;
 }

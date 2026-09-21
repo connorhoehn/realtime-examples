@@ -76,11 +76,43 @@ export function closeWorkGraphPanel(search?: string | URLSearchParams): URLSearc
   return sidePanelToSearch(null, search);
 }
 
-/** Full-page view of the same person/day/selection. Viewport stays in scoped memory. */
-export function workGraphFullPagePath(state: WorkGraphPanelState, search?: string | URLSearchParams): string {
+/**
+ * Where a standalone full page goes when it is closed.
+ *
+ * Only an in-app Social path is accepted. A `from` is an ordinary query
+ * parameter, so anyone can put anything in it; a scheme, a protocol-relative
+ * `//host`, a backslash or a path outside `/social/` would turn Close into an
+ * open redirect, and `/social/chat` is the honest fallback.
+ */
+export const WORK_GRAPH_DEFAULT_RETURN = '/social/chat';
+
+export function isSocialReturnPath(value: string | null | undefined): value is string {
+  if (!value || value.length > 512) return false;
+  if (!value.startsWith('/social/')) return false;
+  if (value.startsWith('//') || value.includes('\\')) return false;
+  // A second path segment is required, so `/social/` alone is not a destination.
+  return /^\/social\/[A-Za-z0-9][A-Za-z0-9._~:@!$&'()*+,;=%/-]*(\?[^#]*)?$/.test(value);
+}
+
+export function workGraphFullPageReturnPath(search: string | URLSearchParams): string {
+  const params = search instanceof URLSearchParams ? search : new URLSearchParams(search);
+  const from = params.get('from');
+  return isSocialReturnPath(from) ? from : WORK_GRAPH_DEFAULT_RETURN;
+}
+
+/**
+ * Full-page view of the same person/day/selection. Viewport stays in scoped
+ * memory. `from` carries the conversation the graph was opened beside, so
+ * closing the page lands back in it rather than on a bare conversation list.
+ */
+export function workGraphFullPagePath(
+  state: WorkGraphPanelState,
+  search?: string | URLSearchParams,
+  from?: string | null,
+): string {
   if (!validState(state)) throw new RangeError('invalid work graph panel state');
   const params = search instanceof URLSearchParams ? new URLSearchParams(search) : new URLSearchParams(search ?? '');
-  for (const key of ['day', 'timezone', 'selectionKind', 'selectionId', 'panel', 'doc']) params.delete(key);
+  for (const key of ['day', 'timezone', 'selectionKind', 'selectionId', 'panel', 'doc', 'from', 'workGraphFull']) params.delete(key);
   for (const key of [...params.keys()]) if (key.startsWith('panel.')) params.delete(key);
   params.set('day', state.day);
   params.set('timezone', state.timezone);
@@ -88,7 +120,27 @@ export function workGraphFullPagePath(state: WorkGraphPanelState, search?: strin
     params.set('selectionKind', state.selection.kind);
     params.set('selectionId', state.selection.id);
   }
+  if (isSocialReturnPath(from)) params.set('from', from);
   return `/social/work-graph/${encodeURIComponent(state.personId)}?${params.toString()}`;
+}
+
+/**
+ * The standalone route's own search, with only the selection replaced. The
+ * page parser reads UNPREFIXED fields, so writing `panel.*` here (as the split
+ * panel does) left the selection unreadable and polluted the URL.
+ */
+export function workGraphFullPageSelectionSearch(
+  selection: WorkGraphPanelSelection | null,
+  search: string | URLSearchParams,
+): URLSearchParams {
+  const params = search instanceof URLSearchParams ? new URLSearchParams(search) : new URLSearchParams(search);
+  params.delete('selectionKind');
+  params.delete('selectionId');
+  if (selection && SAFE_ID.test(selection.id)) {
+    params.set('selectionKind', selection.kind);
+    params.set('selectionId', selection.id);
+  }
+  return params;
 }
 
 export function workGraphStateFromFullPage(personId: string, search: string | URLSearchParams): WorkGraphPanelState | null {

@@ -5,12 +5,17 @@ import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../utils/platformApi';
-import { workGraphPanelRef, parseWorkGraphPanel } from '../chat/workGraphPanel';
+import {
+  parseWorkGraphPanel,
+  workGraphFullPageSelectionSearch,
+  workGraphPanelRef,
+} from '../chat/workGraphPanel';
 import { createWorkGraphApiClient } from './api';
 import type { WorkGraphCapability, WorkGraphSelection } from './contracts';
 import { authorizedOpenCapability, workGraphDrilldownDestination } from './drilldowns';
 import { WorkGraphProvider } from './provider';
-import { createWorkReference } from './references';
+import { workActivityData } from './activity';
+import { createWorkReference, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
 import { useWorkGraphWorkspace } from './workspace';
 import { WorkGraphView } from './WorkGraphView';
@@ -26,11 +31,14 @@ function WorkGraphPanelBody({
   panelApi,
   graphApi,
   fullPage,
+  referenceChannel,
 }: {
   panel: ChatSidePanelRef;
   panelApi: ChatSidePanelApi;
   graphApi: ReturnType<typeof createWorkGraphApiClient>;
   fullPage: boolean;
+  /** Conversation a "Reference in chat" belongs to; null uses the open one. */
+  referenceChannel: string | null;
 }) {
   const parsedValue = useMemo(() => parseWorkGraphPanel(panel), [panel]);
   const identity = useIdentityContext();
@@ -46,8 +54,15 @@ function WorkGraphPanelBody({
 
   const key = `${workGraphCacheIdentity(identity.userId, identity.idToken)}\u0000${scopeKey(parsed.personId, parsed.day, parsed.timezone)}`;
   const stored = workspace.view(key, parsed.selection ?? null);
-  const nodes = Object.values(graph.graph.nodes);
-  const edges = Object.values(graph.graph.edges);
+  const nodes = useMemo(() => Object.values(graph.graph.nodes), [graph.graph.nodes]);
+  const edges = useMemo(() => Object.values(graph.graph.edges), [graph.graph.edges]);
+  // The same pure adapter the view renders from, so a reference chip names the
+  // revision and slide the viewer is actually looking at. Cheap, and it keeps
+  // the labels out of the view's callback signature.
+  const activityDetails = useMemo(
+    () => workActivityData({ nodes, edges, now: Date.now(), timezone: parsed.timezone }).details,
+    [nodes, edges, parsed.timezone],
+  );
 
   useEffect(() => {
     panelApi.setTitle(parsedValue
@@ -58,6 +73,15 @@ function WorkGraphPanelBody({
   const select = useCallback((selection: WorkGraphSelection) => {
     workspace.updateSelection(key, selection);
     setSearchParams((current) => {
+      // The standalone route's parser reads UNPREFIXED day/timezone/selection
+      // fields. Writing `panel.*` there wrote state nothing reads back and
+      // left a `panel=` key on a page that has no side panel.
+      if (fullPage) {
+        return workGraphFullPageSelectionSearch(
+          selection ? { kind: selection.kind, id: selection.id } : null,
+          current,
+        );
+      }
       const nextPanel = workGraphPanelRef({ ...parsed, ...(selection ? { selection } : {}) });
       if (!selection) delete nextPanel.params?.selectionKind;
       if (!selection) delete nextPanel.params?.selectionId;
@@ -67,7 +91,7 @@ function WorkGraphPanelBody({
       for (const [name, value] of Object.entries(nextPanel.params ?? {})) next.set(`panel.${name}`, value);
       return next;
     });
-  }, [key, parsed, setSearchParams, workspace]);
+  }, [fullPage, key, parsed, setSearchParams, workspace]);
 
   const open = useCallback(async (selection: Exclude<WorkGraphSelection, null>) => {
     const capability = authorizedOpenCapability(selection, nodes, edges);
@@ -109,7 +133,14 @@ function WorkGraphPanelBody({
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}
         onOpen={(selection) => { void open(selection); }}
-        onReference={(selection) => workspace.addReference(createWorkReference(parsed, selection, new Date().toISOString()))}
+        // Never sends. The chip lands in the ORIGINATING conversation's draft
+        // — the one the graph was opened beside, which on the standalone route
+        // is the `?from=` conversation rather than whatever was last selected.
+        onReference={(selection) => workspace.addReference(
+          createWorkReference(parsed, selection, new Date().toISOString()),
+          referenceChannel ?? undefined,
+          workReferenceLabels(selection, graph.graph.nodes[selection.id], activityDetails[selection.id]),
+        )}
         onRequestCollaboration={(selection, capability) => { void requestCollaboration(selection, capability); }}
       />
       {parsed.personId === identity.userId && (
@@ -119,7 +150,17 @@ function WorkGraphPanelBody({
   );
 }
 
-export function ActiveWorkGraphPanel({ panel, api: panelApi, fullPage = false }: { panel: ChatSidePanelRef; api: ChatSidePanelApi; fullPage?: boolean }) {
+export function ActiveWorkGraphPanel({
+  panel,
+  api: panelApi,
+  fullPage = false,
+  referenceChannel = null,
+}: {
+  panel: ChatSidePanelRef;
+  api: ChatSidePanelApi;
+  fullPage?: boolean;
+  referenceChannel?: string | null;
+}) {
   const parsed = parseWorkGraphPanel(panel);
   const identity = useIdentityContext();
   const gateway = useGateway();
@@ -142,7 +183,13 @@ export function ActiveWorkGraphPanel({ panel, api: panelApi, fullPage = false }:
       gateway={gateway}
       useWorkGraphHook={useWorkGraph}
     >
-      <WorkGraphPanelBody panel={panel} panelApi={panelApi} graphApi={graphApi} fullPage={fullPage} />
+      <WorkGraphPanelBody
+        panel={panel}
+        panelApi={panelApi}
+        graphApi={graphApi}
+        fullPage={fullPage}
+        referenceChannel={referenceChannel}
+      />
     </WorkGraphProvider>
   );
 }
