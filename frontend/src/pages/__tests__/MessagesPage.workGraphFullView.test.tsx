@@ -24,8 +24,17 @@ vi.mock('../../components/social/RichChatSurface', () => ({
   RichChatSurface: (props: { channel: string }) => <div data-testid="composer" data-channel={props.channel} />,
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
+// The panel owns its own header now, so the mock has to offer the same two
+// controls the real one does — that is the contract under test here.
 vi.mock('../../work-graph/WorkGraphPanel', () => ({
-  ActiveWorkGraphPanel: ({ panel }: { panel: { id: string } }) => <div data-testid="work-graph-panel" data-person={panel.id} />,
+  ActiveWorkGraphPanel: ({ panel, expanded, onExpand, onPopOut }: {
+    panel: { id: string }; expanded?: boolean; onExpand?: () => void; onPopOut?: () => void;
+  }) => (
+    <div data-testid="work-graph-panel" data-person={panel.id}>
+      <button onClick={onExpand}>{expanded ? 'Show chat' : 'Expand board'}</button>
+      <button onClick={onPopOut}>Open full page</button>
+    </div>
+  ),
 }));
 vi.mock('../../providers/DocumentsDomainProvider', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -99,7 +108,7 @@ describe('the in-place full view', () => {
     renderPage(PANEL);
     await waitFor(() => expect(screen.getByTestId('work-graph-panel')).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole('button', { name: /open full page|full page|pop out/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open full page' }));
 
     await waitFor(() => expect(screen.getByTestId('location').textContent).toContain('/social/work-graph/dev-carol'));
     const location = screen.getByTestId('location').textContent ?? '';

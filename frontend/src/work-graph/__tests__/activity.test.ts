@@ -410,3 +410,80 @@ describe('the interval the server is asked for', () => {
     expect(Date.parse(query.end)).toBe(bounds.end);
   });
 });
+
+describe('reading the graph the way the work ran', () => {
+  const graph = {
+    nodes: [
+      node({ id: 'meeting', kind: 'meeting', title: 'Planning sync' }),
+      node({ id: 'transcript', kind: 'transcript', title: 'Transcript' }),
+      node({ id: 'run', kind: 'run', title: 'Generate presentation', status: 'running' }),
+      node({ id: 'plan', kind: 'document', title: 'Release plan' }),
+      node({ id: 'deck', kind: 'document', title: 'Sprint review' }),
+      node({ id: 'change-1', kind: 'change', title: 'Document change' }),
+      node({ id: 'change-2', kind: 'change', title: 'Sprint review · revision' }),
+      node({ id: 'change-3', kind: 'change', title: 'Document change' }),
+    ],
+    edges: [
+      // Sources declare provenance backwards: consumer derived-from source.
+      edge({ id: 'e-run-plan', fromId: 'run', toId: 'plan', relation: 'derived-from' }),
+      edge({ id: 'e-transcript-meeting', fromId: 'transcript', toId: 'meeting', relation: 'derived-from' }),
+      edge({ id: 'e-run-transcript', fromId: 'run', toId: 'transcript', relation: 'derived-from' }),
+      edge({ id: 'e-run-deck', fromId: 'run', toId: 'deck', relation: 'produced' }),
+      edge({ id: 'e-change1-deck', fromId: 'change-1', toId: 'deck', relation: 'edited' }),
+      edge({ id: 'e-change2-deck', fromId: 'change-2', toId: 'deck', relation: 'edited' }),
+      edge({ id: 'e-change3-plan', fromId: 'change-3', toId: 'plan', relation: 'edited' }),
+    ],
+  };
+  const v2: WorkActivityV2Input = {
+    efforts: [{
+      id: 'effort',
+      anchorNodeId: 'meeting',
+      title: 'Sprint review',
+      nodeIds: ['meeting', 'transcript', 'run', 'plan', 'deck', 'change-1', 'change-2', 'change-3'],
+      edgeIds: graph.edges.map((e) => e.id),
+      contextNodeIds: [],
+    }],
+    details: [
+      { nodeId: 'deck', artifact: { mediaKind: 'presentation', revisions: [{ id: 'v1', label: 'v1', createdAt: '2026-09-21T13:00:00.000Z' }] } },
+      { nodeId: 'plan', artifact: { mediaKind: 'document', revisions: [{ id: 'v6', label: 'v6', createdAt: '2026-09-21T13:08:00.000Z' }] } },
+    ],
+  };
+
+  it('folds a revision node into the artifact whose detail already lists it', () => {
+    const data = workActivityData({ ...graph, v2, now: NOW, timezone: 'UTC' });
+    const [effort] = data.efforts;
+    expect(effort.nodeIds).toEqual(['meeting', 'transcript', 'run', 'plan', 'deck']);
+    // The edges that only existed to attach them go too.
+    expect(effort.edgeIds).toEqual(['e-run-plan', 'e-transcript-meeting', 'e-run-transcript', 'e-run-deck']);
+    // Nothing is lost: the revisions are in the artifact's own detail.
+    expect(data.details.deck.artifact?.revisions.map((r) => r.id)).toEqual(['v1']);
+  });
+
+  it('keeps a change node that does anything else in the effort', () => {
+    const busy = {
+      ...graph,
+      edges: [...graph.edges, edge({ id: 'e-run-change1', fromId: 'run', toId: 'change-1', relation: 'produced' })],
+    };
+    const data = workActivityData({
+      ...busy,
+      v2: { ...v2, efforts: [{ ...v2.efforts[0], edgeIds: busy.edges.map((e) => e.id) }] },
+      now: NOW,
+      timezone: 'UTC',
+    });
+    expect(data.efforts[0].nodeIds).toContain('change-1');
+    expect(data.efforts[0].nodeIds).not.toContain('change-2');
+  });
+
+  it('turns every derived-from arrow around so the flow reads source to consumer', () => {
+    const data = workActivityData({ ...graph, v2, now: NOW, timezone: 'UTC' });
+    expect(data.reversedEdgeIds).toEqual(['e-run-plan', 'e-transcript-meeting', 'e-run-transcript']);
+    // `produced` already points the way the work went.
+    expect(data.reversedEdgeIds).not.toContain('e-run-deck');
+  });
+
+  it('reverses derived-from on the v1 path too, and only for effort members', () => {
+    const data = workActivityData({ ...graph, now: NOW, timezone: 'UTC' });
+    expect(data.reversedEdgeIds).toContain('e-transcript-meeting');
+    expect(data.reversedEdgeIds).not.toContain('e-run-deck');
+  });
+});

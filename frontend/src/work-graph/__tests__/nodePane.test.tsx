@@ -35,6 +35,7 @@ vi.mock('@connorhoehn/realtime-modules/client', () => ({
 }));
 vi.mock('../../contexts/IdentityContext', () => ({
   useIdentityContext: () => ({ userId: 'dev-frank', idToken: 'tok' }),
+  useOptionalIdentity: () => ({ userId: 'dev-frank', idToken: 'tok' }),
 }));
 
 import { ActiveWorkGraphPanel } from '../WorkGraphPanel';
@@ -67,6 +68,15 @@ describe('the detail pane as the fourth column', () => {
     expect(pane).toHaveTextContent('Sprint review');
     // The host owns this column, so the renderer must not place one as well.
     expect(h.options?.schemaVersion).toBe(2);
+  });
+
+  it('names the person whose activity this is, and says it once', async () => {
+    renderPanel(panel());
+    // Three independent signals: presence, sharing, and nothing borrowed from
+    // one for the other.
+    expect(await screen.findByText('Connor’s activity')).toBeInTheDocument();
+    expect(screen.getByText('Away · Sharing with you')).toBeInTheDocument();
+    expect(screen.getAllByText('Connor’s activity')).toHaveLength(1);
   });
 
   it('renders no pane when nothing is selected', async () => {

@@ -45,6 +45,35 @@ export interface CreateCollaborationRequest {
   expiresAt: string;
 }
 
+/** One transcript line the platform quoted back as the ground for an answer. */
+export interface TranscriptAskCitation {
+  segmentId: string;
+  at: string;
+  speaker: string;
+  text: string;
+}
+
+export interface TranscriptAskResult {
+  /** Null when the transcript simply does not answer the question. */
+  answer: string | null;
+  grounding: string;
+  citations: TranscriptAskCitation[];
+}
+
+function parseAskResult(value: unknown): TranscriptAskResult | null {
+  if (!isRecord(value)) return null;
+  if (value.answer !== null && typeof value.answer !== 'string') return null;
+  if (typeof value.grounding !== 'string') return null;
+  const citations = Array.isArray(value.citations)
+    ? value.citations.filter((item): item is TranscriptAskCitation => isRecord(item)
+      && typeof item.segmentId === 'string'
+      && typeof item.at === 'string'
+      && typeof item.speaker === 'string'
+      && typeof item.text === 'string')
+    : [];
+  return { answer: value.answer as string | null, grounding: value.grounding, citations };
+}
+
 export interface WorkGraphPeopleSummary {
   personId: string;
   sharing: 'active' | 'historical';
@@ -255,6 +284,23 @@ export function createWorkGraphApiClient({
         `/api/work-graph/people/${encodeURIComponent(scope.personId)}/graph?${query.toString()}`,
         { signal },
       );
+    },
+    /**
+     * Ask a question of one authorized transcript. The answer is whatever the
+     * platform can ground in the transcript the viewer may read; a null answer
+     * means it found none, which is a real result and not an error.
+     */
+    askTranscript: async (
+      nodeId: string,
+      body: { personId: string; day: string; timezone: string; question: string },
+    ) => {
+      const value = await request<unknown>(
+        `/api/work-graph/transcripts/${encodeURIComponent(nodeId)}/ask`,
+        { method: 'POST', body: JSON.stringify(body) },
+      );
+      const parsed = parseAskResult(value);
+      if (!parsed) throw new WorkGraphApiError('invalid-response', 200);
+      return parsed;
     },
     getNode: (scope: { personId: string; day: string; timezone: string }, id: string, signal?: AbortSignal) => {
       const query = new URLSearchParams(scope);

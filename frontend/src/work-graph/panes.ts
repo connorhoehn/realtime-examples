@@ -21,6 +21,7 @@
 
 import type {
   WorkActivityAsk,
+  WorkActivityAskAnswer,
   WorkActivityBanner,
   WorkActivityNodeDetail,
   WorkActivityPaneAction,
@@ -34,6 +35,7 @@ import type { ViewerWorkEdge, ViewerWorkNode } from './contracts';
 
 export type {
   WorkActivityAsk,
+  WorkActivityAskAnswer,
   WorkActivityBanner,
   WorkActivityNodeDetail,
   WorkActivityPaneAction,
@@ -55,7 +57,10 @@ export type ArtifactState = NonNullable<WorkActivityNodeDetail['artifact']> & {
 };
 
 export const ASK_UNAVAILABLE_LABEL =
-  'Ask is unavailable: no authorized transcript query is connected yet.';
+  'Ask is unavailable: this viewer does not hold the capability to query this transcript.';
+
+/** Said when the transcript genuinely contains no answer. Not an error state. */
+export const ASK_NO_ANSWER_TEXT = 'Nothing in this transcript answers that.';
 
 /**
  * A disabled Ask still has to be given an `onAsk`. It refuses, loudly — the
@@ -228,6 +233,11 @@ export interface WorkActivityPaneInput {
   tools?: readonly string[];
   artifact?: ArtifactState;
   authorized?: AuthorizedPaneDetail;
+  /**
+   * Host-owned transcript query. Given, and with the viewer holding the
+   * capability, Ask is live; absent, the pane says so rather than answering.
+   */
+  askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
 }
 
 function linkRow(
@@ -319,14 +329,20 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
             text: segment.text,
             anchorId: segment.id,
           })),
-          // Even a held capability cannot be exercised: this host has no
-          // transcript query endpoint to call, so Ask refuses rather than
-          // producing an answer with no grounding behind it.
-          ask: UNAVAILABLE_ASK,
+          // Live only when the viewer holds the capability AND the host has a
+          // query to call. Either missing and it refuses rather than producing
+          // an answer with no grounding behind it.
+          ask: authorized?.transcript?.askEnabled && input.askTranscript
+            ? {
+              enabled: true,
+              placeholder: 'Anything for me?',
+              onAsk: (question: string) => input.askTranscript!(node.id, question),
+            }
+            : UNAVAILABLE_ASK,
         },
-        note: authorized?.transcript?.askEnabled
-          ? 'You hold the capability to ask this transcript, but no authorized transcript query is connected to this app yet.'
-          : 'This pane shows the shared work context. Transcript text and Ask need an authorized transcript query, which is not connected yet.',
+        ...(authorized?.transcript?.askEnabled && input.askTranscript
+          ? {}
+          : { note: 'This pane shows the shared work context. Asking this transcript needs a capability this viewer does not hold.' }),
       }
       : {}),
     ...(node.kind === 'terminal'

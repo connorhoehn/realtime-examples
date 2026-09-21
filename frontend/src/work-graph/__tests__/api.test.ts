@@ -28,6 +28,29 @@ describe('work graph API client', () => {
     expect(url).not.toContain('windowStart');
   });
 
+  it('asks one transcript and reports a null answer as a real result', async () => {
+    const fetchImpl = vi.fn()
+      .mockResolvedValueOnce(response({ answer: 'Before noon.', grounding: 'transcript-extract', citations: [{ segmentId: 's1', at: '2026-09-21T12:42:00.000Z', speaker: 'Connor', text: 'Before noon.' }] }))
+      .mockResolvedValueOnce(response({ answer: null, grounding: 'transcript-extract', citations: [] }))
+      .mockResolvedValueOnce(response({ grounding: 'transcript-extract' }));
+    const api = createWorkGraphApiClient({ baseUrl: 'https://platform.test', getAccessToken: () => 'jwt-token', fetchImpl });
+    const body = { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York', question: 'when?' };
+
+    const answered = await api.askTranscript('wg_node_1', body);
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://platform.test/api/work-graph/transcripts/wg_node_1/ask');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(body);
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt-token');
+    expect(answered.answer).toBe('Before noon.');
+    expect(answered.citations).toEqual([{ segmentId: 's1', at: '2026-09-21T12:42:00.000Z', speaker: 'Connor', text: 'Before noon.' }]);
+
+    // "The transcript does not say" is an answer, not a failure.
+    await expect(api.askTranscript('wg_node_1', body)).resolves.toMatchObject({ answer: null, citations: [] });
+    // A malformed body is refused rather than shown as an answer.
+    await expect(api.askTranscript('wg_node_1', body)).rejects.toThrow('invalid-response');
+  });
+
   it('sends the opt-in v2 query exactly as the platform route names it', async () => {
     const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(response({ ok: true })));
     const api = createWorkGraphApiClient({ baseUrl: 'https://platform.test', getAccessToken: () => 'jwt-token', fetchImpl });

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ASK_UNAVAILABLE_LABEL, UNAVAILABLE_ASK, workActivityPaneDetail } from '../panes';
 import { workActivityData } from '../activity';
 import type { WorkActivityV2Input } from '../activity';
@@ -149,7 +149,7 @@ describe('per-kind detail panes', () => {
     expect(detail.transcript?.ask?.unavailableLabel).toBe(ASK_UNAVAILABLE_LABEL);
     // The callback exists because the contract requires one, and it refuses.
     await expect(detail.transcript!.ask!.onAsk('anything for me?')).rejects.toThrow(ASK_UNAVAILABLE_LABEL);
-    expect(detail.note).toContain('not connected yet');
+    expect(detail.note).toContain('a capability this viewer does not hold');
     expect(detail.banner).toEqual({
       tone: 'success',
       title: 'Transcript ready',
@@ -264,5 +264,44 @@ describe('the failed and generating edge, and the effort clause', () => {
     const data = workActivityData({ nodes, edges, now: NOW, timezone: ZONE });
     expect(data.edgeLabels).toEqual({});
     expect(data.failedEdgeIds).toEqual([]);
+  });
+});
+
+describe('asking a transcript', () => {
+  const ask = (askTranscript?: (nodeId: string, question: string) => Promise<{ text: string }>) =>
+    workActivityPaneDetail({
+      node: transcript,
+      nodesById,
+      edges,
+      timezone: ZONE,
+      authorized: { transcript: { segments: [], askEnabled: true } },
+      ...(askTranscript ? { askTranscript } : {}),
+    }).transcript?.ask;
+
+  it('is live only when the viewer holds the capability and the host has a query', async () => {
+    const askTranscript = vi.fn().mockResolvedValue({ text: 'Before noon.' });
+    const live = ask(askTranscript)!;
+    expect(live.enabled).toBe(true);
+    expect(live.placeholder).toBe('Anything for me?');
+    await live.onAsk('when?');
+    expect(askTranscript).toHaveBeenCalledWith('transcript', 'when?');
+  });
+
+  it('refuses when the host has no query, even though the capability is held', async () => {
+    expect(ask()?.enabled).toBe(false);
+    await expect(ask()!.onAsk('when?')).rejects.toThrow(ASK_UNAVAILABLE_LABEL);
+  });
+
+  it('refuses when the capability is not held, even though a query exists', async () => {
+    const detail = workActivityPaneDetail({
+      node: transcript,
+      nodesById,
+      edges,
+      timezone: ZONE,
+      authorized: { transcript: { segments: [], askEnabled: false } },
+      askTranscript: vi.fn(),
+    });
+    expect(detail.transcript?.ask?.enabled).toBe(false);
+    expect(detail.note).toContain('a capability this viewer does not hold');
   });
 });

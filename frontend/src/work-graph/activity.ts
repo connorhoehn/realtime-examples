@@ -44,7 +44,12 @@ import type {
   WorkActivityView,
   WorkActivityWindow,
 } from '@connorhoehn/ui-components/graph';
-import { workActivityPaneDetail, type WorkActivityPaneDetail, type WorkActivityPaneRevision } from './panes';
+import {
+  workActivityPaneDetail,
+  type WorkActivityAskAnswer,
+  type WorkActivityPaneDetail,
+  type WorkActivityPaneRevision,
+} from './panes';
 import type { ViewerWorkEdge, ViewerWorkNode, WorkGraphSelection } from './contracts';
 
 /** The default window the spec asks for: the latest quarter hour, following now. */
@@ -83,6 +88,8 @@ export interface WorkActivityDataInput {
   now: number;
   /** IANA zone the pane formats times in. Defaults to UTC rather than guessing. */
   timezone?: string;
+  /** Host-owned transcript query; without it Ask stays honestly unavailable. */
+  askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
 }
 
 export interface WorkActivityData {
@@ -91,6 +98,8 @@ export interface WorkActivityData {
   activeEdgeIds: string[];
   /** Operations whose latest attempt failed — drawn in the danger tone. */
   failedEdgeIds: string[];
+  /** Canonical edges whose visual arrow points the other way; ids are unchanged. */
+  reversedEdgeIds: string[];
   /** Pill wording per edge: "generating", "failed". Only where evidence says so. */
   edgeLabels: Record<string, string>;
   temporalMode: WorkActivityPresentation['temporalMode'];
@@ -229,6 +238,48 @@ function isAnchor(node: ViewerWorkNode): boolean {
 
 /** Nodes that can be the acting side of an operation on an edge. */
 const PROCESS_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set(['agent', 'run', 'terminal']);
+
+/**
+ * Sources declare provenance pointing BACKWARDS — "this run derived from that
+ * transcript" — because that is how a producer knows it. A reader follows the
+ * work forwards, so these edges are drawn reversed: Planning sync → Transcript
+ * → Generate presentation → Sprint review. The canonical edge id is unchanged;
+ * only the arrow turns around.
+ */
+const REVERSED_RELATIONS: ReadonlySet<ViewerWorkEdge['relation']> = new Set(['derived-from']);
+
+/**
+ * A `change` node wired into an artifact by an `edited` edge IS that artifact's
+ * revision history, and the artifact's own detail already lists the revisions.
+ * Drawing both puts "Document change" on the canvas three times beside the one
+ * document it changed, which is the node count the layout was choking on.
+ *
+ * Deliberately narrow: a change node with any OTHER relationship inside the
+ * effort is doing something the artifact detail does not describe, so it stays.
+ */
+function foldedRevisionNodes(
+  nodeIds: readonly string[],
+  edgeIds: readonly string[],
+  nodesById: ReadonlyMap<string, ViewerWorkNode>,
+  edgesById: ReadonlyMap<string, ViewerWorkEdge>,
+  details: Record<string, WorkActivityPaneDetail>,
+): Set<string> {
+  const members = new Set(nodeIds);
+  const folded = new Set<string>();
+  for (const id of nodeIds) {
+    if (nodesById.get(id)?.kind !== 'change') continue;
+    const touching = edgeIds
+      .map((edgeId) => edgesById.get(edgeId))
+      .filter((edge): edge is ViewerWorkEdge => !!edge && (edge.fromId === id || edge.toId === id));
+    if (touching.length === 0) continue;
+    const allIntoAnArtifact = touching.every((edge) => edge.relation === 'edited'
+      && edge.fromId === id
+      && members.has(edge.toId)
+      && !!details[edge.toId]?.artifact);
+    if (allIntoAnArtifact) folded.add(id);
+  }
+  return folded;
+}
 
 /**
  * The clause under an effort's frame title — "v3 generating · v2 available".
@@ -443,19 +494,21 @@ function v2Data(
   const keepNodes = (ids: readonly string[]) => ids.filter((id) => nodesById.has(id));
   const keepEdges = (ids: readonly string[]) => ids.filter((id) => edgeIds.has(id));
 
-  const efforts: WorkActivityEffort[] = v2.efforts.map((effort) => {
-    const context = keepNodes(effort.contextNodeIds ?? []);
-    return {
-      id: effort.id,
-      title: effort.title,
-      nodeIds: keepNodes(effort.nodeIds),
-      edgeIds: keepEdges(effort.edgeIds),
-      ...(context.length > 0 ? { contextNodeIds: context } : {}),
-    };
-  }).filter((effort) => effort.nodeIds.length > 0);
+  const edgesById = new Map(input.edges.map((edge) => [edge.id, edge]));
+  const draftEfforts = v2.efforts.map((effort) => ({
+    id: effort.id,
+    title: effort.title,
+    nodeIds: keepNodes(effort.nodeIds),
+    edgeIds: keepEdges(effort.edgeIds),
+    // The server's own folded context when it names any; today it sends an
+    // empty list, and the host does not invent one in its place.
+    context: keepNodes(effort.contextNodeIds ?? []),
+  }));
 
   const timezone = input.timezone ?? 'UTC';
   const byNodeId = new Map((v2.details ?? []).map((detail) => [detail.nodeId, detail]));
+  // Details are built first: folding a revision node into its artifact needs to
+  // know which members actually carry an artifact.
   const details: Record<string, WorkActivityPaneDetail> = {};
   const describe = (id: string) => {
     const node = nodesById.get(id);
@@ -478,6 +531,7 @@ function v2Data(
           }
           : {}),
         ...(source ? { authorized: source } : {}),
+        ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
       }),
       ...base,
     };
@@ -485,7 +539,29 @@ function v2Data(
   for (const detail of v2.details ?? []) describe(detail.nodeId);
   // Nodes a v2 snapshot said nothing about still get their lifecycle emphasis
   // and their pane chrome; they get no artifact, tools, feedback or freshness.
-  for (const effort of efforts) for (const id of effort.nodeIds) describe(id);
+  for (const effort of draftEfforts) for (const id of effort.nodeIds) describe(id);
+
+  const efforts: WorkActivityEffort[] = draftEfforts.map((effort) => {
+    const folded = foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById, details);
+    const nodeIds = effort.nodeIds.filter((id) => !folded.has(id));
+    const edgeIds = effort.edgeIds.filter((id) => {
+      const edge = edgesById.get(id);
+      return !!edge && !folded.has(edge.fromId) && !folded.has(edge.toId);
+    });
+    const context = effort.context.filter((id) => !folded.has(id));
+    return {
+      id: effort.id,
+      title: effort.title,
+      nodeIds,
+      edgeIds,
+      ...(context.length > 0 ? { contextNodeIds: context } : {}),
+    };
+  }).filter((effort) => effort.nodeIds.length > 0);
+
+  const reversedEdgeIds = input.edges
+    .filter((edge) => REVERSED_RELATIONS.has(edge.relation)
+      && efforts.some((effort) => effort.edgeIds.includes(edge.id)))
+    .map((edge) => edge.id);
 
   const activeEdgeIds = (v2.operations ?? [])
     .filter((operation) => edgeIds.has(operation.edgeId) && leaseHolds(operation.expiresAt, input.now))
@@ -525,6 +601,7 @@ function v2Data(
     activeEdgeIds: [...new Set(activeEdgeIds)],
     failedEdgeIds: [...new Set(failedEdgeIds)],
     edgeLabels,
+    reversedEdgeIds,
     // `live` is the latest projected state, not a replay of the selected
     // instant, so it reads as recent work alongside v1.
     temporalMode: v2.temporal?.mode === 'as-of' ? 'as-of' : 'recent',
@@ -542,7 +619,13 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
   for (const node of input.nodes) {
     if (!memberNodeIds.has(node.id)) continue;
     details[node.id] = {
-      ...workActivityPaneDetail({ node, nodesById, edges: input.edges, timezone }),
+      ...workActivityPaneDetail({
+        node,
+        nodesById,
+        edges: input.edges,
+        timezone,
+        ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
+      }),
       emphasis: emphasisOf(node),
     };
   }
@@ -559,6 +642,9 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
     // A failed EDGE needs attempt evidence, which only v2 carries.
     failedEdgeIds: [],
     edgeLabels: {},
+    reversedEdgeIds: input.edges
+      .filter((edge) => REVERSED_RELATIONS.has(edge.relation) && memberEdgeIds.has(edge.id))
+      .map((edge) => edge.id),
     temporalMode: 'recent',
     events: v1Events(input.nodes, input.edges, memberNodeIds, memberEdgeIds),
   };
@@ -586,6 +672,7 @@ export function buildWorkActivityPresentation(
     activeEdgeIds: data.activeEdgeIds,
     ...(data.failedEdgeIds.length > 0 ? { failedEdgeIds: data.failedEdgeIds } : {}),
     ...(Object.keys(data.edgeLabels).length > 0 ? { edgeLabels: data.edgeLabels } : {}),
+    ...(data.reversedEdgeIds.length > 0 ? { reversedEdgeIds: data.reversedEdgeIds } : {}),
     ...(input.detailsPlacement ? { detailsPlacement: input.detailsPlacement } : {}),
     ...(input.title ? { title: input.title } : {}),
     ...(input.subtitle ? { subtitle: input.subtitle } : {}),

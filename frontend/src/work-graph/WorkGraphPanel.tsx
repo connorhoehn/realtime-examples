@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
+import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
   parseWorkGraphPanel,
@@ -15,6 +16,8 @@ import type { WorkGraphCapability, WorkGraphSelection } from './contracts';
 import { authorizedOpenCapability, workGraphDrilldownDestination } from './drilldowns';
 import { WorkGraphProvider } from './provider';
 import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
+import { ASK_NO_ANSWER_TEXT } from './panes';
+import type { WorkActivityAskAnswer } from './panes';
 import { createWorkReference, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
 import { useWorkGraphWorkspace } from './workspace';
@@ -37,13 +40,20 @@ function WorkGraphPanelBody({
   graphApi,
   fullPage,
   referenceChannel,
+  expanded,
+  onExpand,
+  onPopOut,
 }: {
   panel: ChatSidePanelRef;
   panelApi: ChatSidePanelApi;
   graphApi: ReturnType<typeof createWorkGraphApiClient>;
   fullPage: boolean;
+  /** Occupying the conversation area, whether in place or on its own route. */
+  expanded: boolean;
   /** Conversation a "Reference in chat" belongs to; null uses the open one. */
   referenceChannel: string | null;
+  onExpand?: () => void;
+  onPopOut?: () => void;
 }) {
   const parsedValue = useMemo(() => parseWorkGraphPanel(panel), [panel]);
   const identity = useIdentityContext();
@@ -64,6 +74,38 @@ function WorkGraphPanelBody({
   // The same pure adapter the view renders from, so a reference chip names the
   // revision and slide the viewer is actually looking at. Cheap, and it keeps
   // the labels out of the view's callback signature.
+  /**
+   * A grounded question put to one authorized transcript. The platform answers
+   * only from what this viewer may read; a null answer is a real result — the
+   * transcript does not say — and is shown as that rather than as a failure or,
+   * worse, as an answer from somewhere else.
+   */
+  const askTranscript = useCallback(async (nodeId: string, question: string): Promise<WorkActivityAskAnswer> => {
+    const result = await graphApi.askTranscript(nodeId, {
+      personId: parsed.personId,
+      day: parsed.day,
+      timezone: parsed.timezone,
+      question,
+    });
+    const at = (value: string) => {
+      const instant = Date.parse(value);
+      return Number.isFinite(instant)
+        ? new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: parsed.timezone }).format(new Date(instant))
+        : value;
+    };
+    const citations = result.citations.map((citation) => ({
+      id: citation.segmentId,
+      label: `${at(citation.at)} ${citation.speaker}`,
+      // Selecting a citation lands on the transcript at that exact line.
+      selection: { kind: 'node' as const, id: nodeId, anchorId: citation.segmentId },
+    }));
+    return {
+      text: result.answer ?? ASK_NO_ANSWER_TEXT,
+      ...(citations.length > 0 ? { citations } : {}),
+      note: `Answered from the ${result.grounding.replace(/-/g, ' ')} you are authorized to read.`,
+    };
+  }, [graphApi, parsed.personId, parsed.day, parsed.timezone]);
+
   const activityDetails = useMemo(
     () => workActivityData({
       nodes,
@@ -73,15 +115,34 @@ function WorkGraphPanelBody({
       v2: graph.graph.activity ?? null,
       now: Date.now(),
       timezone: parsed.timezone,
+      askTranscript,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript],
   );
 
+  /**
+   * Whose activity this is, said the way a person would say it.
+   *
+   * The subtitle is three independent signals, and keeping them independent is
+   * the point: presence says whether they are at their desk, sharing says they
+   * chose to show you this, and a fresh lease says a process was observed
+   * moving. One never implies another — "Sharing with you" stays true after
+   * they close their laptop.
+   */
+  const people = usePeopleDirectory({ includeSelf: true });
+  const person = people.find((candidate) => candidate.userId === parsed.personId);
+  const isSelf = parsed.personId === identity.userId;
+  const firstName = (person?.displayName ?? parsed.personId).trim().split(/\s+/)[0];
+  const activityTitle = !parsedValue
+    ? 'Invalid work graph'
+    : isSelf ? 'Your activity' : `${firstName}’s activity`;
+  const activitySubtitle = parsedValue
+    ? [person?.online ? 'Working now' : 'Away', isSelf ? 'Shared by you' : 'Sharing with you'].join(' · ')
+    : undefined;
+
   useEffect(() => {
-    panelApi.setTitle(parsedValue
-      ? (parsed.personId === identity.userId ? 'Your active work' : 'Active work')
-      : 'Invalid work graph');
-  }, [panelApi, parsed.personId, parsedValue, identity.userId]);
+    panelApi.setTitle(activityTitle);
+  }, [panelApi, activityTitle]);
 
   const select = useCallback((selection: WorkGraphSelection) => {
     workspace.updateSelection(key, selection);
@@ -161,13 +222,28 @@ function WorkGraphPanelBody({
 
   return (
     <div className={fullPage ? 'work-graph-page-content' : 'flex min-h-0 h-full flex-col'} data-testid="active-work-graph-panel">
+      {/* The one header this panel gets, drawn here rather than by the
+          renderer: a person with no authorized effort yet still has a name and
+          a state, and a header that appears only once there is a graph to draw
+          leaves the pane anonymous exactly when the reader is wondering what
+          they are looking at. */}
+      <WorkActivityHeader
+        title={activityTitle}
+        subtitle={activitySubtitle}
+        expanded={expanded}
+        onExpand={onExpand}
+        onPopOut={onPopOut}
+        onClose={panelApi.close}
+        data-testid="work-activity-header"
+      />
       <div className="flex min-h-0 flex-1">
       <WorkGraphView
         component={WorkGraph}
         day={parsed.day}
         timezone={parsed.timezone}
-        mode={fullPage ? 'full' : 'split'}
+        mode={expanded ? 'full' : 'split'}
         detailsPlacement="none"
+        askTranscript={askTranscript}
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming
@@ -197,12 +273,20 @@ export function ActiveWorkGraphPanel({
   panel,
   api: panelApi,
   fullPage = false,
+  expanded,
   referenceChannel = null,
+  onExpand,
+  onPopOut,
 }: {
   panel: ChatSidePanelRef;
   api: ChatSidePanelApi;
   fullPage?: boolean;
+  /** In-place expansion. Defaults to `fullPage`, which is always expanded. */
+  expanded?: boolean;
   referenceChannel?: string | null;
+  /** Offered in the renderer's own header; the host owns the layout change. */
+  onExpand?: () => void;
+  onPopOut?: () => void;
 }) {
   const parsed = parseWorkGraphPanel(panel);
   const identity = useIdentityContext();
@@ -252,7 +336,10 @@ export function ActiveWorkGraphPanel({
         panelApi={panelApi}
         graphApi={graphApi}
         fullPage={fullPage}
+        expanded={expanded ?? fullPage}
         referenceChannel={referenceChannel}
+        onExpand={onExpand}
+        onPopOut={onPopOut}
       />
     </WorkGraphProvider>
   );

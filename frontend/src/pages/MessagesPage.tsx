@@ -310,6 +310,17 @@ export { conversationPath };
 /** The chat's dock target id — where the call lands when it is this conversation's call. */
 const CHAT_DOCK_ID = 'chat-canvas';
 
+/**
+ * The keys that MEAN "go to this conversation". They are requests, and the
+ * path is the answer, so they never travel on to the destination — carrying
+ * them would make the page re-resolve a conversation it has already opened.
+ */
+function stripConversationParams(search: string): URLSearchParams {
+  const params = new URLSearchParams(search);
+  for (const key of ['dm', 'channel', 'jump', 'workGraphFull']) params.delete(key);
+  return params;
+}
+
 function localCalendarDay(timezone: string, now = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: timezone,
@@ -923,6 +934,17 @@ function MessagesPageBody() {
   // transition, so a render can see the new `activeChannel` with the OLD
   // location, and this effect would put the stale search straight back.
   const [consumedJump, setConsumedJump] = useState<string | null>(null);
+  /**
+   * A conversation path this page has just navigated to itself, search and all.
+   *
+   * The effect below keeps the path in step with `activeChannel` by REPLACING
+   * the location, and it builds that replacement from the search in its own
+   * closure — the one committed before the navigation. When something else
+   * navigates to the same conversation and adds a key (the Active Now entry
+   * adds the graph panel), that stale search is written back over it. So the
+   * effect stands down for a path this page already asked for.
+   */
+  const selfNavigatedPath = useRef<string | null>(null);
   useEffect(() => {
     if (!activeChannel) return;
     // Only while this page still owns the address bar. The page stays mounted
@@ -930,6 +952,10 @@ function MessagesPageBody() {
     // without this it dragged the reader straight back to the conversation.
     if (!location.pathname.startsWith('/social/chat')) return;
     const wanted = conversationPath(activeChannel, identity.userId);
+    if (selfNavigatedPath.current === wanted) {
+      if (location.pathname === wanted) selfNavigatedPath.current = null;
+      return;
+    }
     // `?dm=` / `?channel=` were the request; the path is now the answer, so
     // they do not travel along (the clear below would otherwise race this).
     const search = new URLSearchParams(location.search);
@@ -964,12 +990,19 @@ function MessagesPageBody() {
     if (!wanted || openedParamRef.current === wanted) return;
     openedParamRef.current = wanted;
 
-    const clear = () => setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('dm');
-      next.delete('channel');
-      return next;
-    }, { replace: true });
+    // Only when there is actually something to clear. The updater is handed a
+    // snapshot of the search, and writing that snapshot back after an
+    // unrelated navigation has added a key to the URL — a graph panel, say —
+    // silently puts the older search in its place.
+    const clear = () => {
+      if (!searchParams.has('dm') && !searchParams.has('channel')) return;
+      setSearchParams((prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('dm');
+        next.delete('channel');
+        return next;
+      }, { replace: true });
+    };
 
     if (named) {
       setVisitedChannels((prev) => (prev.includes(named) ? prev : [...prev, named]));
@@ -2679,7 +2712,33 @@ function MessagesPageBody() {
 
   // One side pane for every view of this page: a conversation and the
   // Activity feed open the same thing beside themselves, from the same URL.
-  const sidePane = sidePanel ? (
+  const workGraphPanelApi = useMemo(
+    () => ({ close: closeSidePanel, setTitle: () => { /* the panel owns its header */ } }),
+    [closeSidePanel],
+  );
+
+  // The activity panel draws its OWN header — "Connor's activity / Working now
+  // · Sharing with you" with expand, pop-out and close — because only it knows
+  // whose work this is and what state they are in. Wrapping it in the generic
+  // frame put a second title row above that one reading "Active work / in
+  // #chat:dm:dev-connor:dev-frank", which named neither the person nor
+  // anything a reader recognises.
+  const sidePane = sidePanel?.kind === 'work-graph' ? (
+    <section
+      aria-label="Active work"
+      className="flex h-full min-h-0 flex-col border-l border-border bg-surface"
+      data-testid="chat-side-panel"
+    >
+      <ActiveWorkGraphPanel
+        panel={sidePanel}
+        api={workGraphPanelApi}
+        expanded={workGraphExpanded}
+        referenceChannel={activeChannel}
+        onExpand={toggleWorkGraphExpanded}
+        onPopOut={() => popOutWorkGraph(sidePanel)}
+      />
+    </section>
+  ) : sidePanel ? (
     <ChatSidePanel
       panel={sidePanel}
       onClose={closeSidePanel}
@@ -2732,13 +2791,22 @@ function MessagesPageBody() {
     // read back out of its name delivers nothing, silently.
     if (isHashedDmGroupChannel(channel)) { openSidePanel(panel); return; }
     setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: [identity.userId, userId] }));
-    // The panel waits for the conversation to reach the path. Writing both at
-    // once loses the panel: the effect that puts a conversation in the path
-    // replaces the search with the one the router last committed, which was
-    // taken before the panel was added to it.
-    pendingWorkGraphPanel.current = { channel, panel };
+    // ONE navigation carrying both halves: the conversation in the path and
+    // the graph in the search.
+    //
+    // Both halves move in the same commit: `handleSelect` puts the
+    // conversation in state and the navigation puts it in the path, so the
+    // effect that keeps those two in step finds them already agreeing and
+    // leaves the search — panel included — alone. Doing only one of the two
+    // lets that effect win and overwrite the other.
+    const pathname = conversationPath(channel, identity.userId);
+    selfNavigatedPath.current = pathname;
     handleSelect(channel);
-  }, [handleSelect, identity.userId, openSidePanel]);
+    navigate({
+      pathname,
+      search: `?${sidePanelToSearch(panel, stripConversationParams(location.search))}`,
+    });
+  }, [handleSelect, identity.userId, location.search, navigate, openSidePanel]);
 
   /**
    * The graph panel, written once the conversation it belongs beside has
@@ -2749,20 +2817,7 @@ function MessagesPageBody() {
    * which was taken before the panel was added — so the panel is opened here,
    * as one explicit navigation, after that has settled.
    */
-  const pendingWorkGraphPanel = useRef<{ channel: string; panel: ChatSidePanelRef } | null>(null);
-  useEffect(() => {
-    const pending = pendingWorkGraphPanel.current;
-    if (!pending || !activeChannel || pending.channel !== activeChannel) return;
-    if (location.pathname !== conversationPath(activeChannel, identity.userId)) return;
-    pendingWorkGraphPanel.current = null;
-    // Built on the search the router has right now, so unrelated keys survive
-    // — `?as=` in particular, which is the dev identity this whole page is
-    // signed in as.
-    navigate(
-      { pathname: location.pathname, search: `?${sidePanelToSearch(pending.panel, location.search)}` },
-      { replace: true },
-    );
-  }, [activeChannel, identity.userId, location.pathname, location.search, navigate]);
+
 
   const selectMessageWorkReference = useCallback((reference: WorkReference) => {
     openSidePanel(workGraphPanelRef({
