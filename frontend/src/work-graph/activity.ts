@@ -246,7 +246,59 @@ const PROCESS_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set(['agent', 'ru
  * → Generate presentation → Sprint review. The canonical edge id is unchanged;
  * only the arrow turns around.
  */
-const REVERSED_RELATIONS: ReadonlySet<ViewerWorkEdge['relation']> = new Set(['derived-from']);
+const REVERSED_RELATIONS: ReadonlySet<ViewerWorkEdge['relation']> = new Set([
+  'derived-from',
+  // "this terminal runs in that project", "this session works on that task" —
+  // same backwards shape, so the work item sits above the session it feeds.
+  'runs-in',
+  'works-on',
+]);
+
+/** A step the work actually moved through, as opposed to something it read. */
+const STEP_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set([
+  'agent', 'run', 'terminal', 'document', 'change',
+]);
+
+/**
+ * The left column: everything the effort STARTED from.
+ *
+ * An effort with a real chain reads as two columns — what was brought in on
+ * the left, what happened to it on the right. The server names its own folded
+ * context and that always wins; where it names none, a node nothing else in
+ * the effort points AT (in the direction the reader sees, so after reversal)
+ * is by definition where the chain begins. Without this the whole effort
+ * packs into one tall column, which is the shape the design exists to avoid.
+ *
+ * Only for efforts that have a step to speak of: a two-node effort has no
+ * "inputs and then work", it just has two nodes.
+ */
+function contextNodeIdsFor(
+  nodeIds: readonly string[],
+  edgeIds: readonly string[],
+  edgesById: ReadonlyMap<string, ViewerWorkEdge>,
+  nodesById: ReadonlyMap<string, ViewerWorkNode>,
+  reversed: ReadonlySet<string>,
+  declared: readonly string[],
+): string[] {
+  const members = new Set(nodeIds);
+  const hasStep = nodeIds.some((id) => {
+    const kind = nodesById.get(id)?.kind;
+    return !!kind && STEP_KINDS.has(kind);
+  });
+  if (!hasStep) return [...declared];
+
+  const inDegree = new Map<string, number>(nodeIds.map((id) => [id, 0]));
+  for (const edgeId of edgeIds) {
+    const edge = edgesById.get(edgeId);
+    if (!edge || !members.has(edge.fromId) || !members.has(edge.toId)) continue;
+    // The arrow the reader sees, which is the reversed one where we reversed it.
+    const target = reversed.has(edge.id) ? edge.fromId : edge.toId;
+    inDegree.set(target, (inDegree.get(target) ?? 0) + 1);
+  }
+  const sources = nodeIds.filter((id) => (inDegree.get(id) ?? 0) === 0);
+  // Everything being a source means there is no chain to split.
+  return sources.length === nodeIds.length ? [...declared] : [...new Set([...declared, ...sources])];
+}
 
 /**
  * A `change` node wired into an artifact by an `edited` edge IS that artifact's
@@ -303,11 +355,27 @@ function effortSubtitle(
   return nodesById.get(effort.id)?.description;
 }
 
-/** Presentational weight, read off authorized lifecycle fields only. */
-function emphasisOf(node: ViewerWorkNode): WorkActivityNodeDetail['emphasis'] {
-  if (node.endedAt) return 'earlier';
-  if (node.status === 'running' || node.status === 'waiting') return 'current';
-  return 'input';
+/**
+ * Presentational weight, read off authorized fields only.
+ *
+ * `current` is what is happening NOW and earns the strong border: the run that
+ * is running, the terminal that is live, and the artifact something is being
+ * generated into. `input` is what the effort started from — the left column.
+ * Everything else is earlier work, drawn muted.
+ *
+ * Note what is absent: a node is never `current` merely because it is
+ * `completed`, and never `input` merely because it is idle. Weight follows the
+ * node's role in this effort, not its lifecycle word.
+ */
+function emphasisOf(
+  node: ViewerWorkNode,
+  options: { context?: boolean; pendingArtifact?: boolean } = {},
+): WorkActivityNodeDetail['emphasis'] {
+  if (options.pendingArtifact) return 'current';
+  if (PROCESS_KINDS.has(node.kind) && !node.endedAt
+    && (node.status === 'running' || node.status === 'waiting')) return 'current';
+  if (options.context) return 'input';
+  return 'earlier';
 }
 
 interface Adjacency {
@@ -448,7 +516,6 @@ function revisionsOf(detail: ViewerWorkActivityDetail): WorkActivityPaneRevision
 
 function detailFrom(
   detail: ViewerWorkActivityDetail,
-  node: ViewerWorkNode | undefined,
   now: number,
 ): WorkActivityNodeDetail {
   const revisions = revisionsOf(detail);
@@ -460,7 +527,7 @@ function detailFrom(
     ? revisions.find((revision) => revision.id === attention.revisionId)
     : undefined;
   return {
-    ...(node ? { emphasis: emphasisOf(node) } : {}),
+    // Emphasis is applied later, once the effort's columns are known.
     // Freshness is a source lease. An expired one is simply not fresh; it does
     // not become "probably still running".
     ...(leaseHolds(detail.freshness?.expiresAt, now) ? { fresh: true } : {}),
@@ -514,7 +581,7 @@ function v2Data(
     const node = nodesById.get(id);
     if (!node || details[id]) return;
     const source = byNodeId.get(id);
-    const base = source ? detailFrom(source, node, input.now) : { emphasis: emphasisOf(node) };
+    const base = source ? detailFrom(source, input.now) : {};
     details[id] = {
       ...workActivityPaneDetail({
         node,
@@ -541,6 +608,10 @@ function v2Data(
   // and their pane chrome; they get no artifact, tools, feedback or freshness.
   for (const effort of draftEfforts) for (const id of effort.nodeIds) describe(id);
 
+  const reversed = new Set(input.edges
+    .filter((edge) => REVERSED_RELATIONS.has(edge.relation))
+    .map((edge) => edge.id));
+
   const efforts: WorkActivityEffort[] = draftEfforts.map((effort) => {
     const folded = foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById, details);
     const nodeIds = effort.nodeIds.filter((id) => !folded.has(id));
@@ -548,7 +619,14 @@ function v2Data(
       const edge = edgesById.get(id);
       return !!edge && !folded.has(edge.fromId) && !folded.has(edge.toId);
     });
-    const context = effort.context.filter((id) => !folded.has(id));
+    const context = contextNodeIdsFor(
+      nodeIds,
+      edgeIds,
+      edgesById,
+      nodesById,
+      reversed,
+      effort.context.filter((id) => !folded.has(id)),
+    );
     return {
       id: effort.id,
       title: effort.title,
@@ -559,7 +637,7 @@ function v2Data(
   }).filter((effort) => effort.nodeIds.length > 0);
 
   const reversedEdgeIds = input.edges
-    .filter((edge) => REVERSED_RELATIONS.has(edge.relation)
+    .filter((edge) => reversed.has(edge.id)
       && efforts.some((effort) => effort.edgeIds.includes(edge.id)))
     .map((edge) => edge.id);
 
@@ -584,8 +662,28 @@ function v2Data(
     }
   }
 
+  // Emphasis last: `input` means "this is where the effort started", which is
+  // only knowable once the columns are settled.
+  const contextIds = new Set(efforts.flatMap((effort) => effort.contextNodeIds ?? []));
   for (const effort of efforts) {
-    const subtitle = effortSubtitle(effort, details, nodesById);
+    for (const id of effort.nodeIds) {
+      const node = nodesById.get(id);
+      if (!node) continue;
+      details[id] = {
+        ...details[id],
+        emphasis: emphasisOf(node, {
+          context: contextIds.has(id),
+          pendingArtifact: !!details[id]?.artifact?.pending,
+        }),
+      };
+    }
+  }
+
+  // The server's own effort clause when it sent one; the host derives one only
+  // where it did not.
+  const subtitleOf = new Map(v2.efforts.map((effort) => [effort.id, effort.subtitle]));
+  for (const effort of efforts) {
+    const subtitle = subtitleOf.get(effort.id) ?? effortSubtitle(effort, details, nodesById);
     if (subtitle) effort.subtitle = subtitle;
   }
 
@@ -626,8 +724,12 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
         timezone,
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
       }),
-      emphasis: emphasisOf(node),
     };
+  }
+  const v1Context = new Set(efforts.flatMap((effort) => effort.contextNodeIds ?? []));
+  for (const id of memberNodeIds) {
+    const node = nodesById.get(id);
+    if (node) details[id] = { ...details[id], emphasis: emphasisOf(node, { context: v1Context.has(id) }) };
   }
   for (const effort of efforts) {
     const subtitle = effortSubtitle(effort, details, nodesById);

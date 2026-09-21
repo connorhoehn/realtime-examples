@@ -50,11 +50,34 @@ export type {
  * The renderer's detail shape, unchanged. The alias is what the host used
  * while these fields were still unreleased; it now resolves to the real type.
  */
-export type WorkActivityPaneDetail = WorkActivityNodeDetail;
+export type WorkActivityPaneDetail = WorkActivityNodeDetail & {
+  /** 2.336.0 adds this to the renderer's own detail; typed here until re-pin. */
+  participants?: WorkActivityParticipant[];
+};
 export type WorkActivityPaneRevision = WorkArtifactRevision;
 export type ArtifactState = NonNullable<WorkActivityNodeDetail['artifact']> & {
   mediaKind?: 'presentation' | 'document' | 'image';
 };
+
+/**
+ * "v3 generating · v2 available" — an artifact's body line.
+ *
+ * Composed from the artifact's own revisions and pending attempt, which is why
+ * it is safe: every part of it is a label the server already disclosed. Given
+ * no line at all the renderer falls back to the node's status word, and
+ * "completed" on a deck that is mid-generation is worse than saying nothing.
+ */
+export function workArtifactStateLine(artifact: ArtifactState | undefined): string | undefined {
+  const latestReady = artifact?.revisions[artifact.revisions.length - 1];
+  const pending = artifact?.pending;
+  if (pending) {
+    const state = pending.status === 'failed' ? 'failed' : 'generating';
+    return latestReady
+      ? `${pending.label} ${state} · ${latestReady.label} available`
+      : `${pending.label} ${state}`;
+  }
+  return latestReady ? `${latestReady.label} available` : undefined;
+}
 
 export const ASK_UNAVAILABLE_LABEL =
   'Ask is unavailable: this viewer does not hold the capability to query this transcript.';
@@ -84,15 +107,6 @@ const KIND_LABELS: Record<ViewerWorkNode['kind'], string> = {
   meeting: 'Meeting',
   transcript: 'Meeting transcript',
   task: 'Work item',
-};
-
-const STATUS_BADGES: Partial<Record<ViewerWorkNode['status'], string>> = {
-  running: 'Running',
-  waiting: 'Waiting',
-  completed: 'Ready',
-  error: 'Failed',
-  stopped: 'Stopped',
-  stale: 'Stale',
 };
 
 /** Live process states, as distinct from "the person is online" and "it is shared". */
@@ -212,9 +226,22 @@ export function workActivityBanner(
  * field here was filtered for this viewer server-side, so it WINS over the
  * host's own derivation — the host guesses only where the server said nothing.
  */
+/** Additive in the 2.336.0 renderer; declared here so the host can fill it now. */
+export interface WorkActivityParticipant {
+  id: string;
+  label: string;
+  avatarUrl?: string;
+}
+
 export interface AuthorizedPaneDetail {
   summary?: string;
   lines?: readonly string[];
+  /** A short authorized state word for the card — never derived from status. */
+  badge?: string;
+  /** A verbatim authorized quotation from the source. */
+  excerpt?: string;
+  /** Who was in the meeting, as the source names them. */
+  participants?: readonly WorkActivityParticipant[];
   inputs?: readonly { nodeId: string; label: string; meta?: string }[];
   sources?: readonly { nodeId: string; label: string; meta?: string }[];
   workItem?: { nodeId: string; label: string; meta?: string };
@@ -270,10 +297,13 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   const authorized = input.authorized;
   const range = workActivityTimeRange(node, timezone);
   const derivedLine = [node.description, range].filter(Boolean).join(' · ');
-  // The server's own body lines when it sent them; the derived one otherwise.
-  const lines = authorized?.summary || authorized?.lines?.length
-    ? [authorized.summary, ...(authorized.lines ?? [])].filter((line): line is string => !!line)
-    : [derivedLine].filter((line): line is string => !!line);
+  // An artifact's `summary` is its footer ("First draft · 09:27"), not a body
+  // line — the body is the revision state the renderer composes itself. Every
+  // other kind puts the summary first, exactly as the server worded it.
+  const summaryLine = input.artifact ? workArtifactStateLine(input.artifact) : authorized?.summary;
+  const lines = summaryLine || authorized?.lines?.length
+    ? [summaryLine, ...(authorized?.lines ?? [])].filter((line): line is string => !!line)
+    : (authorized ? [] : [derivedLine].filter((line): line is string => !!line));
 
   const inputs = authorized?.inputs
     ? authorized.inputs.map((link) => link.label)
@@ -301,15 +331,32 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     actions.push({ id: 'inspect-available', label: `Inspect available ${latestReady.label}` });
   }
 
-  const badge = STATUS_BADGES[node.status];
-  const updated = timeOfDay(node.updatedAt, timezone);
   const isProcess = node.kind === 'agent' || node.kind === 'run' || node.kind === 'terminal';
   const isTranscript = node.kind === 'transcript' || node.kind === 'meeting';
+
+  // A badge is an authorized state WORD the source chose — "Ready", "Tests
+  // running". Deriving one from `status` put a grey "Ready" on every meeting,
+  // document and task in the graph, which says nothing and crowds the card.
+  const badge = authorized?.badge;
+
+  // Footers name what a thing IS and who can see it, and only two kinds have
+  // one: an artifact ("First draft · 09:27 / Shared") and a live session
+  // ("Cloud session · 09:15 / Shared"). Every other card ended up carrying an
+  // "Updated 16:47 · Shared" line that the design does not have and that told
+  // the reader nothing they had asked for.
+  const sessionStarted = timeOfDay(node.startedAt, timezone);
+  const footer = input.artifact && authorized?.summary
+    ? { label: authorized.summary, note: 'Shared' }
+    : node.kind === 'terminal' && sessionStarted
+      ? { label: `Cloud session · ${sessionStarted}`, note: 'Shared' }
+      : undefined;
 
   return {
     ...(lines.length > 0 ? { lines } : {}),
     ...(badge ? { badge } : {}),
-    ...(updated ? { footer: { label: `Updated ${updated}`, note: 'Shared' } } : {}),
+    ...(authorized?.excerpt ? { excerpt: authorized.excerpt } : {}),
+    ...(authorized?.participants?.length ? { participants: [...authorized.participants] } : {}),
+    ...(footer ? { footer } : {}),
     banner: workActivityBanner(node, input.artifact, timezone),
     subtitle: `${workActivityKindLabel(node, input.artifact?.mediaKind)} · ${
       isProcess && isLive(node) ? 'Running' : 'Shared with you'

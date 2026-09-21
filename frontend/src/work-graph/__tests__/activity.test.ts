@@ -214,7 +214,9 @@ describe('v2 snapshots are copied, not inferred', () => {
       title: 'Sprint review',
       nodeIds: ['deck', 'agent'],
       edgeIds: ['e-generate'],
-      contextNodeIds: ['gone'],
+      // The server's own folded context, unioned with where the chain starts:
+      // nothing in the effort points at the agent.
+      contextNodeIds: ['gone', 'agent'],
       // Read off the artifact state of a member, not composed from nothing.
       subtitle: 'v3 generating · v2 available',
     }]);
@@ -485,5 +487,157 @@ describe('reading the graph the way the work ran', () => {
     const data = workActivityData({ ...graph, now: NOW, timezone: 'UTC' });
     expect(data.reversedEdgeIds).toContain('e-transcript-meeting');
     expect(data.reversedEdgeIds).not.toContain('e-run-deck');
+  });
+});
+
+const graphFixture = {
+  nodes: [
+    node({ id: 'meeting', kind: 'meeting', title: 'Planning sync' }),
+    node({ id: 'transcript', kind: 'transcript', title: 'Transcript' }),
+    node({ id: 'run', kind: 'run', title: 'Generate presentation', status: 'running' }),
+    node({ id: 'plan', kind: 'document', title: 'Release plan' }),
+    node({ id: 'deck', kind: 'document', title: 'Sprint review' }),
+  ],
+  edges: [
+    edge({ id: 'e-run-plan', fromId: 'run', toId: 'plan', relation: 'derived-from' }),
+    edge({ id: 'e-transcript-meeting', fromId: 'transcript', toId: 'meeting', relation: 'derived-from' }),
+    edge({ id: 'e-run-transcript', fromId: 'run', toId: 'transcript', relation: 'derived-from' }),
+    edge({ id: 'e-run-deck', fromId: 'run', toId: 'deck', relation: 'produced' }),
+  ],
+};
+const v2Fixture: WorkActivityV2Input = {
+  efforts: [{
+    id: 'effort',
+    anchorNodeId: 'meeting',
+    title: 'Sprint review',
+    nodeIds: ['meeting', 'transcript', 'run', 'plan', 'deck'],
+    edgeIds: graphFixture.edges.map((e) => e.id),
+    contextNodeIds: [],
+  }],
+  details: [
+    { nodeId: 'meeting', lines: ['08:30–09:00 · 30 min'] },
+    { nodeId: 'transcript', lines: ['2 speakers · 1 action item'] },
+    { nodeId: 'run', summary: 'Creating the next revision' },
+    {
+      nodeId: 'deck',
+      summary: 'First draft · 09:27',
+      artifact: {
+        mediaKind: 'presentation',
+        revisions: [{ id: 'v2', label: 'v2', createdAt: '2026-09-21T13:27:00.000Z', anchors: [{ kind: 'slide', id: 's4', label: '4. Release readiness' }] }],
+        pending: { revisionId: 'v3', attemptId: 'a3', label: 'v3', status: 'generating', startedAt: '2026-09-21T13:33:00.000Z', updatedAt: '2026-09-21T14:44:00.000Z' },
+      },
+    },
+  ],
+};
+
+describe('splitting an effort into what it started from and what happened', () => {
+  it('sends the zero-in-degree nodes to the context column, in the VISUAL direction', () => {
+    const data = workActivityData({ ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC' });
+    const [effort] = data.efforts;
+    // Planning sync and Release plan are pointed at by nothing once the
+    // derived-from arrows are turned around.
+    expect([...(effort.contextNodeIds ?? [])].sort()).toEqual(['meeting', 'plan']);
+    expect(effort.contextNodeIds).not.toContain('transcript');
+    expect(effort.contextNodeIds).not.toContain('run');
+    expect(effort.contextNodeIds).not.toContain('deck');
+  });
+
+  it('keeps whatever the server declared as context, even if the chain disagrees', () => {
+    const declared = { ...v2Fixture, efforts: [{ ...v2Fixture.efforts[0], contextNodeIds: ['transcript'] }] };
+    const data = workActivityData({ ...graphFixture, v2: declared, now: NOW, timezone: 'UTC' });
+    expect(data.efforts[0].contextNodeIds).toContain('transcript');
+    expect(data.efforts[0].contextNodeIds).toContain('meeting');
+  });
+
+  it('leaves a two-node effort alone — there is no chain to split', () => {
+    const nodes = [
+      node({ id: 'task', kind: 'task', title: 'WORK-144' }),
+      node({ id: 'doc', kind: 'conversation', title: '#general' }),
+    ];
+    const edges = [edge({ id: 'e', fromId: 'doc', toId: 'task', relation: 'discussed' })];
+    const v2: WorkActivityV2Input = {
+      efforts: [{ id: 'e1', anchorNodeId: 'task', title: 'WORK-144', nodeIds: ['task', 'doc'], edgeIds: ['e'], contextNodeIds: [] }],
+    };
+    expect(workActivityData({ nodes, edges, v2, now: NOW, timezone: 'UTC' }).efforts[0].contextNodeIds).toBeUndefined();
+  });
+
+  it('turns runs-in and works-on around so the work item sits above its session', () => {
+    const nodes = [
+      node({ id: 'project', kind: 'project', title: 'WORK-144 · Coverage' }),
+      node({ id: 'terminal', kind: 'terminal', title: 'Cloud terminal', status: 'running' }),
+    ];
+    const edges = [edge({ id: 'e-works-on', fromId: 'terminal', toId: 'project', relation: 'works-on' })];
+    const v2: WorkActivityV2Input = {
+      efforts: [{ id: 'e1', anchorNodeId: 'project', title: 'WORK-144 · Coverage', nodeIds: ['project', 'terminal'], edgeIds: ['e-works-on'], contextNodeIds: [] }],
+    };
+    const data = workActivityData({ nodes, edges, v2, now: NOW, timezone: 'UTC' });
+    expect(data.reversedEdgeIds).toEqual(['e-works-on']);
+    expect(data.efforts[0].contextNodeIds).toEqual(['project']);
+    expect(data.details.project.emphasis).toBe('input');
+    expect(data.details.terminal.emphasis).toBe('current');
+  });
+});
+
+describe('what a card is allowed to say', () => {
+  const data = () => workActivityData({ ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC' });
+
+  it('shows a badge only where the server sent one', () => {
+    // No authorized badge field today, so no card claims one. A status word is
+    // not a badge: "Ready" on every meeting and document says nothing.
+    for (const detail of Object.values(data().details)) expect(detail.badge).toBeUndefined();
+    const withBadge = workActivityData({
+      ...graphFixture,
+      v2: { ...v2Fixture, details: [...(v2Fixture.details ?? []), { nodeId: 'transcript', badge: 'Ready' } as never] },
+      now: NOW,
+      timezone: 'UTC',
+    });
+    expect(withBadge.details.transcript.badge).toBe('Ready');
+  });
+
+  it('footers only the artifact and the live session, from their own fields', () => {
+    const details = data().details;
+    expect(details.deck.footer).toEqual({ label: 'First draft · 09:27', note: 'Shared' });
+    // Not an "Updated 16:47 · Shared" line on everything else.
+    expect(details.meeting.footer).toBeUndefined();
+    expect(details.transcript.footer).toBeUndefined();
+    expect(details.run.footer).toBeUndefined();
+  });
+
+  it('repeats the server’s lines verbatim and never doubles the artifact summary', () => {
+    const details = data().details;
+    expect(details.meeting.lines).toEqual(['08:30–09:00 · 30 min']);
+    expect(details.run.lines).toEqual(['Creating the next revision']);
+    // The artifact's summary is its footer; the body is the revision state,
+    // composed from labels the server already disclosed.
+    expect(details.deck.lines).toEqual(['v3 generating · v2 available']);
+  });
+
+  it('carries meeting participants through when the source names them', () => {
+    const withPeople = workActivityData({
+      ...graphFixture,
+      v2: {
+        ...v2Fixture,
+        details: [...(v2Fixture.details ?? []), { nodeId: 'meeting', participants: [{ id: 'dev-connor', label: 'Connor' }] } as never],
+      },
+      now: NOW,
+      timezone: 'UTC',
+    });
+    expect(withPeople.details.meeting.participants).toEqual([{ id: 'dev-connor', label: 'Connor' }]);
+  });
+
+  it('leaves a revision preview undefined rather than inventing a placeholder', () => {
+    for (const revision of data().details.deck.artifact?.revisions ?? []) {
+      expect(revision.preview).toBeUndefined();
+      expect((revision.slides ?? []).every((slide) => slide.preview === undefined)).toBe(true);
+    }
+  });
+
+  it('weights a card by its role, not by its lifecycle word', () => {
+    const details = data().details;
+    expect(details.run.emphasis).toBe('current');
+    expect(details.deck.emphasis).toBe('current');
+    expect(details.meeting.emphasis).toBe('input');
+    expect(details.plan.emphasis).toBe('input');
+    expect(details.transcript.emphasis).toBe('earlier');
   });
 });
