@@ -167,3 +167,45 @@ describe('WorkGraphCapabilitySessionGuard', () => {
     expect(close).toHaveBeenCalledWith('source-authorization-unavailable');
   });
 });
+
+describe('WorkGraphCapabilitySessionGuard with v2 references', () => {
+  const v2Target = { kind: 'node' as const, id: 'run-1', revisionId: 'rev-3', anchor: { kind: 'slide' as const, id: 'slide-4' } };
+
+  function harness(capability: CollaborationCapability) {
+    const decision: CollaborationCapabilityDecision = {
+      decision: 'allow',
+      requestState: 'accepted',
+      // The persisted grant is over the node itself; it never carries a
+      // revision or an anchor.
+      target: { kind: 'node', id: 'run-1' },
+      capability,
+      expiresAt: new Date(nowMs + 60_000).toISOString(),
+      policyRevision: 'policy-1',
+    };
+    const authorize = jest.fn(async () => decision);
+    const close = jest.fn();
+    const open = jest.fn(() => ({ close }));
+    const guard = new WorkGraphCapabilitySessionGuard({ authorize }, () => nowMs, () => 'session-1');
+    return { guard, open, close, authorize };
+  }
+
+  it.each(['observe-terminal', 'view-run'] as const)('mints a %s session from a revision-anchored reference', async (capability) => {
+    const { guard, open, authorize } = harness(capability);
+    const id = await guard.open({ viewer, requestId: 'request-1', target: v2Target, capability, open });
+
+    expect(id).toBe('session-1');
+    // The revision and anchor are dropped before authorization: a capability
+    // is granted over the node, not over a slide inside it.
+    expect(authorize.mock.calls[0][2]).toEqual({ kind: 'node', id: 'run-1' });
+    expect(await guard.use(id!, () => 'used')).toBe('used');
+  });
+
+  it('invalidates a session opened from a v2 reference by its plain target', async () => {
+    const { guard, open, close } = harness('view-run');
+    await guard.open({ viewer, requestId: 'request-1', target: v2Target, capability: 'view-run', open });
+    await guard.invalidateTarget({ kind: 'node', id: 'run-1' }, 'revoked');
+
+    expect(close).toHaveBeenCalledWith('revoked');
+    expect(guard.activeSessionCount).toBe(0);
+  });
+});

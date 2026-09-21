@@ -4,6 +4,7 @@ import type {
   CollaborationCapability,
   PolicyDecision,
   WorkReferenceTarget,
+  WorkReferenceTargetV2,
 } from '@connorhoehn/realtime-modules/work-graph';
 
 import type { AuthenticatedWorkGraphViewer } from './subscriptionService';
@@ -43,7 +44,8 @@ export interface CapabilitySessionHandle {
 export interface OpenCapabilitySessionRequest {
   viewer: AuthenticatedWorkGraphViewer;
   requestId: string;
-  target: WorkReferenceTarget;
+  /** A v2 reference is accepted; its revision/anchor is not part of a grant. */
+  target: WorkReferenceTarget | WorkReferenceTargetV2;
   capability: CollaborationCapability;
   /** Source adapters should abort pending attachment when this signal fires. */
   open(signal: AbortSignal): CapabilitySessionHandle | Promise<CapabilitySessionHandle>;
@@ -66,6 +68,18 @@ interface ActiveCapabilitySession {
   policyRevision: string;
   handle: CapabilitySessionHandle;
   closed: boolean;
+}
+
+/**
+ * A capability is granted over a node or edge, not over a revision or an
+ * anchor inside one. A v2 reference therefore narrows to its v1 target before
+ * authorization: observing a terminal or viewing a run is the same permission
+ * whichever slide the reader happened to click. Dropping the extras here is
+ * also what keeps them out of the persisted session — the gateway reads v2
+ * references, it never writes one.
+ */
+export function collaborationTarget(target: WorkReferenceTarget | WorkReferenceTargetV2): WorkReferenceTarget {
+  return { kind: target.kind, id: target.id } as WorkReferenceTarget;
 }
 
 function sameTarget(left: WorkReferenceTarget, right: WorkReferenceTarget): boolean {
@@ -95,8 +109,9 @@ export class WorkGraphCapabilitySessionGuard {
     private readonly createId: () => string = randomUUID,
   ) {}
 
-  async open(request: OpenCapabilitySessionRequest): Promise<string | null> {
+  async open(input: OpenCapabilitySessionRequest): Promise<string | null> {
     if (!this.enabled) return null;
+    const request: OpenCapabilitySessionRequest = { ...input, target: collaborationTarget(input.target) };
     // Reserve before either await so invalidation also fences pending opens.
     const pending: PendingCapabilitySession = { request, controller: new AbortController() };
     this.pending.add(pending);
@@ -104,7 +119,7 @@ export class WorkGraphCapabilitySessionGuard {
     let registered = false;
     try {
       const decision = await this.authorizer.authorize(
-        request.viewer, request.requestId, request.target, request.capability,
+        request.viewer, request.requestId, request.target as WorkReferenceTarget, request.capability,
       );
       if (!this.canOpen(pending, decision)) return null;
       pending.expiresAt = Date.parse(decision.expiresAt);
@@ -115,7 +130,7 @@ export class WorkGraphCapabilitySessionGuard {
       if (pending.reason || !this.enabled || pending.expiresAt <= this.now()) return null;
 
       const latest = await this.authorizer.authorize(
-        request.viewer, request.requestId, request.target, request.capability,
+        request.viewer, request.requestId, request.target as WorkReferenceTarget, request.capability,
       );
       if (!this.canOpen(pending, latest)
         || latest.policyRevision !== decision.policyRevision
@@ -124,7 +139,7 @@ export class WorkGraphCapabilitySessionGuard {
       const id = this.createId();
       this.sessions.set(id, {
         id, viewer: request.viewer, requestId: request.requestId,
-        target: request.target, capability: request.capability,
+        target: request.target as WorkReferenceTarget, capability: request.capability,
         expiresAt: Math.min(pending.expiresAt, Date.parse(latest.expiresAt)),
         policyRevision: latest.policyRevision, handle, closed: false,
       });
@@ -178,8 +193,12 @@ export class WorkGraphCapabilitySessionGuard {
     await Promise.all(matches.map((session) => this.close(session, reason)));
   }
 
-  async invalidateTarget(target: WorkReferenceTarget, reason: CapabilitySessionCloseReason): Promise<void> {
-    this.cancelPending((pending) => sameTarget(pending.request.target, target), reason);
+  async invalidateTarget(
+    input: WorkReferenceTarget | WorkReferenceTargetV2,
+    reason: CapabilitySessionCloseReason,
+  ): Promise<void> {
+    const target = collaborationTarget(input);
+    this.cancelPending((pending) => sameTarget(pending.request.target as WorkReferenceTarget, target), reason);
     const matches = [...this.sessions.values()].filter((session) => sameTarget(session.target, target));
     await Promise.all(matches.map((session) => this.close(session, reason)));
   }
@@ -212,7 +231,7 @@ export class WorkGraphCapabilitySessionGuard {
     const expiresAt = Date.parse(decision.expiresAt);
     return !pending.reason && this.enabled
       && decision.decision === 'allow' && decision.requestState === 'accepted'
-      && sameTarget(decision.target, pending.request.target)
+      && sameTarget(decision.target, pending.request.target as WorkReferenceTarget)
       && decision.capability === pending.request.capability
       && Number.isFinite(expiresAt) && expiresAt > this.now();
   }
