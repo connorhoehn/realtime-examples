@@ -40,7 +40,8 @@ import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime'
 const API = process.env.API_URL || 'http://localhost:13001';
 const DDB = process.env.DDB_ENDPOINT || 'http://localhost:18000';
 const WS = process.env.WS_URL || 'ws://localhost:18080';
-for (const url of [API, DDB, WS]) {
+const MIDDLEWARE = process.env.AGENTCORE_MIDDLEWARE_URL || 'http://localhost:14030';
+for (const url of [API, DDB, WS, MIDDLEWARE]) {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
     throw new Error('This seed is restricted to local development.');
   }
@@ -150,6 +151,12 @@ const T = {
 /** A fresh lease needs a recent observation; the agent and terminal are live. */
 const nowIso = new Date().toISOString();
 const runStamp = String(Date.now());
+/**
+ * Bump when a historical event's PAYLOAD changes. Ingest dedupes by event id,
+ * so a re-run with an edited label would otherwise be a no-op and the graph
+ * would keep the previous wording forever.
+ */
+const SCRIPT_REVISION = 'r2';
 const recent = (minutesAgo) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 
 const CHANNEL = 'general';
@@ -183,7 +190,64 @@ function joinChannel(sub, alsoAdd = []) {
   });
 }
 
+/**
+ * One deck slide, drawn as inert SVG: no script, no event handler, no outbound
+ * reference. platform-api refuses a preview that has any of those before it
+ * will serve the bytes, so this is what a real generator has to produce too.
+ */
+function deckSlideSvg(revisionLabel, slideTitle, slideNumber, slideCount, progress) {
+  const bars = [0.35, 0.55, 0.8, 1].map((height, index) => {
+    const value = Math.max(0.12, height * progress);
+    const barHeight = Math.round(46 * value);
+    return `<rect x="${196 + index * 22}" y="${132 - barHeight}" width="14" height="${barHeight}" rx="2" fill="${index === 3 ? '#6366f1' : '#c7d2fe'}"/>`;
+  }).join('');
+  return [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 160" width="280" height="160" role="img">',
+    '<rect width="280" height="160" fill="#ffffff"/>',
+    `<text x="18" y="26" font-family="system-ui, sans-serif" font-size="7" letter-spacing="1.4" fill="#94a3b8">SPRINT REVIEW · ${revisionLabel}</text>`,
+    `<text x="18" y="52" font-family="system-ui, sans-serif" font-size="16" font-weight="600" fill="#0f172a">${slideTitle}</text>`,
+    '<rect x="18" y="62" width="34" height="3" rx="1.5" fill="#6366f1"/>',
+    '<text x="18" y="90" font-family="system-ui, sans-serif" font-size="7" fill="#64748b">Delivery progress</text>',
+    '<rect x="18" y="100" width="150" height="3" rx="1.5" fill="#e2e8f0"/>',
+    '<rect x="18" y="110" width="132" height="3" rx="1.5" fill="#e2e8f0"/>',
+    '<rect x="18" y="120" width="96" height="3" rx="1.5" fill="#e2e8f0"/>',
+    bars,
+    '<rect x="18" y="140" width="244" height="1" fill="#eef2f7"/>',
+    '<text x="18" y="152" font-family="system-ui, sans-serif" font-size="6" letter-spacing="1" fill="#94a3b8">PRODUCT &amp; ENGINEERING</text>',
+    `<text x="262" y="152" text-anchor="end" font-family="system-ui, sans-serif" font-size="6" fill="#94a3b8">${String(slideNumber).padStart(2, '0')} / ${slideCount}</text>`,
+    '</svg>',
+  ].join('');
+}
+
+/**
+ * Registers the compute box aws-agentcore's middleware answers for. platform-api
+ * asks that middleware whether a box is real and who owns it before it will
+ * disclose a terminal or the project it works on, so without this the whole
+ * "Coverage checks" effort correctly stays invisible. Both ids the event names
+ * are registered: the project anchor is authorized as its own resource.
+ */
+async function registerComputeBoxes() {
+  for (const [id, label] of [[R.box, 'Cloud terminal'], [R.project, 'WORK-144']]) {
+    const body = { id, ownerId: OWNER, label };
+    const response = await fetch(`${MIDDLEWARE}/internal/work-graph/compute-capabilities/fixtures/register-box`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        // Signed as aws-agentcore: this is that service seeding its own
+        // registry, never a call platform-api would make.
+        [SERVICE_AUTH_HEADER]: signEnvelope(body, { secret: SERVICE_SECRET, serviceId: 'aws-agentcore' }),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(`register-box ${id}: ${response.status} ${await response.text()} `
+        + `(is the agentcore-middleware Tilt resource up on ${MIDDLEWARE}?)`);
+    }
+  }
+}
+
 async function ingest(event) {
+
   const response = await fetch(`${API}/internal/work-graph/ingest`, {
     method: 'POST',
     headers: {
@@ -206,7 +270,7 @@ function event(source, serviceId, resourceId, occurredAt, payload, options = {})
   sequence += 1;
   const eventId = options.perRun
     ? `active-now-${localDay}-${VARIANT}-${sequence}-${runStamp}`
-    : `active-now-${localDay}-${sequence}`;
+    : `active-now-${localDay}-${SCRIPT_REVISION}-${sequence}`;
   return {
     schemaVersion: 1,
     eventId,
@@ -222,6 +286,80 @@ function event(source, serviceId, resourceId, occurredAt, payload, options = {})
   };
 }
 
+/** The app's DM channel id: sorted ids behind the `chat:dm:` prefix. */
+const dmChannel = (a, b) => `chat:dm:${[a, b].sort().join(':')}`;
+
+/**
+ * Writes Connor's side of the conversation, as Connor.
+ *
+ * Only the owner speaks here. Frank's replies in the prototype are the
+ * viewer's own messages, and a seed that sent them would be putting words in
+ * the account the demo is read from. Each line is sent once: the channel's own
+ * history is read first and an exact repeat is skipped, so re-running does not
+ * stack the thread.
+ */
+function seedConversation(runId) {
+  const channel = dmChannel(OWNER, VIEWER);
+  const script = [
+    {
+      text: "Here's the sprint review. You can open my shared work beside this chat.",
+      metadata: {
+        share: {
+          kind: 'document',
+          id: R.deck,
+          title: 'Sprint review',
+          url: `/documents/${R.deck}`,
+          createdBy: `${PEOPLE[OWNER].first} ${PEOPLE[OWNER].last}`,
+        },
+      },
+    },
+    {
+      // The card's badge and detail come from the run itself, so the
+      // "complete" and "failed" variants need no different metadata here.
+      text: '/doc Add release risks and owners',
+      metadata: { kind: 'agent-run', runId, pipelineId: R.pipeline, documentId: R.deck },
+    },
+    { text: "I'm reviewing v2 and generating the next revision." },
+    { text: "Yes — I'm adding that while v3 regenerates." },
+  ];
+
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(`${WS}?userId=${encodeURIComponent(OWNER)}`, ['bearer-token-v1', token(OWNER)]);
+    const timer = setTimeout(() => { socket.close(); reject(new Error('gateway conversation seed timed out')); }, 20_000);
+    const finish = (error) => {
+      clearTimeout(timer);
+      socket.close();
+      if (error) reject(error); else resolve();
+    };
+    let sent = 0;
+    socket.on('message', (raw) => {
+      const message = JSON.parse(raw.toString());
+      if (message.type === 'error') return finish(new Error(message.message || JSON.stringify(message)));
+      if (message.type === 'session' && message.status === 'connected') {
+        socket.send(JSON.stringify({ service: 'chat', action: 'join', channel }));
+        setTimeout(() => socket.send(JSON.stringify({ service: 'chat', action: 'history', channel, limit: 50 })), 400);
+        return;
+      }
+      if (message.action === 'history' || message.type === 'history') {
+        const existing = new Set((message.messages || []).map((item) => item.message));
+        const pending = script.filter((line) => !existing.has(line.text));
+        if (pending.length === 0) return finish();
+        for (const [index, line] of pending.entries()) {
+          setTimeout(() => {
+            socket.send(JSON.stringify({
+              service: 'chat', action: 'send', channel, message: line.text,
+              ...(line.metadata ? { metadata: line.metadata } : {}),
+            }));
+            sent += 1;
+            if (sent === pending.length) setTimeout(() => finish(), 800);
+          }, index * 250);
+        }
+      }
+    });
+    socket.on('error', (error) => finish(error));
+  });
+}
+
 async function main() {
   // 1. Register both identities. This is what creates the server-owned source
   //    account joins; without them every ingest is denied as unmapped.
@@ -235,11 +373,14 @@ async function main() {
   }
   await joinChannel(OWNER, [OWNER, VIEWER]);
   await joinChannel(VIEWER);
-  console.log(`Identities ready: ${OWNER} (owner), ${VIEWER} (viewer); both in #${CHANNEL}.`);
+  await registerComputeBoxes();
+  console.log(`Identities ready: ${OWNER} (owner), ${VIEWER} (viewer); both in #${CHANNEL}; compute boxes registered.`);
 
   // 2. Source records. These are the rows platform-api's own ACL adapters and
   //    activity reader consult; the graph never stores a copy of them.
-  await putIfAbsent('video-call-recordings', { callId: R.meeting, recordingId: R.recording }, {
+  // Rewritten each run, like the documents below: this row is the seed's own
+  // demo recording, not a record a person may have edited in the app.
+  await ddb.send(new PutCommand({ TableName: table('video-call-recordings'), Item: {
     callId: R.meeting,
     recordingId: R.recording,
     transcriptId: R.transcript,
@@ -257,40 +398,64 @@ async function main() {
     transcriptKey: 'inline',
     transcriptJson: JSON.stringify({
       segments: [
-        { id: 'segment-1', at: localTime('08:42'), speaker: 'Connor', text: 'We should review the release risks before noon.' },
+        { id: 'segment-1', at: localTime('08:42'), speaker: 'Connor', text: 'Release risks before noon.' },
         { id: 'segment-2', at: localTime('08:47'), speaker: 'Frank', text: 'Agreed. I will take the rollback owner for the gateway change.' },
         { id: 'segment-3', at: localTime('08:53'), speaker: 'Connor', text: 'Then the deck needs an owner and a mitigation per risk.' },
       ],
       actionItems: ['Add an owner and mitigation for each release risk'],
     }),
-  });
+  } }));
 
+  // The deck's own outline: twelve real slides, so the pane's navigator has
+  // twelve places to go and the anchors point at named ones.
+  const SLIDES = [
+    'Sprint review', 'Agenda', 'Delivery progress', 'Release readiness',
+    'Open risks', 'Mitigations and owners', 'Rollback plan', 'Gateway changes',
+    'Coverage checks', 'Support readiness', 'Timeline', 'Next steps',
+  ];
   for (const [documentId, title, type] of [
     [R.deck, 'Sprint review', 'presentation'],
     [R.releasePlan, 'Release plan', 'custom'],
   ]) {
-    await putIfAbsent('crdt-documents', { documentId }, {
-      documentId,
-      title,
-      type,
-      description: documentId === R.deck ? 'Sprint review presentation' : 'Project documents',
-      createdBy: OWNER,
-      channel: 'general',
-      createdAt: T.meetingEnd,
-      updatedAt: documentId === R.deck ? T.deckV2 : T.releasePlan,
-      ...(documentId === R.deck
-        ? {
-          pageCount: 12,
-          outline: [
-            { id: 'slide-1', title: 'Sprint review' },
-            { id: 'slide-2', title: 'Delivery progress' },
-            { id: 'slide-3', title: 'Open risks' },
-            { id: 'slide-4', title: 'Release readiness' },
-          ],
-        }
-        : {}),
-    });
+    const isDeck = documentId === R.deck;
+    // Rewritten every run, unlike the recording: the previews and outline are
+    // this seed's own presentation data, not a record someone may have edited.
+    await ddb.send(new PutCommand({
+      TableName: table('crdt-documents'),
+      Item: {
+        documentId,
+        title,
+        type,
+        description: isDeck ? 'Sprint review presentation' : 'Project documents',
+        createdBy: OWNER,
+        channel: CHANNEL,
+        createdAt: T.meetingEnd,
+        updatedAt: isDeck ? T.deckV2 : T.releasePlan,
+        ...(isDeck
+          ? {
+            pageCount: SLIDES.length,
+            outline: SLIDES.map((slideTitle, position) => ({ id: `slide-${position + 1}`, title: slideTitle })),
+            revisionPreviews: {
+              v1: { contentType: 'image/svg+xml', body: deckSlideSvg('V1', 'Release readiness', 4, SLIDES.length, 0.6) },
+              v2: { contentType: 'image/svg+xml', body: deckSlideSvg('V2', 'Release readiness', 4, SLIDES.length, 1) },
+            },
+          }
+          : {}),
+      },
+    }));
   }
+
+  // The agent's own name, read back by the card as "Presentation agent".
+  await putIfAbsent('pipeline-definitions', { userId: OWNER, pipelineId: R.pipeline }, {
+    userId: OWNER,
+    pipelineId: R.pipeline,
+    name: 'Presentation agent',
+    description: 'Builds the sprint review deck from the meeting transcript and the release plan.',
+    createdBy: OWNER,
+    createdAt: T.meetingEnd,
+    updatedAt: T.runStart,
+    steps: [],
+  });
 
   const failed = VARIANT === 'failed';
   const runObservedAt = recent(1);
@@ -327,11 +492,14 @@ async function main() {
     }),
     event('document', 'websocket-gateway', R.releasePlan, T.releasePlan, {
       kind: 'document', lifecycle: 'revision-saved', documentId: R.releasePlan,
-      revisionId: 'v6', attributedActorId: OWNER, safeLabel: 'Release plan',
+      revisionId: 'rev-6', attributedActorId: OWNER, safeLabel: 'Project documents',
     }),
     event('cloud-compute', 'aws-agentcore', R.box, T.terminalStart, {
       kind: 'cloud-compute', lifecycle: 'started', boxId: R.box,
-      projectId: R.project, projectLabel: 'WORK-144 · Coverage', safeLabel: 'Cloud terminal',
+      projectId: R.project, projectLabel: 'WORK-144',
+      projectContext: 'Gateway · Coverage checks',
+      sessionActivity: 'Tests running',
+      safeLabel: 'Cloud terminal',
     }),
     event('document', 'websocket-gateway', R.deck, T.deckV1, {
       kind: 'document', lifecycle: 'revision-saved', documentId: R.deck,
@@ -364,7 +532,10 @@ async function main() {
     // while it is inside its expiry, so a stale one must be re-observed.
     event('cloud-compute', 'aws-agentcore', R.box, recent(1), {
       kind: 'cloud-compute', lifecycle: 'started', boxId: R.box,
-      projectId: R.project, projectLabel: 'WORK-144 · Coverage', safeLabel: 'Cloud terminal',
+      projectId: R.project, projectLabel: 'WORK-144',
+      projectContext: 'Gateway · Coverage checks',
+      sessionActivity: 'Tests running',
+      safeLabel: 'Cloud terminal',
     }, { perRun: true }),
   ];
   for (const item of events) await ingest(item);
@@ -408,6 +579,9 @@ async function main() {
   const snapshot = await api(VIEWER, `${graphPath}&schemaVersion=2`
     + `&windowStart=${encodeURIComponent(windowStart)}`
     + `&windowEnd=${encodeURIComponent(windowEnd)}&mode=live`);
+  await seedConversation(R.run);
+  console.log(`Seeded Connor's side of ${dmChannel(OWNER, VIEWER)} (4 messages, sent once).`);
+
   const withheld = (snapshot.sources || []).filter((item) => item.health !== 'available');
   const missingCompute = !graph.nodes.some((item) => item.kind === 'terminal');
   if (withheld.length || missingCompute) {
