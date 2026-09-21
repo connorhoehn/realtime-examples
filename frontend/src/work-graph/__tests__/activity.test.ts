@@ -214,6 +214,8 @@ describe('v2 snapshots are copied, not inferred', () => {
       nodeIds: ['deck', 'agent'],
       edgeIds: ['e-generate'],
       contextNodeIds: ['gone'],
+      // Read off the artifact state of a member, not composed from nothing.
+      subtitle: 'v3 generating · v2 available',
     }]);
   });
 
@@ -237,7 +239,7 @@ describe('v2 snapshots are copied, not inferred', () => {
         createdAt: '2026-09-21T14:00:00.000Z',
         anchorId: 'slide-4',
         anchorLabel: 'Slide 4',
-        slides: [{ id: 'slide-4', index: 0, title: 'Slide 4' }],
+        slides: [{ id: 'slide-4', index: 1, title: 'Slide 4' }],
       },
     ]);
     expect(detail.artifact?.pending).toEqual({ id: 'v3', label: 'v3', status: 'generating' });

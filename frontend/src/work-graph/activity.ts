@@ -88,6 +88,10 @@ export interface WorkActivityData {
   efforts: WorkActivityEffort[];
   details: Record<string, WorkActivityPaneDetail>;
   activeEdgeIds: string[];
+  /** Operations whose latest attempt failed — drawn in the danger tone. */
+  failedEdgeIds: string[];
+  /** Pill wording per edge: "generating", "failed". Only where evidence says so. */
+  edgeLabels: Record<string, string>;
   temporalMode: WorkActivityPresentation['temporalMode'];
   events: Array<{ at: number; count: number }>;
 }
@@ -100,6 +104,17 @@ export interface WorkActivityPresentationInput extends WorkActivityDataInput {
   /** Persisted window for this viewer/person/day/timezone; a default is derived when absent. */
   window?: WorkActivityWindow | null;
   view?: WorkActivityView | null;
+  /**
+   * Where the selected node's pane goes. The Social host lays out its own
+   * fourth column, so it passes 'none' and renders `WorkNodePane` itself.
+   */
+  detailsPlacement?: WorkActivityPresentation['detailsPlacement'];
+  title?: string;
+  subtitle?: string;
+  expanded?: boolean;
+  onExpand?(): void;
+  onPopOut?(): void;
+  onClose?(): void;
   onWindowChange(window: WorkActivityWindow): void;
   onViewChange(view: WorkActivityView): void;
   onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -181,6 +196,31 @@ function isAnchor(node: ViewerWorkNode): boolean {
   return WORK_ACTIVITY_ANCHOR_KINDS.has(node.kind)
     && node.disclosure !== 'existence'
     && node.locked !== true;
+}
+
+/** Nodes that can be the acting side of an operation on an edge. */
+const PROCESS_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set(['agent', 'run', 'terminal']);
+
+/**
+ * The clause under an effort's frame title — "v3 generating · v2 available".
+ * Taken from the artifact state of a member, or from the anchor's own
+ * description. Never composed out of nothing.
+ */
+function effortSubtitle(
+  effort: WorkActivityEffort,
+  details: Record<string, WorkActivityPaneDetail>,
+  nodesById: ReadonlyMap<string, ViewerWorkNode>,
+): string | undefined {
+  for (const id of effort.nodeIds) {
+    const artifact = details[id]?.artifact;
+    if (!artifact?.pending) continue;
+    const latestReady = artifact.revisions[artifact.revisions.length - 1];
+    const state = artifact.pending.status === 'failed' ? 'failed' : 'generating';
+    return latestReady
+      ? `${artifact.pending.label} ${state} · ${latestReady.label} available`
+      : `${artifact.pending.label} ${state}`;
+  }
+  return nodesById.get(effort.id)?.description;
 }
 
 /** Presentational weight, read off authorized lifecycle fields only. */
@@ -315,7 +355,7 @@ function revisionsOf(detail: ViewerWorkActivityDetail): WorkActivityPaneRevision
     // the order the snapshot lists them in is the deck's order.
     const slides = (revision.anchors ?? [])
       .filter((candidate) => candidate.kind === 'slide' || candidate.kind === 'page')
-      .map((candidate, index) => ({ id: candidate.id, index, title: candidate.label }));
+      .map((candidate, index) => ({ id: candidate.id, index: index + 1, title: candidate.label }));
     return {
       id: revision.id,
       label: revision.label,
@@ -421,6 +461,28 @@ function v2Data(
     .filter((operation) => edgeIds.has(operation.edgeId) && leaseHolds(operation.expiresAt, input.now))
     .map((operation) => operation.edgeId);
 
+  // A pending attempt IS an operation on the edge that produces the artifact,
+  // so that edge — and only that edge — carries the attempt's word. Nothing is
+  // inferred for a neighbour.
+  const failedEdgeIds: string[] = [];
+  const edgeLabels: Record<string, string> = {};
+  for (const [nodeId, detail] of Object.entries(details)) {
+    const pending = detail.artifact?.pending;
+    if (!pending) continue;
+    for (const edge of input.edges) {
+      if (edge.toId !== nodeId) continue;
+      const producer = nodesById.get(edge.fromId);
+      if (!producer || !PROCESS_KINDS.has(producer.kind)) continue;
+      edgeLabels[edge.id] = pending.status === 'failed' ? 'failed' : 'generating';
+      if (pending.status === 'failed') failedEdgeIds.push(edge.id);
+    }
+  }
+
+  for (const effort of efforts) {
+    const subtitle = effortSubtitle(effort, details, nodesById);
+    if (subtitle) effort.subtitle = subtitle;
+  }
+
   const events = (v2.eventBuckets ?? [])
     .map((bucket) => ({ at: Date.parse(bucket.at), count: bucket.count }))
     .filter((bucket) => Number.isFinite(bucket.at))
@@ -431,6 +493,8 @@ function v2Data(
     efforts,
     details,
     activeEdgeIds: [...new Set(activeEdgeIds)],
+    failedEdgeIds: [...new Set(failedEdgeIds)],
+    edgeLabels,
     // `live` is the latest projected state, not a replay of the selected
     // instant, so it reads as recent work alongside v1.
     temporalMode: v2.temporal?.mode === 'as-of' ? 'as-of' : 'recent',
@@ -452,12 +516,19 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
       emphasis: emphasisOf(node),
     };
   }
+  for (const effort of efforts) {
+    const subtitle = effortSubtitle(effort, details, nodesById);
+    if (subtitle) effort.subtitle = subtitle;
+  }
   return {
     efforts,
     details,
     // No lease exists in v1, so nothing animates. A `running` status says the
     // process lifecycle, not that anything was observed moving just now.
     activeEdgeIds: [],
+    // A failed EDGE needs attempt evidence, which only v2 carries.
+    failedEdgeIds: [],
+    edgeLabels: {},
     temporalMode: 'recent',
     events: v1Events(input.nodes, input.edges, memberNodeIds, memberEdgeIds),
   };
@@ -483,6 +554,15 @@ export function buildWorkActivityPresentation(
     efforts: data.efforts,
     details: data.details,
     activeEdgeIds: data.activeEdgeIds,
+    ...(data.failedEdgeIds.length > 0 ? { failedEdgeIds: data.failedEdgeIds } : {}),
+    ...(Object.keys(data.edgeLabels).length > 0 ? { edgeLabels: data.edgeLabels } : {}),
+    ...(input.detailsPlacement ? { detailsPlacement: input.detailsPlacement } : {}),
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.subtitle ? { subtitle: input.subtitle } : {}),
+    ...(input.expanded !== undefined ? { expanded: input.expanded } : {}),
+    ...(input.onExpand ? { onExpand: input.onExpand } : {}),
+    ...(input.onPopOut ? { onPopOut: input.onPopOut } : {}),
+    ...(input.onClose ? { onClose: input.onClose } : {}),
     mode: input.mode,
     window: input.window ?? defaultWorkActivityWindow(bounds, input.now),
     bounds,

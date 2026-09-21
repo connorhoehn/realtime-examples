@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { WorkGraph } from '@connorhoehn/ui-components/graph';
+import { WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
@@ -111,15 +111,50 @@ function WorkGraphPanelBody({
     });
   }, [graphApi]);
 
+  // Never sends. The chip lands in the ORIGINATING conversation's draft — the
+  // one the graph was opened beside, which on the standalone route is the
+  // `?from=` conversation rather than whatever was last selected.
+  const reference = useCallback((selection: Exclude<WorkGraphSelection, null>) => {
+    workspace.addReference(
+      createWorkReference(parsed, selection, new Date().toISOString()),
+      referenceChannel ?? undefined,
+      workReferenceLabels(selection, graph.graph.nodes[selection.id], activityDetails[selection.id]),
+    );
+  }, [activityDetails, graph.graph.nodes, parsed, referenceChannel, workspace]);
+
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
+
+  // The fourth column of the Social grid — rail | chat | graph | pane. The
+  // renderer would place it for us, but the host owns this page's layout, so
+  // it asks for `none` and puts the pane in its own grid where the activity
+  // header spans both columns. A node with no authorized detail still opens a
+  // pane: the node's own title and status are the honest minimum.
+  const selectedNode = stored.selection?.kind === 'node'
+    ? graph.graph.nodes[stored.selection.id]
+    : undefined;
+  const nodePane = selectedNode && stored.selection?.kind === 'node' ? (
+    <WorkNodePane
+      node={selectedNode}
+      detail={activityDetails[selectedNode.id]}
+      selection={stored.selection}
+      onSelectionChange={select}
+      onClose={() => select(null)}
+      onOpen={(selection) => { void open(selection); }}
+      onReference={reference}
+      className="w-[340px] shrink-0 border-l border-border"
+      data-testid="work-node-pane"
+    />
+  ) : null;
 
   return (
     <div className={fullPage ? 'work-graph-page-content' : 'flex min-h-0 h-full flex-col'} data-testid="active-work-graph-panel">
+      <div className="flex min-h-0 flex-1">
       <WorkGraphView
         component={WorkGraph}
         day={parsed.day}
         timezone={parsed.timezone}
         mode={fullPage ? 'full' : 'split'}
+        detailsPlacement="none"
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming
@@ -133,16 +168,11 @@ function WorkGraphPanelBody({
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}
         onOpen={(selection) => { void open(selection); }}
-        // Never sends. The chip lands in the ORIGINATING conversation's draft
-        // — the one the graph was opened beside, which on the standalone route
-        // is the `?from=` conversation rather than whatever was last selected.
-        onReference={(selection) => workspace.addReference(
-          createWorkReference(parsed, selection, new Date().toISOString()),
-          referenceChannel ?? undefined,
-          workReferenceLabels(selection, graph.graph.nodes[selection.id], activityDetails[selection.id]),
-        )}
+        onReference={reference}
         onRequestCollaboration={(selection, capability) => { void requestCollaboration(selection, capability); }}
       />
+      {nodePane}
+      </div>
       {parsed.personId === identity.userId && (
         <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
       )}

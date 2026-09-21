@@ -3,13 +3,10 @@
 // The per-kind detail pane a node opens, built from the same authorized
 // snapshot the canvas draws.
 //
-// ## Why these types live here and not in ui-components
-//
-// The shared renderer is adding these fields to `WorkActivityNodeDetail`. Until
-// that release is pinned, `WorkActivityPaneDetail` below is a local structural
-// extension with the AGREED field names, so `tsc -b` stays green and the day
-// the new pin lands the adapter output already fits. The pinned 2.332.0
-// renderer ignores the extra keys; nothing here changes what it draws today.
+// The shapes are the renderer's own (`WorkActivityNodeDetail` and friends,
+// ui-components 2.333.0) — re-exported here so the rest of the host imports
+// them from one place. What lives here is the derivation: which authorized
+// field becomes which line.
 //
 // ## What a pane may say
 //
@@ -17,83 +14,59 @@
 // title/description/status/timestamps, the v2 artifact revisions and anchors,
 // the v2 tool list, and the edges the source actually supplied. Where the
 // prototype's copy needs a fact the contract does not carry — a transcript's
-// speaker count, an agent's error summary — the pane says less rather than
-// guessing. Transcript segments and grounded Ask have no producer at all yet,
-// so the transcript pane reports Ask as unavailable instead of answering.
+// speaker count, a quoted excerpt, an agent's error summary — the pane says
+// less rather than guessing. Transcript segments and grounded Ask have no
+// producer at all yet, so the transcript pane reports Ask as unavailable
+// instead of answering.
 
 import type {
+  WorkActivityAsk,
+  WorkActivityBanner,
   WorkActivityNodeDetail,
+  WorkActivityPaneAction,
+  WorkActivityPaneSections,
+  WorkActivityReference,
+  WorkActivityTranscriptSegment,
   WorkArtifactRevision,
+  WorkArtifactSlide,
 } from '@connorhoehn/ui-components/graph';
-import type { ViewerWorkEdge, ViewerWorkNode, WorkGraphSelection } from './contracts';
+import type { ViewerWorkEdge, ViewerWorkNode } from './contracts';
 
-export type WorkActivityBannerTone = 'info' | 'success' | 'error';
-
-export interface WorkActivityBanner {
-  tone: WorkActivityBannerTone;
-  title: string;
-  description?: string;
-}
-
-/** A row in SOURCES USED / WORK ITEM: opening it selects the canonical node. */
-export interface WorkActivitySourceRow {
-  id: string;
-  title: string;
-  meta?: string;
-  selection: Exclude<WorkGraphSelection, null>;
-}
-
-export interface WorkActivityTranscriptSegment {
-  at: string;
-  speaker: string;
-  text: string;
-  anchorId?: string;
-}
+export type {
+  WorkActivityAsk,
+  WorkActivityBanner,
+  WorkActivityNodeDetail,
+  WorkActivityPaneAction,
+  WorkActivityPaneSections,
+  WorkActivityReference,
+  WorkActivityTranscriptSegment,
+  WorkArtifactRevision,
+  WorkArtifactSlide,
+};
 
 /**
- * Grounded transcript Ask. No authorized producer exists, so `enabled` is
- * false and `unavailableReason` is what the pane shows. A disabled Ask is the
- * honest answer; a sample answer would be a fabricated citation.
+ * The renderer's detail shape, unchanged. The alias is what the host used
+ * while these fields were still unreleased; it now resolves to the real type.
  */
-export interface WorkActivityAsk {
-  enabled: boolean;
-  unavailableReason?: string;
-  onAsk?(question: string): Promise<{ text: string; citations: WorkActivitySourceRow[] }>;
-}
+export type WorkActivityPaneDetail = WorkActivityNodeDetail;
+export type WorkActivityPaneRevision = WorkArtifactRevision;
+export type ArtifactState = NonNullable<WorkActivityNodeDetail['artifact']> & {
+  mediaKind?: 'presentation' | 'document' | 'image';
+};
 
-export interface WorkActivityPaneSections {
-  /** Upstream nodes wired into this one by supplied edges. */
-  inputs?: string[];
-  tools?: string[];
-  sources?: WorkActivitySourceRow[];
-  workItem?: WorkActivitySourceRow;
-  description?: string;
-}
-
-export interface WorkArtifactSlide {
-  id: string;
-  index: number;
-  title: string;
-}
-
-export type WorkActivityPaneRevision = WorkArtifactRevision & { slides?: WorkArtifactSlide[] };
-
-export interface WorkActivityPaneDetail extends WorkActivityNodeDetail {
-  banner?: WorkActivityBanner;
-  /** "<kind label> · Shared with you", or "· Running" for a live process. */
-  subtitle?: string;
-  sections?: WorkActivityPaneSections;
-  transcript?: {
-    segments: WorkActivityTranscriptSegment[];
-    ask?: WorkActivityAsk;
-  };
-  artifact?: NonNullable<WorkActivityNodeDetail['artifact']> & {
-    revisions: WorkActivityPaneRevision[];
-  };
-}
-
-export const ASK_UNAVAILABLE_REASON =
+export const ASK_UNAVAILABLE_LABEL =
   'Ask is unavailable: no authorized transcript query is connected yet.';
+
+/**
+ * A disabled Ask still has to be given an `onAsk`. It refuses, loudly — the
+ * one thing this must never do is answer, because an answer with no authorized
+ * transcript behind it is a fabricated citation.
+ */
+export const UNAVAILABLE_ASK: WorkActivityAsk = {
+  enabled: false,
+  unavailableLabel: ASK_UNAVAILABLE_LABEL,
+  onAsk: () => Promise.reject(new Error(ASK_UNAVAILABLE_LABEL)),
+};
 
 const KIND_LABELS: Record<ViewerWorkNode['kind'], string> = {
   project: 'Project',
@@ -106,6 +79,15 @@ const KIND_LABELS: Record<ViewerWorkNode['kind'], string> = {
   meeting: 'Meeting',
   transcript: 'Meeting transcript',
   task: 'Work item',
+};
+
+const STATUS_BADGES: Partial<Record<ViewerWorkNode['status'], string>> = {
+  running: 'Running',
+  waiting: 'Waiting',
+  completed: 'Ready',
+  error: 'Failed',
+  stopped: 'Stopped',
+  stale: 'Stale',
 };
 
 /** Live process states, as distinct from "the person is online" and "it is shared". */
@@ -140,21 +122,22 @@ export function workActivityTimeRange(node: ViewerWorkNode, timezone: string): s
   return to ? `until ${to}` : null;
 }
 
-function sourceRow(node: ViewerWorkNode, timezone: string, mediaKind?: 'presentation' | 'document' | 'image'): WorkActivitySourceRow {
+function referenceRow(
+  node: ViewerWorkNode,
+  timezone: string,
+  mediaKind?: 'presentation' | 'document' | 'image',
+): WorkActivityReference {
   const parts = [workActivityKindLabel(node, mediaKind), workActivityTimeRange(node, timezone), node.description]
     .filter((part): part is string => !!part);
   return {
     id: node.id,
     title: node.title,
     ...(parts.length > 0 ? { meta: parts.join(' · ') } : {}),
-    selection: { kind: 'node', id: node.id },
+    // An existence-only row may be named but not opened.
+    ...(node.disclosure === 'existence' || node.locked
+      ? {}
+      : { selection: { kind: 'node' as const, id: node.id } }),
   };
-}
-
-interface ArtifactState {
-  revisions: WorkActivityPaneRevision[];
-  pending?: NonNullable<WorkActivityNodeDetail['artifact']>['pending'];
-  mediaKind?: 'presentation' | 'document' | 'image';
 }
 
 /**
@@ -173,10 +156,8 @@ export function workActivityBanner(
     return {
       tone: 'error',
       title: `${pending.label} failed`,
-      description: latestReady
-        ? `${latestReady.label} is still available · inspect run`
-        : 'Inspect run',
-      ...(pending.message ? { description: pending.message } : {}),
+      description: pending.message
+        ?? (latestReady ? `${latestReady.label} is still available · inspect run` : 'Inspect run'),
     };
   }
   if (pending?.status === 'generating') {
@@ -232,8 +213,9 @@ export interface WorkActivityPaneInput {
 }
 
 /**
- * Everything the pane shows beyond the canvas node itself. Upstream/downstream
- * come from supplied edges only — never from "same person, same day".
+ * Everything the card and the pane show beyond the node's own title. Upstream
+ * and downstream come from supplied edges only — never from "same person,
+ * same day".
  */
 export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivityPaneDetail {
   const { node, nodesById, edges, timezone } = input;
@@ -242,34 +224,58 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     .map((edge) => nodesById.get(edge.fromId))
     .filter((candidate): candidate is ViewerWorkNode => !!candidate);
 
+  const range = workActivityTimeRange(node, timezone);
+  const lines = [
+    [node.description, range].filter(Boolean).join(' · ') || null,
+  ].filter((line): line is string => !!line);
+
   const inputs = upstream.map((source) => source.title);
-  const sources = upstream.map((source) => sourceRow(source, timezone));
+  const sources = upstream.map((source) => referenceRow(source, timezone));
   const workItem = upstream.find((source) => source.kind === 'task' || source.kind === 'project');
 
   const sections: WorkActivityPaneSections = {
     ...(inputs.length > 0 ? { inputs } : {}),
     ...(input.tools && input.tools.length > 0 ? { tools: [...input.tools] } : {}),
     ...(sources.length > 0 ? { sources } : {}),
-    ...(workItem ? { workItem: sourceRow(workItem, timezone) } : {}),
+    ...(workItem ? { workItem: referenceRow(workItem, timezone) } : {}),
     ...(node.description ? { description: node.description } : {}),
   };
 
+  const pending = input.artifact?.pending;
+  const latestReady = input.artifact?.revisions[input.artifact.revisions.length - 1];
+  const actions: WorkActivityPaneAction[] = [];
+  if (pending?.status === 'failed' && latestReady) {
+    actions.push({ id: 'inspect-available', label: `Inspect available ${latestReady.label}` });
+  }
+
+  const badge = STATUS_BADGES[node.status];
+  const updated = timeOfDay(node.updatedAt, timezone);
   const isProcess = node.kind === 'agent' || node.kind === 'run' || node.kind === 'terminal';
+  const isTranscript = node.kind === 'transcript' || node.kind === 'meeting';
+
   return {
+    ...(lines.length > 0 ? { lines } : {}),
+    ...(badge ? { badge } : {}),
+    ...(updated ? { footer: { label: `Updated ${updated}`, note: 'Shared' } } : {}),
     banner: workActivityBanner(node, input.artifact, timezone),
     subtitle: `${workActivityKindLabel(node, input.artifact?.mediaKind)} · ${
       isProcess && isLive(node) ? 'Running' : 'Shared with you'
     }`,
     ...(Object.keys(sections).length > 0 ? { sections } : {}),
-    ...(node.kind === 'transcript' || node.kind === 'meeting'
+    ...(actions.length > 0 ? { actions } : {}),
+    ...(isTranscript
       ? {
         transcript: {
           // No producer sends authorized segments yet. An empty list is the
           // honest shape; sample lines would be fabricated quotes.
           segments: [],
-          ask: { enabled: false, unavailableReason: ASK_UNAVAILABLE_REASON },
+          ask: UNAVAILABLE_ASK,
         },
+        note: 'This pane shows the shared work context. Transcript text and Ask need an authorized transcript query, which is not connected yet.',
       }
+      : {}),
+    ...(node.kind === 'terminal'
+      ? { note: 'This pane shows the session’s work context. Terminal output depends on an authorized observation capability.' }
       : {}),
   };
 }

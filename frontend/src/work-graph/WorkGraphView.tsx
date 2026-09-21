@@ -34,6 +34,18 @@ export interface WorkGraphViewProps {
   timezone?: string;
   /** Split beside a conversation, or the deliberate full view. */
   mode?: 'split' | 'full';
+  /**
+   * Where the selected node's pane goes. The Social host owns its own fourth
+   * column and passes 'none'; a host with no grid of its own lets the renderer
+   * place it.
+   */
+  detailsPlacement?: 'auto' | 'column' | 'overlay' | 'none';
+  activityTitle?: string;
+  activitySubtitle?: string;
+  expanded?: boolean;
+  onExpand?(): void;
+  onPopOut?(): void;
+  onClosePanel?(): void;
   /** Persisted per viewer/person/day/timezone; a default is derived when absent. */
   activityWindow?: WorkActivityWindow | null;
   activityView?: WorkActivityView | null;
@@ -56,6 +68,13 @@ function noop() { /* an uncontrolled host simply keeps the derived default */ }
 export function WorkGraphView({
   component: Component,
   mode = 'split',
+  detailsPlacement,
+  activityTitle,
+  activitySubtitle,
+  expanded,
+  onExpand,
+  onPopOut,
+  onClosePanel,
   activityWindow = null,
   activityView = null,
   onActivityWindowChange,
@@ -125,11 +144,19 @@ export function WorkGraphView({
     mode,
     window: timeWindow,
     view: activityView,
+    ...(detailsPlacement ? { detailsPlacement } : {}),
+    ...(activityTitle ? { title: activityTitle } : {}),
+    ...(activitySubtitle ? { subtitle: activitySubtitle } : {}),
+    ...(expanded !== undefined ? { expanded } : {}),
+    ...(onExpand ? { onExpand } : {}),
+    ...(onPopOut ? { onPopOut } : {}),
+    ...(onClosePanel ? { onClose: onClosePanel } : {}),
     onWindowChange: windowChange,
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
-    nodes, edges, v2, now, day, timezone, mode,
+    nodes, edges, v2, now, day, timezone, mode, detailsPlacement,
+    activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
   ]);
 

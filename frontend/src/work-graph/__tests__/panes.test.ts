@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASK_UNAVAILABLE_REASON, workActivityPaneDetail } from '../panes';
+import { ASK_UNAVAILABLE_LABEL, UNAVAILABLE_ASK, workActivityPaneDetail } from '../panes';
 import { workActivityData } from '../activity';
 import type { WorkActivityV2Input } from '../activity';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
@@ -141,11 +141,15 @@ describe('per-kind detail panes', () => {
     expect(banner.description).toBe('Slide renderer timed out');
   });
 
-  it('reports transcript Ask as unavailable rather than answering from nothing', () => {
+  it('reports transcript Ask as unavailable rather than answering from nothing', async () => {
     const detail = pane(transcript);
     expect(detail.transcript?.segments).toEqual([]);
-    expect(detail.transcript?.ask).toEqual({ enabled: false, unavailableReason: ASK_UNAVAILABLE_REASON });
-    expect(detail.transcript?.ask?.onAsk).toBeUndefined();
+    expect(detail.transcript?.ask).toBe(UNAVAILABLE_ASK);
+    expect(detail.transcript?.ask?.enabled).toBe(false);
+    expect(detail.transcript?.ask?.unavailableLabel).toBe(ASK_UNAVAILABLE_LABEL);
+    // The callback exists because the contract requires one, and it refuses.
+    await expect(detail.transcript!.ask!.onAsk('anything for me?')).rejects.toThrow(ASK_UNAVAILABLE_LABEL);
+    expect(detail.note).toContain('not connected yet');
     expect(detail.banner).toEqual({
       tone: 'success',
       title: 'Transcript ready',
@@ -210,10 +214,55 @@ describe('pane details reach the presentation through both adapter paths', () =>
       description: 'v2 is available to review while the agent works',
     });
     expect(detail.tools).toEqual(['Slides']);
+    // 1-based, because the pane prints "Slide 4 of 12".
     expect(detail.artifact?.revisions[0].slides).toEqual([
-      { id: 'slide-1', index: 0, title: '1. Agenda' },
-      { id: 'slide-4', index: 1, title: '4. Release readiness' },
+      { id: 'slide-1', index: 1, title: '1. Agenda' },
+      { id: 'slide-4', index: 2, title: '4. Release readiness' },
     ]);
     expect(detail.sections?.sources?.map((source) => source.title)).toEqual(['Generate Sprint review']);
+  });
+});
+
+describe('the failed and generating edge, and the effort clause', () => {
+  const v2 = (status: 'generating' | 'failed'): WorkActivityV2Input => ({
+    efforts: [{
+      id: 'effort',
+      anchorNodeId: 'deck',
+      title: 'Sprint review',
+      nodeIds: ['deck', 'agent', 'transcript'],
+      edgeIds: ['e-agent-deck', 'e-transcript-agent'],
+      contextNodeIds: [],
+    }],
+    details: [{
+      nodeId: 'deck',
+      artifact: {
+        mediaKind: 'presentation',
+        revisions: [{ id: 'v2', label: 'v2', createdAt: '2026-09-21T13:00:00.000Z' }],
+        pending: {
+          revisionId: 'v3', attemptId: 'a1', label: 'v3', status,
+          startedAt: '2026-09-21T14:40:00.000Z', updatedAt: '2026-09-21T14:44:00.000Z',
+        },
+      },
+    }],
+  });
+
+  it('labels only the edge the attempt is actually on', () => {
+    const data = workActivityData({ nodes, edges, v2: v2('generating'), now: NOW, timezone: ZONE });
+    expect(data.edgeLabels).toEqual({ 'e-agent-deck': 'generating' });
+    expect(data.failedEdgeIds).toEqual([]);
+    expect(data.efforts[0].subtitle).toBe('v3 generating · v2 available');
+  });
+
+  it('marks the edge failed when the attempt failed, and says so in the frame clause', () => {
+    const data = workActivityData({ nodes, edges, v2: v2('failed'), now: NOW, timezone: ZONE });
+    expect(data.edgeLabels).toEqual({ 'e-agent-deck': 'failed' });
+    expect(data.failedEdgeIds).toEqual(['e-agent-deck']);
+    expect(data.efforts[0].subtitle).toBe('v3 failed · v2 available');
+  });
+
+  it('labels no edge at all on the v1 path, where no attempt evidence exists', () => {
+    const data = workActivityData({ nodes, edges, now: NOW, timezone: ZONE });
+    expect(data.edgeLabels).toEqual({});
+    expect(data.failedEdgeIds).toEqual([]);
   });
 });
