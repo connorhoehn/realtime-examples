@@ -6,6 +6,13 @@ Prototype: http://127.0.0.1:15199/active-now-three-pane-details-preview.html
 (`active-now-failed-run-preview.html`, "Preview" select → "Run failing") shows the same panes
 in the failed state.
 
+## Four vertical panes (the whole Social page, left → right)
+1. **Sidebar** (Social rail: Chat header, search, Activity/Mentions, ACTIVE NOW avatars, TEAMS, DIRECT MESSAGES, CHANNELS) — fixed ~260px, always present in split AND full view.
+2. **Chat** (conversation header with tabs Chat/Files/Documents/Pinned/Calls, message list, reference chip, composer) — flexible; in the prototype ~375px when all four panes are open, ~510px when the details pane is closed. Hidden entirely in full view ("Show chat" restores it).
+3. **Graph view** (activity header spanning panes 3+4, time strip, canvas with effort frames, zoom/fit, legend, footer) — flexible, takes the remaining width; minimum usable width ~480px.
+4. **Detailed node view** (per-kind pane, ~340px fixed) — opens when a node is selected, closes with its X or Escape; persists across the split/full toggle. When it opens the graph pane shrinks and the canvas re-fits once.
+Width math at 1506px: 260 sidebar + 375 chat + 530 graph + 340 details. At 1440px the chat pane is the first to give; below ~1180px the details pane overlays the canvas instead of taking a column (this is the ONLY case where overlay is right).
+
 ## Layout rules
 - Clicking any node opens a **details pane as a third column** inside the activity pane:
   ~340px wide, full height of the activity pane, right of the canvas, below the activity
