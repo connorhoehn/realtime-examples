@@ -48,3 +48,7 @@ Concurrent document-library and app changes were preserved. The app continues us
 | P12 integration/release | Package/byte/runtime checkpoint verified; full real-source/ACL/browser/migration acceptance remains |
 
 The handoff lists known host command-send and full-route selection/destination gaps. Do not interpret passing unit tests as evidence those unimplemented flows are complete. Work is checkpointed for the user to resume later; the broader goal is unfinished.
+
+## 2026-09-21
+
+See `docs/design/active-now/README.md` "Checkpoint 2026-09-21": both prototype targets render in the real app; pins ui-components 2.337.0, realtime-modules 0.76.0; evidence under `docs/design/active-now/evidence/*2026-09-21*`.

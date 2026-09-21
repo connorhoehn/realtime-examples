@@ -1,5 +1,71 @@
 # Active Now: implementation handoff
 
+## Checkpoint 2026-09-21 (supersedes the 2026-09-20 section below)
+
+**Status: the two approved prototypes render in the real app from real backend data, for both the
+run-complete and run-failing scenarios.** Estimated ~95% of the revised feature. Evidence:
+`evidence/live-app-run-complete-final-2026-09-21.jpg`, `live-app-run-failed-2026-09-21.jpg`,
+`live-pane-*-2026-09-21.png`, `live-full-2026-09-21.png`. Spec additions from this round:
+`reference/PANES.md` (four vertical panes, per-kind detail panes, full view) and `reference/NODES.md`
+(card anatomy), plus the third prototype `reference/active-now-three-pane-details-preview.html` and
+the failed-run prototype.
+
+Open it: `http://localhost:15174/social/chat/c/general?as=frank`, click **Connor** under Active Now
+(or any `?as=<dev name>` once the all-viewers seed lands). Direct panel link:
+`http://localhost:15174/social/chat/dm/dev-connor?as=frank&panel=work-graph%3Adev-connor&panel.day=<today>&panel.timezone=America%2FNew_York`.
+
+Seeds (idempotent, both variants; `--variant failed` for Target B):
+`node scripts/seed-active-now-scenario.mjs` (registers the compute boxes too; `scripts/seed-active-now-compute.mjs` remains standalone).
+
+### Pins at this checkpoint
+| Repo | Version | SHA |
+| --- | --- | --- |
+| `ui-components` | 2.337.0 | `be32533f11aeb96d07600c935779b5c72bc08adc` (frontend pin) |
+| `realtime-modules` | 0.76.0 | `074ccb02646146f4ac64a61f1f89ef2d1055fd4d` (frontend, gateway root + `src/package.json`, platform-api) |
+| `platform-api` | — | `cf89512` |
+| `aws-agentcore` | — | `979700ba` (middleware compute authority, shared-viewer disclosure) |
+| `realtime-examples` | — | `f7ccce61` and later |
+
+### What shipped on 2026-09-21
+- **Renderer (ui-components 2.333.0 → 2.337.0):** activity header, time strip with real clock extent and
+  adaptive ticks, effort frames with subtitle/Sources/Focus, row-column grid with orthogonal handle-anchored
+  edges, side-by-side packing, per-kind detail pane column (`WorkNodePane`, `WorkActivityHeader`,
+  `WorkPaneBanner`, `WorkTranscriptPanel`), prototype card anatomy (accent bars, header band, participants,
+  tools row below the agent card, real thumbnail, revision chips, feedback badge, handle dots), failed
+  state, click-to-select fix (React Flow pointer events on frames), fold rules (unfolded at ≤2 efforts).
+- **Contracts (realtime-modules 0.70.0 → 0.76.0):** v2 snapshot/query/stream, `ClientWorkGraphState.activity`,
+  `useWorkGraph({ schemaVersion: 2, window })`, composite v2 cursor claims, `WorkSourceRef.anchor`,
+  `PipelinePayload.inputs`, per-node pane detail (`summary`, `lines`, `badge`, `excerpt`, `footer`,
+  `participants`, `inputs`, `sources`, `workItem`, `transcript`, artifact `previewHandle`/`pageCount`/anchors,
+  pending attempt `message`).
+- **platform-api:** v2 HTTP snapshot and internal authorize/replay, provenance-anchored efforts, cross-source
+  edges from declared lineage, operation leases keyed on process freshness, transcript Ask route
+  (`POST /api/work-graph/transcripts/:nodeId/ask`, extractive, cited), authorized preview route
+  (`GET /api/work-graph/previews/:handle`, per-revision SVG, sandboxed), source-account joins for dev users,
+  compute authority integration via `WORK_GRAPH_COMPUTE_SOURCE_URL`.
+- **Gateway (this repo `src/`):** schemaVersion 2 subscribe/stream, `operations-expired` lease withdrawal,
+  pipeline run lifecycle events, document/conversation lineage, v2 reference validation in capability sessions.
+- **Host (`frontend/`):** `activity.ts` adapter (v2 + provenance-only v1 fallback), four-pane grid
+  (rail | chat | graph | pane) with `detailsPlacement: 'none'`, Active Now click → DM + panel in one
+  navigation, full-page return destination, standalone route round trips, slash-command send continuity,
+  reference chips with revision/anchor, authorized preview fetch → object URL, transcript Ask wiring,
+  offline sharers listed in Active Now, `dev-connor` identity.
+- **Local stack:** Tilt `agentcore-middleware` local_resource on :14030 + platform env; seeds for both variants,
+  the DM thread (Connor only), a real `/doc` run behind "3 changes suggested".
+
+### Known gaps after this checkpoint
+1. Previews are one image per revision; the slide navigator's 12 anchors all show the revision image.
+2. "3 changes suggested" is a real run with real review verdicts, but the Yjs document carries no
+   tracked-change marks (needs the document agent pipeline to actually run).
+3. Feedback counts and `attention` need real document comments / lifecycle rows; the seed creates none.
+4. No dedicated agent-name field in `ViewerWorkActivityDetail` (host derives it from the "… agent" line).
+5. Ask is extractive (segment quotes with citations), not generative.
+6. Activity layer refreshes as a whole `view` per replay batch (not delta-encoded).
+7. Local DynamoDB pod under Tilt is OOM-killed periodically (pre-existing); platform routes 500 until it restarts.
+8. Audit loop for the remaining hardening: `/loop 30m /active-now-audit` (`.claude/commands/active-now-audit.md`).
+
+---
+
 Checkpoint: 2026-09-20. This is the current handoff for the revised Active Now feature. It supersedes progress estimates in the older `docs/ACTIVE-NOW-*` handoffs, which describe an earlier scope. Those files remain useful historical research; do not repeat their completed merges.
 
 **Status: approximately 25% of the full revised feature, as an engineering estimate, not an acceptance-test score.** The shared renderer is substantially implemented. The real Social host still uses the legacy graph because it does not supply the new `activity` prop. Most new vertical data, artifact, history and collaboration work remains. Do not describe the component preview as the completed app.
