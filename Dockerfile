@@ -274,6 +274,12 @@ COPY --from=server-build /app/dist/ ./
 # only), or the real Vite bundle when FRONTEND_STAGE=frontend-build.
 COPY --from=frontend-dist /build/frontend/dist ./public/
 RUN chown -R websocket:nodejs /app
+# The document-grants profile mounts a named volume (or an EFS access point) at
+# FILEUPLOAD_BLOB_DIR. Docker seeds a FRESH named volume from the image's
+# directory, ownership included — and creates it root-owned when the image has
+# no such directory, so every blob write failed with EACCES while the service
+# still reported healthy. Create it owned by the runtime user.
+RUN mkdir -p /var/lib/document-uploads && chown websocket:nodejs /var/lib/document-uploads
 USER websocket
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
