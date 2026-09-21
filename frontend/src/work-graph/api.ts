@@ -302,6 +302,29 @@ export function createWorkGraphApiClient({
       if (!parsed) throw new WorkGraphApiError('invalid-response', 200);
       return parsed;
     },
+    /**
+     * One authorized revision preview, as bytes.
+     *
+     * The handle is opaque and comes from the snapshot; it is never built by
+     * the client. The response is `no-store` and viewer-scoped, so it is read
+     * through the same bearer as everything else and never turned into a bare
+     * URL the browser could cache or share.
+     */
+    fetchPreview: async (
+      handle: string,
+      scope: { personId: string; day: string; timezone: string },
+      signal?: AbortSignal,
+    ): Promise<Blob> => {
+      const token = await getAccessToken();
+      if (!token) throw new WorkGraphApiError('unauthenticated', null);
+      const query = new URLSearchParams(scope);
+      const response = await fetchImpl(
+        endpoint(baseUrl, `/api/work-graph/previews/${encodeURIComponent(handle)}?${query.toString()}`),
+        { headers: { Authorization: `Bearer ${token}` }, signal },
+      );
+      if (!response.ok) throw new WorkGraphApiError(apiFailure(response.status), response.status);
+      return response.blob();
+    },
     getNode: (scope: { personId: string; day: string; timezone: string }, id: string, signal?: AbortSignal) => {
       const query = new URLSearchParams(scope);
       return request<ViewerWorkNode>(`/api/work-graph/nodes/${encodeURIComponent(id)}?${query.toString()}`, { signal });

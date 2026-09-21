@@ -514,16 +514,37 @@ const v2Fixture: WorkActivityV2Input = {
     edgeIds: graphFixture.edges.map((e) => e.id),
     contextNodeIds: [],
   }],
+  // The shape the server actually sends: its own badge, excerpt, footer and
+  // participants, and a preview handle per revision.
   details: [
-    { nodeId: 'meeting', lines: ['08:30–09:00 · 30 min'] },
-    { nodeId: 'transcript', lines: ['2 speakers · 1 action item'] },
-    { nodeId: 'run', summary: 'Creating the next revision' },
+    {
+      nodeId: 'meeting',
+      lines: ['08:30–09:00 · 30 min'],
+      participants: [
+        { id: 'dev-connor', label: 'Connor Hoehn' },
+        { id: 'dev-frank', label: 'Frank Davis', avatarUrl: 'https://example.test/f.png' },
+      ],
+    },
+    {
+      nodeId: 'transcript',
+      lines: ['Planning sync · 08:30–09:00', '2 speakers · 1 action item'],
+      badge: 'Ready',
+      excerpt: 'Release risks before noon',
+    },
+    { nodeId: 'run', summary: 'Creating the next revision', lines: ['Presentation agent · 3 tools'] },
     {
       nodeId: 'deck',
-      summary: 'First draft · 09:27',
+      summary: 'v3 generating · v2 available',
+      footer: { label: 'First draft · 09:27', note: 'Shared' },
       artifact: {
         mediaKind: 'presentation',
-        revisions: [{ id: 'v2', label: 'v2', createdAt: '2026-09-21T13:27:00.000Z', anchors: [{ kind: 'slide', id: 's4', label: '4. Release readiness' }] }],
+        revisions: [{
+          id: 'v2',
+          label: 'v2',
+          createdAt: '2026-09-21T13:27:00.000Z',
+          previewHandle: 'deck.v2',
+          anchors: [{ kind: 'slide', id: 's4', label: '4. Release readiness' }],
+        }],
         pending: { revisionId: 'v3', attemptId: 'a3', label: 'v3', status: 'generating', startedAt: '2026-09-21T13:33:00.000Z', updatedAt: '2026-09-21T14:44:00.000Z' },
       },
     },
@@ -581,20 +602,18 @@ describe('splitting an effort into what it started from and what happened', () =
 describe('what a card is allowed to say', () => {
   const data = () => workActivityData({ ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC' });
 
-  it('shows a badge only where the server sent one', () => {
-    // No authorized badge field today, so no card claims one. A status word is
-    // not a badge: "Ready" on every meeting and document says nothing.
-    for (const detail of Object.values(data().details)) expect(detail.badge).toBeUndefined();
-    const withBadge = workActivityData({
-      ...graphFixture,
-      v2: { ...v2Fixture, details: [...(v2Fixture.details ?? []), { nodeId: 'transcript', badge: 'Ready' } as never] },
-      now: NOW,
-      timezone: 'UTC',
-    });
-    expect(withBadge.details.transcript.badge).toBe('Ready');
+  it('shows a badge and an excerpt only where the server sent them', () => {
+    const details = data().details;
+    expect(details.transcript.badge).toBe('Ready');
+    expect(details.transcript.excerpt).toBe('Release risks before noon');
+    // A status word is not a badge: "Ready" on every meeting and document
+    // says nothing, so nothing derives one.
+    expect(details.meeting.badge).toBeUndefined();
+    expect(details.deck.badge).toBeUndefined();
+    expect(details.meeting.excerpt).toBeUndefined();
   });
 
-  it('footers only the artifact and the live session, from their own fields', () => {
+  it('uses the server’s own footer and puts one on nothing else', () => {
     const details = data().details;
     expect(details.deck.footer).toEqual({ label: 'First draft · 09:27', note: 'Shared' });
     // Not an "Updated 16:47 · Shared" line on everything else.
@@ -606,30 +625,42 @@ describe('what a card is allowed to say', () => {
   it('repeats the server’s lines verbatim and never doubles the artifact summary', () => {
     const details = data().details;
     expect(details.meeting.lines).toEqual(['08:30–09:00 · 30 min']);
-    expect(details.run.lines).toEqual(['Creating the next revision']);
-    // The artifact's summary is its footer; the body is the revision state,
-    // composed from labels the server already disclosed.
+    expect(details.run.lines).toEqual(['Creating the next revision', 'Presentation agent · 3 tools']);
+    expect(details.transcript.lines).toEqual(['Planning sync · 08:30–09:00', '2 speakers · 1 action item']);
+    // The artifact's state line is the server's summary, not its footer.
     expect(details.deck.lines).toEqual(['v3 generating · v2 available']);
   });
 
-  it('carries meeting participants through when the source names them', () => {
-    const withPeople = workActivityData({
-      ...graphFixture,
-      v2: {
-        ...v2Fixture,
-        details: [...(v2Fixture.details ?? []), { nodeId: 'meeting', participants: [{ id: 'dev-connor', label: 'Connor' }] } as never],
-      },
-      now: NOW,
-      timezone: 'UTC',
-    });
-    expect(withPeople.details.meeting.participants).toEqual([{ id: 'dev-connor', label: 'Connor' }]);
+  it('carries meeting participants through exactly as the source names them', () => {
+    expect(data().details.meeting.participants).toEqual([
+      { id: 'dev-connor', label: 'Connor Hoehn' },
+      { id: 'dev-frank', label: 'Frank Davis', avatarUrl: 'https://example.test/f.png' },
+    ]);
+    expect(data().details.transcript.participants).toBeUndefined();
+  });
+
+  it('renders the authorized preview for a revision, and its pages share it', () => {
+    const previewFor = vi.fn((handle?: string, alt?: string) => (handle ? `image:${handle}:${alt}` : undefined));
+    const withPreview = workActivityData({ ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC', previewFor });
+    const [revision] = withPreview.details.deck.artifact?.revisions ?? [];
+    expect(previewFor).toHaveBeenCalledWith('deck.v2', 'Sprint review v2');
+    expect(revision.preview).toBe('image:deck.v2:Sprint review v2');
+    // One image per revision is what the server serves, so every page of that
+    // revision shows it rather than a per-page placeholder.
+    expect(revision.slides?.map((slide) => slide.preview)).toEqual(['image:deck.v2:Sprint review v2']);
   });
 
   it('leaves a revision preview undefined rather than inventing a placeholder', () => {
+    // No resolver, or a handle that has not arrived: the card shows nothing
+    // where a deck would be, which is the honest state.
     for (const revision of data().details.deck.artifact?.revisions ?? []) {
       expect(revision.preview).toBeUndefined();
       expect((revision.slides ?? []).every((slide) => slide.preview === undefined)).toBe(true);
     }
+    const unresolved = workActivityData({
+      ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC', previewFor: () => undefined,
+    });
+    expect(unresolved.details.deck.artifact?.revisions[0].preview).toBeUndefined();
   });
 
   it('weights a card by its role, not by its lifecycle word', () => {

@@ -17,6 +17,7 @@ import { authorizedOpenCapability, workGraphDrilldownDestination } from './drill
 import { WorkGraphProvider } from './provider';
 import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
+import { useArtifactPreviews } from './previews';
 import type { WorkActivityAskAnswer } from './panes';
 import { createWorkReference, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
@@ -106,6 +107,21 @@ function WorkGraphPanelBody({
     };
   }, [graphApi, parsed.personId, parsed.day, parsed.timezone]);
 
+  // Every revision the snapshot disclosed a preview for. Resolved once per
+  // handle and held only while this scope is on screen.
+  const previewHandles = useMemo(
+    () => (graph.graph.activity?.details ?? [])
+      .flatMap((detail) => detail.artifact?.revisions ?? [])
+      .map((revision) => revision.previewHandle)
+      .filter((handle): handle is string => !!handle),
+    [graph.graph.activity],
+  );
+  const previewScope = useMemo(
+    () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
+    [parsed.personId, parsed.day, parsed.timezone],
+  );
+  const previewFor = useArtifactPreviews(previewHandles, { api: graphApi, scope: previewScope });
+
   const activityDetails = useMemo(
     () => workActivityData({
       nodes,
@@ -116,8 +132,9 @@ function WorkGraphPanelBody({
       now: Date.now(),
       timezone: parsed.timezone,
       askTranscript,
+      previewFor,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor],
   );
 
   /**
@@ -264,6 +281,7 @@ function WorkGraphPanelBody({
         mode={expanded ? 'full' : 'split'}
         detailsPlacement="none"
         askTranscript={askTranscript}
+        previewFor={previewFor}
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming

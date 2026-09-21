@@ -2,74 +2,92 @@
 //
 // Acceptance check for the Active Now split view against the seeded scenario.
 // Headless, read-only, and it never sends a message: it loads the panel, reads
-// what the reader would read, clicks one node, and reports geometry.
+// what the reader would read, opens a card's pane, and captures the result.
 //
-//   node scripts/active-now-live-check.mjs [screenshot path]
+//   node scripts/active-now-live-check.mjs [output directory]
 //
 // Requires the dev server on :15174 and `node scripts/seed-active-now-scenario.mjs`
 // to have been run from the repository root.
 
 import { chromium } from '@playwright/test';
 
-const URL = 'http://localhost:15174/social/chat/dm/dev-connor?as=frank&panel=work-graph%3Adev-connor&panel.day=2026-09-21&panel.timezone=America%2FNew_York';
-const OUT = process.argv[2] ?? '/tmp/live-split.png';
+const OUT = process.argv[2] ?? '/tmp';
+const SCOPE = 'as=frank&panel=work-graph%3Adev-connor&panel.day=2026-09-21&panel.timezone=America%2FNew_York';
+const URL = `http://localhost:15174/social/chat/dm/dev-connor?${SCOPE}`;
 
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1506, height: 900 } });
 const problems = [];
-page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text().slice(0, 200)}`); });
+page.on('console', async (m) => {
+  if (m.type() !== 'error') return;
+  const args = await Promise.all(m.args().map((a) => a.jsonValue().catch(() => '?')));
+  problems.push(`${m.type()}: ${args.map((a) => String(a)).join(' | ').slice(0, 400)}`);
+});
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 
-await page.goto(URL, { waitUntil: 'networkidle' });
-await page.waitForTimeout(1200);
+async function settle(ms = 1400) { await page.waitForTimeout(ms); }
+
+await page.goto(URL, { waitUntil: 'domcontentloaded' });
+// The gateway socket keeps the network busy forever, so wait on the thing
+// under test rather than on idleness.
+await page.locator('[data-testid="work-activity-header"]').first().waitFor({ timeout: 20000 }).catch(() => {});
+await page.locator('.react-flow__node-activity').first().waitFor({ timeout: 20000 }).catch(() => {});
+await settle();
 // The shell's workspace sidebar is not part of this feature and is collapsed
-// in the approved prototypes; collapse it so the four panes are measured
-// against the same width the design was drawn at.
+// in the approved prototypes.
 await page.getByRole('button', { name: /collapse|hide workspace|«/i }).first().click({ timeout: 2000 }).catch(() => {});
-await page.waitForTimeout(1200);
+await settle();
 
-const header = await page.locator('[data-testid="work-activity-header"]').first().innerText().catch(() => '(no header)');
-console.log('HEADER', JSON.stringify(header));
+console.log('HEADER', JSON.stringify(await page.locator('[data-testid="work-activity-header"]').first().innerText().catch(() => '(none)')));
+console.log('effort frames', await page.locator('.react-flow__node-effort').count());
+console.log('previews on canvas', await page.locator('[data-testid="work-artifact-preview"] img, [data-testid="work-artifact-preview"]').count());
 
-const nodes = await page.locator('[data-work-node]').count().catch(() => 0);
-const rfNodes = await page.locator('.react-flow__node').count();
-console.log('nodes', nodes, 'react-flow nodes', rfNodes);
+// Context sources fold behind a chip; unfold them so every card is on screen.
+for (const chip of await page.getByRole('button', { name: /sources/i }).all()) {
+  await chip.click({ timeout: 2000 }).catch(() => {});
+}
+await settle(900);
 
-// Geometry of the first few React Flow nodes, to see the layout the canvas got.
-const boxes = await page.locator('.react-flow__node').evaluateAll((els) => els.slice(0, 12).map((el) => {
-  const r = el.getBoundingClientRect();
-  return { t: (el.textContent ?? '').slice(0, 24).replace(/\s+/g, ' '), x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
-}));
-console.log('BOXES', JSON.stringify(boxes, null, 1));
+const cards = await page.locator('.react-flow__node-activity').evaluateAll((els) => els.map((el) => ({
+  id: (el.getAttribute('data-id') ?? '').split('","').pop()?.replace(/"\]$/, '') ?? '',
+  text: (el.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
+})));
+for (const card of cards) console.log('CARD', JSON.stringify(card.text));
 
-// Click the node the way a person would.
-const DECK = 'wg_node_df316cc13154c9abc9a598aee96c3e4b3afc972401f7e61066ec3ff3f70fc755';
-const target = page.locator(`.react-flow__node-activity[data-id*="${DECK}"]`).first();
-if (await target.count()) {
-  await target.click({ timeout: 5000 }).catch((e) => console.log('click failed', e.message.slice(0, 300)));
-  await page.waitForTimeout(800);
-  console.log('URL after click', page.url().slice(page.url().indexOf('?')));
-  console.log('pane present', await page.locator('[data-testid="work-node-pane"]').count());
-} else {
-  console.log('no Sprint review node found');
+console.log('DM MESSAGES', JSON.stringify(
+  await page.locator('[data-testid="chat-message"], [data-testid^="chat-message"]').allInnerTexts()
+    .then((all) => all.map((t) => t.replace(/\s+/g, ' ').trim().slice(0, 90)))
+    .catch(() => []),
+));
+
+await page.screenshot({ path: `${OUT}/live-split.png` });
+
+// Open each card in turn and capture the pane it produces.
+for (const [name, title] of [['artifact', 'Sprint review'], ['meeting', 'Planning sync']]) {
+  // By the card's OWN title, not by substring: "Generate presentation" also
+  // mentions "Sprint review" in its body.
+  const index = await page.locator('.react-flow__node-activity').evaluateAll(
+    (els, wanted) => els.findIndex((el) => {
+      const heading = (el.querySelector('[class*="font-semibold"], h3, h4')?.textContent ?? el.textContent ?? '').trim();
+      return heading.replace(/\s+/g, ' ').startsWith(wanted);
+    }),
+    title,
+  );
+  if (index < 0) { console.log(`no ${name} card`); continue; }
+  const card = page.locator('.react-flow__node-activity').nth(index);
+  await card.click({ timeout: 5000 }).catch((e) => console.log(`${name} click failed`, e.message.slice(0, 120)));
+  await settle(900);
+  const pane = page.locator('[data-testid="work-node-pane"]');
+  console.log(`PANE ${name}`, (await pane.count()) ? JSON.stringify((await pane.innerText()).replace(/\s+/g, ' ').slice(0, 260)) : '(none)');
+  console.log(`  preview in pane`, await pane.locator('img').count());
+  await page.screenshot({ path: `${OUT}/live-pane-${name}.png` });
 }
 
-const paneWidth = await page.locator('[data-testid="work-node-pane"]').evaluate((el) => Math.round(el.getBoundingClientRect().width)).catch(() => 0);
-const placement = await page.locator('[data-testid="work-node-pane"]').getAttribute('data-placement').catch(() => null);
-console.log('pane width', paneWidth, 'placement', placement);
-const activityWidth = await page.locator('[data-testid="active-work-graph-panel"]').evaluate((el) => Math.round(el.getBoundingClientRect().width)).catch(() => 0);
-const canvasWidth = await page.locator('.react-flow').evaluate((el) => Math.round(el.getBoundingClientRect().width)).catch(() => 0);
-console.log('activity pane', activityWidth, 'react-flow', canvasWidth);
-console.log('effort frames', await page.locator('.react-flow__node-effort').count());
-console.log('pane sections', JSON.stringify(await page.locator('[data-testid="work-node-pane"]').innerText().catch(() => '')).slice(0, 400));
+// The deliberate full view: rail stays, peer chat hides.
+await page.getByRole('button', { name: 'Expand board' }).first().click({ timeout: 4000 }).catch(() => {});
+await settle();
+console.log('FULL rail present', await page.locator('[data-testid="dm-rail"]').count(), 'url', page.url().includes('workGraphFull=1'));
+await page.screenshot({ path: `${OUT}/live-full.png` });
 
-// Does an explicit fit rescue the layout? If it does, the initial fit is the bug.
-const before = await page.locator('.react-flow__node-effort').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
-await page.getByRole('button', { name: 'Fit graph' }).click().catch(() => {});
-await page.waitForTimeout(600);
-const after = await page.locator('.react-flow__node-effort').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
-console.log('effort frame widths before/after Fit graph', JSON.stringify(before), JSON.stringify(after));
-
-await page.screenshot({ path: OUT, fullPage: false });
-console.log('PROBLEMS', JSON.stringify(problems.slice(0, 12), null, 1));
+console.log('PROBLEMS', JSON.stringify(problems.slice(0, 10)));
 await browser.close();

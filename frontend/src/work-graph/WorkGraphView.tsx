@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { WorkActivityView, WorkActivityWindow } from '@connorhoehn/ui-components/graph';
 import type { WorkActivityAskAnswer } from './panes';
 import {
@@ -54,6 +54,8 @@ export interface WorkGraphViewProps {
   onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
   /** Host-owned grounded transcript query, passed on to the transcript pane. */
   askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
+  /** Host-owned preview resolution for authorized revision handles. */
+  previewFor?(handle: string | undefined, alt: string): ReactNode;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -83,6 +85,7 @@ export function WorkGraphView({
   onActivityViewChange,
   onFeedback,
   askTranscript,
+  previewFor,
   ...props
 }: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
@@ -147,6 +150,7 @@ export function WorkGraphView({
     timezone,
     mode,
     ...(askTranscript ? { askTranscript } : {}),
+    ...(previewFor ? { previewFor } : {}),
     window: timeWindow,
     view: activityView,
     ...(detailsPlacement ? { detailsPlacement } : {}),
@@ -160,7 +164,7 @@ export function WorkGraphView({
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
-    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript,
+    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor,
     activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
   ]);

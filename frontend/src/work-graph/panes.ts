@@ -31,6 +31,7 @@ import type {
   WorkArtifactRevision,
   WorkArtifactSlide,
 } from '@connorhoehn/ui-components/graph';
+import type { ViewerWorkActivityDetail } from '@connorhoehn/realtime-modules/work-graph';
 import type { ViewerWorkEdge, ViewerWorkNode } from './contracts';
 
 export type {
@@ -50,10 +51,7 @@ export type {
  * The renderer's detail shape, unchanged. The alias is what the host used
  * while these fields were still unreleased; it now resolves to the real type.
  */
-export type WorkActivityPaneDetail = WorkActivityNodeDetail & {
-  /** 2.336.0 adds this to the renderer's own detail; typed here until re-pin. */
-  participants?: WorkActivityParticipant[];
-};
+export type WorkActivityPaneDetail = WorkActivityNodeDetail;
 export type WorkActivityPaneRevision = WorkArtifactRevision;
 export type ArtifactState = NonNullable<WorkActivityNodeDetail['artifact']> & {
   mediaKind?: 'presentation' | 'document' | 'image';
@@ -226,30 +224,12 @@ export function workActivityBanner(
  * field here was filtered for this viewer server-side, so it WINS over the
  * host's own derivation — the host guesses only where the server said nothing.
  */
-/** Additive in the 2.336.0 renderer; declared here so the host can fill it now. */
-export interface WorkActivityParticipant {
-  id: string;
-  label: string;
-  avatarUrl?: string;
-}
-
-export interface AuthorizedPaneDetail {
-  summary?: string;
-  lines?: readonly string[];
-  /** A short authorized state word for the card — never derived from status. */
-  badge?: string;
-  /** A verbatim authorized quotation from the source. */
-  excerpt?: string;
-  /** Who was in the meeting, as the source names them. */
-  participants?: readonly WorkActivityParticipant[];
-  inputs?: readonly { nodeId: string; label: string; meta?: string }[];
-  sources?: readonly { nodeId: string; label: string; meta?: string }[];
-  workItem?: { nodeId: string; label: string; meta?: string };
-  transcript?: {
-    segments: readonly { id: string; at: string; speaker: string; text: string }[];
-    askEnabled: boolean;
-  };
-}
+/**
+ * The authorized v2 detail for this node, as the server sends it. Every field
+ * was filtered for this viewer server-side, so it WINS over anything the host
+ * could derive — the host fills in only where the server said nothing.
+ */
+export type AuthorizedPaneDetail = ViewerWorkActivityDetail;
 
 export interface WorkActivityPaneInput {
   node: ViewerWorkNode;
@@ -297,20 +277,28 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   const authorized = input.authorized;
   const range = workActivityTimeRange(node, timezone);
   const derivedLine = [node.description, range].filter(Boolean).join(' · ');
-  // An artifact's `summary` is its footer ("First draft · 09:27"), not a body
-  // line — the body is the revision state the renderer composes itself. Every
-  // other kind puts the summary first, exactly as the server worded it.
-  const summaryLine = input.artifact ? workArtifactStateLine(input.artifact) : authorized?.summary;
+  // The server's own summary wins outright — for an artifact that is the
+  // revision state ("v3 generating · v2 available"). Only where it sends none
+  // does the host compose one from the revision labels it already disclosed,
+  // because with no line at all the renderer falls back to the node's status
+  // word and says "completed" about a deck that is mid-generation.
+  const summaryLine = authorized?.summary
+    ?? (input.artifact ? workArtifactStateLine(input.artifact) : undefined);
   const lines = summaryLine || authorized?.lines?.length
     ? [summaryLine, ...(authorized?.lines ?? [])].filter((line): line is string => !!line)
     : (authorized ? [] : [derivedLine].filter((line): line is string => !!line));
 
-  const inputs = authorized?.inputs
+  // De-duplicated: two revisions of the same document are two nodes with one
+  // title, and a chip list that repeats "Sprint review · revision" twice says
+  // nothing the first one did not. (The renderer keys these chips by label.)
+  const inputs = [...new Set(authorized?.inputs
     ? authorized.inputs.map((link) => link.label)
-    : upstream.map((source) => source.title);
-  const sources = authorized?.sources
+    : upstream.map((source) => source.title))];
+  const sourceRows = authorized?.sources
     ? authorized.sources.map((link) => linkRow(link, nodesById))
     : upstream.map((source) => referenceRow(source, timezone));
+  const seenSources = new Set<string>();
+  const sources = sourceRows.filter((row) => !seenSources.has(row.id) && seenSources.add(row.id));
   const derivedWorkItem = upstream.find((source) => source.kind === 'task' || source.kind === 'project');
   const workItem = authorized?.workItem
     ? linkRow(authorized.workItem, nodesById)
@@ -332,7 +320,11 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   }
 
   const isProcess = node.kind === 'agent' || node.kind === 'run' || node.kind === 'terminal';
-  const isTranscript = node.kind === 'transcript' || node.kind === 'meeting';
+  // Transcript tabs belong to a node that HAS a transcript. Offering them on a
+  // meeting whose transcript lives on its own node produced a pane whose Ask
+  // tab said "no transcript rows are shared with you" about a transcript that
+  // is shared, one card away.
+  const isTranscript = !!authorized?.transcript;
 
   // A badge is an authorized state WORD the source chose — "Ready", "Tests
   // running". Deriving one from `status` put a grey "Ready" on every meeting,
@@ -345,17 +337,24 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   // "Updated 16:47 · Shared" line that the design does not have and that told
   // the reader nothing they had asked for.
   const sessionStarted = timeOfDay(node.startedAt, timezone);
-  const footer = input.artifact && authorized?.summary
-    ? { label: authorized.summary, note: 'Shared' }
-    : node.kind === 'terminal' && sessionStarted
+  const footer = authorized?.footer
+    ?? (node.kind === 'terminal' && sessionStarted
       ? { label: `Cloud session · ${sessionStarted}`, note: 'Shared' }
-      : undefined;
+      : undefined);
 
   return {
     ...(lines.length > 0 ? { lines } : {}),
     ...(badge ? { badge } : {}),
     ...(authorized?.excerpt ? { excerpt: authorized.excerpt } : {}),
-    ...(authorized?.participants?.length ? { participants: [...authorized.participants] } : {}),
+    ...(authorized?.participants?.length
+      ? {
+        participants: authorized.participants.map((person) => ({
+          id: person.id,
+          label: person.label,
+          ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
+        })),
+      }
+      : {}),
     ...(footer ? { footer } : {}),
     banner: workActivityBanner(node, input.artifact, timezone),
     subtitle: `${workActivityKindLabel(node, input.artifact?.mediaKind)} · ${

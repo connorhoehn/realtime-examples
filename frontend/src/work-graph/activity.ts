@@ -30,6 +30,7 @@
 // Everything here is pure: `now` is a parameter, not a clock read, so the
 // lease and window behaviour is testable and the same value drives one render.
 
+import type { ReactNode } from 'react';
 import { workDayWindow } from '@connorhoehn/realtime-modules/work-graph';
 import type {
   ViewerWorkActivityDetail,
@@ -90,6 +91,12 @@ export interface WorkActivityDataInput {
   timezone?: string;
   /** Host-owned transcript query; without it Ask stays honestly unavailable. */
   askTranscript?(nodeId: string, question: string): Promise<WorkActivityAskAnswer>;
+  /**
+   * Resolves an authorized preview handle to something renderable. Returning
+   * undefined leaves the revision without a preview, which is the honest state
+   * for one that has not arrived — never a placeholder.
+   */
+  previewFor?(handle: string | undefined, alt: string): ReactNode;
 }
 
 export interface WorkActivityData {
@@ -301,20 +308,20 @@ function contextNodeIdsFor(
 }
 
 /**
- * A `change` node wired into an artifact by an `edited` edge IS that artifact's
- * revision history, and the artifact's own detail already lists the revisions.
- * Drawing both puts "Document change" on the canvas three times beside the one
- * document it changed, which is the node count the layout was choking on.
+ * A `change` node whose every relationship in this effort is an `edited` edge
+ * into one of its members IS that member's revision history. Drawing it as well
+ * puts "Document change" on the canvas three times beside the one document it
+ * changed — a card whose whole content is that something changed, next to the
+ * thing that changed.
  *
- * Deliberately narrow: a change node with any OTHER relationship inside the
- * effort is doing something the artifact detail does not describe, so it stays.
+ * Deliberately narrow: a change node doing anything ELSE inside the effort is
+ * doing something the document's own card does not describe, so it stays.
  */
 function foldedRevisionNodes(
   nodeIds: readonly string[],
   edgeIds: readonly string[],
   nodesById: ReadonlyMap<string, ViewerWorkNode>,
   edgesById: ReadonlyMap<string, ViewerWorkEdge>,
-  details: Record<string, WorkActivityPaneDetail>,
 ): Set<string> {
   const members = new Set(nodeIds);
   const folded = new Set<string>();
@@ -324,11 +331,10 @@ function foldedRevisionNodes(
       .map((edgeId) => edgesById.get(edgeId))
       .filter((edge): edge is ViewerWorkEdge => !!edge && (edge.fromId === id || edge.toId === id));
     if (touching.length === 0) continue;
-    const allIntoAnArtifact = touching.every((edge) => edge.relation === 'edited'
+    const onlyEditsAMember = touching.every((edge) => edge.relation === 'edited'
       && edge.fromId === id
-      && members.has(edge.toId)
-      && !!details[edge.toId]?.artifact);
-    if (allIntoAnArtifact) folded.add(id);
+      && members.has(edge.toId));
+    if (onlyEditsAMember) folded.add(id);
   }
   return folded;
 }
@@ -496,18 +502,33 @@ function v1Events(
     .slice(0, MAX_WORK_ACTIVITY_EVENTS);
 }
 
-function revisionsOf(detail: ViewerWorkActivityDetail): WorkActivityPaneRevision[] {
+function revisionsOf(
+  detail: ViewerWorkActivityDetail,
+  previewFor: WorkActivityDataInput['previewFor'],
+  title: string,
+): WorkActivityPaneRevision[] {
   return (detail.artifact?.revisions ?? []).map((revision) => {
     const anchor = revision.anchors?.[0];
     // Slides and pages are the anchors a reference or a preview can point at;
     // the order the snapshot lists them in is the deck's order.
+    // The server serves one preview per revision, so every page of that
+    // revision shows the same image until it serves one per anchor. Sharing it
+    // is honest — it IS this revision — where a per-slide placeholder would not
+    // be.
+    const preview = previewFor?.(revision.previewHandle, `${title} ${revision.label}`);
     const slides = (revision.anchors ?? [])
       .filter((candidate) => candidate.kind === 'slide' || candidate.kind === 'page')
-      .map((candidate, index) => ({ id: candidate.id, index: index + 1, title: candidate.label }));
+      .map((candidate, index) => ({
+        id: candidate.id,
+        index: index + 1,
+        title: candidate.label,
+        ...(preview ? { preview } : {}),
+      }));
     return {
       id: revision.id,
       label: revision.label,
       createdAt: revision.createdAt,
+      ...(preview ? { preview } : {}),
       ...(anchor ? { anchorId: anchor.id, anchorLabel: anchor.label } : {}),
       ...(slides.length > 0 ? { slides } : {}),
     };
@@ -517,8 +538,10 @@ function revisionsOf(detail: ViewerWorkActivityDetail): WorkActivityPaneRevision
 function detailFrom(
   detail: ViewerWorkActivityDetail,
   now: number,
+  previewFor: WorkActivityDataInput['previewFor'],
+  title: string,
 ): WorkActivityNodeDetail {
-  const revisions = revisionsOf(detail);
+  const revisions = revisionsOf(detail, previewFor, title);
   const pending = detail.artifact?.pending;
   const attention = detail.attention && leaseHolds(detail.attention.expiresAt, now)
     ? detail.attention
@@ -581,7 +604,7 @@ function v2Data(
     const node = nodesById.get(id);
     if (!node || details[id]) return;
     const source = byNodeId.get(id);
-    const base = source ? detailFrom(source, input.now) : {};
+    const base = source ? detailFrom(source, input.now, input.previewFor, node.title) : {};
     details[id] = {
       ...workActivityPaneDetail({
         node,
@@ -613,7 +636,7 @@ function v2Data(
     .map((edge) => edge.id));
 
   const efforts: WorkActivityEffort[] = draftEfforts.map((effort) => {
-    const folded = foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById, details);
+    const folded = foldedRevisionNodes(effort.nodeIds, effort.edgeIds, nodesById, edgesById);
     const nodeIds = effort.nodeIds.filter((id) => !folded.has(id));
     const edgeIds = effort.edgeIds.filter((id) => {
       const edge = edgesById.get(id);

@@ -142,7 +142,13 @@ describe('per-kind detail panes', () => {
   });
 
   it('reports transcript Ask as unavailable rather than answering from nothing', async () => {
-    const detail = pane(transcript);
+    // Tabs belong to a node that HAS a transcript: a meeting whose transcript
+    // lives on its own node gets none, rather than an Ask tab that denies a
+    // transcript which is shared one card away.
+    expect(pane(transcript).transcript).toBeUndefined();
+    expect(pane(meeting).transcript).toBeUndefined();
+
+    const detail = pane(transcript, { authorized: { nodeId: 'transcript', transcript: { segments: [], askEnabled: false } } });
     expect(detail.transcript?.segments).toEqual([]);
     expect(detail.transcript?.ask).toBe(UNAVAILABLE_ASK);
     expect(detail.transcript?.ask?.enabled).toBe(false);
@@ -303,5 +309,27 @@ describe('asking a transcript', () => {
     });
     expect(detail.transcript?.ask?.enabled).toBe(false);
     expect(detail.note).toContain('a capability this viewer does not hold');
+  });
+});
+
+describe('what a card lists as its inputs', () => {
+  it('names each upstream item once, however many revisions of it there are', () => {
+    const rev1 = node({ id: 'rev-1', kind: 'change', title: 'Sprint review · revision' });
+    const rev2 = node({ id: 'rev-2', kind: 'change', title: 'Sprint review · revision' });
+    const byId = new Map([...nodesById, [rev1.id, rev1], [rev2.id, rev2]]);
+    const detail = workActivityPaneDetail({
+      node: deck,
+      nodesById: byId,
+      edges: [
+        ...edges,
+        edge({ id: 'e-rev1', fromId: 'rev-1', toId: 'deck', relation: 'edited' }),
+        edge({ id: 'e-rev2', fromId: 'rev-2', toId: 'deck', relation: 'edited' }),
+      ],
+      timezone: ZONE,
+    });
+    // Two nodes, one title: repeating the chip says nothing the first said.
+    expect(detail.sections?.inputs).toEqual(['Generate Sprint review', 'Sprint review · revision']);
+    // Source rows are per node, so both survive — they open different things.
+    expect(detail.sections?.sources?.map((s) => s.id)).toEqual(['agent', 'rev-1', 'rev-2']);
   });
 });
