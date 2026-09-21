@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -76,21 +77,36 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
   const [labels, setLabels] = useState<Record<string, WorkReferenceLabels>>({});
   const pendingReferences = references[conversation ?? ''] ?? [];
 
-  const view = useCallback((scopeKey: string, initialSelection: WorkGraphSelection): StoredGraphView => (
-    views[scopeKey] ?? {
+  /**
+   * The selection a link arrived with, remembered per scope.
+   *
+   * Without it, the FIRST write of any other field — a viewport nudge, the
+   * follow-now tick — created the stored entry with `selection: null` and the
+   * URL's selection vanished, taking the open detail pane with it. The link
+   * said which node to show; nothing else here is entitled to forget that.
+   */
+  const linkSelections = useRef<Record<string, WorkGraphSelection>>({});
+  const view = useCallback((scopeKey: string, initialSelection: WorkGraphSelection): StoredGraphView => {
+    if (!(scopeKey in linkSelections.current)) linkSelections.current[scopeKey] = initialSelection;
+    return views[scopeKey] ?? {
       selection: initialSelection,
       viewport: DEFAULT_WORK_GRAPH_VIEWPORT,
       window: null,
       activityView: null,
-    }
-  ), [views]);
+    };
+  }, [views]);
   // One patch for every field, so a follow-now tick can never drop the effort
   // focus a viewer chose — a whole class of "the canvas keeps refitting" bugs.
   const patchView = useCallback((scopeKey: string, patch: Partial<StoredGraphView>) => {
     setViews((current) => ({
       ...current,
       [scopeKey]: {
-        selection: current[scopeKey]?.selection ?? null,
+        // An existing entry's selection is authoritative even when it is
+        // null — clearing one is a real choice. The link's selection only
+        // seeds an entry that does not exist yet.
+        selection: scopeKey in current
+          ? current[scopeKey].selection
+          : (linkSelections.current[scopeKey] ?? null),
         viewport: current[scopeKey]?.viewport ?? DEFAULT_WORK_GRAPH_VIEWPORT,
         window: current[scopeKey]?.window ?? null,
         activityView: current[scopeKey]?.activityView ?? null,

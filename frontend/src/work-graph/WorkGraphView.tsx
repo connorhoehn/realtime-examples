@@ -5,7 +5,6 @@ import {
   defaultWorkActivityWindow,
   followingWorkActivityWindow,
   workActivityDayBounds,
-  type WorkActivityV2Input,
 } from './activity';
 import type {
   WorkGraphCapability,
@@ -130,9 +129,10 @@ export function WorkGraphView({
     if (next !== windowRef.current) windowChange(next);
   }, [now, following, bounds, windowChange]);
 
-  // No producer writes v2 yet. When one does, the snapshot reducer surfaces
-  // these fields and the adapter takes the authorized path instead.
-  const v2 = (result.graph as { activity?: WorkActivityV2Input | null }).activity ?? null;
+  // Present only for a schemaVersion 2 handshake. When it is there the adapter
+  // copies the server's own efforts and details; when it is not — a v1 host, or
+  // a scope with no activity layer — the v1 fallback still renders.
+  const v2 = result.graph.activity ?? null;
 
   const activity = useMemo(() => buildWorkActivityPresentation({
     nodes,

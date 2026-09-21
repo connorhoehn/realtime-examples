@@ -4,7 +4,9 @@ import type {
   ViewerWorkNode,
   WorkGraphCapability,
   WorkGraphActionResponse,
+  WorkGraphActivityRequest,
   WorkGraphSnapshot,
+  WorkGraphSnapshotV2,
   WorkReference,
   WorkReferenceResolution,
   WorkReferenceTarget,
@@ -229,14 +231,27 @@ export function createWorkGraphApiClient({
     listPeople: async (signal?: AbortSignal) => peopleSummaries(
       await request<unknown>('/api/work-graph/people', { signal }),
     ),
+    /**
+     * `activity` is the opt-in v2 request: the server then returns a
+     * schemaVersion 2 snapshot carrying the effort/detail layer beside the
+     * same authorized nodes and edges. Omit it and the request and response
+     * are byte-for-byte the v1 ones.
+     */
     getGraph: (
       scope: { personId: string; day: string; timezone: string },
       signal?: AbortSignal,
       cursor?: string,
+      activity?: WorkGraphActivityRequest,
     ) => {
       const query = new URLSearchParams({ day: scope.day, timezone: scope.timezone });
       if (cursor) query.set('cursor', cursor);
-      return request<WorkGraphSnapshot>(
+      if (activity) {
+        query.set('schemaVersion', String(activity.schemaVersion));
+        query.set('windowStart', activity.windowStart);
+        query.set('windowEnd', activity.windowEnd);
+        query.set('mode', activity.mode);
+      }
+      return request<WorkGraphSnapshot | WorkGraphSnapshotV2>(
         `/api/work-graph/people/${encodeURIComponent(scope.personId)}/graph?${query.toString()}`,
         { signal },
       );

@@ -27,6 +27,7 @@ export const DEV_USERS: DirectoryUser[] = [
   { userId: 'alice', displayName: 'Alice Chen', email: 'alice.chen@local.dev', color: '#3b82f6' },
   { userId: 'bob', displayName: 'Bob Martinez', email: 'bob.martinez@local.dev', color: '#ef4444' },
   { userId: 'carol', displayName: 'Carol Johnson', email: 'carol.johnson@local.dev', color: '#8b5cf6' },
+  { userId: 'connor', displayName: 'Connor Hoehn', email: 'connor.hoehn@local.dev', color: '#0ea5e9' },
   { userId: 'dave', displayName: 'Dave Williams', email: 'dave.williams@local.dev', color: '#f59e0b' },
   { userId: 'eve', displayName: 'Eve Thompson', email: 'eve.thompson@local.dev', color: '#10b981' },
   { userId: 'frank', displayName: 'Frank Davis', email: 'frank.davis@local.dev', color: '#ec4899' },

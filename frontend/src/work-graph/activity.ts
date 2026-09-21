@@ -65,6 +65,7 @@ export interface WorkActivityDayBounds {
   end: number;
 }
 
+/** The reader-side v2 layer, as `useWorkGraph` surfaces it on the graph state. */
 export interface WorkActivityV2Input {
   efforts: readonly ViewerWorkEffort[];
   details?: readonly ViewerWorkActivityDetail[];
@@ -166,6 +167,34 @@ export function defaultWorkActivityWindow(
     start: Math.max(bounds.start, end - span),
     end,
     following: now < bounds.end,
+  };
+}
+
+/**
+ * The interval to ASK THE SERVER for, which is deliberately not the interval
+ * on screen.
+ *
+ * The hook re-handshakes whenever this changes, so a following window — which
+ * moves every fifteen seconds — must never be passed through: while following,
+ * the query is the whole local day in `live` mode and the presentation adapter
+ * trims to the visible minutes client-side. Only a viewer who has dragged to a
+ * fixed historical range asks for that exact range, as `as-of`.
+ */
+export function workGraphQueryWindow(
+  window: WorkActivityWindow | null | undefined,
+  bounds: WorkActivityDayBounds,
+): { start: string; end: string; mode: 'live' | 'as-of' } {
+  if (!window || window.following) {
+    return {
+      start: new Date(bounds.start).toISOString(),
+      end: new Date(bounds.end).toISOString(),
+      mode: 'live',
+    };
+  }
+  return {
+    start: new Date(clamp(window.start, bounds.start, bounds.end)).toISOString(),
+    end: new Date(clamp(window.end, bounds.start, bounds.end)).toISOString(),
+    mode: 'as-of',
   };
 }
 
@@ -448,6 +477,7 @@ function v2Data(
             },
           }
           : {}),
+        ...(source ? { authorized: source } : {}),
       }),
       ...base,
     };

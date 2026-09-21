@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
     { userId: 'dev-carol', displayName: 'Carol Johnson', online: true },
     { userId: 'dev-nora', displayName: 'Nora', online: true },
   ],
+  sharing: [] as Array<{ personId: string; sharing: 'active' | 'historical'; fresh: boolean; updatedAt: string }>,
 }));
 
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
@@ -84,11 +85,36 @@ beforeEach(() => {
   h.send.mockReset();
   h.runCommand.mockReset();
   h.onSend = null;
-  vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-    new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } }),
-  );
+  h.sharing = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const url = typeof input === 'string' ? input : String(input);
+    const body = url.includes('/api/work-graph/people') ? JSON.stringify(h.sharing) : '[]';
+    return Promise.resolve(new Response(body, { status: 200, headers: { 'Content-Type': 'application/json' } }));
+  });
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+
+describe('who Active Now lists', () => {
+  it('lists a person who shared work even though they are offline', async () => {
+    // Sharing is voluntary and independent of presence: someone hands you
+    // their day and closes their laptop. `dev-connor` is in neither the
+    // presence roster nor the mocked directory.
+    h.sharing = [{ personId: 'dev-connor', sharing: 'active', fresh: false, updatedAt: '2026-09-21T20:08:02.361Z' }];
+    renderPage();
+    const tile = await screen.findByTestId('rail-active-now-person-dev-connor');
+    expect(tile).toHaveAttribute('aria-label', expect.stringContaining('Shared work'));
+    // Online people are still listed beside them.
+    expect(screen.getByTestId('rail-active-now-person-dev-carol')).toBeInTheDocument();
+  });
+
+  it('says who is sharing right now, and does not invent a name it does not have', async () => {
+    h.sharing = [{ personId: 'dev-unknown', sharing: 'active', fresh: true, updatedAt: '2026-09-21T20:08:02.361Z' }];
+    renderPage();
+    const tile = await screen.findByTestId('rail-active-now-person-dev-unknown');
+    expect(tile).toHaveAttribute('aria-label', expect.stringContaining('Sharing work now'));
+    expect(tile.getAttribute('aria-label')).toContain('dev-unknown');
+  });
+});
 
 describe('opening a person from Active Now', () => {
   it('opens their graph beside an explicit one-to-one DM with that person', async () => {

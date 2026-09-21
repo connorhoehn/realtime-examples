@@ -202,6 +202,23 @@ export function workActivityBanner(
   };
 }
 
+/**
+ * The authorized v2 detail for this node, when the server sent one. Every
+ * field here was filtered for this viewer server-side, so it WINS over the
+ * host's own derivation — the host guesses only where the server said nothing.
+ */
+export interface AuthorizedPaneDetail {
+  summary?: string;
+  lines?: readonly string[];
+  inputs?: readonly { nodeId: string; label: string; meta?: string }[];
+  sources?: readonly { nodeId: string; label: string; meta?: string }[];
+  workItem?: { nodeId: string; label: string; meta?: string };
+  transcript?: {
+    segments: readonly { id: string; at: string; speaker: string; text: string }[];
+    askEnabled: boolean;
+  };
+}
+
 export interface WorkActivityPaneInput {
   node: ViewerWorkNode;
   nodesById: ReadonlyMap<string, ViewerWorkNode>;
@@ -210,6 +227,22 @@ export interface WorkActivityPaneInput {
   /** v2 tool list for this node; absent on the v1 path. */
   tools?: readonly string[];
   artifact?: ArtifactState;
+  authorized?: AuthorizedPaneDetail;
+}
+
+function linkRow(
+  link: { nodeId: string; label: string; meta?: string },
+  nodesById: ReadonlyMap<string, ViewerWorkNode>,
+): WorkActivityReference {
+  const node = nodesById.get(link.nodeId);
+  return {
+    id: link.nodeId,
+    title: link.label,
+    ...(link.meta ? { meta: link.meta } : {}),
+    ...(node && node.disclosure !== 'existence' && !node.locked
+      ? { selection: { kind: 'node' as const, id: link.nodeId } }
+      : {}),
+  };
 }
 
 /**
@@ -224,20 +257,30 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     .map((edge) => nodesById.get(edge.fromId))
     .filter((candidate): candidate is ViewerWorkNode => !!candidate);
 
+  const authorized = input.authorized;
   const range = workActivityTimeRange(node, timezone);
-  const lines = [
-    [node.description, range].filter(Boolean).join(' · ') || null,
-  ].filter((line): line is string => !!line);
+  const derivedLine = [node.description, range].filter(Boolean).join(' · ');
+  // The server's own body lines when it sent them; the derived one otherwise.
+  const lines = authorized?.summary || authorized?.lines?.length
+    ? [authorized.summary, ...(authorized.lines ?? [])].filter((line): line is string => !!line)
+    : [derivedLine].filter((line): line is string => !!line);
 
-  const inputs = upstream.map((source) => source.title);
-  const sources = upstream.map((source) => referenceRow(source, timezone));
-  const workItem = upstream.find((source) => source.kind === 'task' || source.kind === 'project');
+  const inputs = authorized?.inputs
+    ? authorized.inputs.map((link) => link.label)
+    : upstream.map((source) => source.title);
+  const sources = authorized?.sources
+    ? authorized.sources.map((link) => linkRow(link, nodesById))
+    : upstream.map((source) => referenceRow(source, timezone));
+  const derivedWorkItem = upstream.find((source) => source.kind === 'task' || source.kind === 'project');
+  const workItem = authorized?.workItem
+    ? linkRow(authorized.workItem, nodesById)
+    : (derivedWorkItem ? referenceRow(derivedWorkItem, timezone) : undefined);
 
   const sections: WorkActivityPaneSections = {
     ...(inputs.length > 0 ? { inputs } : {}),
     ...(input.tools && input.tools.length > 0 ? { tools: [...input.tools] } : {}),
     ...(sources.length > 0 ? { sources } : {}),
-    ...(workItem ? { workItem: referenceRow(workItem, timezone) } : {}),
+    ...(workItem ? { workItem } : {}),
     ...(node.description ? { description: node.description } : {}),
   };
 
@@ -263,15 +306,27 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     }`,
     ...(Object.keys(sections).length > 0 ? { sections } : {}),
     ...(actions.length > 0 ? { actions } : {}),
-    ...(isTranscript
+    ...(isTranscript || authorized?.transcript
       ? {
         transcript: {
-          // No producer sends authorized segments yet. An empty list is the
-          // honest shape; sample lines would be fabricated quotes.
-          segments: [],
+          // Verbatim from the server, which already filtered them for this
+          // viewer. Nothing is composed here; an absent set stays empty rather
+          // than being filled with plausible-looking lines.
+          segments: (authorized?.transcript?.segments ?? []).map((segment) => ({
+            id: segment.id,
+            at: timeOfDay(segment.at, timezone) ?? segment.at,
+            speaker: segment.speaker,
+            text: segment.text,
+            anchorId: segment.id,
+          })),
+          // Even a held capability cannot be exercised: this host has no
+          // transcript query endpoint to call, so Ask refuses rather than
+          // producing an answer with no grounding behind it.
           ask: UNAVAILABLE_ASK,
         },
-        note: 'This pane shows the shared work context. Transcript text and Ask need an authorized transcript query, which is not connected yet.',
+        note: authorized?.transcript?.askEnabled
+          ? 'You hold the capability to ask this transcript, but no authorized transcript query is connected to this app yet.'
+          : 'This pane shows the shared work context. Transcript text and Ask need an authorized transcript query, which is not connected yet.',
       }
       : {}),
     ...(node.kind === 'terminal'

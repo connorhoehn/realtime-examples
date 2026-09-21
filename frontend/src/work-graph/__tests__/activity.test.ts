@@ -6,6 +6,7 @@ import {
   followingWorkActivityWindow,
   workActivityData,
   workActivityDayBounds,
+  workGraphQueryWindow,
 } from '../activity';
 import type { WorkActivityV2Input } from '../activity';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
@@ -372,5 +373,40 @@ describe('presentation assembly', () => {
       end: NOW,
       following: true,
     });
+  });
+});
+
+describe('the interval the server is asked for', () => {
+  const bounds = workActivityDayBounds('2026-09-21', 'America/New_York');
+
+  it('asks for the whole local day while following, so the tick cannot re-handshake', () => {
+    // The hook re-handshakes whenever this changes, and a following window
+    // moves every fifteen seconds. Two ticks apart must produce the SAME query.
+    const first = workGraphQueryWindow(defaultWorkActivityWindow(bounds, NOW), bounds);
+    const later = workGraphQueryWindow(defaultWorkActivityWindow(bounds, NOW + 60_000), bounds);
+    expect(first).toEqual({
+      start: new Date(bounds.start).toISOString(),
+      end: new Date(bounds.end).toISOString(),
+      mode: 'live',
+    });
+    expect(later).toEqual(first);
+    // No stored window yet is the same request, not a narrower one.
+    expect(workGraphQueryWindow(null, bounds)).toEqual(first);
+  });
+
+  it('asks for the exact range as-of once the viewer stops following', () => {
+    const chosen = { start: bounds.start + 3_600_000, end: bounds.start + 5_400_000, following: false };
+    expect(workGraphQueryWindow(chosen, bounds)).toEqual({
+      start: new Date(chosen.start).toISOString(),
+      end: new Date(chosen.end).toISOString(),
+      mode: 'as-of',
+    });
+  });
+
+  it('never asks for an interval outside the person’s own local day', () => {
+    const outside = { start: bounds.start - 86_400_000, end: bounds.end + 86_400_000, following: false };
+    const query = workGraphQueryWindow(outside, bounds);
+    expect(Date.parse(query.start)).toBe(bounds.start);
+    expect(Date.parse(query.end)).toBe(bounds.end);
   });
 });

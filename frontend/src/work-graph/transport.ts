@@ -25,11 +25,15 @@ export function createWorkGraphTransport(
   gateway: WorkGraphGatewayConnection,
 ): WorkGraphClientTransport {
   return {
-    fetchSnapshot: ({ scope, signal }) => api.getGraph({
+    // `activity` is present only when the caller opted into schemaVersion 2.
+    // Passing it straight through is what turns the v2 layer on; dropping it
+    // silently is how the host spent a release rendering the v1 fallback
+    // against a server that was already answering v2.
+    fetchSnapshot: ({ scope, signal, activity }) => api.getGraph({
       personId: scope.personId,
       day: scope.day,
       timezone: scope.timezone,
-    }, signal),
+    }, signal, undefined, activity),
     openWebSocket: (request: WorkGraphSocketRequest) => {
       let closed = false;
       const unsubscribeMessages = gateway.onMessage((message) => {
@@ -51,6 +55,19 @@ export function createWorkGraphTransport(
           timezone: request.scope.timezone,
           cursor: request.cursor,
           subscriptionGeneration: request.subscriptionGeneration,
+          // The gateway validates that this window lies inside the person's
+          // own local day, so it is sent exactly as the snapshot asked for it
+          // rather than recomputed here from a second clock.
+          ...(request.activity
+            ? {
+              schemaVersion: request.activity.schemaVersion,
+              view: {
+                windowStart: request.activity.windowStart,
+                windowEnd: request.activity.windowEnd,
+                mode: request.activity.mode,
+              },
+            }
+            : {}),
         });
       } catch (error) {
         unsubscribeMessages();

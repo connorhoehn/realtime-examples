@@ -70,6 +70,57 @@ describe('work graph gateway transport', () => {
     expect(getGraph).toHaveBeenCalledWith(
       { personId: 'owner', day: '2026-09-19', timezone: 'America/New_York' },
       controller.signal,
+      undefined,
+      undefined,
     );
+  });
+
+  it('forwards an opted-in v2 activity request to the snapshot and the subscribe frame', () => {
+    const activity = {
+      schemaVersion: 2 as const,
+      windowStart: '2026-09-19T04:00:00.000Z',
+      windowEnd: '2026-09-20T04:00:00.000Z',
+      mode: 'live' as const,
+    };
+    const getGraph = vi.fn().mockResolvedValue({ cursor: 'signed' });
+    const gateway = { send: vi.fn(), onMessage: vi.fn(() => vi.fn()) };
+    const transport = createWorkGraphTransport({ getGraph }, gateway);
+
+    void transport.fetchSnapshot({ scope, signal: new AbortController().signal, activity });
+    expect(getGraph).toHaveBeenCalledWith(expect.anything(), expect.anything(), undefined, activity);
+
+    transport.openWebSocket({
+      scope,
+      cursor: 'signed.cursor',
+      subscriptionGeneration: 'generation-1',
+      activity,
+      onMessage: vi.fn(),
+      onClose: vi.fn(),
+      onError: vi.fn(),
+    });
+    // The gateway validates this window against the person's own local day, so
+    // it must be the window the snapshot asked for, not one recomputed here.
+    expect(gateway.send).toHaveBeenCalledWith(expect.objectContaining({
+      schemaVersion: 2,
+      view: {
+        windowStart: activity.windowStart,
+        windowEnd: activity.windowEnd,
+        mode: 'live',
+      },
+    }));
+  });
+
+  it('sends no schemaVersion or view on a v1 subscribe', () => {
+    const gateway = { send: vi.fn(), onMessage: vi.fn(() => vi.fn()) };
+    createWorkGraphTransport({ getGraph: vi.fn() }, gateway).openWebSocket({
+      scope,
+      cursor: 'c',
+      subscriptionGeneration: 'g',
+      onMessage: vi.fn(),
+      onClose: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(gateway.send.mock.calls[0][0]).not.toHaveProperty('schemaVersion');
+    expect(gateway.send.mock.calls[0][0]).not.toHaveProperty('view');
   });
 });

@@ -92,6 +92,10 @@ const DEV_NAMES = [
   { first: 'Alice', last: 'Chen' },
   { first: 'Bob', last: 'Martinez' },
   { first: 'Carol', last: 'Johnson' },
+  // `dev-connor` is the owner the Active Now scenario seeds work for; without
+  // an entry here `?as=connor` fell back to a random identity and the grant
+  // pointed at nobody the app could sign in as.
+  { first: 'Connor', last: 'Hoehn' },
   { first: 'Dave', last: 'Williams' },
   { first: 'Eve', last: 'Thompson' },
   { first: 'Frank', last: 'Davis' },

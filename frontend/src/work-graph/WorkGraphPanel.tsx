@@ -14,7 +14,7 @@ import { createWorkGraphApiClient } from './api';
 import type { WorkGraphCapability, WorkGraphSelection } from './contracts';
 import { authorizedOpenCapability, workGraphDrilldownDestination } from './drilldowns';
 import { WorkGraphProvider } from './provider';
-import { workActivityData } from './activity';
+import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { createWorkReference, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
 import { useWorkGraphWorkspace } from './workspace';
@@ -24,6 +24,11 @@ import { workGraphCacheIdentity } from './cacheIdentity';
 
 function scopeKey(personId: string, day: string, timezone: string): string {
   return `${personId}\u0000${day}\u0000${timezone}`;
+}
+
+/** One key for the whole viewer/organization/person/day/timezone scope. */
+function viewKey(identity: { userId: string; idToken: string | null }, parsed: { personId: string; day: string; timezone: string }): string {
+  return `${workGraphCacheIdentity(identity.userId, identity.idToken)}\u0000${scopeKey(parsed.personId, parsed.day, parsed.timezone)}`;
 }
 
 function WorkGraphPanelBody({
@@ -52,7 +57,7 @@ function WorkGraphPanelBody({
     timezone: 'UTC',
   }, [identity.userId, parsedValue]);
 
-  const key = `${workGraphCacheIdentity(identity.userId, identity.idToken)}\u0000${scopeKey(parsed.personId, parsed.day, parsed.timezone)}`;
+  const key = viewKey(identity, parsed);
   const stored = workspace.view(key, parsed.selection ?? null);
   const nodes = useMemo(() => Object.values(graph.graph.nodes), [graph.graph.nodes]);
   const edges = useMemo(() => Object.values(graph.graph.edges), [graph.graph.edges]);
@@ -60,8 +65,16 @@ function WorkGraphPanelBody({
   // revision and slide the viewer is actually looking at. Cheap, and it keeps
   // the labels out of the view's callback signature.
   const activityDetails = useMemo(
-    () => workActivityData({ nodes, edges, now: Date.now(), timezone: parsed.timezone }).details,
-    [nodes, edges, parsed.timezone],
+    () => workActivityData({
+      nodes,
+      edges,
+      // The same authorized layer the canvas draws from, so the pane and a
+      // reference chip say what the node card says.
+      v2: graph.graph.activity ?? null,
+      now: Date.now(),
+      timezone: parsed.timezone,
+    }).details,
+    [nodes, edges, graph.graph.activity, parsed.timezone],
   );
 
   useEffect(() => {
@@ -194,21 +207,42 @@ export function ActiveWorkGraphPanel({
   const parsed = parseWorkGraphPanel(panel);
   const identity = useIdentityContext();
   const gateway = useGateway();
+  const workspace = useWorkGraphWorkspace();
   const graphApi = useMemo(() => createWorkGraphApiClient({
     baseUrl: PLATFORM_API_URL,
     getAccessToken: () => identity.idToken,
   }), [identity.idToken]);
-  const scope = parsed ? {
+  const fallbackScope = { personId: identity.userId, day: '1970-01-01', timezone: 'UTC' };
+  const queryScope = parsed ?? fallbackScope;
+  const scope = useMemo(() => ({
     viewerId: identity.userId,
-    personId: parsed.personId,
-    day: parsed.day,
-    timezone: parsed.timezone,
-  } : { viewerId: identity.userId, personId: identity.userId, day: '1970-01-01', timezone: 'UTC' };
+    personId: queryScope.personId,
+    day: queryScope.day,
+    timezone: queryScope.timezone,
+  }), [identity.userId, queryScope.personId, queryScope.day, queryScope.timezone]);
+
+  // The interval the SERVER is asked for. Memoized on the chosen range alone:
+  // the hook re-handshakes whenever this object's contents change, and while
+  // the viewer is following now that range is the whole local day, not the
+  // fifteen minutes on screen. Nothing else here may restart the handshake.
+  // Same initial selection the body passes, so this read cannot be the one
+  // that seeds the scope with "nothing selected" and drops a link's node.
+  const chosenWindow = workspace.view(viewKey(identity, queryScope), parsed?.selection ?? null).window;
+  const stableWindow = chosenWindow?.following === false
+    ? `${chosenWindow.start}\u0000${chosenWindow.end}`
+    : 'following';
+  const queryWindow = useMemo(
+    () => workGraphQueryWindow(chosenWindow, workActivityDayBounds(queryScope.day, queryScope.timezone)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [stableWindow, queryScope.day, queryScope.timezone],
+  );
 
   return (
     <WorkGraphProvider
       scope={scope}
       enabled={!!parsed}
+      schemaVersion={2}
+      window={queryWindow}
       api={graphApi}
       gateway={gateway}
       useWorkGraphHook={useWorkGraph}

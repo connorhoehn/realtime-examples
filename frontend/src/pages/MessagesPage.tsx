@@ -1512,25 +1512,39 @@ function MessagesPageBody() {
   const activeNow = useMemo(
     () => {
       const sharing = new Map(workGraphPeople.map((summary) => [summary.personId, summary]));
-      return people
-        .filter((p) => p.online || sharing.has(p.userId))
-        .map((p) => {
-          const call = hangout?.inCallUserCalls.get(p.userId);
-          const sharedWork = sharing.get(p.userId);
-          return {
-            userId: p.userId,
-            displayName: p.displayName,
-            avatarUrl: p.avatarUrl,
-            inCall: !!call,
-            ...(call
-              ? { activity: 'In a call' }
-              : sharedWork?.fresh
-                ? { activity: 'Sharing work now' }
-                : sharedWork
-                  ? { activity: 'Shared work' }
-                  : {}),
-          };
-        });
+      const known = new Map(people.map((p) => [p.userId, p]));
+      // Sharing is voluntary and INDEPENDENT of presence: someone can hand you
+      // their day's work and then close their laptop. Filtering the directory
+      // could only ever hide such a person, because the directory is built
+      // from presence plus a static list — so the sharers are unioned in, and
+      // one the directory has never heard of is shown under the id we actually
+      // know rather than dropped or given an invented name.
+      const ids = [...new Set([
+        ...people.filter((p) => p.online).map((p) => p.userId),
+        ...sharing.keys(),
+      ])];
+      return ids.map((userId) => {
+        const person = known.get(userId);
+        const call = hangout?.inCallUserCalls.get(userId);
+        const sharedWork = sharing.get(userId);
+        return {
+          userId,
+          displayName: person?.displayName ?? userId,
+          avatarUrl: person?.avatarUrl,
+          inCall: !!call,
+          ...(person?.online ? { status: 'online' as const } : {}),
+          ...(sharedWork
+            ? { workSharing: { state: sharedWork.sharing, fresh: sharedWork.fresh } }
+            : {}),
+          ...(call
+            ? { activity: 'In a call' }
+            : sharedWork?.fresh
+              ? { activity: 'Sharing work now' }
+              : sharedWork
+                ? { activity: 'Shared work' }
+                : {}),
+        };
+      });
     },
     [people, hangout, workGraphPeople],
   );
@@ -2741,11 +2755,14 @@ function MessagesPageBody() {
     if (!pending || !activeChannel || pending.channel !== activeChannel) return;
     if (location.pathname !== conversationPath(activeChannel, identity.userId)) return;
     pendingWorkGraphPanel.current = null;
+    // Built on the search the router has right now, so unrelated keys survive
+    // — `?as=` in particular, which is the dev identity this whole page is
+    // signed in as.
     navigate(
-      { pathname: location.pathname, search: `?${sidePanelToSearch(pending.panel, new URLSearchParams())}` },
+      { pathname: location.pathname, search: `?${sidePanelToSearch(pending.panel, location.search)}` },
       { replace: true },
     );
-  }, [activeChannel, identity.userId, location.pathname, navigate]);
+  }, [activeChannel, identity.userId, location.pathname, location.search, navigate]);
 
   const selectMessageWorkReference = useCallback((reference: WorkReference) => {
     openSidePanel(workGraphPanelRef({

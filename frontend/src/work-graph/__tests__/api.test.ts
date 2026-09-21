@@ -23,6 +23,35 @@ describe('work graph API client', () => {
     expect(url).toBe('https://platform.test/api/work-graph/people/person%2Fa%20b/graph?day=2026-09-19&timezone=America%2FNew_York');
     expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt-token');
     expect(url).not.toContain('viewer');
+    // A v1 request carries no v2 keys at all.
+    expect(url).not.toContain('schemaVersion');
+    expect(url).not.toContain('windowStart');
+  });
+
+  it('sends the opt-in v2 query exactly as the platform route names it', async () => {
+    const fetchImpl = vi.fn().mockImplementation(() => Promise.resolve(response({ ok: true })));
+    const api = createWorkGraphApiClient({ baseUrl: 'https://platform.test', getAccessToken: () => 'jwt-token', fetchImpl });
+
+    await api.getGraph(
+      { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York' },
+      undefined,
+      undefined,
+      {
+        schemaVersion: 2,
+        windowStart: '2026-09-21T04:00:00.000Z',
+        windowEnd: '2026-09-22T04:00:00.000Z',
+        mode: 'live',
+      },
+    );
+
+    const [url] = fetchImpl.mock.calls[0] as [string];
+    const query = new URLSearchParams(url.slice(url.indexOf('?')));
+    expect(query.get('schemaVersion')).toBe('2');
+    expect(query.get('windowStart')).toBe('2026-09-21T04:00:00.000Z');
+    expect(query.get('windowEnd')).toBe('2026-09-22T04:00:00.000Z');
+    expect(query.get('mode')).toBe('live');
+    expect(query.get('day')).toBe('2026-09-21');
+    expect(query.get('timezone')).toBe('America/New_York');
   });
 
   it('sends sharing, reference, and collaboration bodies exactly', async () => {

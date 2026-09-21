@@ -46,6 +46,28 @@ describe('work graph workspace isolation', () => {
     expect(workGraphCacheIdentity('me', token({ orgId: 'one', org_id: 'two' }))).toBe(original);
   });
 
+  it('keeps the selection a link arrived with through the first write of anything else', () => {
+    const { result } = renderHook(useWorkGraphWorkspace, { wrapper: WorkGraphWorkspaceProvider });
+    const linked = { kind: 'node' as const, id: 'wg_node_deck', revisionId: 'v2', anchorId: 'slide-4' };
+    expect(result.current.view('scope', linked).selection).toEqual(linked);
+
+    // A viewport nudge and a follow-now tick both created the stored entry.
+    // Neither is entitled to forget which node the link asked for.
+    act(() => result.current.updateViewport('scope', { x: 1, y: 2, zoom: 1.5 }));
+    expect(result.current.view('scope', linked).selection).toEqual(linked);
+    act(() => result.current.updateWindow('scope', { start: 1, end: 2, following: true }));
+    expect(result.current.view('scope', linked).selection).toEqual(linked);
+    expect(result.current.view('scope', linked).viewport).toEqual({ x: 1, y: 2, zoom: 1.5 });
+
+    // Clearing the selection is still a real choice, and it sticks.
+    act(() => result.current.updateSelection('scope', null));
+    act(() => result.current.updateViewport('scope', { x: 0, y: 0, zoom: 1 }));
+    expect(result.current.view('scope', linked).selection).toBeNull();
+
+    // A different scope keeps its own link selection.
+    expect(result.current.view('other', null).selection).toBeNull();
+  });
+
   it('retains rich drafts, files and reply targets independently and ignores obsolete clears', () => {
     const { result } = renderHook(useWorkGraphWorkspace, { wrapper: WorkGraphWorkspaceProvider });
     const first = { html: '<p><strong>Review</strong></p>', files: [new File(['deck'], 'review.pptx')] };
