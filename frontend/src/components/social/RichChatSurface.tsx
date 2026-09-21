@@ -38,7 +38,11 @@
 // text they belong to — no second store to reconcile, and no gateway change.
 
 import { useCallback, useEffect, useMemo, useRef, useState , type ReactNode } from 'react';
-import { RichChatComposer, type ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
+import {
+  RichChatComposer,
+  type ComposedMessage,
+  type ComposerReference,
+} from '@connorhoehn/ui-components/social/rich-composer';
 import type { ComponentProps } from 'react';
 
 /** The composer's own command shape; the subpath does not re-export the type. */
@@ -77,6 +81,19 @@ export interface RichChatSurfaceProps {
   allowEmoji?: boolean;
   /** Controls the host adds to the composer's own toolbar — a document picker, say — rather than loose beneath it. */
   toolbarExtras?: ReactNode;
+  /**
+   * What this draft points at, as a full-width chip row above the editor.
+   * Labels only — the reference itself rides `extraMetadata` on send.
+   */
+  references?: readonly ComposerReference[];
+  onRemoveReference?: (id: string) => void;
+  /**
+   * Who may see the message. Passing `onPrivacyChange` is what puts the
+   * eye/eye-off toggle in the toolbar at all; `hidden` is the host's own
+   * private-card path, not a wire concept.
+   */
+  privacy?: 'visible' | 'hidden';
+  onPrivacyChange?: (next: 'visible' | 'hidden') => void;
   allowMentions?: boolean;
   /**
    * Who may be @mentioned as a member. `null`/undefined: an open channel,
@@ -121,6 +138,10 @@ export function RichChatSurface({
   allowAttachments = true,
   allowEmoji = true,
   toolbarExtras,
+  references,
+  onRemoveReference,
+  privacy,
+  onPrivacyChange,
   allowMentions = true,
   memberIds,
   onMentionNonMember,
@@ -285,6 +306,10 @@ export function RichChatSurface({
         allowAttachments={allowAttachments}
         allowEmoji={allowEmoji}
         toolbarExtras={toolbarExtras}
+        references={references}
+        onRemoveReference={onRemoveReference}
+        privacy={privacy}
+        onPrivacyChange={onPrivacyChange}
         disabled={disabled || busy}
         placeholder={placeholder}
         commands={commands}
@@ -292,7 +317,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, disabled, busy, placeholder, testId, commands, onCommand],
+    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, references, onRemoveReference, privacy, onPrivacyChange, disabled, busy, placeholder, testId, commands, onCommand],
   );
 
   return <div className={className}>{composer}</div>;

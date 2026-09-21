@@ -25,10 +25,15 @@ export function workReferenceLabels(
   const revision = selection.revisionId
     ? revisions.find((candidate) => candidate.id === selection.revisionId)
     : undefined;
-  const anchor = selection.anchorId
-    ? (revision?.slides?.find((slide) => slide.id === selection.anchorId)?.title
-      ?? (revision?.anchorId === selection.anchorId ? revision.anchorLabel : undefined))
+  // "Slide 4", the way the pane's own navigator counts them — not the slide's
+  // title. The chip has to be readable beside two other parts at the width of
+  // a chat column, and the reader picked the slide by its number.
+  const slide = selection.anchorId
+    ? revision?.slides?.find((candidate) => candidate.id === selection.anchorId)
     : undefined;
+  const anchor = slide
+    ? `Slide ${slide.index}`
+    : (selection.anchorId && revision?.anchorId === selection.anchorId ? revision.anchorLabel : undefined);
   const labels: WorkReferenceLabels = {
     ...(node?.title ? { title: node.title } : {}),
     ...(revision ? { revisionLabel: revision.label } : {}),
@@ -117,4 +122,9 @@ export function isWorkReference(value: unknown): value is WorkReference {
 export function workReferencesFromMetadata(metadata: Record<string, unknown> | undefined): WorkReference[] {
   if (!Array.isArray(metadata?.workReferences)) return [];
   return metadata.workReferences.filter(isWorkReference).slice(0, 100);
+}
+
+/** Stable chip identity for a pending reference: scope plus what it points at. */
+export function workReferenceChipId(reference: WorkReference): string {
+  return `${reference.personId}:${reference.target.kind}:${reference.target.id}`;
 }

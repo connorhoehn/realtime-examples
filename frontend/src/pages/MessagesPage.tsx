@@ -142,7 +142,7 @@ import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-g
 import { parseWorkGraphPanel, workGraphFullPagePath, workGraphPanelRef } from '../chat/workGraphPanel';
 import { MessageWorkReferences } from '../work-graph/MessageWorkReferences';
 import { authorizedOpenCapability, workGraphDrilldownDestination } from '../work-graph/drilldowns';
-import { formatWorkReferenceLabel } from '../work-graph/references';
+import { formatWorkReferenceLabel, workReferenceChipId } from '../work-graph/references';
 import type { WorkReference, WorkReferenceResolution } from '../work-graph/contracts';
 
 /**
@@ -1945,6 +1945,21 @@ function MessagesPageBody() {
   const chatSendRef = useRef(chat.send); chatSendRef.current = chat.send;
   const docsDomainRef = useRef(docsDomain); docsDomainRef.current = docsDomain;
   const refreshRef = useRef(refresh); refreshRef.current = refresh;
+  // The chips the composer draws above the editor, and the way back from a
+  // chip id to the reference it names. Labels are viewer-local; see
+  // `workReferenceLabels`.
+  const draftWorkReferences = useMemo(
+    () => workGraphWorkspace.pendingReferences.map((reference) => ({
+      id: workReferenceChipId(reference),
+      label: formatWorkReferenceLabel(workGraphWorkspace.referenceLabels(reference)) ?? 'Shared work item',
+    })),
+    [workGraphWorkspace],
+  );
+  const removeDraftWorkReference = useCallback((id: string) => {
+    const reference = workGraphWorkspace.pendingReferences.find((candidate) => workReferenceChipId(candidate) === id);
+    if (reference) workGraphWorkspace.removeReference(reference);
+  }, [workGraphWorkspace]);
+
   const holdPrivateRun = useCallback((channel: string, outcome: Extract<ChatCommandOutcome, { kind: 'run' }>, content: string, extra?: Record<string, unknown>) => {
     const metadata: Record<string, unknown> = { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId };
     const text = outcome.echo ?? content;
@@ -3600,44 +3615,33 @@ function MessagesPageBody() {
                           commands={composerCommands}
                           onCommand={runPickedCommand}
                           onSend={sendAndRefresh}
+                          // One chip per reference, saying WHAT it points at —
+                          // "Sprint review · v2 · Slide 4" — rather than a
+                          // count, in the composer's own reference row above
+                          // the editor. It used to ride `toolbarExtras`, which
+                          // is a strip of icon-sized controls: at the chat
+                          // column's width the chip truncated to "Sprint
+                          // revie…" and overhung the graph beside it.
+                          //
+                          // The labels are held locally beside the reference;
+                          // the reference itself goes on the wire opaque, so
+                          // each reader resolves it against their own access.
+                          references={draftWorkReferences}
+                          onRemoveReference={removeDraftWorkReference}
                           // Referring to a page that already exists is a
                           // message, so the control lives in the composer's
                           // toolbar with attach and emoji — not as a loose
                           // pill under it. Offered only where documents exist.
-                          toolbarExtras={(docsDomain || workGraphWorkspace.pendingReferences.length > 0) ? (
-                            <>
-                              {/* One chip per reference, saying WHAT it points
-                                  at — "Sprint review · v2 · Slide 4" — rather
-                                  than a count. The labels are held locally
-                                  beside the reference; the reference itself
-                                  goes on the wire opaque, so each reader
-                                  resolves it against their own access. */}
-                              {workGraphWorkspace.pendingReferences.map((reference) => {
-                                const label = formatWorkReferenceLabel(workGraphWorkspace.referenceLabels(reference))
-                                  ?? 'Shared work item';
-                                return (
-                                  <Button
-                                    key={`${reference.personId}:${reference.target.kind}:${reference.target.id}`}
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => workGraphWorkspace.removeReference(reference)}
-                                    title={`Remove ${label} from this draft`}
-                                    data-testid="draft-work-reference"
-                                  >
-                                    {label}
-                                  </Button>
-                                );
-                              })}
-                              {docsDomain && <IconButton
-                                aria-label="Share a document"
-                                title="Share a document"
-                                variant="ghost"
-                                size="sm"
-                                icon={<DocumentIcon size={14} />}
-                                onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
-                                data-testid="share-document-open"
-                              />}
-                            </>
+                          toolbarExtras={docsDomain ? (
+                            <IconButton
+                              aria-label="Share a document"
+                              title="Share a document"
+                              variant="ghost"
+                              size="sm"
+                              icon={<DocumentIcon size={14} />}
+                              onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
+                              data-testid="share-document-open"
+                            />
                           ) : undefined}
                         />
                       </div>

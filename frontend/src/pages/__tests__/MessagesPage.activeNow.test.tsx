@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ComposerReferences, type ComposerReference } from '@connorhoehn/ui-components/social';
 import { useWorkGraphWorkspace } from '../../work-graph/workspace';
 
 const h = vi.hoisted(() => ({
@@ -31,11 +32,25 @@ vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConver
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
 vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (props: { channel: string; toolbarExtras?: unknown; onSend: (text: string, extra?: Record<string, unknown>, command?: unknown) => unknown }) => {
+  RichChatSurface: (props: {
+    channel: string;
+    toolbarExtras?: unknown;
+    references?: readonly ComposerReference[];
+    onRemoveReference?: (id: string) => void;
+    onSend: (text: string, extra?: Record<string, unknown>, command?: unknown) => unknown;
+  }) => {
     h.onSend = props.onSend;
     const workspace = useWorkGraphWorkspace();
     return (
       <div data-testid="composer" data-channel={props.channel}>
+        {/* The real composer draws this row above its editor from the same
+            props; the mock stands in only for the tiptap half. */}
+        <ComposerReferences
+          references={props.references ?? []}
+          onRemove={props.onRemoveReference ?? (() => {})}
+          removeLabel={(reference) => `Remove ${reference.label} from this draft`}
+          data-testid="rich-chat-surface-references"
+        />
         {props.toolbarExtras as never}
         <button onClick={() => workspace.addReference(
           { version: 1, personId: 'dev-carol', day: '2026-09-21', timezone: 'UTC', target: { kind: 'node', id: 'deck', revisionId: 'v2', anchorId: 'slide-4' } },
@@ -154,27 +169,29 @@ describe('the draft reference chip', () => {
     await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
     act(() => { screen.getByRole('button', { name: 'Add labelled reference' }).click(); });
 
-    const chip = await screen.findByTestId('draft-work-reference');
+    const chip = await screen.findByTestId('rich-chat-surface-references-item');
     expect(chip).toHaveTextContent('Sprint review · v2 · Slide 4');
-    expect(chip).toHaveAttribute('title', 'Remove Sprint review · v2 · Slide 4 from this draft');
+    expect(chip).toHaveAttribute('title', 'Sprint review · v2 · Slide 4');
+    // Above the editor in its own row, not folded into the toolbar strip.
+    expect(screen.getByTestId('rich-chat-surface-references')).toContainElement(chip);
 
     // A reference the snapshot could not label still says what kind of thing
     // it is, rather than falling back to a number.
     act(() => { screen.getByRole('button', { name: 'Add bare reference' }).click(); });
-    const chips = await screen.findAllByTestId('draft-work-reference');
+    const chips = await screen.findAllByTestId('rich-chat-surface-references-item');
     expect(chips.map((item) => item.textContent)).toEqual(['Sprint review · v2 · Slide 4', 'Shared work item']);
 
     // Each chip removes only itself.
-    act(() => { chips[0].click(); });
-    await waitFor(() => expect(screen.getAllByTestId('draft-work-reference')).toHaveLength(1));
-    expect(screen.getByTestId('draft-work-reference')).toHaveTextContent('Shared work item');
+    act(() => { screen.getByRole('button', { name: 'Remove Sprint review · v2 · Slide 4 from this draft' }).click(); });
+    await waitFor(() => expect(screen.getAllByTestId('rich-chat-surface-references-item')).toHaveLength(1));
+    expect(screen.getByTestId('rich-chat-surface-references-item')).toHaveTextContent('Shared work item');
   });
 
   it('sends the reference opaque — the chip labels never ride the wire', async () => {
     renderPage();
     await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
     act(() => { screen.getByRole('button', { name: 'Add labelled reference' }).click(); });
-    await screen.findByTestId('draft-work-reference');
+    await screen.findByTestId('rich-chat-surface-references-item');
 
     act(() => { h.onSend!('take a look'); });
     const [, metadata] = h.send.mock.calls[0];
