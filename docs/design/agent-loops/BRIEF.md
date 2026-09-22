@@ -328,3 +328,60 @@ PowerPoint-compatible presentation generator tool to support this."
   slide SVG.
 - The deck step's source picker (in `/deck` and in the planner's deck step) is the Documents explorer
   search (`onSearchDocuments`), so what the user picks is what the generator cites.
+
+## 11. Backgrounds, corrected (user, 2026-09-21 21:55): ReactBits knock-offs, WebGL, no `ogl` dependency
+
+User: "i wanted the chat to have a codex particle star looking background in agent/console mode
+(https://reactbits.dev/backgrounds/particles). just knock off what they did. do a white grey ripple
+grid background for the activity node graph canvas (https://reactbits.dev/backgrounds/ripple-grid)."
+The CSS `RisingParticles` (§9) stays only as the reduced-motion / no-WebGL fallback.
+
+### `ParticlesBackground` (`src/components/shared/`, root export)
+Knock-off of ReactBits `Particles` (ogl → raw WebGL2/WebGL1 here, no new dependency):
+props + defaults `{ active?: boolean = true; particleCount = 200; particleSpread = 10; speed = 0.1;
+particleColors?: string[] = ['#ffffff','#ffffff','#ffffff']; moveParticlesOnHover = false;
+particleHoverFactor = 1; alphaParticles = false; particleBaseSize = 100; sizeRandomness = 1;
+cameraDistance = 20; disableRotation = false; pixelRatio?; className?; children? }`.
+Behaviour to copy: positions sampled uniformly inside a unit sphere (rejection sampling), scaled
+by `particleSpread` with the z axis stretched; the vertex shader drifts each point with sine waves
+of `uTime * speed` and a per-particle random seed, sets `gl_PointSize` from base size × (1 +
+randomness) attenuated by distance; the fragment shader draws a soft-edged circle (`smoothstep`
+on the distance from the point centre) tinted by the particle's colour with a slow sine colour
+wobble; `alphaParticles` = gradient alpha instead of a hard edge; the whole cloud rotates slowly
+around x/y/z unless `disableRotation`; `moveParticlesOnHover` offsets the camera toward the
+pointer by `particleHoverFactor`. Perspective camera at `cameraDistance`, depth test off,
+premultiplied additive-ish blending. Background transparent — the host paints the dark ground:
+`bg-[radial-gradient(ellipse_at_bottom,#111d2b,#090a0f)]`. `requestAnimationFrame` loop paused
+when `active` is false, when the element is off-screen (IntersectionObserver) or the tab is hidden;
+context loss handled; `prefers-reduced-motion` → render one static frame, no drift; WebGL
+unavailable → `RisingParticles` static fallback. `children` render above the canvas.
+
+### `RippleGridBackground` (`src/components/shared/`, root export)
+Knock-off of ReactBits `RippleGrid`: props + defaults `{ enableRainbow = false; gridColor = '#ffffff';
+rippleIntensity = 0.05; gridSize = 10; gridThickness = 15; fadeDistance = 1.5; vignetteStrength = 2;
+glowIntensity = 0.1; opacity = 1; gridRotation = 0; mouseInteraction = true;
+mouseInteractionRadius = 1; lightMode = false; className? }`. Full-screen quad + fragment shader:
+uv centred and aspect-corrected, rotated by `gridRotation`; ripple = sinusoid of the distance from
+centre minus `uTime`, amplitude `rippleIntensity`, displacing the uv radially; mouse adds a second
+ripple with a Gaussian falloff of radius `mouseInteractionRadius` around the smoothed pointer;
+grid lines = `1 - smoothstep` on `abs(sin(uv * gridSize * π))` with anti-aliasing by `gridThickness`;
+glow = `exp(-dist * k) * glowIntensity`; vignette darkens by `pow(distance, vignetteStrength)` and
+`fadeDistance`; `lightMode` inverts so lines are the grid colour on a light ground. The activity
+canvas preset: `lightMode`, `gridColor = '#c9ccd6'` (grey lines) on the canvas' existing near-white
+surface, `rippleIntensity = 0.03`, `gridSize = 14`, `opacity = 0.8`, `vignetteStrength = 1.2`,
+`mouseInteraction = true` — white/grey, subtle, never competing with the nodes. Reduced motion →
+static grid (ripple amplitude 0). Same pause/context-loss rules as above.
+
+### Where they go
+- `ChatLabShell` and `WorkComputePane`: swap the §9 CSS backdrop for `ParticlesBackground` while
+  working (`alphaParticles`, `moveParticlesOnHover`, `particleColors = ['#ffffff','#c7d2fe','#a5b4fc']`),
+  `RisingParticles` as the fallback path only.
+- `RichChatComposer` `mode === 'agent' | 'terminal'`: the composer surface itself sits on
+  `ParticlesBackground` (dark, `particleCount = 120`) with light-on-dark text; and export a
+  `ChatColumnBackdrop` wrapper `{ mode, working, children }` the host wraps the message list +
+  composer with so the whole chat column goes dark in Agent/Terminal mode (the "console" look).
+- `WorkActivityCanvas` (graph/work): `RippleGridBackground` with the activity preset as the canvas
+  background layer behind React Flow's nodes/edges (replace or sit under React Flow's `Background`);
+  prop `background?: 'ripple-grid' | 'plain'` default `'ripple-grid'`.
+Tests: shader compile smoke with a stubbed WebGL context, prop→uniform mapping, reduced-motion path,
+fallback path, pause when inactive.
