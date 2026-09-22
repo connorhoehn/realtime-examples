@@ -109,6 +109,21 @@ const optionStyle = (active: boolean): CSSProperties => ({
   background: active ? '#f1f5f9' : 'transparent',
 });
 
+const inputWrapStyle: CSSProperties = {
+  position: 'relative',
+};
+
+const optionNameStyle: CSSProperties = {
+  fontWeight: 500,
+};
+
+const optionIdStyle: CSSProperties = {
+  color: 'var(--color-text-tertiary, #94a3b8)',
+  marginLeft: 8,
+  fontSize: 11,
+  fontFamily: 'ui-monospace, monospace',
+};
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -279,7 +294,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
         </div>
       )}
 
-      <div style={{ position: 'relative' }}>
+      <div style={inputWrapStyle}>
         <Input
           ref={inputRef}
           type="text"
@@ -312,9 +327,9 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={() => { addUser(c.userId); inputRef.current?.focus(); }}
               >
-                <span style={{ fontWeight: 500 }}>{c.displayName}</span>
+                <span style={optionNameStyle}>{c.displayName}</span>
                 {c.displayName !== c.userId && (
-                  <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', marginLeft: 8, fontSize: 11, fontFamily: 'ui-monospace, monospace' }}>
+                  <span style={optionIdStyle}>
                     {c.userId.slice(0, 12)}
                   </span>
                 )}
