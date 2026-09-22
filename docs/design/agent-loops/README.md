@@ -138,6 +138,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | a produced room folds into the effort framing the producing step's RUN, and naming runs after every fold (the run wins whenever the frame holds one; steps and produced things never name a frame with a run) | `1681fb5` |
 | realtime-examples `frontend/` | `PipelineRunsPanel.tsx` migrated off inline styles (64 → 0; 1138 → 730 lines) onto `Button`, `IconButton`, `Card`, `Stack`/`Inline`, `StatusPill`, `Tabs`/`TabPanel`, `Checkbox`, `SectionLabel`, `EmptyState`; two documented non-mappings (a sidebar-filling root, a native `<details>` disclosure) | `5d465595` |
 | realtime-examples `frontend/` | `PipelineRunDiff.tsx` migrated off inline styles (63 → 0) onto `CollapsibleSection`, `StatusPill`, `Card`, `Table*`, `Stack`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; no missing primitives | `ee91414c` |
+| realtime-examples `frontend/` | `ContextInspector.tsx` migrated off inline styles (65 → 0; 1487 → 1273 lines) onto token classes + `Chip`/`CODE_TONE_SOFT`; ui-components carries an unexported reference port of this panel (`d54341d8`) tied to its own event-stream context — used for parity, not swapped in | `5c47d3c5` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -485,10 +486,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry ~1,090 inline styles (pipelines editor/diff/compare, doc-editor ReviewMode, …) against the
-    global no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` done (`5d465595`),
-    `ContextInspector.tsx` in progress. Two library gaps surfaced by the migration: a sidebar-filling `Panel`
-    variant and a disclosure (`<details>`) composite.
+29. Legacy pages carry ~960 inline styles (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+    no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
+    (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`) done; next `PipelineEditorPage.tsx` (58), `ReviewMode.tsx` (55),
+    `PipelineRunComparePage.tsx` (46). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
+    composite (in progress).
 30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
     render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
