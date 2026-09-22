@@ -168,9 +168,10 @@ describe('<PipelineRunComparePage/>', () => {
     renderCompare(def.id, 'run-a', 'run-b');
 
     const row = await screen.findByTestId('run-compare-row-n1');
-    // Row gets the status-mismatch background. JSDOM normalizes #fef2f2
-    // (red-50) to its rgb() equivalent — match that instead of the hex.
-    expect(row.getAttribute('style')).toMatch(/rgb\(254,\s*242,\s*242\)/);
+    // Row gets the status-mismatch background — a design-token Tailwind
+    // class (bg-danger-bg) since the ui-components migration, not an
+    // inline style.
+    expect(row.className).toMatch(/bg-danger-bg/);
     // Delta column flags the mismatch.
     expect(screen.getByTestId('run-compare-delta-n1').textContent).toMatch(/status differs/i);
   });
