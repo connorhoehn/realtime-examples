@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, DragEvent, MouseEvent } from 'react';
+import type { DragEvent, MouseEvent } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -125,57 +125,15 @@ const resolvedNodeTypes = registeredNodeTypes as unknown as NodeTypes;
  * Top-centre rather than bottom, so it does not collide with the connection
  * hint and reads as a property of the view rather than of an action.
  */
-const clipNoticeStyle: CSSProperties = {
-  position: 'absolute',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  top: 12,
-  zIndex: 6,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  maxWidth: '80%',
-  padding: '6px 10px 6px 12px',
-  borderRadius: 999,
-  border: `1px solid ${colors.border}`,
-  background: colors.surface,
-  boxShadow: '0 2px 8px rgba(0,0,0,0.10)',
-  color: colors.textSecondary,
-  fontSize: 12,
-  lineHeight: 1.4,
-};
+const CLIP_NOTICE_CLASS =
+  'absolute left-1/2 top-3 z-[6] flex max-w-[80%] -translate-x-1/2 items-center gap-2.5 rounded-full border border-border bg-surface pt-1.5 pr-2.5 pb-1.5 pl-3 text-xs leading-[1.4] text-text-secondary shadow-[0_2px_8px_rgba(0,0,0,0.10)]';
 
-const clipNoticeButtonStyle: CSSProperties = {
-  border: `1px solid ${colors.border}`,
-  background: colors.surfacePanel,
-  color: colors.textPrimary,
-  borderRadius: 999,
-  padding: '3px 10px',
-  fontSize: 12,
-  fontWeight: 600,
-  fontFamily: 'inherit',
-  cursor: 'pointer',
-  whiteSpace: 'nowrap',
-};
+const CLIP_NOTICE_BUTTON_CLASS =
+  'shrink-0 cursor-pointer whitespace-nowrap rounded-full border border-border bg-surface-panel px-2.5 py-[3px] font-[inherit] text-xs font-semibold text-text-primary';
 
 /** The "that connection isn't allowed, and here is why" line. */
-const connectionHintStyle: CSSProperties = {
-  position: 'absolute',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  bottom: 16,
-  zIndex: 6,
-  maxWidth: '80%',
-  padding: '7px 12px',
-  borderRadius: 6,
-  border: `1px solid ${colors.border}`,
-  background: colors.surface,
-  boxShadow: '0 2px 8px rgba(0,0,0,0.10)',
-  color: colors.textPrimary,
-  fontSize: 12,
-  lineHeight: 1.4,
-  textAlign: 'center',
-};
+const CONNECTION_HINT_CLASS =
+  'absolute bottom-4 left-1/2 z-[6] max-w-[80%] -translate-x-1/2 rounded-md border border-border bg-surface px-3 py-[7px] text-center text-xs leading-[1.4] text-text-primary shadow-[0_2px_8px_rgba(0,0,0,0.10)]';
 
 /**
  * The React Flow type a definition node draws as.
@@ -876,17 +834,6 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     containerRef,
   });
 
-  const containerStyle = useMemo<CSSProperties>(
-    () => ({
-      flex: 1,
-      minWidth: 0,
-      minHeight: 520,
-      position: 'relative',
-      background: colors.surfaceInset,
-    }),
-    [],
-  );
-
   const miniMapNodeColor = useCallback((node: Node): string => {
     const state = (node.data as { _state?: string } | undefined)?._state;
     switch (state) {
@@ -904,31 +851,10 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
     }
   }, []);
 
-  const miniMapStyle = useMemo<CSSProperties>(
-    () => ({
-      width: 180,
-      height: 120,
-      background: colors.surface,
-      border: `1px solid ${colors.border}`,
-      borderRadius: 6,
-    }),
-    [],
-  );
-
-  const controlsStyle = useMemo<CSSProperties>(
-    () => ({
-      background: colors.surface,
-      border: `1px solid ${colors.border}`,
-      borderRadius: 6,
-      boxShadow: '0 1px 3px rgba(0,0,0,0.06)',
-    }),
-    [],
-  );
-
   return (
     <div
       ref={containerRef}
-      style={containerStyle}
+      className="relative min-h-[520px] min-w-0 flex-1 bg-surface-inset"
       role="application"
       aria-label="Pipeline editor canvas"
       tabIndex={0}
@@ -982,7 +908,6 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
             showZoom
             showFitView
             showInteractive
-            style={controlsStyle}
           />
         ) : null}
         {showMiniMap ? (
@@ -990,7 +915,6 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
             position="bottom-right"
             pannable
             zoomable
-            style={miniMapStyle}
             maskColor="rgba(15, 23, 42, 0.04)"
             nodeColor={miniMapNodeColor}
             nodeStrokeColor={colors.border}
@@ -1013,11 +937,11 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         containerRef={containerRef}
       />
       {clipped ? (
-        <div style={clipNoticeStyle} role="status" data-testid="canvas-clip-notice">
+        <div className={CLIP_NOTICE_CLASS} role="status" data-testid="canvas-clip-notice">
           <span>Zoomed in to keep step names readable — some steps are off-screen.</span>
           <button
             type="button"
-            style={clipNoticeButtonStyle}
+            className={CLIP_NOTICE_BUTTON_CLASS}
             onClick={showEverything}
             data-testid="canvas-show-everything"
           >
@@ -1026,7 +950,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         </div>
       ) : null}
       {connectionHint ? (
-        <div style={connectionHintStyle} role="status" data-testid="connection-hint">
+        <div className={CONNECTION_HINT_CLASS} role="status" data-testid="connection-hint">
           {connectionHint}
         </div>
       ) : null}
