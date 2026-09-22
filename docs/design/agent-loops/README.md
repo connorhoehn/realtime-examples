@@ -382,6 +382,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (200, 1.2 KB), `/file` (200, 71,924 B `.pptx` from the DDB mirror), `/slides/title.svg` (200) — so the editable
   presentation type works for generated decks, not only the seeded one.
 
+- **Twenty-first run (09:05, image with `31022eb`):** `meeting:create:s1` → the room's card now reads
+  "02:00 · 30 min" / "No calendar invite" and the room joins a frame with the loop's steps — but that frame took a
+  step's title ("Create PPT from meeting and board work") and the run-titled effort lists the loop without the room
+  (open item 28, last nit). The three rooms created before the fix keep their own single-member frames and age out.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -440,6 +445,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`81af68e`: carried now, honest fallbacks) and the summary now enumerates the generated nodes with errors
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
+28. When a produced room folds into a frame, the frame is named after a step and the run-titled effort does not
+    receive the room — fold into the run's effort and keep the run's title (in progress).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
