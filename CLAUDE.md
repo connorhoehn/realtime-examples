@@ -24,10 +24,11 @@ backlog priorities.
   items are cross-repo (platform-api C1, C2) or build-hardening
   notes (D1, D2 — operator-gated CI / runbook work).
 - **Active Now (2026-09-21):** `docs/design/active-now/README.md` top
-  section. Both Codex prototypes render in the real app; pins
-  ui-components 2.337.0 / realtime-modules 0.76.0; seed with
-  `node scripts/seed-active-now-scenario.mjs [--variant failed]`; audit
-  with `/loop 30m /active-now-audit`.
+  section. Both Codex prototypes render in the real app; pins move
+  fast (frontend/package.json is the truth — ui-components 2.343.0+,
+  realtime-modules 0.77.0 on 2026-09-22); seed with
+  `node scripts/seed-active-now-scenario.mjs [--variant failed] [--decks [--force]]`;
+  audit with `/loop 30m /active-now-audit`.
 - **Agent loops from chat (2026-09-21 evening):** `docs/design/agent-loops/README.md`
   + `BRIEF.md` (shared contract, §1–10). `/agent <instruction> [200k]` in the
   composer → planner → generated pipeline → agentcore devbox loop → `ChatLabShell`

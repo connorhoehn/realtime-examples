@@ -222,11 +222,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
-13. ~~Graph: step nodes never landed / no effort membership~~ — closed 00:05 (`90f2778`, `8a497cb`).
-13a. ~~Graph: step nodes never landed~~ — root cause found 23:05: the run/step id separator `#` is outside the
-    work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step` record was refused as
-    `invalid-payload` while the producer logged clean publishes; now `::` (`90f2778`), denials name source and field,
-    settled runs hold no lease. Awaiting the next image + `check-work-graph.sh`.
+13. ~~Graph: step nodes never landed / no effort membership~~ — closed 00:05. Root causes: the run/step id
+    separator `#` was outside the work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step`
+    record was refused as `invalid-payload` while the producer logged clean publishes (now `::`, `90f2778`); and
+    membership followed cross-source edges that were dropped when a step projected before its run (now by
+    containment, `8a497cb`). Denials name source and field; settled runs and steps hold no lease.
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
