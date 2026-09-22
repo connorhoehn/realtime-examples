@@ -2,7 +2,15 @@
 //
 // Reader-mode renderer for sectionType='rich-text'.
 // Shows read-only Tiptap content with a jump-to-editor link.
+//
+// Styling: `Prose` (the tinted callout wrapping the read-only Tiptap
+// content — `tone="info"` matches the box's previous literal sky-blue
+// palette) + `InlinePlaceholder` ("No content.") + `Button`
+// (variant="link", "Edit in editor →") composites from ui-components,
+// plus Tailwind v4 token classes for the callout's border/background — no
+// inline `style={{...}}`.
 
+import { Prose, InlinePlaceholder, Button } from '@connorhoehn/ui-components';
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 
@@ -18,17 +26,10 @@ export default function RichTextReaderRenderer({
   return (
     <div>
       {hasContent ? (
-        <div
-          style={{
-            border: '1px solid #e0f2fe',
-            borderLeft: '3px solid #38bdf8',
-            borderRadius: 6,
-            padding: '10px 14px',
-            background: '#f0f9ff',
-            fontSize: 14,
-            color: '#1e293b',
-            lineHeight: 1.6,
-          }}
+        <Prose
+          size="sm"
+          tone="info"
+          className="rounded-md border border-info-border border-l-[3px] border-l-info bg-info-bg px-3.5 py-2.5"
         >
           <TiptapEditor
             fragment={fragment}
@@ -38,28 +39,21 @@ export default function RichTextReaderRenderer({
             editable={false}
             sectionId={section.id}
           />
-        </div>
+        </Prose>
       ) : (
-        <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13 }}>No content.</div>
+        <InlinePlaceholder size="sm">No content.</InlinePlaceholder>
       )}
 
       {onNavigateToEditor && (
-        <button
+        <Button
           type="button"
+          variant="link"
+          size="sm"
           onClick={() => onNavigateToEditor(section.id)}
-          style={{
-            marginTop: 8,
-            background: 'none',
-            border: 'none',
-            color: '#3b82f6',
-            fontSize: 12,
-            cursor: 'pointer',
-            padding: 0,
-            fontFamily: 'inherit',
-          }}
+          className="mt-2 px-0"
         >
           Edit in editor →
-        </button>
+        </Button>
       )}
     </div>
   );
