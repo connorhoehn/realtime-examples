@@ -25,7 +25,7 @@ import { useState } from 'react';
 import type { TaskItem } from '../../types/document';
 import type { SectionRendererProps } from '../types';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Avatar, Checkbox, Chip, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Avatar, Button, Checkbox, Chip, Select, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -144,20 +144,21 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
 
       {/* Quick-update dropdown — visible on hover */}
       {onUpdateItem && hovered && (
-        <select
+        <Select
           value={item.status}
           onChange={(e) => onUpdateItem(item.id, { status: e.target.value as TaskItem['status'] })}
           onClick={(e) => e.stopPropagation()}
+          options={[
+            { value: 'pending', label: 'pending' },
+            { value: 'acked', label: 'acked' },
+            { value: 'done', label: 'done' },
+            { value: 'rejected', label: 'rejected' },
+          ]}
           className={cn(
-            'shrink-0 cursor-pointer rounded-md border px-1 py-px font-[inherit] text-[10px] font-semibold outline-none',
+            'shrink-0 h-auto rounded-md px-1 py-px font-[inherit] text-[10px] font-semibold',
             STATUS_SELECT_CLASS[item.status],
           )}
-        >
-          <option value="pending">pending</option>
-          <option value="acked">acked</option>
-          <option value="done">done</option>
-          <option value="rejected">rejected</option>
-        </select>
+        />
       )}
     </div>
   );
@@ -203,13 +204,14 @@ export default function TasksReaderRenderer({ section, onUpdateItem, onNavigateT
       )}
 
       {onNavigateToEditor && (
-        <button
+        <Button
           type="button"
+          variant="link"
           onClick={() => onNavigateToEditor(section.id)}
-          className="mt-1.5 cursor-pointer border-none bg-transparent p-0 font-[inherit] text-xs text-info"
+          className="mt-1.5 h-auto p-0 text-xs"
         >
           Edit in editor →
-        </button>
+        </Button>
       )}
     </div>
   );
