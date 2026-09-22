@@ -798,6 +798,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `/deck` registration declares `requires: { document: true }` and the registry checks it before `start()`, so
     `--preview` through the real command path always answers "/deck needs documentId" — only `buildDeckPreviewCard`
     unit tests covered preview. Handed to the parser-fix agent with the request for a `runChatCommand`-level test.
+    Closed 08:05: `15e110b4` (frontend) + platform `2a8a79d` — `deckTitleFrom` split the title on any colon (so
+    "08:30 AM" lost its minutes), now only on an em/en dash; the recording picker inserts `--from recording:<id>`
+    instead of the display label, and both parsers read the id from the text; the platform `/deck` document
+    requirement moved into `prepare` conditioned on `!preview`, with two `runChatCommand` end-to-end regressions
+    (20 frontend + 18 platform tests green). The two stray documents above are still present, awaiting the user's call.
     (a) SHIPPED and verified live at 11:20 on the 2.357.0 pin (`b9d9943f`): in the connor→frank DM the own-message
     card bodies now measure **576 px** (the `w-full max-w-[36rem]` span) — "Sprint review" doc card, the `/doc`
     suggestion `AgentRunCard` and the failed 06:58 `/deck` card — against **18 px** for the two agent cards and
