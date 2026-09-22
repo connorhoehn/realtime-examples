@@ -27,6 +27,7 @@ import {
   Inline,
   PageHeader,
   SectionLabel,
+  SkeletonCard,
   Stack,
 } from '@connorhoehn/ui-components';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
@@ -34,7 +35,6 @@ import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage
 import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { aggregateCost, formatCostUsd, formatUsd } from './cost/llmPricing';
-import SkeletonCard from '../shared/SkeletonCard';
 import RunsFilterBar from './RunsFilterBar';
 import RunsBulkActionBar from './RunsBulkActionBar';
 import RunsTable from './RunsTable';
