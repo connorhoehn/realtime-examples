@@ -9,10 +9,17 @@
 // at the bottom as summary lines.
 
 import { useMemo } from 'react';
-import type { CSSProperties } from 'react';
 
-import Modal from '../../shared/Modal';
-import { colors } from '../../../constants/styles';
+import {
+  Button,
+  Chip,
+  Inline,
+  Modal,
+  SectionLabel,
+  Stack,
+  type ChipTone,
+} from '@connorhoehn/ui-components';
+
 import type {
   PipelineDefinition,
   PipelineNode,
@@ -64,58 +71,16 @@ function shortLabel(node: PipelineNode): string {
   return node.type.charAt(0).toUpperCase() + node.type.slice(1);
 }
 
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const columnStyle: CSSProperties = {
-  flex: '1 1 0',
-  minWidth: 0,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
+const COLUMN_TONE: Record<'added' | 'removed' | 'modified', ChipTone> = {
+  added: 'success',
+  removed: 'danger',
+  modified: 'warning',
 };
 
-const columnHeaderStyle: CSSProperties = {
-  fontSize: 11,
-  fontWeight: 700,
-  letterSpacing: 0.5,
-  textTransform: 'uppercase',
-  color: colors.textSecondary,
-  marginBottom: 2,
-};
-
-const rowBaseStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  padding: '6px 8px',
-  borderRadius: 6,
-  fontSize: 12,
-  fontFamily: 'inherit',
-  background: 'var(--color-surface-panel, #f8fafc)',
-  border: `1px solid ${colors.border}`,
-  textAlign: 'left',
-  width: '100%',
-  cursor: 'pointer',
-  color: colors.textPrimary,
-};
-
-const badgeStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px 6px',
-  borderRadius: 4,
-  fontSize: 10,
-  fontWeight: 600,
-  background: '#fef3c7',
-  color: '#92400e',
-};
-
-const summaryLineStyle: CSSProperties = {
-  fontSize: 12,
-  color: colors.textSecondary,
-  marginTop: 4,
+const COLUMN_LABEL: Record<'added' | 'removed' | 'modified', string> = {
+  added: 'Added',
+  removed: 'Removed',
+  modified: 'Modified',
 };
 
 // ---------------------------------------------------------------------------
@@ -136,22 +101,46 @@ function renderRow(
       type="button"
       disabled={!canJump}
       onClick={canJump ? () => onJump!(row.node.id) : undefined}
-      style={{
-        ...rowBaseStyle,
-        cursor: canJump ? 'pointer' : 'default',
-        opacity: kind === 'removed' ? 0.85 : 1,
-      }}
+      className={`flex w-full items-center gap-1.5 rounded-md border border-border bg-surface-panel px-2 py-1.5 text-left font-[inherit] text-xs text-text-primary ${
+        canJump ? 'cursor-pointer' : 'cursor-default'
+      } ${kind === 'removed' ? 'opacity-[0.85]' : ''}`}
       data-testid={`diff-row-${kind}`}
     >
-      <span style={{ fontSize: 14 }}>{icon}</span>
-      <span style={{ fontWeight: 600 }}>{node.type}</span>
-      <span style={{ color: colors.textSecondary, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span className="text-sm">{icon}</span>
+      <span className="font-semibold">{node.type}</span>
+      <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text-secondary">
         {shortLabel(node)}
       </span>
       {kind === 'modified' && row.positionChanged ? (
-        <span style={badgeStyle}>moved</span>
+        <Chip tone="warning" size="xs">moved</Chip>
       ) : null}
     </button>
+  );
+}
+
+function DiffColumn({
+  kind,
+  rows,
+  onJump,
+}: {
+  kind: 'added' | 'removed' | 'modified';
+  rows: NodeDiffRow[];
+  onJump: ((nodeId: string) => void) | undefined;
+}) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <Inline align="center" gap="xs" className="mb-0.5">
+        <SectionLabel as="span">{COLUMN_LABEL[kind]}</SectionLabel>
+        <Chip tone={COLUMN_TONE[kind]} size="xs" mono>
+          {rows.length}
+        </Chip>
+      </Inline>
+      {rows.length === 0 ? (
+        <div className="text-xs text-text-tertiary">None</div>
+      ) : (
+        rows.map((row) => renderRow(row, kind, onJump))
+      )}
+    </div>
   );
 }
 
@@ -182,52 +171,25 @@ function VersionDiffModal({
       onClose={onClose}
       title="Changes since publish"
       maxWidth={820}
-      footer={
-        <button
-          onClick={onClose}
-          style={{
-            padding: '7px 16px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: colors.primary,
-            color: '#fff',
-            border: 'none',
-            borderRadius: 7,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
-          Close
-        </button>
-      }
+      footer={<Button variant="primary" onClick={onClose}>Close</Button>}
     >
       {/* Version header */}
-      <div
-        style={{
-          fontSize: 13,
-          color: colors.textPrimary,
-          marginBottom: 12,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          flexWrap: 'wrap',
-        }}
-      >
+      <Inline align="center" gap="sm" wrap className="mb-3 text-sm text-text-primary">
         <strong>v{currentVersion}</strong>
-        <span style={{ color: colors.textTertiary }}>vs</span>
+        <span className="text-text-tertiary">vs</span>
         {typeof publishedVersion === 'number' ? (
           <strong>published v{publishedVersion}</strong>
         ) : (
-          <strong style={{ color: colors.textSecondary }}>never published</strong>
+          <strong className="text-text-secondary">never published</strong>
         )}
-      </div>
+      </Inline>
 
       {currentDef.publishedVersion === undefined ? (
-        <p style={{ margin: 0, fontSize: 13, color: colors.textSecondary }}>
+        <p className="m-0 text-sm text-text-secondary">
           This pipeline has never been published.
         </p>
       ) : !hasSnapshot ? (
-        <p style={{ margin: 0, fontSize: 13, color: colors.textSecondary }}>
+        <p className="m-0 text-sm text-text-secondary">
           v{currentDef.version} · Published v{currentDef.publishedVersion} · No
           snapshot stored — diff will be available after the next publish
           (Phase&nbsp;2 once archived snapshots back-fill).
@@ -235,79 +197,38 @@ function VersionDiffModal({
       ) : (
         <>
           {/* Three columns — responsive wrap so narrow modals stack */}
-          <div
-            style={{
-              display: 'flex',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={columnStyle}>
-              <div style={columnHeaderStyle}>
-                Added ({diff.addedNodes.length})
-              </div>
-              {diff.addedNodes.length === 0 ? (
-                <div style={{ fontSize: 12, color: colors.textTertiary }}>None</div>
-              ) : (
-                diff.addedNodes.map((row) => renderRow(row, 'added', handleJump))
-              )}
-            </div>
-
-            <div style={columnStyle}>
-              <div style={columnHeaderStyle}>
-                Removed ({diff.removedNodes.length})
-              </div>
-              {diff.removedNodes.length === 0 ? (
-                <div style={{ fontSize: 12, color: colors.textTertiary }}>None</div>
-              ) : (
-                diff.removedNodes.map((row) => renderRow(row, 'removed', undefined))
-              )}
-            </div>
-
-            <div style={columnStyle}>
-              <div style={columnHeaderStyle}>
-                Modified ({diff.modifiedNodes.length})
-              </div>
-              {diff.modifiedNodes.length === 0 ? (
-                <div style={{ fontSize: 12, color: colors.textTertiary }}>None</div>
-              ) : (
-                diff.modifiedNodes.map((row) => renderRow(row, 'modified', handleJump))
-              )}
-            </div>
+          <div className="flex flex-wrap gap-3">
+            <DiffColumn kind="added" rows={diff.addedNodes} onJump={handleJump} />
+            <DiffColumn kind="removed" rows={diff.removedNodes} onJump={undefined} />
+            <DiffColumn kind="modified" rows={diff.modifiedNodes} onJump={handleJump} />
           </div>
 
           {/* Summary metadata */}
-          <div
-            style={{
-              marginTop: 16,
-              paddingTop: 12,
-              borderTop: `1px solid ${colors.border}`,
-            }}
-          >
-            <div style={summaryLineStyle}>
+          <Stack gap="xs" className="mt-4 border-t border-border pt-3">
+            <div className="text-xs text-text-secondary">
               <strong>{diff.addedEdges}</strong> edge
               {diff.addedEdges === 1 ? '' : 's'} added ·{' '}
               <strong>{diff.removedEdges}</strong> edge
               {diff.removedEdges === 1 ? '' : 's'} removed
             </div>
             {diff.nameChanged ? (
-              <div style={summaryLineStyle}>
+              <div className="text-xs text-text-secondary">
                 Name: <em>"{diff.previousName ?? ''}"</em> →{' '}
                 <strong>"{currentDef.name}"</strong>
               </div>
             ) : null}
             {diff.iconChanged ? (
-              <div style={summaryLineStyle}>
+              <div className="text-xs text-text-secondary">
                 Icon: {diff.previousIcon ?? '—'} → {currentDef.icon ?? '—'}
               </div>
             ) : null}
             {diff.tagsChanged ? (
-              <div style={summaryLineStyle}>
+              <div className="text-xs text-text-secondary">
                 Tags changed: added [{diff.tagsAdded.join(', ') || '—'}], removed [
                 {diff.tagsRemoved.join(', ') || '—'}]
               </div>
             ) : null}
-          </div>
+          </Stack>
         </>
       )}
     </Modal>
