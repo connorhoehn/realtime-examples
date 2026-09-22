@@ -155,6 +155,14 @@ describe('DeckOutputCard', () => {
     expect(screen.getByTestId('deck-output-card-displaced').textContent).toContain('Fixture agenda');
   });
 
+  it('says the displacement once — the handler\'s notice repeating it is dropped, other notices stay', () => {
+    mockSlides(true);
+    render(<DeckOutputCard output={{ ...DECK, notices: [...(DECK.notices ?? []), 'The model was unavailable.'] }} state="completed" idToken="tok" />);
+    const notices = screen.queryAllByTestId('deck-output-card-notice').map((node) => node.textContent);
+    expect(notices).toEqual(['The model was unavailable.']);
+    expect(screen.getAllByText(/Fixture agenda/)).toHaveLength(1);
+  });
+
   it('offers no Open button when the caller wires no handler', () => {
     mockSlides(true);
     render(<DeckOutputCard output={DECK} state="completed" idToken="tok" />);

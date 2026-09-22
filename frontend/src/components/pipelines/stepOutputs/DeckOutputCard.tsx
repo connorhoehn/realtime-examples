@@ -164,6 +164,13 @@ export function DeckOutputCard({
     );
   }
 
+  // The handler writes the displacement into `notices` too, so the card said
+  // the same thing twice (seen live on run 4ff03bd4). The line above already
+  // says it — and adds whether the deck still cites the page — so a notice
+  // naming the displaced document is dropped here.
+  const displacedTitle = output.displacedDocument?.title;
+  const notices = (output.notices ?? []).filter((line) => !(displacedTitle && line.includes(displacedTitle)));
+
   const unreadable = output.slides.filter((slide) => !previews[slide.id]).length;
   const notice = unreadable > 0
     ? `${unreadable} of ${output.slides.length} slide previews could not be read. The .pptx download is unaffected.`
@@ -179,16 +186,15 @@ export function DeckOutputCard({
             <Chip tone="neutral" size="sm">{formatBytes(output.pptxSizeBytes)}</Chip>
           )}
           {onOpen && (
-            <div className="ml-auto">
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => onOpen(output.documentId)}
-                data-testid={`${testId}-open`}
-              >
-                Open presentation
-              </Button>
-            </div>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              onClick={() => onOpen(output.documentId)}
+              data-testid={`${testId}-open`}
+            >
+              Open presentation
+            </Button>
           )}
         </Inline>
 
@@ -225,7 +231,7 @@ export function DeckOutputCard({
             {`Filed as a new presentation rather than a revision of ${output.displacedDocument.title}, which is a ${output.displacedDocument.type}.${output.citesDisplacedDocument ? ' The deck still cites it.' : ''}`}
           </Text>
         )}
-        {output.notices?.map((line) => (
+        {notices.map((line) => (
           <Text key={line} className="text-[11px] leading-[1.5] text-text-secondary" data-testid={`${testId}-notice`}>
             {line}
           </Text>

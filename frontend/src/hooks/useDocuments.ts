@@ -10,6 +10,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 import { enqueueCanvasSeed } from '../components/doc-editor/migration/canvasSeedQueue';
 import type { DocModel } from 'distributed-core/applications/document';
+import { PRESENTATION_ICON, PRESENTATION_TYPE } from '../components/doc-editor/useCreatePresentation';
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -134,8 +135,25 @@ const PRESENCE_POLL_INTERVAL_MS = 10_000;
 // ---------------------------------------------------------------------------
 
 /** Sort documents by updatedAt descending (newest first). */
+/**
+ * The icon a row wears when the server sent none. `icon` lives in the
+ * gateway's per-process wire sidecar, so it is gone for every row after a
+ * restart — and rows the platform creates (a deck step's presentation, the
+ * seed's Sprint review) never had one. Measured on 2026-09-22: 18 of 19
+ * presentations in the explorer rendered an empty icon slot. The type is
+ * persisted, so the default follows it.
+ */
+const DEFAULT_ICON_BY_TYPE: Record<string, string> = { [PRESENTATION_TYPE]: PRESENTATION_ICON };
+
+export function withTypeIcon(doc: DocumentInfo): DocumentInfo {
+  if (doc.icon) return doc;
+  const icon = DEFAULT_ICON_BY_TYPE[doc.type];
+  return icon ? { ...doc, icon } : doc;
+}
+
+/** Newest first, with every row's icon filled from its type when it has none. */
 function sortByUpdatedAt(docs: DocumentInfo[]): DocumentInfo[] {
-  return [...docs].sort(
+  return docs.map(withTypeIcon).sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
   );
 }
