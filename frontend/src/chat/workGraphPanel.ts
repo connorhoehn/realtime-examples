@@ -1,4 +1,5 @@
 import { sidePanelFromSearch, sidePanelToSearch, type ChatSidePanelRef } from '@connorhoehn/ui-components/social';
+import { WORK_ACTIVITY_DEFAULT_MAX_EFFORTS } from '@connorhoehn/ui-components/graph';
 
 export type WorkGraphPanelSelection = { kind: 'node' | 'edge'; id: string };
 
@@ -15,6 +16,16 @@ export interface WorkGraphPanelState {
    * without this key means. Only `lab` is ever written.
    */
   view?: WorkGraphPanelView;
+  /**
+   * How many parallel efforts the canvas may draw at once, as
+   * `WorkActivityCanvas` counts them: a positive number, or
+   * `WORK_ACTIVITY_ALL_EFFORTS` (0) for every effort.
+   *
+   * Omitted for the renderer's own default of two, so a link written before
+   * this control existed — and every link where the reader never touched it —
+   * keeps meaning exactly what it meant.
+   */
+  maxEfforts?: number;
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -35,11 +46,35 @@ function validTimezone(value: string): boolean {
 
 function validState(state: WorkGraphPanelState): boolean {
   return SAFE_ID.test(state.personId) && validDay(state.day) && validTimezone(state.timezone)
-    && (!state.selection || SAFE_ID.test(state.selection.id));
+    && (!state.selection || SAFE_ID.test(state.selection.id))
+    && (state.maxEfforts === undefined || validMaxEfforts(state.maxEfforts));
+}
+
+function validMaxEfforts(value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= 99;
+}
+
+/**
+ * A hand-edited or stale cap is not an error: an unreadable value simply means
+ * the reader never chose one, which is the default of two.
+ */
+function parseMaxEfforts(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^\d{1,2}$/.test(value)) return undefined;
+  const count = Number(value);
+  return validMaxEfforts(count) ? count : undefined;
+}
+
+/** The written value, or nothing at all when the cap is the renderer's default. */
+function maxEffortsParam(state: WorkGraphPanelState): string | undefined {
+  return state.maxEfforts !== undefined && state.maxEfforts !== WORK_ACTIVITY_DEFAULT_MAX_EFFORTS
+    ? String(state.maxEfforts)
+    : undefined;
 }
 
 export function workGraphPanelRef(state: WorkGraphPanelState): ChatSidePanelRef {
   if (!validState(state)) throw new RangeError('invalid work graph panel state');
+  const max = maxEffortsParam(state);
   return {
     kind: 'work-graph',
     id: state.personId,
@@ -48,6 +83,7 @@ export function workGraphPanelRef(state: WorkGraphPanelState): ChatSidePanelRef 
       timezone: state.timezone,
       ...(state.selection ? { selectionKind: state.selection.kind, selectionId: state.selection.id } : {}),
       ...(state.view === 'lab' ? { view: 'lab' } : {}),
+      ...(max !== undefined ? { max } : {}),
     },
   };
 }
@@ -62,6 +98,7 @@ export function parseWorkGraphPanel(panel: ChatSidePanelRef): WorkGraphPanelStat
   // An unknown word is the graph, not an error: a stale or hand-edited link
   // should land on the panel's default body rather than refuse to open.
   const view = panel.params?.view === 'lab' ? 'lab' as const : undefined;
+  const maxEfforts = parseMaxEfforts(panel.params?.max);
   if ((selectionKind === undefined) !== (selectionId === undefined)) return null;
   if (selectionKind !== undefined && selectionKind !== 'node' && selectionKind !== 'edge') return null;
   const state: WorkGraphPanelState = {
@@ -70,6 +107,7 @@ export function parseWorkGraphPanel(panel: ChatSidePanelRef): WorkGraphPanelStat
     timezone,
     ...(selectionKind && selectionId ? { selection: { kind: selectionKind, id: selectionId } } : {}),
     ...(view ? { view } : {}),
+    ...(maxEfforts !== undefined ? { maxEfforts } : {}),
   };
   return validState(state) ? state : null;
 }
@@ -125,10 +163,14 @@ export function workGraphFullPagePath(
 ): string {
   if (!validState(state)) throw new RangeError('invalid work graph panel state');
   const params = search instanceof URLSearchParams ? new URLSearchParams(search) : new URLSearchParams(search ?? '');
-  for (const key of ['day', 'timezone', 'selectionKind', 'selectionId', 'panel', 'doc', 'from', 'workGraphFull']) params.delete(key);
+  for (const key of ['day', 'timezone', 'selectionKind', 'selectionId', 'max', 'panel', 'doc', 'from', 'workGraphFull']) params.delete(key);
   for (const key of [...params.keys()]) if (key.startsWith('panel.')) params.delete(key);
   params.set('day', state.day);
   params.set('timezone', state.timezone);
+  // The standalone route reads UNPREFIXED fields, so the cap travels as `max`
+  // rather than `panel.max` — popping out keeps the lanes the reader chose.
+  const max = maxEffortsParam(state);
+  if (max !== undefined) params.set('max', max);
   if (state.selection) {
     params.set('selectionKind', state.selection.kind);
     params.set('selectionId', state.selection.id);
@@ -164,11 +206,13 @@ export function workGraphStateFromFullPage(personId: string, search: string | UR
   const selectionId = params.get('selectionId');
   if (!day || !timezone || ((selectionKind === null) !== (selectionId === null))) return null;
   if (selectionKind !== null && selectionKind !== 'node' && selectionKind !== 'edge') return null;
+  const maxEfforts = parseMaxEfforts(params.get('max') ?? undefined);
   const state: WorkGraphPanelState = {
     personId,
     day,
     timezone,
     ...(selectionKind && selectionId ? { selection: { kind: selectionKind, id: selectionId } } : {}),
+    ...(maxEfforts !== undefined ? { maxEfforts } : {}),
   };
   return validState(state) ? state : null;
 }

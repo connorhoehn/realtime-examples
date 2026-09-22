@@ -59,6 +59,14 @@ export interface WorkGraphViewProps {
   /** Persisted per viewer/person/day/timezone; a default is derived when absent. */
   activityWindow?: WorkActivityWindow | null;
   activityView?: WorkActivityView | null;
+  /**
+   * How many parallel efforts the canvas may draw, defaulting in the renderer
+   * to `WORK_ACTIVITY_DEFAULT_MAX_EFFORTS` (2); `WORK_ACTIVITY_ALL_EFFORTS`
+   * (0) lifts the cap. Passed straight through — with `onMaxEffortsChange` the
+   * renderer is controlled by the host rather than owning the cap itself.
+   */
+  maxEfforts?: number;
+  onMaxEffortsChange?(maxEfforts: number): void;
   onActivityWindowChange?(window: WorkActivityWindow): void;
   onActivityViewChange?(view: WorkActivityView): void;
   onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;

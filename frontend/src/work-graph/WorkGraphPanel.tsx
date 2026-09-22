@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
-import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
+import {
+  WorkActivityHeader,
+  WorkGraph,
+  WorkNodePane,
+  WORK_ACTIVITY_DEFAULT_MAX_EFFORTS,
+} from '@connorhoehn/ui-components/graph';
 import { ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
 import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
@@ -424,6 +429,37 @@ function WorkGraphPanelBody({
     });
   }, [parsed, setSearchParams]);
 
+  /**
+   * How many parallel efforts the canvas draws.
+   *
+   * The renderer fits everything it is given into one pane, so a real
+   * nine-effort day landed at roughly 0.12 zoom — a map of the work rather
+   * than anything readable. Two lanes is the renderer's own default and the
+   * host's too; the rest are one choice away in the header, and that choice
+   * rides the URL beside the day, the person and the selection so a pasted
+   * link opens on the same lanes the sender was looking at.
+   */
+  const effortCount = graph.graph.activity?.efforts?.length ?? 0;
+  const maxEfforts = parsed.maxEfforts ?? WORK_ACTIVITY_DEFAULT_MAX_EFFORTS;
+  const setMaxEfforts = useCallback((next: number) => {
+    setSearchParams((current) => {
+      // The standalone route's parser reads UNPREFIXED fields, exactly as the
+      // selection does — see `select`.
+      if (fullPage) {
+        const params = new URLSearchParams(current);
+        if (next === WORK_ACTIVITY_DEFAULT_MAX_EFFORTS) params.delete('max');
+        else params.set('max', String(next));
+        return params;
+      }
+      const nextPanel = workGraphPanelRef({ ...parsed, maxEfforts: next });
+      const params = new URLSearchParams(current);
+      params.set('panel', `${nextPanel.kind}:${nextPanel.id}`);
+      for (const name of [...params.keys()]) if (name.startsWith('panel.')) params.delete(name);
+      for (const [name, value] of Object.entries(nextPanel.params ?? {})) params.set(`panel.${name}`, value);
+      return params;
+    });
+  }, [fullPage, parsed, setSearchParams]);
+
   // The node whose pane is open. Read here rather than beside the pane because
   // the compute session behind it is a hook, and hooks cannot sit below the
   // invalid-link guard.
@@ -579,6 +615,11 @@ function WorkGraphPanelBody({
         onClose={panelApi.close}
         view={panelView}
         onViewChange={setPanelView}
+        // The cap belongs to the graph, so the control is offered only while
+        // the graph is the body. The renderer hides it below two efforts.
+        effortCount={effortCount}
+        maxEfforts={maxEfforts}
+        {...(panelView === 'activity' ? { onMaxEffortsChange: setMaxEfforts } : {})}
         viewNote={panelView === 'lab' ? labViewNote(fleet.loops) : activityViewNote}
         data-testid="work-activity-header"
       />
@@ -617,6 +658,10 @@ function WorkGraphPanelBody({
         // selection and viewport already were.
         activityWindow={stored.window}
         activityView={stored.activityView}
+        // Controlled from the URL: the header above is this panel's own, so
+        // the renderer draws no second control of its own.
+        maxEfforts={maxEfforts}
+        onMaxEffortsChange={setMaxEfforts}
         onActivityWindowChange={(next) => workspace.updateWindow(key, next)}
         onActivityViewChange={(next) => workspace.updateActivityView(key, next)}
         className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}

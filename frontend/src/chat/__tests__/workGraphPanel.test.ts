@@ -127,3 +127,45 @@ describe('which body the panel opens on', () => {
     expect(parsed?.view).toBeUndefined();
   });
 });
+
+describe('how many parallel activities the canvas draws', () => {
+  const base = { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York' };
+
+  it('writes nothing for the default of two, so a plain link still means two', () => {
+    expect(workGraphPanelRef(base).params?.max).toBeUndefined();
+    expect(workGraphPanelRef({ ...base, maxEfforts: 2 }).params?.max).toBeUndefined();
+    expect(parseWorkGraphPanel(workGraphPanelRef(base))?.maxEfforts).toBeUndefined();
+  });
+
+  it('round trips a chosen cap, and zero for all of them', () => {
+    expect(workGraphPanelRef({ ...base, maxEfforts: 3 }).params?.max).toBe('3');
+    expect(parseWorkGraphPanel(workGraphPanelRef({ ...base, maxEfforts: 3 }))?.maxEfforts).toBe(3);
+    expect(workGraphPanelRef({ ...base, maxEfforts: 0 }).params?.max).toBe('0');
+    expect(parseWorkGraphPanel(workGraphPanelRef({ ...base, maxEfforts: 0 }))?.maxEfforts).toBe(0);
+  });
+
+  it('survives the search-string round trip beside the rest of the panel state', () => {
+    const chosen = { ...base, maxEfforts: 5 };
+    expect(workGraphPanelToSearch(chosen).get('panel.max')).toBe('5');
+    expect(workGraphPanelFromSearch(workGraphPanelToSearch(chosen))).toEqual(chosen);
+  });
+
+  it('reads an unusable value as the default rather than refusing the link', () => {
+    const panel = workGraphPanelRef(base);
+    for (const max of ['all', '-1', '1.5', '100', '']) {
+      const parsed = parseWorkGraphPanel({ ...panel, params: { ...panel.params, max } });
+      expect(parsed).not.toBeNull();
+      expect(parsed?.maxEfforts).toBeUndefined();
+    }
+  });
+
+  it('carries the cap onto the standalone route, where the fields are unprefixed', () => {
+    const chosen = { ...base, maxEfforts: 0 };
+    const url = new URL(workGraphFullPagePath(chosen), 'https://example.test');
+    expect(url.searchParams.get('max')).toBe('0');
+    expect(url.searchParams.get('panel.max')).toBeNull();
+    expect(workGraphStateFromFullPage('dev-connor', url.searchParams)).toEqual(chosen);
+    expect(workGraphStateFromFullPage('dev-connor', 'day=2026-09-21&timezone=America/New_York')?.maxEfforts)
+      .toBeUndefined();
+  });
+});
