@@ -17,7 +17,7 @@
 // pipeline while talking about it.
 
 import { useEffect, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { ReactNode } from 'react';
 
 import type { PipelineDefinition, ValidationIssue } from '../../types/pipeline';
 // The REMOTE loader, the same one the editor's context uses. `pipelineStorage`
@@ -26,22 +26,30 @@ import type { PipelineDefinition, ValidationIssue } from '../../types/pipeline';
 import { loadPipeline } from '../pipelines/persistence/pipelineStorageRemote';
 import { validatePipeline } from '../pipelines/validation/validatePipeline';
 import PipelineOverview from '../pipelines/canvas/PipelineOverview';
+import { Card, Inline, StatusDot } from '@connorhoehn/ui-components';
 import { colors } from '../../constants/styles';
 
-const wrapStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minHeight: 0,
-  height: '100%',
-  background: colors.surface,
-};
-
-const messageStyle: CSSProperties = {
-  padding: 20,
-  fontSize: 12,
-  lineHeight: 1.5,
-  color: colors.textSecondary,
-};
+/** Loading / missing / failed states — a small status card, not a bare div. */
+function StateMessage({
+  tone,
+  testId,
+  children,
+}: {
+  tone: 'loading' | 'missing' | 'failed';
+  testId?: string;
+  children: ReactNode;
+}) {
+  const dotColor =
+    tone === 'failed' ? colors.state.failed : tone === 'missing' ? colors.state.awaiting : colors.textTertiary;
+  return (
+    <Card padding="sm" className="m-3" data-testid={testId}>
+      <Inline gap="sm" align="start">
+        <StatusDot color={dotColor} pulse={tone === 'loading'} />
+        <span className="text-xs leading-[1.5] text-text-secondary">{children}</span>
+      </Inline>
+    </Card>
+  );
+}
 
 export interface ChatSidePipelineProps {
   pipelineId: string;
@@ -107,26 +115,26 @@ export default function ChatSidePipeline({
   }, [definition]);
 
   if (state.status === 'loading') {
-    return <div style={messageStyle}>Loading pipeline…</div>;
+    return <StateMessage tone="loading">Loading pipeline…</StateMessage>;
   }
   if (state.status === 'missing') {
     return (
-      <div style={messageStyle} data-testid="chat-pipeline-missing">
+      <StateMessage tone="missing" testId="chat-pipeline-missing">
         No pipeline called “{pipelineId}”. It may have been deleted, or belong to
         someone else.
-      </div>
+      </StateMessage>
     );
   }
   if (state.status === 'failed') {
     return (
-      <div style={messageStyle} data-testid="chat-pipeline-error">
+      <StateMessage tone="failed" testId="chat-pipeline-error">
         Couldn’t load that pipeline — {state.message}.
-      </div>
+      </StateMessage>
     );
   }
 
   return (
-    <div style={wrapStyle} data-testid="chat-pipeline-panel">
+    <div className="flex h-full min-h-0 flex-col bg-surface" data-testid="chat-pipeline-panel">
       <PipelineOverview
         definition={state.definition}
         issues={issues}
