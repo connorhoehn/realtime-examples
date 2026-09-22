@@ -201,8 +201,33 @@ function printRevisionsSummary(row) {
   }
 }
 
+/**
+ * Local dev only: this seed runs against a shared platform-api that other
+ * agents rebuild/restart while it is working (observed directly — a
+ * `--force` run's second POST 500'd because the server had restarted
+ * between the first and second write, per its own startup log a moment
+ * before the 500). A retry here is the difference between that being a
+ * transient blip and it leaving the deck's row with only `v1` written and
+ * `v2` gone (exactly the "no inline svg" 404 this whole fix is for).
+ */
+async function withRetry(fn, { attempts = 3, delayMs = 1500 } = {}) {
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts) {
+        console.warn(`  retrying after error (attempt ${attempt}/${attempts}): ${error.message}`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs * attempt));
+      }
+    }
+  }
+  throw lastError;
+}
+
 async function renderRevision(api, owner, deckId, spec, label) {
-  const result = await api(owner, `/api/documents/${deckId}/revisions`, { spec, label });
+  const result = await withRetry(() => api(owner, `/api/documents/${deckId}/revisions`, { spec, label }));
   console.log(`Wrote ${result.revision.id}: ${result.revision.slideCount} slides, ${result.revision.sizeBytes} bytes.`);
   if (result.warnings?.length) console.log(`  warnings: ${result.warnings.join('; ')}`);
   return result;
@@ -224,6 +249,7 @@ export async function seedDecks({
   const hasV1 = existing.revisions.some((r) => r.id === 'v1' && r.hasSpec);
   const hasV2 = existing.revisions.some((r) => r.id === 'v2' && r.hasSpec);
   const complete = hasV1 && hasV2;
+  const anyExisting = existing.revisions.length > 0;
 
   const row = complete && ddb ? await getDeckRow(ddb, table, deckId) : null;
   const staleSvg = complete && ddb ? anySlideMissingSvg(row, ['v1', 'v2']) : false;
@@ -241,27 +267,42 @@ export async function seedDecks({
     return existing;
   }
 
-  if (complete && force) {
+  if (force && anyExisting) {
     if (!ddb) throw new Error('--force needs DDB access to clear the row; pass ddb/table to seedDecks().');
-    console.log(`--force: v1/v2 of "${title}" (${deckId}) exist${staleSvg ? ' with slides missing inline svg' : ''}; `
-      + 'reading their stored specs before dropping the row\'s revisions.');
-    const [v1Spec, v2Spec] = await Promise.all([
-      api(owner, `/api/documents/${deckId}/revisions/v1/spec`),
-      api(owner, `/api/documents/${deckId}/revisions/v2/spec`),
-    ]);
+    if (complete) {
+      // The cheap path: both specs are known-good (they rendered before), so
+      // re-render the SAME content rather than asking the model again.
+      console.log(`--force: v1/v2 of "${title}" (${deckId}) exist${staleSvg ? ' with slides missing inline svg' : ''}; `
+        + 'reading their stored specs before dropping the row\'s revisions.');
+      const [v1Spec, v2Spec] = await Promise.all([
+        api(owner, `/api/documents/${deckId}/revisions/v1/spec`),
+        api(owner, `/api/documents/${deckId}/revisions/v2/spec`),
+      ]);
+      await clearDeckRevisions(ddb, table, deckId);
+      await renderRevision(api, owner, deckId, withProductTheme(v1Spec.spec), 'v1');
+      await renderRevision(api, owner, deckId, withProductTheme(v2Spec.spec), 'v2');
+      const summary = await api(owner, `/api/documents/${deckId}/revisions`);
+      printRevisionsSummary(summary);
+      return summary;
+    }
+    // A PARTIAL row — some revision exists but not both v1 and v2 with a
+    // stored spec. This is what a platform-api restart mid-force leaves
+    // behind (observed live: v1 wrote, the v2 POST 500'd because the server
+    // had just restarted, and nextRevisionId would then have minted the next
+    // v1/v2 render as 'v2' regardless of which content it held — a
+    // mismatched pair). There is no safe pair of specs to preserve here, so
+    // clear the stray revision and fall through to a full fixture rebuild
+    // below, which starts v1/v2 clean from `nextRevisionId`'s length-0 case.
+    console.log(`--force: "${title}" (${deckId}) has a partial revision set (not both v1 and v2 with a stored `
+      + 'spec) — likely a prior run interrupted mid-way. Clearing it and rebuilding both from the fixture.');
     await clearDeckRevisions(ddb, table, deckId);
-    await renderRevision(api, owner, deckId, withProductTheme(v1Spec.spec), 'v1');
-    await renderRevision(api, owner, deckId, withProductTheme(v2Spec.spec), 'v2');
-    const summary = await api(owner, `/api/documents/${deckId}/revisions`);
-    printRevisionsSummary(summary);
-    return summary;
   }
 
   console.log(`Building a DeckSpec for "${title}" from ${releasePlanId} + ${recordingId}...`);
-  const fixture = await api(owner, '/api/deck/fixture', {
+  const fixture = await withRetry(() => api(owner, '/api/deck/fixture', {
     from: { documentId: releasePlanId, recordingId },
     title,
-  });
+  }));
   console.log(`  source: ${fixture.source}${fixture.reason ? ` — ${fixture.reason}` : ''}`);
   if (fixture.source === 'fixture') {
     console.log('  (the model did not draft this deck; reason above. The offline fallback deck was used instead.)');
