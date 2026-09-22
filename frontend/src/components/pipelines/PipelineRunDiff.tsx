@@ -7,14 +7,29 @@
 // Route: /pipelines/:pipelineId/compare?a=runIdA&b=runIdB
 
 import { useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import {
+  Card,
+  CollapsibleSection,
+  EmptyState,
+  Inline,
+  SectionLabel,
+  SkeletonCard,
+  Stack,
+  StatusPill,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+  type StatusPillState,
+} from '@connorhoehn/ui-components';
 
 import { useCompareRuns } from './hooks/useCompareRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';
-import EmptyState from '../shared/EmptyState';
-import SkeletonCard from '../shared/SkeletonCard';
-import { colors, chipStyle } from '../../constants/styles';
 import type {
   PipelineDefinition,
   PipelineRun,
@@ -22,6 +37,16 @@ import type {
   StepExecution,
 } from '../../types/pipeline';
 import { formatDate, formatDuration } from './utils/formatTime';
+
+// ---------------------------------------------------------------------------
+// Local `cn` — matches the pattern PipelineRunsPanel.tsx established: no
+// shared classname-merge util in this file, so `clsx` + `tailwind-merge`
+// (already direct deps, ui-components uses the same pair internally).
+// ---------------------------------------------------------------------------
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 // ---------------------------------------------------------------------------
 // Props (for embedding) and route entry point
@@ -43,26 +68,27 @@ function formatDelta(ms: number): string {
   return `${sign}${formatDuration(Math.abs(ms))}`;
 }
 
-function runStatusVariant(s: RunStatus):
-  | 'success' | 'danger' | 'neutral' | 'info' | 'warning' {
+/** Maps a run status onto <StatusPill>'s fixed state vocabulary — mirrors
+ * PipelineRunsPanel's `statusPillInfo` mapping (including `pending`). */
+function runStatusVariant(s: RunStatus): StatusPillState {
   switch (s) {
     case 'completed':         return 'success';
-    case 'rejected':          return 'danger';
-    case 'failed':            return 'danger';
+    case 'rejected':          return 'error';
+    case 'failed':            return 'error';
     case 'cancelled':         return 'neutral';
     case 'awaiting_approval': return 'warning';
     case 'stuck':             return 'warning';
     case 'running':           return 'info';
-    case 'pending':           return 'neutral';
+    case 'pending':           return 'pending';
     default:                  return 'neutral';
   }
 }
 
-function stepStatusVariant(s: string):
-  | 'success' | 'danger' | 'neutral' | 'info' | 'warning' {
+/** Same mapping for a step's (freeform) status string. */
+function stepStatusVariant(s: string): StatusPillState {
   switch (s) {
     case 'completed': return 'success';
-    case 'failed':    return 'danger';
+    case 'failed':    return 'error';
     case 'cancelled': return 'neutral';
     case 'skipped':   return 'neutral';
     case 'running':   return 'info';
@@ -206,163 +232,50 @@ function computeJsonDiff(a: unknown, b: unknown): JsonDiffEntry[] {
 }
 
 // ---------------------------------------------------------------------------
-// Styles
+// Diff entry row — shared by the output diff and context diff sections.
+// Tone classes mirror the pattern ui-components' own DiffOutputViewer uses
+// (bg-success-bg/text-success-fg, bg-danger-bg/text-danger-fg, etc) — design
+// tokens via Tailwind classes, no literal colour.
 // ---------------------------------------------------------------------------
 
-const pageStyle: CSSProperties = {
-  padding: 24,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 20,
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-  maxWidth: 1400,
-  margin: '0 auto',
-  width: '100%',
+const DIFF_TYPE_CLASSES: Record<JsonDiffEntry['type'], string> = {
+  added:     'bg-success-bg text-success-fg',
+  removed:   'bg-danger-bg text-danger-fg line-through',
+  changed:   'bg-warning-bg text-warning-fg',
+  unchanged: 'text-text-tertiary',
 };
 
-const sectionStyle: CSSProperties = {
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  overflow: 'hidden',
-  background: colors.surface,
-};
-
-const sectionHeaderStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '12px 16px',
-  background: colors.surfaceInset,
-  borderBottom: `1px solid ${colors.border}`,
-  cursor: 'pointer',
-  userSelect: 'none',
-};
-
-const sectionTitleStyle: CSSProperties = {
-  fontSize: 13,
-  fontWeight: 700,
-  color: colors.textPrimary,
-};
-
-const summaryColsStyle: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1fr 1fr',
-  gap: 12,
-};
-
-const summaryCardStyle: CSSProperties = {
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  padding: 14,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  fontSize: 12,
-};
-
-const labelStyle: CSSProperties = {
-  fontSize: 11,
-  fontWeight: 600,
-  color: colors.textTertiary,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-};
-
-const tableStyle: CSSProperties = {
-  width: '100%',
-  borderCollapse: 'collapse',
-  fontSize: 13,
-};
-
-const thStyle: CSSProperties = {
-  padding: '8px 12px',
-  fontSize: 11,
-  fontWeight: 600,
-  color: colors.textSecondary,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-  borderBottom: `1px solid ${colors.border}`,
-  textAlign: 'left',
-  background: colors.surfaceInset,
-};
-
-const tdStyle: CSSProperties = {
-  padding: '10px 12px',
-  fontSize: 12,
-  color: colors.textPrimary,
-  borderBottom: `1px solid ${colors.border}`,
-  verticalAlign: 'top',
-};
-
-const diffEntryStyle = (type: JsonDiffEntry['type']): CSSProperties => {
-  const base: CSSProperties = {
-    padding: '3px 8px',
-    fontSize: 11,
-    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-    borderRadius: 3,
-    display: 'flex',
-    gap: 8,
-    alignItems: 'baseline',
-  };
-  switch (type) {
-    case 'added':
-      return { ...base, background: '#f0fdf4', color: '#166534' };
-    case 'removed':
-      return { ...base, background: '#fef2f2', color: '#991b1b', textDecoration: 'line-through' };
-    case 'changed':
-      return { ...base, background: '#fffbeb', color: '#92400e' };
-    default:
-      return { ...base, color: colors.textTertiary };
-  }
-};
-
-// ---------------------------------------------------------------------------
-// Collapsible Section
-// ---------------------------------------------------------------------------
-
-function CollapsibleSection({
-  title,
-  defaultOpen = true,
-  badge,
-  children,
-  testId,
-}: {
-  title: string;
-  defaultOpen?: boolean;
-  badge?: string;
-  children: React.ReactNode;
-  testId?: string;
+function DiffEntryRow({ entry, keyWidthClass, showUnchangedValue }: {
+  entry: JsonDiffEntry;
+  keyWidthClass: string;
+  showUnchangedValue?: boolean;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
-
   return (
-    <div style={sectionStyle} data-testid={testId}>
-      <div
-        style={sectionHeaderStyle}
-        onClick={() => setOpen(!open)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            setOpen(!open);
-          }
-        }}
-        aria-expanded={open}
-      >
-        <span style={{ fontSize: 12, color: colors.textTertiary }}>
-          {open ? '▼' : '▶'}
+    <div
+      className={cn(
+        'flex items-baseline gap-2 rounded-sm px-2 py-0.5 font-mono text-[11px]',
+        DIFF_TYPE_CLASSES[entry.type],
+      )}
+    >
+      <span className={cn('shrink-0 font-semibold', keyWidthClass)}>
+        {entry.type === 'added' && '+ '}
+        {entry.type === 'removed' && '- '}
+        {entry.type === 'changed' && '~ '}
+        {entry.type === 'unchanged' && showUnchangedValue && '  '}
+        {entry.key}
+      </span>
+      {entry.type === 'changed' && (
+        <span>
+          <span className="opacity-70 line-through">{entry.valueA}</span>
+          {' -> '}
+          <span className="font-semibold">{entry.valueB}</span>
         </span>
-        <span style={sectionTitleStyle}>{title}</span>
-        {badge && (
-          <span style={{ ...chipStyle('info'), marginLeft: 'auto' }}>
-            {badge}
-          </span>
-        )}
-      </div>
-      {open && <div style={{ padding: 16 }}>{children}</div>}
+      )}
+      {entry.type === 'added' && <span>{entry.valueB}</span>}
+      {entry.type === 'removed' && <span>{entry.valueA}</span>}
+      {entry.type === 'unchanged' && showUnchangedValue && (
+        <span className="opacity-50">{entry.valueA}</span>
+      )}
     </div>
   );
 }
@@ -370,6 +283,39 @@ function CollapsibleSection({
 // ---------------------------------------------------------------------------
 // Section 1: Summary comparison
 // ---------------------------------------------------------------------------
+
+function RunSummaryCard({
+  label,
+  run,
+  cost,
+  testId,
+}: {
+  label: string;
+  run: PipelineRun;
+  cost: string;
+  testId: string;
+}) {
+  return (
+    <Card padding="sm" className="text-xs" data-testid={testId}>
+      <Stack gap="xs">
+        <SectionLabel as="span">{label}</SectionLabel>
+        <Inline align="center" gap="sm">
+          <span className="font-mono text-xs text-text-tertiary">
+            {run.id.slice(0, 8)}
+          </span>
+          <StatusPill state={runStatusVariant(run.status)} label={run.status} size="sm" />
+        </Inline>
+        <div className="text-xs text-text-secondary">{formatDate(run.startedAt)}</div>
+        <div className="font-mono text-xs">
+          {formatDuration(run.durationMs)} | {cost}
+        </div>
+        <div className="text-[11px] text-text-tertiary">
+          Trigger: {run.triggeredBy.userId ?? run.triggeredBy.triggerType}
+        </div>
+      </Stack>
+    </Card>
+  );
+}
 
 function SummarySection({
   runA,
@@ -388,83 +334,37 @@ function SummarySection({
   const costB = runCostLabel(runB, modelMap);
 
   return (
-    <CollapsibleSection title="Summary" testId="diff-summary-section">
-      <div style={summaryColsStyle}>
-        <div style={summaryCardStyle} data-testid="diff-run-a-summary">
-          <span style={labelStyle}>Run A</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontFamily: 'monospace', fontSize: 12, color: colors.textTertiary }}>
-              {runA.id.slice(0, 8)}
-            </span>
-            <span style={chipStyle(runStatusVariant(runA.status))}>
-              {runA.status}
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: colors.textSecondary }}>
-            {formatDate(runA.startedAt)}
-          </div>
-          <div style={{ fontFamily: 'monospace', fontSize: 12 }}>
-            {formatDuration(runA.durationMs)} | {costA}
-          </div>
-          <div style={{ fontSize: 11, color: colors.textTertiary }}>
-            Trigger: {runA.triggeredBy.userId ?? runA.triggeredBy.triggerType}
-          </div>
+    <CollapsibleSection title="Summary" defaultOpen data-testid="diff-summary-section">
+      <Stack gap="md">
+        <div className="grid grid-cols-2 gap-3">
+          <RunSummaryCard label="Run A" run={runA} cost={costA} testId="diff-run-a-summary" />
+          <RunSummaryCard label="Run B" run={runB} cost={costB} testId="diff-run-b-summary" />
         </div>
 
-        <div style={summaryCardStyle} data-testid="diff-run-b-summary">
-          <span style={labelStyle}>Run B</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontFamily: 'monospace', fontSize: 12, color: colors.textTertiary }}>
-              {runB.id.slice(0, 8)}
-            </span>
-            <span style={chipStyle(runStatusVariant(runB.status))}>
-              {runB.status}
-            </span>
-          </div>
-          <div style={{ fontSize: 12, color: colors.textSecondary }}>
-            {formatDate(runB.startedAt)}
-          </div>
-          <div style={{ fontFamily: 'monospace', fontSize: 12 }}>
-            {formatDuration(runB.durationMs)} | {costB}
-          </div>
-          <div style={{ fontSize: 11, color: colors.textTertiary }}>
-            Trigger: {runB.triggeredBy.userId ?? runB.triggeredBy.triggerType}
-          </div>
-        </div>
-      </div>
-
-      {/* Duration delta strip */}
-      <div
-        style={{
-          marginTop: 12,
-          padding: '10px 14px',
-          background: colors.surfaceInset,
-          borderRadius: 6,
-          display: 'flex',
-          alignItems: 'center',
-          gap: 16,
-        }}
-        data-testid="diff-duration-delta"
-      >
-        <span style={labelStyle}>Duration delta</span>
-        <span
-          style={{
-            fontFamily: 'monospace',
-            fontSize: 14,
-            fontWeight: 700,
-            color: delta === 0
-              ? colors.textSecondary
-              : delta < 0
-                ? '#16a34a'
-                : '#dc2626',
-          }}
+        <Inline
+          align="center"
+          gap="lg"
+          className="rounded-md bg-surface-panel px-3.5 py-2.5"
+          data-testid="diff-duration-delta"
         >
-          {formatDelta(delta)}
-        </span>
-        <span style={{ fontSize: 11, color: colors.textTertiary }}>
-          ({delta < 0 ? 'faster' : delta > 0 ? 'slower' : 'same'} in Run B)
-        </span>
-      </div>
+          <SectionLabel as="span">Duration delta</SectionLabel>
+          <span
+            className={cn(
+              'font-mono text-sm font-bold',
+              delta === 0
+                ? 'text-text-secondary'
+                : delta < 0
+                  ? 'text-success-fg'
+                  : 'text-danger-fg',
+            )}
+          >
+            {formatDelta(delta)}
+          </span>
+          <span className="text-[11px] text-text-tertiary">
+            ({delta < 0 ? 'faster' : delta > 0 ? 'slower' : 'same'} in Run B)
+          </span>
+        </Inline>
+      </Stack>
     </CollapsibleSection>
   );
 }
@@ -535,6 +435,25 @@ function buildStepRows(
   });
 }
 
+function StepCompareCell({ step }: { step: StepExecution | undefined }) {
+  if (!step) {
+    return <span className="text-text-tertiary">(not run)</span>;
+  }
+  return (
+    <div className="flex flex-col gap-0.5">
+      <StatusPill state={stepStatusVariant(step.status)} label={step.status} size="sm" />
+      <span className="font-mono text-[11px] text-text-secondary">
+        {formatDuration(step.durationMs)}
+      </span>
+      {step.llm && (
+        <span className="text-[10px] text-text-tertiary">
+          {step.llm.tokensIn} in / {step.llm.tokensOut} out
+        </span>
+      )}
+    </div>
+  );
+}
+
 function StepComparisonSection({
   runA,
   runB,
@@ -549,120 +468,85 @@ function StepComparisonSection({
   return (
     <CollapsibleSection
       title="Step-by-step comparison"
+      defaultOpen
       badge={`${rows.length} step${rows.length === 1 ? '' : 's'}`}
-      testId="diff-steps-section"
+      data-testid="diff-steps-section"
     >
-      <table style={tableStyle}>
-        <thead>
-          <tr>
-            <th style={thStyle}>Step</th>
-            <th style={thStyle}>Run A</th>
-            <th style={thStyle}>Run B</th>
-            <th style={thStyle}>Delta</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            let rowBg: string | undefined;
-            if (row.onlyInA || row.onlyInB) rowBg = '#fefce8';
-            else if (row.statusDiffers) rowBg = '#fef2f2';
-
-            return (
-              <tr
-                key={row.nodeId}
-                style={{ background: rowBg }}
-                data-testid={`diff-step-row-${row.nodeId}`}
-              >
-                <td style={tdStyle}>
-                  <div style={{ fontWeight: 600 }}>{row.name}</div>
-                  <div style={{ fontFamily: 'monospace', fontSize: 10, color: colors.textTertiary }}>
-                    {row.nodeId}
+      <Table className="text-[13px]">
+        <TableHead>
+          <TableRow>
+            <TableTh>Step</TableTh>
+            <TableTh>Run A</TableTh>
+            <TableTh>Run B</TableTh>
+            <TableTh>Delta</TableTh>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {rows.map((row) => (
+            <TableRow
+              key={row.nodeId}
+              className={cn(
+                (row.onlyInA || row.onlyInB) && 'bg-warning-bg',
+                !row.onlyInA && !row.onlyInB && row.statusDiffers && 'bg-danger-bg',
+              )}
+              data-testid={`diff-step-row-${row.nodeId}`}
+            >
+              <TableTd className="align-top">
+                <div className="font-semibold">{row.name}</div>
+                <div className="font-mono text-[10px] text-text-tertiary">
+                  {row.nodeId}
+                </div>
+                {row.onlyInA && (
+                  <StatusPill state="warning" label="only in A" size="sm" />
+                )}
+                {row.onlyInB && (
+                  <StatusPill state="warning" label="only in B" size="sm" />
+                )}
+              </TableTd>
+              <TableTd className="align-top">
+                <StepCompareCell step={row.a} />
+              </TableTd>
+              <TableTd className="align-top">
+                <StepCompareCell step={row.b} />
+              </TableTd>
+              <TableTd className="align-top font-mono">
+                {row.statusDiffers && (
+                  <div className="text-[11px] font-semibold text-danger-fg">
+                    status differs
                   </div>
-                  {row.onlyInA && (
-                    <span style={{ ...chipStyle('warning'), fontSize: 10 }}>only in A</span>
-                  )}
-                  {row.onlyInB && (
-                    <span style={{ ...chipStyle('warning'), fontSize: 10 }}>only in B</span>
-                  )}
-                </td>
-                <td style={tdStyle}>
-                  {row.a ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span style={chipStyle(stepStatusVariant(row.a.status))}>
-                        {row.a.status}
-                      </span>
-                      <span style={{ fontFamily: 'monospace', fontSize: 11, color: colors.textSecondary }}>
-                        {formatDuration(row.a.durationMs)}
-                      </span>
-                      {row.a.llm && (
-                        <span style={{ fontSize: 10, color: colors.textTertiary }}>
-                          {row.a.llm.tokensIn} in / {row.a.llm.tokensOut} out
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <span style={{ color: colors.textTertiary }}>(not run)</span>
-                  )}
-                </td>
-                <td style={tdStyle}>
-                  {row.b ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <span style={chipStyle(stepStatusVariant(row.b.status))}>
-                        {row.b.status}
-                      </span>
-                      <span style={{ fontFamily: 'monospace', fontSize: 11, color: colors.textSecondary }}>
-                        {formatDuration(row.b.durationMs)}
-                      </span>
-                      {row.b.llm && (
-                        <span style={{ fontSize: 10, color: colors.textTertiary }}>
-                          {row.b.llm.tokensIn} in / {row.b.llm.tokensOut} out
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <span style={{ color: colors.textTertiary }}>(not run)</span>
-                  )}
-                </td>
-                <td style={{ ...tdStyle, fontFamily: 'monospace' }}>
-                  {row.statusDiffers && (
-                    <div style={{ color: '#dc2626', fontWeight: 600, fontSize: 11 }}>
-                      status differs
-                    </div>
-                  )}
-                  {row.durationDelta != null && (
-                    <div
-                      style={{
-                        color: row.durationDelta === 0
-                          ? colors.textTertiary
-                          : row.durationDelta < 0
-                            ? '#16a34a'
-                            : '#dc2626',
-                        fontSize: 12,
-                      }}
-                    >
-                      {formatDelta(row.durationDelta)}
-                    </div>
-                  )}
-                  {row.tokenDelta != null && row.tokenDelta !== 0 && (
-                    <div
-                      style={{
-                        fontSize: 10,
-                        color: row.tokenDelta < 0 ? '#16a34a' : '#dc2626',
-                        marginTop: 2,
-                      }}
-                    >
-                      {row.tokenDelta > 0 ? '+' : ''}{row.tokenDelta} tok
-                    </div>
-                  )}
-                  {row.durationDelta == null && !row.statusDiffers && (
-                    <span style={{ color: colors.textTertiary }}>--</span>
-                  )}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+                )}
+                {row.durationDelta != null && (
+                  <div
+                    className={cn(
+                      'text-xs',
+                      row.durationDelta === 0
+                        ? 'text-text-tertiary'
+                        : row.durationDelta < 0
+                          ? 'text-success-fg'
+                          : 'text-danger-fg',
+                    )}
+                  >
+                    {formatDelta(row.durationDelta)}
+                  </div>
+                )}
+                {row.tokenDelta != null && row.tokenDelta !== 0 && (
+                  <div
+                    className={cn(
+                      'mt-0.5 text-[10px]',
+                      row.tokenDelta < 0 ? 'text-success-fg' : 'text-danger-fg',
+                    )}
+                  >
+                    {row.tokenDelta > 0 ? '+' : ''}{row.tokenDelta} tok
+                  </div>
+                )}
+                {row.durationDelta == null && !row.statusDiffers && (
+                  <span className="text-text-tertiary">--</span>
+                )}
+              </TableTd>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     </CollapsibleSection>
   );
 }
@@ -708,8 +592,8 @@ function OutputDiffSection({
 
   if (stepsWithOutput.length === 0) {
     return (
-      <CollapsibleSection title="Output diff" defaultOpen={false} testId="diff-output-section">
-        <div style={{ color: colors.textTertiary, fontSize: 12, textAlign: 'center', padding: 16 }}>
+      <CollapsibleSection title="Output diff" defaultOpen={false} data-testid="diff-output-section">
+        <div className="p-4 text-center text-xs text-text-tertiary">
           No step outputs to compare.
         </div>
       </CollapsibleSection>
@@ -721,9 +605,9 @@ function OutputDiffSection({
       title="Output diff"
       defaultOpen={false}
       badge={`${stepsWithOutput.length} step${stepsWithOutput.length === 1 ? '' : 's'}`}
-      testId="diff-output-section"
+      data-testid="diff-output-section"
     >
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <Stack gap="sm">
         {stepsWithOutput.map((nodeId) => (
           <StepOutputDiff
             key={nodeId}
@@ -733,7 +617,7 @@ function OutputDiffSection({
             outputB={runB.steps[nodeId]?.output}
           />
         ))}
-      </div>
+      </Stack>
     </CollapsibleSection>
   );
 }
@@ -755,9 +639,9 @@ function StepOutputDiff({
 
   if (changedCount === 0) {
     return (
-      <div style={{ padding: '8px 12px', background: colors.surfaceInset, borderRadius: 6 }}>
-        <span style={{ fontWeight: 600, fontSize: 12 }}>{name}</span>
-        <span style={{ fontSize: 11, color: colors.textTertiary, marginLeft: 8 }}>
+      <div className="rounded-md bg-surface-panel px-3 py-2">
+        <span className="text-xs font-semibold">{name}</span>
+        <span className="ml-2 text-[11px] text-text-tertiary">
           (no differences)
         </span>
       </div>
@@ -766,59 +650,39 @@ function StepOutputDiff({
 
   return (
     <div
-      style={{
-        border: `1px solid ${colors.border}`,
-        borderRadius: 6,
-        overflow: 'hidden',
-      }}
+      className="overflow-hidden rounded-md border border-border"
       data-testid={`diff-output-${nodeId}`}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          padding: '8px 12px',
-          background: colors.surfaceInset,
-          cursor: 'pointer',
-        }}
+      <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
+        className="flex w-full cursor-pointer items-center gap-2 border-none bg-surface-panel px-3 py-2 text-left font-[inherit]"
       >
-        <span style={{ fontSize: 11, color: colors.textTertiary }}>
+        <span className="text-[11px] text-text-tertiary">
           {expanded ? '▼' : '▶'}
         </span>
-        <span style={{ fontWeight: 600, fontSize: 12 }}>{name}</span>
-        <span style={{ fontFamily: 'monospace', fontSize: 10, color: colors.textTertiary }}>
+        <span className="text-xs font-semibold">{name}</span>
+        <span className="font-mono text-[10px] text-text-tertiary">
           {nodeId}
         </span>
-        <span style={{ ...chipStyle('warning'), marginLeft: 'auto', fontSize: 10 }}>
-          {changedCount} difference{changedCount === 1 ? '' : 's'}
-        </span>
-      </div>
+        <StatusPill
+          state="warning"
+          label={`${changedCount} difference${changedCount === 1 ? '' : 's'}`}
+          size="sm"
+          className="ml-auto"
+        />
+      </button>
       {expanded && (
-        <div style={{ padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <div className="flex flex-col gap-0.5 px-3 py-2">
           {diff
             .filter((e) => e.type !== 'unchanged')
             .map((entry, i) => (
-              <div key={`${entry.key}-${i}`} style={diffEntryStyle(entry.type)}>
-                <span style={{ fontWeight: 600, minWidth: 120, flexShrink: 0 }}>
-                  {entry.type === 'added' && '+ '}
-                  {entry.type === 'removed' && '- '}
-                  {entry.type === 'changed' && '~ '}
-                  {entry.key}
-                </span>
-                {entry.type === 'changed' && (
-                  <span>
-                    <span style={{ textDecoration: 'line-through', opacity: 0.7 }}>
-                      {entry.valueA}
-                    </span>
-                    {' -> '}
-                    <span style={{ fontWeight: 600 }}>{entry.valueB}</span>
-                  </span>
-                )}
-                {entry.type === 'added' && <span>{entry.valueB}</span>}
-                {entry.type === 'removed' && <span>{entry.valueA}</span>}
-              </div>
+              <DiffEntryRow
+                key={`${entry.key}-${i}`}
+                entry={entry}
+                keyWidthClass="min-w-[120px]"
+              />
             ))}
         </div>
       )}
@@ -848,38 +712,21 @@ function ContextDiffSection({
       title="Context evolution diff"
       defaultOpen={false}
       badge={changedCount > 0 ? `${changedCount} difference${changedCount === 1 ? '' : 's'}` : undefined}
-      testId="diff-context-section"
+      data-testid="diff-context-section"
     >
       {changedCount === 0 ? (
-        <div style={{ color: colors.textTertiary, fontSize: 12, textAlign: 'center', padding: 16 }}>
+        <div className="p-4 text-center text-xs text-text-tertiary">
           Final contexts are identical.
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+        <div className="flex flex-col gap-0.5">
           {diff.map((entry, i) => (
-            <div key={`${entry.key}-${i}`} style={diffEntryStyle(entry.type)}>
-              <span style={{ fontWeight: 600, minWidth: 160, flexShrink: 0 }}>
-                {entry.type === 'added' && '+ '}
-                {entry.type === 'removed' && '- '}
-                {entry.type === 'changed' && '~ '}
-                {entry.type === 'unchanged' && '  '}
-                {entry.key}
-              </span>
-              {entry.type === 'changed' && (
-                <span>
-                  <span style={{ textDecoration: 'line-through', opacity: 0.7 }}>
-                    {entry.valueA}
-                  </span>
-                  {' -> '}
-                  <span style={{ fontWeight: 600 }}>{entry.valueB}</span>
-                </span>
-              )}
-              {entry.type === 'added' && <span>{entry.valueB}</span>}
-              {entry.type === 'removed' && <span>{entry.valueA}</span>}
-              {entry.type === 'unchanged' && (
-                <span style={{ opacity: 0.5 }}>{entry.valueA}</span>
-              )}
-            </div>
+            <DiffEntryRow
+              key={`${entry.key}-${i}`}
+              entry={entry}
+              keyWidthClass="min-w-[160px]"
+              showUnchangedValue
+            />
           ))}
         </div>
       )}
@@ -902,7 +749,7 @@ function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffP
 
   if (loading) {
     return (
-      <div style={{ padding: 32 }} data-testid="diff-loading">
+      <div className="p-8" data-testid="diff-loading">
         <SkeletonCard />
       </div>
     );
@@ -910,7 +757,7 @@ function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffP
 
   if (!def) {
     return (
-      <div style={{ padding: 32 }}>
+      <div className="p-8">
         <EmptyState
           icon="🔍"
           title="Pipeline not found"
@@ -924,7 +771,7 @@ function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffP
 
   if (!runA || !runB) {
     return (
-      <div style={{ padding: 32 }} data-testid="diff-run-missing">
+      <div className="p-8" data-testid="diff-run-missing">
         <EmptyState
           icon="🔍"
           title="Run not found"
@@ -937,31 +784,25 @@ function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffP
   }
 
   return (
-    <div style={pageStyle} data-testid="pipeline-run-diff">
+    <div
+      className="mx-auto flex w-full max-w-[1400px] flex-col gap-5 p-6 text-text-primary"
+      data-testid="pipeline-run-diff"
+    >
       {/* Breadcrumb header */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+      <Inline align="center" gap="md">
         <button
           type="button"
           onClick={() => navigate(`/pipelines/${pipelineId}/runs`)}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: colors.primary,
-            cursor: 'pointer',
-            fontSize: 13,
-            padding: 0,
-          }}
+          className="cursor-pointer border-none bg-transparent p-0 text-[13px] text-primary"
         >
           &larr; {def.name}
         </button>
-        <span style={{ color: colors.textTertiary }}>/</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-          Diff view
-        </span>
-        <span style={{ fontSize: 11, color: colors.textTertiary, fontFamily: 'monospace', marginLeft: 'auto' }}>
+        <span className="text-text-tertiary">/</span>
+        <span className="text-lg font-bold text-text-primary">Diff view</span>
+        <span className="ml-auto font-mono text-[11px] text-text-tertiary">
           {runIdA.slice(0, 8)} vs {runIdB.slice(0, 8)}
         </span>
-      </div>
+      </Inline>
 
       {/* Section 1: Summary */}
       <SummarySection runA={runA} runB={runB} def={def} modelMap={modelMap} />
