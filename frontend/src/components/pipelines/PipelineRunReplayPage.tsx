@@ -14,12 +14,24 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
-import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { useClickOutside } from './hooks/useClickOutside';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import {
+  Button,
+  Checkbox,
+  Chip,
+  DropdownMenu,
+  EmptyState,
+  IconButton,
+  Inline,
+  SectionLabel,
+  Stack,
+  StatusPill,
+  type StatusPillState,
+} from '@connorhoehn/ui-components';
 
 import {
   PipelineEditorProvider,
@@ -34,16 +46,13 @@ import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
 import Banner from '../shared/Banner';
-import Chip from '../shared/Chip';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
-import { colors } from '../../constants/styles';
-import type { NodeType, PipelineRun } from '../../types/pipeline';
+import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
-import { statusChipVariant } from './utils/statusColors';
 // The run-detail step timeline lives in ui-components — this page composes it
 // rather than owning a copy. The local fork it replaced had drifted: it was
 // missing the library's ordering fix (a running step sorted to the Unix epoch
@@ -54,73 +63,55 @@ import {
   ExecutorLog,
   PipelineEditorServicesProvider,
 } from '@connorhoehn/ui-components/pipelines';
-import Button from './ui/Button';
-import IconButton from './ui/IconButton';
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Local `cn` — matches the pattern PipelineRunDiff.tsx / PipelineRunsPanel.tsx
+// established: no shared classname-merge util in this file, so `clsx` +
+// `tailwind-merge` (already direct deps, ui-components uses the same pair
+// internally).
 // ---------------------------------------------------------------------------
 
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
 // ---------------------------------------------------------------------------
-// Styles
+// Frame class strings — the ex-`pageStyle` / `topBarStyle` CSSProperties
+// consts, now Tailwind token classes. Used by both the missing-run fallback
+// and the main render below.
 // ---------------------------------------------------------------------------
 
-const pageStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  flex: 1,
-  height: 0,
-  overflow: 'hidden',
-  background: colors.surfaceInset,
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-  borderRadius: 8,
-  border: `1px solid ${colors.border}`,
-};
+const PAGE_FRAME_CLASS =
+  'flex h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface-inset text-text-primary';
+const TOP_BAR_CLASS =
+  'relative z-[5] flex h-11 shrink-0 items-center gap-2.5 border-b border-border bg-surface px-3';
 
-const topBarStyle: CSSProperties = {
-  height: 44,
-  flexShrink: 0,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '0 12px',
-  borderBottom: `1px solid ${colors.border}`,
-  background: colors.surface,
-  position: 'relative',
-  zIndex: 5,
-};
-
-
-
-
-const popoverStyle: CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  right: 0,
-  marginTop: 6,
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  boxShadow: '0 12px 28px rgba(15,23,42,0.14)',
-  minWidth: 200,
-  zIndex: 20,
-  overflow: 'hidden',
-};
-
-const menuBtnStyle: CSSProperties = {
-  display: 'block',
-  width: '100%',
-  textAlign: 'left',
-  padding: '8px 14px',
-  fontSize: 13,
-  border: 'none',
-  background: 'transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-};
-
+/** Maps a run status onto <StatusPill>'s fixed state vocabulary + label,
+ *  mirroring PipelineRunsPanel.tsx's statusPillInfo. */
+function statusPillInfo(s: RunStatus): { state: StatusPillState; label: string } {
+  switch (s) {
+    case 'completed':
+      return { state: 'success', label: 'Completed' };
+    case 'rejected':
+      return { state: 'error', label: 'Rejected' };
+    case 'failed':
+      return { state: 'error', label: 'Failed' };
+    case 'cancelled':
+      return { state: 'neutral', label: 'Cancelled' };
+    case 'running':
+      return { state: 'info', label: 'Running' };
+    case 'pending':
+      return { state: 'pending', label: 'Pending' };
+    case 'awaiting_approval':
+      return { state: 'warning', label: 'Awaiting approval' };
+    case 'paused_at_breakpoint':
+      return { state: 'warning', label: 'Paused' };
+    case 'stuck':
+      return { state: 'warning', label: 'Stuck' };
+    default:
+      return { state: 'neutral', label: s };
+  }
+}
 
 // The transport scrubber this page was built around is gone: 9361a18e dropped
 // `<Scrubber replay={replay} />` on 2026-05-05, the page moved to a Steps /
@@ -283,12 +274,6 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     return map;
   }, [definition]);
 
-
-  // ── Overflow menu ────────────────────────────────────────────────────
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
-
   // ── Tab state (hub#2225: Steps | Executor Log) ──────────────────────
   const [activeTab, setActiveTab] = useState<'steps' | 'log'>('steps');
 
@@ -395,7 +380,6 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
   // ── Menu handlers ────────────────────────────────────────────────────
   const handleCopyRunId = async () => {
-    setMenuOpen(false);
     try {
       await navigator.clipboard?.writeText(runId);
     } catch {
@@ -404,14 +388,12 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   };
 
   const handleExportRun = () => {
-    setMenuOpen(false);
     if (!run) return;
     const json = JSON.stringify(run, null, 2);
     downloadJSON(`run-${runId}.json`, json);
   };
 
   const handleOpenAsNewDraft = () => {
-    setMenuOpen(false);
     if (!definition) return;
     const clone = duplicatePipeline(
       definition.id,
@@ -424,8 +406,8 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   if (!run) {
     const loadFailed = runFetchError !== null;
     return (
-      <div style={pageStyle} data-testid={loadFailed ? 'pipeline-replay-error' : 'pipeline-replay-missing'}>
-        <div style={topBarStyle}>
+      <div className={PAGE_FRAME_CLASS} data-testid={loadFailed ? 'pipeline-replay-error' : 'pipeline-replay-missing'}>
+        <div className={TOP_BAR_CLASS}>
           <IconButton
             onClick={() => navigate(`/pipelines/${pipelineId}`)}
             aria-label="Back to pipeline"
@@ -433,72 +415,57 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           >
             ←
           </IconButton>
-          <div
-            style={{
-              fontSize: 13,
-              fontWeight: 600,
-              color: colors.textPrimary,
-            }}
-          >
+          <div className="text-[13px] font-semibold text-text-primary">
             {definition?.name ?? 'Pipeline'}
           </div>
         </div>
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 14,
-            padding: 32,
-            textAlign: 'center',
-          }}
-        >
+        <div className="flex flex-1 flex-col items-center justify-center gap-3.5 p-8 text-center">
           {loadFailed ? (
-            <>
-              <div style={{ fontSize: 14, color: colors.textSecondary }} data-testid="replay-load-error">
-                Couldn&apos;t load this run — the pipeline API is unreachable.
-                The run has not necessarily been deleted.
-              </div>
-              <div
-                style={{ fontSize: 12, color: colors.state.failed, fontFamily: 'monospace' }}
-                data-testid="replay-load-error-detail"
-              >
-                {runFetchError}
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button onClick={retryRunFetch} data-testid="replay-retry">
-                  Retry
-                </Button>
-                <Button variant="secondary" onClick={() => navigate(`/pipelines/${pipelineId}`)}>
-                  Back to pipeline
-                </Button>
-              </div>
-            </>
+            <EmptyState
+              icon="⚠️"
+              testId="replay-load-error"
+              title="Couldn&apos;t load this run"
+              description={
+                <Stack gap="xs" align="center">
+                  <span>The pipeline API is unreachable. The run has not necessarily been deleted.</span>
+                  <span data-testid="replay-load-error-detail" className="font-mono text-xs text-danger-fg">
+                    {runFetchError}
+                  </span>
+                </Stack>
+              }
+              action={
+                <Inline gap="sm">
+                  <Button onClick={retryRunFetch} data-testid="replay-retry">
+                    Retry
+                  </Button>
+                  <Button variant="secondary" onClick={() => navigate(`/pipelines/${pipelineId}`)}>
+                    Back to pipeline
+                  </Button>
+                </Inline>
+              }
+            />
           ) : (
-            <>
-              <div style={{ fontSize: 14, color: colors.textSecondary }}>
-                Run not available — it may have been trimmed from history.
-              </div>
-              <Button onClick={() => navigate(`/pipelines/${pipelineId}`)}>
-                Back to pipeline
-              </Button>
-            </>
+            <EmptyState
+              icon="🔍"
+              title="Run not available"
+              body="It may have been trimmed from history."
+              actionLabel="Back to pipeline"
+              onAction={() => navigate(`/pipelines/${pipelineId}`)}
+            />
           )}
         </div>
       </div>
     );
   }
 
-  const statusChip = statusChipVariant(run.status);
+  const statusPill = statusPillInfo(run.status);
   const triggeredByLabel = run.triggeredBy.userId ?? run.triggeredBy.triggerType;
   const costLabel = formatUsd(runCost);
 
   return (
-    <div style={pageStyle} data-testid="pipeline-replay">
+    <div className={PAGE_FRAME_CLASS} data-testid="pipeline-replay">
       {/* ── Top bar ───────────────────────────────────────────────── */}
-      <div style={topBarStyle}>
+      <div className={TOP_BAR_CLASS}>
         <IconButton
           onClick={() => navigate(`/pipelines/${pipelineId}`)}
           aria-label="Back to pipeline"
@@ -508,45 +475,26 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
         </IconButton>
 
         <div
-          style={{
-            fontSize: 13,
-            fontWeight: 700,
-            color: colors.textPrimary,
-            maxWidth: 220,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
+          className="max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-bold text-text-primary"
           title={definition?.name ?? pipelineId}
         >
           {definition?.name ?? pipelineId}
         </div>
 
-        <span style={{ color: colors.textTertiary, fontSize: 12 }}>·</span>
+        <span className="text-xs text-text-tertiary">·</span>
 
         <div
-          style={{
-            fontSize: 12,
-            color: colors.textSecondary,
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
+          className="overflow-hidden text-ellipsis whitespace-nowrap text-xs text-text-secondary"
           data-testid="replay-subtitle"
         >
           Run from {formatDate(run.startedAt)} by {triggeredByLabel}
         </div>
 
-        <span
-          style={{ color: colors.textTertiary, fontSize: 12 }}
-          data-testid="replay-cost"
-        >
+        <span className="text-xs text-text-tertiary" data-testid="replay-cost">
           · {costLabel}
         </span>
 
-        <Chip tone={statusChip.tone} aria-label={`Status: ${statusChip.label}`}>
-          {statusChip.label}
-        </Chip>
+        <StatusPill state={statusPill.state} label={statusPill.label} />
 
         {run.status === 'failed' && run.error?.errorCategory ? (
           <Chip
@@ -557,7 +505,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           </Chip>
         ) : null}
 
-        <div style={{ flex: 1 }} />
+        <div className="flex-1" />
 
         {/* Hub#1288: Retry-from-failed-step. Only shown for failed runs that
             have a known failing nodeId. */}
@@ -580,30 +528,19 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           ↻ Re-run
         </Button>
 
-        <div style={{ position: 'relative' }} ref={menuRef}>
-          <IconButton
-            onClick={() => setMenuOpen((x) => !x)}
-            aria-label="More actions"
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            data-testid="replay-overflow-btn"
-          >
-            ⋯
-          </IconButton>
-          {menuOpen ? (
-            <div style={popoverStyle} role="menu" aria-label="More actions">
-              <button style={menuBtnStyle} role="menuitem" onClick={handleCopyRunId}>
-                Copy runId
-              </button>
-              <button style={menuBtnStyle} role="menuitem" onClick={handleExportRun}>
-                Export run JSON
-              </button>
-              <button style={menuBtnStyle} role="menuitem" onClick={handleOpenAsNewDraft}>
-                Open as new draft
-              </button>
-            </div>
-          ) : null}
-        </div>
+        <DropdownMenu
+          trigger="⋯"
+          triggerLabel="More actions"
+          triggerTestId="replay-overflow-btn"
+          align="end"
+          sections={[{
+            items: [
+              { label: 'Copy runId', onSelect: handleCopyRunId },
+              { label: 'Export run JSON', onSelect: handleExportRun },
+              { label: 'Open as new draft', onSelect: handleOpenAsNewDraft },
+            ],
+          }]}
+        />
       </div>
 
       {/* ── Retry-from-step confirmation modal (hub#1288) ───────────── */}
@@ -616,159 +553,164 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
         confirmDisabled={retryInFlight}
       >
         {retryModal && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13, color: colors.textSecondary }}>
+          <Stack gap="sm">
+            <div className="text-[13px] text-text-secondary">
               A new run will start from{' '}
-              <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>
+              <code className="rounded-[3px] bg-surface-inset px-1 py-px text-xs">
                 {retryModal.nodeId.slice(0, 12)}{retryModal.nodeId.length > 12 ? '…' : ''}
               </code>
               {' '}using the original upstream context.
             </div>
             {retryModal.skippedNodes.length > 0 && (
               <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', marginBottom: 6 }}>
+                <SectionLabel as="div" className="mb-1.5">
                   Steps that will be skipped ({retryModal.skippedNodes.length})
-                </div>
-                <div style={{ maxHeight: 80, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                </SectionLabel>
+                <Inline gap="xs" className="max-h-20 overflow-y-auto">
                   {retryModal.skippedNodes.map((id) => (
-                    <span key={id} style={{ background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '1px 6px', fontSize: 11, fontFamily: 'monospace', color: colors.textSecondary }}>
+                    <Chip key={id} mono size="xs">
                       {id.slice(0, 10)}
-                    </span>
+                    </Chip>
                   ))}
-                </div>
+                </Inline>
               </div>
             )}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: colors.textSecondary, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-text-secondary">
+              <Checkbox
                 checked={retryModal.snapshotInput}
-                onChange={(e) => setRetryModal((m) => m ? { ...m, snapshotInput: e.target.checked } : m)}
-                style={{ accentColor: colors.primary }}
+                onChange={(checked) => setRetryModal((m) => m ? { ...m, snapshotInput: checked } : m)}
               />
               Use persisted input snapshot
             </label>
             {retryError && (
-              <div data-testid="retry-modal-error" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>
+              <div
+                data-testid="retry-modal-error"
+                className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
+              >
                 {retryError}
               </div>
             )}
-          </div>
+          </Stack>
         )}
       </ConfirmDialog>
       {/* ── Threaded step detail — fills workspace ─────────────────── */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-        <div style={{ flex: 1, overflow: 'auto', padding: '20px 28px', background: colors.surface }}>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex-1 overflow-auto bg-surface py-5 px-7">
           {/* Run summary header */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 20 }}>
-            <h3 style={{ margin: 0, fontSize: 15, fontWeight: 700, color: colors.textPrimary }}>
+          <div className="mb-5 flex items-center gap-3">
+            <h3 className="m-0 text-[15px] font-bold text-text-primary">
               Steps ({Object.keys(run.steps).length})
             </h3>
-            <span style={{ fontSize: 12, color: colors.textTertiary }}>
+            <span className="text-xs text-text-tertiary">
               {run.startedAt ? new Date(run.startedAt).toLocaleTimeString() : ''} — {run.completedAt ? new Date(run.completedAt).toLocaleTimeString() : 'in progress'}
             </span>
             {run.durationMs != null && (
-              <span style={{ fontSize: 12, color: colors.textSecondary, marginLeft: 'auto' }}>
+              <span className="ml-auto text-xs text-text-secondary">
                 Total: {run.durationMs < 1000 ? `${run.durationMs}ms` : `${(run.durationMs / 1000).toFixed(1)}s`}
               </span>
             )}
           </div>
 
           {retryError && (
-            <Banner title="Retry failed:" style={{ marginBottom: 16 }}>
-              {retryError}
-            </Banner>
+            <div className="mb-4">
+              <Banner title="Retry failed:">{retryError}</Banner>
+            </div>
           )}
 
           {resumeError && (
-            <Banner title="Resume failed:" style={{ marginBottom: 16 }} data-testid="resume-error-banner">
-              {resumeError}
-            </Banner>
+            <div className="mb-4">
+              <Banner title="Resume failed:" data-testid="resume-error-banner">{resumeError}</Banner>
+            </div>
           )}
 
           {reRunError && (
-            <Banner title="Re-run failed:" style={{ marginBottom: 16 }} data-testid="rerun-error-banner">
-              {reRunError}
-            </Banner>
+            <div className="mb-4">
+              <Banner title="Re-run failed:" data-testid="rerun-error-banner">{reRunError}</Banner>
+            </div>
           )}
 
           {/* hub#2223: replay history strip — surfaces when the run has
               been resumed at least once. */}
           {(run.replayAttempts ?? 0) > 0 && (
-            <Banner
-              title="Resumed from a previous failure"
-              style={{ marginBottom: 16 }}
-              data-testid="resume-history-banner"
-            >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div>
-                  {run.error?.nodeId && run.error.nodeId !== 'unknown' && (
-                    <>Originally failed at <code>{run.error.nodeId.slice(0, 12)}</code> — </>
+            <div className="mb-4">
+              <Banner
+                title="Resumed from a previous failure"
+                data-testid="resume-history-banner"
+              >
+                <Stack gap="xs">
+                  <div>
+                    {run.error?.nodeId && run.error.nodeId !== 'unknown' && (
+                      <>Originally failed at <code>{run.error.nodeId.slice(0, 12)}</code> — </>
+                    )}
+                    Resumed {run.replayAttempts} time{run.replayAttempts === 1 ? '' : 's'}.
+                    {run.resumeHistory && run.resumeHistory.length > 0 && (
+                      <>
+                        {' '}Most recent: from{' '}
+                        <code>{run.resumeHistory[run.resumeHistory.length - 1].fromNodeId.slice(0, 12)}</code>
+                        {' '}at {formatDate(run.resumeHistory[run.resumeHistory.length - 1].at)}.
+                      </>
+                    )}
+                  </div>
+                  {run.resumeHistory && run.resumeHistory.length > 1 && (
+                    <ol
+                      className="m-0 list-decimal pl-[18px] text-[11px] leading-relaxed text-text-tertiary"
+                      data-testid="resume-history-timeline"
+                    >
+                      {run.resumeHistory.map((h, i) => (
+                        <li key={`${h.fromNodeId}-${h.at}-${i}`}>
+                          from <code>{h.fromNodeId.slice(0, 12)}</code> at {formatDate(h.at)}
+                        </li>
+                      ))}
+                    </ol>
                   )}
-                  Resumed {run.replayAttempts} time{run.replayAttempts === 1 ? '' : 's'}.
-                  {run.resumeHistory && run.resumeHistory.length > 0 && (
-                    <>
-                      {' '}Most recent: from{' '}
-                      <code>{run.resumeHistory[run.resumeHistory.length - 1].fromNodeId.slice(0, 12)}</code>
-                      {' '}at {formatDate(run.resumeHistory[run.resumeHistory.length - 1].at)}.
-                    </>
-                  )}
-                </div>
-                {run.resumeHistory && run.resumeHistory.length > 1 && (
-                  <ol
-                    style={{
-                      margin: 0,
-                      paddingLeft: 18,
-                      fontSize: 11,
-                      color: colors.textTertiary,
-                      lineHeight: 1.6,
-                    }}
-                    data-testid="resume-history-timeline"
-                  >
-                    {run.resumeHistory.map((h, i) => (
-                      <li key={`${h.fromNodeId}-${h.at}-${i}`}>
-                        from <code>{h.fromNodeId.slice(0, 12)}</code> at {formatDate(h.at)}
-                      </li>
-                    ))}
-                  </ol>
-                )}
-              </div>
-            </Banner>
+                </Stack>
+              </Banner>
+            </div>
           )}
 
           {resumeToast && (
-            <Banner title="Resumed" style={{ marginBottom: 16 }} data-testid="resume-toast">
-              {resumeToast}
-            </Banner>
+            <div className="mb-4">
+              <Banner title="Resumed" data-testid="resume-toast">{resumeToast}</Banner>
+            </div>
           )}
 
           {run.error && (
-            <Banner title="Run failed:" style={{ marginBottom: 16 }}>
-              {run.error.message}
-              {run.error.nodeId && run.error.nodeId !== 'unknown' && (
-                <span style={{ marginLeft: 8, fontSize: 11, color: '#b91c1c' }}>
-                  at node {run.error.nodeId.slice(0, 8)}
-                </span>
-              )}
-              {run.status === 'failed' && run.error.nodeId && run.error.nodeId !== 'unknown' && (
-                <div style={{ marginTop: 8 }}>
-                  <Button
-                    onClick={() => handleResumeFromHere(run.error!.nodeId)}
-                    disabled={resumeInFlight !== null}
-                    data-testid="resume-from-here-button"
-                    title={`Resume this run from "${run.error.nodeId}" using its accumulated upstream context`}
-                  >
-                    {resumeInFlight === run.error.nodeId ? 'Resuming…' : '↻ Resume from here'}
-                  </Button>
-                </div>
-              )}
-            </Banner>
+            <div className="mb-4">
+              <Banner title="Run failed:">
+                {run.error.message}
+                {run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                  <span className="ml-2 text-[11px] text-danger-fg">
+                    at node {run.error.nodeId.slice(0, 8)}
+                  </span>
+                )}
+                {run.status === 'failed' && run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                  <div className="mt-2">
+                    <Button
+                      onClick={() => handleResumeFromHere(run.error!.nodeId)}
+                      disabled={resumeInFlight !== null}
+                      data-testid="resume-from-here-button"
+                      title={`Resume this run from "${run.error.nodeId}" using its accumulated upstream context`}
+                    >
+                      {resumeInFlight === run.error.nodeId ? 'Resuming…' : '↻ Resume from here'}
+                    </Button>
+                  </div>
+                )}
+              </Banner>
+            </div>
           )}
 
-          {/* hub#2225: Tab bar — Steps timeline vs Executor Log audit trail. */}
+          {/* hub#2225: Tab bar — Steps timeline vs Executor Log audit trail.
+              Hand-rolled rather than <Tabs>: e2e specs (pipeline-failure,
+              pipeline-execution-log, pipeline-mega, pipelines) assert on
+              `run-replay-tab-steps` / `run-replay-tab-log` data-testids and
+              `aria-selected`, and <Tabs> exposes neither a per-item testid
+              nor a ref to attach one — it only accepts item id/label/icon/
+              badge/disabled. Classes below mirror <Tabs variant="underline">
+              exactly (see Tabs.tsx's variantItemClasses). */}
           <div
             role="tablist"
             aria-label="Run detail view"
-            style={{ display: 'flex', gap: 4, marginBottom: 12, borderBottom: `1px solid ${colors.border}` }}
+            className="mb-3 flex gap-1 border-b border-border"
             data-testid="run-replay-tabs"
           >
             {([
@@ -779,22 +721,17 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
               return (
                 <button
                   key={tab.id}
+                  type="button"
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
                   data-testid={`run-replay-tab-${tab.id}`}
-                  style={{
-                    fontFamily: 'inherit',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    padding: '6px 14px',
-                    border: 'none',
-                    background: 'transparent',
-                    color: active ? colors.textPrimary : colors.textTertiary,
-                    cursor: 'pointer',
-                    borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
-                    marginBottom: -1,
-                  }}
+                  className={cn(
+                    '-mb-px cursor-pointer rounded-none border-x-0 border-t-0 border-b-2 bg-transparent px-3.5 py-1.5 font-[inherit] text-[13px] font-semibold transition-colors',
+                    active
+                      ? 'border-primary text-text-primary'
+                      : 'border-transparent text-text-tertiary hover:text-text-primary',
+                  )}
                 >
                   {tab.label}
                 </button>
@@ -817,7 +754,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
               />
             </PipelineEditorServicesProvider>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', minHeight: 400, height: '60vh' }}>
+            <div className="flex h-[60vh] min-h-[400px] flex-col">
               <ExecutorLog
                 pipelineId={pipelineId}
                 runId={runId}
