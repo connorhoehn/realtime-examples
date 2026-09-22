@@ -55,6 +55,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-modules | 0.77.0: `inputs` declared on the lifecycle event schema, `workspace`/`produces` relations for leased step operations | `7dd9893a6e85abc380bf0c6400c57eb5b2eebf31` (gateway root + `src/package.json` `72edb902`; platform `0b3c245`) |
 | platform-api | tail `{ boxId }` signing, planner 90s cap + named stops; async planning, restart sweep, pane data (`label`, `startedAt`, `elapsedMs`, `costUsd`, `environment`, `artifacts[]`, `workItem?`), files stream, per-person day list; budget = bound not fault, later steps `skipped`; loops-by-person index rows | `558c49d`, `d315616`, `a5785a7`, `0b3c245`+ |
 | platform-api | work-graph projection of chat-command runs (org join), `pipeline-step` records, conversation anchor; leased step operations (`workspace` → terminal + `runs-in`, `produces`), run-anchored effort fallback "Agent loop · <instruction>"; reload-safe step numbers (`loopSteps` in run context) | `9dcafcc`, `0e67aeb`, `6ccb3d3`, `83e3db7` |
+| platform-api | `src/deck/`: `DeckSpec` + validator (uncited slides rejected), `renderPptx` (pptxgenjs 4.0.1, real `.pptx`), `renderSlideSvg`, `deck` step handler writing `type:'presentation'` rows to `crdt-documents` (`revisions[]`, `revisionSlides`, `revisionPreviews`) with bytes in the generalized blob store (`putBlob/getBlob`), `/deck` builtin (`deck-generate`), routes `GET /api/documents/:id/revisions{,/:rev/file,/:rev/slides/:slideId.svg}` | `4d63d50`, `5d9cd2a`, `b2ba4ff`, `bdb7471` |
 | ui-components | 2.341.0 `WorkComputePane` (+ `WorkActivityNodeDetail.compute`, `WorkActivityHeader.view/onViewChange/viewNote`), `RichChatComposer` modes/processes/hints/sendOptions/onShellCommand, `RisingParticles` working-state backdrop applied to `ChatLabShell`, the compute pane, `TailPane`, `ShellTerminal` | `4c6bf35f60904d1003b4cb0a3e1019aaae2f8ff8` |
 | aws-agentcore | workspace files endpoints on the internal router, mock writes a real `notes.md` | `145de868` |
 | realtime-examples `frontend/` | `/agent` command, `useAgentLoop`, lab mode (`?lab=<runId>`), `ChatLabPill`, planning state, chat column ≥340px; pins ui-components 2.340.0 + `@xterm/*` | `f08416c5`, `9f0d7df3` |
@@ -119,6 +120,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
-6. Meetings/agenda/deck skills: no `meeting`, `agenda` or `pptx` capability exists on the fleet; the
-   planner can name such steps but the devbox agent has no tool for them yet — the pane must say so
-   rather than invent output (see the "unavailable" state in the aws-agentcore prototype).
+6. Meetings/agenda skills: no `meeting` or `agenda` capability exists on the fleet; the planner can name
+   such steps but the devbox agent has no tool for them yet — the pane must say so rather than invent
+   output. The `deck` capability now exists (§10a); the loop planner still emits a `kind:'deck'` step as a
+   single agent node — the two-node expansion (draft `DeckSpec` → `deck` render) is the next platform item,
+   and the Documents page needs a read-only presentation view for `type:'presentation'` rows.
