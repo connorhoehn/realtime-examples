@@ -16,7 +16,7 @@ import {
   PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Banner, Button, Chip, PageHeader, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, Button, Card, Chip, PageHeader, PresenceAvatars, Switch, useToastOptional } from '@connorhoehn/ui-components';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { setRecordingExpiry } from '../hooks/useRecordingCards';
 import { useIdentityContext } from '../contexts/IdentityContext';
@@ -554,12 +554,13 @@ export function RecordingsPage() {
           }
           actions={
             <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 text-sm text-[var(--color-text-secondary)] cursor-pointer">
-                <input
-                  type="checkbox"
+              <label className="flex cursor-pointer items-center gap-2 text-sm text-text-secondary">
+                <Switch
                   checked={transcribePref}
-                  onChange={(e) => onToggleTranscribe(e.target.checked)}
-                  className="h-4 w-4 rounded border-[var(--color-border)]"
+                  onChange={onToggleTranscribe}
+                  size="sm"
+                  aria-label="Transcribe future calls"
+                  data-testid="transcribe-future-calls"
                 />
                 <span>Transcribe future calls</span>
               </label>
@@ -671,7 +672,7 @@ export function RecordingsPage() {
                   )}
                 </div>
               ) : (
-                <div className="rounded-lg border border-[var(--color-border)]">
+                <Card>
                   <RecordingMediaNotice
                     mediaState={shownMediaState}
                     composeStatus={composeStatus}
@@ -693,18 +694,19 @@ export function RecordingsPage() {
                     >
                       We&apos;ve stopped checking automatically — this is taking
                       longer than compose usually does.{' '}
-                      <button
-                        type="button"
+                      <Button
+                        variant="ghost"
+                        size="sm"
                         onClick={triggerUrlRefresh}
-                        className="underline text-accent-fg"
+                        data-testid="recording-check-again"
                       >
                         Check again
-                      </button>
+                      </Button>
                     </div>
                   )}
-                </div>
+                </Card>
               )}
-              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm flex flex-col gap-2">
+              <Card className="flex flex-col gap-2 px-4 py-3 text-sm">
                 <div className="flex items-center gap-2 flex-wrap">
                   {isDmLobby(selected.lobbyName) && (
                     <Chip tone="purple" size="sm" data-testid="recording-dm-badge">
@@ -801,7 +803,7 @@ export function RecordingsPage() {
                     URL refresh failed: {urlRefreshError} — retrying on next error
                   </div>
                 )}
-              </div>
+              </Card>
               {/* The panels' own "processing" state is a pulsing dot and a
                   sentence about long recordings taking minutes — both of
                   which keep implying work is under way. When we have given

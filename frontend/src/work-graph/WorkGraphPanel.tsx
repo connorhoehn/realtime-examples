@@ -176,8 +176,11 @@ function WorkGraphPanelBody({
       onOpenNode: openNode,
       onOpenPreview: openPreview,
       onAskTranscript: askInRecordings,
+      // Whose activity this is, so a pane's sharing clause is a fact. On your
+      // own graph you are reading what you shared, not what was shared with you.
+      ownedByViewer: parsed.personId === identity.userId,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, askInRecordings],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, askInRecordings, parsed.personId, identity.userId],
   );
 
   /**
@@ -398,6 +401,21 @@ function WorkGraphPanelBody({
     ...(person?.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
   }), [parsed.personId, person?.displayName, person?.avatarUrl]);
 
+  /**
+   * The clause beside the view switch, derived rather than asserted.
+   *
+   * It used to read "Shared work · newest first" on every panel, including
+   * your own — where nothing has been shared with you. Both halves are facts
+   * the host holds: whose graph this is, and that `buildWorkActivityPresentation`
+   * orders efforts by freshness descending. With no authorized effort yet there
+   * is no ordering to describe, so only the first half is said.
+   */
+  const activityViewNote = useMemo(() => {
+    const whose = parsed.personId === identity.userId ? 'Your work' : 'Shared work';
+    const efforts = graph.graph.activity?.efforts?.length ?? 0;
+    return efforts > 1 ? `${whose} · newest first` : whose;
+  }, [parsed.personId, identity.userId, graph.graph.activity]);
+
   const openLab = useCallback(() => setPanelView('lab'), [setPanelView]);
   const nodeCompute = useNodeCompute({
     api: graphApi,
@@ -513,7 +531,7 @@ function WorkGraphPanelBody({
         onClose={panelApi.close}
         view={panelView}
         onViewChange={setPanelView}
-        viewNote={panelView === 'lab' ? labViewNote(fleet.loops) : 'Shared work · newest first'}
+        viewNote={panelView === 'lab' ? labViewNote(fleet.loops) : activityViewNote}
         data-testid="work-activity-header"
       />
       <div ref={body} className="relative flex min-h-0 flex-1">

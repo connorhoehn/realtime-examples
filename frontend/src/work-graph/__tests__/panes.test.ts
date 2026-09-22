@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ASK_UNAVAILABLE_LABEL,
+  sharingClause,
   UNAVAILABLE_ASK,
   draftTranscriptQuestion,
   workActivityPaneDetail,
@@ -57,8 +58,10 @@ const edges = [
   edge({ id: 'e-work-terminal', fromId: 'work-144', toId: 'terminal' }),
 ];
 
+// The default reader is somebody else looking at this person's graph, which
+// is the case every "Shared with you" clause below is about.
 const pane = (target: ViewerWorkNode, extra: Partial<Parameters<typeof workActivityPaneDetail>[0]> = {}) =>
-  workActivityPaneDetail({ node: target, nodesById, edges, timezone: ZONE, ...extra });
+  workActivityPaneDetail({ node: target, nodesById, edges, timezone: ZONE, ownedByViewer: false, ...extra });
 
 describe('per-kind detail panes', () => {
   it('names the kind and the sharing state in the subtitle, and Running for a live process', () => {
@@ -221,7 +224,7 @@ describe('pane details reach the presentation through both adapter paths', () =>
         coverage: { from: '2026-09-21T00:00:00.000Z', through: '2026-09-21T14:45:00.000Z', complete: true },
       },
     };
-    const detail = workActivityData({ nodes, edges, v2, now: NOW, timezone: ZONE }).details.deck;
+    const detail = workActivityData({ nodes, edges, v2, now: NOW, timezone: ZONE, ownedByViewer: false }).details.deck;
     expect(detail.subtitle).toBe('Presentation · Shared with you');
     expect(detail.banner).toEqual({
       tone: 'info',
@@ -427,6 +430,7 @@ describe('the pane a meeting and a terminal open', () => {
       nodesById,
       edges,
       timezone: ZONE,
+      ownedByViewer: false,
       authorized: {
         nodeId: 'meeting',
         lines: ['08:30–09:00 · 30 min'],
@@ -526,5 +530,29 @@ describe('the question a transcript Ask starts from', () => {
     expect(draftTranscriptQuestion({ segments: [] })).toBe('What was decided here?');
     expect(draftTranscriptQuestion({ segments: [{ speaker: '', text: 'Release risks.' }] }))
       .toBe('What was decided about release risks?');
+  });
+});
+
+describe('the sharing clause', () => {
+  it('says "Yours" on your own graph rather than claiming somebody shared it with you', () => {
+    expect(sharingClause(deck, true)).toBe('Yours');
+    expect(pane(deck, { ownedByViewer: true }).subtitle).toBe('Document · Yours');
+  });
+
+  it('says nothing when the host did not say whose graph this is', () => {
+    expect(sharingClause(deck, undefined)).toBeUndefined();
+    expect(workActivityPaneDetail({ node: deck, nodesById, edges, timezone: ZONE }).subtitle).toBe('Document');
+  });
+
+  it('says nothing for a row the reader was only told exists', () => {
+    const hidden = { ...deck, disclosure: 'existence' as const };
+    expect(sharingClause(hidden, false)).toBeUndefined();
+  });
+
+  it('carries the same clause onto a terminal footer instead of a fixed "Shared"', () => {
+    expect(pane(terminal, { ownedByViewer: true }).footer)
+      .toEqual({ label: 'Cloud session · 09:15', note: 'Yours' });
+    expect(workActivityPaneDetail({ node: terminal, nodesById, edges, timezone: ZONE }).footer)
+      .toEqual({ label: 'Cloud session · 09:15' });
   });
 });

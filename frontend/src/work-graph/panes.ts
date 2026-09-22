@@ -136,6 +136,25 @@ function leadingTimeRange(lines: readonly string[] | undefined): string | undefi
   return undefined;
 }
 
+/**
+ * "Yours" / "Shared with you", or nothing.
+ *
+ * Both halves are facts the host holds: whose activity this is, and whether the
+ * server disclosed the node beyond its bare existence. An existence-only row
+ * has not been shared with the reader in any useful sense — they have been told
+ * it is there — so it gets no clause rather than a claim about access it does
+ * not have. An undefined owner means the host did not say, and a pane must not
+ * decide that on its behalf.
+ */
+export function sharingClause(
+  node: ViewerWorkNode,
+  ownedByViewer: boolean | undefined,
+): string | undefined {
+  if (ownedByViewer === undefined) return undefined;
+  if (ownedByViewer) return 'Yours';
+  return node.disclosure === 'existence' ? undefined : 'Shared with you';
+}
+
 function isRunNode(node: ViewerWorkNode): boolean {
   return node.kind === 'agent' || node.kind === 'run';
 }
@@ -304,6 +323,15 @@ export interface WorkActivityPaneInput {
   timezone: string;
   /** v2 tool list for this node; absent on the v1 path. */
   tools?: readonly string[];
+  /**
+   * Whether the reader is the person whose activity this is.
+   *
+   * The sharing clause used to be the literal "Shared with you" on every pane,
+   * which is false on your OWN graph — where you are reading what you shared,
+   * not what someone shared with you. Undefined means the host did not say, and
+   * then the clause is omitted rather than guessed.
+   */
+  ownedByViewer?: boolean;
   artifact?: ArtifactState;
   authorized?: AuthorizedPaneDetail;
   /**
@@ -540,9 +568,10 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   // "Updated 16:47 · Shared" line that the design does not have and that told
   // the reader nothing they had asked for.
   const sessionStarted = timeOfDay(node.startedAt, timezone);
+  const sharing = sharingClause(node, input.ownedByViewer);
   const footer = authorized?.footer
     ?? (node.kind === 'terminal' && sessionStarted
-      ? { label: `Cloud session · ${sessionStarted}`, note: 'Shared' }
+      ? { label: `Cloud session · ${sessionStarted}`, ...(sharing ? { note: sharing } : {}) }
       : undefined);
 
   return {
@@ -561,9 +590,10 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     ...(footer ? { footer } : {}),
     banner: workActivityBanner(node, input.artifact, timezone, authorized),
     // A run is named by its agent; everything else by what kind of thing it is.
-    subtitle: `${agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind)} · ${
-      isProcess && isLive(node) ? 'Running' : node.status === 'error' ? 'Failed' : 'Shared with you'
-    }`,
+    subtitle: [
+      agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind),
+      isProcess && isLive(node) ? 'Running' : node.status === 'error' ? 'Failed' : sharingClause(node, input.ownedByViewer),
+    ].filter((part): part is string => !!part).join(' · '),
     ...(Object.keys(sections).length > 0 ? { sections } : {}),
     ...(actions.length > 0 ? { actions } : {}),
     ...(isTranscript || authorized?.transcript

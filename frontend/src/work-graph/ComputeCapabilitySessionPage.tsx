@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { Banner, Button, Card, CardHeader, Inline, SectionLabel, Stack } from '@connorhoehn/ui-components';
+import { Banner, Button, Card, CardHeader, Chip, Inline, SectionLabel, Stack, StatusPill } from '@connorhoehn/ui-components';
 import { ChatSidePanelFrame } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../utils/platformApi';
@@ -122,11 +122,16 @@ export function ComputeCapabilitySessionView({
               <CardHeader title="Approved compute capability" subtitle={`Expires ${session.expiresAt}`} />
               <Stack gap="xs">
                 <SectionLabel>Capability</SectionLabel>
-                <span>{session.capability}</span>
+                <Chip tone="info" size="sm" data-testid="compute-session-capability">{session.capability}</Chip>
               </Stack>
               <Stack gap="xs" aria-live="polite">
                 <SectionLabel>Status</SectionLabel>
-                <span>{status ?? 'Ready'}</span>
+                <StatusPill
+                  state={status ? 'pending' : 'success'}
+                  label={status ?? 'Ready'}
+                  size="sm"
+                  data-testid="compute-session-status"
+                />
               </Stack>
               {actionError && (
                 <Banner variant="error">The compute action could not be completed.</Banner>

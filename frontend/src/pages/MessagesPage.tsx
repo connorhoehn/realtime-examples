@@ -72,6 +72,7 @@ import { useAgentLoop } from '../hooks/useAgentLoop';
 import { useAgentLoopFleet } from '../work-graph/agentLoopFleet';
 import { composerProcessesOf, composerSendOptionsFor, instructableLoop } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
+import { ChatColumnSurface } from '../components/social/ChatColumnSurface';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
   ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
@@ -3738,6 +3739,13 @@ function MessagesPageBody() {
                       data-testid="chat-lab-shell"
                     />
                   ) : (
+                  /* The chat column's backdrop is decided in ONE place, and
+                     this is it: both halves of the column — the message list
+                     and the composer it carries — are inside the wrapper, so
+                     the agreed dark particle surface for Agent and Terminal
+                     mode lands as a swap here rather than a hunt through this
+                     file. See ChatColumnSurface. */
+                  <ChatColumnSurface mode={composerMode} working={!!instructableRunId}>
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and
@@ -4016,6 +4024,7 @@ function MessagesPageBody() {
                       </div>
                     }
                   />
+                  </ChatColumnSurface>
                   )}
                   <ConfirmDialog
                     open={renameSlug !== null}
@@ -4109,17 +4118,13 @@ function MessagesPageBody() {
           )}
           </div>
         ) : (
-          <div
-            className="flex h-full flex-col items-center justify-center gap-2 text-text-tertiary"
-            data-testid="dm-empty-state"
-          >
-            <span className="text-3xl" aria-hidden>💬</span>
-            {/* A link that opens nothing has to say so — silence here reads
-                as a broken page rather than a refused destination. */}
-            <p className="m-0 text-sm">
-              {linkRefusal ?? 'Pick a conversation, or start a new one.'}
-            </p>
-          </div>
+          /* A link that opens nothing has to say so — silence here reads as a
+             broken page rather than a refused destination. */
+          <EmptyState
+            icon={<span className="text-3xl" aria-hidden="true">💬</span>}
+            title={linkRefusal ?? 'Pick a conversation, or start a new one.'}
+            testId="dm-empty-state"
+          />
         )}
       </section>
 

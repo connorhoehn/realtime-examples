@@ -74,7 +74,7 @@ import {
 // defined nowhere, so it painted with the browser default. The primitive also
 // already owns `indeterminate`, which is a DOM property rather than an
 // attribute and therefore cannot be set from JSX at all.
-import { Checkbox } from '@connorhoehn/ui-components';
+import { Card, Checkbox } from '@connorhoehn/ui-components';
 import { NewDocumentModal, type DocumentShape } from '@connorhoehn/ui-components/doc-editor';
 import { identityToColor } from '../../utils/identity';
 import {
@@ -775,7 +775,7 @@ export default function DocumentListPage({
           onAction={() => setQuery('')}
         />
       ) : (
-        <div className="overflow-x-auto rounded-lg border border-border">
+        <Card className="overflow-x-auto">
           <Table data-testid="document-table" aria-label="Documents">
             <TableHead>
               <TableRow>
@@ -1003,14 +1003,16 @@ export default function DocumentListPage({
               })}
             </TableBody>
           </Table>
-        </div>
+        </Card>
       )}
 
       {/* Pagination controls */}
       {visibleDocs.length > DOCS_PER_PAGE && (
-        <div
+        <Inline
+          gap="md"
+          justify="center"
           data-testid="pagination-controls"
-          className="mt-4 flex items-center justify-center gap-3 border-t border-border pt-3"
+          className="mt-4 border-t border-border pt-3"
         >
           <Button
             data-testid="pagination-prev"
@@ -1036,7 +1038,7 @@ export default function DocumentListPage({
           >
             Next
           </Button>
-        </div>
+        </Inline>
       )}
 
       {/* New document modal */}

@@ -103,6 +103,12 @@ export interface WorkActivityDataInput {
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
   /** Opens the recording a transcript came from, with a question drafted. */
   onAskTranscript?(nodeId: string, question: string): void;
+  /**
+   * Whether the reader is the person whose activity this is. Threaded to every
+   * pane so the sharing clause is a fact rather than a fixed string; omitted,
+   * the panes say nothing about sharing at all.
+   */
+  ownedByViewer?: boolean;
 }
 
 export interface WorkActivityData {
@@ -640,6 +646,7 @@ function v2Data(
         nodesById,
         edges: input.edges,
         timezone,
+        ...(input.ownedByViewer !== undefined ? { ownedByViewer: input.ownedByViewer } : {}),
         ...(source?.tools ? { tools: source.tools } : {}),
         ...(base.artifact
           ? {
@@ -816,6 +823,7 @@ function v1Data(input: WorkActivityDataInput): WorkActivityData {
         nodesById,
         edges: input.edges,
         timezone,
+        ...(input.ownedByViewer !== undefined ? { ownedByViewer: input.ownedByViewer } : {}),
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
         reversedEdgeIds: new Set(input.edges
           .filter((edge) => REVERSED_RELATIONS.has(edge.relation))
