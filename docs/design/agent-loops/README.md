@@ -656,6 +656,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
     (item 34). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
     composite (in progress).
+    `components/shared/` is now down to `IconPicker.tsx` (library re-export), `ShortcutsHelp.tsx` (thin `sections`
+    wrapper) and two text helpers: `Chart.tsx`, `TagEditor.tsx` and the `ToastProvider.tsx` shim were deleted for the
+    library's (`b932854c`, `355ac030`, `eefcdd52`).
 30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
     render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
