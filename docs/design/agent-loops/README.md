@@ -99,6 +99,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` round 4 | pin 2.345.0; `/documents/:id` opens `PresentationEditor` for the creator and `PresentationView` for others (`deckApi.ts`: debounced preview, save as vN, spec, download); "New document → Presentation" drafts through `/api/deck/fixture` first (Blank · From a transcript · From a project document) and says when the model did not write the slides; `/deck` gains the conversation's recording picker and a private `--preview` card whose "Save as document" is the only path to a stored deck; explorer rows read `v2 · 7 slides`; the `#` glyph is an `Avatar glyph`; artifact pane: a refused `view-document` exchange now toasts, "Preview unavailable" split into loading vs no-bytes, slide fetches 32 → 10 | `90c460ed`, `3fa87e6a` |
 | platform-api | `locateTarget`: one person on two day partitions resolves to the newest day (the deck node lived on 09-21 and 09-22, so "Open presentation" 404'd as "ambiguous"); two people on one id still discloses nothing | `3295f83` |
 | realtime-examples | seed: the Planning sync recording is listable (`lobbyName dm:dev-connor:dev-frank`, participant fan-out rows), demo decks forced to the light `product` theme (`#FFFFFF` / `#6D4AFF`) | `5eda7228` |
+| platform-api | recordings compose state: every projected attribute aliased (`segments` is a DynamoDB reserved word), failed joins logged with ids; plain `GET /api/recordings` reports `transcriptStatus: 'ready'` for the seeded recording | `855f0f6` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -274,6 +275,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   live app (`evidence/live-pane-artifact-real-slide-2026-09-22.png`; live check `preview in pane 1`, revisions back to
   v1 | v2 | v3 · Generating), one residual empty console error to chase.
 
+- **Loop `72b7b81c` pass 3 (03:41):** editor, quick preview and fixture skill verified earlier tonight; the two open
+  items on the ppt card (seed writing slides without inline SVG; ellipse preview frame) are in progress with their
+  agents; the recordings list fix landed, so the transcript picker now has the seeded Planning sync.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -318,9 +323,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `work-graph.document.lifecycle.v1` producer for presentation rows it writes (realtime-modules bump + re-pins, in
     progress).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
-21. ~~Seeded recording not listed~~ — closed for the DM lobby (`5eda7228`); plain `GET /api/recordings` still reports
-    `transcriptStatus` undefined because a `ProjectionExpression` uses the reserved word `segments` (platform fix in
-    progress).
+21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
 23. The `--force` re-render at 03:45 wrote the seeded deck's slides back without inline `svg`, so the pane honestly
     reads "This image is no longer stored. The revision itself is intact — reopen the deck to render it again."
     (round 4's copy) — seed fix in progress; the platform write path is correct.
