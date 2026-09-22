@@ -544,8 +544,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `MentionDropdown` 9, `PipelineCanvas` 6, `PaletteRail` 6, `NodeSummary` 6, `Panel` 6, `CodeEditor` 5 …) and the
     07:20 singleton pass only renamed a few into constants (not accepted). Also found: `pipelines/ui/Button.tsx` and
     `IconButton.tsx` are local duplicates of the library's. Three sweeps in flight (canvas trio; mention dropdown +
-    lists; canvas host + toolbar + chat strip + the ui/Button prune); `MyMentionsPanel`/`Panel`/`shared/*` swap after
-    the 2.353.0 re-pin lands — and — the next campaign,
+    lists; canvas host + toolbar + chat strip + the ui/Button prune). Landed: `MentionDropdown` → library re-export
+    (`6c71c41f`), `TaskList` (`c8ac09e3`), `SectionList` (`12a69e4a`), the decisions select arrow into `index.css`
+    (`17dc3de5`); `MyMentionsPanel`/`shared/*` swaps are in flight now the pin is in; `ui/Panel.tsx` waits for
+    2.354.0's floating `Drawer` guard — and — the next campaign,
     started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
     5 `<textarea>` → 4 after the first batch (`IncomingCallToast`, `RoomsPage`, `TagEditor` → `Chip onRemove`,
     `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch landed (`PipelineEditorPage`
