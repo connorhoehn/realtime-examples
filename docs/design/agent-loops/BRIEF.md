@@ -394,6 +394,11 @@ raises particle count/speed and enables hover parallax; reduced motion = instant
 Host (§5 follow-up): MessagesPage wraps message list + composer in `ChatColumnBackdrop` keyed on the
 composer's controlled `mode`, and keeps `mode` per conversation in the workspace store.
 
+As built (user, 2026-09-22 ~07:05): backdrop is the chat box only — `ChatColumnSurface`
+(`frontend/src/components/social/ChatColumnSurface.tsx`) now wraps just the composer node passed as
+`ChatPanel`'s `composer` prop, not the message list. Agent/Terminal darkens the compose box alone;
+the transcript stays the ordinary light surface in every mode.
+
 ## 12. Presentation document type: preview, fixture, edit (loop 72b7b81c, 2026-09-21 22:20)
 
 User: "make sure the ppt detail card in the activity pipeline node view actually works and there is a

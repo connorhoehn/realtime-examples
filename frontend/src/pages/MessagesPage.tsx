@@ -3859,12 +3859,11 @@ function MessagesPageBody() {
                     />
                   ) : (
                   /* The chat column's backdrop is decided in ONE place, and
-                     this is it: both halves of the column — the message list
-                     and the composer it carries — are inside the wrapper, so
-                     Agent and Terminal mode crossfade the WHOLE column onto
-                     the dark particle surface, not just the composer. See
-                     ChatColumnSurface. */
-                  <ChatColumnSurface mode={composerMode} working={conversationWorking}>
+                     this is it: the wrapper sits around the composer ONLY (see
+                     the `composer` prop below), so Agent and Terminal mode
+                     crossfade just the compose box onto the dark particle
+                     surface — the transcript above stays the ordinary light
+                     surface in every mode. See ChatColumnSurface. */
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and
@@ -4016,6 +4015,7 @@ function MessagesPageBody() {
                       setForwardingMessage(m);
                     }}
                     composer={
+                      <ChatColumnSurface mode={composerMode} working={conversationWorking}>
                       <div className="flex flex-col gap-1.5">
                         {replyTo && (
                           <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
@@ -4145,9 +4145,9 @@ function MessagesPageBody() {
                           ) : undefined}
                         />
                       </div>
+                      </ChatColumnSurface>
                     }
                   />
-                  </ChatColumnSurface>
                   )}
                   {/* The app's own viewer for a `/deck --preview` slide. The
                       bytes are markup the server rendered and handed back in

@@ -1,20 +1,23 @@
 // frontend/src/components/social/ChatColumnSurface.tsx
 //
-// THE ONE PLACE THE CHAT COLUMN'S BACKDROP IS DECIDED.
+// THE ONE PLACE THE COMPOSE BOX'S BACKDROP IS DECIDED.
 //
 // Switching the composer to Agent or Terminal changes what Enter does: the
 // message stops being a message and becomes an instruction to something that
-// goes away and works. The column says so — it crossfades to the near-black
-// console surface with the WebGL star field drifting behind the transcript,
-// and back again when the mode returns to Chat.
+// goes away and works. The compose box says so — it crossfades to the
+// near-black console surface with the WebGL star field drifting behind it,
+// and back again when the mode returns to Chat. The transcript above it is
+// unaffected: it stays the ordinary light surface in every mode, because a
+// message you are reading does not become an instruction just because the
+// box below it did.
 //
 // All of that lives in `ChatColumnBackdrop` (ui-components 2.343.0), which
 // carries `data-theme="dark"` plus `.uic-chat-console` over the subtree so
-// every composite in the column resolves to its night tokens without a single
+// every composite inside resolves to its night tokens without a single
 // component change. This file stays because it is the seam the page wraps
-// both halves of the column with — the message list AND the composer — and
-// because the host's own `working` rule is decided here rather than inside a
-// 4,000-line page.
+// ONLY the composer's node with (MessagesPage's `composer={…}` prop to
+// ChatPanel, not the panel itself) — and because the host's own `working`
+// rule is decided here rather than inside a 4,000-line page.
 
 import type { ReactNode } from 'react';
 import { ChatColumnBackdrop } from '@connorhoehn/ui-components';
@@ -26,6 +29,7 @@ export interface ChatColumnSurfaceProps {
   mode: ChatColumnMode;
   /** Whether a loop this conversation started is working right now. */
   working: boolean;
+  /** The composer's own node — QuoteBlock/Banner/RichChatSurface, not the transcript. */
   children: ReactNode;
 }
 
@@ -39,12 +43,13 @@ export function ChatColumnSurface({ mode, working, children }: ChatColumnSurface
     <ChatColumnBackdrop
       mode={mode}
       working={working}
-      // `h-full`, not just `flex-1`: the slot this column sits in is a plain
-      // block, so flex growth does nothing there and the box was only as tall
-      // as the transcript. That was invisible while this wrapper painted
-      // nothing; the moment it paints, a column that stops two thirds of the
-      // way down with white underneath reads as a broken build.
-      className="h-full min-h-0 flex-1"
+      // `shrink-0`, not `h-full flex-1`: this wraps the compose box now, not
+      // the column, so it sizes to its own content instead of stretching to
+      // fill the slot underneath it. `rounded-lg overflow-hidden` matches
+      // RichChatComposer's own frame (its `chat-composer` div is `rounded-lg`
+      // too) so the console backdrop's particle field is clipped to the same
+      // rounded box rather than showing hard square corners past it.
+      className="shrink-0 rounded-lg overflow-hidden"
       data-testid="chat-column-surface"
     >
       {children}

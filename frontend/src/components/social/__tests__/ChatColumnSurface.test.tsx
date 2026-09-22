@@ -19,7 +19,7 @@ describe('the chat column backdrop follows the composer mode', () => {
     expect(screen.getByText('transcript')).toBeInTheDocument();
   });
 
-  it.each(['agent', 'terminal'] as const)('turns the whole column into the console in %s mode', (mode) => {
+  it.each(['agent', 'terminal'] as const)('turns the compose box into the console in %s mode', (mode) => {
     render(<ChatColumnSurface mode={mode} working={false}><p>transcript</p></ChatColumnSurface>);
 
     expect(surface()).toHaveAttribute('data-mode', mode);
@@ -53,12 +53,18 @@ describe('the chat column backdrop follows the composer mode', () => {
     expect(surface()).not.toHaveAttribute('data-theme');
   });
 
-  it('fills the slot it sits in rather than only the height of the transcript', () => {
-    // The slot is a plain block, so `flex-1` alone grows nothing there. It did
-    // not matter while this wrapper painted nothing; it is the difference
-    // between a console and a dark box with white under it now that it does.
+  it('sizes to the compose box rather than stretching to fill the column', () => {
+    // This wraps the composer now, not the transcript+composer column — it
+    // should hug its own content, not grow to fill whatever slot it sits in.
     render(<ChatColumnSurface mode="agent" working={false}><p>transcript</p></ChatColumnSurface>);
-    expect(surface().className).toContain('h-full');
+    expect(surface().className).toContain('shrink-0');
+    expect(surface().className).not.toContain('h-full');
+  });
+
+  it('clips its console field to the composer\'s own rounded frame', () => {
+    render(<ChatColumnSurface mode="agent" working={false}><p>transcript</p></ChatColumnSurface>);
+    expect(surface().className).toContain('rounded-lg');
+    expect(surface().className).toContain('overflow-hidden');
   });
 
   it('knows which modes are the dark ones', () => {
