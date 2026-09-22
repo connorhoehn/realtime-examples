@@ -287,6 +287,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   workspace (`members: 5, kinds ['run','terminal']`); the produced deck's `document` node still does not appear
   (item 19 stays open pending confirmation that the image carried `6a47bd1` and that the lifecycle emit fires).
 
+- **Fifteenth/sixteenth runs (04:50, image on realtime-modules 0.78.0):** loops frame run + steps + workspace
+  (`members: 6, kinds ['run','terminal']`); still no `document` node and zero `work-graph.document` outbox publishes on
+  the pod — the deck's lifecycle emit is not firing on the live path (item 19 reopened; with the projection agent).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -326,8 +330,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
-19. ~~No `document`/`terminal` node for the produced deck and workspace~~ — workspace `465852b`; document via
-    realtime-modules 0.78.0 + platform `3f04dd9`/`6a47bd1` (verification loop running after the image rebuild).
+19. Workspace `terminal` node framed (`465852b`, verified). The produced deck's `document` node still does not reach
+    the graph: no `work-graph.document.lifecycle.v1` publish is observed on the live pod (emit hook or image, in
+    progress).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
 23. ~~Seeded slides without inline `svg`~~ — a platform restart mid-`--force`; the seed retries and self-heals
