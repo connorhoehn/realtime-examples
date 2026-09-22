@@ -283,6 +283,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   items on the ppt card (seed writing slides without inline SVG; ellipse preview frame) are in progress with their
   agents; the recordings list fix landed, so the transcript picker now has the seeded Planning sync.
 
+- **Fourteenth run (04:20, image rebuilt on realtime-modules 0.78.0):** the loop's effort now frames the devbox
+  workspace (`members: 5, kinds ['run','terminal']`); the produced deck's `document` node still does not appear
+  (item 19 stays open pending confirmation that the image carried `6a47bd1` and that the lifecycle emit fires).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
