@@ -3,24 +3,26 @@
 // Read-mode renderer for checklist documents: optional rich-text intro,
 // a completion bar, and the item list with reader-side checkboxes.
 //
-// Styling: `Checkbox` + `ProgressBar` composites from ui-components,
-// Tailwind v4 token classes everywhere else — no inline `style={{...}}`,
-// matching the ReaderSectionCard migration pattern (3bce8b72).
+// Styling: `Checkbox`, `ProgressBar` and `EmptyState` composites from
+// ui-components, Tailwind v4 token classes everywhere else — no inline
+// `style={{...}}`, matching the ReaderSectionCard migration pattern
+// (3bce8b72).
 //
-// The done-count / percent label row stays hand-written text (not
-// `ProgressBar`'s own built-in label) because the original colors the
-// percentage green only once every item is done, and `ProgressBar` always
-// renders its ratio/percent side in the same neutral tone — using its
-// built-in label would drop that signal. `EmptyState` was considered for
-// "No items." but its smallest size still reserves a minimum block height
-// and a glyph, which would change this compact section's layout; the
-// original is a single italic line, so it stays plain text with token
-// classes rather than reaching for a composite that doesn't fit.
+// Both of the reasons this file used to hand-write things closed in 2.352.0:
+//   - The done-count / percent row was written out because the percentage
+//     turns green only once every item is done, and `ProgressBar` painted
+//     its readout in one neutral tone at every value. `completeTone` now
+//     switches the fill AND the readout at 100%, and `valueLabel` carries
+//     the percentage, so the bar renders its own label row.
+//   - "No items." was a plain italic line because `EmptyState`'s smallest
+//     size still reserved a block height and a glyph, which would have
+//     pushed this compact section down the page. `density="compact"` is
+//     that single quiet line.
 
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Checkbox, ProgressBar, Inline } from '@connorhoehn/ui-components';
+import { Checkbox, EmptyState, ProgressBar, Inline } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -40,7 +42,6 @@ export default function ChecklistReaderRenderer({
   const total = items.length;
   const doneCount = items.filter(i => i.status === 'done').length;
   const pct = total > 0 ? Math.round((doneCount / total) * 100) : 0;
-  const complete = pct === 100;
 
   return (
     <div>
@@ -58,23 +59,22 @@ export default function ChecklistReaderRenderer({
       )}
 
       {total > 0 && (
-        <div className="mb-2.5">
-          <div className="flex justify-between mb-1">
-            <span className="text-[11px] font-semibold text-text-secondary">{doneCount} / {total} done</span>
-            <span className={cn('text-[11px] font-semibold', complete ? 'text-success-fg' : 'text-text-secondary')}>{pct}%</span>
-          </div>
-          <ProgressBar
-            value={doneCount}
-            max={total}
-            size="sm"
-            color={complete ? 'var(--color-success)' : 'var(--color-info)'}
-            aria-label="Checklist progress"
-          />
-        </div>
+        <ProgressBar
+          value={doneCount}
+          max={total}
+          size="sm"
+          color="var(--color-info)"
+          completeTone="success"
+          label={`${doneCount} / ${total} done`}
+          valueLabel={`${pct}%`}
+          labelClassName="text-[11px] font-semibold text-text-secondary"
+          className="mb-2.5"
+          aria-label="Checklist progress"
+        />
       )}
 
       {total === 0 ? (
-        <div className="text-text-tertiary italic text-[13px]">No items.</div>
+        <EmptyState title="No items." density="compact" />
       ) : (
         <div>
           {items.map((item: TaskItem) => {
