@@ -542,14 +542,15 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `renderers/decisions/DecisionsReaderRenderer.tsx`, `renderers/link-block/LinkBlockEditorRenderer.tsx`;
+    `TextCursorEditor.tsx` + the `components/ui/*` / `pipelines/shared/*` prune; `DecisionsReaderRenderer.tsx`
+    (`69bfec2c`), `LinkBlockEditorRenderer.tsx` (`000f9f8a`),
     `nodes/RetryPolicyEditor.tsx` (`5a61c31e`), `ErrorPanel.tsx` (`27fadf6f`), `doc-editor/SectionBlock.tsx`
     (`7b7bcef4`, its hand-rolled `AvatarStack` deleted for `PresenceAvatars`), `doc-editor/SectionComments.tsx`
     (`3ee32e99`),
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 42 files. Library gap added to the 2.352.0 batch: the library's own
+    done — 44 files. Library gap added to the 2.352.0 batch: the library's own
     `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
     override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
@@ -613,6 +614,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `speakerId`; the host backfills from `speakerLabel` (+ a regression test), and the library helper is being made
     tolerant in 2.352.0. The same commit makes `view-document` drilldowns refuse a path without a document id and carry
     the tab's `?as=`; the root cause of the bare `/documents` path (which node, which platform branch) is being traced.
+    (e) closed by `f20b5653`: the editor's source search only ever queried documents; it now merges `useDeckRecordings`
+    (the recording lists under its participants' names — the seed's "Planning sync" label lives only on the work-graph
+    node). (d) could not be reproduced after a clean Vite restart: `vite.config.ts` already dedupes `yjs`/`y-protocols`
+    /`lib0` and pre-bundles them; one `yjs.js` request per load, no warning — treated as a stale `.vite` cache.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
