@@ -141,6 +141,26 @@ export interface AgentNodeData {
   maxTurns?: number;
   /** Wall-clock ceiling for the whole step. Default AGENT_DEFAULT_TIMEOUT_MS. */
   timeoutMs?: number;
+  /**
+   * Which agent runtime executes the step.
+   *
+   *   'local'  (default) — ClaudeCodeAgentClient: `claude -p` in this pod.
+   *   'devbox'           — DevboxAgentClient: an agent-core microVM session
+   *                        reached through the middleware's internal HMAC
+   *                        router, shared by every devbox step of the run.
+   *
+   * Absent means 'local', so every definition written before the devbox
+   * runtime existed keeps running exactly as it did. Mirrors
+   * `platform-api/src/pipeline/agent/types.ts`'s `AgentNodeData.runtime`.
+   */
+  runtime?: 'local' | 'devbox';
+  /**
+   * Devbox only. The loop stops with `stopReason: 'budget'` once the
+   * session's reported context reaches this many tokens. Without one the
+   * loop is bounded only by maxTurns and timeoutMs. Mirrors
+   * `platform-api/src/pipeline/agent/types.ts`'s `AgentNodeData.contextBudgetTokens`.
+   */
+  contextBudgetTokens?: number;
 }
 
 /** One tool invocation inside an agent loop, as persisted on the step output. */
@@ -162,7 +182,9 @@ export type AgentStopReason =
   | 'max_turns'
   | 'timeout'
   | 'error'
-  | 'cancelled';
+  | 'cancelled'
+  /** The devbox session's context reached `contextBudgetTokens`. */
+  | 'budget';
 
 /** `step.output` shape for an `agent` node. */
 export interface AgentStepOutput {
@@ -176,6 +198,10 @@ export interface AgentStepOutput {
   stopReason: AgentStopReason;
   /** True when the step ran with no tools allowed (see `allowedTools`). */
   toolless: boolean;
+  /** Which runtime ran the step. Mirrors `AgentNodeData.runtime`, resolved. */
+  runtime: 'local' | 'devbox';
+  /** The ceiling `contextTokens` was compared against, when there was one (devbox only). */
+  contextBudgetTokens?: number;
 }
 
 export type TransformType = 'jsonpath' | 'template' | 'javascript';

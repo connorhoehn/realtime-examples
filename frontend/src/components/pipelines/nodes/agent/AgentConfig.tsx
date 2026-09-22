@@ -32,9 +32,16 @@
 // ui-components form composites + Tailwind token classes, following
 // TriggerConfig (9cbd0472) and LLMConfig. `AgentNodeData` (types/pipeline.ts)
 // is the field vocabulary here — model, prompt, systemPrompt, allowedTools,
-// maxTurns, timeoutMs. No `runtime` / `contextBudgetTokens` fields exist on
-// it (those belong to the unrelated chat agent-loop feature), so none are
-// rendered here.
+// maxTurns, timeoutMs, runtime, contextBudgetTokens.
+//
+// `runtime` / `contextBudgetTokens` were added for the chat agent-loop
+// feature (`docs/design/agent-loops/BRIEF.md` §2-3): its generated
+// `chat-agent-loop` pipeline writes `runtime: 'devbox'` and a
+// `contextBudgetTokens` (parsed from a trailing `200k`-style token on the
+// `/agent` command) onto its agent nodes. Absent `runtime` means 'local',
+// so every node written before this existed keeps its byte-identical
+// definition — clearing back to Local removes both keys rather than
+// writing `runtime: 'local'` explicitly.
 
 import { useState } from 'react';
 import {
@@ -104,18 +111,40 @@ const VARIABLES = [
   'context.requestedByName',
 ];
 
+const RUNTIMES = [
+  { value: 'local', label: 'Local' },
+  { value: 'devbox', label: 'Devbox' },
+] as const;
+
+/** `200000 → '200k'`; anything under 1000 tokens is shown as-is. */
+function formatTokensK(n: number): string {
+  return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+}
+
 export default function AgentConfig({ data, onChange }: AgentConfigProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const promptMissing = !data.prompt?.trim();
   const allowedTools = data.allowedTools ?? [];
   const toolless = allowedTools.length === 0;
+  const isDevbox = data.runtime === 'devbox';
 
   const toggleTool = (name: string) => {
     const next = allowedTools.includes(name)
       ? allowedTools.filter((t) => t !== name)
       : [...allowedTools, name];
     onChange({ allowedTools: next });
+  };
+
+  const setRuntime = (next: 'local' | 'devbox') => {
+    // Clearing back to Local removes both keys — `runtime` (absent means
+    // local) and `contextBudgetTokens` (devbox-only) — so a definition that
+    // never used the devbox runtime stays byte-identical.
+    onChange(
+      next === 'local'
+        ? { runtime: undefined, contextBudgetTokens: undefined }
+        : { runtime: 'devbox' },
+    );
   };
 
   return (
@@ -245,6 +274,55 @@ export default function AgentConfig({ data, onChange }: AgentConfigProps) {
 
         {advancedOpen && (
           <Stack gap="md" className="mt-2">
+            <div>
+              <FormField
+                label="Runtime"
+                hint="Devbox runs the loop in an agent-core microVM session shared by every devbox step of the run, instead of `claude -p` in this pod."
+              >
+                {(wiring) => (
+                  <Select
+                    {...wiring}
+                    value={data.runtime ?? 'local'}
+                    onChange={(e) => setRuntime(e.target.value as 'local' | 'devbox')}
+                    options={RUNTIMES.map((r) => ({ value: r.value, label: r.label }))}
+                  />
+                )}
+              </FormField>
+            </div>
+
+            {isDevbox && (
+              <div>
+                <FormField label="Context budget (tokens)">
+                  {(wiring) => (
+                    <NumberInput
+                      {...wiring}
+                      value={data.contextBudgetTokens}
+                      onChange={(v) => onChange({ contextBudgetTokens: v })}
+                      onClear={() => onChange({ contextBudgetTokens: undefined })}
+                      min={1}
+                      step={1000}
+                      placeholder="e.g. 200000"
+                    />
+                  )}
+                </FormField>
+                {/*
+                  Standalone hint, not FormField's `hint` prop, for the same
+                  reason Max turns' hint below is standalone: the pinned
+                  ui-components (2.349.0) types `hint` as `string`-only and
+                  this copy needs the live `k`-shorthand value, which isn't
+                  known until data.contextBudgetTokens is read.
+                */}
+                <div className="mt-1 text-[11px] text-neutral">
+                  Devbox only. The loop stops with <code>stopReason: 'budget'</code> once the
+                  session's reported context reaches this many tokens
+                  {data.contextBudgetTokens
+                    ? ` (${formatTokensK(data.contextBudgetTokens)}).`
+                    : '.'}{' '}
+                  Without one the loop is bounded only by Max turns and Timeout.
+                </div>
+              </div>
+            )}
+
             <div>
               <FormField label="Max turns">
                 {(wiring) => (

@@ -166,6 +166,64 @@ describe('AgentConfig — bounds', () => {
   });
 });
 
+describe('AgentConfig — runtime and context budget', () => {
+  it('defaults to Local and hides the context budget field', () => {
+    const { getByText, getByLabelText, queryByLabelText } = render(
+      <AgentConfig data={baseData()} onChange={vi.fn()} />,
+    );
+    fireEvent.click(getByText(/Advanced/));
+    expect((getByLabelText('Runtime') as HTMLSelectElement).value).toBe('local');
+    expect(queryByLabelText('Context budget (tokens)')).toBeNull();
+  });
+
+  it('switching to Devbox reveals the context budget field', () => {
+    const onChange = vi.fn();
+    const { getByText, getByLabelText, rerender } = render(
+      <AgentConfig data={baseData()} onChange={onChange} />,
+    );
+    fireEvent.click(getByText(/Advanced/));
+    fireEvent.change(getByLabelText('Runtime'), { target: { value: 'devbox' } });
+    expect(onChange).toHaveBeenCalledWith({ runtime: 'devbox' });
+
+    rerender(<AgentConfig data={baseData({ runtime: 'devbox' })} onChange={onChange} />);
+    expect(getByLabelText('Context budget (tokens)')).toBeInTheDocument();
+  });
+
+  it('shows the k-shorthand hint once a context budget is set', () => {
+    const { getByText, getByTestId } = render(
+      <AgentConfig
+        data={baseData({ runtime: 'devbox', contextBudgetTokens: 200_000 })}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(getByText(/Advanced/));
+    expect(getByTestId('agent-config').textContent).toMatch(/200k/);
+  });
+
+  it('editing the context budget emits the raw token count', () => {
+    const onChange = vi.fn();
+    const { getByText, getByLabelText } = render(
+      <AgentConfig data={baseData({ runtime: 'devbox' })} onChange={onChange} />,
+    );
+    fireEvent.click(getByText(/Advanced/));
+    fireEvent.change(getByLabelText('Context budget (tokens)'), { target: { value: '200000' } });
+    expect(onChange).toHaveBeenCalledWith({ contextBudgetTokens: 200000 });
+  });
+
+  it('clearing back to Local removes both runtime and contextBudgetTokens', () => {
+    const onChange = vi.fn();
+    const { getByText, getByLabelText } = render(
+      <AgentConfig
+        data={baseData({ runtime: 'devbox', contextBudgetTokens: 200_000 })}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(getByText(/Advanced/));
+    fireEvent.change(getByLabelText('Runtime'), { target: { value: 'local' } });
+    expect(onChange).toHaveBeenCalledWith({ runtime: undefined, contextBudgetTokens: undefined });
+  });
+});
+
 describe('AgentConfig — model', () => {
   it('offers tier aliases, not pinned model ids', () => {
     const { getByLabelText } = render(<AgentConfig data={baseData()} onChange={vi.fn()} />);
