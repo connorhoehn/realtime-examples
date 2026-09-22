@@ -363,6 +363,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   a fresh presentation row (open item 27), and the created room still does not appear as a `meeting` node (item 6
   reopened for the read path).
 
+- **Loop `72b7b81c` pass 5 (08:15):** a loop-produced deck (`9c47c93d…`, rendered 05:46 on a pod replaced several
+  times since) serves everything the editor route needs — `revisions` (type presentation, v1, hasSpec), `/spec`
+  (200, 1.2 KB), `/file` (200, 71,924 B `.pptx` from the DDB mirror), `/slides/title.svg` (200) — so the editable
+  presentation type works for generated decks, not only the seeded one.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
