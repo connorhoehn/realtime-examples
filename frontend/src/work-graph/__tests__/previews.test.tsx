@@ -78,6 +78,20 @@ describe('resolving authorized revision previews', () => {
     ));
   });
 
+  it('shows a loading skeleton while the fetch is still in flight, never "unavailable"', async () => {
+    const api = { fetchPreview: vi.fn(() => new Promise<Blob>(() => {})) };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
+    await waitFor(() => expect(api.fetchPreview).toHaveBeenCalled());
+
+    const loading = await screen.findByTestId('work-artifact-preview-loading');
+    expect(loading).toHaveAttribute('aria-label', 'Loading preview…');
+    expect(loading).toHaveAttribute('role', 'status');
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('work-artifact-preview-absent')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('work-artifact-preview-failed')).not.toBeInTheDocument();
+    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
+  });
+
   it('draws no picture on a 404, and says the bytes are gone for good', async () => {
     const api = { fetchPreview: vi.fn().mockRejectedValue(new WorkGraphApiError('unavailable', 404)) };
     render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
