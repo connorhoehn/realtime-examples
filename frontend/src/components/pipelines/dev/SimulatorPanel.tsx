@@ -10,9 +10,28 @@
 // must gate mounting on the same check so this module is tree-shaken from
 // production builds.
 //
+// Styling: `@connorhoehn/ui-components` composites only — FormField wires
+// each control's label/id/aria attrs, Select/Textarea/NumberInput are the
+// form primitives, InlineAlert replaces the hand-rolled amber banner, and
+// LogStream (tone="surface", since this panel is light-themed, not a
+// terminal) replaces the hand-rolled "Recent fires" list, reusing its
+// built-in Clear button. No inline `style={{...}}` remains.
+//
 // See PIPELINES_PLAN.md §14 (WebSocket protocol) for the full frame format.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Button,
+  FormField,
+  InlineAlert,
+  LogStream,
+  NumberInput,
+  Select,
+  Stack,
+  Textarea,
+  type LogLine,
+  type SelectOption,
+} from '@connorhoehn/ui-components';
 import Modal from '../../shared/Modal';
 import { useToast } from '../../shared/ToastProvider';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
@@ -262,6 +281,8 @@ export default function SimulatorPanel({ open, onClose }: SimulatorPanelProps) {
   return <SimulatorPanelInner open={open} onClose={onClose} />;
 }
 
+const EVENT_TYPE_OPTIONS: SelectOption[] = EVENT_TYPES.map((t) => ({ value: t, label: t }));
+
 function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
   const { sendMessage, onMessage } = useWebSocketContext();
   const { toast } = useToast();
@@ -371,14 +392,35 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
     setHistory([]);
   }, []);
 
-  const eventOptions = useMemo(
+  // "Recent fires" rows, rendered via LogStream — timestamp is the relative
+  // label, message carries the event type plus the row's re-fire action
+  // (LogStream's `message` slot accepts arbitrary ReactNode).
+  const historyLines: LogLine[] = useMemo(
     () =>
-      EVENT_TYPES.map((t) => (
-        <option key={t} value={t}>
-          {t}
-        </option>
-      )),
-    [],
+      history.map((entry, idx) => ({
+        id: `${entry.ts}-${idx}`,
+        timestamp: formatRelative(now, entry.ts),
+        message: (
+          <span
+            data-testid="sim-history-row"
+            className="flex flex-1 items-center justify-between gap-2 min-w-0"
+          >
+            <span className="truncate" title={entry.eventType}>
+              {entry.eventType}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="sim-history-refire"
+              onClick={() => handleRefire(entry)}
+            >
+              ↻ re-fire
+            </Button>
+          </span>
+        ),
+      })),
+    [history, now, handleRefire],
   );
 
   return (
@@ -390,258 +432,81 @@ function SimulatorPanelInner({ open, onClose }: SimulatorPanelProps) {
       backdropTestId="sim-panel-backdrop"
       footer={
         <>
-          <button
-            type="button"
-            onClick={onClose}
-            style={{
-              padding: '6px 12px',
-              fontSize: 13,
-              background: 'none',
-              border: 'none',
-              color: 'var(--color-text-secondary, #64748b)',
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
-          >
+          <Button type="button" variant="ghost" onClick={onClose}>
             Close
-          </button>
-          <button
+          </Button>
+          <Button
             type="button"
+            variant="primary"
             onClick={handleEmit}
             data-testid="sim-emit-button"
-            style={{
-              padding: '7px 16px',
-              fontSize: 13,
-              fontWeight: 600,
-              background: '#2563eb',
-              color: '#fff',
-              border: 'none',
-              borderRadius: 7,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
           >
             ▶ Emit
-          </button>
+          </Button>
         </>
       }
     >
-      <div
-        style={{
-          fontSize: 12,
-          color: '#92400e',
-          background: '#fef3c7',
-          border: '1px solid #fde68a',
-          borderRadius: 6,
-          padding: '8px 10px',
-          marginBottom: 14,
-          lineHeight: 1.45,
-        }}
-      >
-        Dev only — requires <code>DCORE_ENABLE_TEST_EMIT=1</code> on the
-        gateway. Emits fake events onto the pipelineEventSource to exercise
-        the frontend without a real pipeline executor.
-      </div>
+      <Stack gap="md">
+        <InlineAlert tone="warning">
+          Dev only — requires <code>DCORE_ENABLE_TEST_EMIT=1</code> on the
+          gateway. Emits fake events onto the pipelineEventSource to exercise
+          the frontend without a real pipeline executor.
+        </InlineAlert>
 
-      <label
-        style={{
-          display: 'block',
-          fontSize: 12,
-          fontWeight: 600,
-          color: 'var(--color-text-secondary, #334155)',
-          marginBottom: 4,
-        }}
-      >
-        Event type
-      </label>
-      <select
-        data-testid="sim-event-type"
-        value={eventType}
-        onChange={(e) => handleEventTypeChange(e.target.value as EventKey)}
-        style={{
-          width: '100%',
-          padding: '7px 8px',
-          fontSize: 13,
-          borderRadius: 6,
-          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-          background: 'var(--color-surface, #fff)',
-          fontFamily: 'inherit',
-          marginBottom: 12,
-        }}
-      >
-        {eventOptions}
-      </select>
+        <FormField label="Event type">
+          {(wiring) => (
+            <Select
+              {...wiring}
+              data-testid="sim-event-type"
+              value={eventType}
+              onChange={(e) => handleEventTypeChange(e.target.value as EventKey)}
+              options={EVENT_TYPE_OPTIONS}
+            />
+          )}
+        </FormField>
 
-      <label
-        style={{
-          display: 'block',
-          fontSize: 12,
-          fontWeight: 600,
-          color: 'var(--color-text-secondary, #334155)',
-          marginBottom: 4,
-        }}
-      >
-        Payload (JSON)
-      </label>
-      <textarea
-        data-testid="sim-payload"
-        value={payloadText}
-        onChange={(e) => setPayloadText(e.target.value)}
-        spellCheck={false}
-        rows={12}
-        style={{
-          width: '100%',
-          padding: 8,
-          fontSize: 12,
-          fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-          borderRadius: 6,
-          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-          resize: 'vertical',
-          marginBottom: 12,
-          boxSizing: 'border-box',
-        }}
-      />
+        <FormField label="Payload (JSON)">
+          {(wiring) => (
+            <Textarea
+              {...wiring}
+              data-testid="sim-payload"
+              value={payloadText}
+              onChange={(e) => setPayloadText(e.target.value)}
+              spellCheck={false}
+              rows={12}
+              className="font-mono text-xs"
+            />
+          )}
+        </FormField>
 
-      <label
-        style={{
-          display: 'block',
-          fontSize: 12,
-          fontWeight: 600,
-          color: 'var(--color-text-secondary, #334155)',
-          marginBottom: 4,
-        }}
-      >
-        Seq (optional)
-      </label>
-      <input
-        data-testid="sim-seq"
-        type="number"
-        value={seq}
-        onChange={(e) => setSeq(e.target.value)}
-        style={{
-          width: 120,
-          padding: '6px 8px',
-          fontSize: 13,
-          borderRadius: 6,
-          border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-          fontFamily: 'inherit',
-        }}
-      />
+        <FormField label="Seq (optional)">
+          {(wiring) => (
+            <div className="w-[120px]">
+              <NumberInput
+                {...wiring}
+                data-testid="sim-seq"
+                value={seq === '' ? undefined : Number(seq)}
+                onChange={(value) => setSeq(String(value))}
+                onClear={() => setSeq('')}
+              />
+            </div>
+          )}
+        </FormField>
 
-      {history.length > 0 && (
-        <div data-testid="sim-history" style={{ marginTop: 16 }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              marginBottom: 6,
-            }}
-          >
-            <span
-              style={{
-                fontSize: 12,
-                fontWeight: 600,
-                color: 'var(--color-text-secondary, #334155)',
-              }}
-            >
-              Recent fires ({history.length})
-            </span>
-            <button
-              type="button"
-              data-testid="sim-history-clear"
-              onClick={handleClearHistory}
-              style={{
-                fontSize: 11,
-                background: 'none',
-                border: 'none',
-                color: 'var(--color-text-secondary, #64748b)',
-                cursor: 'pointer',
-                padding: 0,
-                textDecoration: 'underline',
-                fontFamily: 'inherit',
-              }}
-            >
-              Clear history
-            </button>
-          </div>
-          {/*
-            Inner scroll container so a long history (up to 20 rows) doesn't
-            push the modal taller than the viewport. The Modal shell itself
-            has no overflow handling, so we cap height here.
-          */}
-          <ul
-            style={{
-              listStyle: 'none',
-              margin: 0,
-              padding: 0,
-              maxHeight: 180,
-              overflowY: 'auto',
-              border: '1px solid var(--color-border, #e2e8f0)',
-              borderRadius: 6,
-              background: 'var(--color-surface-panel, #f8fafc)',
-            }}
-          >
-            {history.map((entry, idx) => (
-              <li
-                key={`${entry.ts}-${idx}`}
-                data-testid="sim-history-row"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 8,
-                  padding: '6px 8px',
-                  borderBottom:
-                    idx === history.length - 1 ? 'none' : '1px solid #e2e8f0',
-                  fontSize: 12,
-                }}
-              >
-                <span
-                  style={{
-                    color: 'var(--color-text-tertiary, #94a3b8)',
-                    fontVariantNumeric: 'tabular-nums',
-                    minWidth: 64,
-                  }}
-                >
-                  {formatRelative(now, entry.ts)}
-                </span>
-                <span
-                  style={{
-                    flex: 1,
-                    color: 'var(--color-text-primary, #0f172a)',
-                    fontFamily:
-                      'ui-monospace, SFMono-Regular, Menlo, monospace',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                  title={entry.eventType}
-                >
-                  {entry.eventType}
-                </span>
-                <button
-                  type="button"
-                  data-testid="sim-history-refire"
-                  onClick={() => handleRefire(entry)}
-                  style={{
-                    fontSize: 11,
-                    padding: '3px 8px',
-                    background: 'var(--color-surface, #fff)',
-                    border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-                    borderRadius: 4,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    color: 'var(--color-text-secondary, #334155)',
-                  }}
-                >
-                  ↻ re-fire
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+        {history.length > 0 && (
+          <LogStream
+            data-testid="sim-history"
+            tone="surface"
+            title="Recent fires"
+            maxHeight="180px"
+            showLevel={false}
+            showSource={false}
+            follow={false}
+            onClear={handleClearHistory}
+            lines={historyLines}
+          />
+        )}
+      </Stack>
     </Modal>
   );
 }
