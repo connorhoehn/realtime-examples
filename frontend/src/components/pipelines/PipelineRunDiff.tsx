@@ -11,6 +11,7 @@ import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
+  Button,
   Card,
   CollapsibleSection,
   EmptyState,
@@ -653,11 +654,13 @@ function StepOutputDiff({
       className="overflow-hidden rounded-md border border-border"
       data-testid={`diff-output-${nodeId}`}
     >
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        fullWidth
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full cursor-pointer items-center gap-2 border-none bg-surface-panel px-3 py-2 text-left font-[inherit]"
+        className="flex items-center gap-2 border-none bg-surface-panel px-3 py-2 text-left font-[inherit]"
       >
         <span className="text-[11px] text-text-tertiary">
           {expanded ? '▼' : '▶'}
@@ -672,7 +675,7 @@ function StepOutputDiff({
           size="sm"
           className="ml-auto"
         />
-      </button>
+      </Button>
       {expanded && (
         <div className="flex flex-col gap-0.5 px-3 py-2">
           {diff
@@ -790,13 +793,14 @@ function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffP
     >
       {/* Breadcrumb header */}
       <Inline align="center" gap="md">
-        <button
+        <Button
           type="button"
+          variant="link"
           onClick={() => navigate(`/pipelines/${pipelineId}/runs`)}
-          className="cursor-pointer border-none bg-transparent p-0 text-[13px] text-primary"
+          className="text-[13px]"
         >
           &larr; {def.name}
-        </button>
+        </Button>
         <span className="text-text-tertiary">/</span>
         <span className="text-lg font-bold text-text-primary">Diff view</span>
         <span className="ml-auto font-mono text-[11px] text-text-tertiary">
