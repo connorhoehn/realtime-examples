@@ -4,31 +4,23 @@
 // design as FileUpload but specialized to images: accepts image/* in
 // the file input and renders a thumbnail preview when set.
 //
-// Styling: `Input` (alt-text field) + `Button` (variant="link", the
-// textual "Remove" action) composites from ui-components plus Tailwind
-// v4 token classes — no inline `style={{...}}`.
+// Styling: `FileUploadDrop` (the empty-state picker) + `Input` (alt-text
+// field) + `Button` (variant="link", the textual "Remove" action)
+// composites from ui-components plus Tailwind v4 token classes — no
+// inline `style={{...}}`.
 //
 // The library's `DiagramCanvas`/`MermaidBlock`/`CodeBlock`/`CodeEditor`
 // primitives were checked and don't fit: this section stores an uploaded
 // raster/SVG image (`imageDataUrl`), not a text-based diagram source —
 // there is no diagram grammar here to edit in a `CodeEditor` or fail to
-// parse into an `InlineAlert`. `FileUploadDrop` was considered and NOT
-// used for the same reason as FileUploadEditorRenderer: its hidden
-// `<input type="file">` carries no data-testid, which would break
-// `screen.getByTestId('diagram-input-...')` in newSectionTypes.test.tsx.
-// All data-testid attributes (`diagram-editor-`, `diagram-image-`,
-// `diagram-alt-`, `diagram-remove-`, `diagram-empty-`, `diagram-input-`)
-// and the FileReader-based CRDT write via onUpdateSection are unchanged.
+// parse into an `InlineAlert`. All data-testid attributes
+// (`diagram-editor-`, `diagram-image-`, `diagram-alt-`, `diagram-remove-`,
+// `diagram-empty-`, `diagram-input-`) and the FileReader-based CRDT write
+// via onUpdateSection are unchanged.
 
 import { useState } from 'react';
-import { Button, Input } from '@connorhoehn/ui-components';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { Button, FileUploadDrop, Input } from '@connorhoehn/ui-components';
 import type { SectionRendererProps } from '../types';
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
 
 interface DiagramMeta {
   imageDataUrl?: string;
@@ -105,26 +97,17 @@ export default function DiagramEditorRenderer({
           )}
         </div>
       ) : (
-        <label
+        <FileUploadDrop
           data-testid={`diagram-empty-${section.id}`}
-          className={cn(
-            'block rounded-lg border border-dashed border-border-emphasis bg-surface-inset px-4 py-3.5 text-center text-[13px] text-text-secondary',
-            editable ? 'cursor-pointer' : 'cursor-default',
-          )}
-        >
-          {busy ? 'Reading image…' : (section.placeholder ?? 'Upload an image (PNG / JPG / SVG)')}
-          <input
-            type="file"
-            accept="image/*"
-            data-testid={`diagram-input-${section.id}`}
-            disabled={!editable}
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-            }}
-          />
-        </label>
+          inputTestId={`diagram-input-${section.id}`}
+          accept="image/*"
+          disabled={!editable}
+          label={busy ? 'Reading image…' : (section.placeholder ?? 'Upload an image (PNG / JPG / SVG)')}
+          onFiles={(files) => {
+            const f = files[0];
+            if (f) handleFile(f);
+          }}
+        />
       )}
     </div>
   );
