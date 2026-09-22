@@ -428,3 +428,17 @@ the viewer may edit, else `PresentationView`); preview calls `POST /api/deck/pre
 → `POST /api/deck/fixture` then create the row with v1; the artifact pane's "Open presentation" opens
 this route; the seeded "Sprint review" gets migrated by a seed flag `--decks` that renders v1/v2
 through the real generator so the demo card shows real per-slide previews.
+
+## 13. Meeting and agenda step kinds (2026-09-22 05:55)
+
+The example instruction plans `meeting` and `agenda` steps; they get real, honest handlers like the deck:
+- `meeting` step (`type:'meeting'`): creates the smallest real internal meeting record through the platform's
+  existing meeting/video representation (title, attendees resolved from the directory by team name, proposed
+  `startsAt`, `createdByRunId`) → `{ meetingId, title, attendees[], startsAt, calendar: 'none' }`; projects as a
+  `meeting` node via the meeting source with platform-api as an admitted producer (same mechanism as decks).
+  Honest: no directory match → `attendees: []` + notice; no calendar integration → `calendar: 'none'`.
+- `agenda` step: an agent draft (`{ title, items:[{ text, owner? }] }`) rendered into a real `page` document
+  through the existing document creation path (as `/summarize` does), with `artifactRefs` so it projects as a
+  `document` node and is cited by the deck step.
+- Planner expansion: `meeting` → one `meeting` node; `agenda` → draft agent node + `agenda` node; chained.
+- `[deck-fixture]` also fixtures the meeting and agenda so the local loop completes all four kinds end to end.

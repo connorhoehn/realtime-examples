@@ -379,8 +379,6 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
     pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
     progress.
-6. Meetings/agenda skills: no `meeting` or `agenda` capability exists on the fleet; the planner can name
-   such steps but the devbox agent has no tool for them yet — the pane must say so rather than invent
-   output. The `deck` capability now exists (§10a); the loop planner still emits a `kind:'deck'` step as a
-   single agent node — the two-node expansion (draft `DeckSpec` → `deck` render) is the next platform item,
-   and the Documents page needs a read-only presentation view for `type:'presentation'` rows.
+6. Meeting/agenda step kinds: real handlers per BRIEF §13 (internal meeting record + agenda page document,
+   both projected, honest about missing directory matches and calendar) — in progress with the deck agent.
+   (The deck expansion and the presentation view/editor are done.)
