@@ -21,8 +21,18 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { CSSProperties } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import {
+  Button,
+  IconButton,
+  Inline,
+  SectionLabel,
+  Stack,
+  StatusPill,
+  type StatusPillState,
+} from '@connorhoehn/ui-components';
 import { useClickOutside } from './hooks/useClickOutside';
 
 import {
@@ -78,7 +88,6 @@ import {
   PatchValidationRejectedError,
   PatchHttpError,
 } from '../../api/pipelineBreakpointPatch';
-import { colors } from '../../constants/styles';
 import type {
   NodeType,
   NodeData,
@@ -88,8 +97,6 @@ import type {
   ValidationIssue,
 } from '../../types/pipeline';
 import { downloadJSON } from './utils/fileUtils';
-import Button from './ui/Button';
-import IconButton from './ui/IconButton';
 import Modal from '../shared/Modal';
 
 // ---------------------------------------------------------------------------
@@ -190,224 +197,55 @@ function lookupStepName(
 }
 
 // ---------------------------------------------------------------------------
-// Styles
+// className helper — same clsx + tailwind-merge pair the other pipelines/
+// migrations use (both already direct deps; ui-components uses the same
+// pair internally).
 // ---------------------------------------------------------------------------
 
-const pageStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  // Hard height (not just min-height): every flex child below (palette,
-  // canvas, right sidebar) relies on a bounded ancestor for its internal
-  // overflow-y to engage. With only a min-height, the page grows to the
-  // palette's full content height (~2200px with 35 node types), the canvas
-  // pane inherits that, and the whole editor scrolls with the AppLayout
-  // body instead of panels scrolling internally. 200px approximates the
-  // AppLayout header + primary tabs + sub-nav + outer padding above this
-  // page; the min-height floor keeps the editor usable in short windows
-  // (the body scrolls again below that floor).
-  height: 'calc(100vh - 200px)',
-  minHeight: 520,
-  background: colors.surfaceInset,
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-  borderRadius: 8,
-  border: `1px solid ${colors.border}`,
-  overflow: 'hidden',
-};
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
-const topBarStyle: CSSProperties = {
-  height: 44,
-  flexShrink: 0,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 10,
-  padding: '0 12px',
-  borderBottom: `1px solid ${colors.border}`,
-  background: colors.surface,
-  // Sticky so the run/save controls remain visible if the workspace grows
-  // taller than the viewport (e.g. during scroll on a tall canvas).
-  position: 'sticky',
-  top: 0,
-  zIndex: 5,
-};
+// Maps this file's five-variant chip vocabulary onto <StatusPill>'s state
+// vocabulary — StatusPill has no 'danger', 'error' is its failure state.
+function toPillState(
+  variant: 'success' | 'info' | 'neutral' | 'warning' | 'danger',
+): StatusPillState {
+  return variant === 'danger' ? 'error' : variant;
+}
 
-const workspaceStyle: CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  minHeight: 0,
-  position: 'relative',
-  overflow: 'hidden',
-};
+// Shared base for the Config/Runs/Debug sidebar tab buttons — a compact
+// underline tab that isn't a match for the shared <Tabs> component because
+// the Debug tab keeps a fixed amber colour regardless of active state
+// (matches the pre-migration behaviour exactly, quirk included).
+const SIDEBAR_TAB_BASE =
+  'flex-1 border-none border-b-2 bg-transparent px-2 text-xs font-semibold font-[inherit] cursor-pointer';
 
-const canvasAreaStyle: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-  // pageStyle now sets a hard height, so the flex chain defines this
-  // pane's height; the old 600px floor would re-inflate the workspace
-  // past the viewport on shorter windows (pageStyle's 520px min-height
-  // is the usability floor instead).
-  minHeight: 0,
-  position: 'relative',
-  display: 'flex',
-  flexDirection: 'column',
-};
+function sidebarTabClass(active: boolean): string {
+  return cn(
+    SIDEBAR_TAB_BASE,
+    active ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary',
+  );
+}
 
+// Overflow menu + validation popover item — a plain, full-width, left-aligned
+// row button matching the old `menuBtnStyle` constant.
+const MENU_ITEM_CLASS =
+  'block w-full cursor-pointer border-none bg-transparent px-3.5 py-2 text-left font-[inherit] text-[13px] text-text-primary';
 
-const nameButtonStyle: CSSProperties = {
-  padding: '4px 8px',
-  fontSize: 14,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  background: 'transparent',
-  border: '1px solid transparent',
-  borderRadius: 6,
-  cursor: 'text',
-  fontFamily: 'inherit',
-  maxWidth: 280,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  textAlign: 'left',
-};
-
-const nameInputStyle: CSSProperties = {
-  padding: '4px 8px',
-  fontSize: 14,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  background: colors.surface,
-  border: `1px solid ${colors.borderField}`,
-  borderRadius: 6,
-  fontFamily: 'inherit',
-  outline: 'none',
-  width: 260,
-};
-
-const chipBase: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  padding: '2px 8px',
-  borderRadius: 4,
-  fontSize: 11,
-  fontWeight: 600,
-  fontFamily: 'inherit',
-  lineHeight: 1.4,
-  whiteSpace: 'nowrap',
-};
-
-const popoverStyle: CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  marginTop: 6,
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  boxShadow: '0 12px 28px rgba(15,23,42,0.14)',
-  padding: 0,
-  minWidth: 260,
-  maxWidth: 360,
-  maxHeight: 320,
-  overflowY: 'auto',
-  zIndex: 20,
-};
-
-const runBtnStyle = (disabled: boolean, running: boolean): CSSProperties => ({
-  padding: '6px 14px',
-  fontSize: 13,
-  fontWeight: 600,
-  background: running ? '#dc2626' : colors.primary,
-  color: '#ffffff',
-  border: 'none',
-  borderRadius: 6,
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  opacity: disabled ? 0.5 : 1,
-  fontFamily: 'inherit',
-  flexShrink: 0,
-});
-
-const menuBtnStyle: CSSProperties = {
-  display: 'block',
-  width: '100%',
-  textAlign: 'left',
-  padding: '8px 14px',
-  fontSize: 13,
-  border: 'none',
-  background: 'transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  color: colors.textPrimary,
-};
-
-// ---------------------------------------------------------------------------
-// Right sidebar styles
-// ---------------------------------------------------------------------------
-
-const sidebarWidth = 350;
-
-const sidebarStyle: CSSProperties = {
-  width: sidebarWidth,
-  flexShrink: 0,
-  borderLeft: `1px solid ${colors.border}`,
-  background: colors.surface,
-  display: 'flex',
-  flexDirection: 'column',
-  overflow: 'hidden',
-};
-
-const sidebarTabsRowStyle: CSSProperties = {
-  height: 38,
-  display: 'flex',
-  borderBottom: `1px solid ${colors.border}`,
-  flexShrink: 0,
-};
-
-const sidebarTabStyle = (active: boolean): CSSProperties => ({
-  flex: 1,
-  border: 'none',
-  background: 'transparent',
-  fontSize: 12,
-  fontWeight: 600,
-  color: active ? colors.textPrimary : colors.textSecondary,
-  borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  padding: '0 8px',
-});
-
-const sidebarBodyStyle: CSSProperties = {
-  flex: 1,
-  overflowY: 'auto',
-  display: 'flex',
-  flexDirection: 'column',
-};
-
-// ---------------------------------------------------------------------------
-// Run status in toolbar styles
-// ---------------------------------------------------------------------------
-
-const runStatusChipStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 6,
-  padding: '2px 10px',
-  borderRadius: 4,
-  fontSize: 12,
-  fontWeight: 600,
-  fontFamily: 'inherit',
-  lineHeight: 1.4,
-  whiteSpace: 'nowrap',
-};
-
-const spinnerStyle: CSSProperties = {
-  display: 'inline-block',
-  width: 12,
-  height: 12,
-  border: '2px solid var(--color-border, #e2e8f0)',
-  borderTopColor: colors.primary,
-  borderRadius: '50%',
-  animation: 'spin 0.6s linear infinite',
-};
+// A spinning ring built from token classes — replaces the old `@keyframes
+// spin` CSSProperties object. `animate-[spin_0.6s_linear_infinite]` keeps
+// the original 0.6s speed (Tailwind's built-in `animate-spin` is 1s).
+function Spinner({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        'inline-block h-3 w-3 animate-[spin_0.6s_linear_infinite] rounded-full border-2 border-border',
+        className,
+      )}
+    />
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Outer page — providers + sanity check
@@ -1323,23 +1161,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         : { label: '✓ Valid', variant: 'success' as const }
     : { label: '…', variant: 'neutral' as const };
 
-  const chipVariantStyle = (
-    variant: 'success' | 'info' | 'neutral' | 'warning' | 'danger',
-  ): CSSProperties => {
-    const palette: Record<
-      'success' | 'info' | 'neutral' | 'warning' | 'danger',
-      { bg: string; fg: string }
-    > = {
-      neutral: { bg: '#f1f5f9', fg: '#475569' },
-      success: { bg: '#f0fdf4', fg: '#16a34a' },
-      warning: { bg: '#fffbeb', fg: '#d97706' },
-      danger: { bg: '#fef2f2', fg: '#dc2626' },
-      info: { bg: '#eff6ff', fg: '#2563eb' },
-    };
-    const p = palette[variant];
-    return { ...chipBase, background: p.bg, color: p.fg };
-  };
-
   // ── Validation popover — jump to node ────────────────────────────────
   const allIssues: ValidationIssue[] = validation
     ? [...validation.errors, ...validation.warnings]
@@ -1354,17 +1175,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // ── Render ────────────────────────────────────────────────────────────
   if (!definition) {
     return (
-      <div style={pageStyle}>
-        <div
-          style={{
-            flex: 1,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: colors.textTertiary,
-            fontSize: 13,
-          }}
-        >
+      <div className="flex h-[calc(100vh-200px)] min-h-[520px] flex-col overflow-hidden rounded-lg border border-border bg-surface-inset font-[inherit] text-text-primary">
+        <div className="flex flex-1 items-center justify-center text-[13px] text-text-tertiary">
           Loading pipeline…
         </div>
       </div>
@@ -1407,9 +1219,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           : { text: '', variant: 'none' };
 
   return (
-    <div style={pageStyle} data-testid="pipeline-editor">
+    <div
+      className="flex h-[calc(100vh-200px)] min-h-[520px] flex-col overflow-hidden rounded-lg border border-border bg-surface-inset font-[inherit] text-text-primary"
+      data-testid="pipeline-editor"
+    >
       {/* ── Top bar ───────────────────────────────────────────────── */}
-      <div style={topBarStyle}>
+      <div className="sticky top-0 z-[5] flex h-11 shrink-0 items-center gap-2.5 border-b border-border bg-surface px-3">
         <IconButton
           onClick={() => navigate('/pipelines')}
           aria-label="Back to pipelines"
@@ -1436,14 +1251,14 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 setNameEditing(false);
               }
             }}
-            style={nameInputStyle}
+            className="w-[260px] rounded-md border border-border-field bg-surface px-2 py-1 font-[inherit] text-sm font-bold text-text-primary outline-none"
             data-testid="pipeline-name-input"
           />
         ) : (
           <button
             type="button"
             onClick={() => setNameEditing(true)}
-            style={nameButtonStyle}
+            className="max-w-[280px] cursor-text overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-transparent bg-transparent px-2 py-1 text-left font-[inherit] text-sm font-bold text-text-primary"
             title={definition.name}
             data-testid="pipeline-name"
           >
@@ -1451,91 +1266,68 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           </button>
         )}
 
-        <span
-          style={chipVariantStyle(saveChip.variant)}
-          data-testid="save-status"
-          {...(saveChip.title ? { title: saveChip.title } : {})}
-          {...(saveError ? { role: 'status' } : {})}
-        >
-          {saveChip.label}
-        </span>
+        {saveChip.title ? (
+          <span title={saveChip.title}>
+            <StatusPill state={toPillState(saveChip.variant)} label={saveChip.label} data-testid="save-status" />
+          </span>
+        ) : (
+          <StatusPill state={toPillState(saveChip.variant)} label={saveChip.label} data-testid="save-status" />
+        )}
         {/* The chip is four words; a dropped edit deserves the sentence. Shown
             beside it rather than as a toast, because a toast for something that
             already happened is gone before the person looks up. */}
         {saveError && (
           <span
-            style={{ fontSize: 11, color: colors.state.failed, maxWidth: 420 }}
+            className="max-w-[420px] text-[11px] text-danger-fg"
             data-testid="save-error-detail"
           >
             {saveError.message}
           </span>
         )}
 
-        <span
-          style={chipVariantStyle(versionBadge.variant)}
+        <StatusPill
+          state={toPillState(versionBadge.variant)}
+          label={versionBadge.label}
           data-testid="version-badge"
-        >
-          {versionBadge.label}
-        </span>
+        />
 
-        <div style={{ position: 'relative' }} ref={validationRef}>
+        <div className="relative" ref={validationRef}>
           <button
             type="button"
             onClick={() => setValidationOpen((x) => !x)}
-            style={{
-              ...chipVariantStyle(validationIndicator.variant),
-              cursor: 'pointer',
-              border: 'none',
-            }}
+            className="cursor-pointer border-none bg-transparent p-0"
             data-testid="validation-indicator"
           >
-            {validationIndicator.label}
+            <StatusPill state={toPillState(validationIndicator.variant)} label={validationIndicator.label} />
           </button>
           {validationOpen && allIssues.length > 0 ? (
-            <div style={popoverStyle}>
+            <div className="absolute top-full z-20 mt-1.5 max-h-[320px] min-w-[260px] max-w-[360px] overflow-y-auto rounded-lg border border-border bg-surface p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]">
               {allIssues.map((issue, idx) => (
                 <button
                   key={`${issue.code}-${idx}`}
                   type="button"
                   onClick={() => jumpToNode(issue.nodeId)}
-                  style={{
-                    ...menuBtnStyle,
-                    borderBottom:
-                      idx === allIssues.length - 1
-                        ? 'none'
-                        : `1px solid ${colors.border}`,
-                    display: 'flex',
-                    gap: 8,
-                    alignItems: 'flex-start',
-                    lineHeight: 1.4,
-                    cursor: issue.nodeId ? 'pointer' : 'default',
-                  }}
+                  className={cn(
+                    'flex w-full items-start gap-2 border-none bg-transparent px-3.5 py-2 text-left font-[inherit] text-[13px] leading-[1.4] text-text-primary',
+                    idx === allIssues.length - 1 ? '' : 'border-b border-border',
+                    issue.nodeId ? 'cursor-pointer' : 'cursor-default',
+                  )}
                 >
                   <span
-                    style={{
-                      color:
-                        issue.severity === 'error'
-                          ? '#dc2626'
-                          : '#d97706',
-                      fontWeight: 700,
-                      fontSize: 12,
-                    }}
+                    className={cn(
+                      'text-xs font-bold',
+                      issue.severity === 'error' ? 'text-danger-fg' : 'text-warning-fg',
+                    )}
                   >
                     {issue.severity === 'error' ? '✗' : '⚠'}
                   </span>
-                  <span style={{ flex: 1, fontSize: 12 }}>
-                    <div style={{ fontWeight: 600 }}>{issue.code}</div>
-                    <div style={{ color: colors.textSecondary }}>
+                  <span className="flex-1 text-xs">
+                    <div className="font-semibold">{issue.code}</div>
+                    <div className="text-text-secondary">
                       {issue.message}
                     </div>
                     {issue.nodeId ? (
-                      <div
-                        style={{
-                          marginTop: 2,
-                          fontSize: 11,
-                          color: colors.primary,
-                        }}
-                      >
+                      <div className="mt-0.5 text-[11px] text-primary">
                         Jump to node →
                       </div>
                     ) : null}
@@ -1548,34 +1340,21 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
         {/* ── Run status indicator ──────────────────────────── */}
         {toolbarRunStatus.variant !== 'none' && (
-          <span
-            style={{
-              ...runStatusChipStyle,
-              background:
-                toolbarRunStatus.variant === 'running'
-                  ? '#eff6ff'
-                  : toolbarRunStatus.variant === 'success'
-                    ? '#f0fdf4'
-                    : '#fef2f2',
-              color:
-                toolbarRunStatus.variant === 'running'
-                  ? '#2563eb'
-                  : toolbarRunStatus.variant === 'success'
-                    ? '#16a34a'
-                    : '#dc2626',
-            }}
+          <StatusPill
+            state={
+              toolbarRunStatus.variant === 'running'
+                ? 'info'
+                : toolbarRunStatus.variant === 'success'
+                  ? 'success'
+                  : 'error'
+            }
+            icon={toolbarRunStatus.variant === 'running' ? <Spinner className="border-t-primary" /> : undefined}
+            label={`${toolbarRunStatus.variant === 'success' ? '✓ ' : toolbarRunStatus.variant === 'error' ? '✗ ' : ''}${toolbarRunStatus.text}`}
             data-testid="run-status-indicator"
-          >
-            {toolbarRunStatus.variant === 'running' && (
-              <span style={spinnerStyle} />
-            )}
-            {toolbarRunStatus.variant === 'success' && '✓ '}
-            {toolbarRunStatus.variant === 'error' && '✗ '}
-            {toolbarRunStatus.text}
-          </span>
+          />
         )}
 
-        <div style={{ flex: 1 }} />
+        <div className="flex-1" />
 
         <Button
           variant="secondary"
@@ -1622,41 +1401,33 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 : `Publish v${currentVersion}`
           }
           disabled={!canPublish}
-          style={{
-            padding: '6px 12px',
-            fontSize: 13,
-            fontWeight: 600,
-            background: canPublish ? '#16a34a' : colors.surfaceHover,
-            color: canPublish ? '#ffffff' : colors.textTertiary,
-            border: 'none',
-            borderRadius: 6,
-            cursor: canPublish ? 'pointer' : 'default',
-            opacity: canPublish ? 1 : 0.7,
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
+          className={cn(
+            'flex-shrink-0 rounded-md border-none px-3 py-1.5 font-[inherit] text-[13px] font-semibold',
+            canPublish
+              ? 'cursor-pointer bg-success text-white'
+              : 'cursor-default bg-surface-hover text-text-tertiary opacity-70',
+          )}
           data-testid="publish-button"
         >
           {hasUnpublishedChanges ? 'Publish' : 'Published'}
         </button>
 
-        <button
-          type="button"
+        <Button
+          variant={isRunActive ? 'danger-solid' : 'primary'}
           onClick={handleRunClick}
           disabled={runDisabled || isTriggering}
           title={runTitle}
-          style={runBtnStyle(runDisabled || isTriggering, isRunActive)}
           data-testid="run-button"
         >
           {isTriggering ? (
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span style={{ ...spinnerStyle, borderTopColor: '#ffffff' }} />
+            <Inline as="span" gap="xs">
+              <Spinner className="border-t-white" />
               Triggering…
-            </span>
+            </Inline>
           ) : (
             runBtnLabel
           )}
-        </button>
+        </Button>
 
         {breakpoints.size > 0 && (
           <button
@@ -1664,26 +1435,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             onClick={handleDebugRunClick}
             disabled={runDisabled || isRunActive}
             title={`Debug run (${breakpoints.size} breakpoint${breakpoints.size > 1 ? 's' : ''})`}
-            style={{
-              padding: '6px 14px',
-              fontSize: 13,
-              fontWeight: 600,
-              background: '#d97706',
-              color: '#ffffff',
-              border: 'none',
-              borderRadius: 6,
-              cursor: (runDisabled || isRunActive) ? 'not-allowed' : 'pointer',
-              opacity: (runDisabled || isRunActive) ? 0.5 : 1,
-              fontFamily: 'inherit',
-              flexShrink: 0,
-            }}
+            className={cn(
+              'flex-shrink-0 rounded-md border-none bg-warning px-3.5 py-1.5 font-[inherit] text-[13px] font-semibold text-white',
+              (runDisabled || isRunActive) ? 'cursor-not-allowed opacity-50' : 'cursor-pointer',
+            )}
             data-testid="debug-run-button"
           >
             Debug ({breakpoints.size})
           </button>
         )}
 
-        <div style={{ position: 'relative' }} ref={menuRef}>
+        <div className="relative" ref={menuRef}>
           <IconButton
             onClick={() => setMenuOpen((x) => !x)}
             aria-label="More actions"
@@ -1692,12 +1454,15 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             ⋯
           </IconButton>
           {menuOpen ? (
-            <div style={{ ...popoverStyle, right: 0, minWidth: 200 }} role="menu">
-              <button style={menuBtnStyle} role="menuitem" onClick={handleDuplicate}>
+            <div
+              className="absolute top-full right-0 z-20 mt-1.5 min-w-[200px] max-w-[360px] max-h-[320px] overflow-y-auto rounded-lg border border-border bg-surface p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+              role="menu"
+            >
+              <button className={MENU_ITEM_CLASS} role="menuitem" onClick={handleDuplicate}>
                 Duplicate
               </button>
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleFreezeRun}
                 data-testid="freeze-run-btn"
@@ -1706,7 +1471,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 Freeze run…
               </button>
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleCopyMermaid}
                 data-testid="copy-mermaid-btn"
@@ -1714,7 +1479,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 Copy Mermaid
               </button>
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleViewVersions}
                 data-testid="view-versions-btn"
@@ -1722,7 +1487,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 View changes since publish
               </button>
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1732,9 +1497,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               >
                 Revert to published
               </button>
-              <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
+              <div className="my-1 border-t border-border-subtle" />
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1745,7 +1510,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 {showTags ? 'Hide tags' : 'Show tags'}
               </button>
               <button
-                style={menuBtnStyle}
+                className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1755,7 +1520,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 View run history
               </button>
               <button
-                style={{ ...menuBtnStyle, color: 'var(--color-danger-fg, #dc2626)' }}
+                className={cn(MENU_ITEM_CLASS, 'text-danger-fg')}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1766,9 +1531,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               {import.meta.env.DEV ? (
                 <>
-                  <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
+                  <div className="my-1 border-t border-border-subtle" />
                   <button
-                    style={menuBtnStyle}
+                    className={MENU_ITEM_CLASS}
                     role="menuitem"
                     data-testid="sim-panel-open"
                     title="Dev-only event simulator"
@@ -1781,9 +1546,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                   </button>
                 </>
               ) : null}
-              <div style={{ borderTop: '1px solid var(--color-border-subtle, #f1f5f9)', margin: '4px 0' }} />
+              <div className="my-1 border-t border-border-subtle" />
               <button
-                style={{ ...menuBtnStyle, color: 'var(--color-danger-fg, #dc2626)' }}
+                className={cn(MENU_ITEM_CLASS, 'text-danger-fg')}
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
@@ -1801,21 +1566,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       {showTags ? (
         <div
           data-testid="tags-row"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '6px 16px',
-            borderBottom: '1px solid var(--color-border, #e2e8f0)',
-            background: 'var(--color-surface-inset, #fafbfc)',
-            minHeight: 34,
-            flexShrink: 0,
-            position: 'sticky',
-            top: 44,
-            zIndex: 4,
-          }}
+          className="sticky top-11 z-[4] flex min-h-[34px] shrink-0 items-center gap-2 border-b border-border bg-surface-inset px-4 py-1.5"
         >
-          <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', fontWeight: 600 }}>TAGS</span>
+          <SectionLabel className="text-[11px] tracking-normal">TAGS</SectionLabel>
           <TagEditor
             value={definition.tags ?? []}
             onChange={setTags}
@@ -1825,7 +1578,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
       ) : null}
 
       {/* ── Workspace (palette + canvas + right sidebar) ────────── */}
-      <div style={workspaceStyle}>
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
         <PaletteRail
           disabledTypes={disabledTypes}
           contextTypes={definition?.nodes.map((n) => n.type) ?? []}
@@ -1835,7 +1588,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           // which is not the same as empty, so the check is explicit.
           isEmptyPipeline={definition ? definition.nodes.length === 0 : false}
         />
-        <div style={canvasAreaStyle}>
+        <div className="relative flex min-h-0 flex-1 min-w-0 flex-col">
           <PipelineCanvas
             errorNodeId={activeError?.nodeId ?? null}
             onErrorNodePosition={handleErrorNodePosition}
@@ -1849,14 +1602,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         {/* Debug tab needs more horizontal room for ContextInspector keys + */}
         {/* the paused-step button stack — widen from 350 → 560 when active. */}
         <div
-          style={{ ...sidebarStyle, width: sidebarTab === 'debug' ? 560 : sidebarWidth }}
+          className={cn(
+            'flex shrink-0 flex-col overflow-hidden border-l border-border bg-surface',
+            sidebarTab === 'debug' ? 'w-[560px]' : 'w-[350px]',
+          )}
           data-testid="right-sidebar"
         >
           {!(selectedNodeId !== null && sidebarTab === 'config') && (
-            <div style={sidebarTabsRowStyle}>
+            <div className="flex h-[38px] shrink-0 border-b border-border">
               <button
                 type="button"
-                style={sidebarTabStyle(sidebarTab === 'config')}
+                className={sidebarTabClass(sidebarTab === 'config')}
                 onClick={() => setSidebarTab('config')}
                 data-testid="sidebar-tab-config"
               >
@@ -1864,7 +1620,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </button>
               <button
                 type="button"
-                style={sidebarTabStyle(sidebarTab === 'runs')}
+                className={sidebarTabClass(sidebarTab === 'runs')}
                 onClick={() => setSidebarTab('runs')}
                 data-testid="sidebar-tab-runs"
               >
@@ -1873,14 +1629,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               {pausedBreakpoint && (
                 <button
                   type="button"
-                  style={{
-                    ...sidebarTabStyle(sidebarTab === 'debug'),
-                    color: sidebarTab === 'debug' ? '#d97706' : '#d97706',
-                    borderBottom:
-                      sidebarTab === 'debug'
-                        ? '2px solid #d97706'
-                        : '2px solid transparent',
-                  }}
+                  className={cn(
+                    SIDEBAR_TAB_BASE,
+                    'text-warning-fg',
+                    sidebarTab === 'debug' ? 'border-warning' : 'border-transparent',
+                  )}
                   onClick={() => setSidebarTab('debug')}
                   data-testid="sidebar-tab-debug"
                 >
@@ -1889,7 +1642,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               )}
             </div>
           )}
-          <div style={sidebarBodyStyle}>
+          <div className="flex flex-1 flex-col overflow-y-auto">
             {sidebarTab === 'config' && (
               selectedNodeId !== null ? (
                 <ConfigPanel />
@@ -1919,67 +1672,33 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               return (
                 <div
                   data-testid="breakpoint-pause-overlay"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    flex: 1,
-                    minHeight: 0,
-                    fontFamily: 'inherit',
-                  }}
+                  className="flex flex-1 min-h-0 flex-col font-[inherit]"
                 >
                   {/* Header */}
-                  <div
-                    style={{
-                      padding: '10px 12px',
-                      background: 'rgba(217, 119, 6, 0.12)',
-                      borderBottom: `1px solid ${colors.border}`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 2,
-                      flexShrink: 0,
-                    }}
-                  >
-                    <span style={{ fontSize: 11, fontWeight: 700, color: '#d97706', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+                  <div className="flex shrink-0 flex-col gap-0.5 border-b border-border bg-[rgba(217,119,6,0.12)] px-3 py-2.5">
+                    <SectionLabel className="text-[11px] tracking-[0.04em] text-warning-fg">
                       Paused at
-                    </span>
-                    <span style={{ fontSize: 13, fontWeight: 600, color: colors.textPrimary }}>
+                    </SectionLabel>
+                    <span className="text-[13px] font-semibold text-text-primary">
                       {lookupStepName(definition, pausedBreakpoint.stepId)}
                     </span>
-                    <span style={{ fontSize: 10, color: colors.textTertiary, fontFamily: '"JetBrains Mono", monospace' }}>
+                    <span className="font-code text-[10px] text-text-tertiary">
                       {pausedBreakpoint.stepId.slice(0, 8)}
                     </span>
                   </div>
 
                   {/* Action stack — full-width, vertical */}
-                  <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 6,
-                      padding: '10px 12px',
-                      borderBottom: `1px solid ${colors.border}`,
-                      flexShrink: 0,
-                    }}
-                  >
+                  <div className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 py-2.5">
                     {canApplyAndContinue && (
                       <button
                         type="button"
                         onClick={handleApplyAndContinue}
                         disabled={applyingPatch}
                         data-testid="breakpoint-apply-continue-btn"
-                        style={{
-                          width: '100%',
-                          padding: '8px 12px',
-                          fontSize: 12,
-                          fontWeight: 600,
-                          background: '#a6e3a1',
-                          color: '#1e1e2e',
-                          border: 'none',
-                          borderRadius: 4,
-                          cursor: applyingPatch ? 'wait' : 'pointer',
-                          opacity: applyingPatch ? 0.7 : 1,
-                          fontFamily: 'inherit',
-                        }}
+                        className={cn(
+                          'w-full rounded border-none bg-code-green px-3 py-2 font-[inherit] text-xs font-semibold text-code-surface',
+                          applyingPatch ? 'cursor-wait opacity-70' : 'cursor-pointer',
+                        )}
                       >
                         {applyingPatch ? 'Applying…' : 'Apply & Continue'}
                       </button>
@@ -1989,19 +1708,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       onClick={handleBreakpointContinue}
                       disabled={applyingPatch}
                       data-testid="breakpoint-continue-btn"
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        background: '#d97706',
-                        color: '#ffffff',
-                        border: 'none',
-                        borderRadius: 4,
-                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                        opacity: applyingPatch ? 0.6 : 1,
-                        fontFamily: 'inherit',
-                      }}
+                      className={cn(
+                        'w-full rounded border-none bg-warning px-3 py-2 font-[inherit] text-xs font-semibold text-white',
+                        applyingPatch ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                      )}
                     >
                       Continue
                     </button>
@@ -2010,19 +1720,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       onClick={handleBreakpointStepOver}
                       disabled={applyingPatch}
                       data-testid="breakpoint-step-over-btn"
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        background: 'transparent',
-                        color: '#d97706',
-                        border: `1px solid #d97706`,
-                        borderRadius: 4,
-                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                        opacity: applyingPatch ? 0.6 : 1,
-                        fontFamily: 'inherit',
-                      }}
+                      className={cn(
+                        'w-full rounded border border-warning bg-transparent px-3 py-2 font-[inherit] text-xs font-semibold text-warning-fg',
+                        applyingPatch ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                      )}
                     >
                       Step Over
                     </button>
@@ -2031,34 +1732,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       onClick={handleBreakpointResumeAll}
                       disabled={applyingPatch}
                       data-testid="breakpoint-resume-all-btn"
-                      style={{
-                        width: '100%',
-                        padding: '8px 12px',
-                        fontSize: 12,
-                        fontWeight: 600,
-                        background: 'transparent',
-                        color: '#d97706',
-                        border: `1px solid #d97706`,
-                        borderRadius: 4,
-                        cursor: applyingPatch ? 'not-allowed' : 'pointer',
-                        opacity: applyingPatch ? 0.6 : 1,
-                        fontFamily: 'inherit',
-                      }}
+                      className={cn(
+                        'w-full rounded border border-warning bg-transparent px-3 py-2 font-[inherit] text-xs font-semibold text-warning-fg',
+                        applyingPatch ? 'cursor-not-allowed opacity-60' : 'cursor-pointer',
+                      )}
                     >
                       Resume All
                     </button>
                   </div>
 
                   {/* ContextInspector — full width, scrollable */}
-                  <div
-                    style={{
-                      flex: 1,
-                      minHeight: 0,
-                      overflow: 'hidden',
-                      borderBottom: `1px solid ${colors.border}`,
-                      background: colors.surfaceInset,
-                    }}
-                  >
+                  <div className="flex-1 min-h-0 overflow-hidden border-b border-border bg-surface-inset">
                     {pausedRun ? (
                       <ContextInspector
                         run={pausedRun}
@@ -2068,112 +1752,70 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                         resetEditBufferKey={resetEditBufferKey}
                       />
                     ) : (
-                      <div style={{ padding: 12, fontSize: 12, color: colors.textTertiary }}>
+                      <div className="p-3 text-xs text-text-tertiary">
                         Loading run…
                       </div>
                     )}
                   </div>
 
-                  {/* Patch history — collapsed by default */}
+                  {/* Patch history — collapsed by default. Native <details> kept
+                      (not <CollapsibleSection>) — that composite's fixed recipe
+                      (px-4 py-3, text-sm, chevron icon) is a materially bigger,
+                      more prominent header than this compact uppercase-caption
+                      disclosure, which would change the debug panel's density. */}
                   <details
                     data-testid="breakpoint-patch-history"
-                    style={{
-                      flexShrink: 0,
-                      borderTop: `1px solid ${colors.border}`,
-                      background: colors.surface,
-                    }}
+                    className="shrink-0 border-t border-border bg-surface"
                   >
-                    <summary
-                      style={{
-                        cursor: 'pointer',
-                        padding: '8px 12px',
-                        fontSize: 10,
-                        fontWeight: 700,
-                        color: colors.textPrimary,
-                        letterSpacing: '0.04em',
-                        textTransform: 'uppercase',
-                        listStyle: 'revert',
-                      }}
-                    >
+                    <summary className="list-[revert] cursor-pointer px-3 py-2 text-[10px] font-bold uppercase tracking-[0.04em] text-text-primary">
                       Patch history ({stepPatches.length})
                     </summary>
-                    <div style={{ padding: '8px 12px', maxHeight: 220, overflow: 'auto' }}>
+                    <div className="max-h-[220px] overflow-auto px-3 py-2">
                       {stepPatches.length === 0 ? (
                         <div
-                          style={{ fontSize: 11, color: colors.textTertiary, fontStyle: 'italic' }}
+                          className="text-[11px] italic text-text-tertiary"
                           data-testid="breakpoint-patch-history-empty"
                         >
                           No patches applied yet.
                         </div>
                       ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div className="flex flex-col gap-1.5">
                           {stepPatches.map((p) => {
                             const reverted = !!p.revertedAt;
                             return (
                               <div
                                 key={p.patchId}
                                 data-testid={`breakpoint-patch-row-${p.patchId}`}
-                                style={{
-                                  border: `1px solid ${colors.border}`,
-                                  borderRadius: 4,
-                                  padding: '6px 8px',
-                                  background: reverted ? 'rgba(108, 112, 134, 0.1)' : '#11111b',
-                                  opacity: reverted ? 0.6 : 1,
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  gap: 4,
-                                }}
+                                className={cn(
+                                  'flex flex-col gap-1 rounded border border-border px-2 py-1.5',
+                                  reverted ? 'bg-[rgba(108,112,134,0.1)] opacity-60' : 'bg-code-bg',
+                                )}
                               >
-                                <div
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    gap: 4,
-                                    fontSize: 10,
-                                    color: '#cdd6f4',
-                                    flexWrap: 'wrap',
-                                  }}
-                                >
-                                  <span style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+                                <div className="flex flex-wrap items-center gap-1 text-[10px] text-code-text">
+                                  <span className="font-code">
                                     {p.patchId.slice(0, 8)}
                                   </span>
                                   {p.unvalidated && (
                                     <span
                                       data-testid={`breakpoint-patch-unvalidated-${p.patchId}`}
                                       title="No validator was registered for this step's node type"
-                                      style={{
-                                        padding: '0 4px',
-                                        fontSize: 9,
-                                        fontWeight: 700,
-                                        background: 'rgba(250, 179, 135, 0.15)',
-                                        color: '#fab387',
-                                        borderRadius: 2,
-                                      }}
+                                      className="rounded-sm bg-code-peach/15 px-1 text-[9px] font-bold text-code-peach"
                                     >
                                       ⚠ Unvalidated
                                     </span>
                                   )}
                                   {reverted && (
-                                    <span
-                                      style={{
-                                        padding: '0 4px',
-                                        fontSize: 9,
-                                        fontWeight: 700,
-                                        background: 'rgba(108, 112, 134, 0.2)',
-                                        color: '#9399b2',
-                                        borderRadius: 2,
-                                      }}
-                                    >
+                                    <span className="rounded-sm bg-[rgba(108,112,134,0.2)] px-1 text-[9px] font-bold text-code-comment">
                                       Reverted
                                     </span>
                                   )}
                                 </div>
-                                <div style={{ fontSize: 10, color: '#9399b2' }}>
+                                <div className="text-[10px] text-code-comment">
                                   {p.appliedAt}
                                   {p.appliedBy && (
                                     <>
                                       {' · '}
-                                      <span style={{ color: '#cdd6f4' }}>{p.appliedBy}</span>
+                                      <span className="text-code-text">{p.appliedBy}</span>
                                     </>
                                   )}
                                 </div>
@@ -2188,21 +1830,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                                         ? 'Revert this patch'
                                         : 'Run has progressed past this breakpoint — revert no longer allowed'
                                     }
-                                    style={{
-                                      alignSelf: 'flex-start',
-                                      padding: '2px 8px',
-                                      fontSize: 10,
-                                      fontWeight: 600,
-                                      background: 'transparent',
-                                      color: revertAllowed ? '#f38ba8' : '#45475a',
-                                      border: `1px solid ${revertAllowed ? '#f38ba8' : '#313244'}`,
-                                      borderRadius: 3,
-                                      cursor:
-                                        revertAllowed && revertingPatchId !== p.patchId
-                                          ? 'pointer'
-                                          : 'not-allowed',
-                                      fontFamily: 'inherit',
-                                    }}
+                                    className={cn(
+                                      'self-start rounded-sm border bg-transparent px-2 py-0.5 font-[inherit] text-[10px] font-semibold',
+                                      revertAllowed ? 'border-code-red text-code-red' : 'border-code-border text-code-raised',
+                                      revertAllowed && revertingPatchId !== p.patchId ? 'cursor-pointer' : 'cursor-not-allowed',
+                                    )}
                                   >
                                     {revertingPatchId === p.patchId ? 'Reverting…' : 'Revert'}
                                   </button>
@@ -2227,28 +1859,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           type="button"
           data-testid="breakpoint-paused-pill"
           onClick={() => setSidebarTab('debug')}
-          style={{
-            position: 'fixed',
-            top: 100,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 30,
-            width: 'max-content',
-            height: 30,
-            padding: '0 14px',
-            background: '#d97706',
-            color: '#ffffff',
-            border: 'none',
-            borderRadius: 999,
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer',
-            boxShadow: '0 4px 12px rgba(217, 119, 6, 0.3)',
-            fontFamily: 'inherit',
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-          }}
+          className="fixed top-[100px] left-1/2 z-30 inline-flex h-[30px] w-max -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border-none bg-warning px-3.5 font-[inherit] text-xs font-semibold text-white shadow-[0_4px_12px_rgba(217,119,6,0.3)]"
         >
           <span aria-hidden="true">🟠</span>
           <span>
@@ -2310,8 +1921,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           </>
         }
       >
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <p style={{ margin: 0, fontSize: 12, color: colors.textSecondary }}>
+        <Stack gap="lg">
+          <p className="m-0 text-xs text-text-secondary">
             This pipeline expects input data. Provide values for the trigger context:
           </p>
           {triggerInputKeys.map((spec, idx) => {
@@ -2339,20 +1950,13 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             return (
               <label
                 key={spec.key}
-                style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}
+                className="flex flex-col gap-1 text-xs"
               >
-                <span style={{ fontWeight: 500, color: colors.textPrimary }}>{spec.key}</span>
+                <span className="font-medium text-text-primary">{spec.key}</span>
                 <textarea
                   data-autofocus={idx === 0 ? true : undefined}
                   rows={3}
-                  style={{
-                    resize: 'vertical',
-                    padding: '6px 8px',
-                    borderRadius: 6,
-                    border: `1px solid ${colors.border}`,
-                    fontSize: 12,
-                    fontFamily: 'inherit',
-                  }}
+                  className="resize-y rounded-md border border-border px-2 py-1.5 font-[inherit] text-xs"
                   value={textVal}
                   onChange={(e) =>
                     setTriggerInputValues((prev) => ({ ...prev, [spec.key]: e.target.value }))
@@ -2361,7 +1965,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               </label>
             );
           })}
-        </div>
+        </Stack>
       </Modal>
     </div>
   );
