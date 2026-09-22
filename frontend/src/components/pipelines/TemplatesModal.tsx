@@ -23,7 +23,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Modal from '../shared/Modal';
-import { colors, fieldStyle } from '../../constants/styles';
+import { Button, Card, Chip, EmptyState, Inline, Input, Stack } from '@connorhoehn/ui-components';
 import { savePipeline } from './persistence/pipelineStorage';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { pipelineTemplates, type PipelineTemplate } from './templates';
@@ -113,67 +113,42 @@ interface TemplateCardProps {
 
 function TemplateCard({ template, meta, onPick }: TemplateCardProps) {
   return (
-    <div
+    <Card
       data-testid={`template-card-${template.id}`}
-      style={{
-        display: 'flex', flexDirection: 'column', gap: 8,
-        width: 220, minHeight: 200, padding: 14,
-        background: colors.surface, border: `1px solid ${colors.border}`,
-        borderRadius: 10, fontFamily: 'inherit',
-      }}
+      padding="sm"
+      className="flex w-[220px] min-h-[200px] flex-col gap-2"
     >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        <span style={{ fontSize: 24 }} aria-hidden>{template.icon}</span>
-        <div
-          style={{
-            fontSize: 14, fontWeight: 700, color: colors.textPrimary,
-            overflow: 'hidden', textOverflow: 'ellipsis',
-          }}
-        >
+      <Inline gap="sm" align="center">
+        <span className="text-2xl" aria-hidden>{template.icon}</span>
+        <div className="overflow-hidden text-ellipsis text-sm font-bold text-text-primary">
           {template.name}
         </div>
-      </div>
-      <div
-        data-testid={`template-meta-${template.id}`}
-        style={{ fontSize: 11, color: colors.textTertiary, display: 'flex', gap: 8 }}
-      >
+      </Inline>
+      <Inline gap="sm" data-testid={`template-meta-${template.id}`} className="text-[11px] text-text-tertiary">
         <span>{meta.nodeCount} node{meta.nodeCount === 1 ? '' : 's'}</span>
         <span aria-hidden>·</span>
         <span>{meta.trigger}</span>
-      </div>
-      <div style={{ fontSize: 12, color: colors.textSecondary, lineHeight: 1.4, flex: 1 }}>
+      </Inline>
+      <div className="flex-1 text-xs leading-snug text-text-secondary">
         {template.description}
       </div>
       {template.tags.length > 0 && (
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+        <Inline gap="xs" wrap>
           {template.tags.map((tag) => (
-            <span
-              key={tag}
-              style={{
-                fontSize: 10, fontWeight: 600, padding: '2px 6px', borderRadius: 4,
-                background: colors.surfaceHover, color: colors.textSecondary,
-                textTransform: 'lowercase',
-              }}
-            >
-              {tag}
-            </span>
+            <Chip key={tag} size="xs" className="lowercase">{tag}</Chip>
           ))}
-        </div>
+        </Inline>
       )}
-      <button
-        type="button"
+      <Button
+        variant="primary"
+        size="sm"
         data-testid={`template-use-${template.id}`}
         onClick={() => onPick(template)}
-        style={{
-          marginTop: 'auto',
-          padding: '6px 10px', fontSize: 12, fontWeight: 600,
-          background: colors.primary, color: '#fff', border: 'none',
-          borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit',
-        }}
+        className="mt-auto"
       >
         Use this template
-      </button>
-    </div>
+      </Button>
+    </Card>
   );
 }
 
@@ -260,45 +235,44 @@ export default function TemplatesModal({
       backdropTestId="templates-modal"
       rawChildren
     >
-      <div style={{ fontSize: 13, color: colors.textSecondary, marginBottom: 12 }}>
-        Pick a template to spawn a new pipeline with prebuilt nodes and edges.
-      </div>
-      <input
-        ref={searchRef}
-        type="search"
-        data-testid="templates-search"
-        placeholder="Search templates…"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-        onKeyDown={handleSearchKeyDown}
-        style={{ ...fieldStyle, width: '100%', padding: '8px 12px', fontSize: 13, marginBottom: 14 }}
-      />
-      {filtered.length === 0 ? (
-        <div
-          data-testid="templates-empty"
-          style={{ textAlign: 'center', padding: 32, fontSize: 13, color: colors.textTertiary }}
-        >
-          No templates match "{search}".
+      <Stack gap="md">
+        <div className="text-[13px] text-text-secondary">
+          Pick a template to spawn a new pipeline with prebuilt nodes and edges.
         </div>
-      ) : (
-        <div
-          data-testid="templates-grid"
-          style={{
-            display: 'grid', gridTemplateColumns: 'repeat(3, 220px)',
-            gap: 16, justifyContent: 'center',
-            maxHeight: '60vh', overflowY: 'auto', padding: 8,
-          }}
-        >
-          {filtered.map((template) => (
-            <TemplateCard
-              key={template.id}
-              template={template}
-              meta={thumbnails.get(template.id) ?? { nodeCount: 0, trigger: '—' }}
-              onPick={handlePick}
-            />
-          ))}
-        </div>
-      )}
+        <Input
+          ref={searchRef}
+          type="search"
+          data-testid="templates-search"
+          placeholder="Search templates…"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          onKeyDown={handleSearchKeyDown}
+        />
+        {filtered.length === 0 ? (
+          <EmptyState
+            testId="templates-empty"
+            title={`No templates match "${search}"`}
+            size="sm"
+          />
+        ) : (
+          <Inline
+            gap="md"
+            justify="center"
+            wrap
+            data-testid="templates-grid"
+            className="max-h-[60vh] overflow-y-auto p-2"
+          >
+            {filtered.map((template) => (
+              <TemplateCard
+                key={template.id}
+                template={template}
+                meta={thumbnails.get(template.id) ?? { nodeCount: 0, trigger: '—' }}
+                onPick={handlePick}
+              />
+            ))}
+          </Inline>
+        )}
+      </Stack>
     </Modal>
   );
 }
