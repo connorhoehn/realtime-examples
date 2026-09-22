@@ -538,10 +538,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 36 REAL inline styles (was 1,155; the raw `style={{` grep says 77 but 41 of those are doc
-    comments quoting the old pattern or the sanctioned dynamic CSS-custom-property form; the honest grep excludes
-    `//`/`*` lines and `'--` values). Left: `ui/Panel.tsx` 6 and `shared/{UserPicker,ConfirmDialog,CodeEditor,Banner}`
-    12 (deleted/swapped once the pipelines importers are free), `App.tsx` 5, and ~13 singletons — all in flight — and — the next campaign,
+29. Inline styles: the `style={{` literal is down from 1,155 to ~15 real uses (comments and the sanctioned dynamic
+    CSS-custom-property form excluded), but the honest metric is any `style={` — 106 across 25 files at 07:40, because
+    several files carry `CSSProperties` constants (`MyMentionsPanel` 17, `QuickInsertPopover` 10, `UserPicker` 9,
+    `MentionDropdown` 9, `PipelineCanvas` 6, `PaletteRail` 6, `NodeSummary` 6, `Panel` 6, `CodeEditor` 5 …) and the
+    07:20 singleton pass only renamed a few into constants (not accepted). Also found: `pipelines/ui/Button.tsx` and
+    `IconButton.tsx` are local duplicates of the library's. Three sweeps in flight (canvas trio; mention dropdown +
+    lists; canvas host + toolbar + chat strip + the ui/Button prune); `MyMentionsPanel`/`Panel`/`shared/*` swap after
+    the 2.353.0 re-pin lands — and — the next campaign,
     started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
     5 `<textarea>` → 4 after the first batch (`IncomingCallToast`, `RoomsPage`, `TagEditor` → `Chip onRemove`,
     `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch (`PipelineEditorPage` 20,
