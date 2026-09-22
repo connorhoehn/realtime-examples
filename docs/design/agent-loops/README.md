@@ -542,12 +542,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `doc-editor/SectionComments.tsx`, `doc-editor/SectionBlock.tsx`; `nodes/RetryPolicyEditor.tsx` (`5a61c31e`),
-    `ErrorPanel.tsx` (`27fadf6f`),
+    `renderers/decisions/DecisionsReaderRenderer.tsx`, `renderers/link-block/LinkBlockEditorRenderer.tsx`;
+    `nodes/RetryPolicyEditor.tsx` (`5a61c31e`), `ErrorPanel.tsx` (`27fadf6f`), `doc-editor/SectionBlock.tsx`
+    (`7b7bcef4`, its hand-rolled `AvatarStack` deleted for `PresenceAvatars`), `doc-editor/SectionComments.tsx`
+    (`3ee32e99`),
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 40 files. Library gap added to the 2.352.0 batch: the library's own
+    done — 42 files. Library gap added to the 2.352.0 batch: the library's own
     `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
     override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
