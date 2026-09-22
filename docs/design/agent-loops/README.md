@@ -220,6 +220,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step` record was refused as
     `invalid-payload` while the producer logged clean publishes; now `::` (`90f2778`), denials name source and field,
     settled runs hold no lease. Awaiting the next image + `check-work-graph.sh`.
+16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
+    `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
+    holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
+    VM-local and were lost on the earlier pod replacement. Slide SVGs are inline now; the `.pptx` bytes still need a durable
+    home (DDB blob fallback under 350 KB, or a real PVC / a mount path that lands on the Mac).
 15. Slide bytes are not durable: the `--decks` seed's per-slide SVGs vanished with the pod while the inlined cover
     survived, and nothing landed in the Tilt hostPath `.tilt-pipeline-images` — the deck store writes elsewhere.
     Fix in progress: per-slide SVG inlined on the row (primary read path), blobs through the configured
