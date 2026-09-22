@@ -140,6 +140,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `PipelineRunDiff.tsx` migrated off inline styles (63 → 0) onto `CollapsibleSection`, `StatusPill`, `Card`, `Table*`, `Stack`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; no missing primitives | `ee91414c` |
 | realtime-examples `frontend/` | `ContextInspector.tsx` migrated off inline styles (65 → 0; 1487 → 1273 lines) onto token classes + `Chip`/`CODE_TONE_SOFT`; ui-components carries an unexported reference port of this panel (`d54341d8`) tied to its own event-stream context — used for parity, not swapped in | `5c47d3c5` |
 | realtime-examples `frontend/` | `PipelineRunComparePage.tsx` migrated off inline styles (46 → 0) onto `StatusPill`, `Chip`, `Table*`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; the per-row diff disclosure stays a native details/summary (a test reads its content unopened) — a candidate for the new `Disclosure` | `77e4e495` |
+| ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
@@ -502,9 +503,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     failures say "Preview could not be loaded." with Retry.
 32. The artifact pane's "Project documents" source row shows no meta (`<type> · Revision n · folder`) although the
     explorer enrichment exists — the enrichment does not match this row's id (in progress).
-33. ui-components carries stray vendored copies of the host's pipeline pages (`src/components/pipelines/PipelineRunDiff.tsx`,
-    `DiffStepTable.tsx`, `DiffOutputViewer.tsx`, `PipelineRunComparePage.tsx`, localStorage-only) — cruft from an earlier
-    mis-scoped migration; remove once nothing imports them.
+33. ~~Vendored host pipeline pages in ui-components~~ — removed in 2.348.0 (`a5d03531…`).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
