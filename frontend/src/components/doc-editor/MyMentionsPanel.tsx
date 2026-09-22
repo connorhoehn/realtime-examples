@@ -4,8 +4,9 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
+import { Button } from '@connorhoehn/ui-components';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
-import { Panel, PanelHeader, PanelBody, Button } from '../ui/Panel';
+import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 import { colors, fontSize } from '../../styles/tokens';
 
 // ---------------------------------------------------------------------------
@@ -344,11 +345,11 @@ export default function MyMentionsPanel({
               URL: the documents sub-nav is owned by AppLayout, so a nav entry
               has to be added there.
             */}
-            <Button variant="default" size="sm" onClick={() => navigate('/documents/inbox')}>
+            <Button variant="secondary" size="sm" onClick={() => navigate('/documents/inbox')}>
               All my items
             </Button>
             {filtered.length > 0 ? (
-              <Button variant="default" size="sm" onClick={clearAll}>
+              <Button variant="secondary" size="sm" onClick={clearAll}>
                 Clear all
               </Button>
             ) : null}
