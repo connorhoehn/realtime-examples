@@ -527,10 +527,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `PipelineRunReplayPage.tsx` (`c60ef4db`), `PipelineMetrics.tsx` (`89beda47`), `CommentThread.tsx` (`591fcfe1`),
     `ReaderMode.tsx` (in `af1369f8`), `PipelineStatsPage.tsx` (`be6567d5`), `TriggerConfig.tsx` (`9cbd0472`),
     `AllRunsPage.tsx` (`d43e42a7`), `RunsTable.tsx` (`71d41984`), `BigBrotherPanel.tsx` (`2598b273`),
-    `ConfigPanel.tsx` (`2b176d15`) done — 17 files; in progress: `LLMConfig.tsx`, `PipelineRunsPage.tsx`,
-    `SimulatorPanel.tsx`, `CanvasCursorBoard.tsx`, `AgentConfig.tsx`, `ApprovalConfig.tsx`, `RunsFilterBar.tsx`; next
-    `VersionDiffModal.tsx` (15), `ChecklistReaderRenderer.tsx` (13), `TemplatesModal.tsx` (13), `ActionConfig.tsx` (13),
-    `TasksReaderRenderer.tsx` (12). Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
+    `ConfigPanel.tsx` (`2b176d15`), `PipelineRunsPage.tsx` (`10364d20`), `SimulatorPanel.tsx` (`e1d8905d`),
+    `LLMConfig.tsx` (`5d1857a0`), `CanvasCursorBoard.tsx` (`3a9d533e`), `RunsFilterBar.tsx` (`3a4ed3a2`) done — 22
+    files; in progress: `AgentConfig.tsx`, `ApprovalConfig.tsx`, `VersionDiffModal.tsx`, `TemplatesModal.tsx`,
+    `ChecklistReaderRenderer.tsx`, `TasksReaderRenderer.tsx`; next `ActionConfig.tsx` (13). The 2.349.0 pin predates
+    the library's `CanvasCursorBoard`/`CursorCanvas` and the `link` Button variant — the 2.351.0 re-pin adopts them.
+    `d9c77e45` fixed the one failing frontend test (the activity fixture's meeting now carries `startedAt`, so the
+    0.79.0 "Scheduled" badge does not fire on a meeting that already happened). Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
     `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
     (item 34). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
     composite (in progress).
