@@ -165,6 +165,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   steps still read fresh, and the `--decks` seed's idempotency kept the pre-inline rows so per-slide previews still
   404 until a forced re-render (both handed out).
 
+- **Loop `72b7b81c` pass 2 (23:35) — quick preview from a transcript works:** `POST /api/chat/commands/deck/run` with
+  `--preview --from transcript` and the seeded Planning sync recording answered 202 in ~20s with a `deck-preview`
+  card, `persisted: false`, `specSource: 'model'`, a six-slide spec (Sprint Review, Release Risks, Risk Documentation
+  Requirements, Gateway Change, Rollback Strategy, Next Steps) every slide citing "Planning sync", the honest warning
+  "Every slide cites the same source", and the title slide's SVG thumbnail
+  (`evidence/deck-preview-from-transcript-title-2026-09-21.svg`). Without a named recording it answers 400 with
+  "needs a document (reference one with #) or a recording" — the host's recording picker is round 4.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
