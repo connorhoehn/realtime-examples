@@ -14,9 +14,30 @@ import type { WorkGraphSelection, WorkGraphViewport, WorkReference } from './con
 import { DEFAULT_WORK_GRAPH_VIEWPORT } from './state';
 
 export type ConversationDraft = Pick<ComposedMessage, 'html' | 'files' | 'command'>;
+
+/**
+ * A card only its author can see, held for a conversation they are not
+ * currently looking at.
+ *
+ * There is no hidden message on the wire and this does not invent one. A
+ * private Ask answer is exactly the app's existing `holdPrivateRun` card —
+ * "Only you can see this", posted only if the reader chooses to — and the only
+ * new thing here is WHERE it is created: the Recordings page, a route away
+ * from the conversation it belongs to. So it waits above the router, keyed by
+ * channel, until that conversation is next on screen.
+ */
+export interface HeldPrivateCard {
+  id: string;
+  channel: string;
+  text: string;
+  metadata: Record<string, unknown>;
+  note: string;
+  createdAt: string;
+}
 export interface DraftReply { messageId: string; author: string; text: string; timestamp?: string }
 interface ConversationState { draft?: ConversationDraft; sending: boolean; replyTo: DraftReply | null }
 const EMPTY_CONVERSATION: ConversationState = { sending: false, replyTo: null };
+const EMPTY_HELD: readonly HeldPrivateCard[] = [];
 
 export interface StoredGraphView {
   /** Carries the inspector's exact revision and anchor, not just the node id. */
@@ -48,6 +69,10 @@ interface WorkGraphWorkspaceValue {
   referenceLabels(reference: WorkReference): WorkReferenceLabels | undefined;
   /** Clear only the captured sent references when supplied; retain newer additions. */
   clearReferences(channel?: string | null, sent?: WorkReference[]): void;
+  /** Private cards awaiting a conversation, newest last. */
+  privateCards(channel: string): readonly HeldPrivateCard[];
+  holdPrivateCard(card: HeldPrivateCard): void;
+  releasePrivateCard(channel: string, id: string): void;
 }
 
 const WorkGraphWorkspaceContext = createContext<WorkGraphWorkspaceValue | null>(null);
@@ -75,6 +100,7 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
   const [conversation, selectConversation] = useState<string | null>(null);
   const [references, setReferences] = useState<Record<string, WorkReference[]>>({});
   const [labels, setLabels] = useState<Record<string, WorkReferenceLabels>>({});
+  const [held, setHeld] = useState<Record<string, HeldPrivateCard[]>>({});
   const pendingReferences = references[conversation ?? ''] ?? [];
 
   /**
@@ -160,6 +186,19 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     });
   }, [conversation]);
 
+  const privateCards = useCallback((channel: string) => held[channel] ?? EMPTY_HELD, [held]);
+  const holdPrivateCard = useCallback((card: HeldPrivateCard) => {
+    setHeld((current) => {
+      const pending = current[card.channel] ?? [];
+      return pending.some((item) => item.id === card.id)
+        ? current
+        : { ...current, [card.channel]: [...pending, card] };
+    });
+  }, []);
+  const releasePrivateCard = useCallback((channel: string, id: string) => {
+    setHeld((current) => ({ ...current, [channel]: (current[channel] ?? []).filter((item) => item.id !== id) }));
+  }, []);
+
   const conversationState = useCallback((channel: string) => conversations[channel] ?? EMPTY_CONVERSATION, [conversations]);
   const updateDraft = useCallback((channel: string, draft: ConversationDraft, previous: ConversationDraft | undefined) => {
     setConversations((current) => {
@@ -191,7 +230,10 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     removeReference,
     referenceLabels,
     clearReferences,
-  }), [view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, removeReference, referenceLabels, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
+    privateCards,
+    holdPrivateCard,
+    releasePrivateCard,
+  }), [privateCards, holdPrivateCard, releasePrivateCard, view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, removeReference, referenceLabels, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
 
   return <WorkGraphWorkspaceContext.Provider value={value}>{children}</WorkGraphWorkspaceContext.Provider>;
 }

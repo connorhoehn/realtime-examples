@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
 import { ImageLightbox, useToastOptional } from '@connorhoehn/ui-components';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
@@ -8,7 +8,10 @@ import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import {
+  isSocialReturnPath,
   parseWorkGraphPanel,
+  workGraphAskInRecordingsPath,
+  workGraphFullPageReturnPath,
   workGraphFullPageSelectionSearch,
   workGraphPanelRef,
 } from '../chat/workGraphPanel';
@@ -65,7 +68,8 @@ function WorkGraphPanelBody({
   const parsedValue = useMemo(() => parseWorkGraphPanel(panel), [panel]);
   const identity = useIdentityContext();
   const navigate = useNavigate();
-  const [, setSearchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
   const graph = useActiveWorkGraph();
   const workspace = useWorkGraphWorkspace();
   const toastApi = useToastOptional();
@@ -103,6 +107,11 @@ function WorkGraphPanelBody({
   // preview is a `no-store` object URL that only this document holds.
   const openPreview = useCallback((nodeId: string, revisionId: string, anchorId?: string) => {
     previewRef.current?.(nodeId, revisionId, anchorId);
+  }, []);
+
+  const askRef = useRef<((nodeId: string, question: string) => void) | null>(null);
+  const askInRecordings = useCallback((nodeId: string, question: string) => {
+    askRef.current?.(nodeId, question);
   }, []);
 
   const askTranscript = useCallback(async (nodeId: string, question: string): Promise<WorkActivityAskAnswer> => {
@@ -160,8 +169,9 @@ function WorkGraphPanelBody({
       previewFor,
       onOpenNode: openNode,
       onOpenPreview: openPreview,
+      onAskTranscript: askInRecordings,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, askInRecordings],
   );
 
   /**
@@ -253,6 +263,50 @@ function WorkGraphPanelBody({
     void open(selection).catch((error: unknown) => {
       toastApi?.toast(
         error instanceof Error && error.message ? error.message : 'That could not be opened.',
+        { type: 'error' },
+      );
+    });
+  };
+
+  /**
+   * "Ask" is the same journey as "Open in Recordings", with the question
+   * already written.
+   *
+   * It goes through the identical `view-transcript` exchange — a reader who
+   * may not open the recording is refused by the server here too — and then
+   * carries four things the Recordings page cannot know on its own: which
+   * conversation the answer belongs to, which transcript node the question is
+   * addressed to, the scope that node lives in, and the draft itself. None of
+   * that is a grant; the Ask route authorizes the transcript for itself.
+   */
+  const askElsewhere = useCallback(async (nodeId: string, question: string) => {
+    const node = nodes.find((candidate) => candidate.id === nodeId);
+    if (!node?.capabilities.includes('view-transcript')) return;
+    const action = await graphApi.exchangeAction({
+      target: { kind: 'node', id: nodeId },
+      capability: 'view-transcript',
+    });
+    const destination = workGraphDrilldownDestination(action);
+    if (destination?.kind !== 'route') return;
+    // On the standalone route the originating conversation is `?from=`; beside
+    // a chat it is simply the page the reader is on, panel state and all, so
+    // coming back restores the graph they left open.
+    const here = `${location.pathname}${location.search}`;
+    const from = fullPage ? workGraphFullPageReturnPath(searchParams) : (isSocialReturnPath(here) ? here : null);
+    navigate(workGraphAskInRecordingsPath(destination.path, {
+      from,
+      transcriptNodeId: nodeId,
+      personId: parsed.personId,
+      day: parsed.day,
+      timezone: parsed.timezone,
+      question,
+    }));
+  }, [fullPage, graphApi, location.pathname, location.search, navigate, nodes, parsed.day, parsed.personId, parsed.timezone, searchParams]);
+
+  askRef.current = (nodeId, question) => {
+    void askElsewhere(nodeId, question).catch((error: unknown) => {
+      toastApi?.toast(
+        error instanceof Error && error.message ? error.message : 'That transcript could not be opened.',
         { type: 'error' },
       );
     });
@@ -355,6 +409,7 @@ function WorkGraphPanelBody({
         previewFor={previewFor}
         onOpenNode={openNode}
         onOpenPreview={openPreview}
+        onAskTranscript={askInRecordings}
         selection={stored.selection}
         viewport={stored.viewport}
         // Time range, follow-now and effort focus survive leaving and coming

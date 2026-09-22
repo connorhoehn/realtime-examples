@@ -70,6 +70,7 @@ export interface WorkGraphViewProps {
   onOpenNode?(nodeId: string): void;
   /** Opens one revision of an artifact at full size, through the same exchange. */
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
+  onAskTranscript?(nodeId: string, question: string): void;
   onSelectionChange(selection: WorkGraphSelection): void;
   onViewportChange(viewport: WorkGraphViewport): void;
   onOpen?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -102,6 +103,7 @@ export function WorkGraphView({
   previewFor,
   onOpenNode,
   onOpenPreview,
+  onAskTranscript,
   ...props
 }: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
@@ -177,6 +179,7 @@ export function WorkGraphView({
     ...(previewFor ? { previewFor } : {}),
     ...(onOpenNode ? { onOpenNode } : {}),
     ...(onOpenPreview ? { onOpenPreview } : {}),
+    ...(onAskTranscript ? { onAskTranscript } : {}),
     window: timeWindow,
     view: activityView,
     ...(detailsPlacement ? { detailsPlacement } : {}),
@@ -190,7 +193,7 @@ export function WorkGraphView({
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
-    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode, onOpenPreview,
+    nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode, onOpenPreview, onAskTranscript,
     activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
   ]);

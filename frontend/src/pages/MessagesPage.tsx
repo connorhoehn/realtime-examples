@@ -1992,9 +1992,46 @@ function MessagesPageBody() {
       return next;
     });
   }, [identity.displayName, removePrivateRun]);
+  /**
+   * Cards made somewhere else in the app for THIS conversation.
+   *
+   * A transcript Ask is answered on the Recordings page, a route away from the
+   * conversation the answer belongs to, so the card waits in the workspace
+   * store — which lives above the router — until the reader is back here. It
+   * is the same kind of card `holdPrivateRun` makes and offers the same two
+   * choices: post it, or let it go. Nothing was ever sent.
+   */
+  const heldPrivateCards = workGraphWorkspace.privateCards(activeChannel ?? '');
   const localMessages = useMemo<LocalChatMessage[]>(
-    () => (activeChannel ? privateRuns.get(activeChannel) ?? [] : []),
-    [privateRuns, activeChannel],
+    () => [
+      ...(activeChannel ? privateRuns.get(activeChannel) ?? [] : []),
+      ...heldPrivateCards.map((card): LocalChatMessage => ({
+        id: card.id,
+        timestamp: card.createdAt,
+        displayName: identity.displayName,
+        content: card.text,
+        metadata: card.metadata,
+        note: card.note,
+        actions: [
+          {
+            id: 'post',
+            label: 'Post to conversation',
+            primary: true,
+            onSelect: () => {
+              chatSendRef.current(card.text, card.metadata);
+              workGraphWorkspace.releasePrivateCard(card.channel, card.id);
+              window.setTimeout(refreshRef.current, 800);
+            },
+          },
+          {
+            id: 'dismiss',
+            label: 'Dismiss',
+            onSelect: () => workGraphWorkspace.releasePrivateCard(card.channel, card.id),
+          },
+        ],
+      })),
+    ],
+    [privateRuns, activeChannel, heldPrivateCards, identity.displayName, workGraphWorkspace],
   );
 
   // The conversation as it is NOW, for callbacks that were created while a

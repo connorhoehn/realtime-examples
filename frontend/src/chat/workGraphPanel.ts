@@ -159,3 +159,62 @@ export function workGraphStateFromFullPage(personId: string, search: string | UR
   };
   return validState(state) ? state : null;
 }
+
+/**
+ * The hidden-Ask deep link: a recording's own route, carrying the question
+ * the reader is about to put to its transcript.
+ *
+ * The recording path is the one the authorized exchange answered with — it is
+ * never built here. Everything appended is the reader's own context: the
+ * conversation the answer belongs in, the transcript node the question is
+ * addressed to, the scope that node lives in, and a draft they can edit. None
+ * of it is a grant; the Ask route re-authorizes the transcript for itself.
+ */
+export interface WorkGraphAskInRecordings {
+  /** The conversation the private answer card belongs to. */
+  from?: string | null;
+  transcriptNodeId: string;
+  personId: string;
+  day: string;
+  timezone: string;
+  /** Drafted from the transcript's own words; the reader may rewrite it. */
+  question?: string;
+}
+
+export function workGraphAskInRecordingsPath(recordingPath: string, ask: WorkGraphAskInRecordings): string {
+  const params = new URLSearchParams();
+  params.set('ask', '1');
+  params.set('transcript', ask.transcriptNodeId);
+  params.set('person', ask.personId);
+  params.set('day', ask.day);
+  params.set('timezone', ask.timezone);
+  if (ask.question) params.set('question', ask.question);
+  if (isSocialReturnPath(ask.from)) params.set('from', ask.from);
+  return `${recordingPath}?${params.toString()}`;
+}
+
+/** What the Recordings page reads back, or null when this is not an Ask visit. */
+export function parseWorkGraphAskInRecordings(
+  search: string | URLSearchParams,
+): (WorkGraphAskInRecordings & { from: string | null }) | null {
+  const params = search instanceof URLSearchParams ? search : new URLSearchParams(search);
+  if (params.get('ask') !== '1') return null;
+  const transcriptNodeId = params.get('transcript');
+  const personId = params.get('person');
+  const day = params.get('day');
+  const timezone = params.get('timezone');
+  if (!transcriptNodeId || !personId || !day || !timezone) return null;
+  if (!SAFE_ID.test(transcriptNodeId)) return null;
+  const state: WorkGraphPanelState = { personId, day, timezone };
+  if (!validState(state)) return null;
+  const from = params.get('from');
+  const question = params.get('question');
+  return {
+    transcriptNodeId,
+    personId,
+    day,
+    timezone,
+    from: isSocialReturnPath(from) ? from : null,
+    ...(question ? { question: question.slice(0, 500) } : {}),
+  };
+}

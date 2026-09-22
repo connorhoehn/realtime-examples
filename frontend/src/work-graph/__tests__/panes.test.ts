@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ASK_UNAVAILABLE_LABEL, UNAVAILABLE_ASK, workActivityPaneDetail } from '../panes';
+import {
+  ASK_UNAVAILABLE_LABEL,
+  UNAVAILABLE_ASK,
+  draftTranscriptQuestion,
+  workActivityPaneDetail,
+} from '../panes';
 import { workActivityData } from '../activity';
 import type { WorkActivityV2Input } from '../activity';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
@@ -497,5 +502,29 @@ describe('reaching the recording a transcript came from', () => {
       onOpenNode: vi.fn(),
     });
     expect(detail.actions?.map((a) => a.id) ?? []).not.toContain('open-recording');
+  });
+});
+
+describe('the question a transcript Ask starts from', () => {
+  it('is made of the transcript’s own speakers and opening line', () => {
+    expect(draftTranscriptQuestion({
+      segments: [
+        { speaker: 'Connor', text: 'Release risks before noon.' },
+        { speaker: 'Frank', text: 'Agreed. I will take the rollback owner for the gateway change.' },
+        { speaker: 'Connor', text: 'Then the deck needs an owner and a mitigation per risk.' },
+      ],
+    })).toBe('What did Connor and Frank decide about release risks before noon?');
+  });
+
+  it('names one speaker as one speaker', () => {
+    expect(draftTranscriptQuestion({ segments: [{ speaker: 'Connor', text: 'Ship it.' }] }))
+      .toBe('What did Connor decide about ship it?');
+  });
+
+  it('invents nothing when there is nothing to go on', () => {
+    expect(draftTranscriptQuestion(undefined)).toBe('What was decided here?');
+    expect(draftTranscriptQuestion({ segments: [] })).toBe('What was decided here?');
+    expect(draftTranscriptQuestion({ segments: [{ speaker: '', text: 'Release risks.' }] }))
+      .toBe('What was decided about release risks?');
   });
 });

@@ -64,6 +64,18 @@ vi.mock('../../components/social/RichChatSurface', () => ({
         )}>
           Add bare reference
         </button>
+        {/* Stands in for the Recordings page, which makes this card on a
+            different route and leaves it waiting here. */}
+        <button onClick={() => workspace.holdPrivateCard({
+          id: 'ask:t1:1',
+          channel: props.channel,
+          text: 'Frank owns the gateway rollback.',
+          metadata: { kind: 'transcript-answer', question: 'Who owns the rollback?' },
+          note: 'Only you can see this — post it when it is ready.',
+          createdAt: '2026-09-21T13:00:00.000Z',
+        })}>
+          Hold transcript answer
+        </button>
       </div>
     );
   },
@@ -204,5 +216,36 @@ describe('the draft reference chip', () => {
       target: { kind: 'node', id: 'deck', revisionId: 'v2', anchorId: 'slide-4' },
     });
     expect(JSON.stringify(metadata)).not.toContain('Sprint review');
+  });
+});
+
+describe('an answer asked somewhere else', () => {
+  it('waits in its conversation as a card only its author sees, and is never sent by itself', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
+    act(() => { screen.getByRole('button', { name: 'Hold transcript answer' }).click(); });
+
+    await waitFor(() => expect(screen.getByText('Frank owns the gateway rollback.')).toBeInTheDocument());
+    expect(screen.getByText('Only you can see this — post it when it is ready.')).toBeInTheDocument();
+    expect(h.send).not.toHaveBeenCalled();
+
+    // Posting is the reader's own act, and it is the first thing sent.
+    act(() => { screen.getByRole('button', { name: 'Post to conversation' }).click(); });
+    expect(h.send).toHaveBeenCalledWith(
+      'Frank owns the gateway rollback.',
+      expect.objectContaining({ kind: 'transcript-answer' }),
+    );
+    await waitFor(() => expect(screen.queryByText('Only you can see this — post it when it is ready.')).toBeNull());
+  });
+
+  it('lets it go without sending anything', async () => {
+    renderPage();
+    await waitFor(() => expect(screen.getByTestId('composer')).toBeInTheDocument());
+    act(() => { screen.getByRole('button', { name: 'Hold transcript answer' }).click(); });
+    await waitFor(() => expect(screen.getByText('Frank owns the gateway rollback.')).toBeInTheDocument());
+
+    act(() => { screen.getByRole('button', { name: 'Dismiss' }).click(); });
+    await waitFor(() => expect(screen.queryByText('Frank owns the gateway rollback.')).toBeNull());
+    expect(h.send).not.toHaveBeenCalled();
   });
 });

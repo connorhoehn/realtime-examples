@@ -1,7 +1,9 @@
 import { sidePanelFromSearch } from '@connorhoehn/ui-components/social';
 import {
   closeWorkGraphPanel,
+  parseWorkGraphAskInRecordings,
   parseWorkGraphPanel,
+  workGraphAskInRecordingsPath,
   workGraphFullPagePath,
   workGraphPanelFromSearch,
   workGraphPanelRef,
@@ -53,5 +55,53 @@ describe('work graph panel URL state', () => {
     const search = workGraphPanelToSearch(state).toString();
     expect(search).not.toContain('title');
     expect(search).not.toContain('credential');
+  });
+});
+
+describe('the hidden-Ask deep link into Recordings', () => {
+  const ask = {
+    from: '/social/chat/dm/dev-connor?panel=work-graph%3Adev-connor',
+    transcriptNodeId: 'wg_node_transcript',
+    personId: 'dev-connor',
+    day: '2026-09-21',
+    timezone: 'America/New_York',
+    question: 'What did Connor and Frank decide about release risks before noon?',
+  };
+
+  it('carries the question, the transcript and the way back on the authorized path', () => {
+    const path = workGraphAskInRecordingsPath('/social/recordings/rec-1', ask);
+    expect(path.startsWith('/social/recordings/rec-1?')).toBe(true);
+    const params = new URLSearchParams(path.split('?')[1]);
+    expect(params.get('ask')).toBe('1');
+    expect(params.get('transcript')).toBe('wg_node_transcript');
+    expect(params.get('person')).toBe('dev-connor');
+    expect(params.get('day')).toBe('2026-09-21');
+    expect(params.get('timezone')).toBe('America/New_York');
+    expect(params.get('question')).toBe(ask.question);
+    expect(params.get('from')).toBe(ask.from);
+  });
+
+  it('round trips, and refuses a `from` that would leave the app', () => {
+    const round = parseWorkGraphAskInRecordings(
+      workGraphAskInRecordingsPath('/social/recordings/rec-1', ask).split('?')[1],
+    );
+    expect(round).toEqual({ ...ask, from: ask.from });
+
+    const offsite = parseWorkGraphAskInRecordings(
+      workGraphAskInRecordingsPath('/social/recordings/rec-1', { ...ask, from: 'https://evil.example/x' }).split('?')[1],
+    );
+    expect(offsite?.from).toBeNull();
+    expect(offsite?.transcriptNodeId).toBe('wg_node_transcript');
+  });
+
+  it('is not an Ask visit without `ask=1`, nor with a scope it cannot read', () => {
+    expect(parseWorkGraphAskInRecordings('room=gateway')).toBeNull();
+    expect(parseWorkGraphAskInRecordings('ask=1&transcript=t1')).toBeNull();
+    expect(parseWorkGraphAskInRecordings(
+      'ask=1&transcript=t1&person=dev-connor&day=2026-13-45&timezone=America/New_York',
+    )).toBeNull();
+    expect(parseWorkGraphAskInRecordings(
+      'ask=1&transcript=../../etc&person=dev-connor&day=2026-09-21&timezone=America/New_York',
+    )).toBeNull();
   });
 });

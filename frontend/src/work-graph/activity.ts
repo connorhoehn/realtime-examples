@@ -101,6 +101,8 @@ export interface WorkActivityDataInput {
   onOpenNode?(nodeId: string): void;
   /** Opens one revision of an artifact at full size, through the same exchange. */
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
+  /** Opens the recording a transcript came from, with a question drafted. */
+  onAskTranscript?(nodeId: string, question: string): void;
 }
 
 export interface WorkActivityData {
@@ -650,6 +652,7 @@ function v2Data(
         ...(source ? { authorized: source } : {}),
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
         ...(input.onOpenNode ? { onOpenNode: input.onOpenNode } : {}),
+        ...(input.onAskTranscript ? { onAskTranscript: input.onAskTranscript } : {}),
         reversedEdgeIds: reversedIds,
         foldedNodeIds: foldedIds,
         detailOf: (other) => byNodeId.get(other),

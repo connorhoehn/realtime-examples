@@ -328,6 +328,35 @@ export interface WorkActivityPaneInput {
   onOpenNode?(nodeId: string): void;
   /** Opens one revision of an artifact at full size, through the same exchange. */
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
+  /**
+   * Takes the reader to the recording this transcript came from, with a
+   * question already drafted and the answer bound back to this conversation.
+   */
+  onAskTranscript?(nodeId: string, question: string): void;
+}
+
+/**
+ * A first question, made only of the transcript's own words.
+ *
+ * The reader can rewrite it before anything is asked — that is the whole point
+ * of drafting rather than asking. Nothing here is invented: the speakers are
+ * the speakers the server disclosed and the subject is the opening line, so a
+ * transcript about something else produces a question about that instead.
+ */
+export function draftTranscriptQuestion(
+  transcript: { segments?: readonly { speaker: string; text: string }[] } | undefined,
+): string {
+  const segments = transcript?.segments ?? [];
+  const speakers = [...new Set(segments.map((segment) => segment.speaker.trim()).filter(Boolean))].slice(0, 3);
+  const who = speakers.length === 0
+    ? null
+    : speakers.length === 1
+      ? speakers[0]
+      : `${speakers.slice(0, -1).join(', ')} and ${speakers[speakers.length - 1]}`;
+  const opening = (segments[0]?.text ?? '').trim().replace(/[.!?\s]+$/, '');
+  const subject = opening ? opening.charAt(0).toLowerCase() + opening.slice(1) : null;
+  if (!subject) return who ? `What did ${who} decide?` : 'What was decided here?';
+  return who ? `What did ${who} decide about ${subject}?` : `What was decided about ${subject}?`;
 }
 
 function linkRow(
@@ -484,6 +513,13 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       label: 'Open in Recordings',
       onSelect: () => openRecording(recordingTarget),
     });
+    // Ask lands in the same place, with the question already written and the
+    // answer addressed back to the conversation this pane was opened beside.
+    if (input.onAskTranscript) {
+      const ask = input.onAskTranscript;
+      const question = draftTranscriptQuestion(transcriptDetail);
+      actions.push({ id: 'ask-transcript', label: 'Ask', onSelect: () => ask(recordingTarget, question) });
+    }
   }
 
   // A badge is an authorized state WORD the source chose — "Ready", "Tests

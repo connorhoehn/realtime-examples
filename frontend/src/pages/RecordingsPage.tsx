@@ -26,6 +26,8 @@ import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
 import { ComposeStatusChip } from '../components/recordings/ComposeStatusChip';
 import { isDmLobby } from '@connorhoehn/realtime-modules/call';
+import { AskTranscriptColumn } from '../components/recordings/AskTranscriptColumn';
+import { parseWorkGraphAskInRecordings } from '../chat/workGraphPanel';
 
 interface RecordingSummary {
   callId: string;
@@ -161,6 +163,11 @@ export function RecordingsPage() {
   // recordings produced inside `room:<slug>`. Otherwise the default
   // user-scoped fetch is unchanged.
   const roomSlug = searchParams.get('room');
+
+  // Arrived from "Ask" on a transcript node in someone's activity graph. The
+  // link carries which transcript, which scope, which conversation the answer
+  // belongs to and a drafted question — none of it a grant; see the column.
+  const askRequest = useMemo(() => parseWorkGraphAskInRecordings(searchParams), [searchParams]);
 
   const [items, setItems] = useState<RecordingSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -923,6 +930,12 @@ export function RecordingsPage() {
             </div>
           )}
         </main>
+        {askRequest && (
+          <AskTranscriptColumn
+            ask={askRequest}
+            {...(selected ? { recordingLabel: labelFor(selected) } : {})}
+          />
+        )}
       </div>
     </div>
   );
