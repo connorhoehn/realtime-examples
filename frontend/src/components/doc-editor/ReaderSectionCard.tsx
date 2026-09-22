@@ -2,47 +2,85 @@
 //
 // Renders section summaries in ReaderMode: expandable sections with
 // rich-text content, task items, and comments preview.
+//
+// Styling: `Card` + `SectionLabel` + `Chip` composites from ui-components,
+// Tailwind v4 token classes everywhere else — no inline `style={{...}}`.
+//
+// A few composites were considered and deliberately NOT used:
+//  - `Disclosure` / `CollapsibleSection` both render a bordered accordion
+//    row (padding, border, tinted background on the summary). This file's
+//    two toggle rows (the Pending/Completed/Rejected group header, and the
+//    per-section row) are a compact, borderless list-row disclosure — a
+//    different look — so swapping in either would change the rendered
+//    layout, which this migration is scoped not to do. They stay plain
+//    `<button>`s with token classes.
+//  - `StatusPill` adds a dot indicator and a border that this file's plain
+//    tinted badges never had; `Chip` (tone-based, no border/dot) is the
+//    closer match for the count/priority badges below.
+//  - `Stack`/`Inline`/`Text` default to `align="center"`/`wrap` behaviour
+//    that doesn't match every row here (e.g. the decisions list is
+//    `align="start"`, the comment row was `flex-wrap: nowrap`), so plain
+//    `flex` + token classes were kept to avoid changing computed layout.
+//  - The five section-type badge colors (summary/tasks/decisions/notes/
+//    custom) have no matching semantic Tone in the library (decisions'
+//    pink especially), so they keep their original literal hex via
+//    Tailwind arbitrary-value classes rather than being forced onto a
+//    Tone that would render a different color.
 
 import { useState } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, CommentThread } from '../../types/document';
 import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { Card, SectionLabel, Chip } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 // ---------------------------------------------------------------------------
-// Style constants
+// Tone maps
 // ---------------------------------------------------------------------------
 
-const card: React.CSSProperties = {
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 8,
-  padding: 16,
-  marginBottom: 16,
+type StateTone = 'warning' | 'success' | 'danger';
+
+const STATUS_TONE: Record<TaskItem['status'], StateTone> = {
+  pending: 'warning',
+  done: 'success',
+  acked: 'success',
+  rejected: 'danger',
 };
 
-const sectionHeader: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  textTransform: 'uppercase' as const,
-  letterSpacing: '0.05em',
-  color: 'var(--color-text-secondary, #64748b)',
-  margin: 0,
-  marginBottom: 12,
+const PRIORITY_TONE: Record<NonNullable<TaskItem['priority']>, 'danger' | 'warning' | 'neutral'> = {
+  high: 'danger',
+  medium: 'warning',
+  low: 'neutral',
 };
 
-const STATUS_COLORS = {
-  pending: '#f59e0b',
-  done: '#10b981',
-  acked: '#10b981',
-  rejected: '#ef4444',
-} as const;
+const BORDER_TONE_CLASS: Record<StateTone, string> = {
+  warning: 'border-l-warning',
+  success: 'border-l-success',
+  danger: 'border-l-danger',
+};
 
-const PRIORITY_COLORS = {
-  high: '#ef4444',
-  medium: '#f59e0b',
-  low: '#6b7280',
-} as const;
+const TEXT_TONE_CLASS: Record<StateTone, string> = {
+  warning: 'text-warning-fg',
+  success: 'text-success-fg',
+  danger: 'text-danger-fg',
+};
+
+// Section-type badge colors have no matching semantic Tone (there's no
+// "pink" tone, in particular), so they keep their original literal values
+// via Tailwind arbitrary-value classes instead of a Tone lookup.
+const TYPE_BADGE_CLASS: Record<string, string> = {
+  summary: 'bg-[#e0e7ff] text-[#4338ca]',
+  tasks: 'bg-[#dbeafe] text-[#1e40af]',
+  decisions: 'bg-[#fce7f3] text-[#9d174d]',
+  notes: 'bg-[#f0fdf4] text-[#166534]',
+  custom: 'bg-[#f3f4f6] text-[#6b7280]',
+};
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -52,11 +90,11 @@ function statusIcon(status: TaskItem['status']): string {
   switch (status) {
     case 'acked':
     case 'done':
-      return '\u2705';
+      return '✅';
     case 'rejected':
-      return '\u274c';
+      return '❌';
     default:
-      return '\u2b1c';
+      return '⬜';
   }
 }
 
@@ -79,61 +117,37 @@ function groupItems(items: TaskItem[]) {
 function CollapsibleGroup({
   label,
   count,
-  color,
+  tone,
   defaultOpen,
   children,
 }: {
   label: string;
   count: number;
-  color: string;
+  tone: StateTone;
   defaultOpen: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div style={{ marginBottom: 8 }}>
+    <div className="mb-2">
       <button
         onClick={() => setOpen(!open)}
-        style={{
-          background: 'none',
-          border: 'none',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 6,
-          padding: '4px 0',
-          fontSize: 13,
-          fontWeight: 600,
-          color: 'var(--color-text-secondary, #334155)',
-          fontFamily: 'inherit',
-          width: '100%',
-        }}
+        className="bg-transparent border-none cursor-pointer flex items-center gap-1.5 py-1 px-0 text-[13px] font-semibold text-text-secondary font-[inherit] w-full"
       >
         <span
-          style={{
-            display: 'inline-block',
-            transition: 'transform 0.15s ease',
-            transform: open ? 'rotate(90deg)' : 'rotate(0deg)',
-            fontSize: 10,
-          }}
+          className={cn(
+            'inline-block text-[10px] transition-transform duration-150 ease-in-out',
+            open ? 'rotate-90' : 'rotate-0',
+          )}
         >
-          {'\u25b6'}
+          {'▶'}
         </span>
-        <span style={{ color }}>{label}</span>
-        <span
-          style={{
-            fontSize: 11,
-            background: `${color}18`,
-            color,
-            padding: '1px 8px',
-            borderRadius: 9999,
-            fontWeight: 600,
-          }}
-        >
+        <span className={TEXT_TONE_CLASS[tone]}>{label}</span>
+        <Chip tone={tone} size="sm" className="rounded-full">
           {count}
-        </span>
+        </Chip>
       </button>
-      {open && <div style={{ paddingLeft: 16, marginTop: 4 }}>{children}</div>}
+      {open && <div className="pl-4 mt-1">{children}</div>}
     </div>
   );
 }
@@ -149,58 +163,34 @@ function ItemRow({
   item: TaskItem;
   variant: 'pending' | 'completed' | 'rejected';
 }) {
-  const borderColor =
-    variant === 'pending'
-      ? STATUS_COLORS.pending
-      : variant === 'completed'
-        ? STATUS_COLORS.done
-        : STATUS_COLORS.rejected;
+  const tone: StateTone =
+    variant === 'pending' ? 'warning' : variant === 'completed' ? 'success' : 'danger';
 
   return (
     <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: '5px 8px',
-        borderLeft: `3px solid ${borderColor}`,
-        marginBottom: 4,
-        borderRadius: '0 4px 4px 0',
-        background: variant === 'pending' ? '#fffbeb' : '#fff',
-      }}
+      className={cn(
+        'flex items-center gap-2 py-[5px] px-2 mb-1 border-l-[3px] rounded-r',
+        BORDER_TONE_CLASS[tone],
+        variant === 'pending' ? 'bg-warning-bg' : 'bg-surface',
+      )}
     >
-      <span style={{ fontSize: 13, flex: 1 }}>
-        <span
-          style={{
-            textDecoration: variant === 'completed' ? 'line-through' : 'none',
-            color: variant === 'completed' ? '#94a3b8' : '#334155',
-          }}
-        >
-          {item.text}
-        </span>
+      <span
+        className={cn(
+          'text-[13px] flex-1',
+          variant === 'completed' ? 'line-through text-text-tertiary' : 'text-text-secondary',
+        )}
+      >
+        {item.text}
       </span>
 
       {item.priority && (
-        <span
-          style={{
-            fontSize: 10,
-            fontWeight: 600,
-            padding: '1px 6px',
-            borderRadius: 9999,
-            background: `${PRIORITY_COLORS[item.priority]}18`,
-            color: PRIORITY_COLORS[item.priority],
-            textTransform: 'uppercase',
-            flexShrink: 0,
-          }}
-        >
+        <Chip tone={PRIORITY_TONE[item.priority]} size="xs" uppercase className="rounded-full shrink-0">
           {item.priority}
-        </span>
+        </Chip>
       )}
 
       {item.ackedBy && (
-        <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', flexShrink: 0 }}>
-          {item.ackedBy}
-        </span>
+        <span className="text-[11px] text-text-tertiary shrink-0">{item.ackedBy}</span>
       )}
     </div>
   );
@@ -215,41 +205,26 @@ export function KeyDecisionsCard({ sections }: { sections: Section[] }) {
   const items = decisionSections.flatMap((s) => s.items);
 
   return (
-    <div style={card}>
-      <h2 style={sectionHeader}>Key Decisions</h2>
+    <Card padding="sm" className="mb-4">
+      <SectionLabel
+        as="h2"
+        className="m-0 mb-3 text-xs font-semibold tracking-[0.05em] text-text-secondary"
+      >
+        Key Decisions
+      </SectionLabel>
       {items.length === 0 ? (
-        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
-          No decisions recorded
-        </div>
+        <div className="text-[13px] text-text-tertiary italic">No decisions recorded</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div className="flex flex-col gap-1.5">
           {items.map((item) => (
-            <div
-              key={item.id}
-              style={{
-                display: 'flex',
-                alignItems: 'flex-start',
-                gap: 8,
-                fontSize: 13,
-                color: 'var(--color-text-secondary, #334155)',
-              }}
-            >
-              <span style={{ flexShrink: 0 }}>{statusIcon(item.status)}</span>
-              <span
-                style={{
-                  textDecoration:
-                    item.status === 'acked' || item.status === 'done'
-                      ? 'none'
-                      : 'none',
-                }}
-              >
-                {item.text}
-              </span>
+            <div key={item.id} className="flex items-start gap-2 text-[13px] text-text-secondary">
+              <span className="shrink-0">{statusIcon(item.status)}</span>
+              <span>{item.text}</span>
             </div>
           ))}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -261,20 +236,23 @@ export function ActionItemsCard({ allItems }: { allItems: TaskItem[] }) {
   const { pending, completed, rejected } = groupItems(allItems);
 
   return (
-    <div style={card}>
-      <h2 style={sectionHeader}>Action Items</h2>
+    <Card padding="sm" className="mb-4">
+      <SectionLabel
+        as="h2"
+        className="m-0 mb-3 text-xs font-semibold tracking-[0.05em] text-text-secondary"
+      >
+        Action Items
+      </SectionLabel>
 
       {allItems.length === 0 ? (
-        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
-          No action items yet
-        </div>
+        <div className="text-[13px] text-text-tertiary italic">No action items yet</div>
       ) : (
         <>
           {pending.length > 0 && (
             <CollapsibleGroup
               label="Pending"
               count={pending.length}
-              color={STATUS_COLORS.pending}
+              tone={STATUS_TONE.pending}
               defaultOpen={true}
             >
               {pending.map((item) => (
@@ -287,7 +265,7 @@ export function ActionItemsCard({ allItems }: { allItems: TaskItem[] }) {
             <CollapsibleGroup
               label="Completed"
               count={completed.length}
-              color={STATUS_COLORS.done}
+              tone={STATUS_TONE.done}
               defaultOpen={false}
             >
               {completed.map((item) => (
@@ -300,7 +278,7 @@ export function ActionItemsCard({ allItems }: { allItems: TaskItem[] }) {
             <CollapsibleGroup
               label="Rejected"
               count={rejected.length}
-              color={STATUS_COLORS.rejected}
+              tone={STATUS_TONE.rejected}
               defaultOpen={false}
             >
               {rejected.map((item) => (
@@ -310,7 +288,7 @@ export function ActionItemsCard({ allItems }: { allItems: TaskItem[] }) {
           )}
         </>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -340,36 +318,18 @@ export function SectionSummariesCard({
   const toggle = (id: string) =>
     setExpanded((prev) => ({ ...prev, [id]: !prev[id] }));
 
-  const typeBadgeStyle = (type: string): React.CSSProperties => {
-    const colors: Record<string, { bg: string; text: string }> = {
-      summary: { bg: '#e0e7ff', text: '#4338ca' },
-      tasks: { bg: '#dbeafe', text: '#1e40af' },
-      decisions: { bg: '#fce7f3', text: '#9d174d' },
-      notes: { bg: '#f0fdf4', text: '#166534' },
-      custom: { bg: '#f3f4f6', text: '#6b7280' },
-    };
-    const c = colors[type] ?? colors.custom;
-    return {
-      fontSize: 10,
-      fontWeight: 600,
-      padding: '1px 8px',
-      borderRadius: 9999,
-      background: c.bg,
-      color: c.text,
-      textTransform: 'capitalize' as const,
-      flexShrink: 0,
-    };
-  };
-
   return (
-    <div style={card}>
-      <h2 style={sectionHeader}>Section Summaries</h2>
+    <Card padding="sm" className="mb-4">
+      <SectionLabel
+        as="h2"
+        className="m-0 mb-3 text-xs font-semibold tracking-[0.05em] text-text-secondary"
+      >
+        Section Summaries
+      </SectionLabel>
       {sections.length === 0 ? (
-        <div style={{ fontSize: 13, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
-          No sections
-        </div>
+        <div className="text-[13px] text-text-tertiary italic">No sections</div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        <div className="flex flex-col gap-0.5">
           {sections.map((section) => {
             const done = section.items.filter(
               (i) => i.status === 'acked' || i.status === 'done',
@@ -380,6 +340,7 @@ export function SectionSummariesCard({
             const sectionComments = comments?.[section.id] ?? [];
             const isOpen = !!expanded[section.id];
             const hasContent = sectionContent.trim().length > 0;
+            const typeBadgeClass = TYPE_BADGE_CLASS[section.type] ?? TYPE_BADGE_CLASS.custom;
 
             return (
               <div
@@ -389,62 +350,53 @@ export function SectionSummariesCard({
               >
                 <button
                   onClick={() => toggle(section.id)}
-                  style={{
-                    background: isOpen ? '#f8fafc' : 'transparent',
-                    border: 'none',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    padding: '8px 6px',
-                    borderRadius: 6,
-                    width: '100%',
-                    fontFamily: 'inherit',
-                    fontSize: 13,
-                    color: 'var(--color-text-secondary, #334155)',
-                    transition: 'background 0.1s',
-                  }}
+                  className={cn(
+                    'border-none cursor-pointer flex items-center gap-2 py-2 px-1.5 rounded-md w-full font-[inherit] text-[13px] text-text-secondary transition-colors duration-100',
+                    isOpen ? 'bg-surface-panel' : 'bg-transparent',
+                  )}
                 >
                   <span
-                    style={{
-                      fontSize: 10,
-                      transition: 'transform 0.15s ease',
-                      transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)',
-                      flexShrink: 0,
-                    }}
+                    className={cn(
+                      'text-[10px] transition-transform duration-150 ease-in-out shrink-0',
+                      isOpen ? 'rotate-90' : 'rotate-0',
+                    )}
                   >
-                    {'\u25b6'}
+                    {'▶'}
                   </span>
-                  <span style={{ fontWeight: 600, flex: 1, textAlign: 'left' }}>
-                    {section.title}
+                  <span className="font-semibold flex-1 text-left">{section.title}</span>
+                  <span
+                    className={cn(
+                      'text-[10px] font-semibold px-2 py-px rounded-full capitalize shrink-0',
+                      typeBadgeClass,
+                    )}
+                  >
+                    {section.type}
                   </span>
-                  <span style={typeBadgeStyle(section.type)}>{section.type}</span>
                   {total > 0 && (
-                    <span style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', flexShrink: 0 }}>
+                    <span className="text-[11px] text-text-secondary shrink-0">
                       {done}/{total} done
                     </span>
                   )}
                   {commentCount > 0 && (
-                    <span style={{ fontSize: 11, color: 'var(--color-text-secondary, #64748b)', flexShrink: 0 }}>
+                    <span className="text-[11px] text-text-secondary shrink-0">
                       {commentCount} comment{commentCount !== 1 ? 's' : ''}
                     </span>
                   )}
                 </button>
 
                 {isOpen && (
-                  <div style={{ paddingLeft: 24, paddingBottom: 8 }}>
+                  <div className="pl-6 pb-2">
                     {/* Rich-text content */}
                     {(() => {
                       const frag = getSectionFragment?.(section.id);
                       if (frag && ydoc) {
                         return (
-                          <div style={{
-                            padding: '4px 10px',
-                            background: 'var(--color-surface-panel, #f8fafc)',
-                            borderRadius: 4,
-                            borderLeft: '2px solid var(--color-border-emphasis, #cbd5e1)',
-                            marginBottom: section.items.length > 0 ? 8 : 0,
-                          }}>
+                          <div
+                            className={cn(
+                              'py-1 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
+                              section.items.length > 0 && 'mb-2',
+                            )}
+                          >
                             <TiptapEditor
                               fragment={frag}
                               ydoc={ydoc}
@@ -457,17 +409,12 @@ export function SectionSummariesCard({
                       }
                       if (hasContent) {
                         return (
-                          <div style={{
-                            fontSize: 13,
-                            color: 'var(--color-text-secondary, #334155)',
-                            lineHeight: 1.6,
-                            whiteSpace: 'pre-wrap',
-                            padding: '8px 10px',
-                            background: 'var(--color-surface-panel, #f8fafc)',
-                            borderRadius: 4,
-                            borderLeft: '2px solid var(--color-border-emphasis, #cbd5e1)',
-                            marginBottom: section.items.length > 0 ? 8 : 0,
-                          }}>
+                          <div
+                            className={cn(
+                              'text-[13px] text-text-secondary leading-relaxed whitespace-pre-wrap py-2 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
+                              section.items.length > 0 && 'mb-2',
+                            )}
+                          >
                             {sectionContent.trim()}
                           </div>
                         );
@@ -479,23 +426,13 @@ export function SectionSummariesCard({
                     {section.items.map((item) => (
                       <div
                         key={item.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '3px 0',
-                          fontSize: 12,
-                          color: 'var(--color-text-secondary, #64748b)',
-                        }}
+                        className="flex items-center gap-1.5 py-[3px] text-xs text-text-secondary"
                       >
-                        <span style={{ flexShrink: 0 }}>{statusIcon(item.status)}</span>
+                        <span className="shrink-0">{statusIcon(item.status)}</span>
                         <span
-                          style={{
-                            textDecoration:
-                              item.status === 'acked' || item.status === 'done'
-                                ? 'line-through'
-                                : 'none',
-                          }}
+                          className={
+                            item.status === 'acked' || item.status === 'done' ? 'line-through' : undefined
+                          }
                         >
                           {item.text}
                         </span>
@@ -504,28 +441,22 @@ export function SectionSummariesCard({
 
                     {/* Comments summary */}
                     {sectionComments.length > 0 && (
-                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px solid var(--color-border-subtle, #f1f5f9)' }}>
-                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--color-text-tertiary, #94a3b8)', marginBottom: 4 }}>
+                      <div className="mt-2 pt-1.5 border-t border-border-subtle">
+                        <div className="text-[11px] font-semibold text-text-tertiary mb-1">
                           Comments ({commentCount})
                         </div>
-                        {sectionComments.slice(0, 3).map(c => (
-                          <div key={c.id} style={{
-                            fontSize: 12,
-                            color: 'var(--color-text-secondary, #64748b)',
-                            padding: '2px 0',
-                            display: 'flex',
-                            gap: 6,
-                          }}>
-                            <span style={{ fontWeight: 600, color: 'var(--color-text-secondary, #475569)', flexShrink: 0 }}>
+                        {sectionComments.slice(0, 3).map((c) => (
+                          <div key={c.id} className="text-xs text-text-secondary py-0.5 flex gap-1.5">
+                            <span className="font-semibold text-text-secondary shrink-0">
                               {c.displayName}:
                             </span>
-                            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            <span className="overflow-hidden text-ellipsis whitespace-nowrap">
                               {c.text}
                             </span>
                           </div>
                         ))}
                         {sectionComments.length > 3 && (
-                          <div style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)', marginTop: 2 }}>
+                          <div className="text-[11px] text-text-tertiary mt-0.5">
                             +{sectionComments.length - 3} more
                           </div>
                         )}
@@ -534,9 +465,7 @@ export function SectionSummariesCard({
 
                     {/* Empty state */}
                     {!hasContent && section.items.length === 0 && sectionComments.length === 0 && (
-                      <div style={{ fontSize: 12, color: 'var(--color-text-tertiary, #94a3b8)', fontStyle: 'italic' }}>
-                        No content in this section
-                      </div>
+                      <div className="text-xs text-text-tertiary italic">No content in this section</div>
                     )}
                   </div>
                 )}
@@ -545,6 +474,6 @@ export function SectionSummariesCard({
           })}
         </div>
       )}
-    </div>
+    </Card>
   );
 }
