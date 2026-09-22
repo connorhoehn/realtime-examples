@@ -400,6 +400,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   the loop's "Open run" lands on (`PipelineRunsPanel.tsx`); the rest is open item 29. Today's scenario was re-seeded
   after the rebuilds had failed its pending `/doc` run.
 
+- **10:05 — pass 8 follow-up:** the refused connections during the previous check were a transient proxy hiccup
+  (platform, gateway, Vite and middleware all answer); after the re-seed the artifact pane again reads
+  "Generating v3 · v2 is available" with a real slide, all panes render, one residual 404 to attribute.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
