@@ -21,13 +21,13 @@ import type {
   PipelineRun,
   RunStatus,
 } from '../../../types/pipeline';
-import { colors } from '../../../constants/styles';
 import {
   Button,
   EmptyState,
   IconButton,
   Inline,
   InlinePanel,
+  Prose,
   Stack,
   StatusPill,
   type StatusPillState,
@@ -533,42 +533,12 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                 </div>
               )}
               {tab === 'docs' && (
-                <div
-                  className="pipeline-docs-pane p-4 text-[13px] leading-[1.4] text-text-primary"
-                >
-                  {/* Scoped prose styles — we use inline <style> instead of CSS
-                      modules to keep this file self-contained (see §19.5).
-                      Stays a raw stylesheet rather than composites: it targets
-                      <h4>/<p>/<ul>/<li>/<code> rendered by docsContent.tsx (74
-                      call sites), which is out of scope for this migration. */}
-                  <style>{`
-                    .pipeline-docs-pane h4 {
-                      font-size: 14px;
-                      font-weight: 600;
-                      color: ${colors.textPrimary};
-                      margin: 16px 0 8px;
-                      padding-bottom: 4px;
-                      border-bottom: 1px solid ${colors.border};
-                    }
-                    .pipeline-docs-pane h4:first-child {
-                      margin-top: 0;
-                    }
-                    .pipeline-docs-pane p {
-                      margin: 0 0 8px;
-                    }
-                    .pipeline-docs-pane ul {
-                      margin: 0 0 8px;
-                      padding-left: 18px;
-                    }
-                    .pipeline-docs-pane li {
-                      margin-bottom: 4px;
-                    }
-                    .pipeline-docs-pane code {
-                      font-size: 12px;
-                      color: ${colors.textSecondary};
-                      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                    }
-                  `}</style>
+                /* <Prose> (ui-components 2.351.0) styles the bare
+                   <h4>/<p>/<ul>/<li>/<code> that docsContent.tsx renders
+                   across 74 call sites, which is why this pane carried a
+                   scoped `.pipeline-docs-pane` stylesheet with hardcoded hex
+                   until now. `size="sm"` is the dense side-panel scale. */
+                <Prose size="sm" className="p-4">
                   {/* The contract, from the server's own step-kind catalog.
                       Every one of those entries is written from the handler or
                       the executor, so it is the source that cannot drift from
@@ -608,7 +578,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                         No docs available for this node type.
                       </p>
                     ))}
-                </div>
+                </Prose>
               )}
             </div>
             <Inline as="div" justify="between" align="center" gap="sm" className="h-10 shrink-0 border-t border-border px-3">
