@@ -341,8 +341,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   failed-run story (the `/doc` run failed during a restart) — re-seeding; yesterday's partition lost its meeting,
   transcript and Release plan nodes (open item 25). Frank's graph (108 nodes) fetches in ~480 ms including kubectl.
 - **Four-kind loop (07:00, image with realtime-modules 0.79.0):** the planner produced four steps but classified
-  "Research and prepare agenda" and "Schedule and conduct meeting" as generic agent steps, so the new `meeting:create` /
-  `agenda:write` handlers never ran, and the run failed after step 1 (open item 26).
+  agenda / meeting / deck correctly; `meeting:create:s2` ran and failed (dead-lettered, no error surfaced) and the
+  summary showed the plan ids instead of the generated nodes (open item 26).
 
 ## Open at this checkpoint
 
@@ -396,8 +396,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 24. ~~Slow graph~~ — closed 06:50 (`0a8a81e`): 101 nodes / 98 details in 293–506 ms live.
 25. Yesterday's (09-21) partition lost its seeded meeting, transcript and Release plan nodes after ~03:00 (7 nodes
     left) while today's has them — cause under investigation (retention, lobby-shape change, or day-boundary read).
-26. The loop planner does not classify meeting/agenda steps as `kind:'meeting'`/`'agenda'` for the example
-    instruction, so the real handlers do not run; and that run failed after step 1 (reason being read).
+26. Correction: the planner DID classify (agenda, meeting, deck) and the expansion ran `meeting:create:s2`, which
+    failed and was dead-lettered with no error surfaced; the loop summary still lists plan-id steps (`agent:s2`
+    pending) instead of the generated nodes — handler failure and summary mapping both in progress.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
