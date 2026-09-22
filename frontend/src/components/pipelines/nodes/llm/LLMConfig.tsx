@@ -7,9 +7,19 @@
 // Advanced section for temperature / maxTokens / streaming.
 
 import { useState } from 'react';
-import type { CSSProperties } from 'react';
+import {
+  Button,
+  Checkbox,
+  Disclosure,
+  FormField,
+  NumberInput,
+  Select,
+  SectionLabel,
+  Slider,
+  Stack,
+  Textarea,
+} from '@connorhoehn/ui-components';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
-import { fieldStyle, saveBtnStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 
@@ -18,11 +28,11 @@ export interface LLMConfigProps {
   onChange: (patch: Partial<LLMNodeData>) => void;
 }
 
-const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
-const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
-const errorStyle: CSSProperties = { fontSize: 11, color: '#dc2626', marginTop: 2 };
-const errorFieldStyle: CSSProperties = { ...fieldStyle, borderColor: '#dc2626' };
+const PROVIDER_OPTIONS: Array<{ value: LLMProvider; label: string }> = [
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'bedrock', label: 'Bedrock' },
+  { value: 'claude-code', label: 'Claude Code (subprocess)' },
+];
 
 const MODELS_BY_PROVIDER: Record<LLMProvider, string[]> = {
   anthropic: [
@@ -98,59 +108,65 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+    <Stack gap="md" className="px-4 py-3">
       {/* Provider */}
-      <div>
-        <label style={labelStyle}>Provider<span style={requiredDot}>●</span></label>
-        <select
-          style={{ ...fieldStyle, marginTop: 4 }}
-          value={data.provider}
-          onChange={(e) => setProvider(e.target.value as LLMProvider)}
-        >
-          <option value="anthropic">Anthropic</option>
-          <option value="bedrock">Bedrock</option>
-          <option value="claude-code">Claude Code (subprocess)</option>
-        </select>
-      </div>
+      <FormField label="Provider" required>
+        {(wiring) => (
+          <Select
+            {...wiring}
+            value={data.provider}
+            onChange={(e) => setProvider(e.target.value as LLMProvider)}
+            options={PROVIDER_OPTIONS}
+          />
+        )}
+      </FormField>
 
       {/* Model */}
-      <div>
-        <label style={labelStyle}>Model<span style={requiredDot}>●</span></label>
-        <select
-          style={{ ...fieldStyle, marginTop: 4 }}
-          value={data.model}
-          onChange={(e) => onChange({ model: e.target.value })}
-        >
-          {MODELS_BY_PROVIDER[data.provider].map(m => (
-            <option key={m} value={m}>{m}</option>
-          ))}
-        </select>
-      </div>
+      <FormField label="Model" required>
+        {(wiring) => (
+          <Select
+            {...wiring}
+            value={data.model}
+            onChange={(e) => onChange({ model: e.target.value })}
+            options={MODELS_BY_PROVIDER[data.provider].map(m => ({ value: m, label: m }))}
+          />
+        )}
+      </FormField>
 
       {/* System prompt */}
-      <div>
-        <label style={labelStyle}>System prompt<span style={requiredDot}>●</span></label>
-        <textarea
-          style={{
-            ...(systemMissing ? errorFieldStyle : fieldStyle),
-            marginTop: 4,
-            minHeight: 80,
-            resize: 'vertical',
-            fontFamily: 'inherit',
-          }}
-          value={data.systemPrompt}
-          onChange={(e) => onChange({ systemPrompt: e.target.value })}
-        />
-        {systemMissing
-          ? <div style={errorStyle}>System prompt is required.</div>
-          : <div style={helpStyle}>Sets the model's role and constraints.</div>
-        }
-      </div>
+      <FormField
+        label="System prompt"
+        required
+        error={systemMissing ? 'System prompt is required.' : undefined}
+        hint={systemMissing ? undefined : "Sets the model's role and constraints."}
+      >
+        {(wiring) => (
+          <Textarea
+            {...wiring}
+            rows={4}
+            invalid={systemMissing}
+            value={data.systemPrompt}
+            onChange={(e) => onChange({ systemPrompt: e.target.value })}
+          />
+        )}
+      </FormField>
 
       {/* User prompt template */}
-      <div>
-        <label style={labelStyle}>User prompt template<span style={requiredDot}>●</span></label>
-        <div style={{ marginTop: 4 }}>
+      <FormField
+        label="User prompt template"
+        required
+        error={userMissing ? 'User prompt template is required.' : undefined}
+        hint={userMissing ? undefined : 'Supports {{ context.* }} substitution — click a pill above to insert.'}
+      >
+        {/*
+          CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
+          FormField's wiring contract and doesn't accept an external id or
+          aria-describedby, so the label association FormField normally wires
+          up is lost here — it already carries its own aria-label below.
+          Out of scope for this migration (CodeEditor isn't part of the 17
+          style={{ }} sites being moved off inline styles in this file).
+        */}
+        {() => (
           <CodeEditor
             value={data.userPromptTemplate}
             onChange={(next) => onChange({ userPromptTemplate: next })}
@@ -159,156 +175,91 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
             minLines={6}
             aria-label="User prompt template"
           />
-        </div>
-        {userMissing
-          ? <div style={errorStyle}>User prompt template is required.</div>
-          : <div style={helpStyle}>Supports {'{{ context.* }}'} substitution — click a pill above to insert.</div>
-        }
-      </div>
+        )}
+      </FormField>
 
       {/* Advanced */}
-      <div>
-        <button
-          type="button"
-          onClick={() => setAdvancedOpen(v => !v)}
-          style={{
-            background: 'none',
-            border: 'none',
-            padding: 0,
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-            fontSize: 12,
-            fontWeight: 600,
-            color: colors.textSecondary,
-            display: 'flex',
-            alignItems: 'center',
-            gap: 4,
-          }}
-        >
-          <span>{advancedOpen ? '▾' : '▸'}</span> Advanced
-        </button>
-
-        {advancedOpen && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 8 }}>
-            <div>
-              <label style={labelStyle}>
-                Temperature <span style={{ color: colors.textTertiary, fontWeight: 400 }}>
-                  {(data.temperature ?? 0.7).toFixed(1)}
-                </span>
-              </label>
-              <input
-                type="range"
+      <Disclosure
+        summary={<span className="text-[12px] font-semibold text-text-secondary">Advanced</span>}
+        open={advancedOpen}
+        onToggle={setAdvancedOpen}
+        density="compact"
+      >
+        <Stack gap="md">
+          <FormField label="Temperature" hint="0 = deterministic, 1 = creative.">
+            {() => (
+              <Slider
+                value={data.temperature ?? 0.7}
+                onChange={(v) => onChange({ temperature: v })}
                 min={0}
                 max={1}
                 step={0.1}
-                value={data.temperature ?? 0.7}
-                onChange={(e) => onChange({ temperature: parseFloat(e.target.value) })}
-                style={{ width: '100%', marginTop: 4 }}
+                readout={(v) => v.toFixed(1)}
+                aria-label="Temperature"
               />
-              <div style={helpStyle}>0 = deterministic, 1 = creative.</div>
-            </div>
+            )}
+          </FormField>
 
-            <div>
-              <label style={labelStyle}>Max tokens</label>
-              <input
-                type="number"
+          <FormField label="Max tokens" hint="Upper bound on response length.">
+            {(wiring) => (
+              <NumberInput
+                {...wiring}
+                value={data.maxTokens}
+                onChange={(v) => onChange({ maxTokens: Math.max(1, Math.round(v)) })}
+                onClear={() => onChange({ maxTokens: undefined })}
                 min={1}
-                style={{ ...fieldStyle, marginTop: 4 }}
-                value={data.maxTokens ?? ''}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  onChange({ maxTokens: v === '' ? undefined : Math.max(1, parseInt(v, 10) || 0) });
-                }}
               />
-              <div style={helpStyle}>Upper bound on response length.</div>
-            </div>
+            )}
+          </FormField>
 
-            <div>
-              <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <input
-                  type="checkbox"
-                  checked={data.streaming}
-                  onChange={(e) => onChange({ streaming: e.target.checked })}
-                />
-                Streaming
-              </label>
-              <div style={helpStyle}>Stream tokens as they are generated.</div>
-            </div>
+          <FormField
+            label="Streaming"
+            hint="Stream tokens as they are generated."
+            layout="inline"
+          >
+            {(wiring) => (
+              <Checkbox
+                id={wiring.id}
+                aria-describedby={wiring['aria-describedby']}
+                checked={data.streaming}
+                onChange={(checked) => onChange({ streaming: checked })}
+              />
+            )}
+          </FormField>
 
-            {/* Retry policy (hub#1289). Currently consulted only by action
-                nodes in distributed-core; LLM auto-retry awaits hub#1686. */}
-            <RetryPolicyEditor
-              value={data.retryPolicy}
-              onChange={(next) => onChange({ retryPolicy: next })}
-            />
-          </div>
-        )}
-      </div>
+          {/* Retry policy (hub#1289). Currently consulted only by action
+              nodes in distributed-core; LLM auto-retry awaits hub#1686. */}
+          <RetryPolicyEditor
+            value={data.retryPolicy}
+            onChange={(next) => onChange({ retryPolicy: next })}
+          />
+        </Stack>
+      </Disclosure>
 
       {/* Preview */}
-      <button
-        type="button"
-        onClick={() => setPreviewOpen((v) => !v)}
-        style={saveBtnStyle(false)}
-      >
+      <Button variant="primary" size="sm" onClick={() => setPreviewOpen((v) => !v)} className="self-start">
         {previewOpen ? '▾' : '▶'} Preview with sample context
-      </button>
+      </Button>
 
       {previewOpen && (
-        <div style={{
-          background: colors.surfaceInset,
-          border: `1px solid ${colors.border}`,
-          borderRadius: 8,
-          padding: 12,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 10,
-        }}>
+        <Stack gap="sm" className="rounded-lg border border-border bg-surface-inset p-3">
           <div>
-            <div style={{ fontSize: 11, fontWeight: 600, color: colors.textSecondary, marginBottom: 4 }}>
-              Resolved system prompt
-            </div>
-            <pre style={{
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              margin: 0,
-              color: colors.textPrimary,
-              background: colors.surface,
-              padding: 8,
-              borderRadius: 6,
-              border: `1px solid ${colors.border}`,
-              maxHeight: 120,
-              overflow: 'auto',
-            }}>
+            <SectionLabel as="div" className="mb-1">Resolved system prompt</SectionLabel>
+            <pre className="m-0 max-h-[120px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-2 text-[12px] text-text-primary">
               {resolveTemplate(data.systemPrompt || '(empty)')}
             </pre>
           </div>
           <div>
-            <div style={{ fontSize: 11, fontWeight: 600, color: colors.textSecondary, marginBottom: 4 }}>
-              Resolved user prompt
-            </div>
-            <pre style={{
-              fontSize: 12,
-              whiteSpace: 'pre-wrap',
-              wordBreak: 'break-word',
-              margin: 0,
-              color: colors.textPrimary,
-              background: colors.surface,
-              padding: 8,
-              borderRadius: 6,
-              border: `1px solid ${colors.border}`,
-              maxHeight: 200,
-              overflow: 'auto',
-            }}>
+            <SectionLabel as="div" className="mb-1">Resolved user prompt</SectionLabel>
+            <pre className="m-0 max-h-[200px] overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-surface p-2 text-[12px] text-text-primary">
               {resolveTemplate(data.userPromptTemplate || '(empty)')}
             </pre>
           </div>
-          <div style={{ fontSize: 11, color: colors.textTertiary }}>
+          <div className="text-[11px] text-text-tertiary">
             Sample values: {Object.keys(SAMPLE_CONTEXT).map(k => `{{${k}}}`).join(', ')}
           </div>
-        </div>
+        </Stack>
       )}
-    </div>
+    </Stack>
   );
 }
