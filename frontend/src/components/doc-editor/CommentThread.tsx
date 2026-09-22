@@ -340,26 +340,28 @@ function CommentThreadNode({
 
         {/* Reply + Resolve buttons */}
         <div className="mt-1 flex gap-2 pl-[30px]">
-          <button
+          <Button
             type="button"
+            variant="link"
             onClick={() => {
               setShowReplyForm(!showReplyForm);
               if (!showReplyForm) {
                 setTimeout(() => textareaRef.current?.focus(), 50);
               }
             }}
-            className="cursor-pointer border-none bg-transparent p-0 py-0.5 font-[inherit] text-xs text-text-secondary"
+            className="py-0.5 text-xs text-text-secondary"
           >
             Reply
-          </button>
+          </Button>
           {depth === 0 && !isResolved && onResolveThread && (
-            <button
+            <Button
               type="button"
+              variant="link"
               onClick={() => onResolveThread(comment.id)}
-              className="cursor-pointer border-none bg-transparent p-0 py-0.5 font-[inherit] text-xs text-text-secondary"
+              className="py-0.5 text-xs text-text-secondary"
             >
               {'✔'} Resolve
-            </button>
+            </Button>
           )}
         </div>
 
