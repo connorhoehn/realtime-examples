@@ -23,6 +23,7 @@
 //    do. `Avatar` + `StatusDot` (the same primitives `PresenceAvatars` itself
 //    composes) render the original look directly instead.
 
+import type { CSSProperties } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, Participant, DocumentMeta, CommentThread } from '../../types/document';
@@ -166,8 +167,8 @@ function ProgressCard({
       </div>
       <div className="mb-1.5 h-2 overflow-hidden rounded bg-surface-emphasis">
         <div
-          className={cn('h-full rounded transition-[width] duration-300 ease-in-out', tone.bar)}
-          style={{ width: `${pct}%` }}
+          className={cn('h-full w-[var(--pct)] rounded transition-[width] duration-300 ease-in-out', tone.bar)}
+          style={{ '--pct': `${pct}%` } as CSSProperties}
         />
       </div>
       <div className="text-xs text-text-secondary">
