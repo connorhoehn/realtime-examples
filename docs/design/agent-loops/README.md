@@ -321,6 +321,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 21. ~~Seeded recording not listed~~ — closed for the DM lobby (`5eda7228`); plain `GET /api/recordings` still reports
     `transcriptStatus` undefined because a `ProjectionExpression` uses the reserved word `segments` (platform fix in
     progress).
+23. The `--force` re-render at 03:45 wrote the seeded deck's slides back without inline `svg`, so the pane honestly
+    reads "This image is no longer stored. The revision itself is intact — reopen the deck to render it again."
+    (round 4's copy) — seed fix in progress; the platform write path is correct.
 22. Artifact pane and node card render the slide preview clipped into a black ellipse (ui-components preview frame),
     and the demo deck was drafted in the dark `engineering` theme — 2.346.0 frame fix and a `product`-theme seed in
     progress.
