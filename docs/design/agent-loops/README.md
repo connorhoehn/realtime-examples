@@ -338,9 +338,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
-19. Workspace `terminal` node framed (`465852b`, verified). The deck-produced hook now fires on the live pod (loop
-    `4ec1eec4`, deck `71cd5430`) and stops with `reason: source-account-unmapped` — the platform-produced `document`
-    source has no source-account join for the requester; join at deck-store write time (in progress).
+19. Workspace `terminal` node framed (`465852b`, verified). With `8248e1c` the deck's document lifecycle is enqueued
+    and published (loop `e13c3613`, deck `b7380c6e`), but the projection consumer denies it —
+    `producer-or-source-mismatch (source=document … lifecycle=revision-saved)` — so no `document` node yet (in
+    progress, consumer side).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
 23. ~~Seeded slides without inline `svg`~~ — a platform restart mid-`--force`; the seed retries and self-heals
