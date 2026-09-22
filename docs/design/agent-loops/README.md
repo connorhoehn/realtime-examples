@@ -254,6 +254,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   tonight by live editor testing on the seeded doc) and still shows "Preview unavailable" for its slides with empty
   console errors — the host-side preview fetch is the one visible defect on the ppt card (in the running host round).
 
+- **Thirteenth run (02:05, pod at `0b280f2`):** merged efforts are titled after their run ("Agent loop · …", 5 members
+  each); member kinds are still `run` only because frank's graph holds no `document` node for any produced presentation
+  and no `terminal` node for any devbox workspace — the pipeline source declares them but projects neither (open item 19).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -293,6 +297,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
+19. The pipeline source declares the produced presentation (`artifactRefs`) and the devbox workspace but projects no
+    `document` / `terminal` node for them, so the deck and the workspace cannot join the loop's effort (in progress).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
