@@ -444,6 +444,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   agent and terminal panes all render with the prototype copy and `PROBLEMS []`
   (`evidence/live-pane-artifact-clean-2026-09-22.png`).
 
+- **Working note (12:40):** with several agents committing from one shared checkout, the git index raced twice and a
+  concurrent agent's finished file was swept into another agent's commit (content verified, attribution mixed). Later
+  rounds stage by path and commit immediately; a per-agent worktree is the durable fix.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
