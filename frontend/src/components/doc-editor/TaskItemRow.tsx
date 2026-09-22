@@ -6,26 +6,27 @@
 // round ring-plus-hover-select control in TasksReaderRenderer, so it fits),
 // `Chip` (due-date / category badges), `StatusDot` (priority dot), `Avatar`
 // (assignee initials circles), `Input` (text + assignee search fields),
-// `IconButton` (remove), `Inline` (row/picker layout) from ui-components,
-// plus `toneVar` and Tailwind v4 token classes for the tone-colored
-// `<select>` pills — no inline `style={{...}}`.
+// `Select variant="pill"` (status / priority pickers), `IconButton`
+// (remove), `Inline` (row/picker layout) from ui-components — no inline
+// `style={{...}}`.
 //
-// One thing considered and NOT used: the current-assignee badge's light
-// indigo background with dark indigo text is a fixed brand color with no
-// matching semantic Tone (same call TasksReaderRenderer made for its own
-// no-Tone section badges), and the "Unassigned" circle in the picker needs
-// dark text on a light-gray fill, which `Avatar` can't do — it always
-// renders white initials text, which fails contrast there even though it's
-// fine everywhere else in this file where circles sit on saturated
-// per-user colors. Both stay plain elements styled with Tailwind
-// arbitrary-value token classes.
+// The two pickers were bare selects with `appearance-none rounded-full`, a
+// hand-written `border-*-border bg-*-bg text-*-fg` triple per state, and a
+// background-image data-URI chevron (the last inline style in the file).
+// `Select variant="pill" tone` (2.352.0) is that shape as a real select,
+// with the chevron drawn as a positioned SVG the tone system can colour.
+//
+// The assignee circles used to pass `title=""` to suppress the avatar's own
+// tooltip under the button's — which is not the same as rendering no `title`
+// at all — and the pale-fill badge kept white initials that failed contrast.
+// `showTitle={false}` and `autoContrast` (2.352.0) settle both.
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { TaskItem } from '../../types/document';
 import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Avatar, Checkbox, Chip, IconButton, Input, Inline, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Avatar, Checkbox, Chip, IconButton, Input, Inline, Select, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -50,29 +51,31 @@ const PRIORITY_TONE: Record<TaskItem['priority'], ChipTone> = {
   low: 'neutral',
 };
 
-const STATUS_SELECT_CLASS: Record<TaskItem['status'], string> = {
-  pending: 'border-warning-border bg-warning-bg text-warning-fg',
-  acked: 'border-info-border bg-info-bg text-info-fg',
-  done: 'border-success-border bg-success-bg text-success-fg',
-  rejected: 'border-danger-border bg-danger-bg text-danger-fg',
+const STATUS_TONE: Record<TaskItem['status'], ChipTone> = {
+  pending: 'warning',
+  acked: 'info',
+  done: 'success',
+  rejected: 'danger',
 };
 
-const PRIORITY_SELECT_CLASS: Record<TaskItem['priority'], string> = {
-  high: 'border-danger-border bg-danger-bg text-danger-fg',
-  medium: 'border-warning-border bg-warning-bg text-warning-fg',
-  low: 'border-neutral-border bg-neutral-bg text-neutral-fg',
-};
+const PRIORITY_OPTIONS = [
+  { value: 'low', label: 'low' },
+  { value: 'medium', label: 'medium' },
+  { value: 'high', label: 'high' },
+];
+
+const STATUS_OPTIONS = [
+  { value: 'pending', label: 'pending' },
+  { value: 'acked', label: 'acked' },
+  { value: 'done', label: 'done' },
+  { value: 'rejected', label: 'rejected' },
+];
 
 const CATEGORY_TONE: Record<string, ChipTone> = {
   start: 'success',
   stop: 'danger',
   continue: 'info',
 };
-
-const SELECT_ARROW_STYLE = {
-  backgroundImage:
-    'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'currentColor\'/%3E%3C/svg%3E")',
-} as const;
 
 /**
  * Format a due date as a short label like "Apr 15".
@@ -269,7 +272,14 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         >
           {item.assignee ? (
             <>
-              <Avatar name={item.assignee} initials={getInitials(item.assignee)} color={assigneeUser?.color ?? '#94a3b8'} size={18} title="" />
+              <Avatar
+                name={item.assignee}
+                initials={getInitials(item.assignee)}
+                color={assigneeUser?.color ?? '#94a3b8'}
+                size={18}
+                autoContrast
+                showTitle={false}
+              />
               <span>{item.assignee.split(' ')[0]}</span>
             </>
           ) : (
@@ -328,40 +338,29 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         )}
       </div>
 
-      <select
+      <Select
+        variant="pill"
+        size="sm"
+        tone={PRIORITY_TONE[item.priority]}
         value={item.priority}
         disabled={!editable}
         onChange={(e) => onUpdate({ priority: e.target.value as TaskItem['priority'] })}
-        style={SELECT_ARROW_STYLE}
-        className={cn(
-          'h-6 appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold capitalize leading-[1.4] outline-none',
-          PRIORITY_SELECT_CLASS[item.priority],
-          editable ? 'cursor-pointer' : 'cursor-default',
-        )}
+        options={PRIORITY_OPTIONS}
+        wrapperClassName="shrink-0"
         title={`Priority: ${item.priority}`}
-      >
-        <option value="low">low</option>
-        <option value="medium">medium</option>
-        <option value="high">high</option>
-      </select>
+      />
 
-      <select
+      <Select
+        variant="pill"
+        size="sm"
+        tone={STATUS_TONE[item.status]}
         value={item.status}
         disabled={!editable}
         onChange={(e) => onUpdate({ status: e.target.value as TaskItem['status'] })}
-        style={SELECT_ARROW_STYLE}
-        className={cn(
-          'h-6 appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold capitalize leading-[1.4] outline-none',
-          STATUS_SELECT_CLASS[item.status],
-          editable ? 'cursor-pointer' : 'cursor-default',
-        )}
+        options={STATUS_OPTIONS}
+        wrapperClassName="shrink-0"
         title={`Status: ${item.status}`}
-      >
-        <option value="pending">pending</option>
-        <option value="acked">acked</option>
-        <option value="done">done</option>
-        <option value="rejected">rejected</option>
-      </select>
+      />
 
       {editable && (
         <IconButton
