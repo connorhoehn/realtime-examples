@@ -60,6 +60,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   `mock: true`); the platform ↔ middleware seam, session lifecycle, budget accounting and stop reasons
   are real.
 
+- **Planner (second run, 20:37):** with the 90s cap the planner answered in ~21s with three real steps
+  for the example instruction: "Schedule platform team meeting" (meeting), "Create presentation agenda"
+  (agenda), "Build PowerPoint deck" (deck) — `card.lab.planSource: 'planner'`. That run was then lost
+  because the platform's node process was restarted mid-run (see open item 7).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -72,6 +77,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
    width in the four-pane split) — in progress; evidence goes to `evidence/`.
 5. Real agentcore runtime: the loop has only been exercised against the mock; `DEVBOX_RUNTIME_ARN` and
    `DEVBOX_ALLOWED_MODELS` on a deployed middleware are required for real microVM sessions.
+7. **Loop durability across platform restarts.** Under Tilt the platform image uses `live_update`
+   (`Tiltfile` ~line 402: sync `../platform-api/src` → in-container restart), so every source edit
+   SIGTERMs the node process; a run that was mid-iteration is gone (`GET /api/pipelines/chat-agent-loop/runs/<id>` → 404,
+   orphan scan skipped it as outside its window). A long-running budgeted loop must survive this:
+   persist the loop record at 202 time, resume or honestly fail orphaned loops on start, and stop the
+   devbox session it owned. Smoke-test only while no agent is editing `platform-api/src`.
+8. The `/agent` POST blocked for the planner's 20–90s; planning is being made asynchronous
+   (202 immediately, `status: 'planning'`).
 6. Meetings/agenda/deck skills: no `meeting`, `agenda` or `pptx` capability exists on the fleet; the
    planner can name such steps but the devbox agent has no tool for them yet — the pane must say so
    rather than invent output (see the "unavailable" state in the aws-agentcore prototype).
