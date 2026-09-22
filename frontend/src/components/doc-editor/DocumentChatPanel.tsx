@@ -88,7 +88,6 @@ import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { copyText, COPY_FAILED_MESSAGE } from '../../utils/clipboard';
-import { Panel } from '../ui/Panel';
 import { useChat } from '../../hooks/useChat';
 import { useConversations } from '../../hooks/useConversations';
 import { isDmChatChannel } from '../../lib/dmChannel';
@@ -1090,8 +1089,15 @@ export default function DocumentChatPanel({
   // a competing header. The height classes stay, so a long thread scrolls
   // inside the margin instead of growing the column without limit.
   //
-  // The FLOATING branch is still the local `Panel` — see MyMentionsPanel for
-  // why the library's floating Drawer cannot take it yet.
+  // Floating: the same Drawer, overlaid (2.354.x). It replaces a local
+  // `Panel.tsx` that was a bare fixed strip, so it is told to behave like one
+  // rather than like a dialog: `modal={false}` drops `role="dialog"`,
+  // `aria-modal` and Escape-to-close (this is a side panel you work beside,
+  // not something you must dismiss); `trapFocus={false}` leaves focus where
+  // the page put it; `backdrop={false}` draws nothing behind it and keeps the
+  // document underneath clickable. No `title`/`actions` for the same reason
+  // as the docked branch — `body` opens with its own ChannelHeader, whose
+  // "Close conversation" control is the close button.
   return docked ? (
     <Drawer
       docked
@@ -1106,6 +1112,18 @@ export default function DocumentChatPanel({
       {body}
     </Drawer>
   ) : (
-    <Panel width={360}>{body}</Panel>
+    <Drawer
+      open
+      onClose={onClose}
+      width={360}
+      modal={false}
+      trapFocus={false}
+      backdrop={false}
+      aria-label="Conversation"
+      data-testid="document-chat-floating"
+      bodyClassName="flex min-h-0 flex-1 flex-col p-0"
+    >
+      {body}
+    </Drawer>
   );
 }
