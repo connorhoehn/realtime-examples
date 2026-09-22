@@ -9,7 +9,7 @@
 // role support in a later phase).
 
 import { useState } from 'react';
-import { Button, Chip, FormField, Input, RadioGroup, Select, Stack, Inline, Textarea } from '@connorhoehn/ui-components';
+import { Chip, FormField, Input, RadioGroup, SectionLabel, Select, Stack, Inline, Textarea } from '@connorhoehn/ui-components';
 import type { ApprovalNodeData, Approver, ApprovalTimeoutAction } from '../../../../types/pipeline';
 import UserPicker from '../../../shared/UserPicker';
 
@@ -116,28 +116,18 @@ export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) 
             {approvers.length > 0 && (
               <Inline gap="xs" wrap>
                 {approvers.map((a, idx) => (
+                  // `onRemove` (2.352.0) is the dismiss control the chip
+                  // used to need a separate `Button variant="link"` for —
+                  // same paint, but inside the pill, and it stops
+                  // propagation so a click never reaches a clickable row.
                   <Chip
                     key={`${a.type}:${a.value}:${idx}`}
                     tone={a.type === 'role' ? 'warning' : 'info'}
-                    className="gap-1"
+                    onRemove={() => removeApprover(idx)}
+                    removeLabel={`Remove ${a.value}`}
+                    removeTestId={`approval-remove-approver-${a.value}`}
                   >
-                    <span>{a.type === 'role' ? '🎖' : '👤'} {a.value}</span>
-                    {/*
-                      Chip has no onRemove/onDismiss prop (checked
-                      dist/index.d.ts on 2.351.0), so the remove control
-                      stays a separate element. Button variant="link" (new
-                      in 2.351.0) drops the border/background/fixed padding
-                      and inherits the surrounding font size, replacing the
-                      hand-rolled token-classed <button> this used before.
-                    */}
-                    <Button
-                      variant="link"
-                      onClick={() => removeApprover(idx)}
-                      aria-label={`Remove ${a.value}`}
-                      className="ml-0.5 text-xs leading-none text-inherit no-underline hover:underline"
-                    >
-                      ×
-                    </Button>
+                    {a.type === 'role' ? '🎖' : '👤'} {a.value}
                   </Chip>
                 ))}
               </Inline>
@@ -207,12 +197,12 @@ export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) 
         {data.timeoutMs !== undefined && data.timeoutMs > 0 && (
           <div className="mt-2">
             {/*
-              Not a SectionLabel — that composite is always uppercase with
-              wide tracking, and this caption sits inline with sentence-case
-              labels throughout the rest of this panel. Styled to match
-              FormField's own label instead of introducing a visual outlier.
+              `case="sentence"` (2.352.0): SectionLabel used to be uppercase
+              with wide tracking only, which is a visual outlier beside the
+              sentence-case labels FormField renders everywhere else on this
+              panel — so this caption was written out by hand.
             */}
-            <div className="text-[12px] font-medium text-text-primary">If timeout</div>
+            <SectionLabel as="div" case="sentence">If timeout</SectionLabel>
             <div className="mt-1">
               <RadioGroup
                 name="approval-timeout-action"
