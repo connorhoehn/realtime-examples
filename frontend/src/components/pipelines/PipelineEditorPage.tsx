@@ -35,6 +35,8 @@ import {
   Stack,
   StatusPill,
   type StatusPillState,
+  Tabs,
+  type TabItem,
 } from '@connorhoehn/ui-components';
 
 import {
@@ -216,19 +218,20 @@ function toPillState(
   return variant === 'danger' ? 'error' : variant;
 }
 
-// Shared base for the Config/Runs/Debug sidebar tab buttons — a compact
-// underline tab that isn't a match for the shared <Tabs> component because
-// the Debug tab keeps a fixed amber colour regardless of active state
-// (matches the pre-migration behaviour exactly, quirk included).
-const SIDEBAR_TAB_BASE =
-  'flex-1 border-none border-b-2 bg-transparent px-2 text-xs font-semibold font-[inherit] cursor-pointer';
+// Config/Runs/Debug sidebar tabs. `<Tabs stretch>` (ui-components 2.351.0)
+// gives every trigger `flex-1`, which is the equal-width fill this row used
+// to hand-roll. The Debug tab's fixed amber wording survives as a tinted
+// label node — only its underline now follows the shared active colour
+// instead of staying amber.
+const SIDEBAR_TAB_ITEMS: TabItem[] = [
+  { id: 'config', label: 'Config' },
+  { id: 'runs', label: 'Runs' },
+];
 
-function sidebarTabClass(active: boolean): string {
-  return cn(
-    SIDEBAR_TAB_BASE,
-    active ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary',
-  );
-}
+const DEBUG_TAB_ITEM: TabItem = {
+  id: 'debug',
+  label: <span className="text-warning-fg">Debug</span>,
+};
 
 // Overflow menu + validation popover item — a plain, full-width, left-aligned
 // row button matching the old `menuBtnStyle` constant.
@@ -1616,38 +1619,16 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           data-testid="right-sidebar"
         >
           {!(selectedNodeId !== null && sidebarTab === 'config') && (
-            <div className="flex h-[38px] shrink-0 border-b border-border">
-              <button
-                type="button"
-                className={sidebarTabClass(sidebarTab === 'config')}
-                onClick={() => setSidebarTab('config')}
-                data-testid="sidebar-tab-config"
-              >
-                Config
-              </button>
-              <button
-                type="button"
-                className={sidebarTabClass(sidebarTab === 'runs')}
-                onClick={() => setSidebarTab('runs')}
-                data-testid="sidebar-tab-runs"
-              >
-                Runs
-              </button>
-              {pausedBreakpoint && (
-                <button
-                  type="button"
-                  className={cn(
-                    SIDEBAR_TAB_BASE,
-                    'text-warning-fg',
-                    sidebarTab === 'debug' ? 'border-warning' : 'border-transparent',
-                  )}
-                  onClick={() => setSidebarTab('debug')}
-                  data-testid="sidebar-tab-debug"
-                >
-                  Debug
-                </button>
-              )}
-            </div>
+            <Tabs
+              items={pausedBreakpoint ? [...SIDEBAR_TAB_ITEMS, DEBUG_TAB_ITEM] : SIDEBAR_TAB_ITEMS}
+              value={sidebarTab}
+              onValueChange={(id) => setSidebarTab(id as SidebarTab)}
+              aria-label="Editor sidebar"
+              size="sm"
+              stretch
+              className="flex h-[38px] shrink-0"
+              getItemTestId={(item) => `sidebar-tab-${item.id}`}
+            />
           )}
           <div className="flex flex-1 flex-col overflow-y-auto">
             {sidebarTab === 'config' && (
