@@ -65,6 +65,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (agenda), "Build PowerPoint deck" (deck) — `card.lab.planSource: 'planner'`. That run was then lost
   because the platform's node process was restarted mid-run (see open item 7).
 
+- **Third run (21:06, after async planning `d315616` and the projection `9dcafcc`/`0e67aeb`):** POST answered 202
+  in under a second with `planSource: 'pending'`; `status: 'planning'` for ~35s; planner produced three steps
+  ("Schedule meeting with platform team", "Prepare meeting agenda", "Create PowerPoint presentation"); step 1
+  completed after 4 iterations (145.8k / 200k); `/tail` streamed the re-framed stream-json frames (`mock: true`);
+  `artifacts: [notes.md 1249 B]`, `costUsd: 0.0756`, `environment: 'devbox:task'`, `label`, `startedAt`, `elapsedMs`
+  all present. Defects found in that run are open items 9–11.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -85,6 +92,15 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
    devbox session it owned. Smoke-test only while no agent is editing `platform-api/src`.
 8. The `/agent` POST blocked for the planner's 20–90s; planning is being made asynchronous
    (202 immediately, `status: 'planning'`).
+9. Step 2 failed with 0 iterations the moment step 1 completed, and the run's devbox session was torn down in
+   the same second — the shared session must outlive individual steps (platform fix in progress).
+10. `GET /api/agent-loops?person=…` 500s on local DynamoDB (`triggeredBy-startedAt-index` does not exist) —
+    replace the GSI query with a per-person-day index row (in progress).
+11. `work-graph.pipeline.lifecycle.v1` outbox rows fail event-catalog validation (`payload.inputs` not allowed)
+    since the projection added source-declared inputs, so no run/step nodes reach the graph yet (in progress).
+12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
+    forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
+    `kubectl port-forward` when in doubt.
 6. Meetings/agenda/deck skills: no `meeting`, `agenda` or `pptx` capability exists on the fleet; the
    planner can name such steps but the devbox agent has no tool for them yet — the pane must say so
    rather than invent output (see the "unavailable" state in the aws-agentcore prototype).
