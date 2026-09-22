@@ -158,6 +158,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   anchors) and `v2` (7 anchors), `pending v3 · generating`, and a Transcript source, all from the `--decks` seed's
   generated revisions (per-slide preview handles verified below).
 
+- **Seventh run (23:20, image with `90f2778`/`a640c41`/`d70261c`):** zero consumer denials; the loop's step nodes
+  reach frank's graph with live telemetry lines — "Sonnet · 145k / 200k · 4 iterations", "Cloud workspace · <session>",
+  "Sonnet · 0 · 0 iterations · stopped: budget" — and the deck node "Render Create presentation deck (.pptx)"
+  produced `37746d8b…` v1 (4 slides). Left: the steps are not yet members of the loop's effort (`members: 1`), ended
+  steps still read fresh, and the `--decks` seed's idempotency kept the pre-inline rows so per-slide previews still
+  404 until a forced re-render (both handed out).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
