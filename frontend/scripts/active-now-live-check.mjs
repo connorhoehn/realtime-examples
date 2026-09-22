@@ -43,7 +43,11 @@ page.on('console', async (m) => {
 });
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 // Name the resource behind a "Failed to load resource" console error, so a 404 can be attributed.
-page.on('requestfailed', (r) => problems.push(`requestfailed: ${r.method()} ${r.url().slice(0, 160)} — ${r.failure()?.errorText ?? ''}`));
+page.on('requestfailed', (r) => {
+  const why = r.failure()?.errorText ?? '';
+  if (why === 'net::ERR_ABORTED') return; // the page navigated on; not a defect
+  problems.push(`requestfailed: ${r.method()} ${r.url().slice(0, 160)} — ${why}`);
+});
 page.on('response', (r) => { if (r.status() >= 400) problems.push(`http ${r.status()}: ${r.request().method()} ${r.url().slice(0, 160)}`); });
 
 async function settle(ms = 1400) { await page.waitForTimeout(ms); }
