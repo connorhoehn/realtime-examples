@@ -236,6 +236,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   graph: the announce logged, no denials, only three lifecycle rows drained in 25 minutes across two live-update
   restarts (open item 18, in progress). Earlier loops keep their split framing (they age out).
 
+- **Twelfth run (01:45, pod live-updated to `af3cdb4`):** the outbox backlog drained within a minute (frank's graph 19 →
+  34 → 39 nodes, older loops merged into their own frames) and the fresh loop `ea168fd8…` ("Prepare platform meeting
+  agenda", "Schedule and conduct platform team meeting", "Draft slides for Create PowerPoint presentation", "Render
+  Create PowerPoint presentation (.pptx)", deck `33ca69e1… v1`) projects as ONE effort "Agent loop · create a meeting …"
+  with five members. Left: merged efforts of older loops take a step's title, and the produced document / workspace
+  nodes are not yet members (handed out as the final projection nits).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -273,9 +280,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 18. ~~Lifecycle rows not reaching the projection~~ — not the restarts: the outbox drainer's `Limit`+filter scan
     starved once terminal rows filled the first page; fixed `af3cdb4` (pages until the batch fills). This also
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
-17. One loop projects as two run nodes/efforts ("Agent loop · <instruction>" and the bare instruction) with the
-    steps and artifact framed under one of them — the loop id vs executor run id, or the accept-time row vs the
-    announce, are being projected as two resources (in progress).
+17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
+    precedence for merged frames and artifact/workspace membership (in progress).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
