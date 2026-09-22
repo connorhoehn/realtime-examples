@@ -10,7 +10,7 @@
 // per-link `text-*` classes stay: `link` paints `text-primary`, and these
 // rows want the secondary/info wording they already had.
 
-import { useState } from 'react';
+import { useState, type CSSProperties } from 'react';
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import { clsx, type ClassValue } from 'clsx';
@@ -240,10 +240,10 @@ export default function ReviewMode({
         <div className="h-2 overflow-hidden rounded bg-surface-emphasis">
           <div
             className={cn(
-              'h-full rounded transition-[width] duration-300 ease-in-out',
+              'h-full w-[var(--pct)] rounded transition-[width] duration-300 ease-in-out',
               reviewedByMe === sections.length ? 'bg-success' : 'bg-info',
             )}
-            style={{ width: `${pct}%` }}
+            style={{ '--pct': `${pct}%` } as CSSProperties}
           />
         </div>
       </div>
