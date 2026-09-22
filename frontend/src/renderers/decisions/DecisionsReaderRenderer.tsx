@@ -1,63 +1,104 @@
+// Reader-mode renderer for sectionType='decisions'.
+// Compact status-grouped list for individual section cards, mirroring
+// TasksReaderRenderer's structure (e724749d).
+//
+// Styling: `StatusDot` (leading tone indicator) + `Chip` (status badge,
+// glyph + label) composites from ui-components, plus `toneVar` for the one
+// dynamic color StatusDot needs, Tailwind v4 token classes everywhere else
+// — no inline `style={{...}}`.
+//
+// Two things were considered and deliberately NOT used:
+//  - `Card`: this renderer already renders inside `ReaderSectionCard`,
+//    which wraps every section in its own `Card` (ReaderSectionCard.tsx).
+//    Wrapping again here would double the card chrome.
+//  - `Avatar`: `TaskItem.ackedBy` isn't shown by this list today, and
+//    Avatar always renders white glyph/initials text (`color: "#fff"` in
+//    Avatar--J6_yD4M.js) regardless of the background color passed in —
+//    unreadable against these light warning/success/danger tints. Same
+//    reason TasksReaderRenderer's assignee badge stayed hand-rolled.
+//  - `EmptyState`: its `sm` size has no minimum block height (28px glyph,
+//    14px title) and fits this compact row, unlike ChecklistReaderRenderer's
+//    earlier rejection of it (395581bd) for a size that still reserved
+//    height — so it IS used here for "No decisions recorded."
+//
+// Behaviour and grouping (Open / Decided / Vetoed) are unchanged.
+
+import { Chip, EmptyState, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
 
-const STATUS_META: Record<string, { label: string; icon: string; color: string; bg: string }> = {
-  pending:  { label: 'Open',    icon: '○', color: '#92400e', bg: '#fef3c7' },
-  acked:    { label: 'Decided', icon: '✓', color: '#065f46', bg: '#d1fae5' },
-  done:     { label: 'Decided', icon: '✓', color: '#065f46', bg: '#d1fae5' },
-  rejected: { label: 'Vetoed',  icon: '✕', color: '#991b1b', bg: '#fee2e2' },
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+type DecisionStatus = TaskItem['status'];
+
+const STATUS_TONE: Record<DecisionStatus, ChipTone> = {
+  pending: 'warning',
+  acked: 'success',
+  done: 'success',
+  rejected: 'danger',
+};
+
+const STATUS_LABEL: Record<DecisionStatus, string> = {
+  pending: 'Open',
+  acked: 'Decided',
+  done: 'Decided',
+  rejected: 'Vetoed',
+};
+
+const STATUS_ICON: Record<DecisionStatus, string> = {
+  pending: '○',
+  acked: '✓',
+  done: '✓',
+  rejected: '✕',
+};
+
+const GROUP_TEXT_CLASS: Record<ChipTone & ('warning' | 'success' | 'danger'), string> = {
+  warning: 'text-warning-fg',
+  success: 'text-success-fg',
+  danger: 'text-danger-fg',
 };
 
 function DecisionRow({ item }: { item: TaskItem }) {
-  const meta = STATUS_META[item.status] ?? STATUS_META.pending;
+  const status = item.status;
+  const tone = STATUS_TONE[status] ?? STATUS_TONE.pending;
+  const isRejected = status === 'rejected';
+
   return (
-    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
-      <span style={{
-        width: 18,
-        height: 18,
-        borderRadius: '50%',
-        background: meta.bg,
-        color: meta.color,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: 10,
-        fontWeight: 700,
-        flexShrink: 0,
-        marginTop: 2,
-        userSelect: 'none',
-      }}>
-        {meta.icon}
+    <div className="flex items-start gap-2 border-b border-border-subtle py-1.5">
+      <StatusDot
+        title={STATUS_LABEL[status]}
+        color={toneVar(tone)}
+        size="sm"
+        className="mt-1.5 shrink-0"
+      />
+      <span
+        className={cn(
+          'flex-1 text-[13px] leading-[1.4]',
+          isRejected ? 'text-text-tertiary line-through' : 'text-text-secondary',
+        )}
+      >
+        {item.text || <span className="italic text-text-disabled">Untitled decision</span>}
       </span>
-      <span style={{
-        flex: 1,
-        fontSize: 13,
-        color: item.status === 'rejected' ? '#94a3b8' : '#1e293b',
-        textDecoration: item.status === 'rejected' ? 'line-through' : 'none',
-        lineHeight: 1.4,
-      }}>
-        {item.text || <span style={{ color: '#cbd5e1', fontStyle: 'italic' }}>Untitled decision</span>}
-      </span>
-      <span style={{
-        fontSize: 10,
-        fontWeight: 600,
-        padding: '2px 8px',
-        borderRadius: 10,
-        background: meta.bg,
-        color: meta.color,
-        whiteSpace: 'nowrap',
-        flexShrink: 0,
-      }}>
-        {meta.label}
-      </span>
+      <Chip
+        tone={tone}
+        size="xs"
+        icon={<span aria-hidden="true">{STATUS_ICON[status]}</span>}
+        className="shrink-0 rounded-full"
+      >
+        {STATUS_LABEL[status]}
+      </Chip>
     </div>
   );
 }
 
-function StatusGroup({ label, color, items }: { label: string; color: string; items: TaskItem[] }) {
+function StatusGroup({ label, tone, items }: { label: string; tone: 'warning' | 'success' | 'danger'; items: TaskItem[] }) {
   return (
-    <div style={{ marginBottom: 8 }}>
-      <div style={{ fontSize: 10, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 2 }}>
+    <div className="mb-2">
+      <div className={cn('mb-0.5 text-[10px] font-bold uppercase tracking-wide', GROUP_TEXT_CLASS[tone])}>
         {label}
       </div>
       {items.map(item => <DecisionRow key={item.id} item={item} />)}
@@ -69,11 +110,7 @@ export default function DecisionsReaderRenderer({ section, onNavigateToEditor }:
   const items = section.items;
 
   if (items.length === 0) {
-    return (
-      <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13, padding: '4px 0' }}>
-        No decisions recorded.
-      </div>
-    );
+    return <EmptyState size="sm" title="No decisions recorded." />;
   }
 
   const open    = items.filter(i => i.status === 'pending');
@@ -82,15 +119,15 @@ export default function DecisionsReaderRenderer({ section, onNavigateToEditor }:
 
   return (
     <div>
-      {open.length > 0    && <StatusGroup label="Open"    color="#92400e" items={open} />}
-      {decided.length > 0 && <StatusGroup label="Decided" color="#065f46" items={decided} />}
-      {vetoed.length > 0  && <StatusGroup label="Vetoed"  color="#991b1b" items={vetoed} />}
+      {open.length > 0    && <StatusGroup label="Open"    tone="warning" items={open} />}
+      {decided.length > 0 && <StatusGroup label="Decided" tone="success" items={decided} />}
+      {vetoed.length > 0  && <StatusGroup label="Vetoed"  tone="danger"  items={vetoed} />}
 
       {onNavigateToEditor && (
         <button
           type="button"
           onClick={() => onNavigateToEditor(section.id)}
-          style={{ marginTop: 6, background: 'none', border: 'none', color: '#3b82f6', fontSize: 12, cursor: 'pointer', padding: 0, fontFamily: 'inherit' }}
+          className="mt-1.5 cursor-pointer border-none bg-transparent p-0 font-[inherit] text-xs text-info"
         >
           Edit in editor →
         </button>
