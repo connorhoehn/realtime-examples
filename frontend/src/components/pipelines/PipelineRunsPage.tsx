@@ -15,20 +15,29 @@
 // `compareIds` below for what that cost.
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
+import type { MouseEvent } from 'react';
 import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
+import {
+  Banner,
+  Button,
+  Checkbox,
+  Chip,
+  ConfirmDialog,
+  EmptyState,
+  Inline,
+  PageHeader,
+  SectionLabel,
+  Stack,
+} from '@connorhoehn/ui-components';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { aggregateCost, formatCostUsd, formatUsd } from './cost/llmPricing';
-import EmptyState from '../shared/EmptyState';
 import SkeletonCard from '../shared/SkeletonCard';
-import Banner from '../shared/Banner';
-import ConfirmDialog from '../shared/ConfirmDialog';
 import RunsFilterBar from './RunsFilterBar';
 import RunsBulkActionBar from './RunsBulkActionBar';
 import RunsTable from './RunsTable';
-import { colors, pageContainerStyle } from '../../constants/styles';
 import type { PipelineDefinition, PipelineRun } from '../../types/pipeline';
 import { retryFromNode } from '../../api/pipelineRetry';
 import {
@@ -321,7 +330,7 @@ export default function PipelineRunsPage() {
 
   if (loadState === 'loading') {
     return (
-      <div data-testid="pipeline-runs-loading" style={pageContainerStyle}>
+      <div data-testid="pipeline-runs-loading" className="flex flex-col gap-4 overflow-auto p-6">
         <SkeletonCard height={32} />
         <SkeletonCard height={48} />
         <SkeletonCard height={220} />
@@ -331,7 +340,7 @@ export default function PipelineRunsPage() {
 
   if (loadState === 'error') {
     return (
-      <div style={pageContainerStyle}>
+      <div className="flex flex-col gap-4 overflow-auto p-6">
         <EmptyState
           testId="pipeline-runs-error"
           icon="⚠️"
@@ -347,7 +356,7 @@ export default function PipelineRunsPage() {
   // `missing` only ever comes from a 404 on GET /api/pipelines/defs/:id.
   if (loadState === 'missing' || !def) {
     return (
-      <div style={pageContainerStyle}>
+      <div className="flex flex-col gap-4 overflow-auto p-6">
         <EmptyState
           testId="pipeline-runs-not-found"
           icon="🔍"
@@ -360,8 +369,17 @@ export default function PipelineRunsPage() {
     );
   }
 
+  const back = {
+    label: def.name,
+    to: `/pipelines/${pipelineId}`,
+    onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+      e.preventDefault();
+      navigate(`/pipelines/${pipelineId}`);
+    },
+  };
+
   return (
-    <div data-testid="pipeline-runs-page" style={pageContainerStyle}>
+    <div data-testid="pipeline-runs-page" className="flex flex-col gap-4 overflow-auto p-6">
       {/* Hub#1288: retry-from-failure confirmation modal. */}
       <ConfirmDialog
         open={retryTarget !== null}
@@ -372,32 +390,42 @@ export default function PipelineRunsPage() {
         confirmDisabled={retryInFlight}
       >
         {retryTarget && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 13, color: colors.textSecondary }}>
-              Run <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.run.id.slice(0, 8)}</code> will restart from step{' '}
-              <code style={{ background: colors.surfaceInset, padding: '1px 4px', borderRadius: 3, fontSize: 12 }}>{retryTarget.nodeId.slice(0, 12)}{retryTarget.nodeId.length > 12 ? '…' : ''}</code>
+          <Stack gap="sm">
+            <div className="text-[13px] text-text-secondary">
+              Run <code className="rounded-[3px] bg-surface-inset px-1 py-px text-xs">{retryTarget.run.id.slice(0, 8)}</code> will restart from step{' '}
+              <code className="rounded-[3px] bg-surface-inset px-1 py-px text-xs">{retryTarget.nodeId.slice(0, 12)}{retryTarget.nodeId.length > 12 ? '…' : ''}</code>
               {' '}using the original upstream context.
             </div>
             {retryTarget.skippedNodes.length > 0 && (
               <div>
-                <div style={{ fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', marginBottom: 6 }}>
+                <SectionLabel as="div" className="mb-1.5">
                   Steps skipped ({retryTarget.skippedNodes.length})
-                </div>
-                <div style={{ maxHeight: 80, overflowY: 'auto', display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                </SectionLabel>
+                <Inline gap="xs" className="max-h-20 overflow-y-auto">
                   {retryTarget.skippedNodes.map((id) => (
-                    <span key={id} style={{ background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 3, padding: '1px 6px', fontSize: 11, fontFamily: 'monospace', color: colors.textSecondary }}>{id.slice(0, 10)}</span>
+                    <Chip key={id} mono size="xs">
+                      {id.slice(0, 10)}
+                    </Chip>
                   ))}
-                </div>
+                </Inline>
               </div>
             )}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: colors.textSecondary, cursor: 'pointer' }}>
-              <input type="checkbox" checked={retryTarget.snapshotInput} onChange={(e) => setRetryTarget((t) => t ? { ...t, snapshotInput: e.target.checked } : t)} style={{ accentColor: colors.primary }} />
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-text-secondary">
+              <Checkbox
+                checked={retryTarget.snapshotInput}
+                onChange={(checked) => setRetryTarget((t) => t ? { ...t, snapshotInput: checked } : t)}
+              />
               Use persisted input snapshot
             </label>
             {retryError && (
-              <div data-testid="retry-modal-error" style={{ padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 6, fontSize: 12, color: '#991b1b' }}>{retryError}</div>
+              <div
+                data-testid="retry-modal-error"
+                className="rounded-md border border-danger-border bg-danger-bg px-3 py-2 text-xs text-danger-fg"
+              >
+                {retryError}
+              </div>
             )}
-          </div>
+          </Stack>
         )}
       </ConfirmDialog>
       {retryError && (
@@ -406,57 +434,35 @@ export default function PipelineRunsPage() {
         </Banner>
       )}
 
-      {/* Header / breadcrumb */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          onClick={() => navigate(`/pipelines/${pipelineId}`)}
-          style={{
-            background: 'none', border: 'none', color: colors.primary,
-            cursor: 'pointer', fontSize: 13, padding: 0,
-          }}
-        >
-          ← {def.name}
-        </button>
-        <span style={{ color: colors.textTertiary }}>/</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-          Run history
-        </span>
-        <span style={{ fontSize: 12, color: colors.textTertiary, marginLeft: 'auto' }}>
-          {runs.length} run{runs.length === 1 ? '' : 's'} persisted
-        </span>
-        <button
-          type="button"
-          onClick={() => navigate(`/pipelines/${pipelineId}/stats`)}
-          data-testid="runs-stats-link"
-          style={{
-            padding: '4px 10px', fontSize: 12, fontWeight: 500,
-            border: `1px solid ${colors.border}`, background: colors.surface,
-            color: colors.textSecondary, borderRadius: 4, cursor: 'pointer', fontFamily: 'inherit',
-          }}
-        >
-          📊 Stats
-        </button>
-        <button
-          type="button"
-          disabled={!canCompare}
-          onClick={openCompare}
-          data-testid="run-compare-btn"
-          title={canCompare ? 'Compare the two selected runs' : 'Tick exactly two runs to compare them'}
-          style={{
-            padding: '4px 10px', fontSize: 12, fontWeight: 500,
-            border: `1px solid ${canCompare ? colors.primary : colors.border}`,
-            background: canCompare ? colors.primary : colors.surface,
-            color: canCompare ? '#fff' : colors.textSecondary,
-            borderRadius: 4,
-            cursor: canCompare ? 'pointer' : 'not-allowed',
-            opacity: canCompare ? 1 : 0.7,
-            fontFamily: 'inherit',
-          }}
-        >
-          ⇄ Compare ({Math.min(selected.size, 2)}/2)
-        </button>
-      </div>
+      <PageHeader
+        title="Run history"
+        back={back}
+        actions={
+          <Inline gap="sm" align="center">
+            <span className="text-xs text-text-tertiary">
+              {runs.length} run{runs.length === 1 ? '' : 's'} persisted
+            </span>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => navigate(`/pipelines/${pipelineId}/stats`)}
+              data-testid="runs-stats-link"
+            >
+              📊 Stats
+            </Button>
+            <Button
+              variant={canCompare ? 'primary' : 'secondary'}
+              size="sm"
+              disabled={!canCompare}
+              onClick={openCompare}
+              data-testid="run-compare-btn"
+              title={canCompare ? 'Compare the two selected runs' : 'Tick exactly two runs to compare them'}
+            >
+              ⇄ Compare ({Math.min(selected.size, 2)}/2)
+            </Button>
+          </Inline>
+        }
+      />
 
       <RunsFilterBar
         query={query}
