@@ -71,7 +71,14 @@ the PIPELINE run view too — `deck`, `meeting:create`, `agenda:write` are first
 a completed run's replay shows the deck card (real slide SVGs through `PresentationView`, pager, revision/slide-count/
 size chips, Open presentation, Download .pptx), the meeting card (local start time, "Time proposed", "No calendar",
 the handler's honest roster notice) and the agenda card (item 47, `683528fc` … `c9a4f499`). Live findings 46(a)–(f)
-closed on the host/platform or queued in the 2.352.0 library batch (item 45, 18 primitives). Platform follow-ups
+closed on the host/platform or queued in the 2.352.0 library batch (item 45, 18 primitives). By 10:10 the
+no-hand-rolling campaign is DONE for its two metrics: every `style=` outside tests is the sanctioned dynamic
+custom-property form (9 uses), and no bare `<button>`/`<input>`/`<select>`/`<textarea>`/`<style>` remains except
+inside `shared/UserPicker.tsx` (the last host copy; 2.356.0 gives the library picker injectable presence/identity/
+search so it can go). Frontend pins ui-components 2.355.0 (`3ac24fe4`); 2.354.1 (`0adbf9ed`) fixed the floating
+`Drawer`'s click-swallowing wrapper found during adoption; `ui/Panel.tsx`, host `ActivityPanel.tsx`, `shared/{Chip,
+SkeletonCard,Modal,EmptyState,ConfirmDialog,Banner,CodeEditor}.tsx`, `pipelines/ui/{Button,IconButton}.tsx` are
+deleted for the library's. Platform follow-ups
 (`3fc2344`): `agenda:write` emits `items[]` so the run card can excerpt the agenda; the v2 routes test suite loads
 again (it never imported Jest's globals — platform-api is Jest, not vitest) and its one stale assertion follows the
 documented "named last" effort rule; BRIEF §10a/§13 carry "As built" notes (`705a7af2`). Platform `npm run typecheck`
