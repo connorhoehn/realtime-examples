@@ -28,6 +28,12 @@ import { colors } from '../../../constants/styles';
 /** Where the open/closed choice is remembered between sessions. */
 const STORAGE_KEY = 'pipelines.paletteOpen';
 
+const expandedColumnStyle: CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  minHeight: 0,
+};
+
 const railStyle: CSSProperties = {
   width: 44,
   flexShrink: 0,
@@ -189,7 +195,7 @@ export default function PaletteRail({
 
   return (
     <div
-      style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}
+      style={expandedColumnStyle}
       data-testid="palette-rail-expanded"
     >
       <div style={closeRowStyle}>
