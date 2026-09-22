@@ -1,4 +1,14 @@
 import '@testing-library/jest-dom';
+import { configure } from '@testing-library/react';
+
+// `findBy*` / `waitFor` default to a 1s budget. On a loaded machine (several
+// vitest workers, a Vite build and a dev server at once — load average ~11
+// while the migration loops ran on 2026-09-22) the FIRST page test in a file
+// pays the cold module transform inside that budget and times out at
+// ~1000ms; the same file passes on the rerun. Five minutes of hunting for a
+// regression that was not there. Raise the budget: a real hang still fails,
+// it just takes 5s to say so.
+configure({ asyncUtilTimeout: 5000 });
 
 // Node >=22 ships an experimental built-in `localStorage` global (gated by
 // `--localstorage-file`). When vitest's jsdom environment populates the
