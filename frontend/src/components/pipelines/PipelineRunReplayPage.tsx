@@ -61,6 +61,7 @@ import { downloadJSON } from './utils/fileUtils';
 import {
   StepTree,
   ExecutorLog,
+  EventStreamProvider as ExecutorLogEventStreamProvider,
   PipelineEditorServicesProvider,
 } from '@connorhoehn/ui-components/pipelines';
 
@@ -754,12 +755,25 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
               />
             </PipelineEditorServicesProvider>
           ) : (
+            /* ExecutorLog calls ui-components' OWN useEventStreamContext
+               internally (a separate context object from this app's local
+               EventStreamContext, which is what PipelinesDomainProvider
+               wraps the app in) — so it needs its own provider here or it
+               throws "useEventStreamContext must be used within an
+               EventStreamProvider" the moment this tab mounts. No
+               channelTransport: this is a historical replay, not a live
+               run, so there is no gateway channel to open here — the log
+               is served by ExecutorLog's own REST audit-log fetch, and
+               subscribeToRun/etc. simply no-op (matches the provider's
+               documented backendless/test usage). */
             <div className="flex h-[60vh] min-h-[400px] flex-col">
-              <ExecutorLog
-                pipelineId={pipelineId}
-                runId={runId}
-                onStepClick={handleExecutorLogStepClick}
-              />
+              <ExecutorLogEventStreamProvider>
+                <ExecutorLog
+                  pipelineId={pipelineId}
+                  runId={runId}
+                  onStepClick={handleExecutorLogStepClick}
+                />
+              </ExecutorLogEventStreamProvider>
             </div>
           )}
         </div>
