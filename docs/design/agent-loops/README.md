@@ -528,10 +528,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ReaderMode.tsx` (in `af1369f8`), `PipelineStatsPage.tsx` (`be6567d5`), `TriggerConfig.tsx` (`9cbd0472`),
     `AllRunsPage.tsx` (`d43e42a7`), `RunsTable.tsx` (`71d41984`), `BigBrotherPanel.tsx` (`2598b273`),
     `ConfigPanel.tsx` (`2b176d15`), `PipelineRunsPage.tsx` (`10364d20`), `SimulatorPanel.tsx` (`e1d8905d`),
-    `LLMConfig.tsx` (`5d1857a0`), `CanvasCursorBoard.tsx` (`3a9d533e`), `RunsFilterBar.tsx` (`3a4ed3a2`) done — 22
-    files; in progress: `AgentConfig.tsx`, `ApprovalConfig.tsx`, `VersionDiffModal.tsx`, `TemplatesModal.tsx`,
-    `ChecklistReaderRenderer.tsx`, `TasksReaderRenderer.tsx`; next `ActionConfig.tsx` (13). The 2.349.0 pin predates
-    the library's `CanvasCursorBoard`/`CursorCanvas` and the `link` Button variant — the 2.351.0 re-pin adopts them.
+    `LLMConfig.tsx` (`5d1857a0`), `CanvasCursorBoard.tsx` (`3a9d533e`), `RunsFilterBar.tsx` (`3a4ed3a2`),
+    `VersionDiffModal.tsx` (`dd33a180`), `TemplatesModal.tsx` (`daf708f9`), `AgentConfig.tsx` (`12e32f3a`),
+    `ChecklistReaderRenderer.tsx` (`395581bd`) done — 26 files; in progress: `ApprovalConfig.tsx`,
+    `TasksReaderRenderer.tsx`; next `ActionConfig.tsx` (13). ui-components 2.351.0 shipped
+    (`8a71c841e00dc08cdf4be7d29e9e5713ff2c2d58`, dist/index.js `fe447ed1…`: Button info/link, compact BarChart, plain
+    Disclosure, FormField ReactNode hint + hintTestId, Tabs stretch/itemClassName, InlinePanel ref, Prose); the frontend
+    re-pin that adopts them is in progress. `AgentNodeData` in the frontend lacked the platform's `runtime` and
+    `contextBudgetTokens`, so the editor showed the generated loop's agent nodes without runtime or budget — being added.
     `d9c77e45` fixed the one failing frontend test (the activity fixture's meeting now carries `startedAt`, so the
     0.79.0 "Scheduled" badge does not fire on a meeting that already happened). Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
     `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
