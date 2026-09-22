@@ -301,6 +301,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   `RisingParticles` sets the generated star-field `box-shadow`/duration as CSS custom properties (allowlisted with its
   reason in the library's static-style check, per BRIEF §9).
 
+- **Loop `ccdd649b` pass 6 (05:20):** with the reader fix live, the artifact pane renders its slide again
+  (`evidence/live-pane-artifact-durable-2026-09-22.png`, `preview in pane 1`, v1 | v2 | v3 · Generating), and the live
+  check's console capture now prints real messages (one "Failed to load resource: 404" left to attribute).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
