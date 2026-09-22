@@ -8,12 +8,38 @@
 // The component is data-source-agnostic: it takes a CommentThread tree
 // (from `types/document`) plus handler callbacks; it does not fetch or
 // mutate anything on its own.
+//
+// Styling: `Avatar`/`Button`/`StatusPill`/`Textarea`/`Inline` composites
+// from ui-components, Tailwind v4 token classes everywhere else — no
+// inline `style={{...}}`. Two dynamic values have no token equivalent
+// (the per-participant CRDT `comment.color`, and the hover-vs-depth
+// left-border color), so those go through CSS custom properties set via
+// `style` on a `--comment-*` variable, read back by an arbitrary-value
+// Tailwind class — never a literal color in a class string.
+//
+// `Avatar` takes a flat `color`, not a gradient — the original circles
+// used `linear-gradient(135deg, color, colorDD)`; this migration flattens
+// that to the solid `comment.color`, matching the precedent set by the
+// ReviewMode/ReaderSectionCard migrations (2a43e3a9, 3bce8b72), which made
+// the same trade for their avatar circles.
+//
+// The resolved-thread banner (collapsed and expanded) was two copies of
+// the same markup with only the click handler and trailing hint text
+// differing; factored into `ResolvedBanner` below rather than carried
+// over as duplicated JSX.
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, type CSSProperties } from 'react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import { Avatar, Button, StatusPill, Textarea } from '@connorhoehn/ui-components';
 import type { CommentThread } from '../../types/document';
 import { MentionDropdown } from './MentionDropdown';
 import type { MentionDropdownHandle } from './MentionDropdown';
 import type { MentionUser } from '../../hooks/useMentionUsers';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 // ---------------------------------------------------------------------------
 // Small display helpers — shared by all thread-rendering callers
@@ -57,16 +83,7 @@ export function renderCommentText(text: string): React.ReactNode {
   const parts = text.split(/(@[A-Z][a-zA-Z]*(?:\s[A-Z][a-zA-Z]*)*)/g);
   return parts.map((part, i) =>
     part.startsWith('@') && /^@[A-Z]/.test(part) ? (
-      <span
-        key={i}
-        style={{
-          color: '#3b82f6',
-          fontWeight: 600,
-          background: '#eff6ff',
-          padding: '0 2px',
-          borderRadius: 2,
-        }}
-      >
+      <span key={i} className="rounded-sm bg-info-bg px-0.5 font-semibold text-info-fg">
         {part}
       </span>
     ) : (
@@ -141,6 +158,48 @@ export function insertMention(
     newValue: before + insert + after,
     newCursor: before.length + insert.length,
   };
+}
+
+// ---------------------------------------------------------------------------
+// ResolvedBanner — the collapsed/expanded resolved-thread row. Same markup,
+// two states: click toggles between them, and the trailing hint + handler
+// differ.
+// ---------------------------------------------------------------------------
+
+interface ResolvedBannerProps {
+  resolvedBy?: string;
+  resolvedAt?: string;
+  expanded: boolean;
+  onToggle: () => void;
+  onUnresolve?: () => void;
+}
+
+function ResolvedBanner({ resolvedBy, resolvedAt, expanded, onToggle, onUnresolve }: ResolvedBannerProps) {
+  return (
+    <div
+      className="mb-1 flex cursor-pointer items-center justify-between rounded border-l-[3px] border-success bg-success-bg px-3 py-2"
+      onClick={onToggle}
+    >
+      <div className="flex items-center gap-1.5">
+        <StatusPill state="success" size="sm" label={`Resolved by ${resolvedBy}`} />
+        {resolvedAt && <span className="text-[11px] text-success-fg/70">{relativeTime(resolvedAt)}</span>}
+        <span className="ml-1 text-[11px] text-text-tertiary">
+          — click to {expanded ? 'collapse' : 'expand'}
+        </span>
+      </div>
+      <Button
+        type="button"
+        variant="secondary"
+        size="sm"
+        onClick={(e) => {
+          e.stopPropagation();
+          onUnresolve?.();
+        }}
+      >
+        Reopen
+      </Button>
+    </div>
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -225,171 +284,62 @@ function CommentThreadNode({
     }
   };
 
-  const borderColor = hovered ? comment.color : depth === 0 ? '#e2e8f0' : '#cbd5e1';
+  // Left-edge accent: the comment's CRDT color on hover, a depth-based
+  // neutral token otherwise. Both are dynamic (per-participant / per-depth),
+  // so this goes through a CSS custom property rather than a literal-color
+  // class.
+  const defaultBorderVar = depth === 0 ? 'var(--color-border)' : 'var(--color-border-emphasis)';
+  const borderVars = { '--comment-border': hovered ? comment.color : defaultBorderVar } as CSSProperties;
 
   // Resolved banner (shown for resolved root threads)
   if (isResolved && !resolvedExpanded) {
     return (
-      <div style={{ marginLeft: cappedDepth > 0 ? 20 : 0 }}>
-        <div
-          style={{
-            background: '#f0fdf4',
-            borderLeft: '3px solid #22c55e',
-            padding: '8px 12px',
-            marginBottom: 4,
-            borderRadius: 4,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-          onClick={() => setResolvedExpanded(true)}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ color: '#16a34a', fontSize: 12 }}>{'\u2714'}</span>
-            <span style={{ color: '#16a34a', fontSize: 12, fontWeight: 600 }}>
-              Resolved by {comment.resolvedBy}
-            </span>
-            {comment.resolvedAt && (
-              <span style={{ color: '#86efac', fontSize: 11 }}>
-                {relativeTime(comment.resolvedAt)}
-              </span>
-            )}
-            <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11, marginLeft: 4 }}>
-              — click to expand
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnresolveThread?.(comment.id);
-            }}
-            style={{
-              background: 'none',
-              border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-              borderRadius: 4,
-              color: 'var(--color-text-secondary, #64748b)',
-              fontSize: 11,
-              cursor: 'pointer',
-              padding: '2px 8px',
-              fontFamily: 'inherit',
-            }}
-          >
-            Reopen
-          </button>
-        </div>
+      <div className={cappedDepth > 0 ? 'ml-5' : 'ml-0'}>
+        <ResolvedBanner
+          resolvedBy={comment.resolvedBy}
+          resolvedAt={comment.resolvedAt}
+          expanded={false}
+          onToggle={() => setResolvedExpanded(true)}
+          onUnresolve={() => onUnresolveThread?.(comment.id)}
+        />
       </div>
     );
   }
 
   return (
-    <div style={{ marginLeft: cappedDepth > 0 ? 20 : 0, opacity: isResolved ? 0.6 : 1 }}>
+    <div className={cn(cappedDepth > 0 ? 'ml-5' : 'ml-0', isResolved && 'opacity-60')}>
       {/* Resolved banner (expanded) */}
       {isResolved && resolvedExpanded && (
-        <div
-          style={{
-            background: '#f0fdf4',
-            borderLeft: '3px solid #22c55e',
-            padding: '8px 12px',
-            marginBottom: 4,
-            borderRadius: 4,
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-          onClick={() => setResolvedExpanded(false)}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span style={{ color: '#16a34a', fontSize: 12 }}>{'\u2714'}</span>
-            <span style={{ color: '#16a34a', fontSize: 12, fontWeight: 600 }}>
-              Resolved by {comment.resolvedBy}
-            </span>
-            {comment.resolvedAt && (
-              <span style={{ color: '#86efac', fontSize: 11 }}>
-                {relativeTime(comment.resolvedAt)}
-              </span>
-            )}
-            <span style={{ color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 11, marginLeft: 4 }}>
-              — click to collapse
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onUnresolveThread?.(comment.id);
-            }}
-            style={{
-              background: 'none',
-              border: '1px solid var(--color-border-emphasis, #cbd5e1)',
-              borderRadius: 4,
-              color: 'var(--color-text-secondary, #64748b)',
-              fontSize: 11,
-              cursor: 'pointer',
-              padding: '2px 8px',
-              fontFamily: 'inherit',
-            }}
-          >
-            Reopen
-          </button>
-        </div>
+        <ResolvedBanner
+          resolvedBy={comment.resolvedBy}
+          resolvedAt={comment.resolvedAt}
+          expanded={true}
+          onToggle={() => setResolvedExpanded(false)}
+          onUnresolve={() => onUnresolveThread?.(comment.id)}
+        />
       )}
 
       {/* Comment card */}
       <div
-        style={{
-          borderLeft: `3px solid ${borderColor}`,
-          padding: '8px 12px',
-          marginBottom: 4,
-          transition: 'border-color 0.2s',
-        }}
+        className="mb-1 border-l-[3px] border-l-[color:var(--comment-border)] px-3 py-2 transition-colors duration-200"
+        style={borderVars}
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
       >
         {/* Avatar + name + time */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
-          <div
-            style={{
-              width: 24,
-              height: 24,
-              borderRadius: '50%',
-              background: `linear-gradient(135deg, ${comment.color}, ${comment.color}dd)`,
-              color: '#fff',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: 10,
-              fontWeight: 600,
-              flexShrink: 0,
-            }}
-          >
-            {getInitials(comment.displayName)}
-          </div>
-          <span style={{ fontWeight: 600, fontSize: 13, color: 'var(--color-text-primary, #1e293b)' }}>
-            {comment.displayName}
-          </span>
-          <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
-            {relativeTime(comment.timestamp)}
-          </span>
+        <div className="mb-1 flex items-center gap-1.5">
+          <Avatar name={comment.displayName} color={comment.color} size={24} className="text-[10px]" />
+          <span className="text-[13px] font-semibold text-text-primary">{comment.displayName}</span>
+          <span className="text-[11px] text-text-tertiary">{relativeTime(comment.timestamp)}</span>
         </div>
 
         {/* Comment text — with styled @mentions */}
-        <div
-          style={{
-            fontSize: 13,
-            lineHeight: 1.5,
-            color: 'var(--color-text-secondary, #334155)',
-            paddingLeft: 30,
-            whiteSpace: 'pre-wrap',
-          }}
-        >
+        <div className="whitespace-pre-wrap pl-[30px] text-[13px] leading-normal text-text-secondary">
           {renderCommentText(comment.text)}
         </div>
 
         {/* Reply + Resolve buttons */}
-        <div style={{ paddingLeft: 30, marginTop: 4, display: 'flex', gap: 8 }}>
+        <div className="mt-1 flex gap-2 pl-[30px]">
           <button
             type="button"
             onClick={() => {
@@ -398,15 +348,7 @@ function CommentThreadNode({
                 setTimeout(() => textareaRef.current?.focus(), 50);
               }
             }}
-            style={{
-              background: 'none',
-              border: 'none',
-              color: 'var(--color-text-secondary, #64748b)',
-              fontSize: 12,
-              cursor: 'pointer',
-              padding: '2px 0',
-              fontFamily: 'inherit',
-            }}
+            className="cursor-pointer border-none bg-transparent p-0 py-0.5 font-[inherit] text-xs text-text-secondary"
           >
             Reply
           </button>
@@ -414,53 +356,25 @@ function CommentThreadNode({
             <button
               type="button"
               onClick={() => onResolveThread(comment.id)}
-              style={{
-                background: 'none',
-                border: 'none',
-                color: 'var(--color-text-secondary, #64748b)',
-                fontSize: 12,
-                cursor: 'pointer',
-                padding: '2px 0',
-                fontFamily: 'inherit',
-              }}
+              className="cursor-pointer border-none bg-transparent p-0 py-0.5 font-[inherit] text-xs text-text-secondary"
             >
-              {'\u2714'} Resolve
+              {'✔'} Resolve
             </button>
           )}
         </div>
 
         {/* Inline reply form — slides down */}
         {showReplyForm && (
-          <div
-            style={{
-              paddingLeft: 30,
-              marginTop: 8,
-              overflow: 'hidden',
-              animation: 'sectionCommentsSlideDown 0.2s ease-out',
-            }}
-          >
-            <div style={{ position: 'relative' }}>
-              <textarea
+          <div className="mt-2 animate-[sectionCommentsSlideDown_0.2s_ease-out] overflow-hidden pl-[30px]">
+            <div className="relative">
+              <Textarea
                 ref={textareaRef}
                 value={replyText}
                 onChange={handleReplyChange}
                 onKeyDown={handleKeyDown}
                 placeholder="Write a reply... (type @ to mention)"
                 rows={2}
-                style={{
-                  width: '100%',
-                  border: '1px solid var(--color-border, #e2e8f0)',
-                  borderRadius: 6,
-                  padding: '6px 10px',
-                  fontSize: 13,
-                  fontFamily: 'inherit',
-                  outline: 'none',
-                  resize: 'vertical',
-                  minHeight: 48,
-                  boxSizing: 'border-box',
-                  color: 'var(--color-text-primary, #1e293b)',
-                  background: 'var(--color-surface, #fff)',
-                }}
+                className="bg-surface"
               />
               {mention.active && (
                 <MentionDropdown
@@ -473,41 +387,13 @@ function CommentThreadNode({
                 />
               )}
             </div>
-            <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-              <button
-                type="button"
-                onClick={handleSubmitReply}
-                style={{
-                  padding: '4px 12px',
-                  fontSize: 12,
-                  fontWeight: 600,
-                  border: 'none',
-                  borderRadius: 6,
-                  background: '#3b82f6',
-                  color: '#fff',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
+            <div className="mt-1.5 flex gap-1.5">
+              <Button type="button" variant="secondary" size="sm" className="border-transparent bg-info text-white hover:bg-info/90" onClick={handleSubmitReply}>
                 Reply
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowReplyForm(false)}
-                style={{
-                  padding: '4px 12px',
-                  fontSize: 12,
-                  fontWeight: 500,
-                  border: '1px solid var(--color-border, #e2e8f0)',
-                  borderRadius: 6,
-                  background: 'transparent',
-                  color: 'var(--color-text-secondary, #64748b)',
-                  cursor: 'pointer',
-                  fontFamily: 'inherit',
-                }}
-              >
+              </Button>
+              <Button type="button" variant="secondary" size="sm" onClick={() => setShowReplyForm(false)}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </div>
         )}
