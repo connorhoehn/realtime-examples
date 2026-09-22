@@ -2,8 +2,23 @@
 //
 // Live activity feed showing who did what in the document editor.
 // Consumes ActivityEvent[] from useActivityBus and renders doc/social events.
+//
+// Styling: `Card`/`Stack`/`Inline`/`Avatar`/`EmptyState` composites from
+// ui-components plus Tailwind v4 token classes — no inline `style={{...}}`.
+//
+// The library ships its own `ActivityFeed` (`@connorhoehn/ui-components/doc-editor`)
+// with the same `{ events, participants }` shape, but it hardcodes a
+// narrower phrase mapping (no doc.mention / doc.resolve_thread /
+// doc.unresolve_thread / doc.share_to_room / doc.canvas_converted /
+// doc.lifecycle / reaction / chat handling, and no `explainErrorSummary`
+// for failed pipeline runs — see `activityPhrase` in
+// `../shared/activityText.ts`) and takes no render override, so adopting
+// it would silently downgrade every one of those event types to a raw
+// id or a generic "description" fallback. Kept the richer phrase/icon
+// logic here and swapped only the DOM for composites.
 
 import { useState } from 'react';
+import { Avatar, Card, EmptyState, Inline } from '@connorhoehn/ui-components';
 import type { Participant } from '../../types/document';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
 import { activityPhrase } from '../shared/activityText';
@@ -18,135 +33,35 @@ interface ActivityFeedProps {
 }
 
 // ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const containerStyle: React.CSSProperties = {
-  background: 'var(--color-surface-panel, #f8fafc)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 8,
-  overflow: 'hidden',
-};
-
-const headerStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '8px 12px',
-  background: 'var(--color-surface-hover, #f1f5f9)',
-  borderBottom: '1px solid var(--color-border, #e2e8f0)',
-  fontSize: 13,
-  fontWeight: 600,
-  color: 'var(--color-text-secondary, #334155)',
-  cursor: 'pointer',
-  userSelect: 'none',
-};
-
-const listStyle: React.CSSProperties = {
-  maxHeight: 260,
-  overflowY: 'auto',
-  padding: '4px 0',
-};
-
-const entryStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 8,
-  padding: '6px 12px',
-  fontSize: 12,
-  lineHeight: 1.5,
-  borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-};
-
-const avatarStyle = (color: string): React.CSSProperties => ({
-  width: 22,
-  height: 22,
-  borderRadius: '50%',
-  background: color,
-  color: '#fff',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  fontSize: 9,
-  fontWeight: 700,
-  flexShrink: 0,
-  marginTop: 1,
-});
-
-const timeStyle: React.CSSProperties = {
-  fontSize: 10,
-  color: 'var(--color-text-tertiary, #94a3b8)',
-  whiteSpace: 'nowrap',
-  marginLeft: 'auto',
-  paddingLeft: 8,
-  flexShrink: 0,
-};
-
-const presenceBarStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  padding: '6px 12px',
-  borderBottom: '1px solid var(--color-border, #e2e8f0)',
-  fontSize: 11,
-  color: 'var(--color-text-secondary, #64748b)',
-  flexWrap: 'wrap',
-};
-
-const presenceDotStyle = (_color: string): React.CSSProperties => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 12,
-  padding: '2px 8px 2px 4px',
-  fontSize: 11,
-  fontWeight: 500,
-  color: 'var(--color-text-secondary, #334155)',
-});
-
-const dotStyle = (color: string): React.CSSProperties => ({
-  width: 8,
-  height: 8,
-  borderRadius: '50%',
-  background: color,
-  flexShrink: 0,
-});
-
-// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 /** Map event types to display icons */
 function eventIcon(eventType: string): string {
-  if (eventType === 'doc.ack') return '\u2705';
-  if (eventType === 'doc.reject') return '\u274C';
-  if (eventType === 'doc.add_item') return '\u2795';
-  if (eventType === 'doc.add_section') return '\u2795';
-  if (eventType === 'doc.edit_section') return '\u270F\uFE0F';
-  if (eventType === 'doc.remove_item') return '\u2796';
+  if (eventType === 'doc.ack') return '✅';
+  if (eventType === 'doc.reject') return '❌';
+  if (eventType === 'doc.add_item') return '➕';
+  if (eventType === 'doc.add_section') return '➕';
+  if (eventType === 'doc.edit_section') return '✏️';
+  if (eventType === 'doc.remove_item') return '➖';
   if (eventType === 'doc.comment') return '\u{1F4AC}';
   if (eventType === 'doc.mention') return '@';
-  if (eventType === 'doc.resolve_thread') return '\u2714\uFE0F';
-  if (eventType === 'doc.unresolve_thread') return '\u21A9\uFE0F';
+  if (eventType === 'doc.resolve_thread') return '✔️';
+  if (eventType === 'doc.unresolve_thread') return '↩️';
   if (eventType === 'doc.share_to_room') return '\u{1F4E4}';
   if (eventType === 'doc.canvas_converted') return '\u{1F4C4}';
-  if (eventType === 'doc.lifecycle') return '\u{1F3F7}\uFE0F';
+  if (eventType === 'doc.lifecycle') return '\u{1F3F7}️';
   if (eventType.endsWith('.join')) return '\u{1F7E2}';
   if (eventType.endsWith('.leave')) return '\u{1F534}';
   if (eventType.startsWith('social.')) return '\u{1F4AC}';
   // Pipeline run-lifecycle events (relayed via usePipelineActivityRelay)
-  if (eventType === 'pipeline.run.started') return '\u25b6';
-  if (eventType === 'pipeline.run.completed') return '\u2713';
-  if (eventType === 'pipeline.run.failed') return '\u2715';
-  if (eventType === 'pipeline.approval.requested') return '\u270b';
-  return '\u2022';
+  if (eventType === 'pipeline.run.started') return '▶';
+  if (eventType === 'pipeline.run.completed') return '✓';
+  if (eventType === 'pipeline.run.failed') return '✕';
+  if (eventType === 'pipeline.approval.requested') return '✋';
+  return '•';
 }
 
-function getInitials(name: string): string {
-  return name.split(' ').map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2);
-}
 function formatTime(ts: string): string {
   try {
     const d = new Date(ts);
@@ -172,55 +87,70 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
   const [collapsed, setCollapsed] = useState(false);
 
   return (
-    <div style={containerStyle}>
-      <div style={headerStyle} onClick={() => setCollapsed(v => !v)}>
+    <Card padding="none" className="overflow-hidden" data-testid="doc-activity-feed">
+      <button
+        type="button"
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed(v => !v)}
+        className="flex w-full items-center justify-between border-b border-border bg-surface-hover px-3 py-2 text-left text-sm font-semibold text-text-secondary"
+      >
         <span>Activity {events.length > 0 && `(${events.length})`}</span>
-        <span style={{ fontSize: 11, fontWeight: 400, color: 'var(--color-text-tertiary, #94a3b8)' }}>
-          {collapsed ? '\u25B6' : '\u25BC'}
-        </span>
-      </div>
+        <span className="text-xs font-normal text-text-tertiary">{collapsed ? '▶' : '▼'}</span>
+      </button>
 
       {!collapsed && (
         <>
           {/* Active participants bar */}
           {participants.length > 0 && (
-            <div style={presenceBarStyle}>
-              <span style={{ fontWeight: 600 }}>Active:</span>
+            <Inline gap="sm" wrap align="center" className="border-b border-border px-3 py-1.5 text-xs text-text-secondary">
+              <span className="font-semibold">Active:</span>
               {participants.map(p => (
-                <span key={p.clientId} style={presenceDotStyle(p.color)}>
-                  <span style={dotStyle(p.color)} />
-                  {p.displayName} ({modeLabel(p.mode)})
-                </span>
+                <Inline
+                  key={p.clientId}
+                  gap="xs"
+                  align="center"
+                  className="rounded-full border border-border bg-surface px-2 py-0.5 text-xs font-medium text-text-secondary"
+                >
+                  <Avatar name={p.displayName} color={p.color} size={14} />
+                  <span>{p.displayName} ({modeLabel(p.mode)})</span>
+                </Inline>
               ))}
-            </div>
+            </Inline>
           )}
 
           {/* Feed entries */}
-          <div style={listStyle}>
+          <div className="max-h-64 overflow-y-auto py-1">
             {events.length === 0 ? (
-              <div style={{ padding: '16px 12px', textAlign: 'center', color: 'var(--color-text-tertiary, #94a3b8)', fontSize: 12 }}>
-                No activity yet. Actions like acknowledging tasks will appear here.
-              </div>
+              <EmptyState
+                size="sm"
+                title="No activity yet"
+                body="Actions like acknowledging tasks will appear here."
+              />
             ) : (
               events.map(event => (
-                <div key={event.id} style={entryStyle}>
-                  <div style={avatarStyle(event.color || '#94a3b8')}>
-                    {getInitials(event.displayName || 'Unknown')}
-                  </div>
+                <Inline
+                  key={event.id}
+                  gap="sm"
+                  align="start"
+                  className="border-b border-border-subtle px-3 py-1.5 text-xs leading-normal"
+                >
+                  <Avatar name={event.displayName || 'Unknown'} color={event.color} size={22} />
                   <div>
-                    <span style={{ fontWeight: 600, color: 'var(--color-text-secondary, #334155)' }}>{event.displayName || 'Unknown'}</span>
+                    <span className="font-semibold text-text-secondary">{event.displayName || 'Unknown'}</span>
                     {' '}
-                    <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>
+                    <span className="text-text-secondary">
                       {eventIcon(event.eventType)} {activityPhrase(event.eventType, event.detail)}
                     </span>
                   </div>
-                  <span style={timeStyle}>{formatTime(event.timestamp)}</span>
-                </div>
+                  <span className="ml-auto shrink-0 whitespace-nowrap pl-2 text-[10px] text-text-tertiary">
+                    {formatTime(event.timestamp)}
+                  </span>
+                </Inline>
               ))
             )}
           </div>
         </>
       )}
-    </div>
+    </Card>
   );
 }
