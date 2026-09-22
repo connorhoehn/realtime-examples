@@ -23,7 +23,7 @@
 //
 // Behaviour and grouping (Open / Decided / Vetoed) are unchanged.
 
-import { Chip, EmptyState, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Button, Chip, EmptyState, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';
@@ -124,13 +124,14 @@ export default function DecisionsReaderRenderer({ section, onNavigateToEditor }:
       {vetoed.length > 0  && <StatusGroup label="Vetoed"  tone="danger"  items={vetoed} />}
 
       {onNavigateToEditor && (
-        <button
+        <Button
           type="button"
+          variant="link"
           onClick={() => onNavigateToEditor(section.id)}
-          className="mt-1.5 cursor-pointer border-none bg-transparent p-0 font-[inherit] text-xs text-info"
+          className="mt-1.5 h-auto p-0 text-xs"
         >
           Edit in editor →
-        </button>
+        </Button>
       )}
     </div>
   );
