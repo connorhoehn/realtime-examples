@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, EmptyState, IconButton, PopOutIcon, PresenceAvatars, QuoteBlock, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, Drawer, EmptyState, IconButton, PopOutIcon, PresenceAvatars, QuoteBlock, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -1082,19 +1082,29 @@ export default function DocumentChatPanel({
     </>
   );
 
-  // Docked: no wrapper of its own, and a height so the thread can scroll
-  // inside the margin instead of growing the column without limit. The column
-  // owns the surface, so the panel cannot escape the layout it belongs to.
+  // Docked: `Drawer docked` (2.352.0) — the library's inline panel shell. No
+  // portal, no backdrop, no focus trap, so the column owns the surface and
+  // the panel cannot escape the layout it belongs to. No `title`/`actions`,
+  // which is what keeps it a bare width shell: `body` opens with its own
+  // ChannelHeader (close button included), and a second one above it would be
+  // a competing header. The height classes stay, so a long thread scrolls
+  // inside the margin instead of growing the column without limit.
+  //
+  // The FLOATING branch is still the local `Panel` — see MyMentionsPanel for
+  // why the library's floating Drawer cannot take it yet.
   return docked ? (
-    <div
+    <Drawer
+      docked
+      open
+      onClose={onClose}
       data-testid="document-chat-docked"
       className={fill
-        ? 'flex min-h-0 flex-1 w-full flex-col overflow-hidden border-b border-border bg-surface-panel'
-        : 'flex h-[32rem] w-full min-h-0 flex-col overflow-hidden rounded-lg border border-border bg-surface-panel'}
-      data-fill={fill ? 'true' : 'false'}
+        ? 'flex-1 border-l-0 border-b border-border bg-surface-panel'
+        : 'h-[32rem] rounded-lg border border-border bg-surface-panel'}
+      bodyClassName="flex min-h-0 flex-1 flex-col p-0"
     >
       {body}
-    </div>
+    </Drawer>
   ) : (
     <Panel width={360}>{body}</Panel>
   );

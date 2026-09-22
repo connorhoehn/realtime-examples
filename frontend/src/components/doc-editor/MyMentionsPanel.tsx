@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Button } from '@connorhoehn/ui-components';
+import { Button, Drawer } from '@connorhoehn/ui-components';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
 import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 import { colors, fontSize } from '../../styles/tokens';
@@ -398,12 +398,33 @@ export default function MyMentionsPanel({
     </>
   );
 
-  // Docked: no wrapper of its own. The column it is placed in owns the
-  // surface, so the panel cannot escape the layout it belongs to.
+  // Docked: `Drawer docked` (2.352.0) — the library's own inline panel shell,
+  // with no portal, no backdrop and no focus trap, so the column it is placed
+  // in owns the surface and the panel cannot escape the layout it belongs to.
+  // No `title`/`actions`, which is what keeps it a bare width shell: `body`
+  // brings its own PanelHeader, and a second close button above it would be a
+  // competing header. `bodyClassName` drops the drawer's own padding (the
+  // rows are full-bleed) and `className` drops its left border, which the
+  // margin column already draws.
+  //
+  // The FLOATING branch is still the local `Panel`. The library's floating
+  // Drawer always draws that header — the `hasHeader` guard is on the docked
+  // branch only — so adopting it here would put a second close button above
+  // this panel's own, and it would add a backdrop, a focus trap and
+  // `role="dialog"` that this side panel deliberately does not have.
+  // e2e/sidebar-panels.spec.ts also keys on Panel's fixed div and its
+  // `aria-label="Close panel"`, which Drawer renders as "Close".
   return docked ? (
-    <div data-testid="my-items-docked" className="w-full">
+    <Drawer
+      docked
+      open
+      onClose={onClose}
+      data-testid="my-items-docked"
+      className="border-l-0 bg-transparent"
+      bodyClassName="p-0"
+    >
       {body}
-    </div>
+    </Drawer>
   ) : (
     <Panel width={340}>{body}</Panel>
   );
