@@ -8,6 +8,12 @@
  *   node scripts/seed-active-now-scenario.mjs --variant failed
  *   node scripts/seed-active-now-scenario.mjs --viewer dev-frank
  *   node scripts/seed-active-now-scenario.mjs --viewers dev-carol,dev-eve
+ *   node scripts/seed-active-now-scenario.mjs --decks
+ *
+ * `--decks` makes the "Sprint review" deck real after the scenario lands, by
+ * calling `seed-active-now-decks.mjs`'s `seedDecks()` against the real deck
+ * generator (see that script's header). Without it the deck row still
+ * carries the fabricated `revisionPreviews` SVGs below, same as before.
  *
  * Two efforts, exactly as the prototype shows them:
  *
@@ -59,6 +65,15 @@ const OWNER = flag('owner', 'dev-connor');
 const ORG = process.env.WORK_GRAPH_ORG || 'dev-org';
 const PREFIX = process.env.DDB_TABLE_PREFIX || '';
 const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret';
+/**
+ * `--decks` makes the "Sprint review" presentation real after the scenario
+ * lands: it calls `seed-active-now-decks.mjs`'s `seedDecks()`, which asks the
+ * real deck generator (`POST /api/deck/fixture`, `POST
+ * /api/documents/:id/revisions`) for v1/v2 of the deck instead of leaving it
+ * on the fabricated `revisionPreviews` SVGs this script writes below. See
+ * BRIEF.md §10/§12 and `seed-active-now-decks.mjs`'s own header.
+ */
+const DECKS = process.argv.includes('--decks');
 
 /**
  * Everyone the browser can sign in as, mirroring `DEV_NAMES` in
@@ -470,6 +485,28 @@ async function main() {
     const isDeck = documentId === R.deck;
     // Rewritten every run, unlike the recording: the previews and outline are
     // this seed's own presentation data, not a record someone may have edited.
+    //
+    // EXCEPT the deck's real revisions. `--decks` (seed-active-now-decks.mjs)
+    // writes real `revisions`/`revisionSlides`/an honest `revisionPreviews`
+    // onto this same row via POST /api/documents/:id/revisions. A plain
+    // PutCommand here would blow those away on the next re-run of this
+    // script, forcing `--decks` to regenerate (and re-spend a model call)
+    // every single time. So: read what is there first, and if it already
+    // carries real revisions, keep them.
+    let preserved = {};
+    if (isDeck) {
+      const current = await ddb.send(new GetCommand({ TableName: table('crdt-documents'), Key: { documentId } }));
+      const item = current.Item;
+      if (item?.revisions?.length) {
+        preserved = {
+          revisions: item.revisions,
+          revisionSlides: item.revisionSlides,
+          revisionPreviews: item.revisionPreviews,
+          outline: item.outline,
+          pageCount: item.pageCount,
+        };
+      }
+    }
     await ddb.send(new PutCommand({
       TableName: table('crdt-documents'),
       Item: {
@@ -491,6 +528,7 @@ async function main() {
             },
           }
           : {}),
+        ...preserved,
       },
     }));
   }
@@ -734,6 +772,26 @@ async function main() {
     'panel.timezone': timezone,
   });
   console.log(`\nSplit view: ${process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:15174'}/social/chat/c/general?${params}`);
+
+  // 6. Optionally make the "Sprint review" deck real: fixture → v1 → v2
+  //    through the actual deck generator, in place of the fabricated
+  //    previews above. Deliberately last — everything else this seed does
+  //    must land even if the platform image does not yet carry the deck
+  //    routes.
+  if (DECKS) {
+    const { seedDecks, waitForDeckRoutes } = await import('./seed-active-now-decks.mjs');
+    console.log(`\n--decks: waiting for the deck routes on ${API} (up to 15 minutes)...`);
+    const ready = await waitForDeckRoutes(API);
+    if (!ready) {
+      console.warn(`/api/deck/preview is still 404 on ${API}; the deck routes are not on this platform-api `
+        + 'build yet. The "Sprint review" deck keeps its fabricated previews — re-run with --decks once the '
+        + 'image is rebuilt (or run scripts/seed-active-now-decks.mjs directly).');
+    } else {
+      await seedDecks({
+        api, owner: OWNER, deckId: R.deck, releasePlanId: R.releasePlan, recordingId: R.recording, title: 'Sprint review',
+      });
+    }
+  }
 }
 
 main().then(
