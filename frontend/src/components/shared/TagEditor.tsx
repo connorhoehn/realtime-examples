@@ -13,7 +13,8 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from 'react';
-import { chipStyle, colors, fieldStyle } from '../../constants/styles';
+import { Chip, Input } from '@connorhoehn/ui-components';
+import { chipStyle, colors } from '../../constants/styles';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -44,27 +45,6 @@ const wrapperStyle: CSSProperties = {
   flexWrap: 'wrap',
   alignItems: 'center',
   gap: 6,
-};
-
-const inputStyle: CSSProperties = {
-  ...fieldStyle,
-  padding: '4px 8px',
-  fontSize: 12,
-  flex: 'initial',
-  width: 140,
-  minWidth: 120,
-};
-
-const removeBtnStyle: CSSProperties = {
-  marginLeft: 4,
-  background: 'transparent',
-  border: 'none',
-  color: 'inherit',
-  cursor: 'pointer',
-  fontSize: 12,
-  lineHeight: 1,
-  padding: 0,
-  fontFamily: 'inherit',
 };
 
 const popoverStyle: CSSProperties = {
@@ -149,23 +129,23 @@ export default function TagEditor({
   return (
     <div style={wrapperStyle} data-testid="tag-editor">
       {value.map((tag) => (
-        <span key={tag} style={chipStyle('neutral')} data-testid={`tag-chip-${tag}`}>
+        <Chip
+          key={tag}
+          tone="neutral"
+          data-testid={`tag-chip-${tag}`}
+          onRemove={() => removeTag(tag)}
+          removeLabel={`Remove tag ${tag}`}
+          removeTestId={`tag-chip-${tag}-remove`}
+        >
           {tag}
-          <button
-            type="button"
-            aria-label={`Remove tag ${tag}`}
-            onClick={() => removeTag(tag)}
-            style={removeBtnStyle}
-          >
-            ×
-          </button>
-        </span>
+        </Chip>
       ))}
       <div style={{ position: 'relative' }}>
-        <input
+        <Input
           ref={inputRef}
           data-testid="tag-editor-input"
           type="text"
+          size="sm"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={handleKeyDown}
@@ -175,7 +155,7 @@ export default function TagEditor({
             setTimeout(() => setFocused(false), 120);
           }}
           placeholder={placeholder}
-          style={inputStyle}
+          className="!w-[140px] !min-w-[120px] text-xs"
         />
         {showPopover ? (
           <div style={popoverStyle} data-testid="tag-suggestions">
