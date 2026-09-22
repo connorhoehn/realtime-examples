@@ -31,7 +31,7 @@ node detailed nodes so they work; ui-components backs all UI, no hand rolling"; 
 ppt detail card in the activity node view actually works; a skill that builds a representative deck from
 mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
 
-## State at 2026-09-22 05:25 (read this first)
+## State at 2026-09-22 08:45 (read this first)
 
 Working in the real app, from real backend data: `/agent …` from the composer → 202 in under a second →
 planner (three to four real steps, honest fallback with the actual reason when the mounted `claude`
@@ -53,7 +53,13 @@ presentation type is live (`PresentationEditor` behind `/documents/:id`, "New do
 from blank / transcript / document, `/deck --preview` with the recording picker, Save as vN, Download);
 loops frame run + steps + workspace under one effort; the deck's document event is produced,
 published and accepted; a loop's effort frames run, steps, workspace and the produced deck with
-its revision (verified 05:00). Open: the `.pptx` bytes are VM-local under Tilt (item 16);
+its revision (verified 05:00). Since 05:25: the example instruction runs END TO END with real
+handlers — draft agenda → a real page document, `meeting:create` → a real room with a start time
+and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
+presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
+graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
+Last nits in flight: loop-created meetings should join the loop's frame instead of anchoring their
+own, and their detail lines (start time, attendees) are empty. Open: the `.pptx` bytes are VM-local under Tilt (item 16);
 meeting/agenda skills do not exist on the fleet (item 6). Standing hourly loops keep auditing.
 
 ## Shape of the vertical
@@ -359,6 +365,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   `deck:s2` rendered `9c47c93d… v1` (4 slides) — and the summary enumerates the real nodes. The produced deck is a
   `document` node in frank's graph; the created room does not yet appear as a `meeting` node (being traced).
 
+- **Twentieth run (08:40, image with `b8cfec0`/`79124c5`) — the example instruction end to end:** `agent:s1` draft →
+  `agenda:write:s1` (page `47acbce5…`), `meeting:create:s2` "Conduct platform meeting" (completed), `agent:s3` draft →
+  `deck:s3` (presentation `bd71a915…` v1, 4 slides) — agenda and deck are distinct documents, and frank's graph now
+  holds `meeting` nodes for the loop-created rooms (idle). Remaining nits: those meetings anchor their own
+  single-member efforts and carry no detail lines yet.
 - **Nineteenth run (08:10, image with `12cfa77`/`bbf993c`):** every kind ran and completed — draft agenda →
   `agenda:write` (a real page), `meeting:create` (a real room with `startsAt`), draft slides → `deck` (v1, 4 slides) —
   and the effort frames them; two defects found: the deck step rendered onto the agenda page's document id instead of
@@ -439,5 +450,6 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
     pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
     progress.
-6. ~~Meeting/agenda step kinds~~ — real handlers (`0f31a7e`) and a scheduled room projects as a `meeting` node via
-   `meeting-scheduled` (realtime-modules 0.79.0, `1132626`); the end-to-end four-kind loop is the pending verification.
+6. ~~Meeting/agenda step kinds~~ — closed 08:40: real handlers (`0f31a7e`, `81af68e`, `bbf993c`), the scheduled room
+   projects and is authorized for its creator/roster (`1132626`, `12cfa77`, `79124c5`); verified end to end. Nits in
+   flight: frame the room under the loop's effort; fill its detail lines.
