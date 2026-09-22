@@ -336,6 +336,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   ("agent loops orphaned by a restart were failed"); to be re-run once the meeting lifecycle and the slow-graph fix
   are in and no edits are in flight.
 
+- **Loop `ccdd649b` pass 7 (07:05):** the live check now follows the local day (`8b6fac6c`, `ACTIVE_NOW_DAY` to
+  override); on the 22nd's scenario all four panes render with a real slide preview, but the seed had landed in the
+  failed-run story (the `/doc` run failed during a restart) — re-seeding; yesterday's partition lost its meeting,
+  transcript and Release plan nodes (open item 25). Frank's graph (108 nodes) fetches in ~480 ms including kubectl.
+- **Four-kind loop (07:00, image with realtime-modules 0.79.0):** the planner produced four steps but classified
+  "Research and prepare agenda" and "Schedule and conduct meeting" as generic agent steps, so the new `meeting:create` /
+  `agenda:write` handlers never ran, and the run failed after step 1 (open item 26).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -386,6 +394,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
 24. ~~Slow graph~~ — closed 06:50 (`0a8a81e`): 101 nodes / 98 details in 293–506 ms live.
+25. Yesterday's (09-21) partition lost its seeded meeting, transcript and Release plan nodes after ~03:00 (7 nodes
+    left) while today's has them — cause under investigation (retention, lobby-shape change, or day-boundary read).
+26. The loop planner does not classify meeting/agenda steps as `kind:'meeting'`/`'agenda'` for the example
+    instruction, so the real handlers do not run; and that run failed after step 1 (reason being read).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
