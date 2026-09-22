@@ -145,6 +145,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | pin ui-components 2.348.0; `PipelineRunsPanel` root → `InlinePanel`, its JSON disclosure and the compare page's diff rows → `Disclosure` (native details semantics kept, tests unchanged) | `afef5eef` |
 | realtime-examples `frontend/` | `ReviewMode.tsx` migrated off inline styles (55 → 0) onto `Button`, `Card`, `Chip`, `StatusPill`, `Avatar`, `Stack`, `Inline`, `Textarea`, `EmptyState`; review statuses map to `StatusPill` states via a bounded `statusTone()`; a pre-existing defect noted — approving a section POSTs 201 but the review refetch does not reflect it (item 35) | `2a43e3a9` |
 | realtime-examples `frontend/` | `ReaderSectionCard.tsx` migrated off inline styles (37 → 0) onto `Card`, `SectionLabel`, `Chip` with tone-mapped badges; compact borderless toggle rows kept as token-classed elements (documented) — a compact `Disclosure` density (item 34) would absorb them | `3bce8b72` |
+| ui-components | 2.349.0 `Button variant="success"`, `Disclosure`/`CollapsibleSection` `density="compact"`, `Chip translucent`, `InlineMenu` (CSS-anchored, no portal, no focus trap) — the migration gaps from item 34 | `1f2b826729b02f8672f93adc2f2a4019ffa40764` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
@@ -517,8 +518,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 32. ~~Source row without meta~~ — closed (`3adf196c`): the enrichment now sets the title from the explorer too; the
     row reads "Release plan · Custom" (this document has no revision/folder data to show).
 33. ~~Vendored host pipeline pages in ui-components~~ — removed in 2.348.0 (`a5d03531…`).
-34. Library gaps from the migrations, to add rather than hand-roll: `Button` `tone="success"`, a `density="compact"`
-    on `Disclosure`/`CollapsibleSection`, translucent code-palette `Chip` tones, an inline (non-portal) popover.
+34. ~~Library gaps from the migrations~~ — shipped in 2.349.0 (`1f2b8267…`); the frontend re-pin applying them is
+    in progress.
 35. Pre-existing, outside the migrations: in document review mode, Approve / Request changes POST 201 but the
     `useDocumentReviews` refetch path does not reflect the new review (`DocumentEditorPage.tsx` wiring) — to fix.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
