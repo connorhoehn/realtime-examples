@@ -117,6 +117,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | the `.pptx` is mirrored to the DDB blob store (same key, idempotent) whenever the configured store is not DDB; `revisionFile()` reads configured-store first, durable copy second; a render over the DDB item cap is refused with the reason; startup names the resolved store | `8461326` |
 | platform-api | `meeting:create` (real hangout room, team resolved from the directory, attendees, proposed `startsAt`, `calendar:'none'`, honest notices) and `agenda:write` (validated draft → real `page` document through the collaboration channel, cited by the deck) step kinds; planner expands `meeting`/`agenda`; `[deck-fixture]` pins an agenda too | `0f31a7e` |
 | realtime-examples `frontend/` round 5 | live check prints real console messages | `da985545` |
+| realtime-modules | 0.79.0: `meeting-scheduled` lifecycle (a room waiting for its people → `idle`), same node as its later attendance (identity = meeting id) | `ae1caca4594d0602ab42a601e5f9f5b5f9897ab4` (platform `1132626`; gateway + frontend re-pins in progress) |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -396,6 +397,5 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
     pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
     progress.
-6. ~~Meeting/agenda step kinds~~ — real handlers landed (`0f31a7e`); a loop-created room still projects as a run
-   artifact rather than a scheduled `meeting` node (a `meeting-scheduled` lifecycle for the meeting source is in
-   progress).
+6. ~~Meeting/agenda step kinds~~ — real handlers (`0f31a7e`) and a scheduled room projects as a `meeting` node via
+   `meeting-scheduled` (realtime-modules 0.79.0, `1132626`); the end-to-end four-kind loop is the pending verification.
