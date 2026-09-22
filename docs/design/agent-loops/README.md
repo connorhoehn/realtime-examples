@@ -778,6 +778,17 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ReaderSectionCard` and `ReviewMode` always rendered the Y.js fragment through a raw editor and never called
     `getRenderer(type, 'reader'|'ack')` although the registry had those variants. They do now (fallback unchanged
     for plain rich text); verified live on the audit document in `?mode=reader`.
+51. User, 2026-09-22 ~07:05 (three asks): (a) "cards are broken" — an own message's card (`/doc` suggestion,
+    failed `/deck`) collapses to a ~40 px strip; cause: ui-components `MessageRow` puts own-message content in a
+    shrink-to-fit bubble and `AgentRunCard` is a `@container` (`container-type: inline-size` → intrinsic width 0);
+    fix = `MessageRow contentLayout='block'` passed by `ChatPanel` for card bodies, in 2.357.0. (b) "i only want the
+    chat box to have that background btw. not the whole chat pane" — `ChatColumnBackdrop` moves from around the whole
+    `ChatPanel` to around the composer only (host). (c) "there's supposed to be a max number of node activity graphs
+    to show — a filter, default of two" — a "Show N activities" control in the Active Now header with the canvas
+    rendering only the N newest parallel efforts (default 2, persisted in the panel URL), library `maxEfforts` +
+    header control (2.358.0) then host wiring. Also from the same screenshot: a `/deck --preview` run through the
+    recording picker posted a visible message and created a document titled "Frank Davis · Sep 22, 08" — the title
+    was cut at the colon and `--preview` lost; parser + picker fix in flight.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
