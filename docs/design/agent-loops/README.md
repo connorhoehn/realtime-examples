@@ -230,6 +230,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   deck (.pptx)"; steps 2–3 stopped `budget` (shared 200k session), the deck rendered anyway from the fixture spec
   (`produced: b451f69f… v1, 4 slides`). Graph: the loop appears as TWO efforts with different run titles (open item 17).
 
+- **Eleventh run (01:23, pod live-updated to `1468844`):** planner (four steps incl. "Draft slides for Create PowerPoint
+  presentation" / "Render … (.pptx)"), deck produced (`38f22928… v1`, 4 slides) — but none of its nodes reached the
+  graph: the announce logged, no denials, only three lifecycle rows drained in 25 minutes across two live-update
+  restarts (open item 18, in progress). Earlier loops keep their split framing (they age out).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -264,6 +269,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     record was refused as `invalid-payload` while the producer logged clean publishes (now `::`, `90f2778`); and
     membership followed cross-source edges that were dropped when a step projected before its run (now by
     containment, `8a497cb`). Denials name source and field; settled runs and steps hold no lease.
+18. A loop's lifecycle rows did not reach the projection after the pod took live-update restarts mid-window
+    (announce logged, no denials, three publishes) — outbox durability across restarts under investigation.
 17. One loop projects as two run nodes/efforts ("Agent loop · <instruction>" and the bare instruction) with the
     steps and artifact framed under one of them — the loop id vs executor run id, or the accept-time row vs the
     announce, are being projected as two resources (in progress).
