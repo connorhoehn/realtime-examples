@@ -47,7 +47,7 @@ import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
 import RunArtifactCards from './stepOutputs/RunArtifactCards';
 import { asIdentitySuffix } from './utils/agentLoopOutputs';
-import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
@@ -158,7 +158,14 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const navigate = useNavigate();
   // The deck card fetches slide SVGs and the .pptx with the same bearer as
   // every other platform call; both routes answer `private, no-store`.
-  const { idToken } = useIdentityContext();
+  //
+  // The NON-throwing accessor on purpose. This page renders in three harnesses
+  // that mount no IdentityProvider, and `useIdentityContext` throws there — so
+  // reaching for it took out the whole replay page (its load-error, resume and
+  // executor-log specs all went red) for a token only one optional card reads.
+  // No token means no previews and no download offer, which the card already
+  // handles; it does not mean no replay page.
+  const idToken = useOptionalIdentity()?.idToken ?? null;
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
   const { definition } = editor;
