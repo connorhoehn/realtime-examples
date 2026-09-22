@@ -62,14 +62,17 @@ Seeds (idempotent, both variants; `--variant failed` for Target B):
   the DM thread (Connor only), a real `/doc` run behind "3 changes suggested".
 
 ### Known gaps after this checkpoint
-1. Previews are one image per revision; the slide navigator's 12 anchors all show the revision image.
+1. ~~Previews are one image per revision~~ — closed 2026-09-21 22:45: the platform serves per-slide handles
+   (`<nodeId>.<rev>.<slideId>`), the host maps each revision's anchors to its own slides, and
+   `node scripts/seed-active-now-scenario.mjs --decks` renders the demo "Sprint review" v1/v2 as real decks
+   (`docs/design/agent-loops/README.md`).
 2. "3 changes suggested" is a real run with real review verdicts, but the Yjs document carries no
    tracked-change marks (needs the document agent pipeline to actually run).
 3. Feedback counts and `attention` need real document comments / lifecycle rows; the seed creates none.
 4. No dedicated agent-name field in `ViewerWorkActivityDetail` (host derives it from the "… agent" line).
 5. Ask is extractive (segment quotes with citations), not generative.
 6. Activity layer refreshes as a whole `view` per replay batch (not delta-encoded).
-7. Local DynamoDB pod under Tilt is OOM-killed periodically (pre-existing); platform routes 500 until it restarts.
+7. ~~Local DynamoDB pod OOM-killed periodically~~ — heap capped + 1Gi limit `59ed733e` (2026-09-21); watch the restart count.
 8. The four-pane split leaves the chat column ~165px at 1506px instead of the ~375px in
    `reference/PANES.md`; the reference chip truncates there (fix in `WorkGraphPanel.tsx` grid, in progress
    with the agent-loop host round).
