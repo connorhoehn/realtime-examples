@@ -26,6 +26,11 @@ Third goal (2026-09-21 21:07): the artifact pane's SOURCES USED rows are the Doc
 explorer's own documents, and a PowerPoint-compatible presentation generator (real `.pptx`, grounded
 in those sources, per-slide previews) backs the deck step and a `/deck` command — `BRIEF.md` §10.
 
+Standing loops (session-only, hourly, expire 2026-09-28): `ccdd649b` at :11 — "keep fixing the activity
+node detailed nodes so they work; ui-components backs all UI, no hand rolling"; `72b7b81c` at :41 — "the
+ppt detail card in the activity node view actually works; a skill that builds a representative deck from
+mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
+
 ## Shape of the vertical
 
 ```

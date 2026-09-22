@@ -392,3 +392,39 @@ chat column (~300ms) onto the particle field with light-on-dark tokens; `chat` r
 raises particle count/speed and enables hover parallax; reduced motion = instant swap, static field.
 Host (§5 follow-up): MessagesPage wraps message list + composer in `ChatColumnBackdrop` keyed on the
 composer's controlled `mode`, and keeps `mode` per conversation in the workspace store.
+
+## 12. Presentation document type: preview, fixture, edit (loop 72b7b81c, 2026-09-21 22:20)
+
+User: "make sure the ppt detail card in the activity pipeline node view actually works and there is a
+skill that can create a representative visual on mock project or transcript data and build a quick
+preview and then a new document type which can edit as well … no hand rolling, optimized agentic path."
+
+Platform (deck agent): `POST /api/deck/preview { spec } → { slides:[{id,index,title,svg}], warnings[] }`
+(no persistence); `POST /api/documents/:id/revisions { spec, label? } → revision` (renders v(n+1));
+`GET /api/documents/:id/revisions/:rev/spec → DeckSpec`; revisions store `spec` and
+`sources:[{ documentId, title, kind:'document'|'transcript' }]`; `POST /api/deck/fixture { from:{documentId?,recordingId?,personId?}, title? } → { spec, source:'model'|'fixture' }`
+derived from real seeded data through the planner model; `/deck --from …`, `/deck --preview`.
+Work graph (artifact agent): presentation rows drive `artifact.revisions[].slides[]`, per-slide
+preview handles `<nodeId>.<rev>.<slideId>`, `sources` from the revision, `pending` from a running
+`deck` step.
+
+ui-components (after 2.343.0 lands; `src/components/doc-editor/presentation/`, root + `./doc-editor`):
+- `PresentationEditor { spec: DeckSpec; onChange(spec); preview: { slides:[{id,svg}] } | 'loading' | { error }; onRequestPreview(spec) (debounced by the host); onSaveRevision(spec) → Promise<revision>; revisions: [{ id, label, createdAt }]; activeRevisionId; onSelectRevision; sources: [...]; readOnly? }` —
+  left: slide rail (thumbnails from `preview`, drag to reorder via the library's existing DnD
+  primitive, add/duplicate/delete, layout picker `title|section|bullets|two-column|chart|quote|image`);
+  centre: the selected slide's SVG preview (same renderer output as the pptx) with an inline
+  form beneath (eyebrow, title, bullets as a list editor, two columns, chart series table via the
+  library `Table`, quote, notes, sources chips picked from the Documents explorer search); right or
+  top: revision tabs (`v1 | v2 | Save as v3`), `Download .pptx`, `Open in presentation view`.
+  Composes `PresentationView` (2.342.0) for the read-only surface, `Tabs`, `Button`, `Select`,
+  `Table`, `ComposerReferences`-style chips for sources, `DotMeter` for slide count vs cap. No inline
+  styles. Keyboard: ←/→ change slide, ⌘S save.
+- `DocumentShape` gains `'presentation'`; `NewDocumentModal` offers "Presentation" with a
+  "Start from" select (Blank · From a transcript · From a project document — fed by the host's
+  `onSearchDocuments`/recordings list) that calls the host's `onCreateFromFixture`.
+Host (round 3/4): `/documents/:id` for `type:'presentation'` renders `PresentationEditor` (edit when
+the viewer may edit, else `PresentationView`); preview calls `POST /api/deck/preview` debounced
+400ms; save → `POST /api/documents/:id/revisions`; "New document → Presentation → From a transcript"
+→ `POST /api/deck/fixture` then create the row with v1; the artifact pane's "Open presentation" opens
+this route; the seeded "Sprint review" gets migrated by a seed flag `--decks` that renders v1/v2
+through the real generator so the demo card shows real per-slide previews.
