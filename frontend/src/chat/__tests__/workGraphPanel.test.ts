@@ -105,3 +105,25 @@ describe('the hidden-Ask deep link into Recordings', () => {
     )).toBeNull();
   });
 });
+
+describe('which body the panel opens on', () => {
+  const base = { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York' };
+
+  it('writes `panel.view` only for the lab, so a plain link still means the graph', () => {
+    expect(workGraphPanelRef(base).params?.view).toBeUndefined();
+    expect(workGraphPanelRef({ ...base, view: 'activity' }).params?.view).toBeUndefined();
+    expect(workGraphPanelRef({ ...base, view: 'lab' }).params?.view).toBe('lab');
+  });
+
+  it('round trips the lab through the panel ref', () => {
+    expect(parseWorkGraphPanel(workGraphPanelRef({ ...base, view: 'lab' }))?.view).toBe('lab');
+    expect(parseWorkGraphPanel(workGraphPanelRef(base))?.view).toBeUndefined();
+  });
+
+  it('reads a word it does not know as the default body rather than refusing the link', () => {
+    const panel = workGraphPanelRef(base);
+    const parsed = parseWorkGraphPanel({ ...panel, params: { ...panel.params, view: 'nonsense' } });
+    expect(parsed).not.toBeNull();
+    expect(parsed?.view).toBeUndefined();
+  });
+});

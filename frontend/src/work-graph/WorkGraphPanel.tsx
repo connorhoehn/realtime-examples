@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
 import { ImageLightbox, useToastOptional } from '@connorhoehn/ui-components';
+import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
@@ -27,6 +28,10 @@ import { WorkGraphProvider } from './provider';
 import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
 import { useArtifactPreviews } from './previews';
+import { ComputerLabView } from './ComputerLabView';
+import { labViewNote } from './agentLoopFleet';
+import { useAgentLoopFleet } from './agentLoopFleet';
+import { useNodeCompute } from './useNodeCompute';
 import type { WorkActivityAskAnswer } from './panes';
 import { createWorkReference, formatWorkReferenceLabel, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
@@ -350,6 +355,69 @@ function WorkGraphPanelBody({
     );
   }, [activityDetails, graph.graph.nodes, parsed, referenceChannel, workspace]);
 
+  /**
+   * Which body the panel shows. It lives in the URL (`panel.view=lab`) so a
+   * pasted link opens on the lab the sender was looking at, and so switching
+   * back and forth does not lose the day, the person or the selection — every
+   * other panel field rides the same `panel.*` keys and `select` rewrites all
+   * of them together.
+   */
+  const panelView: WorkActivityPanelView = parsed.view === 'lab' ? 'lab' : 'activity';
+  const setPanelView = useCallback((next: WorkActivityPanelView) => {
+    setSearchParams((current) => {
+      const nextPanel = workGraphPanelRef({
+        ...parsed,
+        ...(next === 'lab' ? { view: 'lab' as const } : {}),
+      });
+      if (next !== 'lab') delete nextPanel.params?.view;
+      const params = new URLSearchParams(current);
+      params.set('panel', `${nextPanel.kind}:${nextPanel.id}`);
+      for (const name of [...params.keys()]) if (name.startsWith('panel.')) params.delete(name);
+      for (const [name, value] of Object.entries(nextPanel.params ?? {})) params.set(`panel.${name}`, value);
+      return params;
+    });
+  }, [parsed, setSearchParams]);
+
+  // The node whose pane is open. Read here rather than beside the pane because
+  // the compute session behind it is a hook, and hooks cannot sit below the
+  // invalid-link guard.
+  const selectedNode = stored.selection?.kind === 'node'
+    ? graph.graph.nodes[stored.selection.id]
+    : undefined;
+
+  /**
+   * The person whose activity this is, which for a run node IS its requester:
+   * the graph only projects a pipeline run onto the person who triggered it.
+   * So the owner row names them, and "Shared with you" is simply the reader
+   * being somebody else.
+   */
+  const computeOwner = useMemo(() => ({
+    id: parsed.personId,
+    name: person?.displayName ?? parsed.personId,
+    ...(person?.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
+  }), [parsed.personId, person?.displayName, person?.avatarUrl]);
+
+  const openLab = useCallback(() => setPanelView('lab'), [setPanelView]);
+  const nodeCompute = useNodeCompute({
+    api: graphApi,
+    node: selectedNode,
+    timezone: parsed.timezone,
+    owner: computeOwner,
+    onOpenLab: openLab,
+  });
+
+  // Read whenever the switch is on screen — which is always — because the
+  // header's clause beside it ("1 working · 4 loops today") is about what the
+  // lab HOLDS, and a count that only appears once you are already there is a
+  // count nobody needed.
+  const fleet = useAgentLoopFleet({
+    idToken: identity.idToken,
+    personId: parsed.personId,
+    day: parsed.day,
+    timezone: parsed.timezone,
+    enabled: !fullPage,
+  });
+
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 
   /**
@@ -370,14 +438,16 @@ function WorkGraphPanelBody({
   // it asks for `none` and puts the pane in its own grid where the activity
   // header spans both columns. A node with no authorized detail still opens a
   // pane: the node's own title and status are the honest minimum.
-  const selectedNode = stored.selection?.kind === 'node'
-    ? graph.graph.nodes[stored.selection.id]
-    : undefined;
   const paneAsColumn = panelWidth >= PANE_COLUMN_MIN_WIDTH;
   const nodePane = selectedNode && stored.selection?.kind === 'node' ? (
     <WorkNodePane
       node={selectedNode}
-      detail={activityDetails[selectedNode.id]}
+      // The authorized detail, plus the live session behind it when this node
+      // turned out to be an agent loop. Merged here rather than in
+      // `activityDetails` because only the OPEN pane's run is read.
+      detail={nodeCompute.compute
+        ? { ...activityDetails[selectedNode.id], compute: nodeCompute.compute }
+        : activityDetails[selectedNode.id]}
       selection={stored.selection}
       onSelectionChange={select}
       onClose={() => select(null)}
@@ -405,9 +475,23 @@ function WorkGraphPanelBody({
         onExpand={onExpand}
         onPopOut={onPopOut}
         onClose={panelApi.close}
+        view={panelView}
+        onViewChange={setPanelView}
+        viewNote={panelView === 'lab' ? labViewNote(fleet.loops) : 'Shared work · newest first'}
         data-testid="work-activity-header"
       />
       <div ref={body} className="relative flex min-h-0 flex-1">
+      {panelView === 'lab' ? (
+        <ComputerLabView
+          idToken={identity.idToken}
+          personId={parsed.personId}
+          day={parsed.day}
+          timezone={parsed.timezone}
+          focusRunId={nodeCompute.runId}
+          className="flex min-h-0 flex-1 flex-col"
+        />
+      ) : (
+      <>
       <WorkGraphView
         component={WorkGraph}
         day={parsed.day}
@@ -436,6 +520,8 @@ function WorkGraphPanelBody({
         onRequestCollaboration={(selection, capability) => { void requestCollaboration(selection, capability); }}
       />
       {nodePane}
+      </>
+      )}
       </div>
       {/* The shell's own image viewer, not a new tab: these bytes are a
           viewer-scoped object URL this document holds and nothing else can. */}

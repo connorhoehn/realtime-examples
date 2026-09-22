@@ -47,6 +47,10 @@ export interface AgentLoopStepView {
   tokensIn: number;
   tokensOut: number;
   stopReason?: string;
+  /** What the executor recorded when the step failed. Never a stack. */
+  error?: string;
+  /** The step never ran — an earlier one failed, or the plan skipped it. */
+  skipped?: boolean;
 }
 
 export interface AgentLoopArtifact { id: string; name: string; sizeBytes?: number; updatedAt?: string }
@@ -59,6 +63,8 @@ export interface AgentLoopView {
   status: string;
   /** The box, named. */
   label?: string;
+  /** The initiative the box is charged to, when the run recorded one. */
+  project?: string;
   startedAt?: string;
   elapsedMs?: number;
   costUsd?: number;
@@ -320,6 +326,13 @@ export interface UseAgentLoopResult {
   stop: () => Promise<void>;
   requestShell: () => void;
   shellUrl?: string;
+  /**
+   * One workspace file, saved to disk through the platform's own authorized
+   * route. The bytes are `private, no-store` and the route wants a bearer, so
+   * there is no URL that could be put in an `href` — they are fetched here and
+   * handed to the browser as an object URL that is revoked immediately after.
+   */
+  downloadFile: (fileId: string, name?: string) => void;
 }
 
 async function readJson<T>(res: Response): Promise<T> {
@@ -482,6 +495,33 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
     })();
   }, [apiBaseUrl, runId, headers]);
 
+  const downloadFile = useCallback((fileId: string, name?: string): void => {
+    if (!runId || !fileId) return;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `${apiBaseUrl}/api/agent-loops/${encodeURIComponent(runId)}/files/${encodeURIComponent(fileId)}`,
+          { headers: headers() },
+        );
+        if (!res.ok) throw new Error(`the file answered ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name || fileId;
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        // Revoked on the next tick: revoking synchronously races the click in
+        // WebKit and the download arrives empty.
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      } catch (err) {
+        dispatch({ kind: 'note', event: { at: new Date().toISOString(), kind: 'error', text: err instanceof Error ? err.message : 'That file could not be downloaded' } });
+      }
+    })();
+  }, [apiBaseUrl, runId, headers]);
+
   const sawMock = useMemo(() => state.events.some((e) => e.mock), [state.events]);
   const notice = useMemo(() => {
     const parts: string[] = [];
@@ -514,6 +554,7 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
     stop,
     requestShell,
     ...(shellUrl ? { shellUrl } : {}),
+    downloadFile,
   };
 }
 

@@ -2,11 +2,19 @@ import { sidePanelFromSearch, sidePanelToSearch, type ChatSidePanelRef } from '@
 
 export type WorkGraphPanelSelection = { kind: 'node' | 'edge'; id: string };
 
+/** Which body the activity panel is showing — the graph, or the Computer Lab. */
+export type WorkGraphPanelView = 'activity' | 'lab';
+
 export interface WorkGraphPanelState {
   personId: string;
   day: string;
   timezone: string;
   selection?: WorkGraphPanelSelection;
+  /**
+   * Omitted for the graph, which is the default and must stay the URL a link
+   * without this key means. Only `lab` is ever written.
+   */
+  view?: WorkGraphPanelView;
 }
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -39,6 +47,7 @@ export function workGraphPanelRef(state: WorkGraphPanelState): ChatSidePanelRef 
       day: state.day,
       timezone: state.timezone,
       ...(state.selection ? { selectionKind: state.selection.kind, selectionId: state.selection.id } : {}),
+      ...(state.view === 'lab' ? { view: 'lab' } : {}),
     },
   };
 }
@@ -50,6 +59,9 @@ export function parseWorkGraphPanel(panel: ChatSidePanelRef): WorkGraphPanelStat
   if (!day || !timezone) return null;
   const selectionKind = panel.params?.selectionKind;
   const selectionId = panel.params?.selectionId;
+  // An unknown word is the graph, not an error: a stale or hand-edited link
+  // should land on the panel's default body rather than refuse to open.
+  const view = panel.params?.view === 'lab' ? 'lab' as const : undefined;
   if ((selectionKind === undefined) !== (selectionId === undefined)) return null;
   if (selectionKind !== undefined && selectionKind !== 'node' && selectionKind !== 'edge') return null;
   const state: WorkGraphPanelState = {
@@ -57,6 +69,7 @@ export function parseWorkGraphPanel(panel: ChatSidePanelRef): WorkGraphPanelStat
     day,
     timezone,
     ...(selectionKind && selectionId ? { selection: { kind: selectionKind, id: selectionId } } : {}),
+    ...(view ? { view } : {}),
   };
   return validState(state) ? state : null;
 }
