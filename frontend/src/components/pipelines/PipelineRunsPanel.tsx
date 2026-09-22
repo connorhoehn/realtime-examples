@@ -13,8 +13,10 @@ import {
   Button,
   Card,
   Checkbox,
+  Disclosure,
   EmptyState,
   IconButton,
+  InlinePanel,
   Inline,
   SectionLabel,
   Stack,
@@ -318,7 +320,12 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
   // ---- Render ----
 
   return (
-    <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-surface" data-testid="pipeline-runs-panel">
+    // Host (PipelineEditorPage's right sidebar) already draws its own
+    // border-l/bg-surface chrome around this slot, so `border-l-0` here
+    // avoids doubling that rule right at this panel's left edge — everything
+    // else about InlinePanel's "fills a reserved sidebar slot" treatment
+    // still applies.
+    <InlinePanel data-testid="pipeline-runs-panel" className="relative flex-1 border-l-0">
       <Inline as="div" justify="between" align="center" gap="sm" className="shrink-0 border-b border-border px-4 py-3">
         <span className="text-sm font-bold text-text-primary">Run History</span>
         <Inline gap="sm" align="center">
@@ -593,14 +600,16 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                 )}
                 {/* Raw JSON for debugging */}
                 <div className="mt-3">
-                  <details>
-                    <summary className="cursor-pointer select-none text-[11px] text-text-tertiary">
-                      Raw snapshot JSON
-                    </summary>
-                    <Card padding="none" className="mt-1.5 max-h-[300px] overflow-auto rounded-md border-border bg-surface-inset px-2.5 py-2 text-[10px] whitespace-pre-wrap break-all">
+                  <Disclosure
+                    data-testid="runs-panel-raw-json"
+                    summary="Raw snapshot JSON"
+                    summaryClassName="text-[11px] text-text-tertiary"
+                    bodyClassName="border-t-0 p-0"
+                  >
+                    <Card padding="none" className="max-h-[300px] overflow-auto rounded-md border-border bg-surface-inset px-2.5 py-2 text-[10px] whitespace-pre-wrap break-all">
                       {JSON.stringify(selectedRun, null, 2)}
                     </Card>
-                  </details>
+                  </Disclosure>
                 </div>
               </Stack>
             </TabPanel>
@@ -712,7 +721,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
           </ul>
         )}
       </div>
-    </div>
+    </InlinePanel>
   );
 }
 

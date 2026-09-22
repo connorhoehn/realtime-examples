@@ -15,6 +15,7 @@ import { useMemo } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import {
   Chip,
+  Disclosure,
   EmptyState,
   Inline,
   SectionLabel,
@@ -607,13 +608,14 @@ function CompareTableRow({ row }: { row: CompareRow }) {
 }
 
 /**
- * Per-row LLM response diff, disclosed behind a native `<details>` (matches
- * the original — and, load-bearing, what runCompare.test.tsx asserts on: a
- * `<details>` body stays in the DOM whether open or closed, so the test can
- * find the response text without first simulating a click. A controlled
- * toggle button that conditionally renders its body — the pattern
- * PipelineRunDiff.tsx's StepOutputDiff uses — would unmount that content
- * and break the test's `findByTestId('run-compare-llm-a-...')` assertion).
+ * Per-row LLM response diff, disclosed behind `Disclosure` — which wraps a
+ * native `<details>` itself, so the load-bearing behaviour
+ * runCompare.test.tsx asserts on still holds: the body stays in the DOM
+ * whether open or closed, so the test can find the response text without
+ * first simulating a click. A controlled toggle button that conditionally
+ * renders its body — the pattern PipelineRunDiff.tsx's StepOutputDiff uses —
+ * would unmount that content and break the test's
+ * `findByTestId('run-compare-llm-a-...')` assertion.
  */
 function LlmDiffToggleRow({
   row,
@@ -627,14 +629,14 @@ function LlmDiffToggleRow({
   return (
     <TableRow>
       <TableTd className="p-0" colSpan={4}>
-        <details className="bg-surface-panel px-3.5 py-2.5">
-          <summary
-            className="cursor-pointer text-xs font-semibold text-text-secondary"
-            data-testid={`run-compare-llm-toggle-${row.nodeId}`}
-          >
-            LLM response diff
-          </summary>
-          <div className="mt-2 grid grid-cols-2 gap-2">
+        <Disclosure
+          data-testid={`run-compare-llm-toggle-${row.nodeId}`}
+          className="rounded-none border-none"
+          summaryClassName="bg-surface-panel px-3.5 py-2.5 text-xs font-semibold text-text-secondary hover:bg-surface-panel"
+          bodyClassName="border-t-0 bg-surface-panel px-3.5 py-2.5"
+          summary="LLM response diff"
+        >
+          <div className="grid grid-cols-2 gap-2">
             <div>
               <SectionLabel as="span">Run A</SectionLabel>
               <pre
@@ -663,7 +665,7 @@ function LlmDiffToggleRow({
               />
             </div>
           </div>
-        </details>
+        </Disclosure>
       </TableTd>
     </TableRow>
   );
