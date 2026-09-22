@@ -4,31 +4,28 @@
 // Compact status-grouped list for individual section cards.
 // Supports inline status updates when onUpdateItem is provided.
 //
-// Styling: `Chip` (due-date badge, quick-status affordance) + `StatusDot`
-// (priority dot) composites from ui-components, plus `toneVar` for the one
-// dynamic color the StatusDot needs, Tailwind v4 token classes everywhere
-// else — no inline `style={{...}}`.
+// Styling: `Checkbox shape="round"` (status toggle), `Avatar` (assignee
+// initials), `Chip` (due-date badge) + `StatusDot` (priority dot) composites
+// from ui-components, plus `toneVar` for the one dynamic color the StatusDot
+// needs, Tailwind v4 token classes everywhere else — no inline `style={{...}}`.
 //
-// Two things were considered and deliberately NOT used:
-//  - `Checkbox`: the status toggle here is a round, tone-colored ring that
-//    fills solid and shows a checkmark when done, and doubles as the anchor
-//    for a hover-revealed full status `<select>` — a different control from
-//    Checkbox's square `accent-primary` input. Swapping it in would change
-//    the rendered widget, so it stays a plain `<button>` with token classes,
-//    matching the ReaderSectionCard precedent (3bce8b72) for its own
-//    hand-rolled toggle rows.
-//  - `Avatar`: always renders white initials text (see Avatar.tsx), but this
-//    file's assignee badge is dark indigo text on a light indigo tint — white
-//    text on that light background would fail contrast, and indigo has no
-//    matching semantic Tone either. Kept as a plain span with the original
-//    literal colors via Tailwind arbitrary-value classes, matching how
-//    ReaderSectionCard kept its own no-Tone-match section-type badges.
+// Both of the things this file previously had to hand-roll shipped in
+// 2.352.0:
+//  - The status toggle was a `<button>` painting a round tone-colored ring
+//    that fills solid and ticks when done, because `Checkbox` only had the
+//    square `accent-primary` box. `shape="round"` + `tone` is that control,
+//    and it is a real `<input type="checkbox">` underneath, so focus,
+//    space-to-toggle and form semantics come back — all four of which the
+//    `<button>` had lost.
+//  - The assignee badge was a bare span because `Avatar` always painted
+//    white initials, which fail contrast on this badge's pale indigo tint.
+//    `autoContrast` picks the foreground from the fill's luminance.
 
 import { useState } from 'react';
 import type { TaskItem } from '../../types/document';
 import type { SectionRendererProps } from '../types';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Chip, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Avatar, Checkbox, Chip, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -40,18 +37,11 @@ function cn(...inputs: ClassValue[]) {
 // Tone maps
 // ---------------------------------------------------------------------------
 
-const STATUS_RING_CLASS: Record<TaskItem['status'], string> = {
-  pending: 'border-warning',
-  acked: 'border-info',
-  done: 'border-success',
-  rejected: 'border-danger',
-};
-
-const STATUS_FILL_CLASS: Record<TaskItem['status'], string> = {
-  pending: 'bg-warning',
-  acked: 'bg-info',
-  done: 'bg-success',
-  rejected: 'bg-danger',
+const STATUS_TONE: Record<TaskItem['status'], ChipTone> = {
+  pending: 'warning',
+  acked: 'info',
+  done: 'success',
+  rejected: 'danger',
 };
 
 const STATUS_SELECT_CLASS: Record<TaskItem['status'], string> = {
@@ -105,27 +95,19 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
       />
 
       {/* Status toggle */}
-      <button
-        type="button"
-        title={`Status: ${item.status}${onUpdateItem ? ' — click to toggle done' : ''}`}
-        onClick={() => {
-          if (!onUpdateItem) return;
-          const next: TaskItem['status'] = item.status === 'done' ? 'pending' : 'done';
-          onUpdateItem(item.id, { status: next });
-        }}
-        className={cn(
-          'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 p-0',
-          STATUS_RING_CLASS[item.status],
-          isDone ? STATUS_FILL_CLASS[item.status] : 'bg-transparent',
-          onUpdateItem ? 'cursor-pointer' : 'cursor-default',
-        )}
-      >
-        {isDone && (
-          <svg width="9" height="9" viewBox="0 0 10 10" fill="none">
-            <polyline points="2,5 4,7.5 8,2.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        )}
-      </button>
+      <span title={`Status: ${item.status}${onUpdateItem ? ' — click to toggle done' : ''}`} className="flex shrink-0">
+        <Checkbox
+          shape="round"
+          tone={STATUS_TONE[item.status]}
+          checked={isDone}
+          aria-label={`Status: ${item.status}`}
+          onChange={() => {
+            if (!onUpdateItem) return;
+            const next: TaskItem['status'] = item.status === 'done' ? 'pending' : 'done';
+            onUpdateItem(item.id, { status: next });
+          }}
+        />
+      </span>
 
       {/* Text */}
       <span
@@ -139,12 +121,14 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
 
       {/* Assignee */}
       {item.assignee && (
-        <span
-          title={item.assignee}
-          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#e0e7ff] text-[9px] font-bold text-[#4338ca]"
-        >
-          {getInitials(item.assignee)}
-        </span>
+        <Avatar
+          name={item.assignee}
+          initials={getInitials(item.assignee)}
+          color="#e0e7ff"
+          size={22}
+          autoContrast
+          className="shrink-0"
+        />
       )}
 
       {/* Due date */}
