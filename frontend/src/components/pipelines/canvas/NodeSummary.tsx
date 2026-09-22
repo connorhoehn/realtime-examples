@@ -23,40 +23,10 @@
 // instead is the one fact nothing else could tell them: whether this server can
 // run the kind at all, which is what the step-kinds catalog answers.
 
-import type { CSSProperties } from 'react';
+import { Card, Chip, Inline, Prose } from '@connorhoehn/ui-components';
 
-import { chipStyle, colors } from '../../../constants/styles';
 import { useStepKinds } from '../hooks/useStepKinds';
 import type { KindStatus } from '../hooks/useStepKinds';
-
-const wrapStyle: CSSProperties = {
-  padding: '10px 12px',
-  margin: '0 0 4px',
-  background: colors.surfaceInset,
-  borderBottom: `1px solid ${colors.border}`,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-};
-
-const proseStyle: CSSProperties = {
-  margin: 0,
-  fontSize: 12,
-  lineHeight: 1.5,
-  color: colors.textSecondary,
-};
-
-const proseStyleSmall: CSSProperties = {
-  ...proseStyle,
-  fontSize: 11,
-};
-
-const kindRowStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 6,
-  fontSize: 11,
-};
 
 export interface NodeSummaryProps {
   /** The node's kind, as stored — a NodeType or a server-registered string. */
@@ -71,16 +41,16 @@ export interface NodeSummaryProps {
 function statusChip(status: KindStatus) {
   if (status === 'executable') {
     return (
-      <span style={chipStyle('success')} data-testid="node-summary-kind-ok">
+      <Chip tone="success" size="xs" data-testid="node-summary-kind-ok">
         registered
-      </span>
+      </Chip>
     );
   }
   if (status === 'unrecognised') {
     return (
-      <span style={chipStyle('danger')} data-testid="node-summary-kind-missing">
+      <Chip tone="danger" size="xs" data-testid="node-summary-kind-missing">
         no handler
-      </span>
+      </Chip>
     );
   }
   return null;
@@ -102,24 +72,30 @@ export default function NodeSummary({ nodeType, docs, isServerStep }: NodeSummar
   // and only once it is known, so the panel does not flicker a chip in on load.
   const body = isServerStep ? (
     status === 'unknown' ? null : (
-      <div style={kindRowStyle}>
+      <Inline gap="xs" align="center">
         {statusChip(status)}
-        <span style={proseStyleSmall}>
+        <Prose size="sm" className="text-[11px] leading-normal text-text-secondary">
           {status === 'executable'
             ? 'This server has a handler for this kind and can run the step.'
             : 'This server has no handler for this kind, so the step will fail when the pipeline runs.'}
-        </span>
-      </div>
+        </Prose>
+      </Inline>
     )
   ) : docs ? (
-    <p style={proseStyle}>{docs}</p>
+    <Prose size="sm" className="text-[12px] leading-snug text-text-secondary">
+      {docs}
+    </Prose>
   ) : null;
 
   if (!body) return null;
 
   return (
-    <div style={wrapStyle} data-testid="node-summary">
+    <Card
+      padding="none"
+      className="mb-1 flex flex-col gap-1.5 rounded-none border-0 border-b border-border bg-surface-inset px-3 py-2.5"
+      data-testid="node-summary"
+    >
       {body}
-    </div>
+    </Card>
   );
 }
