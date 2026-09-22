@@ -4,10 +4,21 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Button, Drawer } from '@connorhoehn/ui-components';
+import {
+  Avatar,
+  Button,
+  Chip,
+  Drawer,
+  EmptyState,
+  Inline,
+  Stack,
+  StatusDot,
+  Tabs,
+  type ChipTone,
+  type TabItem,
+} from '@connorhoehn/ui-components';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
 import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
-import { colors, fontSize } from '../../styles/tokens';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -59,145 +70,33 @@ function formatRelativeTime(isoOrMs: string | number): string {
   return `${months} month${months !== 1 ? 's' : ''} ago`;
 }
 
-function getInitials(name: string): string {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join('')
-    .toUpperCase()
-    .slice(0, 2);
-}
-
-// ---------------------------------------------------------------------------
-// Styles (item-level — panel/header/body handled by shared components)
-// ---------------------------------------------------------------------------
-
-const tabBarStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 0,
-  borderBottom: `1px solid ${colors.border}`,
-  flexShrink: 0,
+// Status/priority are free-form strings from the document model, not a fixed
+// union — unrecognized values fall back the same way the old hex tables did
+// (pending's amber for status, StatusDot's own neutral default for priority).
+const STATUS_TONE: Record<string, ChipTone> = {
+  pending: 'warning',
+  acked: 'info',
+  done: 'success',
+  rejected: 'danger',
 };
 
-const tabStyle = (active: boolean): React.CSSProperties => ({
-  flex: 1,
-  padding: '8px 0',
-  fontSize: fontSize.sm,
-  fontWeight: active ? 600 : 400,
-  color: active ? colors.primary : colors.textSecondary,
-  background: 'transparent',
-  border: 'none',
-  borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-});
-
-const emptyStyle: React.CSSProperties = {
-  padding: '2rem 1rem',
-  textAlign: 'center',
-  color: colors.textMuted,
-  fontSize: fontSize.sm,
+const PRIORITY_DOT_COLOR: Record<string, string> = {
+  high: 'var(--color-danger)',
+  medium: 'var(--color-warning)',
+  low: 'var(--color-success)',
 };
 
-const itemStyle: React.CSSProperties = {
-  display: 'flex',
-  gap: 10,
-  padding: '10px 1rem',
-  cursor: 'pointer',
-  borderBottom: '1px solid #f3f4f6',
-  alignItems: 'flex-start',
-};
-
-const avatarStyle = (color: string): React.CSSProperties => ({
-  width: 28,
-  height: 28,
-  borderRadius: '50%',
-  background: color,
-  color: '#fff',
-  fontSize: fontSize.xs,
-  fontWeight: 600,
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  flexShrink: 0,
-});
-
-const itemBodyStyle: React.CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-};
-
-const commentTextStyle: React.CSSProperties = {
-  fontSize: fontSize.sm,
-  color: colors.textPrimary,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-};
-
-const sectionLabelStyle: React.CSSProperties = {
-  fontSize: fontSize.xs,
-  color: colors.textMuted,
-  marginTop: 2,
-};
-
-const timestampStyle: React.CSSProperties = {
-  fontSize: fontSize.xs,
-  color: colors.textMuted,
-  flexShrink: 0,
-  marginTop: 2,
-};
-
-const dismissBtnStyle: React.CSSProperties = {
-  padding: '2px 6px',
-  fontSize: fontSize.sm,
-  color: colors.textMuted,
-  background: 'none',
-  border: 'none',
-  cursor: 'pointer',
-  lineHeight: 1,
-  flexShrink: 0,
-};
-
-const priorityDotStyle = (priority: string): React.CSSProperties => {
-  const dotColors: Record<string, string> = {
-    high: '#ef4444',
-    medium: '#f59e0b',
-    low: '#22c55e',
-  };
-  return {
-    width: 8,
-    height: 8,
-    borderRadius: '50%',
-    background: dotColors[priority] ?? colors.textMuted,
-    flexShrink: 0,
-    marginTop: 4,
-  };
-};
-
-const statusBadgeStyle = (status: string): React.CSSProperties => {
-  const badgeColors: Record<string, { bg: string; text: string }> = {
-    pending: { bg: '#fef3c7', text: '#92400e' },
-    acked: { bg: '#dbeafe', text: '#1e40af' },
-    done: { bg: '#d1fae5', text: '#065f46' },
-    rejected: { bg: '#fee2e2', text: '#991b1b' },
-  };
-  const c = badgeColors[status] ?? badgeColors.pending;
-  return {
-    display: 'inline-block',
-    fontSize: 10,
-    fontWeight: 600,
-    padding: '1px 6px',
-    borderRadius: 9999,
-    background: c.bg,
-    color: c.text,
-    marginLeft: 6,
-  };
-};
+const FILTER_TABS: TabItem[] = [
+  { id: 'all', label: 'All' },
+  { id: 'mentions', label: 'Mentions' },
+  { id: 'tasks', label: 'Tasks' },
+];
 
 // ---------------------------------------------------------------------------
 // Sub-components
 // ---------------------------------------------------------------------------
+
+const ROW_CLASSNAME = 'cursor-pointer border-b border-border px-4 py-2.5 hover:bg-surface-hover';
 
 function MentionRow({
   item,
@@ -209,36 +108,32 @@ function MentionRow({
   onDismiss: () => void;
 }) {
   return (
-    <div
-      style={itemStyle}
-      onClick={onClick}
-      onMouseEnter={(e) => {
-        (e.currentTarget as HTMLElement).style.background = '#f9fafb';
-      }}
-      onMouseLeave={(e) => {
-        (e.currentTarget as HTMLElement).style.background = 'transparent';
-      }}
-    >
-      <div style={avatarStyle(item.authorColor)}>
-        {getInitials(item.authorName)}
-      </div>
-      <div style={itemBodyStyle}>
-        <div style={commentTextStyle}>{item.commentText}</div>
+    <Inline gap="sm" align="start" className={ROW_CLASSNAME} onClick={onClick}>
+      <Avatar name={item.authorName} color={item.authorColor} size={28} />
+      <Stack gap="none" className="min-w-0 flex-1">
+        <div className="overflow-hidden text-ellipsis whitespace-nowrap text-[13px] text-text-primary">
+          {item.commentText}
+        </div>
         {/* A canvas document has no sections, so this is empty for most
             documents now — and an empty label is a blank line of dead space
             above every row, not a subtle omission. */}
-        {item.sectionTitle && <div style={sectionLabelStyle}>{item.sectionTitle}</div>}
+        {item.sectionTitle && (
+          <div className="mt-0.5 text-[11px] text-text-tertiary">{item.sectionTitle}</div>
+        )}
+      </Stack>
+      <div className="mt-0.5 shrink-0 text-[11px] text-text-tertiary">
+        {formatRelativeTime(item.timestamp)}
       </div>
-      <div style={timestampStyle}>{formatRelativeTime(item.timestamp)}</div>
-      <button
+      <Button
         type="button"
+        variant="link"
+        size="sm"
         onClick={(e) => { e.stopPropagation(); onDismiss(); }}
         aria-label="Dismiss mention"
-        style={dismissBtnStyle}
       >
         x
-      </button>
-    </div>
+      </Button>
+    </Inline>
   );
 }
 
@@ -252,36 +147,32 @@ function TaskRow({
   onDismiss: () => void;
 }) {
   return (
-    <div
-      style={itemStyle}
-      onClick={onClick}
-      onMouseEnter={(e) => {
-        (e.currentTarget as HTMLElement).style.background = '#f9fafb';
-      }}
-      onMouseLeave={(e) => {
-        (e.currentTarget as HTMLElement).style.background = 'transparent';
-      }}
-    >
-      <div style={priorityDotStyle(item.priority)} />
-      <div style={itemBodyStyle}>
-        <div style={commentTextStyle}>
+    <Inline gap="sm" align="start" className={ROW_CLASSNAME} onClick={onClick}>
+      <StatusDot color={PRIORITY_DOT_COLOR[item.priority]} size="sm" className="mt-1" />
+      <Stack gap="none" className="min-w-0 flex-1">
+        <div className="overflow-hidden text-ellipsis whitespace-nowrap text-[13px] text-text-primary">
           {item.taskText}
-          <span style={statusBadgeStyle(item.status)}>{item.status}</span>
+          <Chip tone={STATUS_TONE[item.status] ?? 'warning'} size="xs" className="ml-1.5">
+            {item.status}
+          </Chip>
         </div>
         {/* A canvas document has no sections, so this is empty for most
             documents now — and an empty label is a blank line of dead space
             above every row, not a subtle omission. */}
-        {item.sectionTitle && <div style={sectionLabelStyle}>{item.sectionTitle}</div>}
-      </div>
-      <button
+        {item.sectionTitle && (
+          <div className="mt-0.5 text-[11px] text-text-tertiary">{item.sectionTitle}</div>
+        )}
+      </Stack>
+      <Button
         type="button"
+        variant="link"
+        size="sm"
         onClick={(e) => { e.stopPropagation(); onDismiss(); }}
         aria-label="Dismiss task"
-        style={dismissBtnStyle}
       >
         x
-      </button>
-    </div>
+      </Button>
+    </Inline>
   );
 }
 
@@ -358,23 +249,19 @@ export default function MyMentionsPanel({
       />
 
       {/* Filter tabs */}
-      <div style={tabBarStyle}>
-        {(['all', 'mentions', 'tasks'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            style={tabStyle(filter === tab)}
-            onClick={() => setFilter(tab)}
-          >
-            {tab === 'all' ? 'All' : tab === 'mentions' ? 'Mentions' : 'Tasks'}
-          </button>
-        ))}
-      </div>
+      <Tabs
+        items={FILTER_TABS}
+        value={filter}
+        onValueChange={(id) => setFilter(id as FilterTab)}
+        variant="underline"
+        stretch
+        aria-label="Filter mentions and tasks"
+      />
 
       {/* Item list */}
       <PanelBody padding="0.5rem 0">
         {filtered.length === 0 && (
-          <div style={emptyStyle}>No mentions or tasks for you</div>
+          <EmptyState title="No mentions or tasks for you" density="compact" />
         )}
 
         {filtered.map((item) =>
