@@ -385,3 +385,10 @@ static grid (ripple amplitude 0). Same pause/context-loss rules as above.
   prop `background?: 'ripple-grid' | 'plain'` default `'ripple-grid'`.
 Tests: shader compile smoke with a stubbed WebGL context, prop→uniform mapping, reduced-motion path,
 fallback path, pause when inactive.
+
+Addendum (user, 22:00): "when I go into agent mode it should switch to that background. jazz up the
+app." → `ChatColumnBackdrop` is the centrepiece: composer mode `agent`/`terminal` crossfades the whole
+chat column (~300ms) onto the particle field with light-on-dark tokens; `chat` reverses it; `working`
+raises particle count/speed and enables hover parallax; reduced motion = instant swap, static field.
+Host (§5 follow-up): MessagesPage wraps message list + composer in `ChatColumnBackdrop` keyed on the
+composer's controlled `mode`, and keeps `mode` per conversation in the workspace store.
