@@ -8,9 +8,9 @@
 //   webhook     → path input + read-only full-URL preview
 
 import { useContext, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { ReactNode } from 'react';
+import { Button, FormField, Input, Select, Stack, Inline } from '@connorhoehn/ui-components';
 import type { TriggerNodeData, TriggerType } from '../../../../types/pipeline';
-import { fieldStyle, colors } from '../../../../constants/styles';
 import { parseCron, nextFires } from '../../cron/cronUtils';
 import { useToast } from '../../../shared/ToastProvider';
 import { PipelineEditorContext } from '../../context/PipelineEditorContext';
@@ -31,38 +31,6 @@ export interface TriggerConfigProps {
   data: TriggerNodeData;
   onChange: (patch: Partial<TriggerNodeData>) => void;
 }
-
-// ---------------------------------------------------------------------------
-// Shared label / help / error styles (kept local to avoid touching constants)
-// ---------------------------------------------------------------------------
-
-const labelStyle: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  color: colors.textSecondary,
-};
-
-const requiredDot: CSSProperties = {
-  color: '#dc2626',
-  marginLeft: 4,
-};
-
-const helpStyle: CSSProperties = {
-  fontSize: 11,
-  color: colors.textTertiary,
-  marginTop: 2,
-};
-
-const errorStyle: CSSProperties = {
-  fontSize: 11,
-  color: '#dc2626',
-  marginTop: 2,
-};
-
-const errorFieldStyle: CSSProperties = {
-  ...fieldStyle,
-  borderColor: '#dc2626',
-};
 
 // Minimal localStorage document-type shape (null-safe, read-only).
 interface StoredDocType { id: string; name: string }
@@ -120,6 +88,22 @@ const TRIGGER_TYPE_OPTIONS: Array<{ value: TriggerType; label: string }> = [
   { value: 'schedule',          label: 'Schedule' },
   { value: 'webhook',           label: 'Webhook' },
 ];
+
+// Preview strip — the dashed-border box used for the cron "next fires" list,
+// the webhook URL preview, and the signing-secret reveal. Same shape in all
+// three, so it lives once here instead of three duplicated className strings.
+function PreviewBox({ children, mono = true }: { children: ReactNode; mono?: boolean }) {
+  return (
+    <div
+      className={
+        'mt-2 rounded-md border border-dashed border-border bg-surface-inset px-2 py-2 text-[11px] text-text-tertiary' +
+        (mono ? ' font-mono' : '')
+      }
+    >
+      {children}
+    </div>
+  );
+}
 
 export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
   const { toast } = useToast();
@@ -199,40 +183,57 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
       : '';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+    <Stack gap="md" className="px-4 py-3">
       {authoredLabel && (
         <div data-testid="trigger-authored-label">
-          <label style={labelStyle}>Starts on</label>
-          <div style={{ ...fieldStyle, marginTop: 4, background: colors.surfacePanel }}>
-            {authoredLabel}
-          </div>
-          <div style={helpStyle}>
-            How this pipeline is started, as its author described it.
-            {data.triggerType !== 'platform' && (
-              // Only an approximation when the type below is standing in for
-              // something it cannot express. A `platform` trigger is not — it
-              // says exactly who starts this, and the label says which event.
-              <> The type below is the closest the executor has to that.</>
+          <FormField
+            label="Starts on"
+            hint={
+              data.triggerType !== 'platform'
+                // Only an approximation when the type below is standing in for
+                // something it cannot express. A `platform` trigger is not — it
+                // says exactly who starts this, and the label says which event.
+                ? 'How this pipeline is started, as its author described it. The type below is the closest the executor has to that.'
+                : 'How this pipeline is started, as its author described it.'
+            }
+          >
+            {(wiring) => (
+              // Not an <input> — its value is display-only, and a real
+              // control's `value` attribute is invisible to `textContent`
+              // (see triggerAuthoredLabel.test.tsx, which asserts on the
+              // rendered text). Styled to match Input's read-only look.
+              <div
+                id={wiring.id}
+                aria-describedby={wiring['aria-describedby']}
+                className="flex h-9 w-full items-center rounded-md border border-border-emphasis bg-surface-panel px-2.5 text-[13px] text-text-primary"
+              >
+                {authoredLabel}
+              </div>
             )}
-          </div>
+          </FormField>
         </div>
       )}
 
       {/* Trigger type */}
       <div>
-        <label style={labelStyle}>
-          Trigger type<span style={requiredDot}>●</span>
-        </label>
-        <select
-          style={{ ...fieldStyle, marginTop: 4 }}
-          value={data.triggerType}
-          onChange={(e) => onChange({ triggerType: e.target.value as TriggerType })}
-        >
-          {TRIGGER_TYPE_OPTIONS.map(opt => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
-        <div style={helpStyle} data-testid="trigger-type-help">
+        <FormField label="Trigger type" required>
+          {(wiring) => (
+            <Select
+              {...wiring}
+              value={data.triggerType}
+              onChange={(e) => onChange({ triggerType: e.target.value as TriggerType })}
+              options={TRIGGER_TYPE_OPTIONS}
+            />
+          )}
+        </FormField>
+        {/*
+          FormField's built-in hint has no `data-testid` hook, and the trigger
+          copy test (triggerAuthoredLabel.test.tsx) asserts on this element's
+          content specifically — kept as a standalone element styled to match
+          FormField's own hint (text-[11px] text-neutral) rather than losing
+          the testid.
+        */}
+        <div className="mt-1 text-[11px] text-neutral" data-testid="trigger-type-help">
           {TRIGGER_TYPE_HELP[data.triggerType]}
         </div>
       </div>
@@ -240,26 +241,26 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
       {/* Document type (when document.*) */}
       {isDoc && (
         <div>
-          <label style={labelStyle}>
-            Document type<span style={requiredDot}>●</span>
-          </label>
-          <select
-            style={{ ...(docTypeMissing ? errorFieldStyle : fieldStyle), marginTop: 4 }}
-            value={data.documentTypeId ?? ''}
-            onChange={(e) => onChange({ documentTypeId: e.target.value || undefined })}
+          <FormField
+            label="Document type"
+            required
+            error={docTypeMissing ? 'Select a document type.' : undefined}
+            hint={docTypeMissing ? undefined : 'Which document type should trigger this pipeline.'}
           >
-            <option value="">— select a document type —</option>
-            {docTypes.map(dt => (
-              <option key={dt.id} value={dt.id}>{dt.name}</option>
-            ))}
-          </select>
-          {docTypeMissing
-            ? <div style={errorStyle}>Select a document type.</div>
-            : <div style={helpStyle}>Which document type should trigger this pipeline.</div>
-          }
+            {(wiring) => (
+              <Select
+                {...wiring}
+                invalid={docTypeMissing}
+                value={data.documentTypeId ?? ''}
+                onChange={(e) => onChange({ documentTypeId: e.target.value || undefined })}
+                placeholder="— select a document type —"
+                options={docTypes.map(dt => ({ value: dt.id, label: dt.name }))}
+              />
+            )}
+          </FormField>
           {eventLabel && (
-            <div style={{ ...helpStyle, marginTop: 6 }}>
-              Event: <span style={{ fontWeight: 600, color: colors.textSecondary }}>{eventLabel}</span>
+            <div className="mt-1.5 text-[11px] text-text-tertiary">
+              Event: <span className="font-semibold text-text-secondary">{eventLabel}</span>
             </div>
           )}
         </div>
@@ -268,48 +269,32 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
       {/* Schedule (cron) */}
       {data.triggerType === 'schedule' && (
         <div>
-          <label style={labelStyle}>
-            Schedule (cron)<span style={requiredDot}>●</span>
-          </label>
-          <input
-            type="text"
-            style={{
-              ...((scheduleMissing || cronInvalid) ? errorFieldStyle : fieldStyle),
-              marginTop: 4,
-              fontFamily: 'monospace',
-            }}
-            placeholder="*/15 * * * *"
-            value={data.schedule ?? ''}
-            onChange={(e) => onChange({ schedule: e.target.value })}
-          />
-          {scheduleMissing && (
-            <div style={errorStyle}>Cron expression is required.</div>
-          )}
-          {!scheduleMissing && cronInvalid && (
-            <div style={errorStyle}>
-              Invalid cron expression — supports *, */N, N,M, A-B, exact values.
-            </div>
-          )}
-          {!scheduleMissing && !cronInvalid && (
-            <div style={helpStyle}>5-field cron: minute hour day month weekday.</div>
-          )}
-          <div
-            style={{
-              marginTop: 8,
-              padding: 8,
-              background: colors.surfaceInset,
-              border: `1px dashed ${colors.border}`,
-              borderRadius: 6,
-              fontSize: 11,
-              color: colors.textTertiary,
-              fontFamily: 'monospace',
-            }}
+          <FormField
+            label="Schedule (cron)"
+            required
+            error={
+              scheduleMissing ? 'Cron expression is required.' :
+              cronInvalid ? 'Invalid cron expression — supports *, */N, N,M, A-B, exact values.' :
+              undefined
+            }
+            hint={!scheduleMissing && !cronInvalid ? '5-field cron: minute hour day month weekday.' : undefined}
           >
+            {(wiring) => (
+              <Input
+                {...wiring}
+                type="text"
+                mono
+                invalid={scheduleMissing || cronInvalid}
+                placeholder="*/15 * * * *"
+                value={data.schedule ?? ''}
+                onChange={(e) => onChange({ schedule: e.target.value })}
+              />
+            )}
+          </FormField>
+          <PreviewBox>
             {upcomingFires.length > 0 ? (
               <>
-                <div style={{ color: colors.textSecondary, marginBottom: 4 }}>
-                  Next 3 fires:
-                </div>
+                <div className="mb-1 text-text-secondary">Next 3 fires:</div>
                 {upcomingFires.map((d, i) => (
                   <div key={i}>{d.toLocaleString()}</div>
                 ))}
@@ -317,93 +302,56 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
             ) : (
               <span>Next fires: enter a valid cron expression to preview.</span>
             )}
-          </div>
+          </PreviewBox>
         </div>
       )}
 
       {/* Webhook */}
       {data.triggerType === 'webhook' && (
         <div>
-          <label style={labelStyle}>
-            Path<span style={requiredDot}>●</span>
-          </label>
-          <input
-            type="text"
-            style={{
-              ...(webhookMissing || webhookPathInvalid ? errorFieldStyle : fieldStyle),
-              marginTop: 4,
-              fontFamily: 'monospace',
-            }}
-            placeholder="weekly-digest"
-            value={webhookPathRaw}
-            onChange={(e) => onChange({ webhookPath: e.target.value })}
-          />
-          {webhookMissing ? (
-            <div style={errorStyle}>Webhook path is required.</div>
-          ) : webhookPathInvalid ? (
-            <div style={errorStyle}>
-              Path must be alphanumeric (plus _, -)
-            </div>
-          ) : (
-            <div style={helpStyle}>
-              Alphanumeric, _, or - (max 64 chars). No leading slash.
-            </div>
-          )}
+          <FormField
+            label="Path"
+            required
+            error={
+              webhookMissing ? 'Webhook path is required.' :
+              webhookPathInvalid ? 'Path must be alphanumeric (plus _, -)' :
+              undefined
+            }
+            hint={
+              webhookMissing || webhookPathInvalid
+                ? undefined
+                : 'Alphanumeric, _, or - (max 64 chars). No leading slash.'
+            }
+          >
+            {(wiring) => (
+              <Input
+                {...wiring}
+                type="text"
+                mono
+                invalid={webhookMissing || webhookPathInvalid}
+                placeholder="weekly-digest"
+                value={webhookPathRaw}
+                onChange={(e) => onChange({ webhookPath: e.target.value })}
+              />
+            )}
+          </FormField>
 
           {/* Full URL preview / copy button */}
-          <div
-            style={{
-              marginTop: 8,
-              padding: 8,
-              background: colors.surfaceInset,
-              border: `1px dashed ${colors.border}`,
-              borderRadius: 6,
-              fontSize: 11,
-              color: colors.textSecondary,
-              fontFamily: 'monospace',
-              wordBreak: 'break-all',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
+          <PreviewBox>
             {webhookFullUrl ? (
-              <>
-                <span style={{ flex: 1 }}>
-                  <span
-                    style={{
-                      fontFamily: 'sans-serif',
-                      color: colors.textTertiary,
-                      marginRight: 4,
-                    }}
-                  >
-                    Full URL:
-                  </span>
+              <Inline gap="sm" align="center" wrap={false}>
+                <span className="min-w-0 flex-1 break-all text-text-secondary">
+                  <span className="mr-1 font-sans text-text-tertiary">Full URL:</span>
                   {webhookFullUrl}
                 </span>
-                <button
-                  type="button"
-                  onClick={onCopyWebhookUrl}
-                  style={{
-                    fontSize: 11,
-                    padding: '2px 8px',
-                    border: `1px solid ${colors.border}`,
-                    borderRadius: 4,
-                    background: 'transparent',
-                    color: colors.textSecondary,
-                    cursor: 'pointer',
-                    fontFamily: 'sans-serif',
-                  }}
-                >
+                <Button variant="ghost" size="sm" onClick={onCopyWebhookUrl} className="font-sans">
                   Copy
-                </button>
-              </>
+                </Button>
+              </Inline>
             ) : (
-              <span style={{ fontFamily: 'sans-serif', color: colors.textTertiary }}>
-                Set a path above to see the URL
-              </span>
+              <span className="font-sans text-text-tertiary">Set a path above to see the URL</span>
             )}
-          </div>
+          </PreviewBox>
 
           {/*
             Webhook signing secret — minted server-side on first save and
@@ -411,76 +359,49 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
             here so the user can copy it into their webhook source's
             "secret" field. Hidden by default to avoid shoulder-surfing.
           */}
-          <div style={{ marginTop: 8 }}>
-            <label style={labelStyle}>Signing secret</label>
-            <div
-              style={{
-                marginTop: 4,
-                padding: 8,
-                background: colors.surfaceInset,
-                border: `1px dashed ${colors.border}`,
-                borderRadius: 6,
-                fontSize: 11,
-                color: colors.textSecondary,
-                fontFamily: 'monospace',
-                wordBreak: 'break-all',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              {webhookSecret ? (
-                <>
-                  <span style={{ flex: 1 }} aria-label="webhook secret">
-                    {secretRevealed ? webhookSecret : '•'.repeat(32)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSecretRevealed((v) => !v)}
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      border: `1px solid ${colors.border}`,
-                      borderRadius: 4,
-                      background: 'transparent',
-                      color: colors.textSecondary,
-                      cursor: 'pointer',
-                      fontFamily: 'sans-serif',
-                    }}
-                  >
-                    {secretRevealed ? 'Hide' : 'Reveal'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onCopyWebhookSecret}
-                    style={{
-                      fontSize: 11,
-                      padding: '2px 8px',
-                      border: `1px solid ${colors.border}`,
-                      borderRadius: 4,
-                      background: 'transparent',
-                      color: colors.textSecondary,
-                      cursor: 'pointer',
-                      fontFamily: 'sans-serif',
-                    }}
-                  >
-                    Copy
-                  </button>
-                </>
-              ) : (
-                <span style={{ fontFamily: 'sans-serif', color: colors.textTertiary }}>
-                  Save the pipeline to mint a signing secret. External callers
-                  must send <code>X-Pipeline-Signature-256: sha256=&lt;hmac&gt;</code>.
-                </span>
+          <div className="mt-2">
+            <FormField label="Signing secret">
+              {() => (
+                <PreviewBox>
+                  {webhookSecret ? (
+                    <Inline gap="sm" align="center" wrap={false}>
+                      <span aria-label="webhook secret" className="min-w-0 flex-1 break-all text-text-secondary">
+                        {secretRevealed ? webhookSecret : '•'.repeat(32)}
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="font-sans"
+                        onClick={() => setSecretRevealed((v) => !v)}
+                      >
+                        {secretRevealed ? 'Hide' : 'Reveal'}
+                      </Button>
+                      <Button variant="ghost" size="sm" className="font-sans" onClick={onCopyWebhookSecret}>
+                        Copy
+                      </Button>
+                    </Inline>
+                  ) : (
+                    <span className="font-sans text-text-tertiary">
+                      Save the pipeline to mint a signing secret. External callers
+                      must send <code>X-Pipeline-Signature-256: sha256=&lt;hmac&gt;</code>.
+                    </span>
+                  )}
+                </PreviewBox>
               )}
-            </div>
-            <div style={helpStyle}>
-              HMAC-SHA256 of the raw request body. Send as
-              {' '}<code>X-Pipeline-Signature-256: sha256=&lt;hex&gt;</code>.
+            </FormField>
+            {/*
+              FormField's `hint` prop is typed as plain string, but this
+              description embeds a <code> tag — kept as a standalone element
+              below the field rather than stripping the markup, matching
+              FormField's own hint styling by hand (text-[11px] text-neutral).
+            */}
+            <div className="mt-1 text-[11px] text-text-tertiary">
+              HMAC-SHA256 of the raw request body. Send as{' '}
+              <code>X-Pipeline-Signature-256: sha256=&lt;hex&gt;</code>.
             </div>
           </div>
         </div>
       )}
-    </div>
+    </Stack>
   );
 }
