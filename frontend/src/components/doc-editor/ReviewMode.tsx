@@ -4,12 +4,11 @@
 // Shows all sections in a read-only rendered format with per-section
 // review acknowledgement, progress tracking, and reviewer badges.
 //
-// The Cancel/Change text links (below) stay plain `<button>`s: checked
-// against ui-components 2.349.0's `Button` — there is no `variant="link"`
-// (`ButtonVariant` is 'primary' | 'secondary' | 'ghost' | 'danger' |
-// 'danger-solid' | 'success'), and `ghost` still renders a border + fixed
-// px-2.5/py-1 padding at `size="sm"`, not this row's borderless, unpadded,
-// underlined text link. Neither fits without changing the look.
+// The Cancel/Change text links (below) are `<Button variant="link">` as of
+// ui-components 2.351.0 — the variant that skips the boxed control's border,
+// background and fixed padding and inherits the surrounding font size. The
+// per-link `text-*` classes stay: `link` paints `text-primary`, and these
+// rows want the secondary/info wording they already had.
 
 import { useState } from 'react';
 import type { XmlFragment } from 'yjs';
@@ -367,17 +366,17 @@ export default function ReviewMode({
                       Request Changes
                     </Button>
                     {isChanging && (
-                      <button
-                        type="button"
+                      <Button
+                        variant="link"
                         data-testid={`section-${section.id}-cancel-change`}
                         onClick={() => {
                           closeReason(section.id);
                           setChangingReview((prev) => ({ ...prev, [section.id]: false }));
                         }}
-                        className="cursor-pointer border-none bg-transparent p-0 text-xs text-text-secondary underline"
+                        className="text-xs text-text-secondary underline"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     )}
                   </>
                 ) : (
@@ -395,14 +394,14 @@ export default function ReviewMode({
                         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
                       })}
                     </span>
-                    <button
-                      type="button"
+                    <Button
+                      variant="link"
                       data-testid={`section-${section.id}-change-review`}
                       onClick={() => setChangingReview((prev) => ({ ...prev, [section.id]: true }))}
-                      className="cursor-pointer border-none bg-transparent p-0 text-xs text-info underline"
+                      className="text-xs text-info underline"
                     >
                       Change
-                    </button>
+                    </Button>
                   </>
                 )}
 
@@ -480,14 +479,14 @@ export default function ReviewMode({
                     >
                       Submit Request
                     </Button>
-                    <button
-                      type="button"
+                    <Button
+                      variant="link"
                       data-testid={`section-${section.id}-reason-cancel`}
                       onClick={() => closeReason(section.id)}
-                      className="cursor-pointer border-none bg-transparent p-0 text-xs text-text-secondary underline"
+                      className="text-xs text-text-secondary underline"
                     >
                       Cancel
-                    </button>
+                    </Button>
                   </Inline>
                 </Card>
               )}

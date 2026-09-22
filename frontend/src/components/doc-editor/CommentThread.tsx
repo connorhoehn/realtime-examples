@@ -388,7 +388,7 @@ function CommentThreadNode({
               )}
             </div>
             <div className="mt-1.5 flex gap-1.5">
-              <Button type="button" variant="secondary" size="sm" className="border-transparent bg-info text-white hover:bg-info/90" onClick={handleSubmitReply}>
+              <Button type="button" variant="info" size="sm" onClick={handleSubmitReply}>
                 Reply
               </Button>
               <Button type="button" variant="secondary" size="sm" onClick={() => setShowReplyForm(false)}>

@@ -184,10 +184,9 @@ export default function RunsFilterBar({
 
       {hasActiveFilters && (
         <Button
-          variant="ghost"
-          size="sm"
+          variant="link"
           onClick={onClearFilters}
-          className="border-none bg-transparent px-2 py-0.5 text-[11px] font-normal text-text-tertiary underline"
+          className="px-2 py-0.5 text-[11px] font-normal text-text-tertiary underline"
         >
           Clear filters
         </Button>
