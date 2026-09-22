@@ -22,7 +22,7 @@
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Checkbox, EmptyState, ProgressBar, Inline } from '@connorhoehn/ui-components';
+import { Button, Checkbox, EmptyState, ProgressBar, Inline } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -107,13 +107,14 @@ export default function ChecklistReaderRenderer({
       )}
 
       {onNavigateToEditor && (
-        <button
+        <Button
           type="button"
+          variant="link"
           onClick={() => onNavigateToEditor(section.id)}
-          className="mt-2 bg-transparent border-none text-info-fg text-xs cursor-pointer p-0 font-[inherit]"
+          className="mt-2 h-auto p-0 text-xs text-info-fg"
         >
           Edit in editor →
-        </button>
+        </Button>
       )}
     </div>
   );
