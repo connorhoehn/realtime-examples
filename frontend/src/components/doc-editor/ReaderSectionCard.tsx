@@ -7,17 +7,13 @@
 // Tailwind v4 token classes everywhere else — no inline `style={{...}}`.
 //
 // A few composites were considered and deliberately NOT used:
-//  - `Disclosure` / `CollapsibleSection` both render a bordered accordion
-//    row (padding, border, tinted background on the summary). This file's
-//    two toggle rows (the Pending/Completed/Rejected group header, and the
-//    per-section row) are a compact, borderless list-row disclosure — a
-//    different look — so swapping in either would change the rendered
-//    layout, which this migration is scoped not to do. They stay plain
-//    `<button>`s with token classes. Re-checked against `Disclosure`'s
-//    2.349.0 `density="compact"` option (rechecked 2026-09-22): it only
-//    shrinks padding/text/chevron, it still always renders `rounded-md
-//    border` + a tinted summary background — still a bordered accordion,
-//    not this file's flat borderless row — so it still doesn't fit.
+//  - `CollapsibleSection` still renders a bordered accordion row. The two
+//    toggle rows here (the Pending/Completed/Rejected group header and the
+//    per-section row) are `Disclosure variant="plain" density="compact"`
+//    (ui-components 2.351.0) — `plain` is the variant that drops the outer
+//    border and the summary tint, which is exactly what kept them as plain
+//    `<button>`s until now. Both stay controlled and render their body only
+//    while open, so a collapsed section still mounts no TiptapEditor.
 //  - `StatusPill` adds a dot indicator and a border that this file's plain
 //    tinted badges never had; `Chip` (tone-based, no border/dot) is the
 //    closer match for the count/priority badges below.
@@ -36,7 +32,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, CommentThread } from '../../types/document';
 import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Card, SectionLabel, Chip } from '@connorhoehn/ui-components';
+import { Card, Chip, Disclosure, SectionLabel } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -133,26 +129,25 @@ function CollapsibleGroup({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   return (
-    <div className="mb-2">
-      <button
-        onClick={() => setOpen(!open)}
-        className="bg-transparent border-none cursor-pointer flex items-center gap-1.5 py-1 px-0 text-[13px] font-semibold text-text-secondary font-[inherit] w-full"
-      >
-        <span
-          className={cn(
-            'inline-block text-[10px] transition-transform duration-150 ease-in-out',
-            open ? 'rotate-90' : 'rotate-0',
-          )}
-        >
-          {'▶'}
+    <Disclosure
+      variant="plain"
+      density="compact"
+      open={open}
+      onToggle={setOpen}
+      className="mb-2"
+      summaryClassName="gap-1.5 px-0 py-1 text-[13px] font-semibold text-text-secondary hover:bg-transparent"
+      bodyClassName="px-0 py-0 pl-4 mt-1"
+      summary={
+        <span className="flex items-center gap-1.5">
+          <span className={TEXT_TONE_CLASS[tone]}>{label}</span>
+          <Chip tone={tone} size="sm" className="rounded-full">
+            {count}
+          </Chip>
         </span>
-        <span className={TEXT_TONE_CLASS[tone]}>{label}</span>
-        <Chip tone={tone} size="sm" className="rounded-full">
-          {count}
-        </Chip>
-      </button>
-      {open && <div className="pl-4 mt-1">{children}</div>}
-    </div>
+      }
+    >
+      {open ? children : null}
+    </Disclosure>
   );
 }
 
@@ -352,43 +347,41 @@ export function SectionSummariesCard({
                 id={`section-${section.id}`}
                 data-testid={`reader-section-${section.id}`}
               >
-                <button
-                  onClick={() => toggle(section.id)}
-                  className={cn(
-                    'border-none cursor-pointer flex items-center gap-2 py-2 px-1.5 rounded-md w-full font-[inherit] text-[13px] text-text-secondary transition-colors duration-100',
-                    isOpen ? 'bg-surface-panel' : 'bg-transparent',
+                <Disclosure
+                  variant="plain"
+                  density="compact"
+                  open={isOpen}
+                  onToggle={() => toggle(section.id)}
+                  summaryClassName={cn(
+                    'gap-2 rounded-md px-1.5 py-2 text-[13px] text-text-secondary transition-colors duration-100',
+                    isOpen && 'bg-surface-panel',
                   )}
+                  bodyClassName="px-0 py-0"
+                  summary={
+                    <span className="flex items-center gap-2">
+                      <span className="flex-1 text-left font-semibold">{section.title}</span>
+                      <span
+                        className={cn(
+                          'text-[10px] font-semibold px-2 py-px rounded-full capitalize shrink-0',
+                          typeBadgeClass,
+                        )}
+                      >
+                        {section.type}
+                      </span>
+                      {total > 0 && (
+                        <span className="text-[11px] text-text-secondary shrink-0">
+                          {done}/{total} done
+                        </span>
+                      )}
+                      {commentCount > 0 && (
+                        <span className="text-[11px] text-text-secondary shrink-0">
+                          {commentCount} comment{commentCount !== 1 ? 's' : ''}
+                        </span>
+                      )}
+                    </span>
+                  }
                 >
-                  <span
-                    className={cn(
-                      'text-[10px] transition-transform duration-150 ease-in-out shrink-0',
-                      isOpen ? 'rotate-90' : 'rotate-0',
-                    )}
-                  >
-                    {'▶'}
-                  </span>
-                  <span className="font-semibold flex-1 text-left">{section.title}</span>
-                  <span
-                    className={cn(
-                      'text-[10px] font-semibold px-2 py-px rounded-full capitalize shrink-0',
-                      typeBadgeClass,
-                    )}
-                  >
-                    {section.type}
-                  </span>
-                  {total > 0 && (
-                    <span className="text-[11px] text-text-secondary shrink-0">
-                      {done}/{total} done
-                    </span>
-                  )}
-                  {commentCount > 0 && (
-                    <span className="text-[11px] text-text-secondary shrink-0">
-                      {commentCount} comment{commentCount !== 1 ? 's' : ''}
-                    </span>
-                  )}
-                </button>
-
-                {isOpen && (
+                  {isOpen && (
                   <div className="pl-6 pb-2">
                     {/* Rich-text content */}
                     {(() => {
@@ -472,7 +465,8 @@ export function SectionSummariesCard({
                       <div className="text-xs text-text-tertiary italic">No content in this section</div>
                     )}
                   </div>
-                )}
+                  )}
+                </Disclosure>
               </div>
             );
           })}
