@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Button, Chip, CODE_TONE_SOFT, IconButton, Tabs, type TabItem } from '@connorhoehn/ui-components';
+import { Button, Chip, CODE_TONE_SOFT, IconButton, Input, Select, Tabs, Textarea, type TabItem } from '@connorhoehn/ui-components';
 import type { PipelineRun, StepAttempt, StepExecution } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
@@ -494,20 +494,22 @@ function ContextEditTable({
             </span>
             <div className="min-w-0">
               {kind === 'boolean' ? (
-                <select
+                <Select
                   data-testid={`context-edit-input-${key}`}
                   value={String(baseValue as boolean)}
                   onChange={(e) => onSetValue(key, e.target.value === 'true')}
                   onFocus={() => onBeginEditKey(key, baseValue)}
+                  options={[
+                    { value: 'true', label: 'true' },
+                    { value: 'false', label: 'false' },
+                  ]}
                   className={EDIT_INPUT_CLASSES}
-                >
-                  <option value="true">true</option>
-                  <option value="false">false</option>
-                </select>
+                />
               ) : kind === 'number' ? (
-                <input
+                <Input
                   data-testid={`context-edit-input-${key}`}
                   type="number"
+                  mono
                   value={String(baseValue as number)}
                   onChange={(e) => {
                     const n = e.target.value === '' ? 0 : Number(e.target.value);
@@ -517,9 +519,10 @@ function ContextEditTable({
                   className={EDIT_INPUT_CLASSES}
                 />
               ) : kind === 'string' ? (
-                <input
+                <Input
                   data-testid={`context-edit-input-${key}`}
                   type="text"
+                  mono
                   value={(baseValue as string) ?? ''}
                   onChange={(e) => onSetValue(key, e.target.value)}
                   onFocus={() => onBeginEditKey(key, baseValue)}
@@ -565,17 +568,19 @@ function ContextEditTable({
         className="grid grid-cols-[120px_1fr_auto] gap-2 items-start py-1.5 mt-2"
         data-testid="context-edit-add-row"
       >
-        <input
+        <Input
           data-testid="context-edit-new-key"
           type="text"
+          mono
           placeholder="key"
           value={newKeyDraft.key}
           onChange={(e) => setNewKeyDraft({ ...newKeyDraft, key: e.target.value })}
           className={EDIT_INPUT_CLASSES}
         />
-        <input
+        <Input
           data-testid="context-edit-new-value"
           type="text"
+          mono
           placeholder='value (string or JSON)'
           value={newKeyDraft.value}
           onChange={(e) => setNewKeyDraft({ ...newKeyDraft, value: e.target.value })}
@@ -624,7 +629,7 @@ function ObjectEditor({ k, initial, onCommit, onError, onFocus }: ObjectEditorPr
     }
   });
   return (
-    <textarea
+    <Textarea
       data-testid={`context-edit-input-${k}`}
       value={text}
       onChange={(e) => setText(e.target.value)}
