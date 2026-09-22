@@ -192,6 +192,14 @@ dynamodb:
   enabled: true
   image: amazon/dynamodb-local:latest
   port: 8000
+  # Heap cap + container limit; see templates/deployment-dynamodb.yaml.
+  javaToolOptions: "-Xmx640m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      memory: 1Gi
 
 # ── Cell architecture (Phase 1 — bulkhead stamping) ──────────────────
 # See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md. A "cell" is one full

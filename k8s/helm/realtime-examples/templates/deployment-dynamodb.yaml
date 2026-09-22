@@ -35,6 +35,16 @@ spec:
             # is the failure that actually happens in local dev.
             - "-dbPath"
             - "/data"
+          # Bound the JVM heap so the process garbage-collects instead of
+          # growing until the kubelet OOM-kills it (measured again 2026-09-21:
+          # ten OOMKilled restarts in five days with no limit set). The heap
+          # cap stays under the container limit so the JVM's own overhead
+          # (metaspace, threads, SQLite mmap) has room.
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: {{ .Values.dynamodb.javaToolOptions | quote }}
+          resources:
+            {{- toYaml .Values.dynamodb.resources | nindent 12 }}
           ports:
             - name: dynamodb
               containerPort: {{ .Values.dynamodb.port }}
