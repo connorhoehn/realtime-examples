@@ -608,7 +608,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     "Release plan" and the Sources slide updates; ←/→ works inside the editor; "Open in presentation view" round-trips.
     Two new findings: (d) `Yjs was already imported` on every load (two module instances under Vite) and (e)
     `GET /api/recordings` lists nothing for connor although the seeded planning recording exists (the fixture route
-    finds it), so the picker cannot offer a transcript — both being fixed.
+    finds it), so the picker cannot offer a transcript — both being fixed. `1164f1d0` closed (a) on the host: the crash
+    was ui-components' `TranscriptPanel` hashing `segment.speakerId.length` for its colour dot on a segment without a
+    `speakerId`; the host backfills from `speakerLabel` (+ a regression test), and the library helper is being made
+    tolerant in 2.352.0. The same commit makes `view-document` drilldowns refuse a path without a document id and carry
+    the tab's `?as=`; the root cause of the bare `/documents` path (which node, which platform branch) is being traced.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
