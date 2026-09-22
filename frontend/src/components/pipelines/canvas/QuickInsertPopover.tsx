@@ -140,6 +140,11 @@ const iconStyle: CSSProperties = {
   flexShrink: 0,
 };
 
+const textColStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+};
+
 const nameStyle: CSSProperties = {
   fontSize: 13,
   fontWeight: 600,
@@ -277,7 +282,7 @@ export default function QuickInsertPopover({
                 <span style={iconStyle} aria-hidden>
                   {item.icon}
                 </span>
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={textColStyle}>
                   <div style={nameStyle}>{item.name}</div>
                   <div style={descStyle}>{item.description}</div>
                 </div>
