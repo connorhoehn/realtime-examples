@@ -93,6 +93,14 @@ describe('per-kind detail panes', () => {
     expect(pane(meeting).sections?.inputs).toBeUndefined();
   });
 
+  it('badges an unstarted meeting "Scheduled" but leaves a meeting that has happened alone', () => {
+    const scheduled = node({ id: 'scheduled-meeting', kind: 'meeting', title: 'Roadmap review' });
+    expect(pane(scheduled).badge).toBe('Scheduled');
+    // The fixture meeting already carries startedAt/endedAt, so even with the
+    // same 'idle' default status it has run its course and gets no badge.
+    expect(pane(meeting).badge).toBeUndefined();
+  });
+
   it('gives the cloud terminal its work item from the task wired into it', () => {
     expect(pane(terminal).sections?.workItem).toEqual({
       id: 'work-144',

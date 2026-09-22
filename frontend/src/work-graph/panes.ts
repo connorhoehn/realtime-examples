@@ -560,7 +560,15 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   // A badge is an authorized state WORD the source chose — "Ready", "Tests
   // running". Deriving one from `status` put a grey "Ready" on every meeting,
   // document and task in the graph, which says nothing and crowds the card.
-  const badge = authorized?.badge;
+  //
+  // One narrow exception: a meeting the `meeting-scheduled` lifecycle
+  // projected but that has not started has status `idle` and no
+  // `startedAt` — the room exists and is waiting for its attendees. That is
+  // a fact the client already knows from the shape of the node, not a guess
+  // about server-side progress, so it gets the honest word "Scheduled"
+  // rather than sitting blank next to every other meeting card.
+  const badge = authorized?.badge
+    ?? (node.kind === 'meeting' && node.status === 'idle' && !node.startedAt ? 'Scheduled' : undefined);
 
   // Footers name what a thing IS and who can see it, and only two kinds have
   // one: an artifact ("First draft · 09:27 / Shared") and a live session
