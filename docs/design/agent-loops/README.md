@@ -542,9 +542,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `JoinConfig.tsx`, `TransformConfig.tsx`, `TaskItemRow.tsx`, `canvas/ErrorOverlay.tsx`, `canvas/PipelineOverview.tsx`,
-    `ActivityPanel.tsx`, `TableCursorGrid.tsx`; `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`),
-    `SignupForm.tsx` (`b2048fe4`) done — 32 files. `d5af8269` raised
+    `canvas/ErrorOverlay.tsx`, `canvas/PipelineOverview.tsx`, `ActivityPanel.tsx`, `TableCursorGrid.tsx`;
+    `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
+    (`b15b694e`), `TransformConfig.tsx` (`868d2906`) done — 34 files. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
     the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
@@ -589,6 +589,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tab wrapper), `ProgressBar completeTone` + label slot (checklist), round tone `Checkbox` (tasks reader), compact
     `EmptyState`. Adoption pass after the pin: TaskItemRow, TasksReaderRenderer, ChecklistReaderRenderer,
     ApprovalConfig, PipelineRunReplayPage.
+46. Live browser pass on the presentation route (loop 72b7b81c, ~04:45, run as frank = viewer): the read-only view,
+    revision toggle and `.pptx` download (v2, 127,912 bytes) work; the artifact cards show real slide thumbnails and
+    revision chips. Real findings: (a) `/social/recordings` crashes (`reading 'length'` inside ui-components' video
+    bundle on the host's minimal `RecordingListItem`) — host mapping fix + library default in flight; (b) the artifact
+    card's open-in-new landed on `/documents?as=connor` instead of `/documents/<id>` — fix in flight; (c) ←/→ does not
+    change slides in `PresentationView` — 2.352.0 item. The "no edit form" result was the viewer role, not a bug; a
+    second pass as connor (`?as=connor`) is running.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
