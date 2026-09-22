@@ -350,6 +350,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 - **07:20 — today's scenario re-seeded (run-complete):** the live check on the 22nd shows "Generating v3 · v2 is available",
   a real slide preview in the artifact pane, all panes rendering and `PROBLEMS []`.
 
+- **Eighteenth run (07:45, image with `81af68e`/`b2c024b`/`94865bc`):** the loop **completed** with all its generated
+  nodes — `meeting:create:s1` "Schedule platform team meeting" (completed), `agent:s2` "Draft slides…" (complete),
+  `deck:s2` rendered `9c47c93d… v1` (4 slides) — and the summary enumerates the real nodes. The produced deck is a
+  `document` node in frank's graph; the created room does not yet appear as a `meeting` node (being traced).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
