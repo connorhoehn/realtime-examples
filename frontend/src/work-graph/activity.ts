@@ -519,19 +519,30 @@ function revisionsOf(
     const anchor = revision.anchors?.[0];
     // Slides and pages are the anchors a reference or a preview can point at;
     // the order the snapshot lists them in is the deck's order.
-    // The server serves one preview per revision, so every page of that
-    // revision shows the same image until it serves one per anchor. Sharing it
-    // is honest — it IS this revision — where a per-slide placeholder would not
-    // be.
+    //
+    // EACH SLIDE HAS ITS OWN PREVIEW NOW. The revision's own handle
+    // (`<nodeId>.<revisionId>`) is the COVER; a page is
+    // `<nodeId>.<revisionId>.<slideId>`, which the platform serves per slide.
+    // Every page used to share the cover — honest while one image was all the
+    // server had, and wrong the moment it had more, because a reader paging to
+    // slide 7 would have kept looking at slide 1.
     const preview = previewFor?.(revision.previewHandle, `${title} ${revision.label}`);
     const slides = (revision.anchors ?? [])
       .filter((candidate) => candidate.kind === 'slide' || candidate.kind === 'page')
-      .map((candidate, index) => ({
-        id: candidate.id,
-        index: index + 1,
-        title: candidate.label,
-        ...(preview ? { preview } : {}),
-      }));
+      .map((candidate, index) => {
+        // Built from the revision's OWN handle, so two revisions' page 2 are
+        // two different handles and never resolve to one image.
+        const handle = revision.previewHandle
+          ? `${revision.previewHandle}.${candidate.id}`
+          : undefined;
+        const slidePreview = previewFor?.(handle, `${title} ${revision.label} ${candidate.label}`);
+        return {
+          id: candidate.id,
+          index: index + 1,
+          title: candidate.label,
+          ...(slidePreview ? { preview: slidePreview } : {}),
+        };
+      });
     return {
       id: revision.id,
       label: revision.label,

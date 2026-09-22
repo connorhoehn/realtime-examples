@@ -628,15 +628,74 @@ describe('what a card is allowed to say', () => {
     expect(data().details.transcript.participants).toBeUndefined();
   });
 
-  it('renders the authorized preview for a revision, and its pages share it', () => {
+  it('renders the revision cover, and each page its OWN preview', () => {
     const previewFor = vi.fn((handle?: string, alt?: string) => (handle ? `image:${handle}:${alt}` : undefined));
     const withPreview = workActivityData({ ...graphFixture, v2: v2Fixture, now: NOW, timezone: 'UTC', previewFor });
     const [revision] = withPreview.details.deck.artifact?.revisions ?? [];
     expect(previewFor).toHaveBeenCalledWith('deck.v2', 'Sprint review v2');
     expect(revision.preview).toBe('image:deck.v2:Sprint review v2');
-    // One image per revision is what the server serves, so every page of that
-    // revision shows it rather than a per-page placeholder.
-    expect(revision.slides?.map((slide) => slide.preview)).toEqual(['image:deck.v2:Sprint review v2']);
+    // `<revisionHandle>.<slideId>` — the page, not the cover. Sharing the
+    // cover across pages meant a reader on slide 7 was looking at slide 1.
+    expect(revision.slides?.map((slide) => slide.preview))
+      .toEqual(['image:deck.v2.s4:Sprint review v2 4. Release readiness']);
+  });
+
+  it('gives two revisions’ page 2 two different handles, never one image', () => {
+    const previewFor = vi.fn((handle?: string) => (handle ? `image:${handle}` : undefined));
+    const twoRevisions = {
+      ...v2Fixture,
+      details: (v2Fixture.details ?? []).map((detail) => (detail.nodeId === 'deck'
+        ? {
+          ...detail,
+          artifact: {
+            ...detail.artifact!,
+            revisions: [
+              {
+                id: 'v1', label: 'v1', createdAt: '2026-09-21T12:00:00.000Z', previewHandle: 'deck.v1',
+                anchors: [
+                  { kind: 'slide' as const, id: 's1', label: 'Cover' },
+                  { kind: 'slide' as const, id: 's2', label: 'Progress' },
+                ],
+              },
+              {
+                id: 'v2', label: 'v2', createdAt: '2026-09-21T13:27:00.000Z', previewHandle: 'deck.v2',
+                anchors: [
+                  { kind: 'slide' as const, id: 's1', label: 'Cover' },
+                  { kind: 'slide' as const, id: 's2', label: 'Progress' },
+                ],
+              },
+            ],
+          },
+        }
+        : detail)),
+    };
+    const built = workActivityData({ ...graphFixture, v2: twoRevisions, now: NOW, timezone: 'UTC', previewFor });
+    const revisions = built.details.deck.artifact?.revisions ?? [];
+    const pageTwo = revisions.map((revision) => revision.slides?.[1]?.preview);
+    expect(pageTwo).toEqual(['image:deck.v1.s2', 'image:deck.v2.s2']);
+    expect(pageTwo[0]).not.toBe(pageTwo[1]);
+    // And neither page 2 is its own revision's cover.
+    expect(pageTwo[0]).not.toBe(revisions[0].preview);
+  });
+
+  it('leaves a page without a preview when the revision has no handle to build one from', () => {
+    const previewFor = vi.fn((handle?: string) => (handle ? `image:${handle}` : undefined));
+    const noHandle = {
+      ...v2Fixture,
+      details: (v2Fixture.details ?? []).map((detail) => (detail.nodeId === 'deck'
+        ? {
+          ...detail,
+          artifact: {
+            ...detail.artifact!,
+            revisions: detail.artifact!.revisions.map(({ previewHandle: _drop, ...rest }) => rest),
+          },
+        }
+        : detail)),
+    };
+    const built = workActivityData({ ...graphFixture, v2: noHandle, now: NOW, timezone: 'UTC', previewFor });
+    const [revision] = built.details.deck.artifact?.revisions ?? [];
+    expect(revision.preview).toBeUndefined();
+    expect((revision.slides ?? []).every((slide) => slide.preview === undefined)).toBe(true);
   });
 
   it('leaves a revision preview undefined rather than inventing a placeholder', () => {

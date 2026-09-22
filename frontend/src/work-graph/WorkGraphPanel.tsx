@@ -151,8 +151,18 @@ function WorkGraphPanelBody({
   const previewHandles = useMemo(
     () => (graph.graph.activity?.details ?? [])
       .flatMap((detail) => detail.artifact?.revisions ?? [])
-      .map((revision) => revision.previewHandle)
-      .filter((handle): handle is string => !!handle),
+      // The revision's own handle is the COVER; each slide or page has its own
+      // beneath it, `<revisionHandle>.<anchorId>`, which the platform serves
+      // per slide. Both are collected here so a reader paging through a deck
+      // is looking at the page they are on rather than at its cover.
+      .flatMap((revision) => (revision.previewHandle
+        ? [
+          revision.previewHandle,
+          ...(revision.anchors ?? [])
+            .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
+            .map((anchor) => `${revision.previewHandle}.${anchor.id}`),
+        ]
+        : [])),
     [graph.graph.activity],
   );
   const previewScope = useMemo(
@@ -324,7 +334,10 @@ function WorkGraphPanelBody({
   previewRef.current = (nodeId, revisionId, anchorId) => {
     const detail = (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === nodeId);
     const revision = detail?.artifact?.revisions?.find((candidate) => candidate.id === revisionId);
-    const src = previews.url(revision?.previewHandle);
+    // The page the reader has open, not the revision's cover.
+    const src = previews.url(
+      anchorId && revision?.previewHandle ? `${revision.previewHandle}.${anchorId}` : revision?.previewHandle,
+    ) ?? previews.url(revision?.previewHandle);
     if (!src) {
       toastApi?.toast('No preview is available for this revision.', { type: 'info' });
       return;
@@ -584,8 +597,21 @@ function WorkGraphPanelBody({
         openIndex={lightbox ? 0 : null}
         onClose={() => setLightbox(null)}
       />
+      {/* THE CONTROLS MUST NOT EAT THE BODY.
+          They are a sibling of the graph in a flex column and carried no
+          `shrink-0`, so flexbox resolved their full content height first and
+          shrank `flex-1` above them — on an account with a few work items the
+          canvas and the details pane collapsed to zero height, which is why
+          the pane rendered its chrome over an empty column and the Computer
+          Lab body did not appear at all. Bounded and scrollable, they keep
+          their own space and take none of the body's. */}
       {parsed.personId === identity.userId && (
-        <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
+        <div
+          className="max-h-[40%] shrink-0 overflow-y-auto border-t border-border"
+          data-testid="work-graph-owner-controls-region"
+        >
+          <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
+        </div>
       )}
     </div>
   );
