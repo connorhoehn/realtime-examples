@@ -316,6 +316,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   presentation", completed, 1 revision) and the loop frames as one effort with `members: 9, kinds ['change','document',
   'run','terminal']` — run, steps, workspace, the produced deck and its revision. Item 19 closed.
 
+- **05:50 — day rollover handled:** the seeds are keyed to the local day, so the 22nd's scenario was seeded with real
+  decks (`active-now-2026-09-22-sprint-review` v1/v2, 8 slides on v2) and the 21st's deck re-rendered with the mirror.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -365,11 +368,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     distinct payloads per slide. (The row always carried the inline `svg`; the reader only looked in the blob.)
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
-16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
-    `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
-    holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
-    VM-local and were lost on the earlier pod replacement. Slide SVGs are inline now; the `.pptx` bytes still need a durable
-    home (DDB blob fallback under 350 KB, or a real PVC / a mount path that lands on the Mac).
+16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
+    and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
+    downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
+    a note for real deployments: give the fs store a PVC).
 15. Slide bytes are not durable: the `--decks` seed's per-slide SVGs vanished with the pod while the inlined cover
     survived, and nothing landed in the Tilt hostPath `.tilt-pipeline-images` — the deck store writes elsewhere.
     Fix in progress: per-slide SVG inlined on the row (primary read path), blobs through the configured
