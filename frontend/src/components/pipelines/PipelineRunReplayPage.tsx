@@ -45,7 +45,7 @@ import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapt
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
-import RunArtifactCards from './stepOutputs/RunArtifactCards';
+import RunArtifactStepCard from './stepOutputs/RunArtifactStepCard';
 import { asIdentitySuffix } from './utils/agentLoopOutputs';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import Banner from '../shared/Banner';
@@ -296,6 +296,27 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
     setHighlightedStepId(stepId);
     setActiveTab('steps');
   }, []);
+
+  // What a step produced, for `StepTree`'s `renderStepDetail` slot (2.353.0).
+  //
+  // Looks the step back up in THIS app's `run.steps` rather than using the
+  // one StepTree hands over: StepTree types its steps against ui-components'
+  // own `StepExecution`, which does not know this deployment's agent-loop
+  // output shapes (same library-union boundary as `nodeDataMap` below the
+  // tree). The stepId is the same key in both maps, so the lookup is exact.
+  const renderStepArtifact = useCallback((_step: unknown, stepId: string) => {
+    const own = run?.steps?.[stepId];
+    if (!own) return null;
+    return (
+      <RunArtifactStepCard
+        step={own}
+        nodeDataMap={nodeDataMap}
+        idToken={idToken}
+        onOpenDocument={(documentId) =>
+          navigate(`/documents/${encodeURIComponent(documentId)}${asIdentitySuffix(window.location.search)}`)}
+      />
+    );
+  }, [run, nodeDataMap, idToken, navigate]);
 
   // ── Retry from step — modal state (hub#1288) ────────────────────────
   interface RetryModalState { nodeId: string; skippedNodes: string[]; snapshotInput: boolean; }
@@ -708,41 +729,24 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             </div>
           )}
 
-          {/* What this run produced — the deck, meeting and agenda cards.
-              Above the step tabs on purpose: these ARE the run's outputs, and
-              a reader opening a finished run wants them before the step list.
-              See stepOutputs/RunArtifactCards.tsx for why they are not inside
-              StepTree. */}
-          <RunArtifactCards
-            run={run}
-            nodeDataMap={nodeDataMap}
-            idToken={idToken}
-            onOpenDocument={(documentId) =>
-              navigate(`/documents/${encodeURIComponent(documentId)}${asIdentitySuffix(window.location.search)}`)}
-            /* No `onOpenRoom`: this app has no route that OPENS a room by slug
-               — `/rooms/:slug/admin` is an admin surface, not the room — and
-               the meeting card draws no button without one, on purpose. An
-               offer that lands on a 404 is worse than no offer. */
-          />
-
           {/* hub#2225: Steps timeline vs Executor Log audit trail. `Tabs`
               (ui-components 2.350.0) grew `getItemTestId`, so the e2e specs'
               `run-replay-tab-steps` / `run-replay-tab-log` ids and
-              `aria-selected` survive the switch off the hand-rolled bar. The
-              `run-replay-tabs` id stays on the wrapper because `Tabs` puts
-              `role="tablist"` on its own root and takes no container testid;
+              `aria-selected` survive the switch off the hand-rolled bar.
+              2.352.0 added `data-testid` on the tablist itself, so
+              `run-replay-tabs` moved onto the component and the wrapper
+              `Stack` that existed only to carry that id is gone.
               `className="flex"` restores the full-width bottom rule the
               variant's `inline-flex` would shrink to the labels. */}
-          <Stack className="mb-3" data-testid="run-replay-tabs">
-            <Tabs
-              items={TAB_ITEMS}
-              value={activeTab}
-              onValueChange={(id) => setActiveTab(id as 'steps' | 'log')}
-              aria-label="Run detail view"
-              className="flex"
-              getItemTestId={(item) => `run-replay-tab-${item.id}`}
-            />
-          </Stack>
+          <Tabs
+            items={TAB_ITEMS}
+            value={activeTab}
+            onValueChange={(id) => setActiveTab(id as 'steps' | 'log')}
+            aria-label="Run detail view"
+            className="mb-3 flex"
+            data-testid="run-replay-tabs"
+            getItemTestId={(item) => `run-replay-tab-${item.id}`}
+          />
 
           {activeTab === 'steps' ? (
             /* Threaded step list with fork nesting. The services provider is
@@ -759,6 +763,18 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                 edges={definition?.edges}
                 onRetryFromStep={openRetryModal}
                 onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
+                /* What each step produced — the deck, meeting and agenda
+                   cards, in the row of the step that made them.
+                   `renderStepDetail` (2.353.0) puts them under the step's
+                   summary and outside its disclosure, so they are visible
+                   without expanding. They used to be a run-level section
+                   above this tree, which put step 4's output above step 1.
+                   No `onOpenRoom`: this app has no route that OPENS a room
+                   by slug — `/rooms/:slug/admin` is an admin surface, not
+                   the room — and the meeting card draws no button without
+                   one, on purpose. An offer that lands on a 404 is worse
+                   than no offer. */
+                renderStepDetail={renderStepArtifact}
               />
             </PipelineEditorServicesProvider>
           ) : (

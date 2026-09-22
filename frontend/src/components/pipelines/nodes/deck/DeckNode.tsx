@@ -7,7 +7,8 @@
 // Composed the same way every other node face in this repo is (and was, before
 // the canonical eight moved into ui-components): `BaseNode` for the card,
 // `categoryFor`/`portCls` for the visual channel, the LOCAL
-// `useLatestStepForNode` / `useRetryFromStep` for live run state. See the
+// `useLatestStepForNode` for live run state (retry comes from the library's
+// `useRetryFromStepIfWired`, via NodeRuntimeBridge). See the
 // deleted `llm/LLMNode.tsx` at 17d2c097^ for the reference shape.
 //
 // What the face says that `ServerStepNode` could not: how many slides the run
@@ -20,10 +21,11 @@ import {
   BaseNode,
   categoryFor,
   portCls,
+  useRetryFromStepIfWired,
   type NodeExecutionState,
 } from '@connorhoehn/ui-components/pipelines';
 import type { DeckNodeData, DeckStepOutput } from '../../../../types/pipeline';
-import { useLatestStepForNode, useRetryFromStep } from '../../context/PipelineRunsContext';
+import { useLatestStepForNode } from '../../context/PipelineRunsContext';
 import { asDeckOutput } from '../../utils/agentLoopOutputs';
 
 type DeckData = DeckNodeData & {
@@ -50,8 +52,14 @@ export default function DeckNode(props: NodeProps<DeckFlowNode>) {
   const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
   const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
-  const retry = useRetryFromStep();
-  const onRetry = state === 'failed' ? () => retry(id) : undefined;
+  // `useRetryFromStepIfWired` (2.353.0), NOT `useRetryFromStep`: the latter
+  // hands back a no-op when nothing can actually retry, which defeats
+  // BaseNode's `typeof onRetry === 'function'` guard — the failed node drew a
+  // live-looking Retry pill whose click resolved into the void. This one
+  // returns `undefined` there, so the control is simply not drawn. Reads the
+  // gateway's own runs store through NodeRuntimeBridge's host seam.
+  const retry = useRetryFromStepIfWired();
+  const onRetry = state === 'failed' && retry ? () => retry(id) : undefined;
 
   const output: DeckStepOutput | null = asDeckOutput(liveStep?.output);
   // Only claim a slide count once the step has actually produced one. A count

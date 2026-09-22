@@ -13,10 +13,11 @@ import {
   BaseNode,
   categoryFor,
   portCls,
+  useRetryFromStepIfWired,
   type NodeExecutionState,
 } from '@connorhoehn/ui-components/pipelines';
 import type { AgendaNodeData, AgendaStepOutput } from '../../../../types/pipeline';
-import { useLatestStepForNode, useRetryFromStep } from '../../context/PipelineRunsContext';
+import { useLatestStepForNode } from '../../context/PipelineRunsContext';
 import { asAgendaOutput } from '../../utils/agentLoopOutputs';
 
 type AgendaData = AgendaNodeData & {
@@ -42,8 +43,14 @@ export default function AgendaNode(props: NodeProps<AgendaFlowNode>) {
   const replayState = data._state && data._state !== 'idle' ? data._state : undefined;
   const state: NodeExecutionState = replayState ?? liveState ?? data._state ?? 'idle';
 
-  const retry = useRetryFromStep();
-  const onRetry = state === 'failed' ? () => retry(id) : undefined;
+  // `useRetryFromStepIfWired` (2.353.0), NOT `useRetryFromStep`: the latter
+  // hands back a no-op when nothing can actually retry, which defeats
+  // BaseNode's `typeof onRetry === 'function'` guard — the failed node drew a
+  // live-looking Retry pill whose click resolved into the void. This one
+  // returns `undefined` there, so the control is simply not drawn. Reads the
+  // gateway's own runs store through NodeRuntimeBridge's host seam.
+  const retry = useRetryFromStepIfWired();
+  const onRetry = state === 'failed' && retry ? () => retry(id) : undefined;
 
   const output: AgendaStepOutput | null = asAgendaOutput(liveStep?.output);
   const wrote = output && state === 'completed'
