@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router';
 import {
+  Button,
   Card,
   EmptyState,
   KPIGrid,
@@ -597,15 +598,16 @@ export default function PipelineStatsPage() {
                           {relativeTime(row.lastSeenAt)}
                         </TableTd>
                         <TableTd className="px-2 py-1.5">
-                          <button
+                          <Button
                             type="button"
+                            variant="link"
                             onClick={() =>
                               navigate(`/pipelines/${pipelineId}/runs/${row.exampleRunId}`)
                             }
-                            className="cursor-pointer border-none bg-transparent p-0 font-mono text-xs text-primary"
+                            className="h-auto p-0 font-mono text-xs"
                           >
                             {shortRunId(row.exampleRunId)} →
-                          </button>
+                          </Button>
                         </TableTd>
                       </TableRow>
                     ))}
