@@ -413,6 +413,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 - **10:35 — pane check clean:** with the loop-provenance gating live, the artifact pane shows its slide and the
   only remaining console entry was a navigation-aborted graph fetch, which the live check now ignores as benign.
 
+- **10:55 — pane copy honesty:** during a forward flap the artifact pane said "This image is no longer stored" although
+  the 22nd's cover and per-slide handles all serve 200 from inside the pod — the pane maps a failed fetch onto the
+  no-bytes copy (open item 31, fix in progress: 404 keeps that copy, network failures say "Preview could not be
+  loaded" with Retry).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -482,6 +487,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
     render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
     is by design (`.env`), which is why forward flaps show as browser connection errors.
+31. The artifact pane labels a failed preview fetch as "no longer stored" — distinct copy and a Retry for network
+    failures (in progress).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
