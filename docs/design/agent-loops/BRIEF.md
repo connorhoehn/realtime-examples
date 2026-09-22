@@ -238,3 +238,31 @@ reference row:
 - Agent mode: Enter composes `/agent <text>` through the existing command path (`onSend` receives
   `{ text: '/agent …', mode: 'agent' }`), so the host's `/agent` command handles it.
 All controlled, all optional; the default render is byte-identical to today when none are given.
+
+## 9. Working-state shell backdrop ("CSS Rising Particles", goal 2026-09-21 20:45)
+
+Reference: https://codepen.io/404ryannotfound/pen/bGdYEwG (pure CSS, no JS). The user wants agent
+shells to have a darker background with this particle effect WHILE an agent is working.
+The effect, verbatim structure:
+- container: `background: radial-gradient(ellipse at bottom, rgb(17,29,43), rgb(9,10,15))`, `overflow: hidden`.
+- four absolutely positioned 1×1 / 2×2 / 3×3 / 1×1 px "particle" elements whose `box-shadow` lists
+  are star fields (≈600 / 200 / 100 / 400 white points spread over a 2560px-tall field); each has an
+  `::after` copy offset `top: 2560px` so the loop is seamless.
+- keyframes `animParticle { from { translateY(0) } to { translateY(-2560px) } }`, linear infinite, with
+  layer durations 60s / 120s / 180s / 600s (slower = farther = parallax).
+Library primitive: `RisingParticles` in `src/components/shared/` (root export): props
+`{ active: boolean; intensity?: 'low'|'medium'|'high'; seed?: number; className?; children? }`.
+Renders the dark gradient surface with the four layers when `active`; when inactive it renders
+`children` on the normal surface (a 250ms crossfade of the backdrop, no layout change). Star fields
+are generated deterministically from `seed` at render (no 50 KB literal), point counts scaled by
+`intensity` and container height; `prefers-reduced-motion` → static field, no animation; the layers
+are `pointer-events: none` and sit behind `children`. Tailwind tokens + a small scoped keyframe
+(this repo already ships keyframes for other components — follow that pattern; no inline styles
+beyond the generated `box-shadow`/`animation-duration` values, which must be set via CSS custom
+properties on the element).
+Apply it (all "working" = `status ∈ planning|starting|running`):
+- `ChatLabShell`: the stream body + prompt line sit on `RisingParticles active={working}`; text
+  switches to the light-on-dark palette the terminal preview already uses.
+- compute pane (`WorkComputePane`): the live terminal preview block and the Activity/Shell tabs.
+- compute `TailPane` / `ShellTerminal` chrome when the computer's status is `running`.
+Tests: active vs inactive DOM, reduced-motion, deterministic seed, intensity counts.
