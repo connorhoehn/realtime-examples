@@ -26,7 +26,7 @@ import type { TaskItem } from '../../types/document';
 import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Avatar, Checkbox, Chip, IconButton, Input, Inline, Select, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Avatar, Button, Checkbox, Chip, IconButton, Input, Inline, Select, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -259,12 +259,13 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
 
       {/* Assignee picker */}
       <div ref={pickerRef} className="relative">
-        <button
+        <Button
           type="button"
+          variant="ghost"
           onClick={openPicker}
           title={item.assignee || 'Unassigned'}
           className={cn(
-            'inline-flex h-6 items-center justify-center whitespace-nowrap rounded-full text-[11px] font-semibold leading-[1.4]',
+            'h-6 items-center justify-center whitespace-nowrap rounded-full text-[11px] font-semibold leading-[1.4]',
             item.assignee
               ? 'gap-1 bg-[#e0e7ff] px-2 text-[#4338ca]'
               : 'min-w-6 border border-dashed border-border text-text-tertiary',
@@ -285,7 +286,7 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
           ) : (
             '+'
           )}
-        </button>
+        </Button>
 
         {pickerOpen && (
           <div className="absolute left-0 top-full z-30 mt-1 min-w-[180px] max-h-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
@@ -303,30 +304,34 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
 
             {/* Unassign option */}
             {item.assignee && (
-              <button
+              <Button
                 type="button"
+                variant="ghost"
                 onClick={clearAssignee}
-                className="flex w-full items-center gap-2 border-none bg-transparent px-2.5 py-1.5 text-left text-xs hover:bg-surface-panel"
+                fullWidth
+                className="justify-start gap-2 px-2.5 py-1.5 text-left text-xs font-normal"
               >
                 <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#cbd5e1] text-text-secondary">--</span>
                 <span className="italic text-text-secondary">Unassigned</span>
-              </button>
+              </Button>
             )}
 
             {filteredUsers.map((user, idx) => (
-              <button
+              <Button
                 key={user.userId}
                 type="button"
+                variant="ghost"
                 onClick={() => selectUser(user)}
                 onMouseEnter={() => setHighlightIdx(idx)}
+                fullWidth
                 className={cn(
-                  'flex w-full items-center gap-2 border-none px-2.5 py-1.5 text-left text-xs text-text-primary',
+                  'justify-start gap-2 px-2.5 py-1.5 text-left text-xs font-normal text-text-primary',
                   idx === highlightIdx ? 'bg-surface-panel' : 'bg-transparent',
                 )}
               >
                 <Avatar name={user.displayName} initials={getInitials(user.displayName)} color={user.color} size={22} />
                 <span>{user.displayName}</span>
-              </button>
+              </Button>
             ))}
 
             {filteredUsers.length === 0 && (
