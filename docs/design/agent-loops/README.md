@@ -91,6 +91,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   the thread and the loop pill in the composer), `live-lab-width-…` (chat column 426px at 1506px, was 165px),
   `live-lab-run-page-…`, `live-lab-graph-…`.
 
+- **Fourth run (21:39, image with async planning, leased operations, deck generator):** planner in ~30s
+  (two steps: "Schedule meeting with platform team", "Create presentation deck"); s1 `complete` after 4
+  iterations at 145.8k, s2 stopped `budget` after 2 iterations at 215.8k; run status `budget`, `costUsd 0.114`,
+  `artifacts: [notes.md]`. Work graph for dev-frank now shows the loop as an effort "Agent loop · create a
+  meeting …" (run-anchored fallback), the `#general` conversation node, and the two earlier planning-killed
+  loops as "Pipeline run · error" — see open items 13–16.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -120,6 +127,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
+13. Graph: no per-step nodes and no `lines` telemetry reach the snapshot yet (effort members = 1); the
+    effort anchors on the run although the `#general` conversation node exists; planning-killed loops are
+    titled "Pipeline run"; a `budget`-ended run still reads `running` (in progress).
+14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
+    pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
+    progress.
 6. Meetings/agenda skills: no `meeting` or `agenda` capability exists on the fleet; the planner can name
    such steps but the devbox agent has no tool for them yet — the pane must say so rather than invent
    output. The `deck` capability now exists (§10a); the loop planner still emits a `kind:'deck'` step as a
