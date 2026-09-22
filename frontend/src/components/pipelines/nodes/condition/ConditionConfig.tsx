@@ -8,9 +8,8 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following TriggerConfig/LLMConfig/TransformConfig.
 
-import { Button, FormField, Input, Stack } from '@connorhoehn/ui-components';
+import { Button, CodeEditor, FormField, Input, Stack } from '@connorhoehn/ui-components';
 import type { ConditionNodeData } from '../../../../types/pipeline';
-import CodeEditor from '../../../shared/CodeEditor';
 import {
   isSupportedConditionExpression,
   CONDITION_GRAMMAR_HELP,
@@ -63,8 +62,8 @@ export default function ConditionConfig({ data, onChange }: ConditionConfigProps
         hintTestId="condition-expression-error"
       >
         {/*
-          CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
-          FormField's wiring contract and doesn't accept an external id or
+          CodeEditor (@connorhoehn/ui-components) predates FormField's
+          wiring contract and doesn't accept an external id or
           aria-describedby — it already carries its own aria-label. Same gap
           TransformConfig's expression field and LLMConfig's user-prompt
           field document.

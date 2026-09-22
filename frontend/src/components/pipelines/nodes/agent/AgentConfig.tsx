@@ -47,6 +47,7 @@ import { useState } from 'react';
 import {
   Button,
   Checkbox,
+  CodeEditor,
   FormField,
   NumberInput,
   Select,
@@ -58,7 +59,6 @@ import {
   AGENT_DEFAULT_MAX_TURNS,
   AGENT_DEFAULT_TIMEOUT_MS,
 } from '../../../../types/pipeline';
-import CodeEditor from '../../../shared/CodeEditor';
 
 export interface AgentConfigProps {
   data: AgentNodeData;
@@ -168,8 +168,8 @@ export default function AgentConfig({ data, onChange }: AgentConfigProps) {
       <div>
         <FormField label="Task prompt" required>
           {/*
-            CodeEditor (frontend/src/components/shared/CodeEditor.tsx)
-            predates FormField's wiring contract and doesn't accept an
+            CodeEditor (@connorhoehn/ui-components) predates FormField's
+            wiring contract and doesn't accept an
             external id or aria-describedby — it already carries its own
             aria-label below. Same gap LLMConfig's user-prompt-template
             field documents; out of scope for this migration.

@@ -10,6 +10,7 @@ import { useState } from 'react';
 import {
   Button,
   Checkbox,
+  CodeEditor,
   Disclosure,
   FormField,
   NumberInput,
@@ -20,7 +21,6 @@ import {
   Textarea,
 } from '@connorhoehn/ui-components';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
-import CodeEditor from '../../../shared/CodeEditor';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface LLMConfigProps {
@@ -168,8 +168,8 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
         }
       >
         {/*
-          CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
-          FormField's wiring contract and doesn't accept an external id or
+          CodeEditor (@connorhoehn/ui-components) predates FormField's
+          wiring contract and doesn't accept an external id or
           aria-describedby, so the label association FormField normally wires
           up is lost here — it already carries its own aria-label below.
           Out of scope for this migration (CodeEditor isn't part of the 17

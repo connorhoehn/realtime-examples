@@ -9,10 +9,9 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following TriggerConfig/LLMConfig/AgentConfig.
 
-import { FormField, Input, RadioGroup, Stack, Textarea } from '@connorhoehn/ui-components';
+import { CodeEditor, FormField, Input, RadioGroup, Stack, Textarea } from '@connorhoehn/ui-components';
 import type { RadioOption } from '@connorhoehn/ui-components';
 import type { TransformNodeData, TransformType } from '../../../../types/pipeline';
-import CodeEditor from '../../../shared/CodeEditor';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface TransformConfigProps {
@@ -65,8 +64,8 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
         hint={expressionHint}
       >
         {/*
-          CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
-          FormField's wiring contract and doesn't accept an external id or
+          CodeEditor (@connorhoehn/ui-components) predates FormField's
+          wiring contract and doesn't accept an external id or
           aria-describedby — it already carries its own aria-label. Same gap
           LLMConfig's user-prompt-template field and AgentConfig's task
           prompt document; out of scope for this migration.

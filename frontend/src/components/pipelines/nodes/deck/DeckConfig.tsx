@@ -27,9 +27,8 @@
 // than not offering it. It is shown, read-only, as a slide-count summary, and
 // the place to edit a deck is the presentation editor at `/documents/<id>`.
 
-import { FormField, Input, Chip, Stack } from '@connorhoehn/ui-components';
+import { CodeEditor, FormField, Input, Chip, Stack } from '@connorhoehn/ui-components';
 import type { DeckNodeData } from '../../../../types/pipeline';
-import CodeEditor from '../../../shared/CodeEditor';
 
 export interface DeckConfigProps {
   data: DeckNodeData;
