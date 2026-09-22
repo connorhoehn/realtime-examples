@@ -156,7 +156,16 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
         label="User prompt template"
         required
         error={userMissing ? 'User prompt template is required.' : undefined}
-        hint={userMissing ? undefined : 'Supports {{ context.* }} substitution — click a pill above to insert.'}
+        hint={
+          userMissing ? undefined : (
+            // `hint` takes a ReactNode as of 2.351.0, so the substitution
+            // token reads as the code it is.
+            <>
+              Supports <code>{'{{ context.* }}'}</code> substitution — click a pill
+              above to insert.
+            </>
+          )
+        }
       >
         {/*
           CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
@@ -178,12 +187,17 @@ export default function LLMConfig({ data, onChange }: LLMConfigProps) {
         )}
       </FormField>
 
-      {/* Advanced */}
+      {/* Advanced — `variant="plain"` (ui-components 2.351.0) drops the card
+          border and the tinted summary row, which is the borderless toggle
+          this section had before it moved onto Disclosure. */}
       <Disclosure
         summary={<span className="text-[12px] font-semibold text-text-secondary">Advanced</span>}
         open={advancedOpen}
         onToggle={setAdvancedOpen}
         density="compact"
+        variant="plain"
+        summaryClassName="px-0"
+        bodyClassName="px-0"
       >
         <Stack gap="md">
           <FormField label="Temperature" hint="0 = deterministic, 1 = creative.">

@@ -215,28 +215,25 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
       )}
 
       {/* Trigger type */}
-      <div>
-        <FormField label="Trigger type" required>
-          {(wiring) => (
-            <Select
-              {...wiring}
-              value={data.triggerType}
-              onChange={(e) => onChange({ triggerType: e.target.value as TriggerType })}
-              options={TRIGGER_TYPE_OPTIONS}
-            />
-          )}
-        </FormField>
-        {/*
-          FormField's built-in hint has no `data-testid` hook, and the trigger
-          copy test (triggerAuthoredLabel.test.tsx) asserts on this element's
-          content specifically — kept as a standalone element styled to match
-          FormField's own hint (text-[11px] text-neutral) rather than losing
-          the testid.
-        */}
-        <div className="mt-1 text-[11px] text-neutral" data-testid="trigger-type-help">
-          {TRIGGER_TYPE_HELP[data.triggerType]}
-        </div>
-      </div>
+      {/* `hintTestId` (ui-components 2.351.0) puts the testid the trigger
+          copy test asserts on (triggerAuthoredLabel.test.tsx) onto
+          FormField's own hint element, so the standalone copy of it that
+          hand-matched FormField's hint styling is gone. */}
+      <FormField
+        label="Trigger type"
+        required
+        hint={TRIGGER_TYPE_HELP[data.triggerType]}
+        hintTestId="trigger-type-help"
+      >
+        {(wiring) => (
+          <Select
+            {...wiring}
+            value={data.triggerType}
+            onChange={(e) => onChange({ triggerType: e.target.value as TriggerType })}
+            options={TRIGGER_TYPE_OPTIONS}
+          />
+        )}
+      </FormField>
 
       {/* Document type (when document.*) */}
       {isDoc && (
@@ -360,7 +357,18 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
             "secret" field. Hidden by default to avoid shoulder-surfing.
           */}
           <div className="mt-2">
-            <FormField label="Signing secret">
+            {/* `hint` takes a ReactNode as of 2.351.0, so this description
+                keeps its <code> spans instead of being hand-rendered as a
+                standalone element below the field. */}
+            <FormField
+              label="Signing secret"
+              hint={
+                <>
+                  HMAC-SHA256 of the raw request body. Send as{' '}
+                  <code>X-Pipeline-Signature-256: sha256=&lt;hex&gt;</code>.
+                </>
+              }
+            >
               {() => (
                 <PreviewBox>
                   {webhookSecret ? (
@@ -389,16 +397,6 @@ export default function TriggerConfig({ data, onChange }: TriggerConfigProps) {
                 </PreviewBox>
               )}
             </FormField>
-            {/*
-              FormField's `hint` prop is typed as plain string, but this
-              description embeds a <code> tag — kept as a standalone element
-              below the field rather than stripping the markup, matching
-              FormField's own hint styling by hand (text-[11px] text-neutral).
-            */}
-            <div className="mt-1 text-[11px] text-text-tertiary">
-              HMAC-SHA256 of the raw request body. Send as{' '}
-              <code>X-Pipeline-Signature-256: sha256=&lt;hex&gt;</code>.
-            </div>
           </div>
         </div>
       )}
