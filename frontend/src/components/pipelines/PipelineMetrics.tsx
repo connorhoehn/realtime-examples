@@ -8,8 +8,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { BarChart, Bar, ResponsiveContainer, Cell } from 'recharts';
 import {
+  BarChart,
+  type BarChartDatum,
   Button,
   Card,
   Chip,
@@ -20,7 +21,6 @@ import {
   PageHeader,
   SectionLabel,
   StatCard,
-  type ChipTone,
 } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
@@ -122,40 +122,22 @@ function relativeTimeAgo(iso: string): string {
 // Mini Bar Chart — token usage
 // ---------------------------------------------------------------------------
 
-/** recharts `<Cell fill>` needs a real colour, not a Tailwind class — these
- * mirror the same `--color-{tone}` variables Chip resolves its `tone` prop
- * through (see ui-components `components/shared/tones.ts`), so a chart bar
- * and its legend chip always agree. */
-const CHART_TONE_VAR: Record<ChipTone, string> = {
-  neutral: 'var(--color-neutral)',
-  success: 'var(--color-success)',
-  warning: 'var(--color-warning)',
-  danger: 'var(--color-danger)',
-  info: 'var(--color-info)',
-  caution: 'var(--color-caution)',
-  accent: 'var(--color-accent)',
-  purple: 'var(--color-accent)',
-};
+/** Both tiles: one bar per category, coloured by the same Tone its legend
+ * Chip uses, so bar and chip always agree. `<BarChart variant="compact">`
+ * (ui-components 2.351.0) resolves `tone` through the shared scale itself —
+ * no grid, axes or legend, 80px tall by default, which is exactly the
+ * hand-rolled recharts tile this file used to build. */
+type MetricBar = BarChartDatum & { name: string; value: number };
 
 function TokenBarChart({ tokensIn, tokensOut }: { tokensIn: number; tokensOut: number }) {
-  const data: Array<{ name: string; value: number; tone: ChipTone }> = [
+  const data: MetricBar[] = [
     { name: 'In', value: tokensIn, tone: 'info' },
     { name: 'Out', value: tokensOut, tone: 'success' },
   ];
   return (
     <Card padding="sm" className="flex flex-col gap-2">
       <SectionLabel as="div">Token Usage</SectionLabel>
-      <div className="h-20 w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
-            <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-              {data.map((entry) => (
-                <Cell key={entry.name} fill={CHART_TONE_VAR[entry.tone]} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <BarChart variant="compact" data={data} xKey="name" yKey="value" />
       <Inline gap="sm" wrap>
         {data.map((d) => (
           <Chip key={d.name} tone={d.tone} dot="static" size="xs">
@@ -174,7 +156,7 @@ function TokenBarChart({ tokensIn, tokensOut }: { tokensIn: number; tokensOut: n
 function RunsBarChart({ started, completed, failed, active }: {
   started: number; completed: number; failed: number; active: number;
 }) {
-  const data: Array<{ name: string; value: number; tone: ChipTone }> = [
+  const data: MetricBar[] = [
     { name: 'Started', value: started, tone: 'neutral' },
     { name: 'Completed', value: completed, tone: 'success' },
     { name: 'Failed', value: failed, tone: 'danger' },
@@ -183,17 +165,7 @@ function RunsBarChart({ started, completed, failed, active }: {
   return (
     <Card padding="sm" className="flex flex-col gap-2">
       <SectionLabel as="div">Run Breakdown</SectionLabel>
-      <div className="h-20 w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
-            <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-              {data.map((entry) => (
-                <Cell key={entry.name} fill={CHART_TONE_VAR[entry.tone]} />
-              ))}
-            </Bar>
-          </BarChart>
-        </ResponsiveContainer>
-      </div>
+      <BarChart variant="compact" data={data} xKey="name" yKey="value" />
       <Inline gap="sm" wrap>
         {data.map((d) => (
           <Chip key={d.name} tone={d.tone} dot="static" size="xs">
