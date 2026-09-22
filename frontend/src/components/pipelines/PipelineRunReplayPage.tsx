@@ -45,6 +45,9 @@ import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapt
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
+import RunArtifactCards from './stepOutputs/RunArtifactCards';
+import { asIdentitySuffix } from './utils/agentLoopOutputs';
+import { useIdentityContext } from '../../contexts/IdentityContext';
 import Banner from '../shared/Banner';
 import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
@@ -153,6 +156,9 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // thumbnail 401s wherever auth is actually on.
   const getImageUrl = useAuthedImageUrl();
   const navigate = useNavigate();
+  // The deck card fetches slide SVGs and the .pptx with the same bearer as
+  // every other platform call; both routes answer `private, no-store`.
+  const { idToken } = useIdentityContext();
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
   const { definition } = editor;
@@ -694,6 +700,23 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
               </Banner>
             </div>
           )}
+
+          {/* What this run produced — the deck, meeting and agenda cards.
+              Above the step tabs on purpose: these ARE the run's outputs, and
+              a reader opening a finished run wants them before the step list.
+              See stepOutputs/RunArtifactCards.tsx for why they are not inside
+              StepTree. */}
+          <RunArtifactCards
+            run={run}
+            nodeDataMap={nodeDataMap}
+            idToken={idToken}
+            onOpenDocument={(documentId) =>
+              navigate(`/documents/${encodeURIComponent(documentId)}${asIdentitySuffix(window.location.search)}`)}
+            /* No `onOpenRoom`: this app has no route that OPENS a room by slug
+               — `/rooms/:slug/admin` is an admin surface, not the room — and
+               the meeting card draws no button without one, on purpose. An
+               offer that lands on a 404 is worse than no offer. */
+          />
 
           {/* hub#2225: Steps timeline vs Executor Log audit trail. `Tabs`
               (ui-components 2.350.0) grew `getItemTestId`, so the e2e specs'

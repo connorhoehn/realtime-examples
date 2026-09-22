@@ -9,12 +9,33 @@
 // zod / runtime validators isn't justified. If a new shape is added,
 // extend the union here and add a test below.
 
-export type StepOutputKind = 'judgment' | 'vision' | 'agent' | 'unknown';
+import { asAgendaOutput, asDeckOutput, asMeetingOutput } from './agentLoopOutputs';
+
+export type StepOutputKind =
+  | 'judgment'
+  | 'vision'
+  | 'agent'
+  // Agent-loop step kinds. Narrowed by the guards in
+  // `./agentLoopOutputs.ts`, which are the single definition of each shape —
+  // duplicating the field checks here would give two places to drift.
+  | 'deck'
+  | 'meeting'
+  | 'agenda'
+  | 'unknown';
 
 export function classifyStepOutput(
   output: Record<string, unknown> | undefined | null,
 ): StepOutputKind {
   if (!output) return 'unknown';
+
+  // Checked before `agent`/`judgment`/`vision` because these three are the
+  // most specific shapes in the catalog: each is pinned to a pair of fields no
+  // other step output carries together. `deck` before `agenda` matters — both
+  // carry documentId + title — which is why the deck is pinned on revisionId +
+  // slides and the agenda on itemCount + written.
+  if (asDeckOutput(output)) return 'deck';
+  if (asMeetingOutput(output)) return 'meeting';
+  if (asAgendaOutput(output)) return 'agenda';
 
   // AgentStepOutput — the `agent` node's persisted result (agent-step
   // contract v1). Discriminated on `toolCalls` + `turns` + `text`, the
