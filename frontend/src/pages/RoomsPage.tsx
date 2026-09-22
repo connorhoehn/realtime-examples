@@ -23,6 +23,7 @@ import {
   EmptyState,
   PageHeader,
   SearchInput,
+  Select,
 } from '@connorhoehn/ui-components';
 import { HangoutRoomRow } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import {
@@ -185,16 +186,17 @@ export function RoomsPage() {
             >
               Sort
             </label>
-            <select
+            <Select
               id="rooms-sort"
+              size="sm"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               aria-label="Sort rooms"
-              className="text-sm rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-primary)] px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-primary"
-            >
-              <option value="recent">Last active</option>
-              <option value="alpha">Alphabetical</option>
-            </select>
+              options={[
+                { value: 'recent', label: 'Last active' },
+                { value: 'alpha', label: 'Alphabetical' },
+              ]}
+            />
           </div>
         </div>
         <div
@@ -205,21 +207,18 @@ export function RoomsPage() {
           {(['active', 'archived'] as RoomState[]).map((s) => {
             const selected = s === stateTab;
             return (
-              <button
+              <Button
                 key={s}
                 type="button"
                 role="tab"
                 aria-selected={selected}
                 onClick={() => setStateTab(s)}
-                className={
-                  'text-xs px-3 py-1.5 rounded capitalize transition-colors ' +
-                  (selected
-                    ? 'bg-accent text-white'
-                    : 'text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)]')
-                }
+                variant={selected ? 'primary' : 'ghost'}
+                size="sm"
+                className="capitalize"
               >
                 {s}
-              </button>
+              </Button>
             );
           })}
         </div>
@@ -234,13 +233,15 @@ export function RoomsPage() {
             <span className="truncate">
               Couldn&apos;t load rooms: {error.message}
             </span>
-            <button
+            <Button
               type="button"
+              variant="link"
+              size="sm"
               onClick={() => void refetch()}
-              className="text-danger hover:text-danger-fg underline text-xs"
+              className="text-danger"
             >
               Retry
-            </button>
+            </Button>
           </div>
         )}
 
