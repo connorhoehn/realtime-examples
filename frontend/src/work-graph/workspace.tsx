@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import type { ComposedMessage } from '@connorhoehn/ui-components/social/rich-composer';
+import type { ComposedMessage, ComposerMode } from '@connorhoehn/ui-components/social/rich-composer';
 import type { WorkActivityView, WorkActivityWindow } from '@connorhoehn/ui-components/graph';
 import type { WorkReferenceLabels } from './references';
 import type { WorkGraphSelection, WorkGraphViewport, WorkReference } from './contracts';
@@ -35,8 +35,22 @@ export interface HeldPrivateCard {
   createdAt: string;
 }
 export interface DraftReply { messageId: string; author: string; text: string; timestamp?: string }
-interface ConversationState { draft?: ConversationDraft; sending: boolean; replyTo: DraftReply | null }
-const EMPTY_CONVERSATION: ConversationState = { sending: false, replyTo: null };
+interface ConversationState {
+  draft?: ConversationDraft;
+  sending: boolean;
+  replyTo: DraftReply | null;
+  /**
+   * What the composer is for in THIS conversation.
+   *
+   * It belongs here rather than in the page's own state because the chat
+   * column's whole appearance now follows it: leaving a conversation that is
+   * in Agent mode and coming back to find it light again reads as the agent
+   * having gone away. The page unmounts and remounts across navigation; the
+   * mode a person chose should not.
+   */
+  composerMode: ComposerMode;
+}
+const EMPTY_CONVERSATION: ConversationState = { sending: false, replyTo: null, composerMode: 'chat' };
 const EMPTY_HELD: readonly HeldPrivateCard[] = [];
 
 export interface StoredGraphView {
@@ -61,6 +75,8 @@ interface WorkGraphWorkspaceValue {
   setSending(channel: string, sending: boolean): void;
   setReply(channel: string, reply: DraftReply | null): void;
   clearReply(channel: string, expected: DraftReply | null): void;
+  /** Remember the composer's mode for one conversation. */
+  setComposerMode(channel: string, composerMode: ComposerMode): void;
   selectConversation(channel: string | null): void;
   addReference(reference: WorkReference, channel?: string | null, labels?: WorkReferenceLabels): void;
   /** Remove one chip from a draft. The wire reference is unchanged by this. */
@@ -216,6 +232,11 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     setConversations((current) => current[channel]?.replyTo === expected
       ? { ...current, [channel]: { ...current[channel], replyTo: null } } : current);
   }, []);
+  const setComposerMode = useCallback((channel: string, composerMode: ComposerMode) => {
+    setConversations((current) => (current[channel]?.composerMode === composerMode
+      ? current
+      : { ...current, [channel]: { ...(current[channel] ?? EMPTY_CONVERSATION), composerMode } }));
+  }, []);
 
   const value = useMemo<WorkGraphWorkspaceValue>(() => ({
     view,
@@ -224,7 +245,7 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     updateWindow,
     updateActivityView,
     pendingReferences,
-    conversationState, updateDraft, setSending, setReply, clearReply,
+    conversationState, updateDraft, setSending, setReply, clearReply, setComposerMode,
     selectConversation,
     addReference,
     removeReference,
@@ -233,7 +254,7 @@ function WorkspaceStore({ children }: { children: ReactNode }) {
     privateCards,
     holdPrivateCard,
     releasePrivateCard,
-  }), [privateCards, holdPrivateCard, releasePrivateCard, view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, removeReference, referenceLabels, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply]);
+  }), [privateCards, holdPrivateCard, releasePrivateCard, view, updateSelection, updateViewport, updateWindow, updateActivityView, pendingReferences, addReference, removeReference, referenceLabels, clearReferences, conversationState, updateDraft, setSending, setReply, clearReply, setComposerMode]);
 
   return <WorkGraphWorkspaceContext.Provider value={value}>{children}</WorkGraphWorkspaceContext.Provider>;
 }

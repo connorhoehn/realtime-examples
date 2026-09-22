@@ -2,23 +2,22 @@
 //
 // THE ONE PLACE THE CHAT COLUMN'S BACKDROP IS DECIDED.
 //
-// The agreed direction is that the chat column goes dark behind a WebGL
-// particle star field while the composer is in Agent or Terminal mode — the
-// column becomes the agent's surface, not just a chat with a different
-// placeholder. The library piece for that (`ChatColumnBackdrop`, wrapping
-// `ParticlesBackground`) is not in the pinned build yet.
+// Switching the composer to Agent or Terminal changes what Enter does: the
+// message stops being a message and becomes an instruction to something that
+// goes away and works. The column says so — it crossfades to the near-black
+// console surface with the WebGL star field drifting behind the transcript,
+// and back again when the mode returns to Chat.
 //
-// So this exists now, doing nothing visible, for one reason: when the pin
-// lands, the change is this file and nothing else. Both halves of the column —
-// the message list and the composer — are inside it, which is what makes the
-// swap a wrapper rather than a hunt through a 4,000-line page.
-//
-// It is deliberately NOT a div with a dark class today. A half-built backdrop
-// that darkens the column without the field behind it looks like a bug, and
-// guessing at the palette here would be a second opinion the library then has
-// to fight.
+// All of that lives in `ChatColumnBackdrop` (ui-components 2.343.0), which
+// carries `data-theme="dark"` plus `.uic-chat-console` over the subtree so
+// every composite in the column resolves to its night tokens without a single
+// component change. This file stays because it is the seam the page wraps
+// both halves of the column with — the message list AND the composer — and
+// because the host's own `working` rule is decided here rather than inside a
+// 4,000-line page.
 
 import type { ReactNode } from 'react';
+import { ChatColumnBackdrop } from '@connorhoehn/ui-components';
 
 export type ChatColumnMode = 'chat' | 'agent' | 'terminal';
 
@@ -37,15 +36,14 @@ export function chatColumnIsDark(mode: ChatColumnMode): boolean {
 
 export function ChatColumnSurface({ mode, working, children }: ChatColumnSurfaceProps) {
   return (
-    <div
-      className="flex min-h-0 flex-1 flex-col"
+    <ChatColumnBackdrop
+      mode={mode}
+      working={working}
+      className="min-h-0 flex-1"
       data-testid="chat-column-surface"
-      data-mode={mode}
-      data-working={working ? 'true' : 'false'}
-      data-dark={chatColumnIsDark(mode) ? 'true' : 'false'}
     >
       {children}
-    </div>
+    </ChatColumnBackdrop>
   );
 }
 

@@ -40,6 +40,20 @@ export function instructableLoop(loops: readonly AgentLoopSummary[]): AgentLoopS
 }
 
 /**
+ * Whether ANY of this conversation's loops is mid-flight — planning, starting,
+ * queued or running.
+ *
+ * Deliberately not `instructableLoop(...) !== undefined`, even though the two
+ * agree today. That one answers "where does a terminal line go", which is a
+ * question about the newest loop; this one answers "is this conversation
+ * working", which is what the column's backdrop leans on, and a second loop
+ * still planning behind a finished one is still work in progress.
+ */
+export function conversationIsWorking(loops: readonly AgentLoopSummary[]): boolean {
+  return loops.some((loop) => computeStatusOfLoop(loop.status) === 'running');
+}
+
+/**
  * The Send button's own menu.
  *
  * "Run in the cloud shell" is offered only where there IS a shell to run in —

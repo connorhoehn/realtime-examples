@@ -3,6 +3,7 @@ import {
   MAX_COMPOSER_PROCESSES,
   composerProcessesOf,
   composerSendOptionsFor,
+  conversationIsWorking,
   instructableLoop,
 } from '../composerModes';
 import type { AgentLoopSummary } from '../../work-graph/agentLoopFleet';
@@ -72,5 +73,28 @@ describe('composerSendOptionsFor', () => {
 
   it('offers the shell only where there is one to run in', () => {
     expect(composerSendOptionsFor(true).map((option) => option.id)).toEqual(['send', 'agent', 'shell']);
+  });
+});
+
+describe('conversationIsWorking', () => {
+  it('counts planning and starting, not just running — a loop still planning is working', () => {
+    for (const status of ['planning', 'starting', 'queued', 'pending', 'running']) {
+      expect(conversationIsWorking([loop({ status })])).toBe(true);
+    }
+  });
+
+  it('is false once every loop has finished, failed or stopped', () => {
+    expect(conversationIsWorking([
+      loop({ runId: 'a', status: 'completed' }),
+      loop({ runId: 'b', status: 'failed' }),
+      loop({ runId: 'c', status: 'stopped' }),
+    ])).toBe(false);
+    expect(conversationIsWorking([])).toBe(false);
+  });
+
+  it('answers for the whole conversation, where the terminal only addresses the newest loop', () => {
+    const loops = [loop({ runId: 'finished', status: 'completed' }), loop({ runId: 'planning', status: 'planning' })];
+    expect(conversationIsWorking(loops)).toBe(true);
+    expect(instructableLoop(loops)?.runId).toBe('planning');
   });
 });

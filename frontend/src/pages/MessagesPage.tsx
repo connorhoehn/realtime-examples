@@ -70,7 +70,7 @@ import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useAgentLoop } from '../hooks/useAgentLoop';
 import { useAgentLoopFleet } from '../work-graph/agentLoopFleet';
-import { composerProcessesOf, composerSendOptionsFor, instructableLoop } from '../chat/composerModes';
+import { composerProcessesOf, composerSendOptionsFor, conversationIsWorking, instructableLoop } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
 import { ChatColumnSurface } from '../components/social/ChatColumnSurface';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
@@ -2868,13 +2868,23 @@ function MessagesPageBody() {
   /**
    * COMPOSER MODES — Chat, Agent, Terminal.
    *
-   * The mode is page state, not per conversation: it is what the person is
-   * doing right now, and a mode that changed under them as they clicked
-   * between chats would be a surprise rather than a memory. It resets to Chat
-   * whenever the conversation's newest loop is gone, because a terminal prompt
-   * addressed to nothing is a prompt that eats what is typed into it.
+   * The mode is kept PER CONVERSATION, in the workspace store above the
+   * router. It was page state, which was defensible while the mode was a
+   * three-word segmented control; it stopped being defensible once the mode
+   * repaints the entire column. A conversation you left in Agent mode, with
+   * the console surface and the star field, coming back light and ordinary
+   * reads as the agent having been dismissed — and the page unmounts on every
+   * navigation, so page state could not tell you otherwise.
+   *
+   * It still resets to Chat when the conversation's newest loop is gone,
+   * because a terminal prompt addressed to nothing is a prompt that eats what
+   * is typed into it.
    */
-  const [composerMode, setComposerMode] = useState<ComposerMode>('chat');
+  const composerMode = conversationDraft.composerMode;
+  const setComposerMode = useCallback(
+    (mode: ComposerMode) => workGraphWorkspace.setComposerMode(activeChannel ?? '', mode),
+    [activeChannel, workGraphWorkspace.setComposerMode],
+  );
 
   /**
    * The loops this conversation started, from the platform's own day listing
@@ -2899,6 +2909,13 @@ function MessagesPageBody() {
     [channelLoops],
   );
   const instructableRunId = instructableLoop(channelLoops)?.runId;
+  /**
+   * Whether this conversation has a loop mid-flight — planning, starting or
+   * running. The backdrop reads it, not `instructableRunId`: "is anything
+   * working here" is a question about the conversation, and a loop still
+   * planning is working even though there is nothing yet to instruct.
+   */
+  const conversationWorking = useMemo(() => conversationIsWorking(channelLoops), [channelLoops]);
 
   useEffect(() => {
     if (composerMode === 'terminal' && !instructableRunId) setComposerMode('chat');
@@ -3742,10 +3759,10 @@ function MessagesPageBody() {
                   /* The chat column's backdrop is decided in ONE place, and
                      this is it: both halves of the column — the message list
                      and the composer it carries — are inside the wrapper, so
-                     the agreed dark particle surface for Agent and Terminal
-                     mode lands as a swap here rather than a hunt through this
-                     file. See ChatColumnSurface. */
-                  <ChatColumnSurface mode={composerMode} working={!!instructableRunId}>
+                     Agent and Terminal mode crossfade the WHOLE column onto
+                     the dark particle surface, not just the composer. See
+                     ChatColumnSurface. */
+                  <ChatColumnSurface mode={composerMode} working={conversationWorking}>
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and

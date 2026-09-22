@@ -36,6 +36,33 @@ describe('work graph workspace isolation', () => {
     expect(result.current.pendingReferences).toEqual([reference('new-draft')]);
   });
 
+  it('remembers the composer mode per conversation across a remount', () => {
+    const view = renderHook(useWorkGraphWorkspace, { wrapper: WorkGraphWorkspaceProvider });
+    expect(view.result.current.conversationState('general').composerMode).toBe('chat');
+
+    act(() => view.result.current.setComposerMode('general', 'agent'));
+    act(() => view.result.current.setComposerMode('peer-dm', 'terminal'));
+
+    // Each conversation keeps its own mode: leaving one in Agent and coming
+    // back to find it light again reads as the agent having been dismissed.
+    expect(view.result.current.conversationState('general').composerMode).toBe('agent');
+    expect(view.result.current.conversationState('peer-dm').composerMode).toBe('terminal');
+    expect(view.result.current.conversationState('unvisited').composerMode).toBe('chat');
+
+    // The page unmounts on every navigation; the store lives above the router.
+    view.rerender();
+    expect(view.result.current.conversationState('general').composerMode).toBe('agent');
+  });
+
+  it('leaves the rest of a conversation alone when only the mode changes', () => {
+    const { result } = renderHook(useWorkGraphWorkspace, { wrapper: WorkGraphWorkspaceProvider });
+    act(() => result.current.setReply('general', { messageId: 'm1', author: 'ada', text: 'quoted' }));
+    act(() => result.current.setComposerMode('general', 'agent'));
+
+    expect(result.current.conversationState('general').replyTo).toEqual({ messageId: 'm1', author: 'ada', text: 'quoted' });
+    expect(result.current.conversationState('general').composerMode).toBe('agent');
+  });
+
   it('keys views by viewer and organization while tolerating token refresh', () => {
     const original = workGraphCacheIdentity('me', token({ org_id: 'one', exp: 1 }));
     expect(workGraphCacheIdentity('me', token({ org_id: 'one', exp: 2 }))).toBe(original);
@@ -73,11 +100,11 @@ describe('work graph workspace isolation', () => {
     const first = { html: '<p><strong>Review</strong></p>', files: [new File(['deck'], 'review.pptx')] };
     const reply = { messageId: 'message-1', author: 'Ada', text: 'Thoughts?' };
     act(() => { result.current.updateDraft('general', first, undefined); result.current.setReply('general', reply); result.current.setSending('general', true); });
-    expect(result.current.conversationState('peer-dm')).toEqual({ sending: false, replyTo: null });
+    expect(result.current.conversationState('peer-dm')).toEqual({ sending: false, replyTo: null, composerMode: 'chat' });
     const next = { html: '<p>Another thought</p>', files: first.files };
     act(() => result.current.updateDraft('general', next, first));
     act(() => result.current.updateDraft('general', { html: '', files: [] }, first));
-    expect(result.current.conversationState('general')).toEqual({ draft: next, replyTo: reply, sending: true });
+    expect(result.current.conversationState('general')).toEqual({ draft: next, replyTo: reply, sending: true, composerMode: 'chat' });
     act(() => result.current.setReply('general', { ...reply, messageId: 'message-2' }));
     act(() => result.current.clearReply('general', reply));
     expect(result.current.conversationState('general').replyTo?.messageId).toBe('message-2');
