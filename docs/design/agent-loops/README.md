@@ -98,6 +98,18 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   meeting …" (run-anchored fallback), the `#general` conversation node, and the two earlier planning-killed
   loops as "Pipeline run · error" — see open items 13–16.
 
+- **Fifth run (22:05, image with the deck-step expansion `f0a94a5` and the run-cache fix `8f2b6e0`), instruction
+  carrying `[deck-fixture]`:** planner in ~60s → three nodes "Create and conduct platform meeting" (agent, `complete`,
+  4 iterations, 145.8k), "Draft slides for Create PowerPoint presentation" (agent, `budget` at 180.8k — the 90% guard
+  stopped it before a further task), "Render Create PowerPoint presentation (.pptx)" (`deck`, completed). `produced:
+  [{ documentId 22e8d126…, revisionId v1, slideCount 4 }]`; `GET /api/documents/22e8d126…/revisions` lists the
+  presentation with four slides; the `.pptx` downloaded as
+  `application/vnd.openxmlformats-officedocument.presentationml.presentation`, 71,924 bytes, a valid zip with
+  `ppt/slides/slide1..4.xml` (`evidence/loop-3ff85439-deck-v1-2026-09-21.pptx`), and the title slide's SVG served
+  (`evidence/loop-3ff85439-slide-title-2026-09-21.svg`). Run status `budget`, cost 0.0948. The graph closed the run
+  node as `completed` (budget = bound reached); a loop started from the app the same evening anchored on `#general`
+  with two members, while this API-started one still anchored on itself with one member and no `lines`.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -127,9 +139,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
-13. Graph: no per-step nodes and no `lines` telemetry reach the snapshot yet (effort members = 1); the
-    effort anchors on the run although the `#general` conversation node exists; planning-killed loops are
-    titled "Pipeline run"; a `budget`-ended run still reads `running` (in progress).
+13. Graph: API-started loops still project as one node with no step nodes and no `lines` (effort members = 1)
+    and anchor on the run although `#general` exists; app-started loops anchor on the conversation with two
+    members. Planning-killed loops are still titled "Pipeline run" in the live snapshot. `budget` now closes the run
+    node (fixed). Remaining part in progress.
 14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
     pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
     progress.
