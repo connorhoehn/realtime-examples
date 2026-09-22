@@ -96,14 +96,16 @@ function renderRow(
   const icon = TYPE_ICON[node.type] ?? '■';
   const canJump = kind !== 'removed' && !!onJump;
   return (
-    <button
+    <Button
       key={`${kind}-${row.node.id}`}
       type="button"
+      variant="ghost"
+      fullWidth
       disabled={!canJump}
       onClick={canJump ? () => onJump!(row.node.id) : undefined}
-      className={`flex w-full items-center gap-1.5 rounded-md border border-border bg-surface-panel px-2 py-1.5 text-left font-[inherit] text-xs text-text-primary ${
-        canJump ? 'cursor-pointer' : 'cursor-default'
-      } ${kind === 'removed' ? 'opacity-[0.85]' : ''}`}
+      className={`justify-start gap-1.5 rounded-md border border-border bg-surface-panel px-2 py-1.5 text-left text-xs font-normal text-text-primary ${
+        kind === 'removed' ? 'opacity-[0.85]' : ''
+      }`}
       data-testid={`diff-row-${kind}`}
     >
       <span className="text-sm">{icon}</span>
@@ -114,7 +116,7 @@ function renderRow(
       {kind === 'modified' && row.positionChanged ? (
         <Chip tone="warning" size="xs">moved</Chip>
       ) : null}
-    </button>
+    </Button>
   );
 }
 
