@@ -26,6 +26,7 @@ import { usePlaybackReactions } from '../hooks/usePlaybackReactions';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
 import { ComposeStatusChip } from '../components/recordings/ComposeStatusChip';
 import { isDmLobby } from '@connorhoehn/realtime-modules/call';
+import { recordingListLabel, recordingParticipants, type RecordingPerson } from '../lib/recordingLabel';
 import { AskTranscriptColumn } from '../components/recordings/AskTranscriptColumn';
 import { parseWorkGraphAskInRecordings } from '../chat/workGraphPanel';
 
@@ -96,43 +97,19 @@ function rowStatus(
   }
 }
 
-/** One row's people, as `{ id, name }`, names preferred over raw ids. */
-interface RecordingPerson {
-  id: string;
-  name: string;
-}
-
 /**
  * Who was in this recording, as displayable people.
  *
  * The API's `participants[]` is authoritative and carries display names.
  * The `dm:` lobby string is the LAST resort — it only ever held raw
  * userIds, so using it when names were available (which is what this page
- * did) is how "DM · dev-bob & dev-hank" and `dev-e2e-bob-uo0cpk` chips
- * reached the screen.
+ * used to do on its own) is how "DM · dev-bob & dev-hank" and
+ * `dev-e2e-bob-uo0cpk` chips reached the screen. Shared with the deck
+ * editor's transcript picker (`deckApi.ts`) so both surfaces name the same
+ * call the same way — see `lib/recordingLabel.ts`.
  */
 function peopleOf(r: RecordingSummary | null): RecordingPerson[] {
-  if (!r) return [];
-  const named = (r.participants ?? []).filter((p) => p?.userId);
-  if (named.length > 0) {
-    return named.map((p) => ({ id: p.userId, name: p.displayName || p.userId }));
-  }
-  return deriveDmParticipantIds(r.lobbyName).map((id) => ({ id, name: id }));
-}
-
-/**
- * `dm:userA:userB` → ['userA', 'userB']. Fallback only, for rows written
- * before the API denormalized identities onto the fan-out index. Returns
- * [] for non-DM lobbies (room:, doc:, global, etc.) — and also for hashed
- * `dmg:` groups, which ARE DMs but whose members the name cannot reveal. Use
- * isDmLobby, never a non-empty result here, to ask whether a lobby is a DM.
- */
-function deriveDmParticipantIds(lobbyName: string): string[] {
-  if (!lobbyName || !lobbyName.startsWith('dm:')) return [];
-  return lobbyName
-    .slice(3)
-    .split(':')
-    .filter((s) => s.length > 0);
+  return r ? recordingParticipants(r) : [];
 }
 
 /** Sortable start instant; 0 when the row has none we can read. */
@@ -488,23 +465,10 @@ export function RecordingsPage() {
    * Friendly label for the list row. DMs get "DM · Bob Martinez & Hank
    * Hill" — display names when the API knows them, raw ids only when it
    * doesn't; rooms get "#slug"; everything else (doc:, global hangouts)
-   * shows the raw lobby name.
+   * shows the raw lobby name. Shared with the deck editor's transcript
+   * picker via `lib/recordingLabel.ts` so both surfaces agree.
    */
-  const labelFor = (r: RecordingSummary): string => {
-    const lobbyName = r.lobbyName;
-    if (!lobbyName) return '—';
-    if (isDmLobby(lobbyName)) {
-      const names = peopleOf(r).map((p) => p.name);
-      if (names.length === 2) return `DM · ${names[0]} & ${names[1]}`;
-      // "1 person", not "1 people" — a ghost row with a single known
-      // participant used to render "DM · 1 people".
-      if (names.length === 1) return `DM · ${names[0]}`;
-      if (names.length > 2) return `DM · ${names.length} people`;
-      return 'DM';
-    }
-    if (lobbyName.startsWith('room:')) return `#${lobbyName.slice(5)}`;
-    return lobbyName;
-  };
+  const labelFor = recordingListLabel;
 
   const listShape: RecordingListItem[] = useMemo(() => {
     const seen = new Map<string, RecordingSummary>();

@@ -113,13 +113,18 @@ describe('useDeckRecordings — offers only what the generator can read', () => 
   it('drops a recording whose transcript is not ready', async () => {
     fetchMock.mockResolvedValueOnce(jsonResponse({
       items: [
-        { recordingId: 'r1', lobbyName: 'Planning sync', transcriptStatus: 'ready', startedAt: '2026-09-22T12:30:00Z' },
-        { recordingId: 'r2', lobbyName: 'Still transcribing', transcriptStatus: 'processing' },
+        { recordingId: 'r1', lobbyName: 'room:planning-sync', transcriptStatus: 'ready', startedAt: '2026-09-22T12:30:00Z' },
+        { recordingId: 'r2', lobbyName: 'room:still-transcribing', transcriptStatus: 'processing' },
       ],
     }));
     const { result } = renderHook(() => useDeckRecordings('tok'));
     await waitFor(() => expect(result.current).toHaveLength(1));
-    expect(result.current[0]).toMatchObject({ id: 'r1', title: 'Planning sync', kind: 'transcript' });
+    expect(result.current[0]?.id).toBe('r1');
+    expect(result.current[0]?.kind).toBe('transcript');
+    // The full label — "#planning-sync · Sep 22, <local time>" — is pinned
+    // by src/lib/__tests__/recordingLabel.test.ts; here just the room part,
+    // to stay independent of the runner's timezone.
+    expect(result.current[0]?.title).toMatch(/^#planning-sync( ·|$)/);
   });
 
   it('makes no call and offers nothing without a token', () => {

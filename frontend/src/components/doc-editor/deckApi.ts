@@ -28,6 +28,7 @@ import type { DeckSpec, NewDocumentModalProps, PresentationPreview } from '@conn
  */
 export type DeckSourceOption = NonNullable<NewDocumentModalProps['recordings']>[number];
 import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { recordingPickerLabel, toRecordingPickerRow } from '../../lib/recordingLabel';
 
 /** One rendered slide, as `POST /api/deck/preview` returns it. */
 export interface DeckPreviewSlide {
@@ -236,25 +237,6 @@ export function useDeckPreview(
  * An empty answer is an empty picker, not a fabricated one: what this list
  * does NOT contain is a recording the person cannot open.
  */
-/**
- * A human label for a recording row, from its own participants.
- *
- * The row itself carries no meeting title — `lobbyName` is the wire id
- * (`dm:dev-connor:dev-frank`), never something a person wrote — so the label
- * is built from who was on the call, same as the `/deck --from transcript`
- * chat picker names its rows. `personId`, when given, is left out of the
- * name so a DM with yourself reads as the other person, not as your own name.
- */
-function recordingTitle(item: Record<string, unknown>, personId?: string): string {
-  const participants = Array.isArray(item.participants) ? item.participants as Array<Record<string, unknown>> : [];
-  const names = participants
-    .filter((p) => !personId || p.userId !== personId)
-    .map((p) => (typeof p.displayName === 'string' && p.displayName) || (typeof p.userId === 'string' ? p.userId : undefined))
-    .filter((name): name is string => !!name);
-  if (names.length > 0) return names.join(', ');
-  return String(item.lobbyName ?? 'Recording');
-}
-
 export function useDeckRecordings(idToken: string | null, enabled = true, personId?: string): DeckSourceOption[] {
   const [recordings, setRecordings] = useState<DeckSourceOption[]>([]);
 
@@ -273,16 +255,11 @@ export function useDeckRecordings(idToken: string | null, enabled = true, person
         if (!live) return;
         setRecordings((body.items ?? [])
           .filter((item) => item.transcriptStatus === undefined || item.transcriptStatus === 'ready')
-          .map((item) => {
-            const id = String(item.recordingId ?? '');
-            const started = typeof item.startedAt === 'string' ? new Date(item.startedAt) : null;
-            return {
-              id,
-              title: recordingTitle(item, personId),
-              kind: 'transcript' as const,
-              ...(started && !Number.isNaN(started.getTime()) ? { subtitle: started.toLocaleString() } : {}),
-            };
-          })
+          .map((item) => ({
+            id: String(item.recordingId ?? ''),
+            title: recordingPickerLabel(toRecordingPickerRow(item), personId),
+            kind: 'transcript' as const,
+          }))
           .filter((item) => !!item.id));
       } catch {
         // No recordings to offer is a real answer; the picker says so itself.
