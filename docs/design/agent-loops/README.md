@@ -243,6 +243,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   with five members. Left: merged efforts of older loops take a step's title, and the produced document / workspace
   nodes are not yet members (handed out as the final projection nits).
 
+- **Loop `ccdd649b` pass 3 (01:55):** zero inline styles across `work-graph/`, `components/social/`, `chat/commands/`,
+  `MessagesPage.tsx`; all four panes render; the artifact pane lists v1 | v2 | v3 | v4 · Generating (a v3 was appended
+  tonight by live editor testing on the seeded doc) and still shows "Preview unavailable" for its slides with empty
+  console errors — the host-side preview fetch is the one visible defect on the ppt card (in the running host round).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
