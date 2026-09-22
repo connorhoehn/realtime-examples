@@ -5,8 +5,23 @@
 // cursor service (mode: 'text').
 // Renders colored line cursors and semi-transparent selection highlights for
 // remote cursors that have metadata.mode === 'text'.
+//
+// Migrated to ui-components' Card composite + Tailwind token classes (repo
+// CLAUDE.md frontend rule). The contenteditable surface itself has no
+// library equivalent — ui-components does not export a text-cursor overlay
+// or a contenteditable primitive, and the caret/selection math below relies
+// on Range measurements against real text nodes, which a `<textarea>` can't
+// provide (its content isn't addressable DOM text). It stays a plain div.
+// Per-cursor caret top/left/height, selection box position/size, and label
+// background color are genuinely dynamic (identityToColor + live DOM
+// measurement), so — following the CanvasCursorBoard/TableCursorGrid
+// precedent (3a9d533e, bfa473b9) — they flow through CSS custom properties
+// (`--text-cursor-*` in index.css) rather than `style={{}}` literals. The
+// local "You" label is a fixed, non-dynamic value, so it's a Chip
+// (tone="info", matching TableCursorGrid's local highlight).
 
 import { useRef, useState, useCallback } from 'react';
+import { Card, Chip } from '@connorhoehn/ui-components';
 import type { RemoteCursor, TextSelectionData } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 
@@ -115,6 +130,10 @@ interface TextCursorEditorProps {
 const INITIAL_TEXT =
   'This is a shared document. Click here to set your cursor position. Select text to broadcast a selection range.';
 
+// Container padding, in px — folded into the CSS-custom-property coordinate
+// math below (matches the original inline `padding: 12`).
+const CONTAINER_PADDING = 12;
+
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
@@ -168,18 +187,10 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
   const editable = editableEl;
 
   return (
-    <div
+    <Card
       ref={containerRef}
-      style={{
-        position: 'relative',
-        border: '1px solid var(--color-border)',
-        borderRadius: 4,
-        minHeight: 120,
-        padding: 12,
-        fontFamily: 'monospace',
-        fontSize: 14,
-        lineHeight: 1.6,
-      }}
+      padding="none"
+      className="relative rounded min-h-[120px] p-3 font-mono text-sm leading-[1.6] overflow-visible"
     >
       {/* Contenteditable document */}
       <div
@@ -188,13 +199,7 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
         suppressContentEditableWarning
         onClick={handleInteraction}
         onKeyUp={handleInteraction}
-        style={{
-          outline: 'none',
-          minHeight: 80,
-          whiteSpace: 'pre-wrap',
-          wordBreak: 'break-word',
-          color: 'var(--color-text-primary)',
-        }}
+        className="outline-none min-h-[80px] whitespace-pre-wrap break-words text-text-primary"
       >
         {INITIAL_TEXT}
       </div>
@@ -203,37 +208,18 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
       {editable &&
         textCursors.map(({ cursor, position, color, initials }) => {
           const coords = getTextCoordinates(editable, position);
+          const cursorVars = {
+            '--text-cursor-top': `${coords.top + CONTAINER_PADDING}px`,
+            '--text-cursor-left': `${coords.left + CONTAINER_PADDING}px`,
+            '--text-cursor-height': `${coords.height}px`,
+            '--text-cursor-color': color,
+          } as React.CSSProperties;
           return (
-            <div key={cursor.clientId} style={{ pointerEvents: 'none' }}>
+            <div key={cursor.clientId} className="pointer-events-none" style={cursorVars}>
               {/* Blinking caret line */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: coords.top + 12, // offset for container padding
-                  left: coords.left + 12,
-                  width: 2,
-                  height: coords.height,
-                  background: color,
-                  zIndex: 10,
-                  pointerEvents: 'none',
-                }}
-              />
+              <div className="text-cursor-caret absolute z-10 pointer-events-none" />
               {/* Initials label above cursor */}
-              <div
-                style={{
-                  position: 'absolute',
-                  top: coords.top + 12 - 14,
-                  left: coords.left + 12,
-                  fontSize: 10,
-                  background: color,
-                  color: 'white',
-                  padding: '1px 3px',
-                  borderRadius: 2,
-                  zIndex: 11,
-                  pointerEvents: 'none',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <div className="text-cursor-label absolute z-[11] text-[10px] text-white px-[3px] py-px rounded-[2px] whitespace-nowrap pointer-events-none">
                 {initials}
               </div>
             </div>
@@ -245,42 +231,24 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
         const pos = localCursor.position as { position?: number };
         if (pos.position == null) return null;
         const coords = getTextCoordinates(editable, pos.position);
+        const cursorVars = {
+          '--text-cursor-top': `${coords.top + CONTAINER_PADDING}px`,
+          '--text-cursor-left': `${coords.left + CONTAINER_PADDING}px`,
+          '--text-cursor-height': `${coords.height}px`,
+        } as React.CSSProperties;
         return (
-          <div style={{ pointerEvents: 'none' }}>
+          <div className="pointer-events-none" style={cursorVars}>
             {/* Local caret line (dashed) */}
-            <div
-              style={{
-                position: 'absolute',
-                top: coords.top + 12,
-                left: coords.left + 12,
-                width: 2,
-                height: coords.height,
-                background: '#3b82f6',
-                zIndex: 10,
-                pointerEvents: 'none',
-                opacity: 0.7,
-                borderRight: '1px dashed #3b82f6',
-              }}
-            />
+            <div className="text-cursor-caret-local absolute z-10 pointer-events-none opacity-70" />
             {/* "You" label */}
-            <div
-              style={{
-                position: 'absolute',
-                top: coords.top + 12 - 14,
-                left: coords.left + 12,
-                fontSize: 10,
-                background: '#3b82f6',
-                color: 'white',
-                padding: '1px 3px',
-                borderRadius: 2,
-                zIndex: 11,
-                pointerEvents: 'none',
-                whiteSpace: 'nowrap',
-                opacity: 0.8,
-              }}
+            <Chip
+              solid
+              tone="info"
+              size="xs"
+              className="text-cursor-caret-local-label absolute z-[11] whitespace-nowrap pointer-events-none opacity-80"
             >
               You
-            </div>
+            </Chip>
           </div>
         );
       })()}
@@ -292,27 +260,26 @@ export function TextCursorEditor({ cursors, localCursor, onPositionChange }: Tex
           const endCoords = getTextCoordinates(editable, end);
           // Render a simple highlight box spanning from start to end.
           // For multi-line selections this is approximate (single bounding box).
-          const top = Math.min(startCoords.top, endCoords.top) + 12;
-          const left = startCoords.left + 12;
-          const right = endCoords.left + 12;
+          const top = Math.min(startCoords.top, endCoords.top) + CONTAINER_PADDING;
+          const left = startCoords.left + CONTAINER_PADDING;
+          const right = endCoords.left + CONTAINER_PADDING;
           const width = Math.max(right - left, 4);
           const height = Math.max(startCoords.height, endCoords.height);
+          const selectionVars = {
+            '--text-cursor-sel-top': `${top}px`,
+            '--text-cursor-sel-left': `${left}px`,
+            '--text-cursor-sel-width': `${width}px`,
+            '--text-cursor-sel-height': `${height}px`,
+            '--text-cursor-sel-color': color,
+          } as React.CSSProperties;
           return (
             <div
               key={`sel-${cursor.clientId}`}
-              style={{
-                position: 'absolute',
-                top,
-                left,
-                width,
-                height,
-                background: `${color}40`,
-                zIndex: 5,
-                pointerEvents: 'none',
-              }}
+              className="text-cursor-selection absolute z-[5] pointer-events-none"
+              style={selectionVars}
             />
           );
         })}
-    </div>
+    </Card>
   );
 }

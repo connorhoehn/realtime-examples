@@ -319,3 +319,49 @@ body {
   left: var(--cell-cursor-offset, 0px);
   z-index: var(--cell-cursor-badge-z, 20);
 }
+
+/* ===========================================================================
+   TextCursorEditor — per-cursor caret line, label and selection highlight
+
+   Caret top/left/height come from a live TreeWalker/Range measurement
+   against the contenteditable surface's real text nodes (recomputed per
+   render), and label/selection color comes from identityToColor. Both are
+   genuinely dynamic, so — same CSS-custom-property pattern as
+   CanvasCursorBoard/TableCursorGrid above — they flow through
+   `--text-cursor-*` rather than a `style={{}}` layout literal.
+   =========================================================================== */
+.text-cursor-caret {
+  top: var(--text-cursor-top, 0px);
+  left: var(--text-cursor-left, 0px);
+  width: 2px;
+  height: var(--text-cursor-height, 18px);
+  background: var(--text-cursor-color, var(--color-info));
+}
+
+.text-cursor-label {
+  top: calc(var(--text-cursor-top, 0px) - 14px);
+  left: var(--text-cursor-left, 0px);
+  background: var(--text-cursor-color, var(--color-info));
+}
+
+.text-cursor-caret-local {
+  top: var(--text-cursor-top, 0px);
+  left: var(--text-cursor-left, 0px);
+  width: 2px;
+  height: var(--text-cursor-height, 18px);
+  background: var(--color-info);
+  border-right: 1px dashed var(--color-info);
+}
+
+.text-cursor-caret-local-label {
+  top: calc(var(--text-cursor-top, 0px) - 14px);
+  left: var(--text-cursor-left, 0px);
+}
+
+.text-cursor-selection {
+  top: var(--text-cursor-sel-top, 0px);
+  left: var(--text-cursor-sel-left, 0px);
+  width: var(--text-cursor-sel-width, 4px);
+  height: var(--text-cursor-sel-height, 18px);
+  background: color-mix(in srgb, var(--text-cursor-sel-color, var(--color-info)) 25%, transparent);
+}
