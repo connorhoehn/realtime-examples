@@ -31,7 +31,7 @@ node detailed nodes so they work; ui-components backs all UI, no hand rolling"; 
 ppt detail card in the activity node view actually works; a skill that builds a representative deck from
 mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
 
-## State at 2026-09-22 08:45 (read this first)
+## State at 2026-09-22 09:30 (read this first)
 
 Working in the real app, from real backend data: `/agent …` from the composer → 202 in under a second →
 planner (three to four real steps, honest fallback with the actual reason when the mounted `claude`
@@ -58,8 +58,10 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Last nits in flight: loop-created meetings should join the loop's frame instead of anchoring their
-own, and their detail lines (start time, attendees) are empty. Open: the `.pptx` bytes are VM-local under Tilt (item 16);
+Verified 09:25: the room a loop creates sits inside the run-titled frame ("Agent loop · create a
+meeting …", 11 members: run, steps, workspace, agenda page, deck, room) with its card reading
+"02:00 · 30 min · No calendar invite". No open defects at this checkpoint; the hourly loops keep
+auditing and the remaining ideas are listed under "Open". Open: the `.pptx` bytes are VM-local under Tilt (item 16);
 meeting/agenda skills do not exist on the fleet (item 6). Standing hourly loops keep auditing.
 
 ## Shape of the vertical
@@ -383,6 +385,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (200, 1.2 KB), `/file` (200, 71,924 B `.pptx` from the DDB mirror), `/slides/title.svg` (200) — so the editable
   presentation type works for generated decks, not only the seeded one.
 
+- **Twenty-second run (09:25, image with `1681fb5`):** the loop's room "Conduct platform team meeting" is a member of
+  the run-titled effort (11 members) with lines "02:00 · 30 min" / "No calendar invite"; rooms created before the fix
+  keep their own frames and age out with the day. Item 28 closed.
 - **Twenty-first run (09:05, image with `31022eb`):** `meeting:create:s1` → the room's card now reads
   "02:00 · 30 min" / "No calendar invite" and the room joins a frame with the loop's steps — but that frame took a
   step's title ("Create PPT from meeting and board work") and the run-titled effort lists the loop without the room
@@ -446,8 +451,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`81af68e`: carried now, honest fallbacks) and the summary now enumerates the generated nodes with errors
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
-28. When a produced room folds into a frame, the frame is named after a step and the run-titled effort does not
-    receive the room — fold into the run's effort and keep the run's title (in progress).
+28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
