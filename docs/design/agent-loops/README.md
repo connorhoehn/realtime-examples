@@ -152,6 +152,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   project one node with `members: 1`, no `lines`, `fresh: true` — the consumer denies a step event
   (`work-graph-projection-v1 … Work graph event denied: invalid-payload`), under investigation (open item 13).
 
+- **22:50 — the demo artifact card is real:** Connor's v2 snapshot lists the Sprint review artifact with `v1` (6 slide
+  anchors) and `v2` (7 anchors), `pending v3 · generating`, and a Transcript source, all from the `--decks` seed's
+  generated revisions (per-slide preview handles verified below).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
