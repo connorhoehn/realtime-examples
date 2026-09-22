@@ -542,9 +542,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `ActivityPanel.tsx`, `TableCursorGrid.tsx`; `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`),
-    `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx` (`b15b694e`), `TransformConfig.tsx` (`868d2906`),
-    `canvas/ErrorOverlay.tsx` (`a4c49425`), `canvas/PipelineOverview.tsx` (`62211521`) done — 36 files. `d5af8269` raised
+    `doc-editor/SectionComments.tsx`, `doc-editor/SectionBlock.tsx`, `nodes/RetryPolicyEditor.tsx`, `ErrorPanel.tsx`;
+    `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
+    (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
+    `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
+    done — 38 files; 259 inline styles before the last four. Library gap added to the 2.352.0 batch: the library's own
+    `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
+    override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
     the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
