@@ -146,6 +146,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   collapsed to 0px (`OwnerWorkGraphControls` without `shrink-0`), and every deck page resolved the cover instead of
   the selected slide.
 
+- **Sixth run (22:39, image with declared artifacts, the revision union and the run-cache fix):** `POST /api/deck/preview`
+  live (200); loop with `[deck-fixture]` → three nodes, deck rendered (`produced: [{ 9d9fff04…, v1, 4 slides }]`,
+  revision `sources[]` and `hasSpec` present). Graph: the run node closes on `budget`, but API-started loops still
+  project one node with `members: 1`, no `lines`, `fresh: true` — the consumer denies a step event
+  (`work-graph-projection-v1 … Work graph event denied: invalid-payload`), under investigation (open item 13).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
