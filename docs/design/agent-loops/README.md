@@ -137,6 +137,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | a produced anchor folds into the effort that produced it (a loop-created room no longer anchors its own); the `produced` edge to a room now resolves (the step had declared `meeting:<id>` while the source projects the bare room id); meeting cards read `scheduledFor`/duration/attendees from the room ("18:00 · 30 min", "No calendar invite"), never as `startedAt` | `31022eb` |
 | platform-api | a produced room folds into the effort framing the producing step's RUN, and naming runs after every fold (the run wins whenever the frame holds one; steps and produced things never name a frame with a run) | `1681fb5` |
 | realtime-examples `frontend/` | `PipelineRunsPanel.tsx` migrated off inline styles (64 → 0; 1138 → 730 lines) onto `Button`, `IconButton`, `Card`, `Stack`/`Inline`, `StatusPill`, `Tabs`/`TabPanel`, `Checkbox`, `SectionLabel`, `EmptyState`; two documented non-mappings (a sidebar-filling root, a native `<details>` disclosure) | `5d465595` |
+| realtime-examples `frontend/` | `PipelineRunDiff.tsx` migrated off inline styles (63 → 0) onto `CollapsibleSection`, `StatusPill`, `Card`, `Table*`, `Stack`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; no missing primitives | `ee91414c` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -418,6 +419,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   no-bytes copy (open item 31, fix in progress: 404 keeps that copy, network failures say "Preview could not be
   loaded" with Retry).
 
+- **Loop `72b7b81c` pass 6 (11:10):** the 22nd's demo deck cites both explorer documents — the artifact pane's
+  "Sources used" lists "Transcript · Meeting transcript" and "Project documents" (the Release plan) — so the
+  "sources = the documents page explorer" goal holds on real seeded data; the Project documents row lacks its
+  `<type> · Revision n` meta (open item 32).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -489,6 +495,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     is by design (`.env`), which is why forward flaps show as browser connection errors.
 31. ~~Pane labelled a failed fetch as "no longer stored"~~ — closed (`6b8c0e3f`): 404 keeps that copy; network
     failures say "Preview could not be loaded." with Retry.
+32. The artifact pane's "Project documents" source row shows no meta (`<type> · Revision n · folder`) although the
+    explorer enrichment exists — the enrichment does not match this row's id (in progress).
+33. ui-components carries stray vendored copies of the host's pipeline pages (`src/components/pipelines/PipelineRunDiff.tsx`,
+    `DiffStepTable.tsx`, `DiffOutputViewer.tsx`, `PipelineRunComparePage.tsx`, localStorage-only) — cruft from an earlier
+    mis-scoped migration; remove once nothing imports them.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
