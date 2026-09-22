@@ -17,7 +17,7 @@
 // too narrow to read as a graph.
 
 import { useMemo } from 'react';
-import type { CSSProperties } from 'react';
+import { Chip, EmptyState, SectionLabel, type ChipTone } from '@connorhoehn/ui-components';
 
 import type {
   PipelineDefinition,
@@ -25,77 +25,18 @@ import type {
   TriggerNodeData,
   ValidationIssue,
 } from '../../../types/pipeline';
-import { chipStyle, colors } from '../../../constants/styles';
 import { metaFor } from '../nodes/typeMeta';
 import { topologicalNodeOrder } from './topologicalNodeOrder';
 
 // ---------------------------------------------------------------------------
-// Styles
+// Row styling — a plain, full-width, left-aligned button. Not a match for
+// any ui-components list-item composite: every row here mixes an ordinal, an
+// icon, a two-line label and an optional trailing chip, which is exactly the
+// bespoke shape ConfigPanel's own run rows hand-roll for the same reason.
 // ---------------------------------------------------------------------------
 
-const wrapStyle: CSSProperties = {
-  padding: '16px 14px 24px',
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 20,
-  overflowY: 'auto',
-  height: '100%',
-  boxSizing: 'border-box',
-};
-
-const sectionLabelStyle: CSSProperties = {
-  fontSize: 10,
-  fontWeight: 700,
-  letterSpacing: '0.08em',
-  textTransform: 'uppercase',
-  color: colors.textTertiaryStrong,
-  margin: '0 0 8px',
-};
-
-const titleStyle: CSSProperties = {
-  fontSize: 15,
-  fontWeight: 650,
-  color: colors.textPrimary,
-  margin: 0,
-  lineHeight: 1.3,
-};
-
-const subtitleStyle: CSSProperties = {
-  fontSize: 12,
-  color: colors.textSecondary,
-  margin: '6px 0 0',
-  lineHeight: 1.5,
-};
-
-const rowStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'flex-start',
-  gap: 8,
-  width: '100%',
-  padding: '7px 8px',
-  border: '1px solid transparent',
-  borderRadius: 6,
-  background: 'transparent',
-  font: 'inherit',
-  fontSize: 12,
-  color: colors.textPrimary,
-  textAlign: 'left',
-  cursor: 'pointer',
-};
-
-const ordinalStyle: CSSProperties = {
-  minWidth: 16,
-  fontSize: 10,
-  fontVariantNumeric: 'tabular-nums',
-  color: colors.textTertiaryStrong,
-  paddingTop: 2,
-};
-
-const emptyStyle: CSSProperties = {
-  fontSize: 12,
-  color: colors.textSecondary,
-  margin: 0,
-};
+const ROW_CLASS =
+  'flex w-full items-start gap-2 rounded-md border border-transparent px-2 py-1.5 text-left font-[inherit] text-xs text-text-primary cursor-pointer hover:bg-surface-hover disabled:cursor-default disabled:hover:bg-transparent';
 
 // ---------------------------------------------------------------------------
 // Trigger copy
@@ -129,19 +70,6 @@ const emptyStyle: CSSProperties = {
  * definition that uses it, and it does not have to happen before the rail
  * stops making things up.
  */
-/** The "if true" / "on failure" tag beside a step that sits on a branch. */
-const branchTagStyle: CSSProperties = {
-  marginLeft: 6,
-  padding: '1px 6px',
-  borderRadius: 999,
-  border: `1px solid ${colors.border}`,
-  background: colors.surfacePanel,
-  color: colors.textSecondary,
-  fontSize: 10,
-  fontWeight: 600,
-  whiteSpace: 'nowrap',
-};
-
 /**
  * The second line of a step row: what tells this step apart from the next one
  * of the same kind.
@@ -188,7 +116,7 @@ export function groupIssues(issues: ValidationIssue[]): GroupedIssue[] {
       out.push({ code: issue.code, severity, message: issue.message, nodeIds: issue.nodeId ? [issue.nodeId] : [] });
       continue;
     }
-    const key = `${issue.code}\u0000${issue.message}`;
+    const key = `${issue.code} ${issue.message}`;
     const existing = byCode.get(key);
     if (existing) {
       if (issue.nodeId) existing.nodeIds.push(issue.nodeId);
@@ -202,6 +130,12 @@ export function groupIssues(issues: ValidationIssue[]): GroupedIssue[] {
     out.push(group);
   }
   return out;
+}
+
+// Severity → Chip tone, shared by the step-row issue badge and the issue
+// list's leading glyph.
+function severityTone(severity: 'error' | 'warning'): ChipTone {
+  return severity === 'error' ? 'danger' : 'warning';
 }
 
 function subtitleFor(node: PipelineNode): string {
@@ -322,8 +256,8 @@ export default function PipelineOverview({
 
   if (!definition) {
     return (
-      <div style={wrapStyle}>
-        <p style={emptyStyle}>No pipeline loaded.</p>
+      <div className="box-border h-full overflow-y-auto px-3.5 pb-6 pt-4" data-testid="pipeline-overview">
+        <EmptyState size="sm" title="No pipeline loaded." />
       </div>
     );
   }
@@ -335,10 +269,15 @@ export default function PipelineOverview({
   const warnings = issues.filter((i) => i.severity === 'warning');
 
   return (
-    <div style={wrapStyle} data-testid="pipeline-overview">
+    <div
+      className="box-border flex h-full flex-col gap-5 overflow-y-auto px-3.5 pb-6 pt-4"
+      data-testid="pipeline-overview"
+    >
       <header>
-        <h2 style={titleStyle}>{definition.name}</h2>
-        <p style={subtitleStyle}>
+        <h2 className="m-0 text-[15px] font-[650] leading-[1.3] text-text-primary">
+          {definition.name}
+        </h2>
+        <p className="m-0 mt-1.5 text-xs leading-[1.5] text-text-secondary">
           {`v${definition.version} · ${definition.status} · `}
           {stepCount === 1 ? '1 step' : `${stepCount} steps`}
           {definition.edges.length === 0 && stepCount > 0 ? ' · not wired up' : ''}
@@ -346,11 +285,13 @@ export default function PipelineOverview({
       </header>
 
       <section>
-        <p style={sectionLabelStyle}>Starts</p>
+        <SectionLabel as="div" className="mb-2 text-[10px]">
+          Starts
+        </SectionLabel>
         {trigger ? (
           <button
             type="button"
-            style={rowStyle}
+            className={ROW_CLASS}
             onClick={() => onSelectNode(trigger.id)}
             data-testid="overview-trigger"
           >
@@ -358,16 +299,18 @@ export default function PipelineOverview({
             <span>{describeTrigger(trigger)}</span>
           </button>
         ) : (
-          <p style={emptyStyle}>{describeTrigger(undefined)}</p>
+          <p className="m-0 text-xs text-text-secondary">{describeTrigger(undefined)}</p>
         )}
       </section>
 
       <section>
-        <p style={sectionLabelStyle}>Steps in order</p>
+        <SectionLabel as="div" className="mb-2 text-[10px]">
+          Steps in order
+        </SectionLabel>
         {ordered.length === 0 ? (
-          <p style={emptyStyle}>This pipeline has no steps yet.</p>
+          <EmptyState size="sm" title="This pipeline has no steps yet." />
         ) : (
-          <ol style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          <ol className="m-0 list-none p-0">
             {ordered.map((id, index) => {
               const node = nodeById.get(id);
               if (!node) return null;
@@ -378,43 +321,38 @@ export default function PipelineOverview({
                 <li key={id}>
                   <button
                     type="button"
-                    style={rowStyle}
+                    className={ROW_CLASS}
                     onClick={() => onSelectNode(id)}
                     data-testid={`overview-step-${id}`}
                   >
-                    <span style={ordinalStyle}>{index + 1}</span>
+                    <span className="min-w-4 pt-0.5 text-[10px] tabular-nums text-text-secondary">
+                      {index + 1}
+                    </span>
                     <span aria-hidden="true">{meta.icon}</span>
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'block', fontWeight: 550 }}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-[550]">
                         {meta.name}
                         {branch ? (
                           // Says this step is a SIDE of the one that branched,
                           // not the step after it.
-                          <span style={branchTagStyle} data-testid={`overview-branch-${id}`}>
+                          <Chip
+                            tone="neutral"
+                            size="xs"
+                            className="ml-1.5"
+                            data-testid={`overview-branch-${id}`}
+                          >
                             {branch}
-                          </span>
+                          </Chip>
                         ) : null}
                       </span>
-                      <span
-                        style={{
-                          display: 'block',
-                          color: colors.textSecondary,
-                          fontSize: 11,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
+                      <span className="block truncate text-[11px] text-text-secondary">
                         {subtitleFor(node)}
                       </span>
                     </span>
                     {issueHere ? (
-                      <span
-                        style={chipStyle(issueHere.severity === 'error' ? 'danger' : 'warning')}
-                        title={issueHere.message}
-                      >
+                      <Chip tone={severityTone(issueHere.severity)} size="xs" title={issueHere.message}>
                         {issueHere.severity === 'error' ? '✗' : '⚠'}
-                      </span>
+                      </Chip>
                     ) : null}
                   </button>
                 </li>
@@ -426,31 +364,25 @@ export default function PipelineOverview({
 
       {issues.length > 0 ? (
         <section>
-          <p style={sectionLabelStyle}>
+          <SectionLabel as="div" className="mb-2 text-[10px]">
             {errors.length > 0 ? 'Blocking publish' : 'Worth a look'}
-          </p>
-          <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
+          </SectionLabel>
+          <ul className="m-0 list-none p-0">
             {groupIssues([...errors, ...warnings]).map((issue, i) => (
               <li key={`${issue.code}-${issue.nodeIds[0] ?? i}`}>
                 <button
                   type="button"
-                  style={rowStyle}
+                  className={ROW_CLASS}
                   disabled={issue.nodeIds.length === 0}
                   onClick={() => issue.nodeIds[0] && onSelectNode(issue.nodeIds[0])}
                   data-testid={`overview-issue-${issue.code}`}
                 >
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      color:
-                        issue.severity === 'error' ? colors.state.failed : colors.state.awaiting,
-                    }}
-                  >
+                  <Chip tone={severityTone(issue.severity)} size="xs">
                     {issue.severity === 'error' ? '✗' : '⚠'}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0 }}>
+                  </Chip>
+                  <span className="min-w-0 flex-1">
                     {issue.nodeIds.length > 0 ? (
-                      <span style={{ display: 'block', fontWeight: 550 }}>
+                      <span className="block font-[550]">
                         {issue.nodeIds
                           .map((n) => {
                             const found = nodeById.get(n);
@@ -460,15 +392,13 @@ export default function PipelineOverview({
                           // a grouped warning immediately raises.
                           .join(', ')}
                         {issue.nodeIds.length > 1 ? (
-                          <span style={{ color: colors.textSecondary, fontWeight: 400 }}>
+                          <span className="font-normal text-text-secondary">
                             {` — ${issue.nodeIds.length} steps`}
                           </span>
                         ) : null}
                       </span>
                     ) : null}
-                    <span style={{ display: 'block', color: colors.textSecondary, fontSize: 11 }}>
-                      {issue.message}
-                    </span>
+                    <span className="block text-[11px] text-text-secondary">{issue.message}</span>
                   </span>
                 </button>
               </li>
