@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 05:45: ui-components **2.353.0** (`a5433198…`, dist/index.js `6a5eb678…`),
+Pins as of 2026-09-22 06:15: ui-components **2.354.1** (`0adbf9ed…`, dist/index.js `ed2b853c…`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth.
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
 missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
@@ -551,8 +551,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `PaletteRail` → `Stack`/`IconButton`/`Tooltip`, `NodeSummary` → `Card`/`Chip`/`Prose`); that pass also found the
     quick-insert popover could never open by double-click (React Flow's d3-zoom dblclick listener stops propagation
     before the wrapper hears it) — fixed with `zoomOnDoubleClick={false}`; honest `style={` count 46 at 08:20 → at
-    08:55 only `MyMentionsPanel` 17 + `UserPicker` 9 (both mid-rewrite in the shared-swap agent's tree), `Panel` 6
-    (2.354.0 re-pin), `CommentThread` 1, and eight sanctioned custom-property uses remain after `TagEditor` →
+    09:10 only `UserPicker` 9, `Panel` 6 (2.354.0 re-pin), `CommentThread` 1, and eight sanctioned custom-property
+    uses remain. Shared swaps landed: `ConfirmDialog`/`Banner` deleted (`9fd13c7e`, `919a19e8`), `CodeEditor` deleted
+    for the library's (`9ea07bbd`, six node configs repointed), `MyMentionsPanel` onto `Tabs`/`Avatar`/`Chip`/`StatusDot`
+    (`fd1d22dc`). `UserPicker` stays: the library's resolves presence candidates by per-tab `clientId` instead of
+    `metadata.userId` (reload changes it, two tabs double-count one person) — 2.355.0 ports the host's identity
+    handling, then the host copy goes. Side effect to know: a live check accidentally bumped the `chat-agent-loop`
+    pipeline's version v3 → v5 (content reverted byte-for-byte) after `TagEditor` →
     `InlineMenu` (`2522a05a`) and the `CanvasContextMenu` anchor → `--pos-*` (`6986d629`).
     `work-graph/__tests__/computeSession.test.tsx` flakes only under parallel load (3/3 alone) — and — the next campaign,
     started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
