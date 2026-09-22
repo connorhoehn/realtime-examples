@@ -6,6 +6,7 @@
 // Only ActivityPanel is exported.
 
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { Card, EmptyState, ErrorState, Inline, LoadingState, Stack, StatusDot } from '@connorhoehn/ui-components';
 import { useToast } from './shared/ToastProvider';
 
 // ---------------------------------------------------------------------------
@@ -220,23 +221,17 @@ function useActivityFeed({
 
 // ---------------------------------------------------------------------------
 // ActivityPanel (exported)
+//
+// Note: ui-components ships its own `ActivityPanel` (same idToken/sendMessage/
+// onMessage/connectionState prop shape — see
+// node_modules/@connorhoehn/ui-components/dist/social.d.ts) but its bundled
+// `getBaseUrl()` was statically inlined to `""` at the LIBRARY's own build
+// time (`import.meta.env.VITE_PLATFORM_API_URL` resolved against the
+// library's env, not this app's), so REST hydration silently no-ops for any
+// consumer. It also has no baseUrl override prop. Kept the local
+// useActivityFeed hook (which reads this app's own `import.meta.env` at this
+// app's build time) and migrated only the render tree to composites below.
 // ---------------------------------------------------------------------------
-
-const sectionCardStyle: React.CSSProperties = {
-  background: 'var(--color-surface)',
-  border: '1px solid var(--color-border)',
-  borderRadius: 8,
-  padding: '1.25rem',
-};
-
-const sectionHeaderStyle: React.CSSProperties = {
-  fontSize: '0.75rem',
-  fontWeight: 600,
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
-  color: 'var(--color-neutral)',
-  margin: '0 0 0.75rem 0',
-};
 
 interface ActivityPanelProps {
   idToken: string | null;
@@ -249,85 +244,36 @@ export function ActivityPanel({ idToken, sendMessage, onMessage, connectionState
   const { items, loading, isLive, error, retry } = useActivityFeed({ idToken, sendMessage, onMessage, connectionState });
 
   return (
-    <div style={sectionCardStyle}>
-      <h2 style={sectionHeaderStyle}>
-        Activity
-        {isLive && (
-          <span
-            style={{
-              display: 'inline-block',
-              width: 8,
-              height: 8,
-              borderRadius: '50%',
-              backgroundColor: 'var(--color-success)',
-              marginLeft: 8,
-              verticalAlign: 'middle',
-            }}
-            title="Live"
-          />
-        )}
-      </h2>
+    <Card padding="md">
+      <Inline gap="sm" align="center" className="mb-3">
+        <h2 className="text-xs font-semibold uppercase tracking-wide text-neutral m-0">Activity</h2>
+        {isLive && <StatusDot color="var(--color-success)" size="xs" title="Live" aria-label="Live" />}
+      </Inline>
       {loading ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '1rem', justifyContent: 'center', color: 'var(--color-neutral)' }}>
-          <span style={{ display: 'inline-block', width: 16, height: 16, border: '2px solid var(--color-border)', borderTopColor: 'var(--color-primary)', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-          Loading...
-        </div>
+        <LoadingState label="Loading..." />
       ) : error && items.length === 0 ? (
-        <div
-          role="alert"
-          style={{ padding: '1.5rem 1rem', textAlign: 'center', color: 'var(--color-danger-fg)', fontSize: 14, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}
-        >
-          <span>Couldn't load activity</span>
-          <span style={{ color: 'var(--color-neutral)', fontSize: 12 }}>{error}</span>
-          <button
-            type="button"
-            onClick={retry}
-            style={{
-              marginTop: 4,
-              padding: '4px 12px',
-              fontSize: 12,
-              fontWeight: 500,
-              color: 'var(--color-info-fg)',
-              background: 'var(--color-info-bg)',
-              border: '1px solid var(--color-info-border)',
-              borderRadius: 4,
-              cursor: 'pointer',
-            }}
-          >
-            Retry
-          </button>
-        </div>
+        <ErrorState title="Couldn't load activity" body={error} actionLabel="Retry" onAction={retry} />
       ) : items.length === 0 ? (
-        <div style={{ padding: 40, textAlign: 'center', color: 'var(--color-text-tertiary)', fontSize: 14 }}>
-          No activity yet
-        </div>
+        <EmptyState title="No activity yet" />
       ) : (
-        <div>
+        <Stack gap="none">
           {items.map((item, idx) => {
             const { icon, text } = formatActivity(item);
             return (
-              <div
+              <Inline
                 key={idx}
-                style={{
-                  display: 'flex',
-                  flexDirection: 'row',
-                  alignItems: 'center',
-                  gap: 8,
-                  paddingTop: 8,
-                  paddingBottom: 8,
-                  borderBottom: idx < items.length - 1 ? '1px solid var(--color-border-subtle)' : 'none',
-                }}
+                gap="sm"
+                align="center"
+                className={`py-2 ${idx < items.length - 1 ? 'border-b border-border-subtle' : ''}`}
               >
-                <span style={{ width: 24, flexShrink: 0, textAlign: 'center' }}>{icon}</span>
-                <span style={{ flex: 1, fontSize: 14, color: 'var(--color-text-secondary)' }}>{text}</span>
-                <span style={{ fontSize: 12, color: 'var(--color-text-tertiary)', flexShrink: 0 }}>
-                  {relativeTime(item.timestamp)}
-                </span>
-              </div>
+                <span className="w-6 shrink-0 text-center">{icon}</span>
+                <span className="flex-1 text-sm text-text-secondary">{text}</span>
+                <span className="text-xs text-text-tertiary shrink-0">{relativeTime(item.timestamp)}</span>
+              </Inline>
             );
           })}
-        </div>
+        </Stack>
       )}
-    </div>
+    </Card>
   );
 }
