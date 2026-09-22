@@ -37,7 +37,7 @@
 // StatusDot's own `pulse` is the only animation now.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Chip, CodeBlock, StatusDot } from '@connorhoehn/ui-components';
+import { Button, Chip, CodeBlock, StatusDot } from '@connorhoehn/ui-components';
 import type { PipelineEventMap } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
@@ -270,11 +270,14 @@ export default function LiveOutputPanel({ runId, visible }: LiveOutputPanelProps
             {stepEntries.map((step) => (
               <div key={step.stepId}>
                 {/* Section header */}
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  tone="code"
+                  fullWidth
                   onClick={() => toggleCollapse(step.stepId)}
                   data-testid={`live-output-step-toggle-${step.stepId}`}
-                  className="mb-1.5 flex w-full items-center gap-2 border-b border-code-border pb-1.5 text-left text-[11px] font-semibold text-code-muted"
+                  className="mb-1.5 justify-start gap-2 border-b border-code-border pb-1.5 text-left text-[11px] font-semibold text-code-muted"
                 >
                   <span className="text-[10px]">
                     {step.collapsed ? '▶' : '▼'}
@@ -283,7 +286,7 @@ export default function LiveOutputPanel({ runId, visible }: LiveOutputPanelProps
                   {step.active && (
                     <StatusDot color="var(--color-code-green)" pulse size="xs" label="streaming" />
                   )}
-                </button>
+                </Button>
 
                 {/* Token content */}
                 {!step.collapsed && (
