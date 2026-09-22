@@ -29,8 +29,7 @@ import {
 import { loadPipeline } from './persistence/pipelineStorage';
 import { getPipelineRun } from '../../api/pipelineRuns';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import { Button, Card, Chip, EmptyState, InlineAlert, PageHeader, Textarea } from '@connorhoehn/ui-components';
-import SkeletonCard from '../shared/SkeletonCard';
+import { Button, Card, Chip, EmptyState, InlineAlert, PageHeader, SkeletonCard, Textarea } from '@connorhoehn/ui-components';
 import type { Approver, PipelineDefinition } from '../../types/pipeline';
 
 /** Values longer than this are wrapped in a collapsible <details>. Picked
