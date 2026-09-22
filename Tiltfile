@@ -609,6 +609,14 @@ k8s_yaml(helm(
         # unset here), which is already the same
         # "local-dev-service-auth-secret" the middleware is started with.
         'platformApi.env.WORK_GRAPH_COMPUTE_SOURCE_URL=http://host.docker.internal:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
+        # Where platform-api reaches the middleware's /internal/devbox router:
+        # the agent-core microVM session a `runtime: 'devbox'` agent step runs
+        # in, and the box /api/agent-loops/:runId/tail streams from. Same
+        # process and same signed envelope as the compute-source above —
+        # platform-api defaults this to WORK_GRAPH_COMPUTE_SOURCE_URL, and it
+        # is set explicitly here so `tilt` shows which URL the lab is on
+        # without anyone having to know the fallback.
+        'platformApi.env.AGENTCORE_DEVBOX_URL=http://host.docker.internal:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
         'gateway.env.WORK_GRAPH_GATEWAY_CREDENTIAL_ID=local-gateway-tilt',
         # LVS proxy — platform-api (in colima k8s) POSTs /api/video/sessions
         # to the host-side SFU. The cluster-internal DNS name `lvs-sfu` is
