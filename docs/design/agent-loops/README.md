@@ -54,7 +54,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples | Tiltfile `AGENTCORE_DEVBOX_URL` | `cc6bdac5` |
 | realtime-modules | 0.77.0: `inputs` declared on the lifecycle event schema, `workspace`/`produces` relations for leased step operations | `7dd9893a6e85abc380bf0c6400c57eb5b2eebf31` (gateway root + `src/package.json` `72edb902`; platform `0b3c245`) |
 | platform-api | tail `{ boxId }` signing, planner 90s cap + named stops; async planning, restart sweep, pane data (`label`, `startedAt`, `elapsedMs`, `costUsd`, `environment`, `artifacts[]`, `workItem?`), files stream, per-person day list; budget = bound not fault, later steps `skipped`; loops-by-person index rows | `558c49d`, `d315616`, `a5785a7`, `0b3c245`+ |
-| platform-api | work-graph projection of chat-command runs (org join), `pipeline-step` records, conversation anchor | `9dcafcc`, `0e67aeb` |
+| platform-api | work-graph projection of chat-command runs (org join), `pipeline-step` records, conversation anchor; leased step operations (`workspace` → terminal + `runs-in`, `produces`), run-anchored effort fallback "Agent loop · <instruction>"; reload-safe step numbers (`loopSteps` in run context) | `9dcafcc`, `0e67aeb`, `6ccb3d3`, `83e3db7` |
+| ui-components | 2.341.0 `WorkComputePane` (+ `WorkActivityNodeDetail.compute`, `WorkActivityHeader.view/onViewChange/viewNote`), `RichChatComposer` modes/processes/hints/sendOptions/onShellCommand, `RisingParticles` working-state backdrop applied to `ChatLabShell`, the compute pane, `TailPane`, `ShellTerminal` | `4c6bf35f60904d1003b4cb0a3e1019aaae2f8ff8` |
 | aws-agentcore | workspace files endpoints on the internal router, mock writes a real `notes.md` | `145de868` |
 | realtime-examples `frontend/` | `/agent` command, `useAgentLoop`, lab mode (`?lab=<runId>`), `ChatLabPill`, planning state, chat column ≥340px; pins ui-components 2.340.0 + `@xterm/*` | `f08416c5`, `9f0d7df3` |
 
