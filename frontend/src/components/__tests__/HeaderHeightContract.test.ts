@@ -67,12 +67,12 @@ describe('the 53px header contract', () => {
     // `top: auto`. It never stuck. And 53px would have been the wrong number
     // anyway: the section band is itself sticky at 53, so the document header
     // belongs below both rows.
-    // Read the class constant itself, not the whole file: the comment above it
-    // quotes the old broken value on purpose, and a whole-file regex would
-    // fail on the explanation rather than on the code.
-    const headerClass = header.match(/const HEADER_CLASS =\s*([\s\S]*?);/)?.[1] ?? '';
-    expect(headerClass).toContain('app-sticky-below-subnav');
-    expect(headerClass).not.toMatch(/top-\[\d+px\]|z-\[\d+\]/);
+    // Since `3cb2e648` the header is ui-components' `DocumentHeader` behind an
+    // 11-line wrapper whose only job is to add the sticky class, so the class
+    // is read straight off the wrapper's `className` join rather than a
+    // `HEADER_CLASS` constant that no longer exists.
+    expect(header).toContain("'sticky app-sticky-below-subnav'");
+    expect(header).not.toMatch(/top-\[\d+px\]|z-\[\d+\]/);
 
     const css = read('../../index.css');
     expect(css).toContain('.app-sticky-below-subnav');
