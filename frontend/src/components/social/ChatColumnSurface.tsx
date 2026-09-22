@@ -39,7 +39,12 @@ export function ChatColumnSurface({ mode, working, children }: ChatColumnSurface
     <ChatColumnBackdrop
       mode={mode}
       working={working}
-      className="min-h-0 flex-1"
+      // `h-full`, not just `flex-1`: the slot this column sits in is a plain
+      // block, so flex growth does nothing there and the box was only as tall
+      // as the transcript. That was invisible while this wrapper painted
+      // nothing; the moment it paints, a column that stops two thirds of the
+      // way down with white underneath reads as a broken build.
+      className="h-full min-h-0 flex-1"
       data-testid="chat-column-surface"
     >
       {children}

@@ -53,6 +53,14 @@ describe('the chat column backdrop follows the composer mode', () => {
     expect(surface()).not.toHaveAttribute('data-theme');
   });
 
+  it('fills the slot it sits in rather than only the height of the transcript', () => {
+    // The slot is a plain block, so `flex-1` alone grows nothing there. It did
+    // not matter while this wrapper painted nothing; it is the difference
+    // between a console and a dark box with white under it now that it does.
+    render(<ChatColumnSurface mode="agent" working={false}><p>transcript</p></ChatColumnSurface>);
+    expect(surface().className).toContain('h-full');
+  });
+
   it('knows which modes are the dark ones', () => {
     expect(chatColumnIsDark('chat')).toBe(false);
     expect(chatColumnIsDark('agent')).toBe(true);
