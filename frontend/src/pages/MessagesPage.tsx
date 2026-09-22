@@ -53,6 +53,7 @@ import {
   type ComposerArgumentItem,
   type ComposerCommand,
 } from '@connorhoehn/ui-components/social';
+import type { ComposerMode, ComposerProcess } from '@connorhoehn/ui-components/social/rich-composer';
 import { buildAppChatCommands } from '../chat/commands';
 import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
@@ -68,6 +69,9 @@ import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useAgentLoop } from '../hooks/useAgentLoop';
+import { useAgentLoopFleet } from '../work-graph/agentLoopFleet';
+import { composerProcessesOf, composerSendOptionsFor, instructableLoop } from '../chat/composerModes';
+import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
   ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
@@ -2860,6 +2864,121 @@ function MessagesPageBody() {
     />
   ) : null;
 
+  /**
+   * COMPOSER MODES — Chat, Agent, Terminal.
+   *
+   * The mode is page state, not per conversation: it is what the person is
+   * doing right now, and a mode that changed under them as they clicked
+   * between chats would be a surprise rather than a memory. It resets to Chat
+   * whenever the conversation's newest loop is gone, because a terminal prompt
+   * addressed to nothing is a prompt that eats what is typed into it.
+   */
+  const [composerMode, setComposerMode] = useState<ComposerMode>('chat');
+
+  /**
+   * The loops this conversation started, from the platform's own day listing
+   * filtered by the channel each run recorded. Not `openLoops`, which only
+   * remembers the ones THIS tab opened — a loop started from another window,
+   * or before a reload, is still this conversation's process and still the
+   * thing a person is asking "is it still going?" about.
+   */
+  const chatFleet = useAgentLoopFleet({
+    idToken: identity.idToken,
+    personId: identity.userId,
+    day: localCalendarDay(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+    enabled: !!activeChannel && !labRunId,
+  });
+  const channelLoops = useMemo(
+    () => chatFleet.loops.filter((loop) => loop.chatChannel === activeChannel),
+    [chatFleet.loops, activeChannel],
+  );
+  const composerProcesses = useMemo<ComposerProcess[]>(
+    () => composerProcessesOf(channelLoops),
+    [channelLoops],
+  );
+  const instructableRunId = instructableLoop(channelLoops)?.runId;
+
+  useEffect(() => {
+    if (composerMode === 'terminal' && !instructableRunId) setComposerMode('chat');
+  }, [composerMode, instructableRunId]);
+
+  /**
+   * A line typed at the terminal prompt goes to the running loop as an
+   * instruction. 409 is the loop saying it is mid-task — a real answer, not a
+   * failure, and the only honest thing to do with it is say so and keep the
+   * line.
+   */
+  const sendShellCommand = useCallback((command: string) => {
+    const runId = instructableRunId;
+    if (!runId) {
+      toastApi?.toast('There is no running loop in this conversation to send that to.', { type: 'info' });
+      return;
+    }
+    void (async () => {
+      try {
+        const res = await fetch(`${PLATFORM_API_URL}/api/agent-loops/${encodeURIComponent(runId)}/instruct`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(identity.idToken ? { authorization: `Bearer ${identity.idToken}` } : {}),
+          },
+          body: JSON.stringify({ text: command }),
+        });
+        if (res.status === 409) {
+          toastApi?.toast('The agent is mid-task — that will not reach it until the step ends.', { type: 'info' });
+          return;
+        }
+        if (!res.ok) throw new Error(`the loop answered ${res.status}`);
+        toastApi?.toast('Sent to the agent loop.', { type: 'success' });
+      } catch (err) {
+        toastApi?.toast(
+          err instanceof Error && err.message ? err.message : 'That could not be sent to the loop.',
+          { type: 'error' },
+        );
+      }
+    })();
+  }, [instructableRunId, identity.idToken, toastApi]);
+
+  /**
+   * "Send as agent task" is the Send button's own alternative, and it does
+   * exactly what pressing Agent then Enter does: the composer rewrites the
+   * draft to `/agent <text>` and it lands on the existing command path. So
+   * this only has to move the switch.
+   */
+  const composerSendOptions = useMemo(
+    () => composerSendOptionsFor(!!instructableRunId),
+    [instructableRunId],
+  );
+  const onComposerSendOption = useCallback((id: string) => {
+    if (id === 'agent') setComposerMode('agent');
+    else if (id === 'shell') setComposerMode('terminal');
+    else setComposerMode('chat');
+  }, []);
+
+  /** ⌘K — the conversations on the rail and the documents this page has. */
+  const [quickOpen, setQuickOpen] = useState<{ open: () => void } | null>(null);
+  const onQuickOpenReady = useCallback((open: () => void) => setQuickOpen({ open }), []);
+  const quickOpenCommands = useMemo<QuickOpenCommand[]>(() => [
+    ...visibleItems.map((item) => ({
+      id: `conversation:${item.channel}`,
+      // The row's own identity, exactly as the rail draws it: a channel by its
+      // name, anyone else by who is in it.
+      label: item.kind === 'channel'
+        ? `#${item.name ?? item.channel}`
+        : item.peers.map((peer) => peer.displayName).filter(Boolean).join(', ') || item.channel,
+      group: 'Conversations',
+      keywords: [item.channel],
+      run: () => handleSelect(item.channel),
+    })),
+    ...(docsDomain?.documents ?? []).map((doc) => ({
+      id: `document:${doc.id}`,
+      label: doc.title || 'Untitled document',
+      group: 'Documents',
+      run: () => openDocument(doc.id),
+    })),
+  ], [visibleItems, docsDomain?.documents, handleSelect, openDocument]);
+
   /** "Open graph" from the lab: this viewer's own Active Now, today, here. */
   const openOwnWorkGraph = useCallback(() => {
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -3857,6 +3976,26 @@ function MessagesPageBody() {
                           // toolbar because that is the composer slot that
                           // takes a node rather than a label (`references` is
                           // a row of text chips, see `ComposerReferences`).
+                          // MODES. `onModeChange` is the opt-in; without it
+                          // the composer renders exactly what it rendered
+                          // before. Agent mode needs nothing else here — the
+                          // composer rewrites the draft to `/agent <text>` and
+                          // it arrives through `onSend` on the existing
+                          // command path, which is the whole point of doing it
+                          // that way rather than adding a second send.
+                          mode={composerMode}
+                          onModeChange={setComposerMode}
+                          processes={composerProcesses}
+                          modePlaceholders={{
+                            agent: 'Tell the agent what to do… (budget and model in the status line)',
+                            terminal: instructableRunId
+                              ? '$ command in the cloud shell'
+                              : '$ no running loop in this conversation',
+                          }}
+                          onQuickOpen={quickOpen?.open}
+                          sendOptions={composerSendOptions}
+                          onSendOption={onComposerSendOption}
+                          onShellCommand={sendShellCommand}
                           toolbarExtras={(docsDomain || labLoopPill) ? (
                             <>
                               {labLoopPill}
@@ -4246,6 +4385,10 @@ function MessagesPageBody() {
         conversationName={conversationName}
         onPick={shareDocumentHere}
       />
+
+      {/* ⌘K. Mounted at the page root so the shortcut works from anywhere on
+          it, not only from inside the composer whose hint advertises it. */}
+      <QuickOpenPalette commands={quickOpenCommands} onReady={onQuickOpenReady} />
     </ViewportFillRegion>
   );
 }

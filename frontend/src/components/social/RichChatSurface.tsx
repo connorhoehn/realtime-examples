@@ -41,7 +41,11 @@ import { useCallback, useEffect, useMemo, useRef, useState , type ReactNode } fr
 import {
   RichChatComposer,
   type ComposedMessage,
+  type ComposerHint,
+  type ComposerMode,
+  type ComposerProcess,
   type ComposerReference,
+  type ComposerSendOption,
 } from '@connorhoehn/ui-components/social/rich-composer';
 import type { ComponentProps } from 'react';
 
@@ -105,6 +109,25 @@ export interface RichChatSurfaceProps {
   onMentionNonMember?: (userId: string) => void;
   /** Slash commands the host understands — the composer names one while it is being typed. */
   commands?: ComposerCommand[];
+  /**
+   * What this composer is for right now — Chat, Agent or Terminal.
+   *
+   * Every one of these is a pass-through, and `onModeChange` is the whole
+   * opt-in: without it the composer renders exactly what it rendered before —
+   * no switch, no process line, no hints row. Agent mode needs nothing else
+   * from the host, because the composer rewrites the text to `/agent <what was
+   * typed>` and it arrives through `onSend` like any other slash command.
+   */
+  processes?: readonly ComposerProcess[];
+  mode?: ComposerMode;
+  onModeChange?: (mode: ComposerMode) => void;
+  modePlaceholders?: Partial<Record<ComposerMode, string>>;
+  hints?: readonly ComposerHint[];
+  onQuickOpen?: () => void;
+  sendOptions?: readonly ComposerSendOption[];
+  onSendOption?: (id: string) => void;
+  /** Where a line typed at the terminal prompt goes. */
+  onShellCommand?: (command: string) => void;
   className?: string;
   'data-testid'?: string;
 }
@@ -147,6 +170,15 @@ export function RichChatSurface({
   onMentionNonMember,
   commands,
   onCommand,
+  processes,
+  mode,
+  onModeChange,
+  modePlaceholders,
+  hints,
+  onQuickOpen,
+  sendOptions,
+  onSendOption,
+  onShellCommand,
   className,
   'data-testid': testId = 'rich-chat-surface',
 }: RichChatSurfaceProps) {
@@ -314,10 +346,19 @@ export function RichChatSurface({
         placeholder={placeholder}
         commands={commands}
         onCommand={onCommand}
+        processes={processes}
+        mode={mode}
+        onModeChange={onModeChange}
+        modePlaceholders={modePlaceholders}
+        hints={hints}
+        onQuickOpen={onQuickOpen}
+        sendOptions={sendOptions}
+        onSendOption={onSendOption}
+        onShellCommand={onShellCommand}
         data-testid={testId}
       />
     ),
-    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, references, onRemoveReference, privacy, onPrivacyChange, disabled, busy, placeholder, testId, commands, onCommand],
+    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, references, onRemoveReference, privacy, onPrivacyChange, disabled, busy, placeholder, testId, commands, onCommand, processes, mode, onModeChange, modePlaceholders, hints, onQuickOpen, sendOptions, onSendOption, onShellCommand],
   );
 
   return <div className={className}>{composer}</div>;
