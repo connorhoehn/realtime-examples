@@ -185,10 +185,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
-13. Graph: API-started loops still project as one node with no step nodes and no `lines` (effort members = 1)
-    and anchor on the run although `#general` exists; app-started loops anchor on the conversation with two
-    members. Planning-killed loops are still titled "Pipeline run" in the live snapshot. `budget` now closes the run
-    node (fixed). Remaining part in progress.
+13. ~~Graph: step nodes never landed~~ — root cause found 23:05: the run/step id separator `#` is outside the
+    work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step` record was refused as
+    `invalid-payload` while the producer logged clean publishes; now `::` (`90f2778`), denials name source and field,
+    settled runs hold no lease. Awaiting the next image + `check-work-graph.sh`.
+15. Slide bytes are not durable: the `--decks` seed's per-slide SVGs vanished with the pod while the inlined cover
+    survived, and nothing landed in the Tilt hostPath `.tilt-pipeline-images` — the deck store writes elsewhere.
+    Fix in progress: per-slide SVG inlined on the row (primary read path), blobs through the configured
+    `IMAGE_BLOB_DIR`, reader tolerant of missing bytes (`a640c41`).
 14. Loop: a `kind:'deck'` step is a single agent node; the draft `DeckSpec` → `deck` render expansion, the
     pre-task budget guard (stop at ≥90% before starting a task), and `produced[]` on the summary are in
     progress.
