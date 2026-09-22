@@ -1,15 +1,62 @@
+// Editor-mode renderer for sectionType='decisions'.
+//
+// Styling: `StatusDot` (leading tone indicator) + `Input` (text field) +
+// `Button` (variant="link", the × remove action — matching
+// LinkBlockEditorRenderer's remove/add precedent, 000f9f8a) composites
+// from ui-components, plus `toneVar` for the dynamic StatusDot color and
+// Tailwind v4 token classes for the status `<select>` pill — no inline
+// `style={{...}}` except the select's arrow background-image, which stays
+// a literal `style` the same way TaskItemRow's `SELECT_ARROW_STYLE` does
+// (729e68a8): a custom appearance-none arrow icon has no token/utility
+// equivalent, so that one declaration is precedent, not a regression.
+//
+// `EmptyState` replaces the old plain "No decisions yet." line, matching
+// DecisionsReaderRenderer's own empty state (69bfec2c).
+//
+// Behaviour, the approvalSync POST side-effect, and CRDT-bound editing via
+// onAddItem/onUpdateItem/onRemoveItem are unchanged. No data-testid
+// attributes to preserve (none existed before).
+
 import { useRef, useEffect } from 'react';
+import { Button, EmptyState, Input, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { postApproval, mapStatusToDecision } from './approvalSync';
 
-const DECISION_META: Record<string, { label: string; icon: string; color: string; bg: string }> = {
-  pending:  { label: 'Open',    icon: '○', color: '#92400e', bg: '#fef3c7' },
-  acked:    { label: 'Decided', icon: '✓', color: '#065f46', bg: '#d1fae5' },
-  done:     { label: 'Decided', icon: '✓', color: '#065f46', bg: '#d1fae5' },
-  rejected: { label: 'Vetoed',  icon: '✕', color: '#991b1b', bg: '#fee2e2' },
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+type DecisionStatus = TaskItem['status'];
+
+const STATUS_TONE: Record<DecisionStatus, ChipTone> = {
+  pending: 'warning',
+  acked: 'success',
+  done: 'success',
+  rejected: 'danger',
 };
+
+const STATUS_LABEL: Record<DecisionStatus, string> = {
+  pending: 'Open',
+  acked: 'Decided',
+  done: 'Decided',
+  rejected: 'Vetoed',
+};
+
+const STATUS_SELECT_CLASS: Record<DecisionStatus, string> = {
+  pending: 'border-warning-border bg-warning-bg text-warning-fg',
+  acked: 'border-success-border bg-success-bg text-success-fg',
+  done: 'border-success-border bg-success-bg text-success-fg',
+  rejected: 'border-danger-border bg-danger-bg text-danger-fg',
+};
+
+const SELECT_ARROW_STYLE = {
+  backgroundImage:
+    'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'currentColor\'/%3E%3C/svg%3E")',
+} as const;
 
 interface RowProps {
   item: TaskItem;
@@ -22,7 +69,9 @@ interface RowProps {
 
 function DecisionRow({ item, editable, autoFocus, onDidAutoFocus, onUpdate, onRemove }: RowProps) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const meta = DECISION_META[item.status] ?? DECISION_META.pending;
+  const status = item.status === 'done' ? 'acked' : item.status;
+  const tone = STATUS_TONE[status] ?? STATUS_TONE.pending;
+  const isRejected = status === 'rejected';
 
   useEffect(() => {
     if (autoFocus && inputRef.current) {
@@ -32,63 +81,37 @@ function DecisionRow({ item, editable, autoFocus, onDidAutoFocus, onUpdate, onRe
   }, [autoFocus, onDidAutoFocus]);
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 0', borderBottom: '1px solid #f1f5f9' }}>
-      <span style={{
-        width: 20,
-        height: 20,
-        borderRadius: '50%',
-        background: meta.bg,
-        color: meta.color,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: 11,
-        fontWeight: 700,
-        flexShrink: 0,
-        userSelect: 'none',
-      }}>
-        {meta.icon}
-      </span>
+    <div className="flex items-center gap-2 border-b border-border-subtle py-1.5">
+      <StatusDot
+        title={STATUS_LABEL[status]}
+        color={toneVar(tone)}
+        size="sm"
+        className="shrink-0"
+      />
 
-      <input
+      <Input
         ref={inputRef}
         type="text"
         value={item.text}
         onChange={(e) => onUpdate({ text: e.target.value })}
         readOnly={!editable}
         placeholder="Describe the decision..."
-        style={{
-          flex: 1,
-          border: 'none',
-          outline: 'none',
-          fontSize: 14,
-          fontFamily: 'inherit',
-          background: 'transparent',
-          color: item.status === 'rejected' ? '#94a3b8' : '#1e293b',
-          textDecoration: item.status === 'rejected' ? 'line-through' : 'none',
-          padding: '2px 4px',
-        }}
+        size="sm"
+        className={cn(
+          'flex-1 border-none bg-transparent shadow-none',
+          isRejected ? 'text-text-tertiary line-through' : 'text-text-primary',
+        )}
       />
 
       {editable && (
         <select
-          value={item.status === 'done' ? 'acked' : item.status}
+          value={status}
           onChange={(e) => onUpdate({ status: e.target.value as TaskItem['status'] })}
-          style={{
-            fontSize: 10,
-            padding: '2px 8px',
-            borderRadius: 10,
-            border: `1px solid ${meta.color}`,
-            background: meta.bg,
-            color: meta.color,
-            fontWeight: 600,
-            cursor: 'pointer',
-            outline: 'none',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-            appearance: 'none',
-            WebkitAppearance: 'none',
-          }}
+          style={SELECT_ARROW_STYLE}
+          className={cn(
+            'h-6 shrink-0 cursor-pointer appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold leading-[1.4] outline-none',
+            STATUS_SELECT_CLASS[status],
+          )}
         >
           <option value="pending">Open</option>
           <option value="acked">Decided</option>
@@ -97,13 +120,16 @@ function DecisionRow({ item, editable, autoFocus, onDidAutoFocus, onUpdate, onRe
       )}
 
       {editable && (
-        <button
+        <Button
           type="button"
+          variant="link"
+          size="sm"
           onClick={onRemove}
-          style={{ border: 'none', background: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 16, padding: '2px 6px', lineHeight: 1 }}
+          aria-label="Remove decision"
+          className="shrink-0 px-1.5 text-danger-fg hover:text-danger-fg"
         >
           ×
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -144,7 +170,7 @@ export default function DecisionsEditorRenderer({
       )}
 
       {section.items.length === 0 && !editable && (
-        <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13, padding: '4px 0' }}>No decisions yet.</div>
+        <EmptyState size="sm" title="No decisions yet." />
       )}
 
       <div>
@@ -182,23 +208,15 @@ export default function DecisionsEditorRenderer({
       </div>
 
       {editable && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={handleAdd}
-          style={{
-            marginTop: 8,
-            padding: '6px 14px',
-            fontSize: 13,
-            border: '1px dashed #cbd5e1',
-            borderRadius: 6,
-            background: 'transparent',
-            color: '#64748b',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
+          className="mt-2 border border-dashed border-border-emphasis text-text-secondary"
         >
           + Add decision
-        </button>
+        </Button>
       )}
     </div>
   );
