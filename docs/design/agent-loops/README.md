@@ -151,6 +151,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `ReaderMode.tsx` migrated off inline styles (31 → 1, the progress bar width as a custom property) onto `Card`, `SectionLabel`, `Avatar`, `StatusDot` + tokens; `PresenceAvatars` deliberately not used (its per-user mode glyph would change the look) — its commit was swept into the 2.349.0 pin commit by a concurrent agent (content verified) | in the 2.349.0 pin commit |
 | realtime-examples `frontend/` | pin ui-components 2.349.0; `PipelineEditorPage` Publish → `Button variant="success"`, patch history → `Disclosure density="compact"`, debug badges → `Chip translucent palette="code"`, validation/overflow popovers → `InlineMenu` (a `useClickOutside` hook retired); left with reasons: `ReaderSectionCard` borderless rows (compact `Disclosure` still draws a border/tint — item 40), `ReviewMode` text links (no `variant="link"` — item 40) | `af1369f8` |
 | realtime-examples `frontend/` | `PipelineStatsPage.tsx` migrated off inline styles (24 → 0) onto `PageHeader`, `SegmentedControl`, `KPIGrid` + `StatCard`, `LoadingState`, `EmptyState`, `Card`, `SectionLabel`, `Table*`; the app's local `shared/EmptyState`/`SkeletonCard` copies replaced by the library's | `be6567d5` |
+| realtime-examples `frontend/` | `TriggerConfig.tsx` migrated off inline styles (21 → 0, four `CSSProperties` constants removed) onto `FormField`, `Input`, `Select`, `Stack`, `Inline`, `Button`; two spots keep token-classed divs because `FormField.hint` is `string`-only and exposes no test id (item 41) | `9cbd0472` |
 | ui-components | 2.350.0 `TabItem.testId`, `Tabs.getItemTestId`, `TabPanel` `data-testid` — hosts with tab-id e2e specs can stop hand-building tab bars | `bb994e70c6ff9dd38c56d57c627ff19518491769` |
 | ui-components | 2.349.0 `Button variant="success"`, `Disclosure`/`CollapsibleSection` `density="compact"`, `Chip translucent`, `InlineMenu` (CSS-anchored, no portal, no focus trap) — the migration gaps from item 34 | `1f2b826729b02f8672f93adc2f2a4019ffa40764` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
@@ -543,6 +544,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     with a class override.
 40. Library gaps (from the 2.349.0 application): a borderless `Disclosure` (`variant="plain"`) for list-row toggles,
     and `Button variant="link"` for text-link actions.
+41. Library gap: `FormField.hint` accepts only a string and exposes no `hintTestId`; allow `ReactNode` hints with a
+    test id so help text containing `<code>` or asserted by tests can use it.
 38. Library gap: a compact multi-category `BarChart` variant (no axes/legend, per-bar tones) so metrics tiles stop
     using raw recharts primitives.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
