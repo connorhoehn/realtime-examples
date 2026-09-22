@@ -741,6 +741,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ReaderSectionCard` and `ReviewMode` always rendered the Y.js fragment through a raw editor and never called
     `getRenderer(type, 'reader'|'ack')` although the registry had those variants. They do now (fallback unchanged
     for plain rich text); verified live on the audit document in `?mode=reader`.
+49. Post-2.353.0 verification of the presentation path (loop 72b7b81c, 09:15, read-only as frank/connor, all
+    green): a completed loop's replay shows the deck card inside its step row with a ~590 px slide frame, the pager,
+    "Open presentation" → the document route, "Download .pptx" 200, the meeting card and the agenda card listing its
+    three items (platform ≥ `3fc2344`); the Active Now Sprint review card's pane and "Open presentation" land on the
+    document; the editor's sources picker lists documents and both recordings; `/social/recordings` renders. Refinement
+    `c05d9697`: recordings are titled from real row data through a shared helper (`lib/recordingLabel.ts`, 19 tests)
+    used by both the picker and the Recordings page — "Call with Frank Davis · Sep 22, 08:30 · 30 min".
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
