@@ -1,16 +1,30 @@
-// frontend/src/components/ActivityPanel.test.tsx
+// frontend/src/components/__tests__/ActivityPanel.wiring.test.tsx
 //
-// Verifies that ActivityPanel surfaces a fetch failure with an inline error +
-// retry control, instead of silently rendering the "No activity yet" empty
-// state. Regression cover for hub task #2.
+// The local ActivityPanel copy is gone; PanelsView renders the library's
+// (ui-components 2.354.x). What is app-specific, and what this file now
+// guards, is the `baseUrl` this app hands it.
+//
+// That prop is the whole reason a copy existed: the library resolves
+// `import.meta.env.VITE_PLATFORM_API_URL` at ITS OWN build time, so the
+// published bundle carries `''` and hydration silently no-ops — an empty
+// feed, no error, nothing to notice. Passing the app's resolved origin is
+// what makes a real request happen, and only then can a failed one be
+// reported.
+//
+// So the original assertion is kept verbatim: a failing `/api/activity`
+// must surface an inline error + retry, never the bare "No activity yet"
+// empty state. Regression cover for hub task #2.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-vi.stubEnv('VITE_PLATFORM_API_URL', 'http://api.test');
+// No `vi.stubEnv` here on purpose. The library bundle's own
+// `import.meta.env` was frozen at ITS build time, so stubbing this app's
+// would prove nothing — `baseUrl` below is the only thing that reaches it,
+// which is exactly the wiring under test.
 
-import { ActivityPanel } from './ActivityPanel';
-import { ToastProvider } from './shared/ToastProvider';
+import { ActivityPanel } from '@connorhoehn/ui-components/social';
+import { ToastProvider } from '../shared/ToastProvider';
 
 // Cognito-style JWT with a `sub` claim. Valid base64 in the payload segment.
 const ID_TOKEN = `header.${btoa(JSON.stringify({ sub: 'user-123' }))}.sig`;
@@ -23,12 +37,13 @@ function renderPanel() {
         sendMessage={() => {}}
         onMessage={() => () => {}}
         connectionState="disconnected"
+        baseUrl="http://api.test"
       />
     </ToastProvider>,
   );
 }
 
-describe('ActivityPanel — fetch error surfacing', () => {
+describe('ActivityPanel wiring — fetch error surfacing', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
   });
