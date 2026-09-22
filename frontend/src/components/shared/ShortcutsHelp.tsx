@@ -1,39 +1,31 @@
 // frontend/src/components/shared/ShortcutsHelp.tsx
 //
-// Global keyboard-shortcut help overlay. Opens when the user presses `?`
-// (shift+/) anywhere outside a text input. Sections mirror the shortcut map
-// in PIPELINES_PLAN.md §18.13.
+// This app's keyboard bindings, handed to ui-components' `ShortcutsHelp`
+// overlay. Opens when the user presses `?` (shift+/) anywhere outside a text
+// input. Sections mirror the shortcut map in PIPELINES_PLAN.md §18.13.
 //
-// ui-components ships its own `ShortcutsHelp` (same open/onClose shape, same
-// section-list idea), but it takes no content prop — its rows are baked in
-// and have drifted from this app's actual bindings (its "List view" section
-// documents different shortcuts than PipelinesListPage implements, and it's
-// missing the call/transcribe rows below). Swapping to it would silently
-// change what users are told their keys do, so this stays local; only the
-// markup is migrated onto library composites (Modal, SectionLabel, Chip,
-// Stack, Button) to drop the inline styles.
+// The overlay used to be a second copy of the library's, kept only because
+// the library's rows were baked in: they are THAT library's shortcuts, which
+// are not these ones (its "List view" section documents different keys than
+// PipelinesListPage implements, and it has no call/transcribe rows at all),
+// so adopting it would have told users the wrong thing about their own
+// keyboard. `sections` (2.352.0) takes the host's bindings, so all that is
+// left here is the bindings themselves.
 
-import { Button, Chip, Modal, SectionLabel, Stack } from '@connorhoehn/ui-components';
+import {
+  ShortcutsHelp as ShortcutsHelpOverlay,
+  type ShortcutsHelpSection,
+} from '@connorhoehn/ui-components';
 
 export interface ShortcutsHelpProps {
   open: boolean;
   onClose: () => void;
 }
 
-interface Shortcut {
-  keys: string;
-  action: string;
-}
-
-interface Section {
-  title: string;
-  rows: Shortcut[];
-}
-
 // Note: `⌘/Ctrl` shorthand follows the plan document — macOS users read the
 // ⌘ side, Windows/Linux read the Ctrl side. We display the raw shorthand
 // here; refining per platform is a follow-up.
-const SECTIONS: Section[] = [
+const SECTIONS: ShortcutsHelpSection[] = [
   {
     title: 'Global',
     rows: [
@@ -98,56 +90,5 @@ const SECTIONS: Section[] = [
 ];
 
 export default function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Keyboard shortcuts"
-      maxWidth={560}
-      cardClassName="flex max-h-[85vh] flex-col"
-      rawChildren
-    >
-      <div className="mb-2.5 text-base font-semibold text-text-primary">
-        Keyboard shortcuts
-      </div>
-      <div className="overflow-y-auto pr-1">
-        <Stack gap="none">
-          {SECTIONS.map((section, sectionIdx) => (
-            <div
-              key={section.title}
-              className={
-                sectionIdx === 0
-                  ? undefined
-                  : 'mt-4 border-t border-border-subtle pt-1.5'
-              }
-            >
-              <SectionLabel as="div" className="mb-1.5">
-                {section.title}
-              </SectionLabel>
-              <div>
-                {section.rows.map((row, rowIdx) => (
-                  <div
-                    key={`${section.title}-${rowIdx}`}
-                    className="flex items-baseline justify-between gap-4 py-1 text-[13px]"
-                  >
-                    <Chip mono size="sm" className="shrink-0 whitespace-nowrap">
-                      {row.keys}
-                    </Chip>
-                    <span className="flex-1 text-right text-text-secondary">
-                      {row.action}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </Stack>
-      </div>
-      <div className="mt-[18px] flex justify-end">
-        <Button variant="secondary" size="sm" onClick={onClose}>
-          Close
-        </Button>
-      </div>
-    </Modal>
-  );
+  return <ShortcutsHelpOverlay open={open} onClose={onClose} sections={SECTIONS} />;
 }
