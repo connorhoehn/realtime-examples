@@ -1258,15 +1258,16 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             data-testid="pipeline-name-input"
           />
         ) : (
-          <button
+          <Button
             type="button"
+            variant="ghost"
             onClick={() => setNameEditing(true)}
             className="max-w-[280px] cursor-text overflow-hidden text-ellipsis whitespace-nowrap rounded-md border border-transparent bg-transparent px-2 py-1 text-left font-[inherit] text-sm font-bold text-text-primary"
             title={definition.name}
             data-testid="pipeline-name"
           >
             {definition.name}
-          </button>
+          </Button>
         )}
 
         {saveChip.title ? (
@@ -1295,14 +1296,15 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         />
 
         <div className="relative" ref={validationRef}>
-          <button
+          <Button
             type="button"
+            variant="ghost"
             onClick={() => setValidationOpen((x) => !x)}
             className="cursor-pointer border-none bg-transparent p-0"
             data-testid="validation-indicator"
           >
             <StatusPill state={toPillState(validationIndicator.variant)} label={validationIndicator.label} />
-          </button>
+          </Button>
           {allIssues.length > 0 ? (
             <InlineMenu
               open={validationOpen}
@@ -1315,12 +1317,14 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               className="min-w-[260px] max-w-[360px] max-h-[320px] overflow-y-auto p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
             >
               {allIssues.map((issue, idx) => (
-                <button
+                <Button
                   key={`${issue.code}-${idx}`}
                   type="button"
+                  variant="ghost"
+                  fullWidth
                   onClick={() => jumpToNode(issue.nodeId)}
                   className={cn(
-                    'flex w-full items-start gap-2 border-none bg-transparent px-3.5 py-2 text-left font-[inherit] text-[13px] leading-[1.4] text-text-primary',
+                    'flex items-start gap-2 border-none bg-transparent px-3.5 py-2 text-left font-[inherit] text-[13px] leading-[1.4] text-text-primary',
                     idx === allIssues.length - 1 ? '' : 'border-b border-border',
                     issue.nodeId ? 'cursor-pointer' : 'cursor-default',
                   )}
@@ -1344,7 +1348,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       </div>
                     ) : null}
                   </span>
-                </button>
+                </Button>
               ))}
             </InlineMenu>
           ) : null}
@@ -1436,8 +1440,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         </Button>
 
         {breakpoints.size > 0 && (
-          <button
+          <Button
             type="button"
+            variant="secondary"
             onClick={handleDebugRunClick}
             disabled={runDisabled || isRunActive}
             title={`Debug run (${breakpoints.size} breakpoint${breakpoints.size > 1 ? 's' : ''})`}
@@ -1448,7 +1453,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             data-testid="debug-run-button"
           >
             Debug ({breakpoints.size})
-          </button>
+          </Button>
         )}
 
         <div className="relative" ref={menuRef}>
@@ -1469,10 +1474,13 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             data-testid="overflow-menu"
             className="min-w-[200px] max-w-[360px] max-h-[320px] overflow-y-auto p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
           >
-              <button className={MENU_ITEM_CLASS} role="menuitem" onClick={handleDuplicate}>
+              <Button type="button" variant="ghost" fullWidth className={MENU_ITEM_CLASS} role="menuitem" onClick={handleDuplicate}>
                 Duplicate
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleFreezeRun}
@@ -1480,24 +1488,33 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 title="Create a sibling pipeline where each scatter arm becomes a hardcoded, deterministic CropNode"
               >
                 Freeze run…
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleCopyMermaid}
                 data-testid="copy-mermaid-btn"
               >
                 Copy Mermaid
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={handleViewVersions}
                 data-testid="view-versions-btn"
               >
                 View changes since publish
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
@@ -1507,9 +1524,12 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 disabled={typeof definition.publishedVersion !== 'number'}
               >
                 Revert to published
-              </button>
+              </Button>
               <div className="my-1 border-t border-border-subtle" />
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
@@ -1519,8 +1539,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 data-testid="toggle-tags-row"
               >
                 {showTags ? 'Hide tags' : 'Show tags'}
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={MENU_ITEM_CLASS}
                 role="menuitem"
                 onClick={() => {
@@ -1529,8 +1552,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 }}
               >
                 View run history
-              </button>
-              <button
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={cn(MENU_ITEM_CLASS, 'text-danger-fg')}
                 role="menuitem"
                 onClick={() => {
@@ -1539,11 +1565,14 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 }}
               >
                 Clear run history
-              </button>
+              </Button>
               {import.meta.env.DEV ? (
                 <>
                   <div className="my-1 border-t border-border-subtle" />
-                  <button
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    fullWidth
                     className={MENU_ITEM_CLASS}
                     role="menuitem"
                     data-testid="sim-panel-open"
@@ -1554,11 +1583,14 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                     }}
                   >
                     🧪 Event simulator…
-                  </button>
+                  </Button>
                 </>
               ) : null}
               <div className="my-1 border-t border-border-subtle" />
-              <button
+              <Button
+                type="button"
+                variant="ghost"
+                fullWidth
                 className={cn(MENU_ITEM_CLASS, 'text-danger-fg')}
                 role="menuitem"
                 onClick={() => {
@@ -1567,7 +1599,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 }}
               >
                 Delete
-              </button>
+              </Button>
           </InlineMenu>
         </div>
       </div>
@@ -1678,8 +1710,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                   {/* Action stack — full-width, vertical */}
                   <div className="flex shrink-0 flex-col gap-1.5 border-b border-border px-3 py-2.5">
                     {canApplyAndContinue && (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
                         onClick={handleApplyAndContinue}
                         disabled={applyingPatch}
                         data-testid="breakpoint-apply-continue-btn"
@@ -1689,10 +1722,11 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                         )}
                       >
                         {applyingPatch ? 'Applying…' : 'Apply & Continue'}
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
                       onClick={handleBreakpointContinue}
                       disabled={applyingPatch}
                       data-testid="breakpoint-continue-btn"
@@ -1702,9 +1736,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       )}
                     >
                       Continue
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
                       onClick={handleBreakpointStepOver}
                       disabled={applyingPatch}
                       data-testid="breakpoint-step-over-btn"
@@ -1714,9 +1749,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       )}
                     >
                       Step Over
-                    </button>
-                    <button
+                    </Button>
+                    <Button
                       type="button"
+                      variant="ghost"
                       onClick={handleBreakpointResumeAll}
                       disabled={applyingPatch}
                       data-testid="breakpoint-resume-all-btn"
@@ -1726,7 +1762,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                       )}
                     >
                       Resume All
-                    </button>
+                    </Button>
                   </div>
 
                   {/* ContextInspector — full width, scrollable */}
@@ -1811,8 +1847,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                                   )}
                                 </div>
                                 {!reverted && (
-                                  <button
+                                  <Button
                                     type="button"
+                                    variant="ghost"
+                                    size="sm"
                                     data-testid={`breakpoint-patch-revert-${p.patchId}`}
                                     onClick={() => handleRevertPatch(p.patchId)}
                                     disabled={!revertAllowed || revertingPatchId === p.patchId}
@@ -1828,7 +1866,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                                     )}
                                   >
                                     {revertingPatchId === p.patchId ? 'Reverting…' : 'Revert'}
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
                             );
@@ -1846,8 +1884,9 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
 
       {/* ── Breakpoint paused indicator (when sidebar is on a non-debug tab) ── */}
       {pausedBreakpoint && sidebarTab !== 'debug' && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
           data-testid="breakpoint-paused-pill"
           onClick={() => setSidebarTab('debug')}
           className="fixed top-[100px] left-1/2 z-30 inline-flex h-[30px] w-max -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full border-none bg-warning px-3.5 font-[inherit] text-xs font-semibold text-white shadow-[0_4px_12px_rgba(217,119,6,0.3)]"
@@ -1856,7 +1895,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           <span>
             Paused at {lookupStepName(definition, pausedBreakpoint.stepId)} — click to debug
           </span>
-        </button>
+        </Button>
       )}
 
 
