@@ -97,6 +97,16 @@ describe('/deck', () => {
     expect(opened[0]).toMatchObject({ kind: 'document', id: 'new-1' });
   });
 
+  it('honours a picked recording even when --from transcript was never typed — the menu writes the label, not the flag', async () => {
+    const stubs = makeDeps({ loadRecordings: () => RECORDINGS });
+    const dispatch = stubDispatch();
+    const { ctx } = makeCtx('/deck #design · 21 Sept, 14:10', {
+      argument: { id: 'rec-2', label: '#design · 21 Sept, 14:10' },
+    });
+    await deckCommand(stubs.deps).run(ctx);
+    expect(dispatch.request().body).toMatchObject({ extra: { recordingId: 'rec-2' } });
+  });
+
   it('falls back to the conversation’s only recording when nothing was picked', async () => {
     const stubs = makeDeps({ loadRecordings: () => [RECORDINGS[0]!] });
     const dispatch = stubDispatch();

@@ -142,10 +142,20 @@ export function deckCommand(deps: AppChatCommandDeps): ChatCommand {
     async run(ctx): Promise<ChatCommandOutcome> {
       const parsed = parseDeckText(ctx.argumentText);
       const available = recordings();
-      const recordingId = parsed.from === 'transcript'
+      // `onPick: () => 'insert'` writes the recording's LABEL into the draft,
+      // not the literal text `--from transcript` — so picking a row from the
+      // argument menu alone leaves `parsed.from` unset. Without this check the
+      // pick is silently ignored: the label text becomes the deck's title and
+      // the transcript is never cited. A picked id that actually names one of
+      // this conversation's recordings means "from transcript" on its own,
+      // same as typing the flag.
+      const pickedRecording = !!ctx.argument?.id
+        && available.some((item) => item.recordingId === ctx.argument!.id);
+      const wantsTranscript = parsed.from === 'transcript' || pickedRecording;
+      const recordingId = wantsTranscript
         ? recordingIdFor(ctx.argument?.id, available)
         : undefined;
-      if (parsed.from === 'transcript' && !recordingId) {
+      if (wantsTranscript && !recordingId) {
         throw new Error(available.length === 0
           ? 'This conversation has no recording to build a deck from'
           : 'Pick which recording the deck is about — type /deck and choose one');
