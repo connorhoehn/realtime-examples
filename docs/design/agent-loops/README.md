@@ -318,6 +318,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 20. "Open presentation" 404s for the presentation's own node (`locateTarget` has no lookup row) — in progress.
 21. The seeded Planning sync recording is not listed by `GET /api/recordings`, so the transcript picker is empty for
     the demo conversation — seed fix in progress.
+22. Artifact pane and node card render the slide preview clipped into a black ellipse (ui-components preview frame),
+    and the demo deck was drafted in the dark `engineering` theme — 2.346.0 frame fix and a `product`-theme seed in
+    progress.
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
