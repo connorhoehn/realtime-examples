@@ -1,5 +1,4 @@
-import { useCallback, useEffect } from 'react';
-import { colors } from '../../../constants/styles';
+import { Button, InlineMenu } from '@connorhoehn/ui-components';
 
 interface NodeContextMenuState {
   nodeId: string;
@@ -18,6 +17,10 @@ export interface CanvasContextMenuProps {
   onDismiss: () => void;
 }
 
+// Plain, full-width, left-aligned row — matches the overflow-menu /
+// validation-popover item look in PipelineEditorPage.tsx.
+const MENU_ITEM_CLASS = 'block w-full text-left px-3 py-2 text-[13px] font-[inherit] rounded';
+
 export default function CanvasContextMenu({
   nodeMenu,
   breakpoints,
@@ -28,98 +31,73 @@ export default function CanvasContextMenu({
   onToggleBreakpoint,
   onDismiss,
 }: CanvasContextMenuProps) {
-  useEffect(() => {
-    const onDocMouseDown = (e: globalThis.MouseEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('[data-testid="canvas-node-context-menu"]')) return;
-      onDismiss();
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onDismiss();
-    };
-    document.addEventListener('mousedown', onDocMouseDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocMouseDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [onDismiss]);
-
-  const menuItemStyle = useCallback(
-    (color?: string) => ({
-      display: 'block' as const,
-      width: '100%',
-      textAlign: 'left' as const,
-      padding: '8px 12px',
-      border: 'none',
-      background: 'transparent',
-      color: color ?? colors.textPrimary,
-      fontSize: 13,
-      cursor: 'pointer',
-      borderRadius: 4,
-      fontFamily: 'inherit',
-    }),
-    [],
-  );
+  const breakpointActive = breakpoints?.has(nodeMenu.nodeId);
 
   return (
+    // Zero-size anchor pinned at the right-click point. `position: fixed`
+    // is itself a valid containing block for InlineMenu's absolutely
+    // positioned panel, so no extra `relative` wrapper is needed.
     <div
       data-testid="canvas-node-context-menu"
-      role="menu"
-      style={{
-        position: 'fixed',
-        top: nodeMenu.y,
-        left: nodeMenu.x,
-        background: colors.surface,
-        border: `1px solid ${colors.border}`,
-        borderRadius: 6,
-        boxShadow: '0 8px 20px rgba(15, 23, 42, 0.16)',
-        minWidth: 220,
-        zIndex: 50,
-        padding: 4,
-        fontFamily: 'inherit',
-      }}
+      className="fixed z-50"
+      style={{ top: nodeMenu.y, left: nodeMenu.x }}
     >
-      <button
-        type="button"
-        role="menuitem"
-        onClick={onFilterLog}
-        data-testid="ctx-filter-log"
-        style={menuItemStyle()}
+      <InlineMenu
+        open
+        onClose={onDismiss}
+        placement="bottom-start"
+        role="menu"
+        aria-label="Node actions"
+        data-testid="canvas-node-context-menu-panel"
+        className="min-w-[220px] p-1"
       >
-        🎯 Filter log to this node
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={onCopyNodeId}
-        data-testid="ctx-copy-id"
-        style={menuItemStyle()}
-      >
-        📋 Copy node id
-      </button>
-      <button
-        type="button"
-        role="menuitem"
-        onClick={onDuplicate}
-        data-testid="ctx-duplicate"
-        style={menuItemStyle()}
-      >
-        📑 Duplicate node
-      </button>
-      {showBreakpointOption ? (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          fullWidth
           role="menuitem"
-          onClick={onToggleBreakpoint}
-          data-testid="ctx-toggle-breakpoint"
-          style={menuItemStyle(
-            breakpoints?.has(nodeMenu.nodeId) ? '#dc2626' : undefined,
-          )}
+          onClick={onFilterLog}
+          data-testid="ctx-filter-log"
+          className={MENU_ITEM_CLASS}
         >
-          {breakpoints?.has(nodeMenu.nodeId) ? '🔴 Remove Breakpoint' : '🔴 Toggle Breakpoint'}
-        </button>
-      ) : null}
+          🎯 Filter log to this node
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          fullWidth
+          role="menuitem"
+          onClick={onCopyNodeId}
+          data-testid="ctx-copy-id"
+          className={MENU_ITEM_CLASS}
+        >
+          📋 Copy node id
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          fullWidth
+          role="menuitem"
+          onClick={onDuplicate}
+          data-testid="ctx-duplicate"
+          className={MENU_ITEM_CLASS}
+        >
+          📑 Duplicate node
+        </Button>
+        {showBreakpointOption ? (
+          <Button
+            type="button"
+            variant="ghost"
+            fullWidth
+            role="menuitem"
+            onClick={onToggleBreakpoint}
+            data-testid="ctx-toggle-breakpoint"
+            className={breakpointActive ? `${MENU_ITEM_CLASS} text-danger-fg` : MENU_ITEM_CLASS}
+          >
+            {breakpointActive ? '🔴 Remove Breakpoint' : '🔴 Toggle Breakpoint'}
+          </Button>
+        ) : null}
+      </InlineMenu>
     </div>
   );
 }
