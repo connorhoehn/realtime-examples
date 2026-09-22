@@ -136,6 +136,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | the booked-room authorization fallback restored inside the batched meeting ACL (the batch rewrite had dropped it; the image had carried the old dist) — a room no recording decides is authorized by its creator and roster, memoized per request | `79124c5` |
 | platform-api | a produced anchor folds into the effort that produced it (a loop-created room no longer anchors its own); the `produced` edge to a room now resolves (the step had declared `meeting:<id>` while the source projects the bare room id); meeting cards read `scheduledFor`/duration/attendees from the room ("18:00 · 30 min", "No calendar invite"), never as `startedAt` | `31022eb` |
 | platform-api | a produced room folds into the effort framing the producing step's RUN, and naming runs after every fold (the run wins whenever the frame holds one; steps and produced things never name a frame with a run) | `1681fb5` |
+| realtime-examples `frontend/` | `PipelineRunsPanel.tsx` migrated off inline styles (64 → 0; 1138 → 730 lines) onto `Button`, `IconButton`, `Card`, `Stack`/`Inline`, `StatusPill`, `Tabs`/`TabPanel`, `Checkbox`, `SectionLabel`, `EmptyState`; two documented non-mappings (a sidebar-filling root, a native `<details>` disclosure) | `5d465595` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -438,9 +439,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     replace the GSI query with a per-person-day index row (in progress).
 11. `work-graph.pipeline.lifecycle.v1` outbox rows fail event-catalog validation (`payload.inputs` not allowed)
     since the projection added source-declared inputs, so no run/step nodes reach the graph yet (in progress).
-12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
-    forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
-    `kubectl port-forward` when in doubt.
+12. Tilt's port-forward on :13001 wedges on pod replacements and, by 10:40, also under plain load; restarting the
+    Tilt daemon clears it every time, and the browser sees it as `ERR_CONNECTION_REFUSED` because
+    `VITE_PLATFORM_API_URL` targets :13001 directly. Durable fix to consider: expose platform-api on a stable
+    local port outside Tilt's forwarder (hostPort/NodePort in the local overlay). Verify through `kubectl exec …
+    wget` inside the pod when in doubt.
 13. ~~Graph: step nodes never landed / no effort membership~~ — closed 00:05. Root causes: the run/step id
     separator `#` was outside the work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step`
     record was refused as `invalid-payload` while the producer logged clean publishes (now `::`, `90f2778`); and
@@ -471,8 +474,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 1,155 inline styles (pipelines editor/runs/diff/compare, doc-editor ReviewMode, …) against the
-    global no-hand-rolling rule — migrating file by file, starting with `PipelineRunsPanel.tsx` (in progress).
+29. Legacy pages carry ~1,090 inline styles (pipelines editor/diff/compare, doc-editor ReviewMode, …) against the
+    global no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` done (`5d465595`),
+    `ContextInspector.tsx` in progress. Two library gaps surfaced by the migration: a sidebar-filling `Panel`
+    variant and a disclosure (`<details>`) composite.
 30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
     render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
