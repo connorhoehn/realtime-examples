@@ -140,6 +140,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `PipelineRunDiff.tsx` migrated off inline styles (63 → 0) onto `CollapsibleSection`, `StatusPill`, `Card`, `Table*`, `Stack`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; no missing primitives | `ee91414c` |
 | realtime-examples `frontend/` | `ContextInspector.tsx` migrated off inline styles (65 → 0; 1487 → 1273 lines) onto token classes + `Chip`/`CODE_TONE_SOFT`; ui-components carries an unexported reference port of this panel (`d54341d8`) tied to its own event-stream context — used for parity, not swapped in | `5c47d3c5` |
 | realtime-examples `frontend/` | `PipelineRunComparePage.tsx` migrated off inline styles (46 → 0) onto `StatusPill`, `Chip`, `Table*`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; the per-row diff disclosure stays a native details/summary (a test reads its content unopened) — a candidate for the new `Disclosure` | `77e4e495` |
+| realtime-examples `frontend/` | `PipelineEditorPage.tsx` migrated off inline styles (58 literals + 16 `CSSProperties` constants → 0) onto `Button`, `IconButton`, `StatusPill`, `Inline`, `Stack`, `SectionLabel`; four documented non-mappings (a success-tone `Button`, a compact disclosure, translucent code badges, popovers without portal/focus-trap) | `440e5467` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
@@ -492,8 +493,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 29. Legacy pages carry ~960 inline styles (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
-    `PipelineEditorPage.tsx` (58) in progress; next `ReviewMode.tsx` (55), `PipelineRunReplayPage.tsx` (40),
-    `ReaderSectionCard.tsx` (37). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
+    `PipelineEditorPage.tsx` (`440e5467`) done; `ReviewMode.tsx`, `PipelineRunReplayPage.tsx`, `ReaderSectionCard.tsx`
+    in progress. Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
+    `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
+    (item 34). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
     composite (in progress).
 30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
@@ -504,6 +507,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 32. The artifact pane's "Project documents" source row shows no meta (`<type> · Revision n · folder`) although the
     explorer enrichment exists — the enrichment does not match this row's id (in progress).
 33. ~~Vendored host pipeline pages in ui-components~~ — removed in 2.348.0 (`a5d03531…`).
+34. Library gaps from the migrations, to add rather than hand-roll: `Button` `tone="success"`, a `density="compact"`
+    on `Disclosure`/`CollapsibleSection`, translucent code-palette `Chip` tones, an inline (non-portal) popover.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
