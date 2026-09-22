@@ -67,6 +67,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples | `scripts/seed-active-now-decks.mjs` + `--decks` on the scenario seed: the demo "Sprint review" v1/v2 are now REAL decks (haiku-drafted from the seeded Release plan + Planning sync transcript via `POST /api/deck/fixture`, rendered through `POST /api/documents/:id/revisions`; 6–8 slides, 89–127 KB `.pptx`), v3 stays the pending/failed story; the plain re-seed no longer overwrites real revisions | `9be55b25` |
 | platform-api | per-slide SVG inlined on the presentation row (`StoredSlide.svg`, 300 KB cap per row), `slidePreview()` row-first then blob, deck/pptx blobs proven to land in `IMAGE_BLOB_DIR`, store logs its class + directory; reader tolerant of missing bytes; step ids use `::`, denials name source/field, settled runs hold no lease | `d70261c`, `a640c41`, `90f2778` |
 | ui-components | 2.344.0 `PresentationEditor` (slide rail with reorder/add/duplicate/delete, per-layout form, live preview, uncited slides block save, revision tabs, download, ←/→ and ⌘S), `DocumentShape 'presentation'`, `NewDocumentModal` Presentation + "Start from" (`onCreateFromFixture`), `Avatar` `glyph`/`icon` | `7a493bf227914408cf68eec9005c3ba113c6874f` |
+| realtime-examples `frontend/` round 3 | pin 2.343.0; `ChatColumnBackdrop` at the `ChatColumnSurface` seam keyed on the per-conversation composer mode — Agent/Terminal turn the whole chat column into the star-field console, Chat reverses it; ripple grid behind the activity canvas in split, full and standalone; reduced-motion static field | `8bbefd67`, `d03b7a86` |
+| realtime-examples | `seed-active-now-decks.mjs --force`: re-renders v1/v2 under the same labels when slides lack inline `svg`; per-slide preview `…v2.release-readiness-chart` verified 200 image/svg+xml | `ca6cac21` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
 | ui-components | 2.341.0 `WorkComputePane` (+ `WorkActivityNodeDetail.compute`, `WorkActivityHeader.view/onViewChange/viewNote`), `RichChatComposer` modes/processes/hints/sendOptions/onShellCommand, `RisingParticles` working-state backdrop applied to `ChatLabShell`, the compute pane, `TailPane`, `ShellTerminal` | `4c6bf35f60904d1003b4cb0a3e1019aaae2f8ff8` |
@@ -172,6 +174,18 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   "Every slide cites the same source", and the title slide's SVG thumbnail
   (`evidence/deck-preview-from-transcript-title-2026-09-21.svg`). Without a named recording it answers 400 with
   "needs a document (reference one with #) or a recording" — the host's recording picker is round 4.
+
+- **Frontend round 3 captures (23:40, swiftshader WebGL):** `evidence/live-agent-mode-switch-before-2026-09-21.png` (light
+  column) → `live-agent-mode-switch-after-…` (the whole column near-black under the drifting star field, `data-theme=dark`,
+  Chat | Agent | Terminal segment, hints row, process line), `live-terminal-mode-…` (console with the `$` prompt),
+  `live-ripple-grid-canvas-…` (Active Now split, grey ripple grid behind five efforts), `live-lab-particles-…` (a running
+  loop over the field), `live-reduced-motion-…` (static field). One library defect flagged for 2.345.0: the lab stream's
+  `LogStream` card keeps a white `bg-surface` slab over the field (in progress).
+- **Loop `ccdd649b` pass 2 (23:45, `active-now-live-check.mjs`, PROBLEMS []):** meeting, agent, terminal and artifact
+  panes all render from the re-seeded data with the prototype copy ("Transcript ready · Planning sync · 08:30–09:00 ·
+  2 speakers", "Presentation agent running · Creating the next revision of Sprint review", "Tests running in cloud
+  terminal · WORK-144"), actions present (Open larger preview, Open presentation, Open in Recordings, Ask in the
+  recording, Inspect available v2, Reference in chat).
 
 ## Open at this checkpoint
 
