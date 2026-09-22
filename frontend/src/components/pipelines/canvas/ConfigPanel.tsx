@@ -13,8 +13,6 @@
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 import { useNavigate } from 'react-router';
 import type {
   NodeData,
@@ -33,6 +31,8 @@ import {
   Stack,
   StatusPill,
   type StatusPillState,
+  Tabs,
+  type TabItem,
 } from '@connorhoehn/ui-components';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { PipelineRunsContext } from '../context/PipelineRunsContext';
@@ -80,9 +80,6 @@ import docsContent from '../nodes/docsContent';
 import { useStepKinds } from '../hooks/useStepKinds';
 import { useAuthedImageUrl } from '../../../hooks/useAuthedAttachmentSrc';
 
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
 
 // ---------------------------------------------------------------------------
 // Per-type icon + display name (matches NodePalette).
@@ -172,19 +169,16 @@ export interface ConfigPanelProps {
 
 // ---------------------------------------------------------------------------
 // Sidebar tab row — equal-width Config/Runs/Docs tabs filling the panel's
-// full width. Not a match for the shared <Tabs> component: Tabs' items size
-// to their content inside an `inline-flex` row, and it has no per-item
-// className hook to force a `flex-1` fill — PipelineEditorPage's own
-// Config/Runs/Debug sidebar tabs hit the same wall and hand-roll this same
-// recipe for the same reason.
+// full width, which is what `<Tabs stretch>` (ui-components 2.351.0) does:
+// `flex-1` on every trigger. The roving-tabindex keyboard handling this file
+// used to hand-roll is the component's own (including Home/End).
 // ---------------------------------------------------------------------------
 
-const TAB_BASE =
-  'flex-1 border-none border-b-2 bg-transparent font-[inherit] text-xs font-semibold cursor-pointer';
-
-function tabClass(active: boolean): string {
-  return cn(TAB_BASE, active ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary');
-}
+const TAB_ITEMS: TabItem[] = [
+  { id: 'config', label: 'Config' },
+  { id: 'runs', label: 'Runs' },
+  { id: 'docs', label: 'Docs' },
+];
 
 // ---------------------------------------------------------------------------
 // Dispatch to per-type Config. Each *Config expects `{ data, onChange }`.
@@ -273,7 +267,6 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
 
   const [tab, setTab] = useState<Tab>('config');
   const panelRef = useRef<HTMLDivElement | null>(null);
-  const tabsRef = useRef<HTMLDivElement | null>(null);
 
   // Effective selection: multi-select wins when passed; else single from ctx.
   const effectiveIds = useMemo(() => {
@@ -378,14 +371,17 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
   };
 
   return (
-    // InlinePanel doesn't forward a `ref` (unlike Stack/Button/IconButton in
-    // this version), so an unstyled flex passthrough wrapper carries the
-    // click-outside listener's target — InlinePanel itself still owns all
-    // the visual chrome. The host sidebar (PipelineEditorPage) already draws
-    // its own border-l/bg-surface around this slot, hence `border-l-0` (same
-    // reasoning as PipelineRunsPanel's InlinePanel usage).
-    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col" data-testid="config-panel">
-      <InlinePanel className="border-l-0">
+    // InlinePanel forwards `ref` as of ui-components 2.351.0, so the
+    // click-outside listener's target is the panel itself — the passthrough
+    // wrapper this used to need is gone. The host sidebar
+    // (PipelineEditorPage) already draws its own border-l/bg-surface around
+    // this slot, hence `border-l-0` (same reasoning as PipelineRunsPanel's
+    // InlinePanel usage).
+    <InlinePanel
+      ref={panelRef}
+      data-testid="config-panel"
+      className="flex-1 border-l-0"
+    >
         {isMulti ? (
           // ---------------------------------------------------------------
           // Multi-select pane
@@ -429,50 +425,15 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                 ×
               </IconButton>
             </Inline>
-            <div
-              ref={tabsRef}
-              role="tablist"
+            <Tabs
+              items={TAB_ITEMS}
+              value={tab}
+              onValueChange={(id) => setTab(id as Tab)}
               aria-label="Node configuration tabs"
-              className="flex h-9 shrink-0 border-b border-border"
-              onKeyDown={(e) => {
-                // Roving tabindex: ←/→ move focus between tabs, Home/End jump
-                // to first/last, space/enter activate the focused tab.
-                const order: Tab[] = ['config', 'runs', 'docs'];
-                const idx = order.indexOf(tab);
-                let next: Tab | null = null;
-                if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length];
-                else if (e.key === 'ArrowLeft') next = order[(idx - 1 + order.length) % order.length];
-                else if (e.key === 'Home') next = order[0];
-                else if (e.key === 'End') next = order[order.length - 1];
-                if (next) {
-                  e.preventDefault();
-                  setTab(next);
-                  const btn = tabsRef.current?.querySelector<HTMLButtonElement>(
-                    `[data-tab="${next}"]`,
-                  );
-                  btn?.focus();
-                }
-              }}
-            >
-              {(['config', 'runs', 'docs'] as Tab[]).map((key) => {
-                const active = tab === key;
-                const label = key === 'config' ? 'Config' : key === 'runs' ? 'Runs' : 'Docs';
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    tabIndex={active ? 0 : -1}
-                    data-tab={key}
-                    className={tabClass(active)}
-                    onClick={() => setTab(key)}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
+              size="sm"
+              stretch
+              className="flex h-9 shrink-0"
+            />
             <div className="flex-1 overflow-y-auto">
               {tab === 'config' && (
                 <>
@@ -666,7 +627,6 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
             </Inline>
           </>
         ) : null}
-      </InlinePanel>
-    </div>
+    </InlinePanel>
   );
 }
