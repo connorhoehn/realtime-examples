@@ -5,6 +5,7 @@ import {
   documentIdFromPath,
   documentTypeLabel,
   sourceRowMeta,
+  sourceRowTitle,
 } from '../sourceDocuments';
 import type { DocumentInfo } from '../../hooks/useDocuments';
 
@@ -79,5 +80,19 @@ describe('sourceRowMeta', () => {
   it('drops the clauses it has no fact for', () => {
     expect(sourceRowMeta(tree.get('deck')!, tree)).toBe('Presentation');
     expect(sourceRowMeta(tree.get('deck')!, tree, 0)).toBe('Presentation');
+  });
+});
+
+describe('sourceRowTitle', () => {
+  it('prefers the document\'s own title over the graph\'s label', () => {
+    expect(sourceRowTitle(tree.get('plan')!, 'Project documents')).toBe('Release plan');
+  });
+
+  it('falls back to the graph\'s label when the row never resolved to a document', () => {
+    expect(sourceRowTitle(undefined, 'Project documents')).toBe('Project documents');
+  });
+
+  it('falls back when the resolved document has no title of its own', () => {
+    expect(sourceRowTitle(doc({ id: 'untitled', title: '   ' }), 'Project documents')).toBe('Project documents');
   });
 });

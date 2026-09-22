@@ -467,11 +467,15 @@ function WorkGraphPanelBody({
   /**
    * SOURCES USED, said the way the Documents explorer says it.
    *
-   * The graph alone can only name a source; its type, its revision count and
-   * where it sits in the tree are the explorer's facts, and they are resolved
-   * per row through the authorized `view-document` exchange. A row that does
-   * not resolve — the viewer may see it but not open it — keeps the meta the
-   * server sent rather than being told where the document lives.
+   * The graph alone can only name a source, and its label there can be a
+   * generic, disclosure-safe stand-in ("Project documents") rather than the
+   * document's own title — the graph says a source was cited before it knows
+   * the viewer holds `view-document` on it. Its real title, its type, its
+   * revision count and where it sits in the tree are all the explorer's own
+   * facts, resolved per row through that authorized exchange. A row that does
+   * not resolve — the viewer may see it but not open it — keeps the label the
+   * server sent rather than being told the document's real name or where it
+   * lives.
    */
   const paneDetail = selectedNode ? activityDetails[selectedNode.id] : undefined;
   const sourceNodeIds = useMemo(
@@ -484,7 +488,7 @@ function WorkGraphPanelBody({
       .find((candidate) => candidate.nodeId === nodeId)?.artifact?.revisions?.length,
     [graph.graph.activity],
   );
-  const sourceMetaOf = useSourceDocuments({
+  const sourceRowOf = useSourceDocuments({
     api: graphApi,
     nodeIds: sourceNodeIds,
     nodesById,
@@ -493,11 +497,11 @@ function WorkGraphPanelBody({
   const paneDetailWithSources = useMemo(() => {
     if (!paneDetail?.sections?.sources?.length) return paneDetail;
     const sources = paneDetail.sections.sources.map((row) => {
-      const meta = sourceMetaOf(row.id);
-      return meta ? { ...row, meta } : row;
+      const resolved = sourceRowOf(row.id, row.title);
+      return resolved ? { ...row, title: resolved.title, ...(resolved.meta ? { meta: resolved.meta } : {}) } : row;
     });
     return { ...paneDetail, sections: { ...paneDetail.sections, sources } };
-  }, [paneDetail, sourceMetaOf]);
+  }, [paneDetail, sourceRowOf]);
 
   // Read whenever the switch is on screen — which is always — because the
   // header's clause beside it ("1 working · 4 loops today") is about what the

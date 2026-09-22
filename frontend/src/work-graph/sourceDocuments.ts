@@ -84,3 +84,20 @@ export function sourceRowMeta(
     folder,
   ].filter((part): part is string => !!part).join(' · ');
 }
+
+/**
+ * "Release plan" — the explorer's own title for a source row, said over the
+ * graph's.
+ *
+ * A source link's label comes from the *graph* node's title, and that title
+ * can legitimately be a generic, disclosure-safe stand-in ("Project
+ * documents") rather than the document's real name — the graph says only
+ * that something was cited, not what, until the viewer is shown to hold
+ * `view-document` on it. Once the explorer resolves the same source to a
+ * real `DocumentInfo`, its title is the truer, more specific word and wins.
+ * A document with no title of its own (or one that failed to resolve) keeps
+ * the graph's label rather than showing nothing.
+ */
+export function sourceRowTitle(doc: DocumentInfo | undefined, fallbackLabel: string): string {
+  return doc?.title.trim() || fallbackLabel;
+}
