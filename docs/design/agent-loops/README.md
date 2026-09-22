@@ -431,6 +431,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   "sources = the documents page explorer" goal holds on real seeded data; the Project documents row lacks its
   `<type> · Revision n` meta (open item 32).
 
+- **11:50 — clean pane check on the 2.348.0 pin:** artifact (real slide preview, v1 | v2 | v3 · Generating), meeting,
+  agent and terminal panes all render with the prototype copy and `PROBLEMS []`
+  (`evidence/live-pane-artifact-clean-2026-09-22.png`).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
