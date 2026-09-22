@@ -1,6 +1,6 @@
 import type { RunStatus } from '../../../types/pipeline';
 import type { ErrorCategory } from '../../../types/pipeline';
-import type { ChipTone } from '../../shared/Chip';
+import type { ChipTone } from '@connorhoehn/ui-components';
 
 export function statusChipVariant(
   status: RunStatus,
