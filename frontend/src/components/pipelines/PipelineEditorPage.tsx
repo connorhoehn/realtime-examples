@@ -39,7 +39,9 @@ import {
   type StatusPillState,
   Tabs,
   type TabItem,
+  TagEditor,
   Textarea,
+  useToast,
 } from '@connorhoehn/ui-components';
 
 import {
@@ -78,8 +80,6 @@ import { clearRuns } from './persistence/runHistory';
 import { toMermaid } from './export/toMermaid';
 import EditorModals from './EditorModals';
 import IconPicker from '../shared/IconPicker';
-import TagEditor from '../shared/TagEditor';
-import { useToast } from '../shared/ToastProvider';
 import LiveOutputPanel from './LiveOutputPanel';
 import PipelineRunsPanel from './PipelineRunsPanel';
 import ContextInspector from './ContextInspector';
