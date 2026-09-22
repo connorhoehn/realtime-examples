@@ -540,8 +540,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     comments quoting the old pattern or the sanctioned dynamic CSS-custom-property form; the honest grep excludes
     `//`/`*` lines and `'--` values). Left: `ui/Panel.tsx` 6 and `shared/{UserPicker,ConfirmDialog,CodeEditor,Banner}`
     12 (deleted/swapped once the pipelines importers are free), `App.tsx` 5, and ~13 singletons — all in flight — and — the next campaign,
-    started 07:05 — 90 bare `<button>`, 28 `<input>`, 6 `<select>`, 5 `<textarea>` outside tests (worst:
-    `PipelineEditorPage.tsx` 20, `ContextInspector.tsx` 11, `CanvasContextMenu.tsx` 4, `IncomingCallToast.tsx` 4) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+    started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
+    5 `<textarea>` → 4 after the first batch (`IncomingCallToast`, `RoomsPage`, `TagEditor` → `Chip onRemove`,
+    `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch (`PipelineEditorPage` 20,
+    `ContextInspector` 11, `CanvasContextMenu`, `PipelineOverview`, `PipelineRunDiff`) is in flight. Sanctioned
+    exception: `shared/CodeEditor.tsx`'s textarea drives a hand-built line-number gutter — swap the whole file for the
+    library `CodeEditor` when its pipelines importers are free; likewise `shared/UserPicker.tsx` (the library ships the
+    same signature) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
     `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`),
