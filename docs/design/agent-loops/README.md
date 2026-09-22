@@ -323,7 +323,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 
 - **Frontend round 5 captures (06:10, `evidence/r5-*-2026-09-22.png`):** the artifact pane with a real light title slide
   in a 16:9 frame, all slide previews 200; the node card's deck thumbnail a rounded rectangle (272×153, no ellipse);
-  the lab shell showing the particle field through the stream (captured in the planning state). Not captured:
+  the lab shell showing the particle field through the stream (captured in the planning state); the Sprint review node
+  card now carries the real light slide thumbnail in a rounded rectangle with `v1 | v2 | v3 generating` chips and the
+  "First draft · 09:27 · Shared" footer — the prototype's card anatomy from real data
+  (`evidence/r5-live-node-thumbnail-2026-09-22.png`). Not captured:
   the loop's effort frame with the produced deck — frank's own graph now takes 25–80 s to serve (open item 24).
 
 ## Open at this checkpoint
