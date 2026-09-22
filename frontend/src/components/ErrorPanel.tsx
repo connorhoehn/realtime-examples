@@ -4,7 +4,15 @@
 // all gateway errors since page load. Newest errors appear first.
 //
 // Imports ERROR_CODE_DESCRIPTIONS from shared errorCodes module.
+//
+// Migrated off inline styles onto ui-components composites + Tailwind token
+// classes. Each error renders as an InlineAlert tone="error" — the same
+// danger-bg/border/fg tokens the hand-rolled box used to paint manually — sat
+// in a Stack for the scrolling list. Read-only accumulator: no dismiss/retry
+// affordance exists on this data (GatewayError carries no retry handle), so
+// none was added.
 
+import { InlineAlert, Stack } from '@connorhoehn/ui-components';
 import { ERROR_CODE_DESCRIPTIONS } from './errorCodes';
 import type { GatewayError } from '../types/gateway';
 
@@ -18,45 +26,30 @@ interface Props {
 
 export function ErrorPanel({ errors }: Props) {
   return (
-    <div style={{ borderTop: '1px solid var(--color-border)', paddingTop: '1rem', marginTop: '1rem' }}>
-      <h3 style={{ margin: '0 0 0.5rem', fontSize: '0.875rem' }}>
+    <div className="mt-4 border-t border-border pt-4">
+      <h3 className="m-0 mb-2 text-sm">
         Errors{' '}
-        <span
-          style={{
-            color: errors.length > 0 ? 'var(--color-danger)' : 'var(--color-text-tertiary)',
-            fontWeight: 'normal',
-          }}
-        >
+        <span className={`font-normal ${errors.length > 0 ? 'text-danger-fg' : 'text-text-tertiary'}`}>
           ({errors.length})
         </span>
       </h3>
 
       {errors.length === 0 ? (
-        <p style={{ color: 'var(--color-text-tertiary)', fontSize: '0.875rem' }}>No errors.</p>
+        <p className="text-sm text-text-tertiary">No errors.</p>
       ) : (
-        <div style={{ maxHeight: '200px', overflowY: 'auto' }}>
+        <Stack gap="xs" className="max-h-[200px] overflow-y-auto">
           {errors.map((error, index) => (
-            <div
-              key={`${error.timestamp}-${error.code}-${index}`}
-              style={{
-                background: 'var(--color-danger-bg)',
-                border: '1px solid var(--color-danger-border)',
-                borderRadius: '4px',
-                padding: '0.5rem 0.75rem',
-                marginBottom: '0.25rem',
-                fontFamily: 'monospace',
-              }}
-            >
-              <strong style={{ color: 'var(--color-danger)' }}>[{error.code}]</strong>{' '}
-              <span style={{ color: 'var(--color-text-secondary)' }}>
+            <InlineAlert key={`${error.timestamp}-${error.code}-${index}`} tone="error" className="font-mono">
+              <strong>[{error.code}]</strong>{' '}
+              <span className="text-text-secondary">
                 {ERROR_CODE_DESCRIPTIONS[error.code] ?? error.message}
               </span>
-              <div style={{ color: 'var(--color-text-tertiary)', fontSize: '0.7rem' }}>
+              <div className="mt-1 text-[0.7rem] text-text-tertiary">
                 {new Date(error.timestamp).toLocaleTimeString()}
               </div>
-            </div>
+            </InlineAlert>
           ))}
-        </div>
+        </Stack>
       )}
     </div>
   );
