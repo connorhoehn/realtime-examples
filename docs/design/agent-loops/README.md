@@ -155,6 +155,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `AllRunsPage.tsx` migrated off inline styles (19 → 0) onto `PageHeader`, `InlineAlert`, `EmptyState`, `Table*` (`TableRow clickable` replaces hand-rolled hover), library `Chip` replacing the local `shared/Chip` | `d43e42a7` |
 | realtime-examples `frontend/` | `RunsTable.tsx` migrated off inline styles (21 → 0) onto `Table*`, `StatusPill`, `Chip`, `Checkbox` (shift-range selection via its `onChange` modifiers, retiring a mouse/key shim), `Button`, `IconButton`, `Inline`, `ConfirmDialog`; `scripts/check-uic-classes.mjs` caught two hover classes no stylesheet emits | `71d41984` |
 | realtime-examples `frontend/` | `BigBrotherPanel.tsx` (the `/dashboard` route) migrated off inline styles (19 → 0) onto `KPIGrid`+`StatCard`, `StatusDot`, `Card`, `SectionLabel`, `Chip`, `Table*`, `EmptyState`, `LogStream` (the whole live-event column); the route is wired with `rooms={[]}` today, so the rooms table is only exercised by typecheck/build (item 42) | `2598b273` |
+| realtime-examples `frontend/` | `canvas/ConfigPanel.tsx` migrated off inline styles (20 → 0) onto `InlinePanel`, `Button`/`IconButton`, `Inline`/`Stack`, `StatusPill`, `EmptyState`; kept: a hand-built equal-width tab row (`Tabs` has no per-item className / `stretch`), the Docs tab's scoped `<style>` for `docsContent.tsx`'s bare tags, and a passthrough div because `InlinePanel` forwards no ref (item 43) | `2b176d15` |
 | ui-components | 2.350.0 `TabItem.testId`, `Tabs.getItemTestId`, `TabPanel` `data-testid` — hosts with tab-id e2e specs can stop hand-building tab bars | `bb994e70c6ff9dd38c56d57c627ff19518491769` |
 | ui-components | 2.349.0 `Button variant="success"`, `Disclosure`/`CollapsibleSection` `density="compact"`, `Chip translucent`, `InlineMenu` (CSS-anchored, no portal, no focus trap) — the migration gaps from item 34 | `1f2b826729b02f8672f93adc2f2a4019ffa40764` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
@@ -555,6 +556,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     test id so help text containing `<code>` or asserted by tests can use it.
 42. The `/dashboard` route renders `BigBrotherPanel` with `rooms={[]}` (App.tsx ~610) — the rooms table never
     shows real data; wire the real rooms source or remove the dead prop.
+43. Library gaps from ConfigPanel/PipelineEditorPage: `Tabs` `stretch`/equal-width items (or per-item className),
+    `InlinePanel` `forwardRef`, and a `Prose`/`MarkdownBody` composite so `docsContent.tsx`'s bare tags stop needing
+    a scoped `<style>`.
 38. Library gap: a compact multi-category `BarChart` variant (no axes/legend, per-bar tones) so metrics tiles stop
     using raw recharts primitives.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
