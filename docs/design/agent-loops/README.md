@@ -116,6 +116,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` round 5 | pins ui-components 2.346.0 + realtime-modules 0.78.0 (served: the artifact pane's slide is a light 16:9 rectangle) | `1c62b886` |
 | platform-api | the `.pptx` is mirrored to the DDB blob store (same key, idempotent) whenever the configured store is not DDB; `revisionFile()` reads configured-store first, durable copy second; a render over the DDB item cap is refused with the reason; startup names the resolved store | `8461326` |
 | platform-api | `meeting:create` (real hangout room, team resolved from the directory, attendees, proposed `startsAt`, `calendar:'none'`, honest notices) and `agenda:write` (validated draft → real `page` document through the collaboration channel, cited by the deck) step kinds; planner expands `meeting`/`agenda`; `[deck-fixture]` pins an agenda too | `0f31a7e` |
+| realtime-examples `frontend/` round 5 | live check prints real console messages | `da985545` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -320,6 +321,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 - **05:50 — day rollover handled:** the seeds are keyed to the local day, so the 22nd's scenario was seeded with real
   decks (`active-now-2026-09-22-sprint-review` v1/v2, 8 slides on v2) and the 21st's deck re-rendered with the mirror.
 
+- **Frontend round 5 captures (06:10, `evidence/r5-*-2026-09-22.png`):** the artifact pane with a real light title slide
+  in a 16:9 frame, all slide previews 200; the node card's deck thumbnail a rounded rectangle (272×153, no ellipse);
+  the lab shell showing the particle field through the stream (captured in the planning state). Not captured:
+  the loop's effort frame with the produced deck — frank's own graph now takes 25–80 s to serve (open item 24).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -369,6 +375,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     distinct payloads per slide. (The row always carried the inline `svg`; the reader only looked in the blob.)
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
+24. `GET /api/work-graph/people/dev-frank/graph` (≈100 nodes after tonight's loops, two day partitions) takes
+    25–80 s server-side, so the app's 20 s stall banner wins — profiling and bounded batch reads in progress.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
