@@ -2,8 +2,15 @@
 //
 // Mini table of contents sidebar that shows document sections as landmarks.
 // Highlights the currently visible section as the user scrolls.
+//
+// Migrated off inline styles onto ui-components composites (Stack,
+// SectionLabel, Button variant="link", StatusDot) + Tailwind token classes.
+// ui-components has no dedicated outline/tree-list composite, so this stays
+// composed from those primitives, same as the FloatingCard host (see
+// DocumentEditorPage.tsx) already does for the surrounding chrome.
 
 import { useState, useEffect, useCallback } from 'react';
+import { Button, SectionLabel, Stack, StatusDot } from '@connorhoehn/ui-components';
 
 interface Section {
   id: string;
@@ -67,75 +74,49 @@ export default function TableOfContents({ sections, focusedSectionId }: TableOfC
   const currentIndex = uniqueSections.findIndex(s => s.id === currentId);
 
   return (
-    <div style={{
-      display: 'flex',
-      flexDirection: 'column',
-      gap: 0,
-      fontSize: 11,
-      width: 140,
-      maxHeight: 'calc(100vh - 160px)',
-      overflowY: 'auto',
-    }}>
-      {/* Header */}
-      <div style={{ fontSize: 10, fontWeight: 600, color: '#94a3b8', textTransform: 'uppercase', letterSpacing: 0.5, marginBottom: 6 }}>
+    <Stack gap="none" className="max-h-[calc(100vh-160px)] w-[140px] overflow-y-auto text-[11px]">
+      <SectionLabel as="div" className="mb-1.5">
         Contents
-      </div>
+      </SectionLabel>
 
       {uniqueSections.map((section, idx) => {
         const isActive = section.id === currentId;
         const isPast = currentIndex >= 0 && idx < currentIndex;
 
         return (
-          <button
+          <Button
             key={section.id}
             type="button"
+            variant="link"
             onClick={() => handleClick(section.id)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '4px 0',
-              border: 'none',
-              background: 'none',
-              cursor: 'pointer',
-              textAlign: 'left',
-              fontFamily: 'inherit',
-            }}
+            className={`flex w-full items-center gap-2 py-1 text-left no-underline hover:no-underline ${
+              isActive
+                ? 'font-semibold text-text-primary'
+                : isPast
+                  ? 'font-normal text-text-secondary'
+                  : 'font-normal text-text-tertiary'
+            }`}
           >
-            {/* Timeline dot + line */}
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', width: 12, flexShrink: 0 }}>
-              <div style={{
-                width: isActive ? 8 : 6,
-                height: isActive ? 8 : 6,
-                borderRadius: '50%',
-                background: isActive ? '#3b82f6' : isPast ? '#94a3b8' : '#d1d5db',
-                transition: 'all 0.2s',
-                boxShadow: isActive ? '0 0 0 3px rgba(59, 130, 246, 0.2)' : 'none',
-              }} />
-            </div>
-
-            {/* Label */}
-            <span style={{
-              fontSize: 11,
-              fontWeight: isActive ? 600 : 400,
-              color: isActive ? '#1e293b' : isPast ? '#64748b' : '#94a3b8',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              whiteSpace: 'nowrap',
-              transition: 'color 0.2s',
-            }}>
+            <span className="flex w-3 shrink-0 flex-col items-center">
+              <StatusDot
+                size={isActive ? 'sm' : 'xs'}
+                color={isActive ? 'var(--color-primary)' : isPast ? 'var(--color-text-secondary)' : 'var(--color-border)'}
+                pulse={isActive}
+              />
+            </span>
+            <span className="overflow-hidden text-ellipsis whitespace-nowrap text-[11px]">
               {section.title || 'Untitled'}
             </span>
-          </button>
+          </Button>
         );
       })}
 
       {/* Progress indicator */}
       {currentIndex >= 0 && (
-        <div style={{ fontSize: 10, color: '#94a3b8', marginTop: 8 }}>
+        <div className="mt-2 text-[10px] text-text-tertiary">
           {currentIndex + 1} / {uniqueSections.length}
         </div>
       )}
-    </div>
+    </Stack>
   );
 }
