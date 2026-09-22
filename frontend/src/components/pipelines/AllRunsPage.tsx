@@ -1,15 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import {
+  Chip,
+  EmptyState,
+  InlineAlert,
+  PageHeader,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+} from '@connorhoehn/ui-components';
 import { listPipelines } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';
 import { isRateLimited } from '../../api/rateLimitGate';
 import { usePipelineRuns } from './context/PipelineRunsContext';
 import { formatCostUsd } from './cost/llmPricing';
-import EmptyState from '../shared/EmptyState';
 import RunsFilterBar from './RunsFilterBar';
-import Chip from '../shared/Chip';
-import { colors, pageContainerStyle, tableCellStyle } from '../../constants/styles';
 import type { PipelineRun } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
 import { statusChipVariant } from './utils/statusColors';
@@ -191,32 +200,21 @@ export default function AllRunsPage() {
   }, [filtered]);
 
   return (
-    <div data-testid="all-runs-page" style={pageContainerStyle}>
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
-        <h2 style={{ margin: 0, fontSize: 22, fontWeight: 700, color: colors.textPrimary }}>
-          Runs
-        </h2>
-        <span style={{ fontSize: 13, color: colors.textTertiary }}>
-          {filtered.length} run{filtered.length !== 1 ? 's' : ''}
-        </span>
-      </div>
+    <div data-testid="all-runs-page" className="flex flex-col gap-4 overflow-auto p-6">
+      <PageHeader
+        title="Runs"
+        actions={
+          <span className="text-xs text-text-tertiary">
+            {filtered.length} run{filtered.length !== 1 ? 's' : ''}
+          </span>
+        }
+      />
 
       {degraded && (
-        <div
-          role="status"
-          data-testid="runs-degraded-notice"
-          style={{
-            marginBottom: 12,
-            padding: '8px 12px',
-            fontSize: 13,
-            borderRadius: 6,
-            border: `1px solid ${colors.border}`,
-            color: colors.textTertiary,
-          }}
-        >
+        <InlineAlert tone="info" data-testid="runs-degraded-notice">
           The run-history API is rate limiting requests — showing cached run
           history for some pipelines. Reload in a minute for fresh data.
-        </div>
+        </InlineAlert>
       )}
 
       <RunsFilterBar
@@ -238,49 +236,48 @@ export default function AllRunsPage() {
           body="Run a pipeline to see execution history here."
         />
       ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: `1px solid ${colors.border}` }}>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Pipeline</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Run ID</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Status</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Trigger</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'left' }}>Started</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'right' }}>Duration</th>
-                <th style={{ ...tableCellStyle, fontWeight: 600, textAlign: 'right' }}>Cost</th>
-              </tr>
-            </thead>
-            <tbody>
+        <div className="overflow-x-auto">
+          <Table data-testid="all-runs-table">
+            <TableHead>
+              <TableRow>
+                <TableTh>Pipeline</TableTh>
+                <TableTh>Run ID</TableTh>
+                <TableTh>Status</TableTh>
+                <TableTh>Trigger</TableTh>
+                <TableTh>Started</TableTh>
+                <TableTh className="text-right">Duration</TableTh>
+                <TableTh className="text-right">Cost</TableTh>
+              </TableRow>
+            </TableHead>
+            <TableBody>
               {filtered.map((run) => (
-                <tr
+                <TableRow
                   key={run.id}
+                  clickable
+                  data-testid={`run-row-${run.id}`}
                   onClick={() => navigate(`/pipelines/${run.pipelineId}/runs/${run.id}`)}
-                  style={{ borderBottom: `1px solid ${colors.border}`, cursor: 'pointer' }}
-                  onMouseEnter={e => (e.currentTarget.style.background = colors.surfaceHover ?? '#f8fafc')}
-                  onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
                 >
-                  <td style={{ ...tableCellStyle, fontWeight: 500 }}>
+                  <TableTd className="font-medium">
                     {(run as RunWithMeta).pipelineName}
-                  </td>
-                  <td style={{ ...tableCellStyle, fontFamily: 'monospace', fontSize: 12 }}>
+                  </TableTd>
+                  <TableTd className="font-mono text-xs">
                     {run.id.slice(0, 11)}
-                  </td>
-                  <td style={tableCellStyle}>
+                  </TableTd>
+                  <TableTd>
                     <Chip tone={statusChipVariant(run.status).tone} size="sm">{run.status}</Chip>
-                  </td>
-                  <td style={tableCellStyle}>{(run as RunWithMeta).triggerType ?? '—'}</td>
-                  <td style={tableCellStyle}>{relativeTime(run.startedAt)}</td>
-                  <td style={{ ...tableCellStyle, textAlign: 'right', fontFamily: 'monospace', fontSize: 12 }}>
+                  </TableTd>
+                  <TableTd>{(run as RunWithMeta).triggerType ?? '—'}</TableTd>
+                  <TableTd>{relativeTime(run.startedAt)}</TableTd>
+                  <TableTd className="text-right font-mono text-xs">
                     {run.completedAt ? formatDuration(new Date(run.completedAt).getTime() - new Date(run.startedAt).getTime()) : '—'}
-                  </td>
-                  <td style={{ ...tableCellStyle, textAlign: 'right', fontFamily: 'monospace', fontSize: 12 }}>
+                  </TableTd>
+                  <TableTd className="text-right font-mono text-xs">
                     {costByRunId[run.id] ?? '—'}
-                  </td>
-                </tr>
+                  </TableTd>
+                </TableRow>
               ))}
-            </tbody>
-          </table>
+            </TableBody>
+          </Table>
         </div>
       )}
     </div>
