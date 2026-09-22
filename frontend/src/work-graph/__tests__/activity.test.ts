@@ -481,7 +481,10 @@ describe('reading the graph the way the work ran', () => {
 
 const graphFixture = {
   nodes: [
-    node({ id: 'meeting', kind: 'meeting', title: 'Planning sync' }),
+    // The meeting has happened (its transcript exists), so it carries a
+    // `startedAt`; only a scheduled room that has not started earns the
+    // client-derived "Scheduled" badge in panes.ts.
+    node({ id: 'meeting', kind: 'meeting', title: 'Planning sync', startedAt: '2026-09-21T12:30:00.000Z' }),
     node({ id: 'transcript', kind: 'transcript', title: 'Transcript' }),
     node({ id: 'run', kind: 'run', title: 'Generate presentation', status: 'running' }),
     node({ id: 'plan', kind: 'document', title: 'Release plan' }),
