@@ -208,6 +208,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   `warnings: []`. The loop started in the same window died at planning because the planner-error commit landed
   mid-run (live_update restart); a clean run follows.
 
+- **Tenth run (00:45, clean, fresh credentials, no edits in flight):** planner in ~30s → "Create platform team meeting
+  agenda", "Conduct platform team meeting", "Draft slides for Create presentation deck", "Render Create presentation
+  deck (.pptx)"; steps 2–3 stopped `budget` (shared 200k session), the deck rendered anyway from the fixture spec
+  (`produced: b451f69f… v1, 4 slides`). Graph: the loop appears as TWO efforts with different run titles (open item 17).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -242,6 +247,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     record was refused as `invalid-payload` while the producer logged clean publishes (now `::`, `90f2778`); and
     membership followed cross-source edges that were dropped when a step projected before its run (now by
     containment, `8a497cb`). Denials name source and field; settled runs and steps hold no lease.
+17. One loop projects as two run nodes/efforts ("Agent loop · <instruction>" and the bare instruction) with the
+    steps and artifact framed under one of them — the loop id vs executor run id, or the accept-time row vs the
+    announce, are being projected as two resources (in progress).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
