@@ -111,6 +111,16 @@ body {
   to { transform: rotate(360deg); }
 }
 
+/* Used by the doc-editor comment panels (SectionComments' expanded
+ * container, CommentThread's inline reply form) via the arbitrary-value
+ * class `animate-[sectionCommentsSlideDown_0.2s_ease-out]`. Previously
+ * injected per-mount by a `<style>` tag inside SectionComments.tsx; moved
+ * here so it stays defined even when SectionComments isn't mounted. */
+@keyframes sectionCommentsSlideDown {
+  from { max-height: 0; opacity: 0; }
+  to { max-height: 500px; opacity: 1; }
+}
+
 /* ── Paper: the authored prose surface ────────────────────────────────────
  *
  * Operator's call: "the doc body will always be white. the whole page doesn't

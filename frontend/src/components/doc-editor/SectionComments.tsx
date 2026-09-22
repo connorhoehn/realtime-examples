@@ -4,8 +4,31 @@
 // (mentions, nested replies, resolve/unresolve UX) lives in
 // `CommentThread.tsx` — this file composes it alongside the top-level
 // draft input, sort toggle, empty-state copy, and expand/collapse chrome.
+//
+// Styling: `Button`/`Chip`/`Inline`/`Textarea` composites from
+// ui-components, Tailwind v4 token classes everywhere else — no inline
+// `style={{...}}`. `CommentThreadPanel` (the library's own comment
+// component) does not fit: it owns its own data fetching over
+// `idToken`/`roomId`/`postId`, where this panel is handed an already-
+// assembled `CommentThread[]` tree and pure callbacks — a different
+// shape entirely, not a styling choice. `InlinePanel` was also
+// considered for the expanded container and rejected: it renders
+// `h-full w-full flex-col border-l` (a full-bleed sidebar panel with
+// only a left rule), not this panel's auto-height, all-sides-bordered,
+// rounded box — using it would change the rendered layout, so the
+// container stays a plain `div` with token classes, matching the
+// precedent set by ReaderSectionCard's migration (3bce8b72) for shapes
+// the library has no matching composite for.
+//
+// The slide-down `@keyframes sectionCommentsSlideDown` used to be
+// injected by a `<style>` tag rendered here on every mount; it is now a
+// single global declaration in `src/index.css` (CommentThread.tsx's
+// reply-form animation already depends on this same keyframe name via
+// an arbitrary-value Tailwind class, so the rule has to live somewhere
+// both files can reach).
 
 import { useState, useRef, useCallback } from 'react';
+import { Button, Chip, Inline, Textarea } from '@connorhoehn/ui-components';
 import type { CommentThread, Participant } from '../../types/document';
 import { MentionDropdown } from './MentionDropdown';
 import type { MentionDropdownHandle } from './MentionDropdown';
@@ -112,87 +135,50 @@ export default function SectionComments({
 
   return (
     <div>
-      {/* Inject keyframes for slide-down animation */}
-      <style>{`
-        @keyframes sectionCommentsSlideDown {
-          from { max-height: 0; opacity: 0; }
-          to { max-height: 500px; opacity: 1; }
-        }
-      `}</style>
-
       {/* Toggle button */}
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="sm"
+        className="mt-2.5"
+        data-testid="section-comments-toggle"
         onClick={() => {
           setExpanded((v) => !v);
           if (!expanded) {
             setTimeout(() => inputRef.current?.focus(), 100);
           }
         }}
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 4,
-          marginTop: 10,
-          padding: '4px 10px',
-          fontSize: 12,
-          fontWeight: 500,
-          border: '1px solid var(--color-border, #e2e8f0)',
-          borderRadius: 6,
-          background: totalCount > 0 ? '#f0f9ff' : 'transparent',
-          color: totalCount > 0 ? '#2563eb' : '#64748b',
-          cursor: 'pointer',
-          fontFamily: 'inherit',
-        }}
       >
-        {expanded ? '\u25BC' : '\u25B6'} Comments{totalCount > 0 ? ` (${totalCount})` : ''}
-      </button>
+        <Inline gap="xs" align="center" wrap={false}>
+          <span aria-hidden="true">{expanded ? '▼' : '▶'}</span>
+          <span>Comments</span>
+          {totalCount > 0 && (
+            <Chip tone="info" size="xs" mono>
+              {totalCount}
+            </Chip>
+          )}
+        </Inline>
+      </Button>
 
       {/* Expanded thread container */}
       {expanded && (
-        <div
-          style={{
-            marginTop: 8,
-            border: '1px solid var(--color-border, #e2e8f0)',
-            borderRadius: 8,
-            background: 'var(--color-surface-panel, #f8fafc)',
-            overflow: 'hidden',
-            animation: 'sectionCommentsSlideDown 0.2s ease-out',
-          }}
-        >
+        <div className="mt-2 overflow-hidden rounded-lg border border-border bg-surface-panel animate-[sectionCommentsSlideDown_0.2s_ease-out]">
           {/* New comment input at top */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'flex-start',
-              gap: 6,
-              padding: '10px 12px',
-              borderBottom: '1px solid var(--color-border, #e2e8f0)',
-              background: 'var(--color-surface, #fff)',
-            }}
+          <Inline
+            gap="sm"
+            align="start"
+            wrap={false}
+            className="border-b border-border bg-surface p-2.5"
           >
-            <div style={{ flex: 1, position: 'relative' }}>
-              <textarea
+            <div className="relative flex-1">
+              <Textarea
                 ref={inputRef}
                 value={draft}
                 onChange={handleDraftChange}
                 onKeyDown={handleKeyDown}
                 placeholder="Add a comment... (type @ to mention)"
                 rows={2}
-                style={{
-                  width: '100%',
-                  border: '1px solid var(--color-border, #e2e8f0)',
-                  borderRadius: 6,
-                  padding: '8px 10px',
-                  fontSize: 13,
-                  fontFamily: 'inherit',
-                  outline: 'none',
-                  resize: 'vertical',
-                  minHeight: 48,
-                  boxSizing: 'border-box',
-                  color: 'var(--color-text-primary, #1e293b)',
-                  background: 'var(--color-surface, #fff)',
-                }}
+                className="min-h-[48px] resize-y bg-surface"
               />
               {mention.active && (
                 <MentionDropdown
@@ -205,56 +191,22 @@ export default function SectionComments({
                 />
               )}
             </div>
-            <button
-              type="button"
-              onClick={handlePost}
-              style={{
-                padding: '6px 14px',
-                fontSize: 12,
-                fontWeight: 600,
-                border: 'none',
-                borderRadius: 6,
-                background: '#3b82f6',
-                color: '#fff',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-                whiteSpace: 'nowrap',
-                alignSelf: 'flex-end',
-              }}
-            >
+            <Button type="button" variant="info" size="sm" className="shrink-0 self-end" onClick={handlePost}>
               Post
-            </button>
-          </div>
+            </Button>
+          </Inline>
 
           {/* Sort control + comment threads */}
           {comments.length > 1 && (
-            <div style={{
-              display: 'flex', justifyContent: 'flex-end', padding: '4px 12px 0',
-              borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-            }}>
-              <button
-                type="button"
-                onClick={() => setSortNewest(v => !v)}
-                style={{
-                  background: 'none', border: 'none', cursor: 'pointer',
-                  fontSize: 11, color: 'var(--color-text-secondary, #64748b)', padding: '2px 6px',
-                  fontFamily: 'inherit',
-                }}
-              >
+            <div className="flex justify-end border-b border-border-subtle px-3 pt-1">
+              <Button type="button" variant="link" size="sm" onClick={() => setSortNewest((v) => !v)}>
                 {sortNewest ? '↓ Newest first' : '↑ Oldest first'}
-              </button>
+              </Button>
             </div>
           )}
-          <div style={{ maxHeight: 420, overflowY: 'auto', padding: '8px 12px' }}>
+          <div className="max-h-[420px] overflow-y-auto px-3 py-2">
             {comments.length === 0 && (
-              <div
-                style={{
-                  padding: '12px',
-                  textAlign: 'center',
-                  color: 'var(--color-text-tertiary, #94a3b8)',
-                  fontSize: 12,
-                }}
-              >
+              <div className="p-3 text-center text-xs text-text-tertiary">
                 No comments yet. Start the discussion!
               </div>
             )}
