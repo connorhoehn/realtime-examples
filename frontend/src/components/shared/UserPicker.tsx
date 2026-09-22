@@ -8,10 +8,37 @@
 //      (debounced 250ms). Catches users who aren't currently online.
 // Manual free-text entry is also supported: typing a value that doesn't match
 // any candidate and pressing Enter accepts the raw string as a userId.
+//
+// WHY THIS IS NOT the library's `UserPicker` (checked against 2.355.0, which
+// fixed the presence-identity bug this copy had already fixed). Two blockers,
+// both in the library component's own wiring rather than its markup:
+//
+//   1. It calls the LIBRARY's `useIdentityContext()`, and that hook THROWS
+//      ("must be used within an <IdentityProvider>") when the library's
+//      provider is not mounted. This app mounts its own IdentityProvider —
+//      `src/contexts/IdentityContext.tsx`, a separate `createContext` — so
+//      the library picker would not render at all here, it would crash the
+//      approval config. Its `usePresenceContext()` has the same split, which
+//      would silently empty the candidate list even if the throw were fixed.
+//
+//   2. Its profile search reads `VITE_SOCIAL_API_URL`, resolved at the
+//      LIBRARY's build time (so `''` in the published bundle), where this app
+//      talks to `VITE_PLATFORM_API_URL`. Vite's dev proxy hides that — `/api`
+//      is proxied to platform-api locally — but a real build has no proxy,
+//      and the fetch failure is swallowed (`.catch(() => {})`), so the picker
+//      would quietly degrade to presence-only with nothing logged.
+//
+// What the library needs before this file can go: `UserPickerProps` gaining
+// (a) a `searchUsers?: (query: string, signal: AbortSignal) =>
+// Promise<ProfileSummary[]>` seam, or a `baseUrl?: string` that wins over the
+// build-time env the way `ActivityPanel` now does, AND (b) `presenceUsers` +
+// `idToken` as optional props that win over the contexts, so a host with its
+// own providers can hand them in instead of being required to mount the
+// library's. (b) is the load-bearing half — (a) alone still throws.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Input } from '@connorhoehn/ui-components';
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Chip, Inline, Input, Stack } from '@connorhoehn/ui-components';
 import { usePresenceContext } from '../../contexts/PresenceContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
@@ -45,84 +72,6 @@ function extractDisplayName(metadata: Record<string, unknown>, fallbackId: strin
   if (typeof dn === 'string' && dn.length > 0) return dn;
   return fallbackId.slice(0, 8);
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const containerStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  fontFamily: 'inherit',
-};
-
-const chipRowStyle: CSSProperties = {
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: 6,
-};
-
-const chipStyle: CSSProperties = {
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 4,
-  background: '#eef2ff',
-  border: '1px solid #c7d2fe',
-  color: '#3730a3',
-  borderRadius: 999,
-  padding: '2px 8px 2px 10px',
-  fontSize: 12,
-  fontWeight: 500,
-};
-
-const chipRemoveStyle: CSSProperties = {
-  background: 'none',
-  border: 'none',
-  color: '#3730a3',
-  cursor: 'pointer',
-  fontSize: 14,
-  lineHeight: 1,
-  padding: '0 2px',
-};
-
-const dropdownStyle: CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  left: 0,
-  right: 0,
-  background: 'var(--color-surface, #ffffff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 6,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.08)',
-  marginTop: 4,
-  maxHeight: 200,
-  overflowY: 'auto',
-  zIndex: 10,
-};
-
-const optionStyle = (active: boolean): CSSProperties => ({
-  padding: '6px 10px',
-  fontSize: 13,
-  color: 'var(--color-text-primary, #374151)',
-  cursor: 'pointer',
-  background: active ? '#f1f5f9' : 'transparent',
-});
-
-const inputWrapStyle: CSSProperties = {
-  position: 'relative',
-};
-
-const optionNameStyle: CSSProperties = {
-  fontWeight: 500,
-};
-
-const optionIdStyle: CSSProperties = {
-  color: 'var(--color-text-tertiary, #94a3b8)',
-  marginLeft: 8,
-  fontSize: 11,
-  fontFamily: 'ui-monospace, monospace',
-};
 
 // ---------------------------------------------------------------------------
 // Component
@@ -275,26 +224,26 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
   };
 
   return (
-    <div style={containerStyle}>
+    <Stack gap="xs">
       {value.length > 0 && (
-        <div style={chipRowStyle}>
+        <Inline gap="xs" wrap>
           {value.map(userId => (
-            <span key={userId} style={chipStyle}>
+            <Chip
+              key={userId}
+              tone="info"
+              size="sm"
+              onRemove={() => removeUser(userId)}
+              removeLabel={`Remove ${chipLabel(userId)}`}
+            >
               {chipLabel(userId)}
-              <button
-                type="button"
-                onClick={() => removeUser(userId)}
-                aria-label={`Remove ${chipLabel(userId)}`}
-                style={chipRemoveStyle}
-              >
-                ×
-              </button>
-            </span>
+            </Chip>
           ))}
-        </div>
+        </Inline>
       )}
 
-      <div style={inputWrapStyle}>
+      {/* The dropdown is absolutely positioned against this wrapper, so it
+          stays a plain relative box rather than a layout primitive. */}
+      <div className="relative">
         <Input
           ref={inputRef}
           type="text"
@@ -313,7 +262,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
         />
         {open && !atMax && filtered.length > 0 && (
           <div
-            style={dropdownStyle}
+            className="absolute inset-x-0 top-full z-10 mt-1 max-h-[200px] overflow-y-auto rounded-md border border-border bg-surface shadow-lg"
             onMouseDown={e => {
               // Prevent input blur from dismissing before click fires.
               e.preventDefault();
@@ -323,13 +272,13 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
             {filtered.map((c, idx) => (
               <div
                 key={c.userId}
-                style={optionStyle(idx === activeIdx)}
+                className={`cursor-pointer px-2.5 py-1.5 text-[13px] text-text-primary ${idx === activeIdx ? 'bg-surface-hover' : 'bg-transparent'}`}
                 onMouseEnter={() => setActiveIdx(idx)}
                 onClick={() => { addUser(c.userId); inputRef.current?.focus(); }}
               >
-                <span style={optionNameStyle}>{c.displayName}</span>
+                <span className="font-medium">{c.displayName}</span>
                 {c.displayName !== c.userId && (
-                  <span style={optionIdStyle}>
+                  <span className="ml-2 font-mono text-[11px] text-text-tertiary">
                     {c.userId.slice(0, 12)}
                   </span>
                 )}
@@ -338,7 +287,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
           </div>
         )}
       </div>
-    </div>
+    </Stack>
   );
 }
 

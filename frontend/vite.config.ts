@@ -351,3 +351,5 @@ export default defineConfig(() => {
   },
   });
 });
+
+// repin: ui-components 2.355.0 (3ac24fe4) — touch to move Vite browserHash
