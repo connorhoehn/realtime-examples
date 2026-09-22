@@ -550,8 +550,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`99a7761c`), `CanvasToolbar` → `Toolbar`+`IconButton` (`0f602928`), `ChatSidePipeline` (`f833486c`), the canvas trio (`QuickInsertPopover` → `InlineMenu`+`SearchInput`,
     `PaletteRail` → `Stack`/`IconButton`/`Tooltip`, `NodeSummary` → `Card`/`Chip`/`Prose`); that pass also found the
     quick-insert popover could never open by double-click (React Flow's d3-zoom dblclick listener stops propagation
-    before the wrapper hears it) — fixed with `zoomOnDoubleClick={false}`; honest `style={` count 46 at 08:20, of which `MyMentionsPanel` 17 + `UserPicker` 9 (shared-swap agent), `Panel` 6 (2.354.0), and the
-    rest a final sweep — and — the next campaign,
+    before the wrapper hears it) — fixed with `zoomOnDoubleClick={false}`; honest `style={` count 46 at 08:20 → at
+    08:55 only `MyMentionsPanel` 17 + `UserPicker` 9 (both mid-rewrite in the shared-swap agent's tree), `Panel` 6
+    (2.354.0 re-pin), `CommentThread` 1, and eight sanctioned custom-property uses remain after `TagEditor` →
+    `InlineMenu` (`2522a05a`) and the `CanvasContextMenu` anchor → `--pos-*` (`6986d629`).
+    `work-graph/__tests__/computeSession.test.tsx` flakes only under parallel load (3/3 alone) — and — the next campaign,
     started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
     5 `<textarea>` → 4 after the first batch (`IncomingCallToast`, `RoomsPage`, `TagEditor` → `Chip onRemove`,
     `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch landed (`PipelineEditorPage`
