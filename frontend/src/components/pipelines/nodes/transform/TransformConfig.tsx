@@ -3,12 +3,15 @@
 // Config panel for Transform nodes. See PIPELINES_PLAN.md §18.10.
 //
 // Radio for transform type (JSONPath / Template / JavaScript), a mono
-// expression textarea, an optional outputKey, and a visual-only
+// expression editor, an optional outputKey, and a visual-only
 // "sample input | sample output" preview area (not yet implemented).
+//
+// Migrated off inline styles onto ui-components form composites + Tailwind
+// token classes, following TriggerConfig/LLMConfig/AgentConfig.
 
-import type { CSSProperties } from 'react';
+import { FormField, Input, RadioGroup, Stack, Textarea } from '@connorhoehn/ui-components';
+import type { RadioOption } from '@connorhoehn/ui-components';
 import type { TransformNodeData, TransformType } from '../../../../types/pipeline';
-import { fieldStyle, colors } from '../../../../constants/styles';
 import CodeEditor from '../../../shared/CodeEditor';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 
@@ -17,16 +20,11 @@ export interface TransformConfigProps {
   onChange: (patch: Partial<TransformNodeData>) => void;
 }
 
-const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
-const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
-const errorStyle: CSSProperties = { fontSize: 11, color: '#dc2626', marginTop: 2 };
-
 // Variables available to Transform expressions. Rendered as clickable pills
 // above the CodeEditor so authors can insert without typing dot paths by hand.
 const TRANSFORM_VARIABLES = ['context', 'context.steps', 'context.trigger'];
 
-const RADIO_OPTIONS: Array<{ value: TransformType; label: string }> = [
+const TYPE_OPTIONS: RadioOption<TransformType>[] = [
   { value: 'jsonpath',   label: 'JSONPath' },
   { value: 'template',   label: 'Template' },
   { value: 'javascript', label: 'JavaScript' },
@@ -34,38 +32,46 @@ const RADIO_OPTIONS: Array<{ value: TransformType; label: string }> = [
 
 export default function TransformConfig({ data, onChange }: TransformConfigProps) {
   const expressionMissing = !data.expression?.trim();
+  const expressionHint = expressionMissing
+    ? undefined
+    : data.transformType === 'jsonpath'
+      ? 'e.g. $.items[?(@.status == "active")]'
+      : data.transformType === 'template'
+        ? 'Mustache-style: {{ context.doc.title }}'
+        : 'return ctx.items.filter(x => x.active)';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+    <Stack gap="md" className="px-4 py-3">
       {/* Type */}
-      <div>
-        <label style={labelStyle}>Type<span style={requiredDot}>●</span></label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-          {RADIO_OPTIONS.map(opt => (
-            <label
-              key={opt.value}
-              style={{
-                display: 'flex', alignItems: 'center', gap: 6,
-                fontSize: 13, color: colors.textPrimary, cursor: 'pointer',
-              }}
-            >
-              <input
-                type="radio"
-                name="transform-type"
-                value={opt.value}
-                checked={data.transformType === opt.value}
-                onChange={() => onChange({ transformType: opt.value })}
-              />
-              {opt.label}
-            </label>
-          ))}
-        </div>
-      </div>
+      <FormField label="Type" required>
+        {/* RadioGroup owns its own option ids and has no single `id` prop
+            for FormField's wiring to target — ignored here the same way
+            AgentConfig ignores it for CodeEditor. */}
+        {() => (
+          <RadioGroup
+            name="transform-type"
+            value={data.transformType}
+            onChange={(v) => onChange({ transformType: v })}
+            options={TYPE_OPTIONS}
+          />
+        )}
+      </FormField>
 
       {/* Expression */}
-      <div>
-        <label style={labelStyle}>Expression<span style={requiredDot}>●</span></label>
-        <div style={{ marginTop: 4 }}>
+      <FormField
+        label="Expression"
+        required
+        error={expressionMissing ? 'Expression is required.' : undefined}
+        hint={expressionHint}
+      >
+        {/*
+          CodeEditor (frontend/src/components/shared/CodeEditor.tsx) predates
+          FormField's wiring contract and doesn't accept an external id or
+          aria-describedby — it already carries its own aria-label. Same gap
+          LLMConfig's user-prompt-template field and AgentConfig's task
+          prompt document; out of scope for this migration.
+        */}
+        {() => (
           <CodeEditor
             value={data.expression}
             onChange={(next) => onChange({ expression: next })}
@@ -73,41 +79,47 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
             variables={TRANSFORM_VARIABLES}
             aria-label="Transform expression"
           />
-        </div>
-        {expressionMissing
-          ? <div style={errorStyle}>Expression is required.</div>
-          : <div style={helpStyle}>
-              {data.transformType === 'jsonpath'   && 'e.g. $.items[?(@.status == "active")]'}
-              {data.transformType === 'template'   && 'Mustache-style: {{ context.doc.title }}'}
-              {data.transformType === 'javascript' && 'return ctx.items.filter(x => x.active)'}
-            </div>
-        }
-      </div>
+        )}
+      </FormField>
 
       {/* Output key */}
       <div>
-        <label style={labelStyle}>Output key (optional)</label>
-        <input
-          type="text"
-          style={{ ...fieldStyle, marginTop: 4 }}
-          value={data.outputKey ?? ''}
-          onChange={(e) => onChange({ outputKey: e.target.value || undefined })}
-          placeholder="activeItems"
-        />
-        {/* Both halves checked against the executor's own merge. The second
-            sentence is the one that matters: "merges into root context" is
-            true only for a plain object, and a transform that returns a list
-            is the ordinary case for this node. Without a key, that list is
-            reachable only at context.steps.<id>, and whoever wrote
-            {{ context.activeItems }} downstream gets nothing back. */}
-        <div style={helpStyle}>
-          {data.outputKey
-            ? `Writes the result to context.${data.outputKey}.`
-            : 'With no key, an object result merges into the root context — but a list or a single value does not, and is reachable only at context.steps.<this step>. Name a key if the result is not an object.'}
-        </div>
-        <div style={helpStyle}>
-          Either way the result is always recorded at context.steps.
-          {'<this step>'}.
+        {/*
+          Both halves checked against the executor's own merge. The second
+          sentence is the one that matters: "merges into root context" is
+          true only for a plain object, and a transform that returns a list
+          is the ordinary case for this node. Without a key, that list is
+          reachable only at context.steps.<id>, and whoever wrote
+          {{ context.activeItems }} downstream gets nothing back.
+
+          Rendered as two separate hint lines rather than one combined
+          FormField hint: the conditional sentence goes in FormField's own
+          `hint`, and the always-true sentence stays a standalone element
+          below it. Combining them into one node would put both sentences'
+          text in the same DOM node's content, and the existing tests
+          (transformOutputHint.test.tsx) query each sentence independently
+          via getByText — a shared container would make both queries match
+          more than one element.
+        */}
+        <FormField
+          label="Output key (optional)"
+          hint={
+            data.outputKey
+              ? `Writes the result to context.${data.outputKey}.`
+              : 'With no key, an object result merges into the root context — but a list or a single value does not, and is reachable only at context.steps.<this step>. Name a key if the result is not an object.'
+          }
+        >
+          {(wiring) => (
+            <Input
+              {...wiring}
+              value={data.outputKey ?? ''}
+              onChange={(e) => onChange({ outputKey: e.target.value || undefined })}
+              placeholder="activeItems"
+            />
+          )}
+        </FormField>
+        <div className="mt-1 text-[11px] text-neutral">
+          Either way the result is always recorded at context.steps.{'<this step>'}.
         </div>
       </div>
 
@@ -119,42 +131,37 @@ export default function TransformConfig({ data, onChange }: TransformConfigProps
 
       {/* Preview area (not yet implemented) */}
       <div>
-        <label style={labelStyle}>Preview</label>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
-          <div>
-            <div style={{ ...helpStyle, marginTop: 0, marginBottom: 4 }}>Sample input</div>
-            <textarea
-              disabled
-              style={{
-                ...fieldStyle,
-                minHeight: 80,
-                fontFamily: 'monospace',
-                fontSize: 11,
-                background: colors.surfaceInset,
-                color: colors.textTertiary,
-                resize: 'vertical',
-              }}
-              placeholder='{ "items": [...] }'
-            />
-          </div>
-          <div>
-            <div style={{ ...helpStyle, marginTop: 0, marginBottom: 4 }}>Sample output</div>
-            <textarea
-              disabled
-              style={{
-                ...fieldStyle,
-                minHeight: 80,
-                fontFamily: 'monospace',
-                fontSize: 11,
-                background: colors.surfaceInset,
-                color: colors.textTertiary,
-                resize: 'vertical',
-              }}
-              placeholder="(preview not yet available)"
-            />
-          </div>
+        {/* Not SectionLabel — that composite is always uppercase with wide
+            tracking, and this caption sits inline with the sentence-case
+            labels throughout the rest of this panel (same call ApprovalConfig
+            makes for its "If timeout" caption). Styled to match the
+            Disclosure summary weight used in LLMConfig's Advanced section. */}
+        <div className="text-[12px] font-semibold text-text-secondary">Preview</div>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <FormField label="Sample input">
+            {(wiring) => (
+              <Textarea
+                {...wiring}
+                disabled
+                rows={4}
+                className="font-mono text-[11px]"
+                placeholder='{ "items": [...] }'
+              />
+            )}
+          </FormField>
+          <FormField label="Sample output">
+            {(wiring) => (
+              <Textarea
+                {...wiring}
+                disabled
+                rows={4}
+                className="font-mono text-[11px]"
+                placeholder="(preview not yet available)"
+              />
+            )}
+          </FormField>
         </div>
       </div>
-    </div>
+    </Stack>
   );
 }
