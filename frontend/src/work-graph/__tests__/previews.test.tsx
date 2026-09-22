@@ -1,6 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useArtifactPreviews } from '../previews';
+import { WorkGraphApiError } from '../api';
 
 const created: string[] = [];
 const revoked: string[] = [];
@@ -76,15 +78,49 @@ describe('resolving authorized revision previews', () => {
     ));
   });
 
-  it('draws no picture when a preview is unavailable, and says why instead', async () => {
-    const api = { fetchPreview: vi.fn().mockRejectedValue(new Error('unavailable')) };
+  it('draws no picture on a 404, and says the bytes are gone for good', async () => {
+    const api = { fetchPreview: vi.fn().mockRejectedValue(new WorkGraphApiError('unavailable', 404)) };
     render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
     await waitFor(() => expect(api.fetchPreview).toHaveBeenCalled());
     // No broken-image glyph and no grey rectangle: an absent deck looks absent.
     expect(screen.queryByTestId('work-artifact-preview')).not.toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    // But the reader is told, because the renderer's own fallback is a bare
-    // "Preview unavailable" that reads the same as a slow network.
     expect(await screen.findByTestId('work-artifact-preview-absent')).toHaveTextContent(/no longer stored/i);
+    // A 404 is a settled fact, not a fault worth retrying.
+    expect(screen.queryByTestId('work-artifact-preview-retry')).not.toBeInTheDocument();
+  });
+
+  it('tells a network failure apart from a 404, and offers Retry', async () => {
+    const api = { fetchPreview: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
+    await waitFor(() => expect(api.fetchPreview).toHaveBeenCalled());
+    expect(screen.queryByTestId('work-artifact-preview')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('work-artifact-preview-absent')).not.toBeInTheDocument();
+    expect(await screen.findByTestId('work-artifact-preview-failed')).toHaveTextContent(/could not be loaded/i);
+    expect(screen.getByTestId('work-artifact-preview-retry')).toBeInTheDocument();
+  });
+
+  it('also treats a 5xx as a failure worth retrying, not a verdict on the revision', async () => {
+    const api = { fetchPreview: vi.fn().mockRejectedValue(new WorkGraphApiError('source-unavailable', 503)) };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
+    expect(await screen.findByTestId('work-artifact-preview-failed')).toBeInTheDocument();
+  });
+
+  it('Retry re-fetches the same handle and renders the image on success', async () => {
+    const user = userEvent.setup();
+    const api = {
+      fetchPreview: vi.fn()
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(new Blob(['<svg/>'], { type: 'image/svg+xml' })),
+    };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
+    await screen.findByTestId('work-artifact-preview-failed');
+    expect(api.fetchPreview).toHaveBeenCalledTimes(1);
+
+    await user.click(screen.getByTestId('work-artifact-preview-retry'));
+
+    await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
+    expect(api.fetchPreview).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('work-artifact-preview-failed')).not.toBeInTheDocument();
   });
 });
