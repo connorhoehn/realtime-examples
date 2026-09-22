@@ -6,15 +6,8 @@
 // popover below the input showing the currently-unused suggestions that match
 // the draft — click one to add it.
 
-import {
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type KeyboardEvent,
-} from 'react';
-import { Chip, Input } from '@connorhoehn/ui-components';
-import { chipStyle, colors } from '../../constants/styles';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { Chip, Input, InlineMenu } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,41 +27,6 @@ export interface TagEditorProps {
 function normalize(raw: string): string {
   return raw.trim().toLowerCase();
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const wrapperStyle: CSSProperties = {
-  position: 'relative',
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 6,
-};
-
-const popoverStyle: CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  left: 0,
-  marginTop: 4,
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 6,
-  boxShadow: '0 6px 18px rgba(15,23,42,0.10)',
-  padding: 6,
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: 4,
-  maxWidth: 320,
-  zIndex: 30,
-};
-
-const suggestionBtnStyle: CSSProperties = {
-  ...chipStyle('neutral'),
-  cursor: 'pointer',
-  border: `1px dashed ${colors.borderField}`,
-};
 
 // ---------------------------------------------------------------------------
 // Component
@@ -127,7 +85,7 @@ export default function TagEditor({
   const showPopover = focused && shownSuggestions.length > 0;
 
   return (
-    <div style={wrapperStyle} data-testid="tag-editor">
+    <div className="relative flex flex-wrap items-center gap-1.5" data-testid="tag-editor">
       {value.map((tag) => (
         <Chip
           key={tag}
@@ -140,7 +98,7 @@ export default function TagEditor({
           {tag}
         </Chip>
       ))}
-      <div style={{ position: 'relative' }}>
+      <div className="relative">
         <Input
           ref={inputRef}
           data-testid="tag-editor-input"
@@ -157,24 +115,29 @@ export default function TagEditor({
           placeholder={placeholder}
           className="!w-[140px] !min-w-[120px] text-xs"
         />
-        {showPopover ? (
-          <div style={popoverStyle} data-testid="tag-suggestions">
-            {shownSuggestions.map((s) => (
-              <button
-                key={s}
-                type="button"
-                onMouseDown={(e) => {
-                  // Prevent the blur from firing before we handle the click.
-                  e.preventDefault();
-                }}
-                onClick={() => addTag(s)}
-                style={suggestionBtnStyle}
-              >
-                + {s}
-              </button>
-            ))}
-          </div>
-        ) : null}
+        <InlineMenu
+          open={showPopover}
+          onClose={() => setFocused(false)}
+          trigger={inputRef}
+          data-testid="tag-suggestions"
+          aria-label="Tag suggestions"
+          className="flex max-w-xs flex-wrap gap-1 p-1.5"
+        >
+          {shownSuggestions.map((s) => (
+            <button
+              key={s}
+              type="button"
+              onMouseDown={(e) => {
+                // Prevent the blur from firing before we handle the click.
+                e.preventDefault();
+              }}
+              onClick={() => addTag(s)}
+              className="inline-block cursor-pointer rounded border border-dashed border-border-emphasis bg-surface-hover px-2 py-0.5 text-[11px] font-semibold text-text-secondary"
+            >
+              + {s}
+            </button>
+          ))}
+        </InlineMenu>
       </div>
     </div>
   );
