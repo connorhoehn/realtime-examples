@@ -108,6 +108,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | fork-branch uniquing treated an iteration summary as a prior execution, so every agent step's completion was filed as `agent:s1:2` (two summaries, doubled tools, a stray replay credit) — a branch is now a step that already completed and completions merge; every exit of the deck-produced hook is logged | `3528e5e` |
 | platform-api | source-account joins bind a person to a source, not to a writer: publisher and consumer resolve a document's join under the source's account producer whichever admitted writer speaks; the chat command's document join is written under the same producer | `8248e1c` |
 | platform-api | consumer producer rule: the envelope names the publishing service, the payload the observing one; both must be writers the source admits and must agree (the old check compared the envelope against the source's primary writer, so a truthful platform-published deck was refused) | `3620171` |
+| platform-api | work-graph per-slide preview resolves row-first through `slidePreview()` (blob second), warns only when both are empty | `af94b65` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -345,10 +346,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     progress, consumer side).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
-23. Seeded slides DO carry inline `svg` (row read 05:05: v1 6/6, v2 7/7), yet the work-graph preview route 404s per
-    slide once the blob copies vanish — `activityReader.revisionPreview` reads the blob by asset key and never the
-    inline `svg`; it must go through the store's row-first `slidePreview` (in progress). This is why the pane's slide
-    preview came and went with pod replacements all night.
+23. ~~Per-slide previews vanishing with pod replacements~~ — closed 05:15 (`af94b65`): the reader now resolves through
+    the store's row-first `slidePreview`; cover, `.v1.title-slide`, `.v2.title-slide` all 200 from inside the pod with
+    distinct payloads per slide. (The row always carried the inline `svg`; the reader only looked in the blob.)
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
