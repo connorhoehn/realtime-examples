@@ -33,7 +33,12 @@ import DeckOutputCard from './DeckOutputCard';
 import MeetingOutputCard from './MeetingOutputCard';
 import AgendaOutputCard from './AgendaOutputCard';
 
-/** The node kinds this renders a card for, and nothing else. */
+/**
+ * The node kinds this renders a card for, and nothing else. A kind the
+ * definition does not name is still rendered when its output is unmistakable
+ * — a retried or resumed run can carry a step whose node the definition fetch
+ * did not return.
+ */
 const CARD_KINDS = new Set(['deck', 'meeting:create', 'agenda:write']);
 
 export interface RunArtifactStepCardProps {
@@ -70,6 +75,25 @@ function inlineAgendaItems(data: Record<string, unknown> | undefined): AgendaIte
 }
 
 /**
+ * Whether `step` produced something this module draws a card for.
+ *
+ * Separate from the component because `renderStepDetail` tests the RETURNED
+ * NODE for null, and an element whose own render returns null is not null —
+ * so returning `<RunArtifactStepCard>` unconditionally gave every step in the
+ * tree an empty detail wrapper. Callers ask this first.
+ */
+export function hasRunArtifactCard(
+  step: StepExecution,
+  nodeDataMap?: RunArtifactStepCardProps['nodeDataMap'],
+): boolean {
+  const kind = nodeDataMap?.[step.nodeId]?.type ?? '';
+  return CARD_KINDS.has(kind)
+    || !!asDeckOutput(step.output)
+    || !!asMeetingOutput(step.output)
+    || !!asAgendaOutput(step.output);
+}
+
+/**
  * The output card for `step`, or `null` when this step produced nothing this
  * module renders — which is the shape `renderStepDetail` asks for.
  */
@@ -85,10 +109,7 @@ export function RunArtifactStepCard({
   const meeting = asMeetingOutput(step.output);
   const agenda = asAgendaOutput(step.output);
 
-  // A kind the definition does not name is still rendered when its output is
-  // unmistakable — a retried or resumed run can carry a step whose node the
-  // definition fetch did not return.
-  if (!CARD_KINDS.has(kind) && !deck && !meeting && !agenda) return null;
+  if (!hasRunArtifactCard(step, nodeDataMap)) return null;
 
   const state = cardState(step);
   const error = step.error;

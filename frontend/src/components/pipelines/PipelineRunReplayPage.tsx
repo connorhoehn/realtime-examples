@@ -45,7 +45,7 @@ import { usePipelineRunChannelSubscription } from './context/WebSocketEventAdapt
 import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
-import RunArtifactStepCard from './stepOutputs/RunArtifactStepCard';
+import RunArtifactStepCard, { hasRunArtifactCard } from './stepOutputs/RunArtifactStepCard';
 import { asIdentitySuffix } from './utils/agentLoopOutputs';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import Banner from '../shared/Banner';
@@ -306,7 +306,10 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // tree). The stepId is the same key in both maps, so the lookup is exact.
   const renderStepArtifact = useCallback((_step: unknown, stepId: string) => {
     const own = run?.steps?.[stepId];
-    if (!own) return null;
+    // `renderStepDetail` tests the returned NODE, and an element whose own
+    // render returns null is not null — returning the card unconditionally
+    // gave every step in the tree an empty detail wrapper.
+    if (!own || !hasRunArtifactCard(own, nodeDataMap)) return null;
     return (
       <RunArtifactStepCard
         step={own}
