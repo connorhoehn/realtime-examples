@@ -26,14 +26,16 @@ import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
   Button,
+  Chip,
+  Disclosure,
   IconButton,
+  InlineMenu,
   Inline,
   SectionLabel,
   Stack,
   StatusPill,
   type StatusPillState,
 } from '@connorhoehn/ui-components';
-import { useClickOutside } from './hooks/useClickOutside';
 
 import {
   EXECUTABLE_NODE_TYPES,
@@ -996,8 +998,6 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   }, []);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const validationRef = useRef<HTMLDivElement | null>(null);
-  useClickOutside(menuRef, () => setMenuOpen(false), menuOpen);
-  useClickOutside(validationRef, () => setValidationOpen(false), validationOpen);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────
   // Page-level shortcuts live in `useEditorKeybindings` so they're testable
@@ -1300,8 +1300,17 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           >
             <StatusPill state={toPillState(validationIndicator.variant)} label={validationIndicator.label} />
           </button>
-          {validationOpen && allIssues.length > 0 ? (
-            <div className="absolute top-full z-20 mt-1.5 max-h-[320px] min-w-[260px] max-w-[360px] overflow-y-auto rounded-lg border border-border bg-surface p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]">
+          {allIssues.length > 0 ? (
+            <InlineMenu
+              open={validationOpen}
+              onClose={() => setValidationOpen(false)}
+              placement="bottom-start"
+              trigger={validationRef}
+              role="group"
+              aria-label="Validation issues"
+              data-testid="validation-popover"
+              className="min-w-[260px] max-w-[360px] max-h-[320px] overflow-y-auto p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+            >
               {allIssues.map((issue, idx) => (
                 <button
                   key={`${issue.code}-${idx}`}
@@ -1334,7 +1343,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                   </span>
                 </button>
               ))}
-            </div>
+            </InlineMenu>
           ) : null}
         </div>
 
@@ -1374,8 +1383,8 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           Export
         </Button>
 
-        <button
-          type="button"
+        <Button
+          variant="success"
           onClick={() => {
             // One-click publish — no confirmation dialog. Publish is just a
             // monotonic version bump that marks the current draft live/runnable.
@@ -1401,16 +1410,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 : `Publish v${currentVersion}`
           }
           disabled={!canPublish}
-          className={cn(
-            'flex-shrink-0 rounded-md border-none px-3 py-1.5 font-[inherit] text-[13px] font-semibold',
-            canPublish
-              ? 'cursor-pointer bg-success text-white'
-              : 'cursor-default bg-surface-hover text-text-tertiary opacity-70',
-          )}
           data-testid="publish-button"
         >
           {hasUnpublishedChanges ? 'Publish' : 'Published'}
-        </button>
+        </Button>
 
         <Button
           variant={isRunActive ? 'danger-solid' : 'primary'}
@@ -1453,11 +1456,16 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           >
             ⋯
           </IconButton>
-          {menuOpen ? (
-            <div
-              className="absolute top-full right-0 z-20 mt-1.5 min-w-[200px] max-w-[360px] max-h-[320px] overflow-y-auto rounded-lg border border-border bg-surface p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
-              role="menu"
-            >
+          <InlineMenu
+            open={menuOpen}
+            onClose={() => setMenuOpen(false)}
+            placement="bottom-end"
+            trigger={menuRef}
+            role="menu"
+            aria-label="More actions"
+            data-testid="overflow-menu"
+            className="min-w-[200px] max-w-[360px] max-h-[320px] overflow-y-auto p-0 shadow-[0_12px_28px_rgba(15,23,42,0.14)]"
+          >
               <button className={MENU_ITEM_CLASS} role="menuitem" onClick={handleDuplicate}>
                 Duplicate
               </button>
@@ -1557,8 +1565,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
               >
                 Delete
               </button>
-            </div>
-          ) : null}
+          </InlineMenu>
         </div>
       </div>
 
@@ -1758,19 +1765,19 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                     )}
                   </div>
 
-                  {/* Patch history — collapsed by default. Native <details> kept
-                      (not <CollapsibleSection>) — that composite's fixed recipe
-                      (px-4 py-3, text-sm, chevron icon) is a materially bigger,
-                      more prominent header than this compact uppercase-caption
-                      disclosure, which would change the debug panel's density. */}
-                  <details
+                  {/* Patch history — collapsed by default. <Disclosure
+                      density="compact"> (not <CollapsibleSection>, whose
+                      fixed recipe — px-4 py-3, text-sm, chevron icon — is a
+                      materially bigger, more prominent header than this
+                      debug panel's density wants). */}
+                  <Disclosure
                     data-testid="breakpoint-patch-history"
-                    className="shrink-0 border-t border-border bg-surface"
+                    className="shrink-0 rounded-none border-x-0 border-b-0 border-t border-border bg-surface"
+                    summaryClassName="text-[10px] font-bold uppercase tracking-[0.04em] text-text-primary"
+                    density="compact"
+                    summary={`Patch history (${stepPatches.length})`}
                   >
-                    <summary className="list-[revert] cursor-pointer px-3 py-2 text-[10px] font-bold uppercase tracking-[0.04em] text-text-primary">
-                      Patch history ({stepPatches.length})
-                    </summary>
-                    <div className="max-h-[220px] overflow-auto px-3 py-2">
+                    <div className="max-h-[220px] overflow-auto">
                       {stepPatches.length === 0 ? (
                         <div
                           className="text-[11px] italic text-text-tertiary"
@@ -1796,18 +1803,21 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                                     {p.patchId.slice(0, 8)}
                                   </span>
                                   {p.unvalidated && (
-                                    <span
+                                    <Chip
+                                      translucent
+                                      palette="code"
+                                      tone="warning"
+                                      size="xs"
                                       data-testid={`breakpoint-patch-unvalidated-${p.patchId}`}
                                       title="No validator was registered for this step's node type"
-                                      className="rounded-sm bg-code-peach/15 px-1 text-[9px] font-bold text-code-peach"
                                     >
                                       ⚠ Unvalidated
-                                    </span>
+                                    </Chip>
                                   )}
                                   {reverted && (
-                                    <span className="rounded-sm bg-[rgba(108,112,134,0.2)] px-1 text-[9px] font-bold text-code-comment">
+                                    <Chip translucent palette="code" tone="neutral" size="xs">
                                       Reverted
-                                    </span>
+                                    </Chip>
                                   )}
                                 </div>
                                 <div className="text-[10px] text-code-comment">
@@ -1845,7 +1855,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                         </div>
                       )}
                     </div>
-                  </details>
+                  </Disclosure>
                 </div>
               );
             })()}

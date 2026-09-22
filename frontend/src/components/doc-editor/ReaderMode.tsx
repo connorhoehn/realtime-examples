@@ -8,13 +8,34 @@
 // Layout container that composes sub-components:
 //   - ReaderSummary (HeaderBanner, ExecutiveSummaryCard)
 //   - ReaderSectionCard (KeyDecisionsCard, ActionItemsCard, SectionSummariesCard)
+//
+// Styling: `Card` + `SectionLabel` + `Avatar` + `StatusDot` composites from
+// ui-components, Tailwind v4 token classes everywhere else — no inline
+// `style={{...}}`, except the one truly dynamic numeric value (the progress
+// bar's `width`), matching the ReviewMode precedent (2a43e3a9).
+//
+// One composite was considered and deliberately NOT used:
+//  - `PresenceAvatars` renders per-user mode as a small badge glyph
+//    (pencil/check/eye) on the avatar, not as a colored status dot. This
+//    file's contributor bubbles use a colored dot keyed off `MODE_DOT_COLORS`
+//    (green/amber/gray) — a different visual — so swapping in `PresenceAvatars`
+//    would change the rendered layout, which this migration is scoped not to
+//    do. `Avatar` + `StatusDot` (the same primitives `PresenceAvatars` itself
+//    composes) render the original look directly instead.
 
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, Participant, DocumentMeta, CommentThread } from '../../types/document';
 import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { Avatar, Card, SectionLabel, StatusDot } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 import { HeaderBanner, ExecutiveSummaryCard, generateSummaryBullets } from './ReaderSummary';
 import { KeyDecisionsCard, ActionItemsCard, SectionSummariesCard } from './ReaderSectionCard';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 // ---------------------------------------------------------------------------
 // Props
@@ -38,45 +59,10 @@ interface ReaderModeProps {
 }
 
 // ---------------------------------------------------------------------------
-// Style constants
+// Shared classes
 // ---------------------------------------------------------------------------
 
-const gridLayout: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '1fr 280px',
-  gap: 16,
-  maxWidth: 1100,
-  margin: '0 auto',
-};
-
-// Phase 51 / hub#60 — adds a left-sticky TOC column when the doc has
-// 2+ navigable sections. Single-section docs keep the original
-// 2-column layout to avoid empty TOC noise.
-const gridLayoutWithToc: React.CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '200px 1fr 280px',
-  gap: 16,
-  maxWidth: 1300,
-  margin: '0 auto',
-};
-
-const sidebarCard: React.CSSProperties = {
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 8,
-  padding: 16,
-  marginBottom: 12,
-};
-
-const sectionHeader: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  textTransform: 'uppercase' as const,
-  letterSpacing: '0.05em',
-  color: 'var(--color-text-secondary, #64748b)',
-  margin: 0,
-  marginBottom: 12,
-};
+const sectionLabelClass = 'm-0 mb-3 text-xs font-semibold tracking-[0.05em] text-text-secondary';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -95,10 +81,10 @@ function formatDate(iso: string): string {
   }
 }
 
-function progressColor(pct: number): string {
-  if (pct >= 75) return '#10b981';
-  if (pct >= 25) return '#f59e0b';
-  return '#ef4444';
+function progressTone(pct: number): { text: string; bar: string } {
+  if (pct >= 75) return { text: 'text-success', bar: 'bg-success' };
+  if (pct >= 25) return { text: 'text-warning', bar: 'bg-warning' };
+  return { text: 'text-danger', bar: 'bg-danger' };
 }
 
 const MODE_DOT_COLORS: Record<string, string> = {
@@ -112,6 +98,10 @@ const MODE_LABELS: Record<string, string> = {
   reviewer: 'reviewing',
   reader: 'reading',
 };
+
+function deriveInitials(name: string): string {
+  return name.split(' ').map((w) => w[0] ?? '').join('').toUpperCase().slice(0, 2);
+}
 
 // ---------------------------------------------------------------------------
 // Sidebar sub-components
@@ -130,50 +120,28 @@ function TocCard({ sections }: { sections: Section[] }) {
   };
 
   return (
-    <aside
-      data-testid="reader-toc"
-      style={{
-        position: 'sticky',
-        top: 16,
-        alignSelf: 'start',
-        ...sidebarCard,
-      }}
-    >
-      <h3 style={sectionHeader}>Contents</h3>
-      <nav>
-        <ol style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          {sections.map((s, i) => (
-            <li key={s.id}>
-              <a
-                href={`#section-${s.id}`}
-                data-testid={`toc-link-${s.id}`}
-                onClick={(e) => handleClick(e, s.id)}
-                style={{
-                  display: 'block',
-                  padding: '4px 6px',
-                  fontSize: 13,
-                  color: 'var(--color-text-secondary, #475569)',
-                  textDecoration: 'none',
-                  borderRadius: 4,
-                  borderLeft: '2px solid transparent',
-                  transition: 'background 80ms, border-left-color 80ms',
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.background = '#f1f5f9';
-                  e.currentTarget.style.borderLeftColor = '#646cff';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.background = 'transparent';
-                  e.currentTarget.style.borderLeftColor = 'transparent';
-                }}
-              >
-                <span style={{ fontWeight: 500, color: 'var(--color-text-primary, #0f172a)' }}>{i + 1}.</span>{' '}
-                {s.title || `Section ${i + 1}`}
-              </a>
-            </li>
-          ))}
-        </ol>
-      </nav>
+    <aside data-testid="reader-toc" className="sticky top-4 self-start">
+      <Card padding="sm" className="mb-3">
+        <SectionLabel as="h3" className={sectionLabelClass}>
+          Contents
+        </SectionLabel>
+        <nav>
+          <ol className="m-0 flex list-none flex-col gap-1 p-0">
+            {sections.map((s, i) => (
+              <li key={s.id}>
+                <a
+                  href={`#section-${s.id}`}
+                  data-testid={`toc-link-${s.id}`}
+                  onClick={(e) => handleClick(e, s.id)}
+                  className="block rounded border-l-2 border-l-transparent px-1.5 py-1 text-[13px] text-text-secondary no-underline transition-[background,border-left-color] duration-[80ms] hover:border-l-primary hover:bg-surface-panel"
+                >
+                  <span className="font-medium text-text-primary">{i + 1}.</span> {s.title || `Section ${i + 1}`}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      </Card>
     </aside>
   );
 }
@@ -186,46 +154,26 @@ function ProgressCard({
   total: number;
 }) {
   const pct = total > 0 ? Math.round((reviewed / total) * 100) : 0;
-  const color = progressColor(pct);
+  const tone = progressTone(pct);
 
   return (
-    <div style={sidebarCard}>
-      <h3 style={sectionHeader}>Progress</h3>
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'baseline',
-          gap: 4,
-          marginBottom: 8,
-        }}
-      >
-        <span style={{ fontSize: 28, fontWeight: 700, color, lineHeight: 1 }}>
-          {pct}%
-        </span>
+    <Card padding="sm" className="mb-3">
+      <SectionLabel as="h3" className={sectionLabelClass}>
+        Progress
+      </SectionLabel>
+      <div className="mb-2 flex items-baseline gap-1">
+        <span className={cn('text-[28px] font-bold leading-none', tone.text)}>{pct}%</span>
       </div>
-      <div
-        style={{
-          height: 8,
-          background: '#e5e7eb',
-          borderRadius: 4,
-          overflow: 'hidden',
-          marginBottom: 6,
-        }}
-      >
+      <div className="mb-1.5 h-2 overflow-hidden rounded bg-surface-emphasis">
         <div
-          style={{
-            height: '100%',
-            width: `${pct}%`,
-            background: color,
-            borderRadius: 4,
-            transition: 'width 0.3s ease',
-          }}
+          className={cn('h-full rounded transition-[width] duration-300 ease-in-out', tone.bar)}
+          style={{ width: `${pct}%` }}
         />
       </div>
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
+      <div className="text-xs text-text-secondary">
         {reviewed} of {total} items reviewed
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -247,53 +195,48 @@ function ContributorsCard({ participants, meta }: { participants: Participant[];
   }
 
   return (
-    <div style={sidebarCard}>
-      <h3 style={sectionHeader}>Contributors</h3>
+    <Card padding="sm" className="mb-3">
+      <SectionLabel as="h3" className={sectionLabelClass}>
+        Contributors
+      </SectionLabel>
       {/* Bubble row */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-        {contributors.map((c, i) => {
-          const initials = c.name.split(' ').map(w => w[0] ?? '').join('').toUpperCase().slice(0, 2);
-          return (
-            <div key={`${c.name}-${i}`} title={`${c.name}${c.mode ? ` (${MODE_LABELS[c.mode] ?? c.mode})` : ''}`} style={{ position: 'relative' }}>
-              <div style={{
-                width: 32, height: 32, borderRadius: '50%',
-                background: c.color, color: '#fff',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                fontSize: 11, fontWeight: 700,
-              }}>
-                {initials}
-              </div>
-              {c.isOnline && (
-                <div style={{
-                  position: 'absolute', bottom: 0, right: 0,
-                  width: 8, height: 8, borderRadius: '50%',
-                  background: MODE_DOT_COLORS[c.mode ?? 'reader'] ?? '#94a3b8',
-                  border: '2px solid #fff',
-                }} />
-              )}
-            </div>
-          );
-        })}
+      <div className="mb-3 flex flex-wrap gap-1.5">
+        {contributors.map((c, i) => (
+          <div key={`${c.name}-${i}`} className="relative inline-flex">
+            <Avatar
+              name={c.name}
+              initials={deriveInitials(c.name)}
+              color={c.color}
+              size={32}
+              title={`${c.name}${c.mode ? ` (${MODE_LABELS[c.mode] ?? c.mode})` : ''}`}
+              className="text-[11px]"
+            />
+            {c.isOnline && (
+              <StatusDot
+                color={MODE_DOT_COLORS[c.mode ?? 'reader'] ?? '#94a3b8'}
+                size="xs"
+                className="absolute -bottom-0.5 -right-0.5 rounded-full border-2 border-white"
+              />
+            )}
+          </div>
+        ))}
       </div>
       {/* Detail list */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div className="flex flex-col gap-1.5">
         {contributors.map((c, i) => (
-          <div key={`detail-${c.name}-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-            <span style={{
-              width: 8, height: 8, borderRadius: '50%',
-              background: c.isOnline ? (MODE_DOT_COLORS[c.mode ?? 'reader'] ?? '#94a3b8') : '#d1d5db',
-              flexShrink: 0,
-            }} />
-            <span style={{ fontWeight: 500, color: 'var(--color-text-secondary, #334155)', flex: 1 }}>
-              {c.name}
-            </span>
-            <span style={{ fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
+          <div key={`detail-${c.name}-${i}`} className="flex items-center gap-2 text-[13px]">
+            <StatusDot
+              color={c.isOnline ? (MODE_DOT_COLORS[c.mode ?? 'reader'] ?? '#94a3b8') : '#d1d5db'}
+              size="xs"
+            />
+            <span className="flex-1 font-medium text-text-secondary">{c.name}</span>
+            <span className="text-[11px] text-text-tertiary">
               {c.isOnline ? (MODE_LABELS[c.mode ?? ''] ?? 'online') : 'offline'}
             </span>
           </div>
         ))}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -314,49 +257,44 @@ function DocumentStatsCard({
     ? Object.values(commentCounts).reduce((a, b) => a + b, 0)
     : 0;
 
-  const statRow: React.CSSProperties = {
-    display: 'flex',
-    justifyContent: 'space-between',
-    padding: '4px 0',
-    fontSize: 13,
-    color: 'var(--color-text-secondary, #334155)',
-    borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-  };
+  const statRowClass = 'flex justify-between border-b border-border-subtle py-1 text-[13px] text-text-secondary';
 
   return (
-    <div style={sidebarCard}>
-      <h3 style={sectionHeader}>Document Info</h3>
-      <div style={statRow}>
-        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Sections</span>
-        <span style={{ fontWeight: 600 }}>{sections.length}</span>
+    <Card padding="sm" className="mb-3">
+      <SectionLabel as="h3" className={sectionLabelClass}>
+        Document Info
+      </SectionLabel>
+      <div className={statRowClass}>
+        <span className="text-text-secondary">Sections</span>
+        <span className="font-semibold">{sections.length}</span>
       </div>
-      <div style={statRow}>
-        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Total tasks</span>
-        <span style={{ fontWeight: 600 }}>{allItems.length}</span>
+      <div className={statRowClass}>
+        <span className="text-text-secondary">Total tasks</span>
+        <span className="font-semibold">{allItems.length}</span>
       </div>
-      <div style={statRow}>
-        <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Completed</span>
-        <span style={{ fontWeight: 600, color: '#10b981' }}>{completedCount}</span>
+      <div className={statRowClass}>
+        <span className="text-text-secondary">Completed</span>
+        <span className="font-semibold text-success">{completedCount}</span>
       </div>
       {totalComments > 0 && (
-        <div style={statRow}>
-          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Comments</span>
-          <span style={{ fontWeight: 600 }}>{totalComments}</span>
+        <div className={statRowClass}>
+          <span className="text-text-secondary">Comments</span>
+          <span className="font-semibold">{totalComments}</span>
         </div>
       )}
       {meta.createdAt && (
-        <div style={statRow}>
-          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Created</span>
-          <span style={{ fontWeight: 500, fontSize: 12 }}>{formatDate(meta.createdAt)}</span>
+        <div className={statRowClass}>
+          <span className="text-text-secondary">Created</span>
+          <span className="text-xs font-medium">{formatDate(meta.createdAt)}</span>
         </div>
       )}
       {meta.updatedAt && (
-        <div style={{ ...statRow, borderBottom: 'none' }}>
-          <span style={{ color: 'var(--color-text-secondary, #64748b)' }}>Last changed</span>
-          <span style={{ fontWeight: 500, fontSize: 12 }}>{formatDate(meta.updatedAt)}</span>
+        <div className={cn(statRowClass, 'border-b-0')}>
+          <span className="text-text-secondary">Last changed</span>
+          <span className="text-xs font-medium">{formatDate(meta.updatedAt)}</span>
         </div>
       )}
-    </div>
+    </Card>
   );
 }
 
@@ -385,7 +323,12 @@ export default function ReaderMode({
   const showToc = sections.length >= 2;
 
   return (
-    <div style={showToc ? gridLayoutWithToc : gridLayout}>
+    <div
+      className={cn(
+        'mx-auto grid gap-4',
+        showToc ? 'max-w-[1300px] grid-cols-[200px_1fr_280px]' : 'max-w-[1100px] grid-cols-[1fr_280px]',
+      )}
+    >
       {/* Header spanning all columns */}
       <HeaderBanner meta={meta} participantCount={participants.length} />
 

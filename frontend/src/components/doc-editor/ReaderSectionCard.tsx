@@ -13,7 +13,11 @@
 //    per-section row) are a compact, borderless list-row disclosure — a
 //    different look — so swapping in either would change the rendered
 //    layout, which this migration is scoped not to do. They stay plain
-//    `<button>`s with token classes.
+//    `<button>`s with token classes. Re-checked against `Disclosure`'s
+//    2.349.0 `density="compact"` option (rechecked 2026-09-22): it only
+//    shrinks padding/text/chevron, it still always renders `rounded-md
+//    border` + a tinted summary background — still a bordered accordion,
+//    not this file's flat borderless row — so it still doesn't fit.
 //  - `StatusPill` adds a dot indicator and a border that this file's plain
 //    tinted badges never had; `Chip` (tone-based, no border/dot) is the
 //    closer match for the count/priority badges below.

@@ -3,6 +3,13 @@
 // Continuous scrollable review mode (DocuSign + Git MR style).
 // Shows all sections in a read-only rendered format with per-section
 // review acknowledgement, progress tracking, and reviewer badges.
+//
+// The Cancel/Change text links (below) stay plain `<button>`s: checked
+// against ui-components 2.349.0's `Button` — there is no `variant="link"`
+// (`ButtonVariant` is 'primary' | 'secondary' | 'ghost' | 'danger' |
+// 'danger-solid' | 'success'), and `ghost` still renders a border + fixed
+// px-2.5/py-1 padding at `size="sm"`, not this row's borderless, unpadded,
+// underlined text link. Neither fits without changing the look.
 
 import { useState } from 'react';
 import type { XmlFragment } from 'yjs';
