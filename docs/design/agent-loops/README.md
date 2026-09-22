@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 06:15: ui-components **2.354.1** (`0adbf9ed…`, dist/index.js `ed2b853c…`),
+Pins as of 2026-09-22 06:35: ui-components **2.355.0** (`3ac24fe4…`, dist/index.js `19e573ca…`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth.
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
 missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
@@ -552,11 +552,21 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     quick-insert popover could never open by double-click (React Flow's d3-zoom dblclick listener stops propagation
     before the wrapper hears it) — fixed with `zoomOnDoubleClick={false}`; honest `style={` count 46 at 08:20 → at
     09:10 only `UserPicker` 9, `Panel` 6 (2.354.0 re-pin), `CommentThread` 1, and eight sanctioned custom-property
-    uses remain. Shared swaps landed: `ConfirmDialog`/`Banner` deleted (`9fd13c7e`, `919a19e8`), `CodeEditor` deleted
+    uses remain — and at 06:35 `Panel` is **deleted** (`b9c610ef`) and `UserPicker`'s 9 are gone (chips onto
+    `Chip onRemove`/`removeLabel`, layout onto `Stack`/`Inline`, dropdown and rows onto token classes), leaving
+    `CommentThread` 1 plus the sanctioned uses. Shared swaps landed: `ConfirmDialog`/`Banner` deleted (`9fd13c7e`, `919a19e8`), `CodeEditor` deleted
     for the library's (`9ea07bbd`, six node configs repointed), `MyMentionsPanel` onto `Tabs`/`Avatar`/`Chip`/`StatusDot`
-    (`fd1d22dc`). `UserPicker` stays: the library's resolves presence candidates by per-tab `clientId` instead of
-    `metadata.userId` (reload changes it, two tabs double-count one person) — 2.355.0 ports the host's identity
-    handling, then the host copy goes. Side effect to know: a live check accidentally bumped the `chat-agent-loop`
+    (`fd1d22dc`). `UserPicker` stays even AFTER 2.355.0. That release did port the host's identity handling
+    (`metadata.userId ?? clientId`, so a reload no longer changes the id and two tabs no longer double-count one
+    person), but the blocker was never the markup: the library component calls the LIBRARY's
+    `useIdentityContext()`, which THROWS when the library's own `IdentityProvider` is not mounted — this app
+    mounts its own, a separate `createContext` — so it would crash the approval config, and its
+    `usePresenceContext()` splits the same way. Its profile search also reads `VITE_SOCIAL_API_URL` resolved at
+    the LIBRARY's build time where this app uses `VITE_PLATFORM_API_URL` (the dev proxy hides it, a real build
+    would not, and the fetch failure is swallowed). Needs `presenceUsers` + `idToken` as optional props that win
+    over the contexts — the load-bearing half, since a baseUrl alone still throws — plus a `searchUsers?:
+    (query, signal) => Promise<ProfileSummary[]>` seam or a `baseUrl?: string` that wins over the build-time env
+    the way `ActivityPanel`'s now does. Side effect to know: a live check accidentally bumped the `chat-agent-loop`
     pipeline's version v3 → v5 (content reverted byte-for-byte) after `TagEditor` →
     `InlineMenu` (`2522a05a`) and the `CanvasContextMenu` anchor → `--pos-*` (`6986d629`).
     `work-graph/__tests__/computeSession.test.tsx` flakes only under parallel load (3/3 alone) — and — the next campaign,
@@ -570,9 +580,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     4 `<input>`, 1 `<select>`, 0 `<textarea>`. 09:30: the file pickers are `FileUploadDrop` (`06e475e4`,
     `3462a122`), the decisions status is a pill `Select` (`b54ceb01`), `PipelineCanvas` lost its last bare button and
     its component-scoped `<style>` block (`681aaf8e`, rules now in `index.css`) — then `a0d9a883` (section title → `Input`, tag
-    suggestions → `Button`): 1 `<button>` + 2 `<input>` left, all in `shared/UserPicker.tsx`, which the 2.355.0 re-pin
-    deletes for the library picker (2.355.0 = `3ac24fe4`, dist/index.js `19e573ca…`, resolves people by
-    `metadata.userId`); no `<select>`/`<textarea>`/`<style>` outside tests. Sanctioned
+    suggestions → `Button`): 1 `<button>` + 2 `<input>` left, all in `shared/UserPicker.tsx`. The 2.355.0 re-pin
+    (`3ac24fe4`, dist/index.js `19e573ca…`, resolves people by `metadata.userId`) did NOT delete that file — see
+    the blockers under the adoption list — but its bare `<button>` is gone onto `Chip onRemove`; the two
+    `<input>`s are the already-migrated `Input` and its own native element. No `<select>`/`<textarea>`/`<style>`
+    outside tests. Sanctioned
     exception: `shared/CodeEditor.tsx`'s textarea drives a hand-built line-number gutter — swap the whole file for the
     library `CodeEditor` when its pipelines importers are free; likewise `shared/UserPicker.tsx` (the library ships the
     same signature) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
@@ -614,9 +626,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 76 files. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
-    `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
-    override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
+    done — 76 files. The last local composite, `components/ui/Panel.tsx`, is **deleted** (`b9c610ef`): 2.354.0 extended
+    Drawer's `hasHeader` guard to the floating branch and added `closeLabel`/`modal`/`trapFocus`/`backdrop`, and 2.354.1
+    (`0adbf9ed`) stopped the backdrop-less wrapper swallowing clicks for the whole page. The library gap on the 2.352.0
+    batch — the library's own `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops
+    for consumers with no override — closed in 2.354.0 with `baseUrl`/`fetchActivity`/`onError`, and the host's
+    `components/ActivityPanel.tsx` is **deleted** (`6a9e5549`). `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
     the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
@@ -682,20 +697,25 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     - `MyMentionsPanel` / `DocumentChatPanel` — the docked branches onto `Drawer docked` (`c62875df`).
     - `DeckOutputCard` — `PresentationView maxSlideWidth={720}`, so the slide frame stops letterboxing in a
       wide run card (`e80e58a1`).
+    - `components/ui/Panel.tsx` — **deleted** (`b9c610ef`). It stayed this long because its FLOATING form is a
+      portalled fixed panel with deliberately no backdrop, no focus trap and no `role="dialog"`, and both
+      consumers' bodies already open with their own header. 2.354.0 closed every one of those: the `hasHeader`
+      guard now covers the floating branch too, `closeLabel` keeps this app's `aria-label="Close panel"`, and
+      `modal`/`trapFocus`/`backdrop` drop dialog semantics, the trap and the dimmed layer. One gap was found in
+      the host and fixed upstream FIRST, as 2.354.1 (`0adbf9ed`): `backdrop={false}` still left a `fixed
+      inset-0` wrapper eating every click meant for the page behind a non-modal side panel, which the local
+      Panel — a strip only as wide as itself — never did. The wrapper is `pointer-events-none` there now.
+    - `components/ActivityPanel.tsx` — **deleted** (`6a9e5549`). 2.354.0 rebuilt the library's on the same
+      `Card`/`LoadingState`/`ErrorState`/`EmptyState`/`StatusDot` the host copy had grown, so adopting it is no
+      longer a step backward, and it toasts on a hydrate failure like the host's did. `baseUrl` (from
+      `utils/platformApi`) is what makes hydration actually happen — verified live: the panel on `/previews`
+      requests `http://localhost:13001/api/activity?limit=20` and renders real rows. No `onError`: the library's
+      toast already goes through this app's ToastProvider (a re-export, mounted once in App.tsx), so a second
+      would only say it twice.
     Not adopted, with reasons:
-    - `components/ui/Panel.tsx` stays. Its FLOATING form is a portalled fixed panel with deliberately no
-      backdrop, no focus trap and no `role="dialog"`, and both consumers' bodies already open with their own
-      header (`PanelHeader`, `ChannelHeader`). The library's floating `Drawer` always draws its own header +
-      close — the `hasHeader` guard is on the docked branch only — so adopting it there would mean two
-      competing close buttons, and `e2e/sidebar-panels.spec.ts` keys on Panel's fixed div and its
-      `aria-label="Close panel"` (Drawer renders "Close"). Needs the docked branch's `hasHeader` guard
-      extended to the floating one, plus a settable close label.
-    - `components/ActivityPanel.tsx` stays. The prop shape does match, but the library's own `ActivityPanel`
-      renders raw `<div>`s and a hand-styled Retry button where the host copy is already on `Card`,
-      `LoadingState`, `ErrorState`, `EmptyState` and `StatusDot` — adopting it would be a step BACKWARD on
-      the composite rule — and the host copy also toasts on a hydrate failure, which the library's does not.
-      The `baseUrl` bug 2.352.0 fixes is a library-build-time `import.meta.env` substitution the host copy is
-      structurally immune to, since it reads its own env.
+    - `components/shared/UserPicker.tsx` stays, even after 2.355.0 ported the host's presence-identity
+      handling. The blocker was never the markup — see item 29 for the two context/env splits and the exact
+      props the library needs. Its inline styles are gone meanwhile.
     - `WorkGraphPanel` needed no change: it renders `WorkGraph`, which routes to `WorkActivityGraph`, which
       already supplies `onViewAsList` to the canvas — the unreadable-zoom hint is wired inside the library.
 47. Deck/meeting/agenda were first-class on the server and invisible in the editor: `nodes/index.ts` had no rows for
