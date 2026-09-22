@@ -301,6 +301,7 @@ PowerPoint-compatible presentation generator tool to support this."
   in the requester's Documents (created if `documentId` absent; title = spec.title), records
   `revisions[]` + `slides[]` (id, index, title, previewHandle per slide) on the work-graph artifact
   node for that document, and returns `{ documentId, revisionId, slideCount, pptxBytes, previewHandles[] }`.
+  As built: the field is `pptxSizeBytes`, not `pptxBytes` (`platform-api/src/deck/DeckStepHandler.ts`).
 - Agent-loop steps with `kind: 'deck'` are generated as TWO nodes: an `agent` node (devbox or local,
   toolless when local) whose prompt asks for a `DeckSpec` JSON grounded in the named sources (the
   transcript text and the selected documents' text are placed in the prompt, capped), then the `deck`
@@ -437,8 +438,12 @@ The example instruction plans `meeting` and `agenda` steps; they get real, hones
   `startsAt`, `createdByRunId`) → `{ meetingId, title, attendees[], startsAt, calendar: 'none' }`; projects as a
   `meeting` node via the meeting source with platform-api as an admitted producer (same mechanism as decks).
   Honest: no directory match → `attendees: []` + notice; no calendar integration → `calendar: 'none'`.
+  As built: the step kind string is `meeting:create`, not `meeting` (`platform-api/src/loop/meetingStepHandler.ts`).
 - `agenda` step: an agent draft (`{ title, items:[{ text, owner? }] }`) rendered into a real `page` document
   through the existing document creation path (as `/summarize` does), with `artifactRefs` so it projects as a
   `document` node and is cited by the deck step.
+  As built: the step kind string is `agenda:write`, not `agenda` (`platform-api/src/loop/agendaStepHandler.ts`);
+  its output now also emits `items: Array<{ text, owner? }>` alongside `itemCount` (2026-09-22), so a run card
+  can excerpt the agenda without a second read of the document body.
 - Planner expansion: `meeting` → one `meeting` node; `agenda` → draft agent node + `agenda` node; chained.
 - `[deck-fixture]` also fixtures the meeting and agenda so the local loop completes all four kinds end to end.
