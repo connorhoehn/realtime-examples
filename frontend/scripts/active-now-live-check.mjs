@@ -109,6 +109,12 @@ for (const [name, title] of [
     title,
   );
   if (index < 0) { console.log(`no ${name} card`); continue; }
+  // The canvas re-fits on its own when the container resizes (pane open/close),
+  // but a graph wider than the floor zoom can allow still leaves some cards
+  // outside the clipped viewport. Bring everything back into frame before
+  // each click rather than clicking blind at a card's last-known position.
+  await page.getByRole('button', { name: 'Fit graph' }).click({ timeout: 3000 }).catch(() => {});
+  await settle(500);
   const card = page.locator('.react-flow__node-activity').nth(index);
   await card.click({ timeout: 5000 }).catch((e) => console.log(`${name} click failed`, e.message.slice(0, 120)));
   await settle(900);
