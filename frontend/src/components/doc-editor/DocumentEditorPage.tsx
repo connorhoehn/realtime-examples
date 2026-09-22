@@ -2740,7 +2740,17 @@ function DocumentEditorPageBody({
           <ReviewMode
             sections={sections}
             participants={participants}
-            userId={userId}
+            // Reviews are keyed server-side by the JWT `sub` (see
+            // `platform-api/src/routes/sectionReviews.ts`) — the stable
+            // identity, same value `IdentityProvider` seeds as
+            // `identityUserId`. `userId` here is the per-connection CRDT
+            // awareness id (`clientId` from `DocumentEditorRoute`), which
+            // never matches a review's `userId`. Using it made `myReview`
+            // lookups fail silently: the POST landed (201) and
+            // `sectionReviews` updated, but the action bar never flipped to
+            // the approved/status view because `reviews.find(r => r.userId
+            // === userId)` always missed.
+            userId={identityUserId}
             getSectionFragment={getSectionFragment}
             ydoc={ydoc}
             provider={editorProvider}
