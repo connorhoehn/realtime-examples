@@ -527,7 +527,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 98 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+29. Legacy pages carry 95 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
     `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`),
@@ -542,8 +542,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `ServerStepConfig.tsx`, `LiveOutputPanel.tsx`, `ErrorDisplay.tsx`, `ConditionConfig.tsx`, the third shared prune
-    (`ConfirmDialog`, `Banner`, `UserPicker`, `CodeEditor`), `TasksEditorRenderer.tsx`, `RichTextReaderRenderer.tsx`;
+    `ServerStepConfig.tsx`, `LiveOutputPanel.tsx`, `ErrorDisplay.tsx`, `ConditionConfig.tsx`, the third shared prune (`ConfirmDialog`, `Banner`, `UserPicker`,
+    `CodeEditor` — each has only `pipelines/**` importers left; swap after the pipeline-node work lands);
+    `TasksEditorRenderer.tsx` (`e7087dec`), `RichTextReaderRenderer.tsx` (`78be3929`),
     `VideoCallPanel.tsx` (`6c9c1576`, onto `HangoutLayout`), `doc-editor/ActivityFeed.tsx` (`102d0b0f`), the
     file-upload/link-block/diagram reader renderers now one-line re-exports of the library's byte-identical files
     (`5c8fc1e9`, `fbe45f98`, `21accd23`);
@@ -562,7 +563,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 63 files; 98 inline styles remain. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
+    done — 65 files; 95 inline styles remain. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
     `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
     override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
