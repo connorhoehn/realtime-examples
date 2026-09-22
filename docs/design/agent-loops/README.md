@@ -566,15 +566,22 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     with a class override.
 40. Library gaps (from the 2.349.0 application): a borderless `Disclosure` (`variant="plain"`) for list-row toggles,
     and `Button variant="link"` for text-link actions.
-41. Library gap: `FormField.hint` accepts only a string and exposes no `hintTestId`; allow `ReactNode` hints with a
-    test id so help text containing `<code>` or asserted by tests can use it.
+41. ~~Library gap: `FormField.hint` string-only~~ — closed in ui-components 2.351.0 (`8a71c841`): `ReactNode` hint +
+    `hintTestId`.
+44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
+    today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
+    renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
+    real 110,745-byte `.pptx` (row `audit-deck-1790063881`, safe to delete) whose zip carries 8 slide XMLs. Frontend and
+    platform `/deck` parsers are the same grammar (`--preview`, `--from transcript|recording|meeting|documents`) and the
+    composer hint reads off the registered command, so nothing can drift. `source:'fixture'` surfaces in the preview card
+    and the New-document notice. `PresentationEditorPage` wires every 2.351.0 `PresentationEditor` prop. Gap closed:
+    `deckApi.ts` had no tests — `05d52c0b` adds 18.
 42. ~~`/dashboard` rooms hard-coded empty~~ — closed (`65779904`): wired to the existing `useRooms` hook (`GET /api/rooms`,
     the exact `RoomItem[]` shape); the table shows the six real rooms.
-43. Library gaps from ConfigPanel/PipelineEditorPage: `Tabs` `stretch`/equal-width items (or per-item className),
-    `InlinePanel` `forwardRef`, and a `Prose`/`MarkdownBody` composite so `docsContent.tsx`'s bare tags stop needing
-    a scoped `<style>`.
-38. Library gap: a compact multi-category `BarChart` variant (no axes/legend, per-bar tones) so metrics tiles stop
-    using raw recharts primitives.
+43. ~~Library gaps from ConfigPanel/PipelineEditorPage~~ — closed in 2.351.0: `Tabs stretch`/`itemClassName`,
+    `InlinePanel` ref, `Prose`; adopted in `7b02e5c0`, `55c66e98`, `c3ebd10b`.
+38. ~~Library gap: compact `BarChart`~~ — shipped in 2.351.0 (`variant="compact"`, `BarChartDatum`, `tone`, `showValues`);
+    PipelineMetrics adoption in the re-pin pass.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
