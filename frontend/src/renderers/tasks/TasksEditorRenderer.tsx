@@ -2,8 +2,16 @@
 //
 // Editor-mode renderer for sectionType='tasks'.
 // Pure TODO list — no rich-text editor; items are added and edited inline.
+//
+// Styling: `InlinePlaceholder` (the "No items yet." line) + `Button`
+// (variant="ghost", the dashed "+ Add item" action — matching
+// ChecklistEditorRenderer/DecisionsEditorRenderer's add-button precedent)
+// composites from ui-components, plus Tailwind v4 token classes — no
+// inline `style={{...}}`. CRDT-bound onAddItem/onUpdateItem/onRemoveItem
+// and all TaskList behaviour are unchanged.
 
 import { useRef } from 'react';
+import { Button, InlinePlaceholder } from '@connorhoehn/ui-components';
 import type { SectionRendererProps } from '../types';
 import TaskList from '../../components/doc-editor/TaskList';
 
@@ -30,7 +38,7 @@ export default function TasksEditorRenderer({
   };
 
   return (
-    <div style={{ padding: '4px 0' }}>
+    <div className="py-1">
       {section.items.length > 0 || editable ? (
         <TaskList
           items={section.items}
@@ -42,29 +50,19 @@ export default function TasksEditorRenderer({
       ) : null}
 
       {section.items.length === 0 && !editable && (
-        <p style={{ color: '#94a3b8', fontSize: 13, fontStyle: 'italic', margin: '8px 0' }}>
-          No items yet.
-        </p>
+        <InlinePlaceholder size="sm">No items yet.</InlinePlaceholder>
       )}
 
       {editable && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={handleAddItem}
-          style={{
-            marginTop: 8,
-            padding: '6px 14px',
-            fontSize: 13,
-            border: '1px dashed #cbd5e1',
-            borderRadius: 6,
-            background: 'transparent',
-            color: '#64748b',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
+          className="mt-2 border border-dashed border-border-emphasis text-text-secondary"
         >
           + Add item
-        </button>
+        </Button>
       )}
     </div>
   );
