@@ -771,6 +771,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ReaderSectionCard` and `ReviewMode` always rendered the Y.js fragment through a raw editor and never called
     `getRenderer(type, 'reader'|'ack')` although the registry had those variants. They do now (fallback unchanged
     for plain rich text); verified live on the audit document in `?mode=reader`.
+50. Pane live check at 10:20 (loop ccdd649b): `PROBLEMS []`, artifact/meeting/agent panes open, but three honest
+    inconsistencies: (a) the agent pane's chip says "Running" while its body says "The run failed before it produced a
+    revision" (the artifact pane agrees: "v5 failed · v2 is still available"); (b) the Cloud terminal card is gone from
+    frank's view of today ("no terminal card") though it rendered at 04:00; (c) three run cards read "Pipeline run" +
+    "<uuid>: claude exited 1: Error: Input must be provided either through stdin…" — real failed runs whose step
+    reached the `claude` CLI with no prompt, titled by raw id. Being traced (status from the run, node
+    absence = ACL / window / DDB, empty-prompt guard + naming).
 49. Post-2.353.0 verification of the presentation path (loop 72b7b81c, 09:15, read-only as frank/connor, all
     green): a completed loop's replay shows the deck card inside its step row with a ~590 px slide frame, the pager,
     "Open presentation" → the document route, "Download .pptx" 200, the meeting card and the agenda card listing its
