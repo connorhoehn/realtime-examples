@@ -23,24 +23,46 @@
  *   node scripts/seed-active-now-scenario.mjs --decks
  *   node scripts/seed-active-now-decks.mjs
  *   node scripts/seed-active-now-decks.mjs --owner dev-connor
+ *   node scripts/seed-active-now-decks.mjs --force
  *
  * Same local-day anchoring as `seed-active-now-scenario.mjs`'s `R.deck` /
  * `R.releasePlan` / `R.recording`, so this script agrees on resource ids
  * without importing that one when run standalone (see
  * `seed-active-now-compute.mjs` for the same pattern and why).
  *
- * Idempotent: if the presentation document already has a `v1` and a `v2`
- * revision that both carry a stored spec (`hasSpec: true`), this is a no-op —
- * it prints the existing summary and returns. It never appends a `v3`: the
- * pending (or, with `--variant failed`, failed) third attempt is the
- * scenario seed's own `pipeline-runs` story and this script does not touch
- * it.
+ * Idempotent, with one caveat platform-api's `d70261c` (slide SVG now lives
+ * inline on the row, read before the blob store — a pod replacement can take
+ * the blob volume and leave a revision naming files that no longer exist)
+ * made visible: a `v1`/`v2` written before that fix has `hasSpec: true` but
+ * no `svg` on its slides, so its per-slide previews 404 even though the
+ * revision "exists". So the skip rule is:
+ *
+ *   - v1 and v2 both exist, both have a stored spec, AND every one of their
+ *     slides carries inline `svg`  -> real no-op, nothing is called.
+ *   - v1 and v2 exist but some slide has no inline `svg`               -> a
+ *     warning is printed (which slides, why) and nothing is touched UNLESS
+ *     `--force` is given.
+ *   - neither exists yet                                               -> the
+ *     normal fixture -> v1 -> v2 build runs.
+ *
+ * `--force` does NOT re-POST the stored specs as a new v3 — revisions are
+ * immutable, and the pending third attempt is the scenario seed's own
+ * `pipeline-runs` story, not a real document revision, so a v3 here would be
+ * a lie the UI doesn't expect. Instead it reads back v1's and v2's own
+ * stored specs (`GET .../revisions/:rev/spec`), drops `revisions` /
+ * `revisionSlides` / `revisionPreviews` from the row (DynamoDB direct, same
+ * table the scenario seed writes), and re-renders those exact two specs —
+ * so `v1` and `v2` come back as the same labels with the same slide content,
+ * this time with `svg` inline. It never touches `v3`.
  */
 
+import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { fileURLToPath } from 'node:url';
 
 const API = process.env.API_URL || 'http://127.0.0.1:13001';
-for (const url of [API]) {
+const DDB = process.env.DDB_ENDPOINT || 'http://localhost:18000';
+for (const url of [API, DDB]) {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname)) {
     throw new Error('This seed is restricted to local development.');
   }
@@ -90,6 +112,21 @@ export function addReleaseReadinessSlide(spec) {
   };
 }
 
+/**
+ * True when the deck row already has a `v1` or a `v2` (whichever of
+ * `revisionIds` it holds) whose stored slides are missing `svg` — the shape
+ * `d70261c` inlines going forward, but which older revisions (or ones whose
+ * blob copy was lost) never got. Pure: takes the row as read, not a client.
+ */
+export function anySlideMissingSvg(row, revisionIds) {
+  if (!row?.revisions) return false;
+  return revisionIds.some((revisionId) => {
+    const revision = row.revisions.find((candidate) => candidate.id === revisionId);
+    if (!revision) return false;
+    return (revision.slides ?? []).some((slide) => !slide.svg);
+  });
+}
+
 /** Same shape as `seed-active-now-scenario.mjs`'s own `api()` helper, so a
  * caller that already has one (the scenario seed, with `--decks`) can hand
  * it straight to `seedDecks` instead of this script re-deriving a token. */
@@ -114,6 +151,34 @@ function makeApi(apiBase) {
   };
 }
 
+/** Same table-prefix convention as `seed-active-now-scenario.mjs`. */
+function makeDdb() {
+  const PREFIX = process.env.DDB_TABLE_PREFIX || '';
+  const ddb = DynamoDBDocumentClient.from(new DynamoDBClient({
+    endpoint: DDB,
+    region: process.env.AWS_REGION || 'us-east-1',
+    credentials: { accessKeyId: 'local', secretAccessKey: 'local' },
+  }), { marshallOptions: { removeUndefinedValues: true } });
+  const table = (name) => `${PREFIX}${name}`;
+  return { ddb, table };
+}
+
+async function getDeckRow(ddb, table, deckId) {
+  const result = await ddb.send(new GetCommand({ TableName: table('crdt-documents'), Key: { documentId: deckId } }));
+  return result.Item ?? null;
+}
+
+/** Drops only the revision-bearing attributes, leaving title/type/outline/etc
+ * to be rewritten by the next `appendRevision` (or by the scenario seed's own
+ * re-run, which now preserves real revisions — see that script's comment). */
+async function clearDeckRevisions(ddb, table, deckId) {
+  await ddb.send(new UpdateCommand({
+    TableName: table('crdt-documents'),
+    Key: { documentId: deckId },
+    UpdateExpression: 'REMOVE revisions, revisionSlides, revisionPreviews',
+  }));
+}
+
 function printRevisionsSummary(row) {
   console.log(`\nGET /api/documents/${row.documentId}/revisions — "${row.title}" (${row.type}):`);
   for (const revision of row.revisions) {
@@ -125,20 +190,60 @@ function printRevisionsSummary(row) {
   }
 }
 
+async function renderRevision(api, owner, deckId, spec, label) {
+  const result = await api(owner, `/api/documents/${deckId}/revisions`, { spec, label });
+  console.log(`Wrote ${result.revision.id}: ${result.revision.slideCount} slides, ${result.revision.sizeBytes} bytes.`);
+  if (result.warnings?.length) console.log(`  warnings: ${result.warnings.join('; ')}`);
+  return result;
+}
+
 /**
- * The whole flow: fixture → v1 → v2 (+ the Release readiness chart slide).
- * `api` is a `(sub, path, body?, method?) => Promise<json>` function, exactly
+ * The whole flow: fixture → v1 → v2 (+ the Release readiness chart slide),
+ * or — with `force` when v1/v2 exist but some slide lacks inline `svg` — drop
+ * and re-render those same two specs in place. `api` is a
+ * `(sub, path, body?, method?) => Promise<json>` function, exactly
  * `seed-active-now-scenario.mjs`'s own `api()` — pass that one when calling
- * from within the scenario seed; standalone runs build an equivalent one.
+ * from within the scenario seed. `ddb`/`table` are only needed to detect and
+ * fix the missing-`svg` case; omit them to get the old hasSpec-only check.
  */
-export async function seedDecks({ api, owner, deckId, releasePlanId, recordingId, title = 'Sprint review' }) {
+export async function seedDecks({
+  api, ddb, table, owner, deckId, releasePlanId, recordingId, title = 'Sprint review', force = false,
+}) {
   const existing = await api(owner, `/api/documents/${deckId}/revisions`);
   const hasV1 = existing.revisions.some((r) => r.id === 'v1' && r.hasSpec);
   const hasV2 = existing.revisions.some((r) => r.id === 'v2' && r.hasSpec);
-  if (hasV1 && hasV2) {
-    console.log(`"${title}" (${deckId}) already has real v1/v2 revisions with stored specs; skipping.`);
+  const complete = hasV1 && hasV2;
+
+  const row = complete && ddb ? await getDeckRow(ddb, table, deckId) : null;
+  const staleSvg = complete && ddb ? anySlideMissingSvg(row, ['v1', 'v2']) : false;
+
+  if (complete && !force) {
+    if (!staleSvg) {
+      console.log(`"${title}" (${deckId}) already has real v1/v2 revisions with stored specs and inline slide previews; skipping.`);
+      printRevisionsSummary(existing);
+      return existing;
+    }
+    console.warn(`"${title}" (${deckId}) has v1/v2, but at least one slide has no inline svg on the row `
+      + '(a pre-d70261c revision, or one whose blob copy is gone) — per-slide previews may 404. '
+      + 'Re-run with --force to drop and re-render v1/v2 from their own stored specs (keeps the pending v3 story).');
     printRevisionsSummary(existing);
     return existing;
+  }
+
+  if (complete && force) {
+    if (!ddb) throw new Error('--force needs DDB access to clear the row; pass ddb/table to seedDecks().');
+    console.log(`--force: v1/v2 of "${title}" (${deckId}) exist${staleSvg ? ' with slides missing inline svg' : ''}; `
+      + 'reading their stored specs before dropping the row\'s revisions.');
+    const [v1Spec, v2Spec] = await Promise.all([
+      api(owner, `/api/documents/${deckId}/revisions/v1/spec`),
+      api(owner, `/api/documents/${deckId}/revisions/v2/spec`),
+    ]);
+    await clearDeckRevisions(ddb, table, deckId);
+    await renderRevision(api, owner, deckId, v1Spec.spec, 'v1');
+    await renderRevision(api, owner, deckId, v2Spec.spec, 'v2');
+    const summary = await api(owner, `/api/documents/${deckId}/revisions`);
+    printRevisionsSummary(summary);
+    return summary;
   }
 
   console.log(`Building a DeckSpec for "${title}" from ${releasePlanId} + ${recordingId}...`);
@@ -148,19 +253,14 @@ export async function seedDecks({ api, owner, deckId, releasePlanId, recordingId
   });
   console.log(`  source: ${fixture.source}${fixture.reason ? ` — ${fixture.reason}` : ''}`);
   if (fixture.source === 'fixture') {
-    console.log(`  (the model did not draft this deck; reason above. The offline fallback deck was used instead.)`);
+    console.log('  (the model did not draft this deck; reason above. The offline fallback deck was used instead.)');
   }
   console.log(`  ${fixture.spec.slides.length} slides drafted, citing ${JSON.stringify(fixture.material)}`);
 
-  const v1 = await api(owner, `/api/documents/${deckId}/revisions`, { spec: fixture.spec, label: 'v1' });
-  console.log(`Wrote ${v1.revision.id}: ${v1.revision.slideCount} slides, ${v1.revision.sizeBytes} bytes.`);
-  if (v1.warnings?.length) console.log(`  warnings: ${v1.warnings.join('; ')}`);
-
+  await renderRevision(api, owner, deckId, fixture.spec, 'v1');
   const v2Spec = addReleaseReadinessSlide(fixture.spec);
-  const v2 = await api(owner, `/api/documents/${deckId}/revisions`, { spec: v2Spec, label: 'v2' });
-  console.log(`Wrote ${v2.revision.id}: ${v2.revision.slideCount} slides, ${v2.revision.sizeBytes} bytes `
-    + '(adds "Release readiness", a real bar chart).');
-  if (v2.warnings?.length) console.log(`  warnings: ${v2.warnings.join('; ')}`);
+  await renderRevision(api, owner, deckId, v2Spec, 'v2');
+  console.log('  v2 adds "Release readiness", a real bar chart.');
 
   const summary = await api(owner, `/api/documents/${deckId}/revisions`);
   printRevisionsSummary(summary);
@@ -197,6 +297,7 @@ export async function waitForDeckRoutes(apiBase, { timeoutMs = 15 * 60_000, inte
 
 async function main() {
   const OWNER = flag('owner', 'dev-connor');
+  const FORCE = process.argv.includes('--force');
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const localDay = new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
   const deckId = flag('deck-id', `active-now-${localDay}-sprint-review`);
@@ -213,7 +314,8 @@ async function main() {
   }
 
   const api = makeApi(API);
-  await seedDecks({ api, owner: OWNER, deckId, releasePlanId, recordingId, title });
+  const { ddb, table } = makeDdb();
+  await seedDecks({ api, ddb, table, owner: OWNER, deckId, releasePlanId, recordingId, title, force: FORCE });
 }
 
 const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];

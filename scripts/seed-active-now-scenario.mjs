@@ -9,11 +9,14 @@
  *   node scripts/seed-active-now-scenario.mjs --viewer dev-frank
  *   node scripts/seed-active-now-scenario.mjs --viewers dev-carol,dev-eve
  *   node scripts/seed-active-now-scenario.mjs --decks
+ *   node scripts/seed-active-now-scenario.mjs --decks --force
  *
  * `--decks` makes the "Sprint review" deck real after the scenario lands, by
  * calling `seed-active-now-decks.mjs`'s `seedDecks()` against the real deck
  * generator (see that script's header). Without it the deck row still
  * carries the fabricated `revisionPreviews` SVGs below, same as before.
+ * `--decks --force` drops and re-renders v1/v2 in place when a slide is
+ * missing its inline SVG (see `seed-active-now-decks.mjs`).
  *
  * Two efforts, exactly as the prototype shows them:
  *
@@ -74,6 +77,10 @@ const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-aut
  * BRIEF.md §10/§12 and `seed-active-now-decks.mjs`'s own header.
  */
 const DECKS = process.argv.includes('--decks');
+/** Forwarded to `seedDecks({ force })` — see that script's header for what
+ * `--force` does (drops and re-renders v1/v2 in place when a slide is
+ * missing its inline `svg`). Meaningless without `--decks`. */
+const DECKS_FORCE = process.argv.includes('--force');
 
 /**
  * Everyone the browser can sign in as, mirroring `DEV_NAMES` in
@@ -788,7 +795,8 @@ async function main() {
         + 'image is rebuilt (or run scripts/seed-active-now-decks.mjs directly).');
     } else {
       await seedDecks({
-        api, owner: OWNER, deckId: R.deck, releasePlanId: R.releasePlan, recordingId: R.recording, title: 'Sprint review',
+        api, ddb, table, owner: OWNER, deckId: R.deck, releasePlanId: R.releasePlan, recordingId: R.recording,
+        title: 'Sprint review', force: DECKS_FORCE,
       });
     }
   }
