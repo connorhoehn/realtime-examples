@@ -96,6 +96,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | outbox drainer pages with `ExclusiveStartKey` — the old `Limit + status filter` scan examined only the first 25 rows in table order, so once a batch of kept terminal rows sat ahead, every poll came back empty and lifecycle rows stayed `UNPROCESSED` silently (335 rows found in `social-outbox`) | `af3cdb4` |
 | platform-api | a merged effort is named by its run node (earliest run only as fallback); nodes reached from exactly one effort by a source-declared relationship join it — the produced deck, its revision, the devbox workspace | `0b280f2` |
 | platform-api | the devbox workspace node was projected but denied by the pipeline ACL (a bare session id matched no run); now addressed `runId::sessionId`, one per run, shared by its steps | `465852b` |
+| realtime-examples `frontend/` round 4 | pin 2.345.0; `/documents/:id` opens `PresentationEditor` for the creator and `PresentationView` for others (`deckApi.ts`: debounced preview, save as vN, spec, download); "New document → Presentation" drafts through `/api/deck/fixture` first (Blank · From a transcript · From a project document) and says when the model did not write the slides; `/deck` gains the conversation's recording picker and a private `--preview` card whose "Save as document" is the only path to a stored deck; explorer rows read `v2 · 7 slides`; the `#` glyph is an `Avatar glyph`; artifact pane: a refused `view-document` exchange now toasts, "Preview unavailable" split into loading vs no-bytes, slide fetches 32 → 10 | `90c460ed`, `3fa87e6a` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -259,6 +260,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   each); member kinds are still `run` only because frank's graph holds no `document` node for any produced presentation
   and no `terminal` node for any devbox workspace — the pipeline source declares them but projects neither (open item 19).
 
+- **Frontend round 4 captures (02:20, `evidence/*-2026-09-22.png`):** `live-presentation-editor` (a real bullet edit
+  redraws the slide, 2122 → 2175 SVG bytes), `live-presentation-save-v3` (Save as v3 lands in the revision tabs),
+  `live-new-presentation-modal` (Blank · From a transcript · From a project document), `live-presentation-from-document-created`
+  (a deck genuinely drafted from the Release plan), `live-presentation-view-frank` (read-only for a viewer),
+  `live-pane-artifact` (the pane showing a real title slide). The pane's "Preview unavailable" was the platform's blob
+  copies vanishing with the pod: the `--decks --force` re-render at 02:25 (image with inline SVG) now serves
+  `…v1.title-slide` and `…v2.release-readiness-chart` as 200 image/svg+xml durably.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -302,6 +311,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     a pipeline-sourced document would be a second identity, so platform-api is being admitted as the
     `work-graph.document.lifecycle.v1` producer for presentation rows it writes (realtime-modules bump + re-pins, in
     progress).
+20. "Open presentation" 404s for the presentation's own node (`locateTarget` has no lookup row) — in progress.
+21. The seeded Planning sync recording is not listed by `GET /api/recordings`, so the transcript picker is empty for
+    the demo conversation — seed fix in progress.
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
