@@ -91,6 +91,23 @@ export {
 
 export { BaseNode, ServerStepNode, type NodeExecutionState } from '@connorhoehn/ui-components/pipelines';
 
+// Agent-loop step kinds. Unlike the 30 above, these are NOT library node
+// components — platform-api registers their handlers and the library has never
+// heard of them. They are local faces built from the library's own `BaseNode`
+// + `categoryFor`/`portCls` (the shape every node face here had before the
+// canonical eight moved into ui-components), so they carry the same live-state
+// wiring, breakpoint dots and retry pills as the imported ones.
+//
+// Registering them here is what stops `rfTypeFor` mapping them onto
+// `ServerStepNode`: a `deck` node drew a bare kind string with no hint of
+// whether it had produced a deck, on a canvas whose whole job is to say what
+// each step did.
+import DeckNode from './deck/DeckNode';
+import MeetingNode from './meeting/MeetingNode';
+import AgendaNode from './agenda/AgendaNode';
+
+export { DeckNode, MeetingNode, AgendaNode };
+
 /**
  * The registry key the canvas draws consumer-registered kinds under. A
  * definition node whose `type` is not a key of `nodeTypes` — platform-api's
@@ -135,5 +152,9 @@ export const nodeTypes = {
   'image:edit-prompt':          EditPromptNode,
   'image:dimensions':           DimensionsNode,
   'image:upscale':              UpscaleNode,
+  // Agent-loop step kinds (platform-api registered; local faces)
+  deck:                         DeckNode,
+  'meeting:create':             MeetingNode,
+  'agenda:write':               AgendaNode,
   [SERVER_STEP_RF_TYPE]:        ServerStepNode,
 } as const;

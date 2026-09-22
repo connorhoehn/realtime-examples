@@ -585,6 +585,54 @@ const docsContent: Record<NodeType, ReactNode> = {
       <p>Three modes: <code>trigger</code> (the default) reads <code>triggerPath</code>, default <code>$.trigger.imageRef</code>; <code>path</code> reads <code>imagePath</code> from anywhere in the context; <code>literal</code> uses the <code>imageId</code> on the node, for a pipeline with a specific image baked in. It emits <code>imageId</code>, <code>width</code> and <code>height</code> — there is no <code>outputKey</code> on this node.</p>
     </>
   ),
+
+  // -------------------------------------------------------------------------
+  // Agent-loop step kinds (platform-api registered)
+  // -------------------------------------------------------------------------
+  deck: (
+    <>
+      <h4>What it does</h4>
+      <p>Validates a DeckSpec, renders it to a real <code>.pptx</code> plus one SVG per slide, and files both as a new revision of a presentation document. The last slide is always <em>Sources</em>.</p>
+
+      <h4>Where it reads the spec</h4>
+      <p>In order: the inline <code>spec</code> on the node, then <code>specFrom</code> (a context path or <code>{'{{ context.x }}'}</code> template), then <code>$.steps.draft.text</code>, <code>$.steps.plan.text</code>, <code>$.spec</code>, <code>$.deckSpec</code>. The value may be the spec object or the JSON text a model answered with — both are parsed. Nothing found is a failed step, not an empty deck.</p>
+
+      <h4>Which document it writes</h4>
+      <p><code>documentId</code> on the node, else the run's, else a new presentation for whoever asked — which is what a generated loop does. It never overwrites a document that is not a presentation: it files a new one and reports <code>displacedDocument</code>.</p>
+
+      <h4>What it emits</h4>
+      <p><code>documentId</code>, <code>revisionId</code>, <code>slideCount</code>, <code>previewHandles[]</code>, <code>slides[]</code> and <code>pptxSizeBytes</code>. Slide previews are served behind a bearer at <code>/api/documents/:id/revisions/:rev/slides/:slideId.svg</code>; the <code>.pptx</code> at <code>…/revisions/:rev/file</code>.</p>
+    </>
+  ),
+
+  'meeting:create': (
+    <>
+      <h4>What it does</h4>
+      <p>Creates a real room, adds the named team's members, and proposes a start time.</p>
+
+      <h4>What it does NOT do</h4>
+      <p>It books no calendar and sends no invitations. The output carries <code>calendar: &apos;none&apos;</code> and <code>timeSource: &apos;proposed&apos;</code> so nothing downstream can mistake the time for a commitment.</p>
+
+      <h4>Attendees</h4>
+      <p><code>team</code> is a name looked up in the directory at run time, not an id. No match still creates the room — with <code>attendees: []</code> and a notice saying nobody was found. Emitted attendees are plain user ids.</p>
+
+      <h4>Time</h4>
+      <p><code>startsAt</code> (explicit ISO) wins. Otherwise the start is <code>proposeInMinutes</code> from the run, default 1440 (the next day). Duration defaults to 30 minutes.</p>
+    </>
+  ),
+
+  'agenda:write': (
+    <>
+      <h4>What it does</h4>
+      <p>Turns a drafted agenda into a real <code>page</code> document in the Documents explorer, and declares it as the run's artifact so a later deck step can cite it.</p>
+
+      <h4>Where it reads the agenda</h4>
+      <p>The inline <code>agenda</code> FIRST — note this is the opposite order from the deck step — then <code>agendaFrom</code>, then <code>$.steps.draft.text</code>, <code>$.agenda</code>, <code>$.agendaDraft</code>. Shape: <code>{'{ title, items: [{ text, owner?, minutes? }], owners }'}</code>. At most 20 items, 200 characters each.</p>
+
+      <h4>What it emits</h4>
+      <p><code>documentId</code>, the agenda's own <code>title</code>, <code>itemCount</code>, <code>owners</code>, and <code>written</code>. Read <code>written</code>: <code>document</code> means the body landed, <code>row-only</code> means the page exists but is empty and <code>notices</code> says why.</p>
+    </>
+  ),
 };
 
 export default docsContent;

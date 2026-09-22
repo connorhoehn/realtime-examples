@@ -57,7 +57,22 @@ export type NodeType =
   | 'image:vision-tag'
   | 'image:vision-extract-text'
   // Source
-  | 'image-source';
+  | 'image-source'
+  // ---------------------------------------------------------------------
+  // Agent-loop step kinds (platform-api registered; see the block near
+  // `DeckNodeData` below). These are NOT distributed-core canonical types —
+  // they are custom step handlers the platform registers at bootstrap — but
+  // they are first-class HERE: the editor owns a config panel, a node face
+  // and a run-output card for each, the same treatment `agent` gets.
+  //
+  // The kind strings are the registered handler keys, verbatim
+  // (`GET /api/pipelines/step-kinds`). Note that the planner's *plan-step*
+  // kinds are the shorter `'deck' | 'meeting' | 'agenda'` and live on
+  // `data.loop.kind`; only `deck` spells the same in both roles.
+  // ---------------------------------------------------------------------
+  | 'deck'
+  | 'meeting:create'
+  | 'agenda:write';
 
 export type TriggerType =
   | 'manual'
@@ -202,6 +217,207 @@ export interface AgentStepOutput {
   runtime: 'local' | 'devbox';
   /** The ceiling `contextTokens` was compared against, when there was one (devbox only). */
   contextBudgetTokens?: number;
+}
+
+// ---------------------------------------------------------------------------
+// Agent-loop step kinds — deck / meeting:create / agenda:write.
+//
+// These three mirror platform-api's registered custom step handlers:
+//
+//   `deck`          → src/deck/DeckStepHandler.ts     (DECK_STEP_KIND)
+//   `meeting:create`→ src/loop/meetingStepHandler.ts  (MEETING_STEP_KIND)
+//   `agenda:write`  → src/loop/agendaStepHandler.ts   (AGENDA_STEP_KIND)
+//
+// Field names are copied from those handlers rather than from the design
+// brief, because the brief has drifted from the code in three places and the
+// code is what runs: BRIEF §10a says the deck emits `pptxBytes` (it emits
+// `pptxSizeBytes`), and §13 names the node types `meeting` and `agenda` (they
+// are `meeting:create` and `agenda:write`). Anything below that the handler
+// does not read or write is a bug here, not a feature.
+//
+// Every node field is optional on all three. That is the handlers' own shape,
+// not laziness: each one resolves its real input from `<x>From` (a context
+// path), then an inline literal, then a list of fallback context paths — so a
+// node that configures nothing still runs, reading what the steps before it
+// left in context. The config panels say so rather than marking fields
+// required and refusing to save a node the server would have accepted.
+// ---------------------------------------------------------------------------
+
+/**
+ * One slide, in the projection three different platform responses share: the
+ * `deck` step output, `GET …/revisions`, and `POST …/revisions`.
+ */
+export interface DeckSlideSummary {
+  id: string;
+  /** 1-based position within the revision. */
+  index: number;
+  title: string;
+  /** `<documentId>.<revisionId>.<slideId>`. */
+  previewHandle?: string;
+}
+
+/** What a deck revision cited. */
+export interface DeckRevisionSource {
+  documentId: string;
+  title: string;
+  kind?: 'document' | 'transcript';
+}
+
+export interface DeckNodeData {
+  type: 'deck';
+  /**
+   * Where the DeckSpec is: a context path (`$.steps.agent:s4.text`) or a
+   * `{{ context.x }}` template. Whatever it resolves to may be the spec object
+   * itself or the JSON text a model answered with — the handler parses both.
+   *
+   * This is what the generated `chat-agent-loop` pipeline sets, pointing at
+   * the agent step that drafts the deck.
+   */
+  specFrom?: string;
+  /**
+   * The spec inline, for a pipeline that already knows its deck. The `[deck-fixture]`
+   * path writes a pinned spec here so the renderer can be exercised with no
+   * model in the loop. Kept as `unknown` rather than re-declaring `DeckSpec`:
+   * the library owns that type (`@connorhoehn/ui-components/doc-editor`) and a
+   * local copy would drift the first time a layout is added.
+   */
+  spec?: unknown;
+  /**
+   * The presentation document to add a revision to. Absent, the handler
+   * creates a new presentation for the requester — which is what the planner
+   * does, so this is normally unset.
+   */
+  documentId?: string;
+  /** Overrides the document's title. Defaults to the deck's own `spec.title`. */
+  title?: string;
+  label?: string;
+  retryPolicy?: RetryPolicy;
+}
+
+/** `step.output` for a `deck` node. */
+export interface DeckStepOutput {
+  documentId: string;
+  revisionId: string;
+  slideCount: number;
+  /** One `<documentId>.<revisionId>.<slideId>` per slide, Sources slide included. */
+  previewHandles: string[];
+  title: string;
+  /** Present only when non-empty — things the run did that it should say out loud. */
+  notices?: string[];
+  /** The document the deck was asked to revise but could not (wrong type). */
+  displacedDocument?: { documentId: string; title: string; type: string };
+  /** Only alongside `displacedDocument`: whether the deck nonetheless cites it. */
+  citesDisplacedDocument?: boolean;
+  pptxSizeBytes: number;
+  slides: DeckSlideSummary[];
+  artifacts: Array<{
+    artifactId: string;
+    kind: 'presentation';
+    revisionId: string;
+    slideCount: number;
+    title: string;
+    sources: DeckRevisionSource[];
+  }>;
+  /** The run-result convention: what "Open" on the card opens. */
+  result: { kind: 'document'; documentId: string };
+}
+
+export interface MeetingNodeData {
+  type: 'meeting:create';
+  /** The team to invite, when the planner already knows it. Else read from the title. */
+  team?: string;
+  /** Defaults to the step label, then the run's instruction. Truncated to 120 chars. */
+  title?: string;
+  /** How far ahead the PROPOSED time is, in minutes. Default 1440 (the next day). */
+  proposeInMinutes?: number;
+  /** An explicit ISO start, when something already decided when. Beats `proposeInMinutes`. */
+  startsAt?: string;
+  /** Default 30. */
+  durationMinutes?: number;
+  label?: string;
+  retryPolicy?: RetryPolicy;
+}
+
+/** `step.output` for a `meeting:create` node. */
+export interface MeetingStepOutput {
+  /** The hangout roomId. */
+  meetingId: string;
+  slug: string;
+  title: string;
+  /**
+   * The userIds actually added — a flat string array, NOT the `{ userId, role }`
+   * objects the handler uses internally. Empty when the team matched nobody,
+   * which is a real answer and comes with a notice saying so.
+   */
+  attendees: string[];
+  attendeeCount: number;
+  /** ISO. */
+  startsAt: string;
+  durationMinutes: number;
+  /** `given` — decided elsewhere. `proposed` — this step picked it. */
+  timeSource: 'given' | 'proposed';
+  /**
+   * Always the literal `'none'`: no calendar is wired to this deployment, so
+   * the time is a proposal and nobody was invited. The card has to say this —
+   * a meeting card that stays quiet about it reads as a booked meeting.
+   */
+  calendar: 'none';
+  team?: { teamId: string; name: string };
+  notices?: string[];
+  createdByRunId: string;
+  artifacts: Array<{
+    artifactId: string;
+    kind: 'meeting';
+    title: string;
+    startsAt: string;
+    durationMinutes: number;
+  }>;
+  result: { kind: 'room'; roomId: string; slug: string };
+}
+
+export interface AgendaItem {
+  text: string;
+  owner?: string;
+  minutes?: number;
+}
+
+export interface Agenda {
+  title: string;
+  items: AgendaItem[];
+  owners: string[];
+}
+
+export interface AgendaNodeData {
+  type: 'agenda:write';
+  /** Where the drafted agenda is: a context path, or a `{{ context.x }}` template. */
+  agendaFrom?: string;
+  /** The agenda inline — how the fixture path runs with no model in the loop. */
+  agenda?: Agenda | string;
+  /** The page's title. Defaults to the agenda's own. Truncated to 120 chars. */
+  title?: string;
+  label?: string;
+  retryPolicy?: RetryPolicy;
+}
+
+/** `step.output` for an `agenda:write` node. The document type written is `page`. */
+export interface AgendaStepOutput {
+  documentId: string;
+  /** The AGENDA's title, which is not necessarily the node's `title`. */
+  title: string;
+  itemCount: number;
+  owners: string[];
+  /**
+   * `document` — the body reached the page. `row-only` — the document row
+   * exists but the body write failed, and `notices` says why. The card must
+   * distinguish these: a row-only agenda opens to an empty page.
+   */
+  written: 'document' | 'row-only';
+  /** Document ops applied; 0 when `written` is `row-only`. */
+  applied: number;
+  notices?: string[];
+  agendaDocument: { documentId: string; title: string };
+  artifacts: Array<{ artifactId: string; kind: 'page'; title: string }>;
+  result: { kind: 'document'; documentId: string };
 }
 
 export type TransformType = 'jsonpath' | 'template' | 'javascript';
@@ -779,7 +995,11 @@ export type NodeData =
   | ImageVisionTagNodeData
   | ImageVisionExtractTextNodeData
   // Source
-  | ImageSourceNodeData;
+  | ImageSourceNodeData
+  // Agent-loop step kinds
+  | DeckNodeData
+  | MeetingNodeData
+  | AgendaNodeData;
 
 // ---------------------------------------------------------------------------
 // Definition (template) — persisted, versioned, published

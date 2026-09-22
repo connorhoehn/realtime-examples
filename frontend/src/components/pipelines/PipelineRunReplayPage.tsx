@@ -722,7 +722,10 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             <PipelineEditorServicesProvider services={{ getImageUrl }}>
               <StepTree
                 steps={run.steps}
-                nodeDataMap={nodeDataMap}
+                // Library-union boundary (see PaletteRail): StepTree types its
+                // node map against ui-components' NodeType, which does not
+                // include this deployment's registered agent-loop kinds.
+                nodeDataMap={nodeDataMap as unknown as Parameters<typeof StepTree>[0]['nodeDataMap']}
                 edges={definition?.edges}
                 onRetryFromStep={openRetryModal}
                 onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}

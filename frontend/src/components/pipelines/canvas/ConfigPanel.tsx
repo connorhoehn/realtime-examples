@@ -40,6 +40,13 @@ import { formatDuration } from '../utils/formatTime';
 import TriggerConfig from '../nodes/trigger/TriggerConfig';
 import LLMConfig from '../nodes/llm/LLMConfig';
 import AgentConfig from '../nodes/agent/AgentConfig';
+// Agent-loop step kinds. These arrive as platform-registered kinds on
+// `node.type`; giving them real panels is what replaced the generic
+// server-step pane (kind name + retries + optional) that could not say what a
+// deck spec or an agenda draft was read from.
+import DeckConfig from '../nodes/deck/DeckConfig';
+import MeetingConfig from '../nodes/meeting/MeetingConfig';
+import AgendaConfig from '../nodes/agenda/AgendaConfig';
 import TransformConfig from '../nodes/transform/TransformConfig';
 import ConditionConfig from '../nodes/condition/ConditionConfig';
 import ActionConfig from '../nodes/action/ActionConfig';
@@ -231,6 +238,10 @@ const CONFIGS: Record<NodeType, AnyConfig> = {
   'image:vision-extract-text': VisionExtractTextConfig as unknown as AnyConfig,
   // Source
   'image-source': ImageSourceConfig as unknown as AnyConfig,
+  // Agent-loop step kinds
+  deck:             DeckConfig as unknown as AnyConfig,
+  'meeting:create': MeetingConfig as unknown as AnyConfig,
+  'agenda:write':   AgendaConfig as unknown as AnyConfig,
 };
 
 

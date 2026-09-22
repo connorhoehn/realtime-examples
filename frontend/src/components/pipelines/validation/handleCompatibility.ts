@@ -23,6 +23,12 @@ const OUTPUT_HANDLES: Record<NodeType, readonly string[] | 'fork'> = {
   // MCP-tool palette entry uses the same handles as Action — success on `out`,
   // failure on `error`. Distinct row keeps the Record<NodeType, …> exhaustive.
   'mcp-tool': ['out', 'error'],
+  // Agent-loop step kinds. All three route success on `out` and every
+  // refusal on `error` — a deck whose spec will not validate, a meeting with
+  // no resolvable organization, an agenda with no usable item.
+  deck: ['out', 'error'],
+  'meeting:create': ['out', 'error'],
+  'agenda:write': ['out', 'error'],
   fork: 'fork', // dynamic: 'branch-0'..'branch-(N-1)'
   join: ['out'],
   approval: ['approved', 'rejected'],
@@ -63,6 +69,9 @@ const INPUT_HANDLES: Record<NodeType, readonly string[] | 'join' | null> = {
   condition: ['in'],
   action: ['in'],
   'mcp-tool': ['in'],
+  deck: ['in'],
+  'meeting:create': ['in'],
+  'agenda:write': ['in'],
   fork: ['in'],
   join: 'join', // dynamic: 'in-0'..'in-(N-1)'
   approval: ['in'],

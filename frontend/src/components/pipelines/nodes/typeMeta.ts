@@ -171,6 +171,27 @@ export const TYPE_META: Record<NodeType, NodeTypeMeta> = {
     name: 'Vision Extract Text',
     docs: 'Extract text from an image (OCR) using a multimodal LLM (default: Sonnet for accuracy). Returns { text, lines } in output.extracted.',
   },
+  // Agent-loop step kinds — platform-api registered handlers that this editor
+  // gives first-class treatment (config panel, node face, run output card).
+  // The copy states what each one does NOT do, because all three are easy to
+  // read as doing more than they do: the deck writes a revision but does not
+  // publish, the meeting creates a room but books nothing, the agenda writes a
+  // page that may end up empty.
+  deck: {
+    icon: '🖼',
+    name: 'Deck',
+    docs: 'Renders a validated DeckSpec into a real .pptx and one SVG per slide, and files them as a new revision of a presentation document. Reads the spec from specFrom, an inline spec, or the draft the step before it left in context. If the target document is not a presentation it files a new one rather than overwriting, and names the document it displaced.',
+  },
+  'meeting:create': {
+    icon: '📅',
+    name: 'Meeting',
+    docs: 'Creates a real room with the named team on it and a proposed start time. It books NO calendar and invites nobody — the output says calendar: none. A team name that matches nothing still creates the room, with no attendees and a notice saying so.',
+  },
+  'agenda:write': {
+    icon: '📋',
+    name: 'Agenda',
+    docs: 'Turns a drafted agenda into a real page document (max 20 items) and declares it as the run\'s artifact so a later deck step can cite it. Reads the inline agenda first, then agendaFrom, then the draft in context. If the row is created but the body cannot be written it records written: row-only rather than claiming success.',
+  },
   // Source
   'image-source': {
     icon: '🖼',

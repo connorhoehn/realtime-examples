@@ -205,8 +205,14 @@ export default function PaletteRail({
           ⟨
         </button>
       </div>
+      {/* The library's `NodeType` is its own 30-odd union and does not know the
+          agent-loop kinds this deployment registers (`deck`, `meeting:create`,
+          `agenda:write`) — they reach the palette through `serverKinds`, which
+          is typed `string[]` precisely because a host's kinds are not the
+          library's. The cast is that boundary, not a workaround: widening the
+          library union is a library change. */}
       <NodePalette
-        disabledTypes={disabledTypes}
+        disabledTypes={disabledTypes as unknown as Parameters<typeof NodePalette>[0]['disabledTypes']}
         contextTypes={contextTypes}
         serverKinds={serverKinds}
       />

@@ -164,6 +164,13 @@ export const EXECUTABLE_NODE_TYPES: readonly NodeType[] = [
   'image:vision-describe',
   'image:vision-tag',
   'image:vision-extract-text',
+  // Agent-loop step kinds. Promoted out of the generic server-step path
+  // (which is what the comment above means by "promoting a preview type"):
+  // each has a config panel in ConfigPanel.tsx, a node face in nodes/index.ts
+  // and a `defaultNodeData` case below.
+  'deck',
+  'meeting:create',
+  'agenda:write',
 ];
 
 const INSTANTIABLE_TYPES = new Set<string>(EXECUTABLE_NODE_TYPES);
@@ -235,6 +242,17 @@ function defaultNodeData(type: NodeType): NodeData {
         maxTurns: AGENT_DEFAULT_MAX_TURNS,
         timeoutMs: AGENT_DEFAULT_TIMEOUT_MS,
       };
+    // Agent-loop step kinds. Each resolves its real input from context at run
+    // time, so a freshly-dropped node is deliberately near-empty: writing a
+    // specimen `specFrom` here would be an invented path that resolves to
+    // nothing, which is exactly the failure the agent node's variable pills
+    // were fixed to stop producing.
+    case 'deck':
+      return { type: 'deck' };
+    case 'meeting:create':
+      return { type: 'meeting:create' };
+    case 'agenda:write':
+      return { type: 'agenda:write' };
     case 'transform':
       return { type: 'transform', transformType: 'jsonpath', expression: '' };
     case 'condition':
@@ -595,7 +613,10 @@ export function PipelineEditorProvider({
       // session surfaces this node type at the top of the rail. The SDK
       // persists to localStorage and broadcasts via the `storage` event
       // so multi-tab usage stays consistent.
-      recordRecentType(type);
+      // Same library-union boundary as PaletteRail: the SDK's recent-types ring
+      // is typed against the library's own NodeType, which has no agent-loop
+      // kinds. It stores the string either way.
+      recordRecentType(type as Parameters<typeof recordRecentType>[0]);
       return id;
     },
     [commit],
