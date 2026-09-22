@@ -6,6 +6,7 @@
 import { useRef } from 'react';
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { Button } from '@connorhoehn/ui-components';
 import TaskList from '../../components/doc-editor/TaskList';
 
 export default function DefaultRenderer({
@@ -51,23 +52,15 @@ export default function DefaultRenderer({
         />
       )}
       {editable && (
-        <button
+        <Button
           type="button"
+          variant="ghost"
+          size="sm"
           onClick={handleAddItem}
-          style={{
-            marginTop: 8,
-            padding: '6px 14px',
-            fontSize: 13,
-            border: '1px dashed #cbd5e1',
-            borderRadius: 6,
-            background: 'transparent',
-            color: '#64748b',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
+          className="mt-2 border border-dashed border-border-emphasis text-text-secondary"
         >
           + Add item
-        </button>
+        </Button>
       )}
     </div>
   );
