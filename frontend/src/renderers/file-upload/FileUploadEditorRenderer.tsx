@@ -6,32 +6,29 @@
 // in dev). The reader component renders a download link from whatever
 // is stored.
 //
-// Styling: `Button` (variant="link", the × remove action) composite from
-// ui-components plus Tailwind v4 token classes — no inline `style={{...}}`.
+// Styling: `FileUploadDrop` (the drop zone) and `Button` (variant="link",
+// the × remove action) composites from ui-components plus Tailwind v4 token
+// classes — no inline `style={{...}}`.
 //
-// `FileUploadDrop` (ui-components' drag-and-drop composite, built around
-// `useCallback`-wrapped `onFiles`) was considered and NOT used: its own
-// hidden `<input type="file">` carries no data-testid at all (only
-// `aria-hidden`/`tabIndex=-1`), so swapping to it would silently break
-// `screen.getByTestId('file-upload-input-...')` in newSectionTypes.test.tsx,
-// which drives the file picker directly via that id. The
-// `integrations/realtime-modules` `useFileUpload` wrapper was also passed
-// over — it drives a real upload flow, which would change persistence
-// behaviour (this section intentionally stores a data-URL, not an
-// uploaded-object reference), and the task scope is a restyle, not a
-// behaviour change. All data-testid attributes (`file-upload-editor-`,
-// `file-upload-empty-`, `file-upload-input-`, `file-upload-remove-`) and
-// the FileReader-based CRDT write via onUpdateSection are unchanged.
+// The drop zone was a hand-rolled `<label>` + hidden `<input type="file">`
+// for one reason: `FileUploadDrop`'s own hidden input carried no
+// data-testid (only `aria-hidden` / `tabIndex=-1`), and there is no
+// cross-browser way to drive a real file picker, so
+// `screen.getByTestId('file-upload-input-…')` in newSectionTypes.test.tsx
+// had nothing to fire a `change` at. `inputTestId` (2.352.0) is that hook,
+// and the zone now comes with drag-and-drop, which the `<label>` never had.
+//
+// Still NOT used: the `integrations/realtime-modules` `useFileUpload`
+// wrapper drives a real upload flow, which would change persistence
+// behaviour — this section intentionally stores a data-URL, not an
+// uploaded-object reference. All data-testid attributes
+// (`file-upload-editor-`, `file-upload-empty-`, `file-upload-input-`,
+// `file-upload-remove-`) and the FileReader-based CRDT write via
+// onUpdateSection are unchanged.
 
 import { useState } from 'react';
-import { Button } from '@connorhoehn/ui-components';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
+import { Button, FileUploadDrop } from '@connorhoehn/ui-components';
 import type { SectionRendererProps } from '../types';
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
 
 interface FileMeta {
   fileName?: string;
@@ -105,25 +102,16 @@ export default function FileUploadEditorRenderer({
           )}
         </div>
       ) : (
-        <label
+        <FileUploadDrop
           data-testid={`file-upload-empty-${section.id}`}
-          className={cn(
-            'block rounded-lg border border-dashed border-border-emphasis bg-surface-inset px-4 py-3.5 text-center text-[13px] text-text-secondary',
-            editable ? 'cursor-pointer' : 'cursor-default',
-          )}
-        >
-          {busy ? 'Reading file…' : (section.placeholder ?? 'Click to upload a file')}
-          <input
-            type="file"
-            data-testid={`file-upload-input-${section.id}`}
-            disabled={!editable}
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) handleFile(f);
-            }}
-          />
-        </label>
+          inputTestId={`file-upload-input-${section.id}`}
+          disabled={!editable}
+          label={busy ? 'Reading file…' : (section.placeholder ?? 'Click to upload a file')}
+          onFiles={(files) => {
+            const f = files[0];
+            if (f) handleFile(f);
+          }}
+        />
       )}
     </div>
   );
