@@ -17,13 +17,16 @@ import { callCommand } from './callCommand';
 import { transformCommand } from './transformCommand';
 import { summarizeCommand } from './summarizeCommand';
 import { diagramCommand } from './diagramCommand';
+import { agentCommand } from './agentCommand';
 
 export type { AppChatCommandDeps, ChatCommandDocsDomain } from './deps';
 export { openDocumentId } from './deps';
 export { dispatchServerCommand, normalizeCard, triggerSlug } from './dispatch';
 export { useServerChatCommands, serverChatCommands, serverChatCommand, fetchServerChatCommands, parseServerChatCommands } from './serverCommands';
 export type { ServerChatCommandInfo, UseServerChatCommandsOptions } from './serverCommands';
-export { docCommand, openCommand, createCommand, shareCommand, callCommand, transformCommand, summarizeCommand, diagramCommand };
+export { docCommand, openCommand, createCommand, shareCommand, callCommand, transformCommand, summarizeCommand, diagramCommand, agentCommand };
+export { parseAgentCommand, budgetLabel } from './agentCommand';
+export type { ParsedAgentCommand } from './agentCommand';
 export { parseDiagramText } from './diagramCommand';
 
 /**
@@ -45,6 +48,10 @@ export function buildAppChatCommands(deps: AppChatCommandDeps): ChatCommand[] {
     );
   }
   if (deps.startCall) commands.push(callCommand(deps));
+  // Not gated on documents: an agent loop plans and runs in a cloud
+  // workspace of its own, and needs nothing from this deployment's
+  // documents domain to be worth offering.
+  commands.push(agentCommand(deps));
   return commands;
 }
 

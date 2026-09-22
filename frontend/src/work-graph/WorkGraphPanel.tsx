@@ -352,9 +352,18 @@ function WorkGraphPanelBody({
 
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 
-  // Below this, a 340px column would leave the canvas unreadable, so the pane
-  // lies over it instead. This is the one case the design allows an overlay.
-  const PANE_COLUMN_MIN_WIDTH = 820;
+  /**
+   * Below this, the details pane lies OVER the canvas instead of taking a
+   * column of its own. The one case the design allows an overlay.
+   *
+   * Measured in the activity panel's own width, which is what PANES.md's
+   * window figure works out to once the other two columns have their floors:
+   * a 1180px window is 260 rail + 340 chat (the conversation's floor, see
+   * `CHAT_MIN_PX` in MessagesPage) + 580 here. 820 was the old value and it
+   * put the crossover at a ~1420px window, so every laptop between the two
+   * lost the pane to an overlay the spec says it should have had as a column.
+   */
+  const PANE_COLUMN_MIN_WIDTH = 580;
 
   // The fourth column of the Social grid — rail | chat | graph | pane. The
   // renderer would place it for us, but the host owns this page's layout, so

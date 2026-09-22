@@ -67,9 +67,10 @@ import { conversationPath } from '../chat/conversationPath';
 import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { useAgentLoop } from '../hooks/useAgentLoop';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
-  ActivityIcon, AtIcon, Avatar, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
+  ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
   Banner, Button, ConfirmDialog, HangoutPreJoinShell, Input, Modal,
@@ -1339,6 +1340,46 @@ function MessagesPageBody() {
     else if (result.kind === 'document') openDocument(result.documentId);
     else window.open(result.href, '_blank', 'noopener,noreferrer');
   }, [openSidePanel, openDocument]);
+  /**
+   * LAB MODE — the chat column, lent to a running agent loop.
+   *
+   * `?lab=<runId>` on the conversation route IS the mode: it is in the URL so
+   * the state survives a reload and can be linked, the same way a side panel
+   * is. While it is set, the message list and the composer are replaced by
+   * `ChatLabShell` and the conversation is one press away.
+   *
+   * `openLoops` is the MEMORY behind that, keyed by conversation. "Back to
+   * chat" drops the param but the loop keeps running, so the composer has to
+   * keep offering a way back to it — that is `ChatLabPill`, and this map is
+   * what tells it there is one. Deliberately per-conversation: two threads can
+   * each have a loop, and the pill in one must never open the other's.
+   */
+  const labRunId = searchParams.get('lab');
+  const [openLoops, setOpenLoops] = useState<Record<string, string>>({});
+  const openLab = useCallback((runId: string, channel?: string | null) => {
+    const where = channel === undefined ? activeChannel : channel;
+    if (where) setOpenLoops((prev) => (prev[where] === runId ? prev : { ...prev, [where]: runId }));
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('lab', runId);
+      return next;
+    });
+  }, [setSearchParams, activeChannel]);
+  const closeLab = useCallback(() => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.delete('lab');
+      return next;
+    });
+  }, [setSearchParams]);
+  // A lab reached by a pasted link, not by typing the command: remember it too,
+  // or "Back to chat" would lose the run the link was about.
+  useEffect(() => {
+    if (!labRunId || !activeChannel) return;
+    setOpenLoops((prev) => (prev[activeChannel] === labRunId ? prev : { ...prev, [activeChannel]: labRunId }));
+  }, [labRunId, activeChannel]);
+  const rememberedLoopId = activeChannel ? openLoops[activeChannel] : undefined;
+
   // The split the person last chose, per browser: a chat wants a column and a
   // page wants width, and where the line goes is theirs to decide once.
   const [splitRatio, setSplitRatio] = useState<number>(() => {
@@ -2061,6 +2102,12 @@ function MessagesPageBody() {
         // everyone here sees what was asked and what happened, the way they
         // would a shared document or a call.
         chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
+        // A loop's card carries `lab`, and a loop is the one run you are
+        // meant to WATCH rather than wait for — so the column becomes the lab
+        // the moment the run exists, in the conversation it was typed in.
+        if (outcome.card && typeof outcome.card === 'object' && 'lab' in outcome.card) {
+          openLab(outcome.runId, channel ?? activeChannelRef.current);
+        }
         window.setTimeout(refresh, 800);
         return true;
       case 'panel':
@@ -2074,7 +2121,7 @@ function MessagesPageBody() {
       default:
         return false;
     }
-  }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun]);
+  }, [chat, refresh, openSidePanel, activeChannel, holdPrivateRun, openLab]);
 
   const sendAndRefresh = useCallback((
     content: string,
@@ -2750,6 +2797,68 @@ function MessagesPageBody() {
   // the activity pane needs room for BOTH: ~480px of canvas plus the ~340px
   // pane. Chat is the pane that gives first, which is what the split's own
   // primary minimum already expresses.
+  /**
+   * The loop behind lab mode. Null `runId` is the normal case — no fetch, no
+   * poll, no stream — so this costs a conversation that is not running one
+   * exactly nothing.
+   */
+  // Not `labRunId`: the pill in the composer shows the SAME numbers as the
+  // lab's status line, so the summary has to keep being polled after "Back to
+  // chat". Polling stops on its own once the run is terminal.
+  const agentLoop = useAgentLoop({
+    apiBaseUrl: PLATFORM_API_URL,
+    idToken: identity.idToken,
+    runId: labRunId ?? rememberedLoopId ?? null,
+  });
+
+  /**
+   * What the lab says about itself, derived rather than remembered.
+   *
+   * The title is the PLAN, not the typed line: the route does not return the
+   * instruction, and the plan's step titles are what the loop is actually
+   * doing. With a fallback plan that is the instruction anyway (platform's
+   * fallback step is titled `instruction.slice(0, 80)`), so nothing is lost in
+   * the honest case and something is gained in the planned one.
+   */
+  const labTitle = agentLoop.loop
+    ? (agentLoop.loop.plan.steps.map((s) => s.title).filter(Boolean).join(' · ') || `Agent loop ${agentLoop.loop.runId}`)
+    : 'Starting the agent loop…';
+  const labPlanSource = agentLoop.loop?.plan.source === 'fallback' ? 'fallback' as const
+    : agentLoop.loop?.plan.source === 'planner' ? 'planner' as const
+      : undefined;
+  // A terminal tab exists once the box does. The URL behind it is minted on
+  // request and never before — see `requestShell`.
+  const labShell = agentLoop.loop?.lab.sessionId
+    ? {
+      sessionId: agentLoop.loop.lab.sessionId,
+      ...(agentLoop.shellUrl ? { shellUrl: agentLoop.shellUrl } : {}),
+      onRequestShell: agentLoop.requestShell,
+    }
+    : undefined;
+  // A summary that cannot be read at all outranks the softer notices: with no
+  // view there are no steps, no meter and no plan to qualify.
+  const labNotice = (!agentLoop.loop && agentLoop.error) ? agentLoop.error : agentLoop.notice;
+  /**
+   * The pill the composer keeps while a loop this conversation started is
+   * still open. Only when the column is NOT already the lab — a pill under a
+   * lab would offer to open what you are looking at.
+   */
+  const labLoopPill = (!labRunId && rememberedLoopId) ? (
+    <ChatLabPill
+      status={agentLoop.status}
+      contextTokens={agentLoop.loop?.contextTokens ?? 0}
+      contextBudgetTokens={agentLoop.loop?.contextBudgetTokens ?? 0}
+      onOpen={() => openLab(rememberedLoopId)}
+      data-testid="chat-lab-pill"
+    />
+  ) : null;
+
+  /** "Open graph" from the lab: this viewer's own Active Now, today, here. */
+  const openOwnWorkGraph = useCallback(() => {
+    const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    openSidePanel(workGraphPanelRef({ personId: identity.userId, day: localCalendarDay(timezone), timezone }));
+  }, [identity.userId, openSidePanel]);
+
   const workGraphPaneOpen = !!sidePanel
     && sidePanel.kind === 'work-graph'
     && !!parseWorkGraphPanel(sidePanel)?.selection;
@@ -2772,12 +2881,38 @@ function MessagesPageBody() {
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
+  /**
+   * The chat column's own floor, and why it is a floor rather than a wish.
+   *
+   * `minSecondaryPx` alone used to decide this: the graph asked for 860px with
+   * a details pane open, the remembered split was only ever capped by that
+   * (`Math.min`), and NOTHING put a number under the conversation. So a
+   * remembered ratio of 0.13 — one drag, months ago — left the chat column
+   * **165px wide at a 1506px window**, measured. At that width the composer is
+   * a sliver, and `ChatLabShell`'s status line (status · model · 42k / 200k ·
+   * iterations · Stop · Back) cannot be laid out at all.
+   *
+   * PANES.md specifies 260 rail + ~375 chat + graph + 340 details; 340 is the
+   * point below which the lab's own status line wraps. So the graph's ask is
+   * capped by what the chat column must keep, and the remembered ratio is
+   * clamped from BOTH ends.
+   */
+  const CHAT_MIN_PX = 340;
   // 860, not 820: the split floor is the OUTER width, and the pane column plus
   // its border leave the measured body a little short of it.
-  const workGraphFloorPx = workGraphPaneOpen ? 860 : 480;
-  const workGraphRatio = sidePanel?.kind === 'work-graph' && paneAreaWidth > 0
-    ? Math.min(splitRatio, Math.max(0.2, (paneAreaWidth - workGraphFloorPx) / paneAreaWidth))
-    : splitRatio;
+  const workGraphWantsPx = workGraphPaneOpen ? 860 : 480;
+  const workGraphFloorPx = paneAreaWidth > 0
+    ? Math.max(240, Math.min(workGraphWantsPx, paneAreaWidth - CHAT_MIN_PX))
+    : workGraphWantsPx;
+  const workGraphRatio = (() => {
+    if (sidePanel?.kind !== 'work-graph' || paneAreaWidth <= 0) return splitRatio;
+    const graphCap = Math.max(0.2, (paneAreaWidth - workGraphFloorPx) / paneAreaWidth);
+    // A window too narrow for both floors gives the chat column its minimum
+    // and lets the graph have the rest — the conversation is the thing being
+    // looked at, and a 165px one is not a conversation.
+    const chatFloor = Math.min(CHAT_MIN_PX / paneAreaWidth, graphCap);
+    return Math.min(Math.max(splitRatio, chatFloor), graphCap);
+  })();
 
   // Closing the board, or swapping it for a written document, puts the thread
   // back. Without this a page document would inherit a whiteboard's full
@@ -3157,7 +3292,10 @@ function MessagesPageBody() {
             // Expanding is a control (above), not the default.
             ratio={sidePanelIsWhiteboard ? boardRatio : workGraphRatio}
             onRatioChange={sidePanelIsWhiteboard ? onBoardSplitChange : onSplitChange}
-            minPrimaryPx={sidePanel?.kind === 'work-graph' ? 240 : 280}
+            // 340, not 240: the same floor `workGraphRatio` clamps to. The
+            // two have to agree or SplitPane's own drag clamp re-introduces
+            // the sliver the moment the divider is touched.
+            minPrimaryPx={sidePanel?.kind === 'work-graph' ? CHAT_MIN_PX : 280}
             // A board's toolbar does not wrap: below about 800px Excalidraw
             // keeps its desktop bar and the Library button walks off the right
             // edge of the pane. Measured, not guessed — 847px fits, 740px
@@ -3439,6 +3577,41 @@ function MessagesPageBody() {
                   onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
                   onJumpToMessage={jumpToMessage}
                 >
+                  {labRunId ? (
+                    /* LAB MODE. The message list and the composer are gone for
+                       as long as `?lab=` is set — not hidden behind a tab, not
+                       squeezed above a console. A loop has a status line, a
+                       budget it is spending, a plan and a log, and the only
+                       place in this page with the height for all four is the
+                       column the conversation was in. "Back to chat" gives it
+                       straight back and the loop keeps running.
+
+                       Everything shown is what the run REPORTS: a planner that
+                       fell back to one step, a tail that will not open, a mock
+                       runtime — each of those arrives as `notice` and is said
+                       out loud rather than smoothed over. */
+                    <ChatLabShell
+                      key={labRunId}
+                      className="min-h-0 flex-1"
+                      title={labTitle}
+                      status={agentLoop.status}
+                      model={agentLoop.loop?.model ?? 'unknown'}
+                      contextBudgetTokens={agentLoop.loop?.contextBudgetTokens ?? 0}
+                      contextTokens={agentLoop.loop?.contextTokens ?? 0}
+                      iterations={agentLoop.loop?.iterations ?? 0}
+                      {...(labPlanSource ? { planSource: labPlanSource } : {})}
+                      steps={agentLoop.steps}
+                      events={agentLoop.events}
+                      onInstruct={(text) => agentLoop.instruct(text)}
+                      onStop={() => { void agentLoop.stop(); }}
+                      onBackToChat={closeLab}
+                      onOpenRun={agentLoop.loop ? () => navigate(`/pipelines/${encodeURIComponent(agentLoop.loop!.pipelineId)}/runs/${encodeURIComponent(agentLoop.loop!.runId)}`) : undefined}
+                      onOpenGraph={openOwnWorkGraph}
+                      {...(labShell ? { shell: labShell } : {})}
+                      {...(labNotice ? { notice: labNotice } : {})}
+                      data-testid="chat-lab-shell"
+                    />
+                  ) : (
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and
@@ -3669,21 +3842,35 @@ function MessagesPageBody() {
                           // message, so the control lives in the composer's
                           // toolbar with attach and emoji — not as a loose
                           // pill under it. Offered only where documents exist.
-                          toolbarExtras={docsDomain ? (
-                            <IconButton
-                              aria-label="Share a document"
-                              title="Share a document"
-                              variant="ghost"
-                              size="sm"
-                              icon={<DocumentIcon size={14} />}
-                              onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
-                              data-testid="share-document-open"
-                            />
+                          // A loop that is still running after "Back to chat"
+                          // has to stay ONE press away, or the button reads as
+                          // "abandon it". `ChatLabPill` is the library's own
+                          // one-line form of the lab's status line — the same
+                          // dot, the same budget maths — and it rides the
+                          // toolbar because that is the composer slot that
+                          // takes a node rather than a label (`references` is
+                          // a row of text chips, see `ComposerReferences`).
+                          toolbarExtras={(docsDomain || labLoopPill) ? (
+                            <>
+                              {labLoopPill}
+                              {docsDomain ? (
+                                <IconButton
+                                  aria-label="Share a document"
+                                  title="Share a document"
+                                  variant="ghost"
+                                  size="sm"
+                                  icon={<DocumentIcon size={14} />}
+                                  onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
+                                  data-testid="share-document-open"
+                                />
+                              ) : null}
+                            </>
                           ) : undefined}
                         />
                       </div>
                     }
                   />
+                  )}
                   <ConfirmDialog
                     open={renameSlug !== null}
                     title="Rename this channel"
