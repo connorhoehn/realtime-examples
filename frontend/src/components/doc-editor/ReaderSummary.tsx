@@ -1,33 +1,28 @@
 // frontend/src/components/doc-editor/ReaderSummary.tsx
 //
 // Header banner and executive summary card for ReaderMode.
+//
+// Styling: `Card` + `SectionLabel` + `Inline` + `Prose` composites from
+// ui-components, Tailwind v4 token classes everywhere else — no inline
+// `style={{...}}`, matching ReaderMode.tsx / ReaderSectionCard.tsx.
+//
+// The purple accent-block background/border and the banner's gradient +
+// blue top rule have no matching semantic Tone in the library, so — same
+// precedent as ReaderSectionCard's TYPE_BADGE_CLASS — they keep their
+// original literal values via Tailwind arbitrary-value classes rather than
+// being forced onto a Tone that would render a different color.
+//
+// `Chip`/`StatusDot` were considered for the meta row and were deliberately
+// NOT used: this banner already documents (see NO STATUS BADGE HERE, below)
+// that a status indicator here would relitigate a removed, intentionally
+// dead feature, and turning "N participants" into a badge changes the plain
+// prose flow of the meta line for no behavioral reason.
 
 import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { DocumentMeta, Section, TaskItem } from '../../types/document';
 import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
-
-// ---------------------------------------------------------------------------
-// Style constants (shared with ReaderMode)
-// ---------------------------------------------------------------------------
-
-const card: React.CSSProperties = {
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 8,
-  padding: 16,
-  marginBottom: 16,
-};
-
-const sectionHeader: React.CSSProperties = {
-  fontSize: 12,
-  fontWeight: 600,
-  textTransform: 'uppercase' as const,
-  letterSpacing: '0.05em',
-  color: 'var(--color-text-secondary, #64748b)',
-  margin: 0,
-  marginBottom: 12,
-};
+import { Card, Inline, Prose, SectionLabel } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -128,36 +123,21 @@ export function HeaderBanner({
   // 'final' claim. A second copy here could only ever agree redundantly or
   // disagree wrongly.
   return (
-    <div
-      style={{
-        borderTop: '3px solid #3b82f6',
-        background: 'linear-gradient(180deg, #f8fafc 0%, #fff 100%)',
-        borderRadius: '8px 8px 0 0',
-        padding: '20px 24px 16px',
-        marginBottom: 16,
-        gridColumn: '1 / -1',
-      }}
-    >
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 6 }}>
-        <h1
-          style={{
-            fontSize: 20,
-            fontWeight: 700,
-            margin: 0,
-            color: 'var(--color-text-primary, #0f172a)',
-            flex: 1,
-          }}
-        >
+    <div className="col-span-full mb-4 rounded-t-lg border-t-[3px] border-t-primary bg-gradient-to-b from-[#f8fafc] to-white pt-5 pb-4 px-6">
+      <div className="mb-1.5 flex items-center gap-3">
+        <h1 className="flex-1 text-xl font-bold text-text-primary">
           {meta.title || 'Untitled Document'}
         </h1>
       </div>
-      <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)' }}>
-        {meta.createdBy && <>Created by {meta.createdByName || meta.createdBy}</>}
-        {meta.createdAt && <> &middot; {formatDate(meta.createdAt)}</>}
+      <Inline gap="xs" className="text-[12px] text-text-secondary">
+        {meta.createdBy && <span>Created by {meta.createdByName || meta.createdBy}</span>}
+        {meta.createdAt && <span>&middot; {formatDate(meta.createdAt)}</span>}
         {participantCount > 0 && (
-          <> &middot; {participantCount} participant{participantCount !== 1 ? 's' : ''}</>
+          <span>
+            &middot; {participantCount} participant{participantCount !== 1 ? 's' : ''}
+          </span>
         )}
-      </div>
+      </Inline>
     </div>
   );
 }
@@ -182,16 +162,19 @@ export function ExecutiveSummaryCard({
   const hasFragment = fragment && ydoc;
   const hasContent = contentText && contentText.trim().length > 0;
   return (
-    <div style={card}>
-      <h2 style={sectionHeader}>Executive Summary</h2>
+    <Card padding="sm" className="mb-4">
+      <SectionLabel
+        as="h2"
+        className="m-0 mb-3 text-xs font-semibold tracking-[0.05em] text-text-secondary"
+      >
+        Executive Summary
+      </SectionLabel>
       {hasFragment ? (
-        <div style={{
-          marginBottom: bullets.length > 0 ? 12 : 0,
-          padding: '4px 12px',
-          background: 'var(--color-surface-panel, #f8fafc)',
-          borderRadius: 6,
-          borderLeft: '3px solid #8b5cf6',
-        }}>
+        <div
+          className={`rounded-md border-l-[3px] border-l-[#8b5cf6] bg-surface-panel px-3 py-1 ${
+            bullets.length > 0 ? 'mb-3' : ''
+          }`}
+        >
           <TiptapEditor
             fragment={fragment}
             ydoc={ydoc}
@@ -201,25 +184,23 @@ export function ExecutiveSummaryCard({
           />
         </div>
       ) : hasContent ? (
-        <div style={{
-          fontSize: 14,
-          color: 'var(--color-text-primary, #1e293b)',
-          lineHeight: 1.7,
-          whiteSpace: 'pre-wrap',
-          marginBottom: bullets.length > 0 ? 12 : 0,
-          padding: '8px 12px',
-          background: 'var(--color-surface-panel, #f8fafc)',
-          borderRadius: 6,
-          borderLeft: '3px solid #8b5cf6',
-        }}>
-          {contentText!.trim()}
+        <div
+          className={`rounded-md border-l-[3px] border-l-[#8b5cf6] bg-surface-panel px-3 py-2 ${
+            bullets.length > 0 ? 'mb-3' : ''
+          }`}
+        >
+          <Prose size="sm" className="whitespace-pre-wrap">
+            {contentText!.trim()}
+          </Prose>
         </div>
       ) : null}
-      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13, color: 'var(--color-text-secondary, #334155)', lineHeight: 1.7 }}>
-        {bullets.map((b, i) => (
-          <li key={i}>{b}</li>
-        ))}
-      </ul>
-    </div>
+      <Prose size="sm" className="text-text-secondary">
+        <ul className="m-0">
+          {bullets.map((b, i) => (
+            <li key={i}>{b}</li>
+          ))}
+        </ul>
+      </Prose>
+    </Card>
   );
 }
