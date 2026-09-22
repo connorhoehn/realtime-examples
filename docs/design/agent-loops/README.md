@@ -100,6 +100,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | `locateTarget`: one person on two day partitions resolves to the newest day (the deck node lived on 09-21 and 09-22, so "Open presentation" 404'd as "ambiguous"); two people on one id still discloses nothing | `3295f83` |
 | realtime-examples | seed: the Planning sync recording is listable (`lobbyName dm:dev-connor:dev-frank`, participant fan-out rows), demo decks forced to the light `product` theme (`#FFFFFF` / `#6D4AFF`) | `5eda7228` |
 | platform-api | recordings compose state: every projected attribute aliased (`segments` is a DynamoDB reserved word), failed joins logged with ids; plain `GET /api/recordings` reports `transcriptStatus: 'ready'` for the seeded recording | `855f0f6` |
+| realtime-modules | 0.78.0: a source declaration lists every service allowed to publish it — `document` names the gateway as primary and admits `platform-api`; identity unchanged (a gateway- and a platform-published lifecycle for one id are the same node) | `0169261fa740c41121648891c82f79c3df08af12` (gateway re-pin in progress; platform `3f04dd9`) |
+| platform-api | consumer accepts either declared writer and checks the publisher OWNS the row (platform-api only for deck-store rows); `revision-saved` emitted off `pipeline:step:deck:produced` with `producedByRunId`, and from the revisions route without a run | `3f04dd9`, `6a47bd1` |
+| ui-components | 2.346.0 `ImageThumbnail` `rounded-full` only for square; artifact pane and node thumbnail frames `aspect-video rounded-lg` (the black ellipse) | `0a19407a4ea98721f035370e8ed0b2f53172fa53` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -318,18 +321,15 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
-19. The devbox workspace `terminal` node is fixed (`465852b`). The produced presentation still has no `document` node:
-    a pipeline-sourced document would be a second identity, so platform-api is being admitted as the
-    `work-graph.document.lifecycle.v1` producer for presentation rows it writes (realtime-modules bump + re-pins, in
-    progress).
+19. ~~No `document`/`terminal` node for the produced deck and workspace~~ — workspace `465852b`; document via
+    realtime-modules 0.78.0 + platform `3f04dd9`/`6a47bd1` (verification loop running after the image rebuild).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
 23. The `--force` re-render at 03:45 wrote the seeded deck's slides back without inline `svg`, so the pane honestly
     reads "This image is no longer stored. The revision itself is intact — reopen the deck to render it again."
     (round 4's copy) — seed fix in progress; the platform write path is correct.
-22. Artifact pane and node card render the slide preview clipped into a black ellipse (ui-components preview frame),
-    and the demo deck was drafted in the dark `engineering` theme — 2.346.0 frame fix and a `product`-theme seed in
-    progress.
+22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
+    the `product`-theme seed (`5eda7228`).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
