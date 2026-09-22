@@ -551,9 +551,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
-    `ServerStepConfig.tsx`, `LiveOutputPanel.tsx`, `ErrorDisplay.tsx`, `ConditionConfig.tsx`, the third shared prune (`ConfirmDialog`, `Banner`, `UserPicker`,
+    the third shared prune (`ConfirmDialog`, `Banner`, `UserPicker`,
     `CodeEditor` — each has only `pipelines/**` importers left; swap after the pipeline-node work lands);
-    `TasksEditorRenderer.tsx` (`e7087dec`), `RichTextReaderRenderer.tsx` (`78be3929`),
+    `TasksEditorRenderer.tsx` (`e7087dec`), `RichTextReaderRenderer.tsx` (`78be3929`), `ServerStepConfig.tsx`,
+    `ConditionConfig.tsx`, `ErrorDisplay.tsx` (`94da85cc`), `LiveOutputPanel.tsx` (`2b5f3d9d`),
     `VideoCallPanel.tsx` (`6c9c1576`, onto `HangoutLayout`), `doc-editor/ActivityFeed.tsx` (`102d0b0f`), the
     file-upload/link-block/diagram reader renderers now one-line re-exports of the library's byte-identical files
     (`5c8fc1e9`, `fbe45f98`, `21accd23`);
@@ -572,7 +573,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 65 files; 95 inline styles remain. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
+    done — 69 files. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
     `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
     override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
@@ -613,7 +614,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     and `Button variant="link"` for text-link actions.
 41. ~~Library gap: `FormField.hint` string-only~~ — closed in ui-components 2.351.0 (`8a71c841`): `ReactNode` hint +
     `hintTestId`.
-45. Library gaps the week's migrations hand-rolled around (2.352.0 in progress): pill-shaped tone-coloured `Select`
+45. Library gaps the week's migrations hand-rolled around — SHIPPED as ui-components 2.352.0 (`73b95a49`) and
+    2.353.0 (`a5433198`, dist/index.js `6a5eb678…`): pill `Select`, `Avatar autoContrast`/`showTitle`, `SectionLabel
+    case="sentence"`, `Chip onRemove`, `Tabs data-testid`, `ProgressBar completeTone`/`valueLabel`, round tone
+    `Checkbox`, compact `EmptyState`, `PresentationView` keyboard paging + `maxSlideWidth` 16:9 cap, `TranscriptPanel`
+    tolerating a missing `speakerId`, `ActivityPanel baseUrl`/`fetchActivity` (+ `useTypedDocuments baseUrl`,
+    `setDocumentTypeApiBaseUrl`), `WorkActivityCanvas` fit floor 0.1 vs user floor 0.4 + `onViewAsList` hint, `Drawer
+    docked`, `FileUploadDrop inputTestId`, `ShortcutsHelp sections`, `StepTree renderStepDetail`,
+    `useRetryFromStepIfWired` export. Host re-pin + adoption in progress. Original list: pill-shaped tone-coloured `Select`
     (TaskItemRow status/priority), `Avatar` foreground contrast on light fills + `title` opt-out, sentence-case
     `SectionLabel` (ApprovalConfig "If timeout"), `Chip onRemove` (approver chips), `Tabs` container test id (replay
     tab wrapper), `ProgressBar completeTone` + label slot (checklist), round tone `Checkbox` (tasks reader), compact
