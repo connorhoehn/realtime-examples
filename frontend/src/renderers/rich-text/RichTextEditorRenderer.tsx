@@ -5,6 +5,7 @@
 
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
+import { InlinePlaceholder } from '@connorhoehn/ui-components';
 import { useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 
 export default function RichTextEditorRenderer({
@@ -21,11 +22,7 @@ export default function RichTextEditorRenderer({
   const suggestions = useSuggestionModeOptional();
 
   if (!fragment || !ydoc) {
-    return (
-      <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13, padding: '8px 0' }}>
-        No content yet.
-      </div>
-    );
+    return <InlinePlaceholder size="sm">No content yet.</InlinePlaceholder>;
   }
 
   return (
