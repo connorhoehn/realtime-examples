@@ -124,6 +124,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   v2 details or replace with `EmptyState`, `Switch`, `Button`, `Panel`, `Inline`, `StatusPill`. No polling that a
   realtime-modules hook already covers.
 
+- **22:30 — local DynamoDB bounded and re-seeded.** The DDB-local pod had been OOM-killed ten times in five days
+  with no resource limit; `59ed733e` caps the JVM heap (`JAVA_TOOL_OPTIONS=-Xmx640m`) and sets a 1Gi limit.
+  Tilt re-rendered the chart at once and REPLACED the pod, which drops the emptyDir: all local tables were
+  recreated by `dynamodb-setup` and the Active Now scenario re-seeded (Connor's graph back to 11 nodes, 94 pipeline
+  ids listed). Anything written to local DDB earlier tonight and not seeded — the produced presentation
+  `22e8d126…`, tonight's loop rows and any ad-hoc documents — is gone; the archived `.pptx` and SVG in
+  `evidence/` are the record. Lesson: a helm values change under Tilt is a pod replacement, so seed afterwards.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
