@@ -29,7 +29,7 @@
 // document, is reachable from the keyboard for free, and states its
 // precondition by being disabled: no selection, no comment.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import { Button, InlinePopover, Textarea } from '@connorhoehn/ui-components';
@@ -223,8 +223,8 @@ export default function CanvasCommentComposer({
           ref={marginRef}
           aria-expanded={open}
           data-testid="canvas-comment-margin-button"
-          className="fixed z-30 grid h-8 w-8 place-items-center rounded-full border border-border bg-surface text-text-secondary shadow-md transition-colors hover:bg-surface-hover hover:text-text-primary"
-          style={{ top: selectionAt.top, left: selectionAt.left }}
+          className="fixed top-[var(--pos-top)] left-[var(--pos-left)] z-30 grid h-8 w-8 place-items-center rounded-full border border-border bg-surface text-text-secondary shadow-md transition-colors hover:bg-surface-hover hover:text-text-primary"
+          style={{ '--pos-top': `${selectionAt.top}px`, '--pos-left': `${selectionAt.left}px` } as CSSProperties}
         >
           <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
             <path
