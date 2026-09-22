@@ -97,6 +97,18 @@ const textareaBase: CSSProperties = {
   boxSizing: 'border-box',
 };
 
+const wrapperStyleFor = (focused: boolean, height: number): CSSProperties => ({
+  ...wrapperBase,
+  ...(focused ? wrapperFocused : null),
+  height,
+});
+
+const textareaStyleFor = (height: number, scrollable: boolean): CSSProperties => ({
+  ...textareaBase,
+  height,
+  overflow: scrollable ? 'auto' : 'hidden',
+});
+
 const pillRowStyle: CSSProperties = {
   display: 'flex',
   flexWrap: 'wrap',
@@ -232,19 +244,10 @@ export default function CodeEditor({
         </div>
       )}
 
-      <div
-        style={{
-          ...wrapperBase,
-          ...(focused ? wrapperFocused : null),
-          height: contentHeight,
-        }}
-      >
+      <div style={wrapperStyleFor(focused, contentHeight)}>
         <div
           data-gutter
-          style={{
-            ...gutterStyle,
-            overflow: scrollable ? 'hidden' : 'hidden',
-          }}
+          style={gutterStyle}
         >
           {lineNumbers}
         </div>
@@ -262,11 +265,7 @@ export default function CodeEditor({
           spellCheck={false}
           autoCorrect="off"
           autoCapitalize="off"
-          style={{
-            ...textareaBase,
-            height: contentHeight,
-            overflow: scrollable ? 'auto' : 'hidden',
-          }}
+          style={textareaStyleFor(contentHeight, scrollable)}
         />
       </div>
     </div>
