@@ -9,9 +9,8 @@
 // bad input before it is committed. Both flows are ui-components dialogs now.
 
 import { useState } from 'react';
-import { Button, Chip, ConfirmDialog, EmptyState, Input } from '@connorhoehn/ui-components';
+import { Button, Chip, ConfirmDialog, Drawer, EmptyState, Input } from '@connorhoehn/ui-components';
 import type { VersionEntry, SnapshotSection } from '../../hooks/useVersionHistory';
-import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 import { DiffViewer } from '@connorhoehn/ui-components/doc-editor';
 
 // ---------------------------------------------------------------------------
@@ -149,21 +148,36 @@ export default function VersionHistoryPanel({
     return '';
   };
 
-  return (
-    <Panel width={320}>
-      {/* Header */}
-      <PanelHeader
-        title="Version History"
-        onClose={handleClose}
-        actions={
-          <Button variant="secondary" size="sm" onClick={openNameDialog}>
-            Save Version
-          </Button>
-        }
-      />
+  const restoreFooter =
+    onRestore && compareTimestamp != null ? (
+      <>
+        <Button variant="primary" size="lg" fullWidth onClick={() => setRestoreOpen(true)}>
+          Restore this version
+        </Button>
+        <div className="mt-1.5 text-center text-[11px] text-text-tertiary">
+          A pre-restore checkpoint will be saved automatically
+        </div>
+      </>
+    ) : undefined;
 
-      {/* Version list */}
-      <PanelBody padding="0.5rem 0">
+  return (
+    <Drawer open onClose={handleClose} title="Version History" width={320} footer={restoreFooter}>
+      {/* Drawer's header has no actions slot (repo CLAUDE.md: no hand-rolled
+          header — this is the one place the library's contract falls short
+          of PanelHeader's `actions` prop), so "Save Version" sits as a small
+          toolbar row at the top of the body instead of pinned beside the
+          title. */}
+      <div className="flex justify-end mb-2">
+        <Button variant="secondary" size="sm" onClick={openNameDialog}>
+          Save Version
+        </Button>
+      </div>
+
+      {/* Version list. Drawer's body carries a fixed p-5, so the list negates
+          the horizontal half of it (-mx-5) to sit flush against the panel
+          edges the way PanelBody's `padding="0.5rem 0"` did — rows already
+          carry their own px-4. */}
+      <div className="-mx-5">
         {loading && <div className={EMPTY_CLASS}>Loading...</div>}
 
         {!loading && versions.length === 0 && (
@@ -211,7 +225,7 @@ export default function VersionHistoryPanel({
               </Button>
             </div>
           ))}
-      </PanelBody>
+      </div>
 
       {/* Diff viewer */}
       {compareSections != null && (
@@ -220,18 +234,6 @@ export default function VersionHistoryPanel({
           newSections={currentSections}
           onClose={onClearCompare}
         />
-      )}
-
-      {/* Restore button — shown when a version is selected for compare */}
-      {onRestore && compareTimestamp != null && (
-        <div className="shrink-0 border-t border-border px-4 py-3">
-          <Button variant="primary" size="lg" fullWidth onClick={() => setRestoreOpen(true)}>
-            Restore this version
-          </Button>
-          <div className="mt-1.5 text-center text-[11px] text-text-tertiary">
-            A pre-restore checkpoint will be saved automatically
-          </div>
-        </div>
       )}
 
       {/* Naming a version. The Input lives in ConfirmDialog's preview slot so
@@ -305,6 +307,6 @@ export default function VersionHistoryPanel({
           onCancel={() => setRestoreOpen(false)}
         />
       )}
-    </Panel>
+    </Drawer>
   );
 }
