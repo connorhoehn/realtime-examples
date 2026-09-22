@@ -58,6 +58,13 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
+Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
+missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
+InlineMenu, Tabs testId/stretch, compact BarChart, plain Disclosure, FormField ReactNode hint, InlinePanel ref,
+Prose) and the frontend re-pinned + adopted (`cd94b8cd` … `ca086cc3`, live check `PROBLEMS []`); the pipeline
+editor now shows the generated loop's agent nodes with their Devbox runtime and 200k budget (`b3a1e962`); the deck
+path was re-audited through the pod (item 44, all green, `deckApi` gained 18 tests); two long-failing frontend tests
+were fixed (`d9c77e45`, `9db4cace`), so `npx vitest run` is fully green.
 Verified 09:25: the room a loop creates sits inside the run-titled frame ("Agent loop · create a
 meeting …", 11 members: run, steps, workspace, agenda page, deck, room) with its card reading
 "02:00 · 30 min · No calendar invite". No open defects at this checkpoint; the hourly loops keep
@@ -520,7 +527,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 449 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+29. Legacy pages carry 357 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
     `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`),
@@ -531,8 +538,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `LLMConfig.tsx` (`5d1857a0`), `CanvasCursorBoard.tsx` (`3a9d533e`), `RunsFilterBar.tsx` (`3a4ed3a2`),
     `VersionDiffModal.tsx` (`dd33a180`), `TemplatesModal.tsx` (`daf708f9`), `AgentConfig.tsx` (`12e32f3a`),
     `ChecklistReaderRenderer.tsx` (`395581bd`), `ApprovalConfig.tsx` (`bee73132`), `TasksReaderRenderer.tsx`
-    (`e724749d`) done — 28 files; next `ActionConfig.tsx` (13). Frontend pinned to 2.351.0 in `cd94b8cd`; the
-    adoption commits follow (`c3fadd1f` replay tabs …). ui-components 2.351.0 shipped
+    (`e724749d`) done — 28 files. Frontend pinned to 2.351.0 in `cd94b8cd`; adoption in `c3fadd1f` (replay
+    tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
+    `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart). Next: `ActionConfig.tsx`
+    (13), `JoinConfig.tsx` (12), `TaskItemRow.tsx` (12), `canvas/ErrorOverlay.tsx` (11), `ActivityPanel.tsx` (11),
+    `TableCursorGrid.tsx` (10), `SignupForm.tsx` (10), `TransformConfig.tsx` (10), `PipelineOverview.tsx` (10),
+    `LoginForm.tsx` (10). The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
+    wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
     (`8a71c841e00dc08cdf4be7d29e9e5713ff2c2d58`, dist/index.js `fe447ed1…`: Button info/link, compact BarChart, plain
     Disclosure, FormField ReactNode hint + hintTestId, Tabs stretch/itemClassName, InlinePanel ref, Prose); the frontend
     re-pin that adopts them is in progress. `AgentNodeData` in the frontend lacked the platform's `runtime` and
