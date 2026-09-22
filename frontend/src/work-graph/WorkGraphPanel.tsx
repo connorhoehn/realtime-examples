@@ -32,6 +32,7 @@ import { ComputerLabView } from './ComputerLabView';
 import { labViewNote } from './agentLoopFleet';
 import { useAgentLoopFleet } from './agentLoopFleet';
 import { useNodeCompute } from './useNodeCompute';
+import { useSourceDocuments } from './useSourceDocuments';
 import type { WorkActivityAskAnswer } from './panes';
 import { createWorkReference, formatWorkReferenceLabel, workReferenceLabels } from './references';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
@@ -406,6 +407,41 @@ function WorkGraphPanelBody({
     onOpenLab: openLab,
   });
 
+  /**
+   * SOURCES USED, said the way the Documents explorer says it.
+   *
+   * The graph alone can only name a source; its type, its revision count and
+   * where it sits in the tree are the explorer's facts, and they are resolved
+   * per row through the authorized `view-document` exchange. A row that does
+   * not resolve — the viewer may see it but not open it — keeps the meta the
+   * server sent rather than being told where the document lives.
+   */
+  const paneDetail = selectedNode ? activityDetails[selectedNode.id] : undefined;
+  const sourceNodeIds = useMemo(
+    () => (paneDetail?.sections?.sources ?? []).map((row) => row.id),
+    [paneDetail],
+  );
+  const nodesById = useMemo(() => new Map(Object.entries(graph.graph.nodes)), [graph.graph.nodes]);
+  const revisionCountOf = useCallback(
+    (nodeId: string) => (graph.graph.activity?.details ?? [])
+      .find((candidate) => candidate.nodeId === nodeId)?.artifact?.revisions?.length,
+    [graph.graph.activity],
+  );
+  const sourceMetaOf = useSourceDocuments({
+    api: graphApi,
+    nodeIds: sourceNodeIds,
+    nodesById,
+    revisionCountOf,
+  });
+  const paneDetailWithSources = useMemo(() => {
+    if (!paneDetail?.sections?.sources?.length) return paneDetail;
+    const sources = paneDetail.sections.sources.map((row) => {
+      const meta = sourceMetaOf(row.id);
+      return meta ? { ...row, meta } : row;
+    });
+    return { ...paneDetail, sections: { ...paneDetail.sections, sources } };
+  }, [paneDetail, sourceMetaOf]);
+
   // Read whenever the switch is on screen — which is always — because the
   // header's clause beside it ("1 working · 4 loops today") is about what the
   // lab HOLDS, and a count that only appears once you are already there is a
@@ -446,8 +482,8 @@ function WorkGraphPanelBody({
       // turned out to be an agent loop. Merged here rather than in
       // `activityDetails` because only the OPEN pane's run is read.
       detail={nodeCompute.compute
-        ? { ...activityDetails[selectedNode.id], compute: nodeCompute.compute }
-        : activityDetails[selectedNode.id]}
+        ? { ...paneDetailWithSources, compute: nodeCompute.compute }
+        : paneDetailWithSources}
       selection={stored.selection}
       onSelectionChange={select}
       onClose={() => select(null)}
