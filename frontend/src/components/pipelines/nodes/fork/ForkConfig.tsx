@@ -5,19 +5,17 @@
 // branchCount is bounded to 2..8 (type-enforced in pipeline.ts). Each
 // branch label is an optional free-form string; we keep the array sized
 // to branchCount so downstream consumers can index safely.
+//
+// Migrated off inline styles onto ui-components form composites + Tailwind
+// token classes, following JoinConfig/TriggerConfig/LLMConfig/AgentConfig.
 
-import type { CSSProperties } from 'react';
+import { FormField, Input, NumberInput, Stack } from '@connorhoehn/ui-components';
 import type { ForkNodeData } from '../../../../types/pipeline';
-import { fieldStyle, colors } from '../../../../constants/styles';
 
 export interface ForkConfigProps {
   data: ForkNodeData;
   onChange: (patch: Partial<ForkNodeData>) => void;
 }
-
-const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
-const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
 
 const MIN_BRANCHES = 2;
 const MAX_BRANCHES = 8;
@@ -48,38 +46,46 @@ export default function ForkConfig({ data, onChange }: ForkConfigProps) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+    <Stack gap="md" className="px-4 py-3">
       {/* Branch count */}
       <div>
-        <label style={labelStyle}>
-          Branch count<span style={requiredDot}>●</span>
-          <span style={{ color: colors.textTertiary, fontWeight: 400, marginLeft: 8 }}>{count}</span>
-        </label>
-        <input
-          type="range"
-          min={MIN_BRANCHES}
-          max={MAX_BRANCHES}
-          step={1}
-          value={count}
-          onChange={(e) => setBranchCount(parseInt(e.target.value, 10))}
-          style={{ width: '100%', marginTop: 4 }}
-        />
-        <input
-          type="number"
-          min={MIN_BRANCHES}
-          max={MAX_BRANCHES}
-          style={{ ...fieldStyle, marginTop: 4, width: 80 }}
-          value={count}
-          onChange={(e) => setBranchCount(parseInt(e.target.value, 10) || MIN_BRANCHES)}
-        />
-        <div style={helpStyle}>Between {MIN_BRANCHES} and {MAX_BRANCHES} parallel branches.</div>
+        <FormField
+          label="Branch count"
+          required
+          hint={`Between ${MIN_BRANCHES} and ${MAX_BRANCHES} parallel branches.`}
+        >
+          {(wiring) => (
+            <Stack gap="xs">
+              <div className="flex items-center gap-2">
+                <input
+                  {...wiring}
+                  type="range"
+                  min={MIN_BRANCHES}
+                  max={MAX_BRANCHES}
+                  step={1}
+                  value={count}
+                  onChange={(e) => setBranchCount(parseInt(e.target.value, 10))}
+                  className="w-full"
+                />
+                <span className="text-[12px] font-normal text-text-tertiary">{count}</span>
+              </div>
+              <NumberInput
+                value={count}
+                onChange={(v) => setBranchCount(v || MIN_BRANCHES)}
+                min={MIN_BRANCHES}
+                max={MAX_BRANCHES}
+                size="sm"
+              />
+            </Stack>
+          )}
+        </FormField>
         {/* What the panel never said, and what decides whether a fork is safe:
             a failed branch does not fail the run. The executor delivers the
             failure to the nearest Join downstream and lets that Join's mode
             decide — and if there is no Join on the branch's path, in its own
             words, "the branch dies silently". A fork whose branches never
             converge will swallow their failures. */}
-        <div style={helpStyle}>
+        <div className="mt-1 text-[11px] text-text-tertiary">
           A branch that fails does not fail the run. Its failure is handed to
           the first Join downstream, and that Join&apos;s mode decides what to do
           with it. A branch with no Join ahead of it fails silently — wire the
@@ -89,24 +95,26 @@ export default function ForkConfig({ data, onChange }: ForkConfigProps) {
 
       {/* Branch labels */}
       <div>
-        <label style={labelStyle}>Branch labels (optional)</label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-          {labels.map((label, idx) => (
-            <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 12, color: colors.textSecondary, minWidth: 72 }}>
-                Branch {idx}:
-              </span>
-              <input
-                type="text"
-                style={fieldStyle}
-                value={label}
-                onChange={(e) => setLabel(idx, e.target.value)}
-                placeholder={idx === 0 ? 'primary' : `branch-${idx}`}
-              />
-            </div>
-          ))}
-        </div>
+        <FormField label="Branch labels (optional)">
+          {() => (
+            <Stack gap="sm">
+              {labels.map((label, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <span className="min-w-[72px] text-[12px] text-text-secondary">
+                    Branch {idx}:
+                  </span>
+                  <Input
+                    value={label}
+                    onChange={(e) => setLabel(idx, e.target.value)}
+                    placeholder={idx === 0 ? 'primary' : `branch-${idx}`}
+                    size="sm"
+                  />
+                </div>
+              ))}
+            </Stack>
+          )}
+        </FormField>
       </div>
-    </div>
+    </Stack>
   );
 }
