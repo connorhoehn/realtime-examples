@@ -518,7 +518,14 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     if (input.onAskTranscript) {
       const ask = input.onAskTranscript;
       const question = draftTranscriptQuestion(transcriptDetail);
-      actions.push({ id: 'ask-transcript', label: 'Ask', onSelect: () => ask(recordingTarget, question) });
+      // Not plain "Ask": this pane already has an Ask TAB, which answers in
+      // place. This one leaves for the recording, and the label has to say so
+      // or the two are indistinguishable in the same sticky row.
+      actions.push({
+        id: 'ask-transcript',
+        label: 'Ask in the recording',
+        onSelect: () => ask(recordingTarget, question),
+      });
     }
   }
 
