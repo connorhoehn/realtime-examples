@@ -12,13 +12,34 @@
 //
 // The component renders a collapsible JSON tree with syntax highlighting.
 // New keys added by the active step are highlighted in green.
+//
+// Styling: Tailwind v4 token classes only (see frontend/src/index.css for the
+// utilities-only build that makes these resolve). No inline `style={{...}}` —
+// every value below is either a boolean/enum-driven class choice or a static
+// design-token class; there are no per-instance dynamic widths/colors here
+// that would need a CSS custom property. Class strings mirror the reference
+// port already sitting (unexported, unbuilt) in
+// ui-components/src/components/pipelines/ContextInspector.tsx +
+// context-inspector/* — kept as one file here since this migration is scoped
+// to this single file.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import { Chip, CODE_TONE_SOFT } from '@connorhoehn/ui-components';
 import type { PipelineRun, StepAttempt, StepExecution } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
-import { colors } from '../../constants/styles';
+
+// ---------------------------------------------------------------------------
+// className helper — same clsx + tailwind-merge pair PipelineRunsPanel.tsx
+// uses (both already direct deps; ui-components uses the same pair
+// internally), so conditional Tailwind classes don't fight each other.
+// ---------------------------------------------------------------------------
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 // ---------------------------------------------------------------------------
 // Props
@@ -185,8 +206,26 @@ interface JsonTreeProps {
   isHighlighted?: boolean;
 }
 
-const INDENT_PX = 16;
 const MAX_DEPTH = 12;
+
+type ValueType = 'string' | 'number' | 'boolean' | 'null' | 'bracket';
+
+const VALUE_TYPE_CLASSES: Record<ValueType, string> = {
+  string: 'text-code-green',
+  number: 'text-code-peach',
+  boolean: 'text-code-mauve',
+  null: 'text-code-muted',
+  bracket: 'text-code-comment',
+};
+
+function valueClasses(t: ValueType): string {
+  return cn('text-xs', VALUE_TYPE_CLASSES[t]);
+}
+
+// Inline highlight wash for a new/changed value or key: a low-opacity
+// code-green tint layered over the syntax-highlighted text.
+const HIGHLIGHT_VALUE_BG = 'bg-[rgba(166,227,161,0.08)] rounded-sm px-0.5';
+const HIGHLIGHT_KEY_BG = 'text-code-green font-bold bg-[rgba(166,227,161,0.1)] rounded-sm px-0.5';
 
 function JsonTree({
   data,
@@ -198,14 +237,14 @@ function JsonTree({
   const [collapsed, setCollapsed] = useState(depth > 2);
 
   if (depth > MAX_DEPTH) {
-    return <span style={valueStyle('string')}>{"[max depth]"}</span>;
+    return <span className={valueClasses('string')}>{"[max depth]"}</span>;
   }
 
   const highlighted = isHighlighted || (keyName != null && highlightKeys?.has(keyName));
 
   if (data === null) {
     return (
-      <span style={{ ...valueStyle('null'), ...(highlighted ? highlightedValueStyle : {}) }}>
+      <span className={cn(valueClasses('null'), highlighted && HIGHLIGHT_VALUE_BG)}>
         null
       </span>
     );
@@ -213,7 +252,7 @@ function JsonTree({
 
   if (data === undefined) {
     return (
-      <span style={{ ...valueStyle('null'), ...(highlighted ? highlightedValueStyle : {}) }}>
+      <span className={cn(valueClasses('null'), highlighted && HIGHLIGHT_VALUE_BG)}>
         undefined
       </span>
     );
@@ -221,7 +260,7 @@ function JsonTree({
 
   if (typeof data === 'boolean') {
     return (
-      <span style={{ ...valueStyle('boolean'), ...(highlighted ? highlightedValueStyle : {}) }}>
+      <span className={cn(valueClasses('boolean'), highlighted && HIGHLIGHT_VALUE_BG)}>
         {String(data)}
       </span>
     );
@@ -229,7 +268,7 @@ function JsonTree({
 
   if (typeof data === 'number') {
     return (
-      <span style={{ ...valueStyle('number'), ...(highlighted ? highlightedValueStyle : {}) }}>
+      <span className={cn(valueClasses('number'), highlighted && HIGHLIGHT_VALUE_BG)}>
         {String(data)}
       </span>
     );
@@ -238,7 +277,7 @@ function JsonTree({
   if (typeof data === 'string') {
     const display = data.length > 120 ? data.slice(0, 120) + '...' : data;
     return (
-      <span style={{ ...valueStyle('string'), ...(highlighted ? highlightedValueStyle : {}) }}>
+      <span className={cn(valueClasses('string'), highlighted && HIGHLIGHT_VALUE_BG)}>
         "{display}"
       </span>
     );
@@ -246,12 +285,12 @@ function JsonTree({
 
   if (Array.isArray(data)) {
     if (data.length === 0) {
-      return <span style={valueStyle('bracket')}>[]</span>;
+      return <span className={valueClasses('bracket')}>[]</span>;
     }
     return (
       <span>
         <span
-          style={toggleStyle}
+          className="cursor-pointer select-none text-[9px] mr-1 text-code-muted inline-block w-3 text-center"
           onClick={() => setCollapsed((c) => !c)}
           role="button"
           tabIndex={0}
@@ -259,21 +298,21 @@ function JsonTree({
         >
           {collapsed ? '▶' : '▼'}
         </span>
-        <span style={valueStyle('bracket')}>[</span>
+        <span className={valueClasses('bracket')}>[</span>
         {collapsed ? (
-          <span style={collapsedHint}>{data.length} items</span>
+          <span className="text-code-muted italic text-[11px] ml-1">{data.length} items</span>
         ) : (
-          <div style={{ paddingLeft: INDENT_PX }}>
+          <div className="pl-4">
             {data.map((item, i) => (
-              <div key={i} style={entryRowStyle}>
-                <span style={indexStyle}>{i}: </span>
+              <div key={i} className="leading-relaxed whitespace-nowrap">
+                <span className="text-code-muted text-[11px]">{i}: </span>
                 <JsonTree data={item} depth={depth + 1} highlightKeys={highlightKeys} />
-                {i < data.length - 1 && <span style={valueStyle('bracket')}>,</span>}
+                {i < data.length - 1 && <span className={valueClasses('bracket')}>,</span>}
               </div>
             ))}
           </div>
         )}
-        <span style={valueStyle('bracket')}>]</span>
+        <span className={valueClasses('bracket')}>]</span>
       </span>
     );
   }
@@ -281,12 +320,12 @@ function JsonTree({
   if (typeof data === 'object') {
     const entries = Object.entries(data);
     if (entries.length === 0) {
-      return <span style={valueStyle('bracket')}>{'{}'}</span>;
+      return <span className={valueClasses('bracket')}>{'{}'}</span>;
     }
     return (
       <span>
         <span
-          style={toggleStyle}
+          className="cursor-pointer select-none text-[9px] mr-1 text-code-muted inline-block w-3 text-center"
           onClick={() => setCollapsed((c) => !c)}
           role="button"
           tabIndex={0}
@@ -294,22 +333,19 @@ function JsonTree({
         >
           {collapsed ? '▶' : '▼'}
         </span>
-        <span style={valueStyle('bracket')}>{'{'}</span>
+        <span className={valueClasses('bracket')}>{'{'}</span>
         {collapsed ? (
-          <span style={collapsedHint}>{entries.length} keys</span>
+          <span className="text-code-muted italic text-[11px] ml-1">{entries.length} keys</span>
         ) : (
-          <div style={{ paddingLeft: INDENT_PX }}>
+          <div className="pl-4">
             {entries.map(([key, val], i) => {
               const keyHighlighted = highlightKeys?.has(key) || isHighlighted;
               return (
-                <div key={key} style={entryRowStyle}>
-                  <span style={{
-                    ...keyStyle,
-                    ...(keyHighlighted ? highlightedKeyStyle : {}),
-                  }}>
+                <div key={key} className="leading-relaxed whitespace-nowrap">
+                  <span className={cn('text-xs font-medium text-code-blue', keyHighlighted && HIGHLIGHT_KEY_BG)}>
                     {key}
                   </span>
-                  <span style={valueStyle('bracket')}>: </span>
+                  <span className={valueClasses('bracket')}>: </span>
                   <JsonTree
                     data={val}
                     depth={depth + 1}
@@ -317,196 +353,27 @@ function JsonTree({
                     keyName={key}
                     isHighlighted={keyHighlighted}
                   />
-                  {i < entries.length - 1 && <span style={valueStyle('bracket')}>,</span>}
+                  {i < entries.length - 1 && <span className={valueClasses('bracket')}>,</span>}
                 </div>
               );
             })}
           </div>
         )}
-        <span style={valueStyle('bracket')}>{'}'}</span>
+        <span className={valueClasses('bracket')}>{'}'}</span>
       </span>
     );
   }
 
-  return <span style={valueStyle('string')}>{String(data)}</span>;
+  return <span className={valueClasses('string')}>{String(data)}</span>;
 }
 
 // ---------------------------------------------------------------------------
-// Styles for the JSON tree
+// Shared content-area primitives
 // ---------------------------------------------------------------------------
 
-const toggleStyle: CSSProperties = {
-  cursor: 'pointer',
-  userSelect: 'none',
-  fontSize: 9,
-  marginRight: 4,
-  color: '#6c7086',
-  display: 'inline-block',
-  width: 12,
-  textAlign: 'center',
-};
-
-const entryRowStyle: CSSProperties = {
-  lineHeight: 1.6,
-  whiteSpace: 'nowrap',
-};
-
-const indexStyle: CSSProperties = {
-  color: '#6c7086',
-  fontSize: 11,
-};
-
-const keyStyle: CSSProperties = {
-  color: '#89b4fa',
-  fontSize: 12,
-  fontWeight: 500,
-};
-
-const highlightedKeyStyle: CSSProperties = {
-  color: '#a6e3a1',
-  fontWeight: 700,
-  background: 'rgba(166, 227, 161, 0.1)',
-  borderRadius: 2,
-  padding: '0 2px',
-};
-
-const highlightedValueStyle: CSSProperties = {
-  background: 'rgba(166, 227, 161, 0.08)',
-  borderRadius: 2,
-  padding: '0 2px',
-};
-
-const collapsedHint: CSSProperties = {
-  color: '#6c7086',
-  fontStyle: 'italic',
-  fontSize: 11,
-  marginLeft: 4,
-};
-
-type ValueType = 'string' | 'number' | 'boolean' | 'null' | 'bracket';
-
-function valueStyle(t: ValueType): CSSProperties {
-  const colorMap: Record<ValueType, string> = {
-    string: '#a6e3a1',
-    number: '#fab387',
-    boolean: '#cba6f7',
-    null: '#6c7086',
-    bracket: '#9399b2',
-  };
-  return {
-    fontSize: 12,
-    color: colorMap[t],
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Main component styles
-// ---------------------------------------------------------------------------
-
-const panelStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  overflow: 'hidden',
-  height: '100%',
-};
-
-const headerStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '8px 14px',
-  borderBottom: `1px solid ${colors.border}`,
-  flexShrink: 0,
-};
-
-const headerTitleStyle: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  letterSpacing: '0.04em',
-  textTransform: 'uppercase',
-};
-
-const bodyStyle: CSSProperties = {
-  display: 'flex',
-  flex: 1,
-  minHeight: 0,
-  overflow: 'hidden',
-};
-
-const stepListStyle: CSSProperties = {
-  width: 140,
-  flexShrink: 0,
-  borderRight: `1px solid ${colors.border}`,
-  overflowY: 'auto',
-};
-
-const stepItemStyle = (active: boolean): CSSProperties => ({
-  padding: '6px 10px',
-  fontSize: 11,
-  fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace',
-  color: active ? colors.textPrimary : colors.textTertiary,
-  background: active ? colors.surfaceInset : 'transparent',
-  cursor: 'pointer',
-  borderBottom: `1px solid ${colors.border}`,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-  fontWeight: active ? 600 : 400,
-});
-
-const contentAreaStyle: CSSProperties = {
-  flex: 1,
-  overflow: 'auto',
-  padding: '10px 14px',
-  fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace',
-  fontSize: 12,
-};
-
-const tabBarStyle: CSSProperties = {
-  display: 'flex',
-  gap: 0,
-  borderBottom: `1px solid ${colors.border}`,
-  flexShrink: 0,
-};
-
-const tabStyle = (active: boolean): CSSProperties => ({
-  padding: '6px 14px',
-  fontSize: 11,
-  fontWeight: 600,
-  color: active ? colors.primary : colors.textTertiary,
-  background: 'transparent',
-  border: 'none',
-  borderBottom: active ? `2px solid ${colors.primary}` : '2px solid transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-});
-
-const promptBoxStyle: CSSProperties = {
-  padding: '10px 12px',
-  background: colors.surfaceInset,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 6,
-  fontSize: 12,
-  color: colors.textPrimary,
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-word',
-  lineHeight: 1.6,
-  maxHeight: 240,
-  overflowY: 'auto',
-};
-
-const emptyStateStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  height: '100%',
-  color: colors.textTertiary,
-  fontSize: 12,
-  fontStyle: 'italic',
-};
+const SECTION_LABEL_CLASSES = 'text-[10px] text-code-muted font-semibold uppercase';
+const CODE_BOX_CLASSES =
+  'px-3 py-2.5 bg-surface-inset border border-border rounded-md text-xs text-text-primary whitespace-pre-wrap break-words leading-relaxed max-h-60 overflow-y-auto';
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -521,32 +388,24 @@ type TabId = 'input' | 'output' | 'prompt' | 'details' | 'attempts';
 function AttemptCard({ attempt, label }: { attempt: StepAttempt; label: string }) {
   const succeeded = !attempt.error;
   return (
-    <div style={{ background: '#11111b', borderRadius: 6, border: '1px solid #313244', padding: 10, overflow: 'auto' }}>
-      <div style={{ fontSize: 11, fontWeight: 700, color: '#cdd6f4', marginBottom: 8 }}>{label}</div>
-      <div style={{ display: 'flex', gap: 6, marginBottom: 6, alignItems: 'center' }}>
-        <span style={{
-          fontSize: 10, fontWeight: 600, padding: '1px 6px', borderRadius: 3,
-          background: succeeded ? 'rgba(166,227,161,0.15)' : 'rgba(243,139,168,0.15)',
-          color: succeeded ? '#a6e3a1' : '#f38ba8',
-        }}>
+    <div className="bg-code-bg rounded-md border border-code-border p-2.5 overflow-auto">
+      <div className="text-[11px] font-bold text-code-text mb-2">{label}</div>
+      <div className="flex gap-1.5 mb-1.5 items-center">
+        <Chip palette="code" tone={succeeded ? 'success' : 'danger'} size="xs">
           {succeeded ? 'OK' : 'FAIL'}
-        </span>
+        </Chip>
         {attempt.durationMs != null && (
-          <span style={{ fontSize: 10, color: '#6c7086' }}>{attempt.durationMs}ms</span>
+          <span className="text-[10px] text-code-muted">{attempt.durationMs}ms</span>
         )}
       </div>
       {attempt.error && (
-        <div style={{
-          fontSize: 11, color: '#f38ba8', fontFamily: 'inherit', marginBottom: 6,
-          padding: '6px 8px', background: '#1a0f14', borderRadius: 4,
-          whiteSpace: 'pre-wrap', wordBreak: 'break-word',
-        }}>
+        <div className={cn('text-[11px] font-mono mb-1.5 px-2 py-1.5 rounded whitespace-pre-wrap break-words', CODE_TONE_SOFT.danger)}>
           {attempt.error}
         </div>
       )}
       {attempt.output !== undefined && (
         <div>
-          <div style={{ fontSize: 10, color: '#6c7086', fontWeight: 600, marginBottom: 4, textTransform: 'uppercase' }}>
+          <div className="text-[10px] text-code-muted font-semibold mb-1 uppercase">
             Output
           </div>
           <JsonTree data={attempt.output} depth={0} />
@@ -583,43 +442,8 @@ function classifyValue(v: unknown): 'string' | 'number' | 'boolean' | 'object' {
   return 'object';
 }
 
-const editRowStyle: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: '120px 1fr auto',
-  gap: 8,
-  alignItems: 'flex-start',
-  padding: '6px 0',
-  borderBottom: '1px solid #313244',
-};
-
-const editKeyLabelStyle: CSSProperties = {
-  fontSize: 12,
-  color: '#89b4fa',
-  fontWeight: 500,
-  paddingTop: 4,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
-};
-
-const editInputStyle: CSSProperties = {
-  width: '100%',
-  padding: '4px 6px',
-  fontSize: 12,
-  background: '#11111b',
-  color: '#cdd6f4',
-  border: '1px solid #313244',
-  borderRadius: 3,
-  fontFamily: 'inherit',
-  boxSizing: 'border-box',
-};
-
-const editTextareaStyle: CSSProperties = {
-  ...editInputStyle,
-  minHeight: 60,
-  resize: 'vertical',
-  fontFamily: '"JetBrains Mono", "Fira Code", "SF Mono", Menlo, Consolas, monospace',
-};
+const EDIT_INPUT_CLASSES = 'w-full px-1.5 py-1 text-xs bg-code-bg text-code-text border border-code-border rounded-sm font-mono';
+const EDIT_TEXTAREA_CLASSES = cn(EDIT_INPUT_CLASSES, 'min-h-[60px] resize-y');
 
 function ContextEditTable({
   inputContext,
@@ -651,24 +475,31 @@ function ContextEditTable({
         const dirty = inBuffer;
 
         return (
-          <div key={key} style={editRowStyle} data-testid={`context-edit-row-${key}`}>
-            <span style={{
-              ...editKeyLabelStyle,
-              ...(dirty ? { color: '#a6e3a1', fontWeight: 700 } : {}),
-            }} title={key}>
+          <div
+            key={key}
+            className="grid grid-cols-[120px_1fr_auto] gap-2 items-start py-1.5 border-b border-code-border"
+            data-testid={`context-edit-row-${key}`}
+          >
+            <span
+              className={cn(
+                'text-xs font-medium text-code-blue pt-1 overflow-hidden text-ellipsis whitespace-nowrap',
+                dirty && 'text-code-green font-bold',
+              )}
+              title={key}
+            >
               {key}
               {dirty && (
-                <span style={{ marginLeft: 4, fontSize: 9 }}>●</span>
+                <span className="ml-1 text-[9px]">●</span>
               )}
             </span>
-            <div style={{ minWidth: 0 }}>
+            <div className="min-w-0">
               {kind === 'boolean' ? (
                 <select
                   data-testid={`context-edit-input-${key}`}
                   value={String(baseValue as boolean)}
                   onChange={(e) => onSetValue(key, e.target.value === 'true')}
                   onFocus={() => onBeginEditKey(key, baseValue)}
-                  style={editInputStyle}
+                  className={EDIT_INPUT_CLASSES}
                 >
                   <option value="true">true</option>
                   <option value="false">false</option>
@@ -683,7 +514,7 @@ function ContextEditTable({
                     onSetValue(key, Number.isNaN(n) ? 0 : n);
                   }}
                   onFocus={() => onBeginEditKey(key, baseValue)}
-                  style={editInputStyle}
+                  className={EDIT_INPUT_CLASSES}
                 />
               ) : kind === 'string' ? (
                 <input
@@ -692,7 +523,7 @@ function ContextEditTable({
                   value={(baseValue as string) ?? ''}
                   onChange={(e) => onSetValue(key, e.target.value)}
                   onFocus={() => onBeginEditKey(key, baseValue)}
-                  style={editInputStyle}
+                  className={EDIT_INPUT_CLASSES}
                 />
               ) : (
                 <ObjectEditor
@@ -706,29 +537,20 @@ function ContextEditTable({
               {parseErrors[key] && (
                 <div
                   data-testid={`context-edit-parse-error-${key}`}
-                  style={{ color: '#f38ba8', fontSize: 11, marginTop: 4 }}
+                  className="text-code-red text-[11px] mt-1"
                 >
                   {parseErrors[key]}
                 </div>
               )}
             </div>
-            <div style={{ display: 'flex', gap: 4 }}>
+            <div className="flex gap-1">
               {dirty && (
                 <button
                   type="button"
                   data-testid={`context-edit-revert-${key}`}
                   onClick={() => onRemoveKey(key)}
                   title="Drop change"
-                  style={{
-                    padding: '2px 6px',
-                    fontSize: 10,
-                    background: 'transparent',
-                    color: '#9399b2',
-                    border: '1px solid #313244',
-                    borderRadius: 3,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
+                  className="px-1.5 py-0.5 text-[10px] bg-transparent text-code-comment border border-code-border rounded-sm cursor-pointer font-mono"
                 >
                   ↺
                 </button>
@@ -740,7 +562,7 @@ function ContextEditTable({
 
       {/* Add field row */}
       <div
-        style={{ ...editRowStyle, borderBottom: 'none', marginTop: 8 }}
+        className="grid grid-cols-[120px_1fr_auto] gap-2 items-start py-1.5 mt-2"
         data-testid="context-edit-add-row"
       >
         <input
@@ -749,7 +571,7 @@ function ContextEditTable({
           placeholder="key"
           value={newKeyDraft.key}
           onChange={(e) => setNewKeyDraft({ ...newKeyDraft, key: e.target.value })}
-          style={editInputStyle}
+          className={EDIT_INPUT_CLASSES}
         />
         <input
           data-testid="context-edit-new-value"
@@ -763,24 +585,19 @@ function ContextEditTable({
               onCommitNewKey();
             }
           }}
-          style={editInputStyle}
+          className={EDIT_INPUT_CLASSES}
         />
         <button
           type="button"
           data-testid="context-edit-add-btn"
           onClick={onCommitNewKey}
           disabled={!newKeyDraft.key.trim()}
-          style={{
-            padding: '2px 10px',
-            fontSize: 11,
-            fontWeight: 600,
-            background: newKeyDraft.key.trim() ? '#a6e3a1' : 'transparent',
-            color: newKeyDraft.key.trim() ? '#1e1e2e' : '#45475a',
-            border: `1px solid ${newKeyDraft.key.trim() ? '#a6e3a1' : '#313244'}`,
-            borderRadius: 3,
-            cursor: newKeyDraft.key.trim() ? 'pointer' : 'not-allowed',
-            fontFamily: 'inherit',
-          }}
+          className={cn(
+            'px-2.5 py-0.5 text-[11px] font-semibold border rounded-sm font-mono',
+            newKeyDraft.key.trim()
+              ? 'bg-code-green text-code-surface border-code-green cursor-pointer'
+              : 'bg-transparent text-code-raised border-code-border cursor-not-allowed',
+          )}
         >
           + Add field
         </button>
@@ -819,7 +636,7 @@ function ObjectEditor({ k, initial, onCommit, onError, onFocus }: ObjectEditorPr
           onError(`Invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
         }
       }}
-      style={editTextareaStyle}
+      className={EDIT_TEXTAREA_CLASSES}
     />
   );
 }
@@ -1086,15 +903,15 @@ export default function ContextInspector({
 
   if (!run || enrichedSnapshots.length === 0) {
     return (
-      <div style={panelStyle} data-testid="context-inspector">
-        <div style={headerStyle}>
-          <span style={headerTitleStyle}>Context Inspector</span>
+      <div className="flex flex-col overflow-hidden h-full" data-testid="context-inspector">
+        <div className="flex items-center justify-between px-3.5 py-2 border-b border-border shrink-0">
+          <span className="text-xs font-bold text-text-primary tracking-wide uppercase">Context Inspector</span>
         </div>
-        <div style={{ ...contentAreaStyle, ...emptyStateStyle, flexDirection: 'column', gap: 8 }}>
-          <span style={{ fontSize: 13, color: '#6c7086' }}>
+        <div className="flex-1 overflow-auto px-3.5 py-2.5 font-mono text-xs flex items-center justify-center flex-col gap-2">
+          <span className="text-[13px] text-code-muted">
             {!run ? 'Run a pipeline to inspect context flow' : 'Waiting for step execution data...'}
           </span>
-          <span style={{ fontSize: 11, color: '#45475a' }}>
+          <span className="text-[11px] text-code-raised">
             {!run
               ? 'Trigger a run to see inputs, outputs, and context at each step.'
               : 'Context data will appear as steps complete.'}
@@ -1105,29 +922,35 @@ export default function ContextInspector({
   }
 
   return (
-    <div style={panelStyle} data-testid="context-inspector">
+    <div className="flex flex-col overflow-hidden h-full" data-testid="context-inspector">
       {/* Header */}
-      <div style={headerStyle}>
-        <span style={headerTitleStyle}>Context Inspector</span>
+      <div className="flex items-center justify-between px-3.5 py-2 border-b border-border shrink-0">
+        <span className="text-xs font-bold text-text-primary tracking-wide uppercase">Context Inspector</span>
         {activeSnapshot && activeSnapshot.stepId && (
-          <span style={{ fontSize: 10, color: '#6c7086' }}>
+          <span className="text-[10px] text-code-muted">
             Step: {activeSnapshot.stepId.slice(0, 8)}
           </span>
         )}
       </div>
 
       {/* Tabs */}
-      <div style={tabBarStyle}>
+      <div className="flex gap-0 border-b border-border shrink-0">
         <button
           type="button"
-          style={tabStyle(activeTab === 'input')}
+          className={cn(
+            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
+            activeTab === 'input' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
+          )}
           onClick={() => setActiveTab('input')}
         >
           Input Context
         </button>
         <button
           type="button"
-          style={tabStyle(activeTab === 'output')}
+          className={cn(
+            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
+            activeTab === 'output' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
+          )}
           onClick={() => setActiveTab('output')}
         >
           Output
@@ -1135,7 +958,10 @@ export default function ContextInspector({
         {showPromptTab && (
           <button
             type="button"
-            style={tabStyle(activeTab === 'prompt')}
+            className={cn(
+              'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
+              activeTab === 'prompt' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
+            )}
             onClick={() => setActiveTab('prompt')}
           >
             Resolved Prompt
@@ -1143,7 +969,10 @@ export default function ContextInspector({
         )}
         <button
           type="button"
-          style={tabStyle(activeTab === 'details')}
+          className={cn(
+            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
+            activeTab === 'details' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
+          )}
           onClick={() => setActiveTab('details')}
         >
           Details
@@ -1152,7 +981,10 @@ export default function ContextInspector({
           <button
             type="button"
             data-testid="attempts-tab"
-            style={tabStyle(activeTab === 'attempts')}
+            className={cn(
+              'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
+              activeTab === 'attempts' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
+            )}
             onClick={() => setActiveTab('attempts')}
           >
             Attempts ({stepAttempts?.length})
@@ -1161,13 +993,18 @@ export default function ContextInspector({
       </div>
 
       {/* Body */}
-      <div style={bodyStyle}>
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Step list sidebar */}
-        <div style={stepListStyle}>
+        <div className="w-[140px] shrink-0 border-r border-border overflow-y-auto">
           {enrichedSnapshots.map((snapshot, idx) => (
             <div
               key={snapshot.stepId || idx}
-              style={stepItemStyle(snapshot.stepId === (activeStepId ?? activeSnapshot?.stepId))}
+              className={cn(
+                'px-2.5 py-1.5 text-[11px] font-mono border-b border-border overflow-hidden text-ellipsis whitespace-nowrap cursor-pointer',
+                snapshot.stepId === (activeStepId ?? activeSnapshot?.stepId)
+                  ? 'text-text-primary bg-surface-inset font-semibold'
+                  : 'text-text-tertiary font-normal',
+              )}
               onClick={() => onStepSelect?.(snapshot.stepId)}
               role="button"
               tabIndex={0}
@@ -1177,42 +1014,34 @@ export default function ContextInspector({
               title={snapshot.stepId}
             >
               {snapshot.newKeys.length > 0 && (
-                <span style={{ color: '#a6e3a1', marginRight: 4, fontSize: 9 }}>+</span>
+                <span className="text-code-green mr-1 text-[9px]">+</span>
               )}
-              <span style={{ fontSize: 10, color: '#9399b2', marginRight: 4 }}>{idx + 1}.</span>
+              <span className="text-[10px] text-code-comment mr-1">{idx + 1}.</span>
               {snapshot.stepId ? snapshot.stepId.slice(0, 8) : `step-${idx + 1}`}
             </div>
           ))}
         </div>
 
         {/* Content area */}
-        <div style={contentAreaStyle}>
+        <div className="flex-1 overflow-auto px-3.5 py-2.5 font-mono text-xs">
           {!activeSnapshot ? (
-            <div style={emptyStateStyle}>Select a step to inspect</div>
+            <div className="flex items-center justify-center h-full text-text-tertiary text-xs italic">
+              Select a step to inspect
+            </div>
           ) : activeTab === 'input' ? (
             <div>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <div style={{ fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+              <div className="flex items-center justify-between mb-2">
+                <div className={SECTION_LABEL_CLASSES}>
                   Input context{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
                 </div>
                 {editingAllowed && (
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <div className="flex gap-1.5 items-center">
                     {editMode && Object.keys(editBuffer).length > 0 && (
                       <button
                         type="button"
                         onClick={discardChanges}
                         data-testid="context-inspector-discard"
-                        style={{
-                          padding: '2px 8px',
-                          fontSize: 10,
-                          fontWeight: 600,
-                          background: 'transparent',
-                          color: '#f38ba8',
-                          border: '1px solid #313244',
-                          borderRadius: 3,
-                          cursor: 'pointer',
-                          fontFamily: 'inherit',
-                        }}
+                        className="px-2 py-0.5 text-[10px] font-semibold bg-transparent text-code-red border border-code-border rounded-sm cursor-pointer font-mono"
                       >
                         Discard changes
                       </button>
@@ -1225,19 +1054,12 @@ export default function ContextInspector({
                         if (!next) discardChanges();
                       }}
                       data-testid="context-inspector-edit-toggle"
-                      style={{
-                        padding: '2px 8px',
-                        fontSize: 10,
-                        fontWeight: 600,
-                        background: editMode ? '#d97706' : 'transparent',
-                        color: editMode ? '#ffffff' : '#d97706',
-                        border: '1px solid #d97706',
-                        borderRadius: 3,
-                        cursor: 'pointer',
-                        fontFamily: 'inherit',
-                        textTransform: 'uppercase',
-                        letterSpacing: '0.04em',
-                      }}
+                      className={cn(
+                        'px-2 py-0.5 text-[10px] font-semibold border rounded-sm cursor-pointer font-mono uppercase tracking-wide',
+                        editMode
+                          ? 'bg-warning text-white border-warning'
+                          : 'bg-transparent text-warning-fg border-warning',
+                      )}
                     >
                       {editMode ? 'Editing' : 'Edit'}
                     </button>
@@ -1245,7 +1067,7 @@ export default function ContextInspector({
                 )}
               </div>
               {Object.keys(activeSnapshot.inputContext).length === 0 && !(editingAllowed && editMode) ? (
-                <div style={{ color: '#6c7086', fontSize: 12, fontStyle: 'italic' }}>
+                <div className="text-code-muted text-xs italic">
                   No input context (first step or no upstream output)
                 </div>
               ) : editingAllowed && editMode ? (
@@ -1270,37 +1092,20 @@ export default function ContextInspector({
             </div>
           ) : activeTab === 'output' ? (
             <div>
-              <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+              <div className={cn(SECTION_LABEL_CLASSES, 'mb-2')}>
                 Output{activeSnapshot.stepId ? ` — step ${activeSnapshot.stepId.slice(0, 8)}` : ''}
               </div>
               <JsonTree data={activeSnapshot.output} />
               {activeSnapshot.newKeys.length > 0 && (
-                <div style={{ marginTop: 12 }}>
-                  <div style={{
-                    fontSize: 10,
-                    color: '#a6e3a1',
-                    fontWeight: 600,
-                    textTransform: 'uppercase',
-                    marginBottom: 4,
-                  }}>
+                <div className="mt-3">
+                  <div className="text-[10px] text-code-green font-semibold uppercase mb-1">
                     New context keys added
                   </div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                  <div className="flex flex-wrap gap-1">
                     {activeSnapshot.newKeys.map((key) => (
-                      <span
-                        key={key}
-                        style={{
-                          padding: '2px 6px',
-                          background: 'rgba(166, 227, 161, 0.15)',
-                          color: '#a6e3a1',
-                          borderRadius: 3,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          fontFamily: 'inherit',
-                        }}
-                      >
+                      <Chip key={key} palette="code" tone="success" size="sm" mono>
                         {key}
-                      </span>
+                      </Chip>
                     ))}
                   </div>
                 </div>
@@ -1308,26 +1113,24 @@ export default function ContextInspector({
             </div>
           ) : activeTab === 'prompt' ? (
             <div>
-              <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+              <div className={cn(SECTION_LABEL_CLASSES, 'mb-2')}>
                 Resolved prompt template
               </div>
-              <div style={promptBoxStyle}>
+              <div className={CODE_BOX_CLASSES}>
                 {activeSnapshot.resolvedPrompt}
               </div>
             </div>
           ) : activeTab === 'details' ? (
             <div>
-              <div style={{ marginBottom: 8, fontSize: 10, color: '#6c7086', fontWeight: 600, textTransform: 'uppercase' }}>
+              <div className={cn(SECTION_LABEL_CLASSES, 'mb-2')}>
                 Step execution details
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="flex flex-col gap-3">
                 {/* Duration */}
                 {activeSnapshot.stepExecution.startedAt && (
                   <div>
-                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
-                      Duration
-                    </div>
-                    <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                    <div className="text-[11px] text-code-blue font-semibold mb-1">Duration</div>
+                    <div className="text-[11px] text-code-text">
                       Started: {activeSnapshot.stepExecution.startedAt}
                       {activeSnapshot.stepExecution.completedAt && (
                         <>
@@ -1348,10 +1151,8 @@ export default function ContextInspector({
                 {/* LLM details */}
                 {activeSnapshot.stepExecution.llm && (
                   <div>
-                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
-                      LLM Metrics
-                    </div>
-                    <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                    <div className="text-[11px] text-code-blue font-semibold mb-1">LLM Metrics</div>
+                    <div className="text-[11px] text-code-text">
                       Tokens in: {activeSnapshot.stepExecution.llm.tokensIn}
                       <br />
                       Tokens out: {activeSnapshot.stepExecution.llm.tokensOut}
@@ -1364,10 +1165,10 @@ export default function ContextInspector({
                     </div>
                     {activeSnapshot.stepExecution.llm.response && (
                       <>
-                        <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginTop: 8, marginBottom: 4 }}>
+                        <div className="text-[11px] text-code-blue font-semibold mt-2 mb-1">
                           Response Text
                         </div>
-                        <div style={promptBoxStyle}>
+                        <div className={CODE_BOX_CLASSES}>
                           {activeSnapshot.stepExecution.llm.response}
                         </div>
                       </>
@@ -1378,11 +1179,9 @@ export default function ContextInspector({
                 {/* Error details */}
                 {activeSnapshot.stepExecution.error && (
                   <div>
-                    <div style={{ fontSize: 11, color: '#f38ba8', fontWeight: 600, marginBottom: 4 }}>
-                      Error
-                    </div>
-                    <div style={{ ...promptBoxStyle, borderColor: '#f38ba8', background: '#1a0f14' }}>
-                      <div style={{ color: '#f38ba8', fontWeight: 600, marginBottom: 4 }}>
+                    <div className="text-[11px] text-code-red font-semibold mb-1">Error</div>
+                    <div className={cn(CODE_BOX_CLASSES, 'border-code-red bg-code-surface')}>
+                      <div className="text-code-red font-semibold mb-1">
                         {activeSnapshot.stepExecution.error}
                       </div>
                     </div>
@@ -1392,30 +1191,23 @@ export default function ContextInspector({
                 {/* Approval records */}
                 {activeSnapshot.stepExecution.approvals && activeSnapshot.stepExecution.approvals.length > 0 && (
                   <div>
-                    <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
+                    <div className="text-[11px] text-code-blue font-semibold mb-1">
                       Approvals ({activeSnapshot.stepExecution.approvals.length})
                     </div>
                     {activeSnapshot.stepExecution.approvals.map((approval, idx) => (
-                      <div key={idx} style={{ ...promptBoxStyle, marginBottom: 8 }}>
-                        <div style={{ display: 'flex', gap: 8, marginBottom: 4 }}>
-                          <span style={{
-                            padding: '2px 6px',
-                            borderRadius: 3,
-                            fontSize: 10,
-                            fontWeight: 600,
-                            background: approval.decision === 'approve' ? 'rgba(166, 227, 161, 0.15)' : 'rgba(243, 139, 168, 0.15)',
-                            color: approval.decision === 'approve' ? '#a6e3a1' : '#f38ba8'
-                          }}>
+                      <div key={idx} className={cn(CODE_BOX_CLASSES, 'mb-2')}>
+                        <div className="flex gap-2 mb-1">
+                          <Chip palette="code" tone={approval.decision === 'approve' ? 'success' : 'danger'} size="xs">
                             {approval.decision.toUpperCase()}
-                          </span>
-                          <span style={{ fontSize: 11, color: '#cdd6f4' }}>{approval.userId}</span>
+                          </Chip>
+                          <span className="text-[11px] text-code-text">{approval.userId}</span>
                         </div>
                         {approval.comment && (
-                          <div style={{ fontSize: 11, color: '#9399b2', fontStyle: 'italic' }}>
+                          <div className="text-[11px] text-code-comment italic">
                             "{approval.comment}"
                           </div>
                         )}
-                        <div style={{ fontSize: 10, color: '#6c7086', marginTop: 4 }}>
+                        <div className="text-[10px] text-code-muted mt-1">
                           {approval.at}
                         </div>
                       </div>
@@ -1425,10 +1217,8 @@ export default function ContextInspector({
 
                 {/* Status */}
                 <div>
-                  <div style={{ fontSize: 11, color: '#89b4fa', fontWeight: 600, marginBottom: 4 }}>
-                    Status
-                  </div>
-                  <div style={{ fontSize: 11, color: '#cdd6f4' }}>
+                  <div className="text-[11px] text-code-blue font-semibold mb-1">Status</div>
+                  <div className="text-[11px] text-code-text">
                     {activeSnapshot.stepExecution.status}
                   </div>
                 </div>
@@ -1437,23 +1227,22 @@ export default function ContextInspector({
           ) : activeTab === 'attempts' && stepAttempts && stepAttempts.length >= 2 ? (
             <div>
               {/* Pair selector */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+              <div className="flex items-center gap-2 mb-3">
                 <button
                   type="button"
                   data-testid="attempts-prev"
                   disabled={compareIdx === 0}
                   onClick={() => setCompareIdx((c) => c - 1)}
-                  style={{
-                    padding: '2px 8px', fontSize: 11, background: 'transparent',
-                    border: '1px solid #313244', borderRadius: 3, color: compareIdx === 0 ? '#45475a' : '#cdd6f4',
-                    cursor: compareIdx === 0 ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
-                  }}
+                  className={cn(
+                    'px-2 py-0.5 text-[11px] bg-transparent border border-code-border rounded-sm font-mono',
+                    compareIdx === 0 ? 'text-code-raised cursor-not-allowed' : 'text-code-text cursor-pointer',
+                  )}
                 >
                   ←
                 </button>
                 <span
                   data-testid="attempts-label"
-                  style={{ fontSize: 11, color: '#9399b2', flex: 1, textAlign: 'center' }}
+                  className="text-[11px] text-code-comment flex-1 text-center"
                 >
                   Attempt {compareIdx + 1} vs {compareIdx + 2} of {stepAttempts.length}
                 </span>
@@ -1462,19 +1251,16 @@ export default function ContextInspector({
                   data-testid="attempts-next"
                   disabled={compareIdx >= stepAttempts.length - 2}
                   onClick={() => setCompareIdx((c) => c + 1)}
-                  style={{
-                    padding: '2px 8px', fontSize: 11, background: 'transparent',
-                    border: '1px solid #313244', borderRadius: 3,
-                    color: compareIdx >= stepAttempts.length - 2 ? '#45475a' : '#cdd6f4',
-                    cursor: compareIdx >= stepAttempts.length - 2 ? 'not-allowed' : 'pointer',
-                    fontFamily: 'inherit',
-                  }}
+                  className={cn(
+                    'px-2 py-0.5 text-[11px] bg-transparent border border-code-border rounded-sm font-mono',
+                    compareIdx >= stepAttempts.length - 2 ? 'text-code-raised cursor-not-allowed' : 'text-code-text cursor-pointer',
+                  )}
                 >
                   →
                 </button>
               </div>
               {/* Two-column diff */}
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="grid grid-cols-2 gap-2.5">
                 <AttemptCard attempt={stepAttempts[compareIdx]} label={`Attempt ${compareIdx + 1}`} />
                 <AttemptCard attempt={stepAttempts[compareIdx + 1]} label={`Attempt ${compareIdx + 2}`} />
               </div>
