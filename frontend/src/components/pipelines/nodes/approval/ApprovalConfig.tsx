@@ -9,7 +9,7 @@
 // role support in a later phase).
 
 import { useState } from 'react';
-import { Chip, FormField, Input, RadioGroup, Select, Stack, Inline, Textarea } from '@connorhoehn/ui-components';
+import { Button, Chip, FormField, Input, RadioGroup, Select, Stack, Inline, Textarea } from '@connorhoehn/ui-components';
 import type { ApprovalNodeData, Approver, ApprovalTimeoutAction } from '../../../../types/pipeline';
 import UserPicker from '../../../shared/UserPicker';
 
@@ -123,22 +123,21 @@ export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) 
                   >
                     <span>{a.type === 'role' ? '🎖' : '👤'} {a.value}</span>
                     {/*
-                      Not <Button> — the pinned ui-components build (2.349.0)
-                      gives every Button variant a border + fixed padding
-                      (no borderless "link" variant yet), which is too boxy
-                      for a 12px glyph inside a pill. IconButton's smallest
-                      size is a 24px square, also too large. Plain button
-                      with token classes, matching the pre-migration inline
-                      style 1:1.
+                      Chip has no onRemove/onDismiss prop (checked
+                      dist/index.d.ts on 2.351.0), so the remove control
+                      stays a separate element. Button variant="link" (new
+                      in 2.351.0) drops the border/background/fixed padding
+                      and inherits the surrounding font size, replacing the
+                      hand-rolled token-classed <button> this used before.
                     */}
-                    <button
-                      type="button"
+                    <Button
+                      variant="link"
                       onClick={() => removeApprover(idx)}
                       aria-label={`Remove ${a.value}`}
-                      className="ml-0.5 cursor-pointer border-none bg-transparent p-0 font-inherit text-xs leading-none text-inherit"
+                      className="ml-0.5 text-xs leading-none text-inherit no-underline hover:underline"
                     >
                       ×
-                    </button>
+                    </Button>
                   </Chip>
                 ))}
               </Inline>
