@@ -5,7 +5,9 @@
 **Status: the two approved prototypes render in the real app from real backend data, for both the
 run-complete and run-failing scenarios.** Estimated ~95% of the revised feature. Evidence:
 `evidence/live-app-run-complete-final-2026-09-21.jpg`, `live-app-run-failed-2026-09-21.jpg`,
-`live-pane-*-2026-09-21.png`, `live-full-2026-09-21.png`. Spec additions from this round:
+`live-pane-*-2026-09-21.png`, `live-full-2026-09-21.png`, and from the evening round
+`live-open-presentation-2026-09-21.png`, `live-reference-chip-2026-09-21.png`,
+`live-ask-hidden-2026-09-21.png`, `live-ask-private-card-2026-09-21.png`. Spec additions from this round:
 `reference/PANES.md` (four vertical panes, per-kind detail panes, full view) and `reference/NODES.md`
 (card anatomy), plus the third prototype `reference/active-now-three-pane-details-preview.html` and
 the failed-run prototype.
@@ -20,11 +22,11 @@ Seeds (idempotent, both variants; `--variant failed` for Target B):
 ### Pins at this checkpoint
 | Repo | Version | SHA |
 | --- | --- | --- |
-| `ui-components` | 2.337.0 | `be32533f11aeb96d07600c935779b5c72bc08adc` (frontend pin) |
+| `ui-components` | 2.339.0 | `713bc07743b1ac866fac19557cfc7ca969eb7ed8` (frontend pin; 2.338.0 added composer `privacy`, 2.339.0 `ComposerReferences`) |
 | `realtime-modules` | 0.76.0 | `074ccb02646146f4ac64a61f1f89ef2d1055fd4d` (frontend, gateway root + `src/package.json`, platform-api) |
 | `platform-api` | — | `cf89512` |
 | `aws-agentcore` | — | `979700ba` (middleware compute authority, shared-viewer disclosure) |
-| `realtime-examples` | — | `f7ccce61` and later |
+| `realtime-examples` | — | `749972a9` and later |
 
 ### What shipped on 2026-09-21
 - **Renderer (ui-components 2.333.0 → 2.337.0):** activity header, time strip with real clock extent and
@@ -50,6 +52,12 @@ Seeds (idempotent, both variants; `--variant failed` for Target B):
   navigation, full-page return destination, standalone route round trips, slash-command send continuity,
   reference chips with revision/anchor, authorized preview fetch → object URL, transcript Ask wiring,
   offline sharers listed in Active Now, `dev-connor` identity.
+- **Evening round (host `c9bbbb91`, `4bd4f949`, `dffada24`, `749972a9`):** "Open presentation" works (the
+  action exchange sends only `{kind,id}` and re-applies revision/anchor on the authorized path; a refused
+  open toasts), "Open larger preview" opens the authorized bytes in the shell lightbox, reference chips
+  render in a `ComposerReferences` row above the editor with `<title> · <revision> · Slide <n>` labels,
+  and "Ask in the recording" opens the Recordings page with a hidden, pre-drafted question bound to the
+  originating conversation; the cited answer lands as the existing private card (0 chat frames sent).
 - **Local stack:** Tilt `agentcore-middleware` local_resource on :14030 + platform env; seeds for both variants,
   the DM thread (Connor only), a real `/doc` run behind "3 changes suggested".
 
@@ -62,7 +70,10 @@ Seeds (idempotent, both variants; `--variant failed` for Target B):
 5. Ask is extractive (segment quotes with citations), not generative.
 6. Activity layer refreshes as a whole `view` per replay batch (not delta-encoded).
 7. Local DynamoDB pod under Tilt is OOM-killed periodically (pre-existing); platform routes 500 until it restarts.
-8. Audit loop for the remaining hardening: `/loop 30m /active-now-audit` (`.claude/commands/active-now-audit.md`).
+8. The four-pane split leaves the chat column ~165px at 1506px instead of the ~375px in
+   `reference/PANES.md`; the reference chip truncates there (fix in `WorkGraphPanel.tsx` grid, in progress
+   with the agent-loop host round).
+9. Audit loop for the remaining hardening: `/loop 30m /active-now-audit` (`.claude/commands/active-now-audit.md`).
 
 ---
 
