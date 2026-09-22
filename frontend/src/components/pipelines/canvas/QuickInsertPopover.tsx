@@ -9,6 +9,13 @@
 // overflow menu, `IconPicker.tsx`'s emoji popover): white surface, 1px border,
 // 8px radius, soft shadow, 260px wide. The node metadata (icon + description)
 // mirrors `NodePalette.tsx` so both entry points stay visually consistent.
+//
+// The panel is `InlineMenu` (its own Escape + outside-click handling covers
+// dismissal — no bespoke listener needed here) anchored at an arbitrary
+// screen point via the `--pos-left`/`--pos-top` custom-property pattern
+// `CanvasCommentComposer.tsx` uses for its margin affordance: a zero-size
+// `position: fixed` div at the captured coordinates, with `InlineMenu`
+// positioned off of it.
 
 import {
   useEffect,
@@ -18,9 +25,15 @@ import {
   type CSSProperties,
   type KeyboardEvent,
 } from 'react';
+import {
+  Button,
+  Inline,
+  InlineMenu,
+  InlinePlaceholder,
+  SearchInput,
+  Stack,
+} from '@connorhoehn/ui-components';
 import type { NodeType } from '../../../types/pipeline';
-import { colors } from '../../../constants/styles';
-import { useClickOutside } from '../hooks/useClickOutside';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -72,99 +85,7 @@ function matches(item: QuickInsertItem, query: string): boolean {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Styles — aligned with DocumentHeader's overflow dropdown / IconPicker popover
-// ---------------------------------------------------------------------------
-
-const POPOVER_WIDTH = 260;
-
-function popoverStyle(anchor: { x: number; y: number }): CSSProperties {
-  return {
-    position: 'fixed',
-    top: anchor.y,
-    left: anchor.x,
-    width: POPOVER_WIDTH,
-    background: colors.surface,
-    border: `1px solid ${colors.border}`,
-    borderRadius: 8,
-    boxShadow: '0 12px 28px rgba(15,23,42,0.14)',
-    zIndex: 50,
-    display: 'flex',
-    flexDirection: 'column',
-    overflow: 'hidden',
-    fontFamily: 'inherit',
-  };
-}
-
-const searchWrapStyle: CSSProperties = {
-  padding: 8,
-  borderBottom: `1px solid ${colors.border}`,
-};
-
-const searchStyle: CSSProperties = {
-  width: '100%',
-  boxSizing: 'border-box',
-  border: `1px solid ${colors.borderField}`,
-  borderRadius: 6,
-  padding: '6px 10px',
-  fontSize: 13,
-  fontFamily: 'inherit',
-  background: 'var(--color-surface-inset, #f9fafb)',
-  color: colors.textPrimary,
-  outline: 'none',
-};
-
-const listStyle: CSSProperties = {
-  maxHeight: 260,
-  overflowY: 'auto',
-  padding: '4px 0',
-};
-
-function rowStyle(highlighted: boolean): CSSProperties {
-  return {
-    display: 'flex',
-    alignItems: 'center',
-    gap: 10,
-    padding: '8px 12px',
-    cursor: 'pointer',
-    background: highlighted ? colors.surfaceHover : 'transparent',
-    fontFamily: 'inherit',
-  };
-}
-
-const iconStyle: CSSProperties = {
-  fontSize: 18,
-  lineHeight: 1,
-  width: 22,
-  textAlign: 'center',
-  flexShrink: 0,
-};
-
-const textColStyle: CSSProperties = {
-  flex: 1,
-  minWidth: 0,
-};
-
-const nameStyle: CSSProperties = {
-  fontSize: 13,
-  fontWeight: 600,
-  color: colors.textPrimary,
-};
-
-const descStyle: CSSProperties = {
-  fontSize: 11,
-  color: colors.textSecondary,
-  whiteSpace: 'nowrap',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-};
-
-const emptyStyle: CSSProperties = {
-  padding: '14px 12px',
-  fontSize: 12,
-  color: colors.textTertiary,
-  fontFamily: 'inherit',
-};
+const POPOVER_WIDTH_CLASS = 'w-[260px]';
 
 // ---------------------------------------------------------------------------
 // Component
@@ -179,8 +100,9 @@ export default function QuickInsertPopover({
 }: QuickInsertPopoverProps) {
   const [query, setQuery] = useState('');
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const popoverRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  // Wraps the search field + list. Used only to reach the rendered `<input>`
+  // for the deferred focus below — `SearchInput` doesn't forward a ref.
+  const panelRef = useRef<HTMLDivElement | null>(null);
 
   const disabledSet = useMemo(() => new Set(disabledTypes), [disabledTypes]);
 
@@ -200,13 +122,11 @@ export default function QuickInsertPopover({
     if (anchor) {
       // Defer focus to the next tick to avoid fighting React Flow's own
       // focus handling on the dblclick gesture.
-      const t = setTimeout(() => inputRef.current?.focus(), 0);
+      const t = setTimeout(() => panelRef.current?.querySelector('input')?.focus(), 0);
       return () => clearTimeout(t);
     }
     return undefined;
   }, [anchor]);
-
-  useClickOutside(popoverRef, onClose, !!anchor);
 
   if (!anchor) return null;
 
@@ -217,7 +137,10 @@ export default function QuickInsertPopover({
     onClose();
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+  // Arrow-key nav + Enter-to-commit only — Escape is handled by `InlineMenu`
+  // itself (it listens on `window`), so a second handler here would double-
+  // fire `onClose`.
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
       if (filtered.length === 0) return;
@@ -229,68 +152,77 @@ export default function QuickInsertPopover({
     } else if (e.key === 'Enter') {
       e.preventDefault();
       commit(highlightIdx);
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
     }
   };
 
   return (
     <div
-      ref={popoverRef}
-      style={popoverStyle(anchor)}
-      role="dialog"
-      aria-label="Quick insert node"
-      data-testid="quick-insert-popover"
+      className="fixed left-[var(--pos-left)] top-[var(--pos-top)] z-50"
+      style={{ '--pos-left': `${anchor.x}px`, '--pos-top': `${anchor.y}px` } as CSSProperties}
     >
-      <div style={searchWrapStyle}>
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="Search nodes…"
-          style={searchStyle}
-          aria-label="Search node types"
-          data-testid="quick-insert-search"
-        />
-      </div>
-      <div style={listStyle} role="listbox">
-        {filtered.length === 0 ? (
-          <div style={emptyStyle}>No nodes match "{query}"</div>
-        ) : (
-          filtered.map((item, idx) => {
-            const highlighted = idx === highlightIdx;
-            return (
-              <div
-                key={item.type}
-                role="option"
-                aria-selected={highlighted}
-                onMouseEnter={() => setHighlightIdx(idx)}
-                onMouseDown={(e) => {
-                  // Use mousedown (not click) so the outside-mousedown handler
-                  // does not fire before the row's click handler — committing
-                  // synchronously on mousedown avoids that race.
-                  e.preventDefault();
-                  commit(idx);
-                }}
-                style={rowStyle(highlighted)}
-                data-node-type={item.type}
-                data-testid={`quick-insert-row-${item.type}`}
-              >
-                <span style={iconStyle} aria-hidden>
-                  {item.icon}
-                </span>
-                <div style={textColStyle}>
-                  <div style={nameStyle}>{item.name}</div>
-                  <div style={descStyle}>{item.description}</div>
-                </div>
-              </div>
-            );
-          })
-        )}
-      </div>
+      <InlineMenu
+        open
+        onClose={onClose}
+        role="dialog"
+        aria-label="Quick insert node"
+        className={`${POPOVER_WIDTH_CLASS} p-0`}
+        data-testid="quick-insert-popover"
+      >
+        <Stack ref={panelRef} gap="none" onKeyDown={handleKeyDown}>
+          <div className="border-b border-border p-2">
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder="Search nodes…"
+              className="w-full"
+              aria-label="Search node types"
+              data-testid="quick-insert-search"
+            />
+          </div>
+          <div className="max-h-[260px] overflow-y-auto py-1" role="listbox">
+            {filtered.length === 0 ? (
+              <InlinePlaceholder size="xs" className="px-3 py-3">
+                No nodes match &quot;{query}&quot;
+              </InlinePlaceholder>
+            ) : (
+              filtered.map((item, idx) => {
+                const highlighted = idx === highlightIdx;
+                return (
+                  <Button
+                    key={item.type}
+                    type="button"
+                    variant="ghost"
+                    fullWidth
+                    role="option"
+                    aria-selected={highlighted}
+                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onMouseDown={(e) => {
+                      // Use mousedown (not click) so the outside-mousedown
+                      // handler does not fire before the row's own handler —
+                      // committing synchronously on mousedown avoids that race.
+                      e.preventDefault();
+                      commit(idx);
+                    }}
+                    className={`justify-start gap-2.5 rounded-md px-2.5 py-1.5 text-left ${highlighted ? 'bg-surface-hover' : ''}`}
+                    data-node-type={item.type}
+                    data-testid={`quick-insert-row-${item.type}`}
+                  >
+                    <Inline gap="sm" align="center" className="min-w-0 flex-1">
+                      <span className="w-[22px] shrink-0 text-center text-lg leading-none" aria-hidden>
+                        {item.icon}
+                      </span>
+                      <Stack gap="none" className="min-w-0 flex-1 items-start">
+                        <span className="text-[13px] font-semibold text-text-primary">{item.name}</span>
+                        <span className="truncate text-[11px] text-text-secondary">{item.description}</span>
+                      </Stack>
+                    </Inline>
+                  </Button>
+                );
+              })
+            )}
+          </div>
+        </Stack>
+      </InlineMenu>
     </div>
   );
 }
