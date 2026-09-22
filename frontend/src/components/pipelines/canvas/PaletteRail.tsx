@@ -19,73 +19,13 @@
 // (QuickInsertLayer), both of which stay live while the rail is shut.
 
 import { useCallback, useEffect, useState } from 'react';
-import type { CSSProperties } from 'react';
 
+import { IconButton, Inline, SectionLabel, Stack, Tooltip } from '@connorhoehn/ui-components';
 import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import type { NodeType } from '../../../types/pipeline';
-import { colors } from '../../../constants/styles';
 
 /** Where the open/closed choice is remembered between sessions. */
 const STORAGE_KEY = 'pipelines.paletteOpen';
-
-const expandedColumnStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  minHeight: 0,
-};
-
-const railStyle: CSSProperties = {
-  width: 44,
-  flexShrink: 0,
-  display: 'flex',
-  flexDirection: 'column',
-  alignItems: 'center',
-  gap: 10,
-  padding: '10px 0',
-  borderRight: `1px solid ${colors.border}`,
-  background: colors.surfacePanel,
-  boxSizing: 'border-box',
-};
-
-const railButtonStyle: CSSProperties = {
-  width: 30,
-  height: 30,
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  border: `1px solid ${colors.border}`,
-  borderRadius: 6,
-  background: colors.surface,
-  color: colors.textSecondary,
-  cursor: 'pointer',
-  padding: 0,
-  font: 'inherit',
-  fontSize: 15,
-  lineHeight: 1,
-};
-
-const railHintStyle: CSSProperties = {
-  writingMode: 'vertical-rl',
-  fontSize: 10,
-  letterSpacing: '0.06em',
-  textTransform: 'uppercase',
-  color: colors.textTertiaryStrong,
-  userSelect: 'none',
-};
-
-const closeRowStyle: CSSProperties = {
-  display: 'flex',
-  justifyContent: 'flex-end',
-  padding: '6px 6px 0',
-  background: colors.surfacePanel,
-};
-
-const closeButtonStyle: CSSProperties = {
-  ...railButtonStyle,
-  width: 24,
-  height: 24,
-  fontSize: 13,
-};
 
 /**
  * The remembered choice, or null when there is none.
@@ -174,43 +114,47 @@ export default function PaletteRail({
 
   if (!open) {
     return (
-      <div style={railStyle} data-testid="palette-rail-collapsed">
-        <button
-          type="button"
-          style={railButtonStyle}
-          onClick={toggle}
-          title="Show the node palette — or double-click the canvas to insert"
-          aria-label="Show node palette"
-          aria-expanded={false}
-          data-testid="palette-rail-open"
-        >
-          +
-        </button>
-        <span style={railHintStyle} aria-hidden="true">
-          Nodes
+      <Stack
+        align="center"
+        gap="sm"
+        className="box-border w-11 shrink-0 border-r border-border bg-surface-panel py-2.5"
+        data-testid="palette-rail-collapsed"
+      >
+        <Tooltip content="Show the node palette — or double-click the canvas to insert" placement="right">
+          <IconButton
+            icon="+"
+            onClick={toggle}
+            aria-label="Show node palette"
+            aria-expanded={false}
+            data-testid="palette-rail-open"
+          />
+        </Tooltip>
+        {/* `SectionLabel` doesn't forward `aria-hidden` — it only ever
+            passes through `className`/`data-testid`/`children` — so the
+            decorative-text hint from assistive tech needs a wrapper. */}
+        <span aria-hidden="true">
+          <SectionLabel className="select-none text-text-secondary [writing-mode:vertical-rl]">
+            Nodes
+          </SectionLabel>
         </span>
-      </div>
+      </Stack>
     );
   }
 
   return (
-    <div
-      style={expandedColumnStyle}
-      data-testid="palette-rail-expanded"
-    >
-      <div style={closeRowStyle}>
-        <button
-          type="button"
-          style={closeButtonStyle}
-          onClick={toggle}
-          title="Hide the node palette"
-          aria-label="Hide node palette"
-          aria-expanded
-          data-testid="palette-rail-close"
-        >
-          ⟨
-        </button>
-      </div>
+    <Stack gap="none" className="min-h-0" data-testid="palette-rail-expanded">
+      <Inline justify="end" className="bg-surface-panel px-1.5 pt-1.5">
+        <Tooltip content="Hide the node palette" placement="left">
+          <IconButton
+            icon="⟨"
+            size="sm"
+            onClick={toggle}
+            aria-label="Hide node palette"
+            aria-expanded
+            data-testid="palette-rail-close"
+          />
+        </Tooltip>
+      </Inline>
       {/* The library's `NodeType` is its own 30-odd union and does not know the
           agent-loop kinds this deployment registers (`deck`, `meeting:create`,
           `agenda:write`) — they reach the palette through `serverKinds`, which
@@ -222,6 +166,6 @@ export default function PaletteRail({
         contextTypes={contextTypes}
         serverKinds={serverKinds}
       />
-    </div>
+    </Stack>
   );
 }
