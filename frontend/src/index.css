@@ -246,3 +246,40 @@ body {
 .document-explorer .app-sticky-below-subnav {
   top: 0;
 }
+
+/* ===========================================================================
+   CanvasCursorBoard — dynamic per-cursor position/color and board size
+
+   Positions and colors here come from live presence data (remote cursors)
+   and a component size prop, so they can't be static Tailwind classes. Per
+   the frontend rule (no `style={{}}` literal carrying layout), the dynamic
+   values are set as CSS custom properties on the element's inline style and
+   only consumed here, in a real stylesheet rule.
+
+   `.cursor-board-grid` is the one static piece: the dot-grid background is
+   the same for every board, so it needs no custom property at all. It stays
+   theme-aware via `color-mix(... var(--color-text-primary) ...)`, matching
+   this app's dark mode — the library's own precompiled `.cursor-canvas-grid`
+   utility is a fixed rgba(0,0,0,.05) and is NOT theme-aware, so it is
+   deliberately not reused here.
+   =========================================================================== */
+.cursor-board-frame {
+  width: var(--board-w, 600px);
+  height: var(--board-h, 300px);
+}
+
+.cursor-board-grid {
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.cursor-marker {
+  left: var(--cursor-x, 0px);
+  top: var(--cursor-y, 0px);
+}
+
+.cursor-marker-label {
+  background-color: var(--cursor-color, var(--color-info));
+}

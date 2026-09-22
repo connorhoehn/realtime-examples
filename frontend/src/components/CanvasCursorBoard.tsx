@@ -6,13 +6,28 @@
 // event (both local and remote) and auto-removed after 1000ms.
 //
 // Part of Phase 07, Plan 07-04 (CURS-06).
-
+//
+// Migrated to ui-components composites + Tailwind token classes (repo
+// CLAUDE.md frontend rule). Genuinely dynamic per-cursor values — trail dot
+// position/size (imperative DOM, can't go through React state without
+// re-rendering on every mousemove) and cursor marker position/color — are
+// threaded through CSS custom properties (`--cursor-x`, `--cursor-y`,
+// `--cursor-color`) consumed by static classes in index.css, never a `style`
+// literal carrying layout. `.cursor-board-grid` is likewise a static class
+// (no per-instance JS needed at all) so it can stay theme-aware via
+// `color-mix(... var(--color-text-primary) ...)`, matching the original
+// exactly — the library's own precompiled `.cursor-canvas-grid` is NOT
+// theme-aware (fixed rgba(0,0,0,.05)) and would regress the dark-mode grid.
 import { useRef, useState, useCallback, useEffect } from 'react';
+import { Avatar, Card, Chip, ColorInput, FilterChip, Slider } from '@connorhoehn/ui-components';
 import type { RemoteCursor, CanvasTool } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 
 // ---------------------------------------------------------------------------
-// Trail helper
+// Trail helper — imperative DOM append, deliberately outside React so a fast
+// drag doesn't re-render on every mousemove. The trail dot's own inline style
+// is unavoidable here (it's not a React element at all, just a raw DOM node
+// built for a one-shot fade-out), so it stays as direct `.style.*` writes.
 // ---------------------------------------------------------------------------
 
 function addTrail(
@@ -97,8 +112,9 @@ export function CanvasCursorBoard({
   height = 300,
 }: CanvasCursorBoardProps) {
   const [tool, setTool] = useState<CanvasTool>('brush');
-  // Literal hex, NOT a CSS var: this feeds <input type="color"> and the
-  // broadcast cursor payload, neither of which can resolve var().
+  // Literal hex, NOT a CSS var: this feeds <input type="color"> (via
+  // ColorInput) and the broadcast cursor payload, neither of which can
+  // resolve var().
   const [color, setColor] = useState('#007bff');
   const [size, setSize] = useState(5);
 
@@ -144,82 +160,45 @@ export function CanvasCursorBoard({
   return (
     <div>
       {/* Tool controls row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 8, flexWrap: 'wrap' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Tool:</span>
+      <div className="flex items-center gap-3 mb-2 flex-wrap">
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] text-text-secondary">Tool:</span>
           {tools.map((t) => (
-            <button
-              key={t}
-              onClick={() => setTool(t)}
-              style={{
-                fontSize: 12,
-                padding: '4px 10px',
-                border: '1px solid',
-                borderRadius: 4,
-                cursor: 'pointer',
-                background: tool === t ? 'var(--color-primary)' : 'var(--color-surface)',
-                color: tool === t ? 'var(--color-text-inverse)' : 'var(--color-text-secondary)',
-                borderColor: tool === t ? 'var(--color-primary)' : 'var(--color-border-emphasis)',
-              }}
-            >
+            <FilterChip key={t} active={tool === t} onClick={() => setTool(t)} size="sm">
               {toolLabels[t]}
-            </button>
+            </FilterChip>
           ))}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Color:</span>
-          <input
-            type="color"
-            value={color}
-            onChange={(e) => setColor(e.target.value)}
-            style={{ width: 32, height: 24, cursor: 'pointer', border: 'none', padding: 0 }}
-          />
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] text-text-secondary">Color:</span>
+          <ColorInput value={color} onChange={setColor} aria-label="Cursor color" />
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-          <span style={{ fontSize: 11, color: 'var(--color-text-secondary)' }}>Size: {size}</span>
-          <input
-            type="range"
+        <div className="flex items-center gap-1">
+          <span className="text-[11px] text-text-secondary">Size: {size}</span>
+          <Slider
             min={1}
             max={50}
             value={size}
-            onChange={(e) => setSize(parseInt(e.target.value, 10))}
-            style={{ width: 80, cursor: 'pointer' }}
+            onChange={(v) => setSize(Math.round(v))}
+            readout={false}
+            aria-label="Brush size"
+            className="w-20"
           />
         </div>
       </div>
 
       {/* Board area */}
-      <div
+      <Card
         ref={boardRef}
         onMouseMove={handleMouseMove}
-        style={{
-          position: 'relative',
-          width,
-          height,
-          border: '2px solid var(--color-border)',
-          borderRadius: 4,
-          overflow: 'hidden',
-          cursor: 'crosshair',
-          backgroundImage:
-            'linear-gradient(color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px)',
-          backgroundSize: '20px 20px',
-        }}
+        padding="none"
+        className="cursor-board-frame relative cursor-crosshair cursor-board-grid overflow-hidden"
+        style={{ '--board-w': `${width}px`, '--board-h': `${height}px` } as React.CSSProperties}
       >
         {/* Board label */}
-        <span
-          style={{
-            position: 'absolute',
-            top: 4,
-            left: 4,
-            color: 'var(--color-text-tertiary)',
-            fontSize: 12,
-            padding: 4,
-            pointerEvents: 'none',
-            userSelect: 'none',
-          }}
-        >
+        <span className="absolute top-1 left-1 text-text-tertiary text-xs p-1 pointer-events-none select-none">
           Move your mouse here (canvas mode)
         </span>
 
@@ -230,52 +209,19 @@ export function CanvasCursorBoard({
           const localTool = (localCursor.metadata.tool as CanvasTool | undefined) ?? 'brush';
           return (
             <div
-              style={{
-                position: 'absolute',
-                left: lx,
-                top: ly,
-                transform: 'translate(-50%, -50%)',
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                zIndex: 11,
-                pointerEvents: 'none',
-                userSelect: 'none',
-                opacity: 0.7,
-              }}
+              className="cursor-marker absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-[11] pointer-events-none select-none opacity-70"
+              style={{ '--cursor-x': `${lx}px`, '--cursor-y': `${ly}px` } as React.CSSProperties}
             >
-              <div
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  background: '#3b82f6',
-                  border: '2px dashed white',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  color: 'white',
-                  fontSize: 9,
-                  fontWeight: 'bold',
-                  boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
-                }}
-              >
-                You
-              </div>
-              <div
-                style={{
-                  fontSize: 11,
-                  marginTop: 2,
-                  color: 'white',
-                  background: '#3b82f6',
-                  opacity: 0.85,
-                  borderRadius: 3,
-                  padding: '1px 4px',
-                  whiteSpace: 'nowrap',
-                }}
-              >
+              <Avatar
+                name="You"
+                initials="You"
+                size={24}
+                color="var(--color-info)"
+                className="border-2 border-dashed border-white text-[9px]"
+              />
+              <Chip solid tone="info" size="sm" className="mt-0.5">
                 You ({localTool})
-              </div>
+              </Chip>
             </div>
           );
         })()}
@@ -293,11 +239,6 @@ export function CanvasCursorBoard({
           const remoteTool = (cursor.metadata.tool as CanvasTool | undefined) ?? 'brush';
           const remoteSize = (cursor.metadata.size as number | undefined) ?? 5;
 
-          // Add trail for each remote cursor update imperatively.
-          // We use a key-based approach: add the trail particle via a ref
-          // callback since React doesn't re-invoke effect on same data.
-          // Actually we append the trail directly in the cursor div's ref.
-
           return (
             <RemoteCursorWithTrail
               key={cursor.clientId}
@@ -311,7 +252,7 @@ export function CanvasCursorBoard({
             />
           );
         })}
-      </div>
+      </Card>
     </div>
   );
 }
@@ -348,50 +289,16 @@ function RemoteCursorWithTrail({
 
   return (
     <div
-      style={{
-        position: 'absolute',
-        left: x,
-        top: y,
-        transform: 'translate(-50%, -50%)',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        zIndex: 10,
-        pointerEvents: 'none',
-        userSelect: 'none',
-      }}
+      className="cursor-marker absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center z-10 pointer-events-none select-none"
+      style={{ '--cursor-x': `${x}px`, '--cursor-y': `${y}px` } as React.CSSProperties}
     >
       {/* Cursor circle with initials */}
-      <div
-        style={{
-          width: 24,
-          height: 24,
-          borderRadius: '50%',
-          background: color,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          color: 'white',
-          fontSize: 10,
-          fontWeight: 'bold',
-          boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
-        }}
-      >
-        {initials}
-      </div>
+      <Avatar name={initials} initials={initials} size={24} color={color} />
 
-      {/* Tool label below cursor */}
+      {/* Tool label below cursor, dynamic per-user background color */}
       <div
-        style={{
-          fontSize: 11,
-          marginTop: 2,
-          color: 'white',
-          background: color,
-          opacity: 0.85,
-          borderRadius: 3,
-          padding: '1px 4px',
-          whiteSpace: 'nowrap',
-        }}
+        className="cursor-marker-label text-[11px] mt-0.5 text-white opacity-85 rounded-[3px] px-1 py-px whitespace-nowrap"
+        style={{ '--cursor-color': color } as React.CSSProperties}
       >
         {initials} ({tool})
       </div>
