@@ -118,6 +118,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | `meeting:create` (real hangout room, team resolved from the directory, attendees, proposed `startsAt`, `calendar:'none'`, honest notices) and `agenda:write` (validated draft → real `page` document through the collaboration channel, cited by the deck) step kinds; planner expands `meeting`/`agenda`; `[deck-fixture]` pins an agenda too | `0f31a7e` |
 | realtime-examples `frontend/` round 5 | live check prints real console messages | `da985545` |
 | realtime-modules | 0.79.0: `meeting-scheduled` lifecycle (a room waiting for its people → `idle`), same node as its later attendance (identity = meeting id) | `ae1caca4594d0602ab42a601e5f9f5b5f9897ab4` (platform `1132626`; gateway + frontend re-pins in progress) |
+| platform-api | v2 request authorization and activity read in bulk: ids collected first, one filtered Scan per table per pass, one `BatchGetItem` for documents, memoized membership/compute checks, per-target work in parallel — frank's 101-node day serves in 293–506 ms (was 25–80 s; the old path scanned `pipeline-runs` two items per round trip per node); `WORK_GRAPH_PROFILE=1` logs phase durations; pattern in `.agent/DDB_PATTERNS.md` | `0a8a81e` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -384,8 +385,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     distinct payloads per slide. (The row always carried the inline `svg`; the reader only looked in the blob.)
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
-24. `GET /api/work-graph/people/dev-frank/graph` (≈100 nodes after tonight's loops, two day partitions) takes
-    25–80 s server-side, so the app's 20 s stall banner wins — profiling and bounded batch reads in progress.
+24. ~~Slow graph~~ — closed 06:50 (`0a8a81e`): 101 nodes / 98 details in 293–506 ms live.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
