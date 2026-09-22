@@ -147,6 +147,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `ReaderSectionCard.tsx` migrated off inline styles (37 → 0) onto `Card`, `SectionLabel`, `Chip` with tone-mapped badges; compact borderless toggle rows kept as token-classed elements (documented) — a compact `Disclosure` density (item 34) would absorb them | `3bce8b72` |
 | realtime-examples `frontend/` | `PipelineRunReplayPage.tsx` migrated off inline styles (40 → 0) onto `StatusPill`, `Chip`, `Checkbox`, `DropdownMenu` (replacing a hand-rolled popover), `EmptyState`, `IconButton`, `Inline`, `SectionLabel`, `Stack`, `Button`; the tab bar stays hand-built because `Tabs` exposes no per-item `data-testid` (item 36); a pre-existing crash noted (item 37) | `c60ef4db` |
 | realtime-examples `frontend/` | `PipelineMetrics.tsx` migrated off inline styles (33 → 0) onto `PageHeader`, `KPIGrid` + `StatCard`, `LoadingState`, `EmptyState`, `Card`, `SectionLabel`, `Chip`, `Inline`, `Button`; the two recharts mini bar charts stay raw (the library `BarChart` forces axes/legend/single colour — item 38) | `89beda47` |
+| realtime-examples `frontend/` | `CommentThread.tsx` migrated off inline styles (32 → 0, one CSS-custom-property border) onto `Avatar`, `Button`, `StatusPill`, `Textarea` + tokens; two documented deviations (flat avatar colour; an info-toned solid `Button` — item 39) | `591fcfe1` |
 | ui-components | 2.349.0 `Button variant="success"`, `Disclosure`/`CollapsibleSection` `density="compact"`, `Chip translucent`, `InlineMenu` (CSS-anchored, no portal, no focus trap) — the migration gaps from item 34 | `1f2b826729b02f8672f93adc2f2a4019ffa40764` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
@@ -530,6 +531,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 37. ~~Executor Log tab crash~~ — closed (`a472417f`): the library's `ExecutorLog` reads the library's own event-stream
     context, not the app's; the tab now mounts ui-components' `EventStreamProvider` (no live transport — replay is
     historical, the log comes from its own REST audit fetch).
+39. Library gap: `Button` has no `variant="info"` (solid info-blue), so the comment reply button uses a `secondary`
+    with a class override.
 38. Library gap: a compact multi-category `BarChart` variant (no axes/legend, per-bar tones) so metrics tiles stop
     using raw recharts primitives.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
