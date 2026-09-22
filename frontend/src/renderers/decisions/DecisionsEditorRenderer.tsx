@@ -4,11 +4,12 @@
 // `Button` (variant="link", the × remove action — matching
 // LinkBlockEditorRenderer's remove/add precedent, 000f9f8a) composites
 // from ui-components, plus `toneVar` for the dynamic StatusDot color and
-// Tailwind v4 token classes for the status `<select>` pill — no inline
-// `style={{...}}` except the select's arrow background-image, which stays
-// a literal `style` the same way TaskItemRow's `SELECT_ARROW_STYLE` does
-// (729e68a8): a custom appearance-none arrow icon has no token/utility
-// equivalent, so that one declaration is precedent, not a regression.
+// Tailwind v4 token classes for the status `<select>` pill. The select's
+// arrow is a custom appearance-none chevron with no token/utility
+// equivalent — it used to be a literal `style={{...}}` object (matching
+// TaskItemRow's `SELECT_ARROW_STYLE`, 729e68a8), but the value never
+// varies at runtime, so it now lives as `.decisions-status-select` in
+// index.css instead of an inline style.
 //
 // `EmptyState` replaces the old plain "No decisions yet." line, matching
 // DecisionsReaderRenderer's own empty state (69bfec2c).
@@ -52,11 +53,6 @@ const STATUS_SELECT_CLASS: Record<DecisionStatus, string> = {
   done: 'border-success-border bg-success-bg text-success-fg',
   rejected: 'border-danger-border bg-danger-bg text-danger-fg',
 };
-
-const SELECT_ARROW_STYLE = {
-  backgroundImage:
-    'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'currentColor\'/%3E%3C/svg%3E")',
-} as const;
 
 interface RowProps {
   item: TaskItem;
@@ -107,9 +103,8 @@ function DecisionRow({ item, editable, autoFocus, onDidAutoFocus, onUpdate, onRe
         <select
           value={status}
           onChange={(e) => onUpdate({ status: e.target.value as TaskItem['status'] })}
-          style={SELECT_ARROW_STYLE}
           className={cn(
-            'h-6 shrink-0 cursor-pointer appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold leading-[1.4] outline-none',
+            'decisions-status-select h-6 shrink-0 cursor-pointer appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold leading-[1.4] outline-none',
             STATUS_SELECT_CLASS[status],
           )}
         >
