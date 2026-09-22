@@ -64,7 +64,12 @@ InlineMenu, Tabs testId/stretch, compact BarChart, plain Disclosure, FormField R
 Prose) and the frontend re-pinned + adopted (`cd94b8cd` … `ca086cc3`, live check `PROBLEMS []`); the pipeline
 editor now shows the generated loop's agent nodes with their Devbox runtime and 200k budget (`b3a1e962`); the deck
 path was re-audited through the pod (item 44, all green, `deckApi` gained 18 tests); two long-failing frontend tests
-were fixed (`d9c77e45`, `9db4cace`), so `npx vitest run` is fully green.
+were fixed (`d9c77e45`, `9db4cace`), so `npx vitest run` is fully green. Since 06:00: the ppt detail card exists in
+the PIPELINE run view too — `deck`, `meeting:create`, `agenda:write` are first-class editor nodes with config forms, and
+a completed run's replay shows the deck card (real slide SVGs through `PresentationView`, pager, revision/slide-count/
+size chips, Open presentation, Download .pptx), the meeting card (local start time, "Time proposed", "No calendar",
+the handler's honest roster notice) and the agenda card (item 47, `683528fc` … `c9a4f499`). Live findings 46(a)–(f)
+closed on the host/platform or queued in the 2.352.0 library batch (item 45, 18 primitives).
 Verified 09:25: the room a loop creates sits inside the run-titled frame ("Agent loop · create a
 meeting …", 11 members: run, steps, workspace, agenda page, deck, room) with its card reading
 "02:00 · 30 min · No calendar invite". No open defects at this checkpoint; the hourly loops keep
