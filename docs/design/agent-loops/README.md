@@ -344,6 +344,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   agenda / meeting / deck correctly; `meeting:create:s2` ran and failed (dead-lettered, no error surfaced) and the
   summary showed the plan ids instead of the generated nodes (open item 26).
 
+- **07:20 — today's scenario re-seeded (run-complete):** the live check on the 22nd shows "Generating v3 · v2 is available",
+  a real slide preview in the artifact pane, all panes rendering and `PROBLEMS []`.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
