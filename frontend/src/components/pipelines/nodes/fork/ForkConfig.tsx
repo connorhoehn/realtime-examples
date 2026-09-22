@@ -9,7 +9,7 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following JoinConfig/TriggerConfig/LLMConfig/AgentConfig.
 
-import { FormField, Input, NumberInput, Stack } from '@connorhoehn/ui-components';
+import { FormField, Input, NumberInput, Slider, Stack } from '@connorhoehn/ui-components';
 import type { ForkNodeData } from '../../../../types/pipeline';
 
 export interface ForkConfigProps {
@@ -54,21 +54,16 @@ export default function ForkConfig({ data, onChange }: ForkConfigProps) {
           required
           hint={`Between ${MIN_BRANCHES} and ${MAX_BRANCHES} parallel branches.`}
         >
-          {(wiring) => (
+          {() => (
             <Stack gap="xs">
-              <div className="flex items-center gap-2">
-                <input
-                  {...wiring}
-                  type="range"
-                  min={MIN_BRANCHES}
-                  max={MAX_BRANCHES}
-                  step={1}
-                  value={count}
-                  onChange={(e) => setBranchCount(parseInt(e.target.value, 10))}
-                  className="w-full"
-                />
-                <span className="text-[12px] font-normal text-text-tertiary">{count}</span>
-              </div>
+              <Slider
+                value={count}
+                onChange={setBranchCount}
+                min={MIN_BRANCHES}
+                max={MAX_BRANCHES}
+                step={1}
+                aria-label="Branch count"
+              />
               <NumberInput
                 value={count}
                 onChange={(v) => setBranchCount(v || MIN_BRANCHES)}
