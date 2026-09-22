@@ -3,7 +3,7 @@ import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
-import { Stack, Breadcrumbs, Button } from '@connorhoehn/ui-components';
+import { Stack, Breadcrumbs, Button, LoadingState, ErrorState } from '@connorhoehn/ui-components';
 import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
@@ -170,11 +170,7 @@ export function App() {
 
   // Loading: session restore in progress
   if (auth.status === 'loading') {
-    return (
-      <div style={{ fontFamily: 'monospace', padding: '2rem', color: '#6b7280' }}>
-        Restoring session...
-      </div>
-    );
+    return <LoadingState label="Restoring session..." testId="app-restoring-session" />;
   }
 
   // Unauthenticated: show login or signup form
@@ -202,13 +198,18 @@ export function App() {
     config = getGatewayConfig();
   } catch (err) {
     return (
-      <div style={{ fontFamily: 'monospace', padding: '2rem', color: '#dc2626' }}>
-        <h2>Setup Required</h2>
-        <pre style={{ background: '#fef2f2', padding: '1rem', borderRadius: '4px' }}>
-          {err instanceof Error ? err.message : String(err)}
-        </pre>
-        <p>Copy <code>frontend/.env.example</code> to <code>frontend/.env</code> and fill in your values.</p>
-      </div>
+      <ErrorState
+        title="Setup Required"
+        description={
+          <>
+            <pre className="whitespace-pre-wrap rounded bg-[var(--color-danger-bg,#fef2f2)] p-4 text-left">
+              {err instanceof Error ? err.message : String(err)}
+            </pre>
+            <p>Copy <code>frontend/.env.example</code> to <code>frontend/.env</code> and fill in your values.</p>
+          </>
+        }
+        testId="app-setup-required"
+      />
     );
   }
 
@@ -244,11 +245,7 @@ function CellResolvedGatewayDemo({
   });
 
   if (discovery.status === 'resolving') {
-    return (
-      <div style={{ fontFamily: 'monospace', padding: '2rem', color: '#6b7280' }}>
-        Connecting to your cell...
-      </div>
-    );
+    return <LoadingState label="Connecting to your cell..." testId="app-connecting-cell" />;
   }
 
   // Hand the resolved cell url to the socket layer via the EXISTING wsUrl
@@ -1166,7 +1163,7 @@ function DocumentEditorRoute(props: {
   }
 
   return (
-    <div style={{ flex: 1, minHeight: 0 }}>
+    <div className="min-h-0 flex-1">
       <DocumentEditorPage
         documentId={documentId}
         documentType={documentType}
