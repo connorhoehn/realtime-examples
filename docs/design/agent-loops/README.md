@@ -268,6 +268,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   copies vanishing with the pod: the `--decks --force` re-render at 02:25 (image with inline SVG) now serves
   `…v1.title-slide` and `…v2.release-readiness-chart` as 200 image/svg+xml durably.
 
+- **Loop `ccdd649b` pass 4 (02:30, after the durable re-render):** the artifact pane renders a real slide preview in the
+  live app (`evidence/live-pane-artifact-real-slide-2026-09-22.png`; live check `preview in pane 1`, revisions back to
+  v1 | v2 | v3 · Generating), one residual empty console error to chase.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
