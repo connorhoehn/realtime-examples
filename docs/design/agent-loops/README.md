@@ -498,11 +498,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry ~960 inline styles (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+29. Legacy pages carry 730 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
-    `PipelineEditorPage.tsx` (`440e5467`) done; `ReviewMode.tsx`, `PipelineRunReplayPage.tsx`, `ReaderSectionCard.tsx`
-    in progress. Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
+    `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`) done;
+    `PipelineRunReplayPage.tsx`, `PipelineMetrics.tsx` (33), `CommentThread.tsx` (32), `ReaderMode.tsx` (31) in
+    progress; next `PipelineStatsPage.tsx` (24), `RunsTable.tsx` (21), `TriggerConfig.tsx` (21), `ConfigPanel.tsx` (20),
+    `AllRunsPage.tsx` (19). Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
     `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
     (item 34). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
     composite (in progress).
