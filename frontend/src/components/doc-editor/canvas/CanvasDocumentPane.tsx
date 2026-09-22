@@ -35,7 +35,7 @@ import {
   CommentGhostPopover,
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
-import { PresenceAvatars } from '@connorhoehn/ui-components';
+import { FileUploadDrop, PresenceAvatars } from '@connorhoehn/ui-components';
 import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, AttachmentMacro, refreshMacroViews, type DiagramMacroContext, type Attachment } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
@@ -932,7 +932,7 @@ export default function CanvasDocumentPane({
     },
   };
 
-  const attachmentInputRef = useRef<HTMLInputElement | null>(null);
+  const attachmentInputHostRef = useRef<HTMLDivElement | null>(null);
   const uploadFileRef = useRef(uploadFile);
   useEffect(() => {
     uploadFileRef.current = uploadFile;
@@ -954,7 +954,7 @@ export default function CanvasDocumentPane({
   }, [editor]);
 
   const handleInsertAttachment = useCallback(() => {
-    attachmentInputRef.current?.click();
+    attachmentInputHostRef.current?.querySelector<HTMLInputElement>('input')?.click();
   }, []);
 
   useEffect(() => {
@@ -971,7 +971,7 @@ export default function CanvasDocumentPane({
   // so does this; a page where ⌘V works but dragging does not is a page that
   // feels broken in a way no error message explains.
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputHostRef = useRef<HTMLDivElement | null>(null);
   const uploadImageRef = useRef(uploadImage);
   useEffect(() => {
     uploadImageRef.current = uploadImage;
@@ -1003,7 +1003,7 @@ export default function CanvasDocumentPane({
   }, [editor]);
 
   const handleInsertImage = useCallback(() => {
-    fileInputRef.current?.click();
+    fileInputHostRef.current?.querySelector<HTMLInputElement>('input')?.click();
   }, []);
 
   // Paste and drop, straight onto the editor's own DOM node.
@@ -1114,42 +1114,36 @@ export default function CanvasDocumentPane({
       data-testid="canvas-document"
     />
 
-    {/* The picker behind the toolbar's image button. A native input rather
-        than a modal: the OS file dialog is the control every user already
-        knows, and `value = ''` on each change is what lets the same file be
-        chosen twice in a row (the input fires nothing when its value does not
-        change). */}
+    {/* The picker behind the toolbar's image button. `handleInsertImage`
+        reaches into this host and clicks the drop zone's own hidden input —
+        the OS file dialog is the control every user already knows, and the
+        zone resets its input's value on each change, so the same file can be
+        chosen twice in a row. */}
     {uploadImage && editable && (
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        multiple
-        hidden
-        data-testid="canvas-document-image-input"
-        onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = '';
-          if (files.length > 0) void insertImages(files);
-        }}
-      />
+      <div ref={fileInputHostRef} className="hidden">
+        <FileUploadDrop
+          accept="image/*"
+          multiple
+          inputTestId="canvas-document-image-input"
+          onFiles={(files) => {
+            if (files.length > 0) void insertImages(files);
+          }}
+        />
+      </div>
     )}
 
     {/* The picker behind "Insert attachment". Any type: the card is for the
         files a page cannot show inline. */}
     {uploadFile && editable && (
-      <input
-        ref={attachmentInputRef}
-        type="file"
-        multiple
-        hidden
-        data-testid="canvas-document-attachment-input"
-        onChange={(e) => {
-          const files = [...(e.target.files ?? [])];
-          e.target.value = '';
-          if (files.length > 0) void insertAttachments(files);
-        }}
-      />
+      <div ref={attachmentInputHostRef} className="hidden">
+        <FileUploadDrop
+          multiple
+          inputTestId="canvas-document-attachment-input"
+          onFiles={(files) => {
+            if (files.length > 0) void insertAttachments(files);
+          }}
+        />
+      </div>
     )}
 
     {/* Review mode: read-only, and still commentable.
