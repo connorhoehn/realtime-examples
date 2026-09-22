@@ -49,10 +49,25 @@ export interface AgentLoopStepView {
   stopReason?: string;
 }
 
+export interface AgentLoopArtifact { id: string; name: string; sizeBytes?: number; updatedAt?: string }
+export interface AgentLoopWorkItem { key: string; title: string; status: string; tags: string[] }
+
 export interface AgentLoopView {
   runId: string;
   pipelineId: string;
+  /** Adds `'planning'` to the run's own words: the plan has not landed yet. */
   status: string;
+  /** The box, named. */
+  label?: string;
+  startedAt?: string;
+  elapsedMs?: number;
+  costUsd?: number;
+  /** `'devbox:task'` once a session exists, `'local:agent'` otherwise. */
+  environment?: string;
+  artifacts?: AgentLoopArtifact[];
+  /** Why `artifacts` is empty, when the reason is not "there are none". */
+  artifactsNotice?: string;
+  workItem?: AgentLoopWorkItem;
   model: string;
   contextBudgetTokens: number;
   contextTokens: number;
@@ -89,6 +104,10 @@ export function labStatusOf(view: AgentLoopView | null): LabStatus {
   if (!view) return 'planning';
   const run = view.status.toLowerCase();
   if (view.steps.some((s) => s.stopReason === 'budget')) return 'budget';
+  // The POST answers in ~2s and the planner takes 20-60s after it, so this is
+  // the state the lab OPENS in. Saying 'starting' there would claim work has
+  // begun when nothing has been asked of a box yet.
+  if (run === 'planning') return 'planning';
   if (run === 'failed' || run === 'error') return 'failed';
   if (run === 'cancelled' || run === 'canceled' || run === 'stopped') return 'stopped';
   if (TERMINAL_RUN_STATUS.has(run)) return 'done';
@@ -466,13 +485,22 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
   const sawMock = useMemo(() => state.events.some((e) => e.mock), [state.events]);
   const notice = useMemo(() => {
     const parts: string[] = [];
+    const planning = loop?.plan.source === 'pending';
     if (loop?.plan.notice) parts.push(loop.plan.notice);
+    else if (planning) parts.push('Planning the steps — the plan lands in under a minute');
     else if (loop?.plan.source === 'fallback') parts.push('Planner unavailable · single step');
-    if (loop && !loop.lab.sessionId && !isTerminalRunStatus(loop.status)) parts.push('No cloud workspace yet');
+    // Not while planning: there is no workspace yet BY DESIGN at that point,
+    // and saying so reads as a fault rather than as the order of events.
+    if (loop && !planning && !loop.lab.sessionId && !isTerminalRunStatus(loop.status)) parts.push('No cloud workspace yet');
     if (sawMock) parts.push('Mock runtime');
+    // A `mock-shell://` URL is what MOCK_AGENTCORE mints. The terminal will sit
+    // on "connecting" forever against it, and a pane that says only that reads
+    // as a broken connection rather than as the absence of a real box.
+    if (shellUrl && /^mock-shell:/i.test(shellUrl)) parts.push('Mock shell URL — the terminal will not connect');
+    if (loop?.artifactsNotice) parts.push(loop.artifactsNotice);
     if (tailError) parts.push(`Live output unavailable (${tailError})`);
     return parts.length > 0 ? parts.join(' · ') : undefined;
-  }, [loop, sawMock, tailError]);
+  }, [loop, sawMock, tailError, shellUrl]);
 
   return {
     loop,

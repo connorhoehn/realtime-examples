@@ -52,6 +52,10 @@ describe('labStatusOf', () => {
     expect(labStatusOf(view({ status: 'cancelled' }))).toBe('stopped');
   });
 
+  it('is planning while the plan has not landed — the state the lab opens in', () => {
+    expect(labStatusOf(view({ status: 'planning', steps: [], plan: { source: 'pending', steps: [] }, lab: { runtime: 'pending' } }))).toBe('planning');
+  });
+
   it('is starting while there is no workspace yet', () => {
     expect(labStatusOf(view({ status: 'running', lab: { runtime: 'pending' }, steps: [{ ...view().steps[0]!, status: 'pending' }] }))).toBe('starting');
   });

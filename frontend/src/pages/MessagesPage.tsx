@@ -2820,9 +2820,16 @@ function MessagesPageBody() {
    * fallback step is titled `instruction.slice(0, 80)`), so nothing is lost in
    * the honest case and something is gained in the planned one.
    */
-  const labTitle = agentLoop.loop
-    ? (agentLoop.loop.plan.steps.map((s) => s.title).filter(Boolean).join(' · ') || `Agent loop ${agentLoop.loop.runId}`)
-    : 'Starting the agent loop…';
+  const labTitle = !agentLoop.loop
+    ? 'Starting the agent loop…'
+    : agentLoop.loop.plan.steps.map((s) => s.title).filter(Boolean).join(' · ')
+      || (agentLoop.loop.plan.source === 'pending'
+        // The plan lands 20-60s after the run does, so an empty rail here is
+        // the normal first state and has to read as one.
+        ? 'Planning the steps…'
+        : agentLoop.loop.label || `Agent loop ${agentLoop.loop.runId}`);
+  // `'pending'` is neither: claiming either would be a claim about a plan that
+  // does not exist yet. The notice says what is happening instead.
   const labPlanSource = agentLoop.loop?.plan.source === 'fallback' ? 'fallback' as const
     : agentLoop.loop?.plan.source === 'planner' ? 'planner' as const
       : undefined;
