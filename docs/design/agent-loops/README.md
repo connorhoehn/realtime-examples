@@ -536,7 +536,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry ~95 inline styles (was 1,155; the tail sweep is closing the rest) and — the next campaign,
+29. Legacy pages carry 36 REAL inline styles (was 1,155; the raw `style={{` grep says 77 but 41 of those are doc
+    comments quoting the old pattern or the sanctioned dynamic CSS-custom-property form; the honest grep excludes
+    `//`/`*` lines and `'--` values). Left: `ui/Panel.tsx` 6 and `shared/{UserPicker,ConfirmDialog,CodeEditor,Banner}`
+    12 (deleted/swapped once the pipelines importers are free), `App.tsx` 5, and ~13 singletons — all in flight — and — the next campaign,
     started 07:05 — 90 bare `<button>`, 28 `<input>`, 6 `<select>`, 5 `<textarea>` outside tests (worst:
     `PipelineEditorPage.tsx` 20, `ContextInspector.tsx` 11, `CanvasContextMenu.tsx` 4, `IncomingCallToast.tsx` 4) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
@@ -555,7 +558,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
     the third shared prune (`ConfirmDialog`, `Banner`, `UserPicker`,
     `CodeEditor` — each has only `pipelines/**` importers left; swap after the pipeline-node work lands);
-    `TasksEditorRenderer.tsx` (`e7087dec`), `RichTextReaderRenderer.tsx` (`78be3929`), `ServerStepConfig.tsx`,
+    `TasksEditorRenderer.tsx` (`e7087dec`), `RichTextReaderRenderer.tsx` (`78be3929`), the tail sweep
+    (`CursorCanvas`, `ImagePickerInput`, `IconPicker` → library re-export, `ReactionsOverlay`, `ReactionButtons`,
+    `PendingApprovalsPage`, `CursorModeSelector` → `SegmentedControl`; 7 commits), `ServerStepConfig.tsx` (`c33d2e55`),
     `ConditionConfig.tsx`, `ErrorDisplay.tsx` (`94da85cc`), `LiveOutputPanel.tsx` (`2b5f3d9d`),
     `VideoCallPanel.tsx` (`6c9c1576`, onto `HangoutLayout`), `doc-editor/ActivityFeed.tsx` (`102d0b0f`), the
     file-upload/link-block/diagram reader renderers now one-line re-exports of the library's byte-identical files
@@ -575,7 +580,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`), `SignupForm.tsx` (`b2048fe4`), `JoinConfig.tsx`
     (`b15b694e`), `TransformConfig.tsx` (`868d2906`), `canvas/ErrorOverlay.tsx` (`a4c49425`),
     `canvas/PipelineOverview.tsx` (`62211521`), `ActivityPanel.tsx` (`66f75986`), `TableCursorGrid.tsx` (`bfa473b9`)
-    done — 69 files. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
+    done — 76 files. The last local composite, `components/ui/Panel.tsx`, stays only for its docked non-portal mode — a `Panel`/`Drawer docked` composite is item 12 of the 2.352.0 batch. Library gap added to the 2.352.0 batch: the library's own
     `ActivityPanel` inlines `getBaseUrl()` to "" at build time, so its REST hydration no-ops for consumers with no
     override — it gains `baseUrl`/`fetchActivity`; the host keeps its own panel until then. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside

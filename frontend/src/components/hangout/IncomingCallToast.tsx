@@ -7,6 +7,7 @@
 // the caller initiated (broadcast OR direct DM).
 
 import { useCallback, useEffect, useRef } from 'react';
+import { Button } from '@connorhoehn/ui-components';
 import { CallStartedBanner } from '@connorhoehn/ui-components/video';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';
@@ -343,9 +344,11 @@ export function IncomingCallToast({
             <strong className="font-semibold">{current.callerName}</strong> wants to join this call
           </span>
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
               data-testid="knock-admit"
+              variant="link"
+              size="sm"
               onClick={() => {
                 try {
                   // Admission IS an invite — same verb, `admit: true` so
@@ -364,18 +367,20 @@ export function IncomingCallToast({
                 } catch { /* fire-and-forget */ }
                 accept();
               }}
-              className="text-[13px] font-semibold cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-info"
+              className="text-info"
             >
               Admit
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-testid="knock-decline"
+              variant="link"
+              size="sm"
               onClick={handleDismiss}
-              className="text-[13px] font-medium cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-text-tertiary"
+              className="text-text-tertiary"
             >
               Decline
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -408,9 +413,11 @@ export function IncomingCallToast({
             You're already in a call. Switching will leave it.
           </span>
           <div className="flex items-center gap-2">
-            <button
+            <Button
               type="button"
               data-testid="busy-invite-switch"
+              variant="link"
+              size="sm"
               onClick={() => {
                 try {
                   sendMessage({
@@ -426,18 +433,20 @@ export function IncomingCallToast({
                 accept();
                 onSwitch?.(lobby);
               }}
-              className="text-[13px] font-semibold cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-info"
+              className="text-info"
             >
               Switch to this call
-            </button>
-            <button
+            </Button>
+            <Button
               type="button"
               data-testid="busy-invite-decline"
+              variant="link"
+              size="sm"
               onClick={handleDismiss}
-              className="text-[13px] font-medium cursor-pointer px-3 py-1.5 rounded-md border-none bg-transparent text-text-tertiary"
+              className="text-text-tertiary"
             >
               Decline
-            </button>
+            </Button>
           </div>
         </div>
       </div>
