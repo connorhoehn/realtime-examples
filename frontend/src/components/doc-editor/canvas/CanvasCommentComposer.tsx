@@ -32,7 +32,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
-import { Button, InlinePopover, Textarea } from '@connorhoehn/ui-components';
+import { Button, IconButton, InlinePopover, Textarea } from '@connorhoehn/ui-components';
 import {
   createAnchor,
   plainRangeFromPm,
@@ -88,8 +88,10 @@ export default function CanvasCommentComposer({
   // Where the selection is on screen, so the margin affordance can sit beside
   // it. Null whenever there is nothing selected to sit beside.
   const [selectionAt, setSelectionAt] = useState<{ top: number; left: number } | null>(null);
-  // The popover anchors to whichever trigger is on screen.
-  const marginRef = useRef<HTMLButtonElement | null>(null);
+  // The popover anchors to whichever trigger is on screen. On a wrapper, not
+  // on the IconButton, for the same reason as `triggerRef` above: it is a
+  // plain function component that does not carry `ref` in its prop type.
+  const marginRef = useRef<HTMLSpanElement | null>(null);
 
   // ProseMirror does not re-render React when the selection moves, so the
   // button's enabled state has to be driven from the editor's own events.
@@ -214,28 +216,33 @@ export default function CanvasCommentComposer({
       {/* Stays mounted while the composer is open: the button that opens a
           popover cannot be the button that disappears when it opens. */}
       {hasSelection && selectionAt && (
-        <button
-          type="button"
-          onMouseDown={(e) => { e.preventDefault(); }}
-          onClick={start}
-          title="Comment on the selected text"
-          aria-label="Comment on the selected text"
+        <span
           ref={marginRef}
-          aria-expanded={open}
-          data-testid="canvas-comment-margin-button"
-          className="fixed top-[var(--pos-top)] left-[var(--pos-left)] z-30 grid h-8 w-8 place-items-center rounded-full border border-border bg-surface text-text-secondary shadow-md transition-colors hover:bg-surface-hover hover:text-text-primary"
+          className="fixed top-[var(--pos-top)] left-[var(--pos-left)] z-30 inline-flex"
           style={{ '--pos-top': `${selectionAt.top}px`, '--pos-left': `${selectionAt.left}px` } as CSSProperties}
         >
-          <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
-            <path
-              d="M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </button>
+          <IconButton
+            onMouseDown={(e) => { e.preventDefault(); }}
+            onClick={start}
+            title="Comment on the selected text"
+            aria-label="Comment on the selected text"
+            aria-expanded={open}
+            data-testid="canvas-comment-margin-button"
+            variant="ghost"
+            className="h-8 w-8 rounded-full border border-border bg-surface shadow-md hover:bg-surface-hover"
+            icon={(
+              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <path
+                  d="M2.5 3.5h11a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H7l-3 2.5V11.5H2.5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.3"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )}
+          />
+        </span>
       )}
 
       <InlinePopover
