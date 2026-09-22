@@ -873,6 +873,14 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
         onMoveStart={(event) => {
           if (event) setClipped(false);
         }}
+        // Double-click on the pane opens the quick-insert popover (the
+        // wrapper's onDoubleClick above). React Flow's own double-click
+        // zoom is a d3-zoom listener on the pane that calls
+        // stopImmediatePropagation, so with it enabled the wrapper never
+        // hears the event and the popover cannot open by mouse — only the
+        // 1–9 shortcut worked. Turn the zoom off; the toolbar and wheel
+        // still zoom.
+        zoomOnDoubleClick={false}
         nodes={mergedNodes}
         edges={decoratedEdges}
         nodeTypes={resolvedNodeTypes}
