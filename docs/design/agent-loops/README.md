@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 06:35: ui-components **2.355.0** (`3ac24fe4…`, dist/index.js `19e573ca…`),
+Pins as of 2026-09-22 09:45: ui-components **2.356.0** (`ea32e60a…`, dist/index.js `ca8efff5a0d67dc97a4532d1ddba4ab4d13e0a5b`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth.
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
 missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
@@ -573,7 +573,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     would not, and the fetch failure is swallowed). Needs `presenceUsers` + `idToken` as optional props that win
     over the contexts — the load-bearing half, since a baseUrl alone still throws — plus a `searchUsers?:
     (query, signal) => Promise<ProfileSummary[]>` seam or a `baseUrl?: string` that wins over the build-time env
-    the way `ActivityPanel`'s now does. Side effect to know: a live check accidentally bumped the `chat-agent-loop`
+    the way `ActivityPanel`'s now does. 2.356.0 shipped exactly that (`presenceUsers`/`idToken`/`searchUsers`/
+    `baseUrl`), so `components/shared/UserPicker.tsx` is **deleted** (`acebe49a`): `ApprovalConfig.tsx` now
+    imports the library `UserPicker` directly and wires the host's `usePresenceContext`/`useIdentityContext`
+    plus `utils/platformApi`'s `PLATFORM_API_URL` through as props. Side effect to know: a live check accidentally bumped the `chat-agent-loop`
     pipeline's version v3 → v5 (content reverted byte-for-byte) after `TagEditor` →
     `InlineMenu` (`2522a05a`) and the `CanvasContextMenu` anchor → `--pos-*` (`6986d629`).
     `work-graph/__tests__/computeSession.test.tsx` flakes only under parallel load (3/3 alone) — and — the next campaign,
@@ -719,10 +722,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
       requests `http://localhost:13001/api/activity?limit=20` and renders real rows. No `onError`: the library's
       toast already goes through this app's ToastProvider (a re-export, mounted once in App.tsx), so a second
       would only say it twice.
-    Not adopted, with reasons:
-    - `components/shared/UserPicker.tsx` stays, even after 2.355.0 ported the host's presence-identity
-      handling. The blocker was never the markup — see item 29 for the two context/env splits and the exact
-      props the library needs. Its inline styles are gone meanwhile.
+    Previously not adopted, now closed:
+    - `components/shared/UserPicker.tsx` — **deleted** (`acebe49a`). 2.356.0 added the `presenceUsers`/
+      `idToken`/`searchUsers`/`baseUrl` props the library component needed (see item 29); `ApprovalConfig.tsx`
+      imports the library `UserPicker` directly now.
     - `WorkGraphPanel` needed no change: it renders `WorkGraph`, which routes to `WorkActivityGraph`, which
       already supplies `onViewAsList` to the canvas — the unreadable-zoom hint is wired inside the library.
 47. Deck/meeting/agenda were first-class on the server and invisible in the editor: `nodes/index.ts` had no rows for
@@ -776,8 +779,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     revision" (the artifact pane agrees: "v5 failed · v2 is still available"); (b) the Cloud terminal card is gone from
     frank's view of today ("no terminal card") though it rendered at 04:00; (c) three run cards read "Pipeline run" +
     "<uuid>: claude exited 1: Error: Input must be provided either through stdin…" — real failed runs whose step
-    reached the `claude` CLI with no prompt, titled by raw id. Being traced (status from the run, node
-    absence = ACL / window / DDB, empty-prompt guard + naming).
+    reached the `claude` CLI with no prompt, titled by raw id. Traced and fixed in platform-api: (a) `e07b4b8` —
+    `buildWorkActivity` already took the failure text from the run record but never corrected the node's stale
+    `running` status, so the chip and the banner disagreed; the status/`endedAt` now follow the run. (b) data, not
+    code: the aws-agentcore middleware's in-memory compute registry lost today's terminal registration (a middleware
+    restart), its `authorize` answers 403 `source-missing`, and the platform ACL fails closed — re-running the
+    idempotent seed re-registers it. (c) `05d107e` — `ClaudeCodeLLMClient`/`ClaudeCodeAgentClient` refuse to spawn the
+    CLI on an empty rendered prompt with a clear message; `a3fff22` — a run failing before any step no longer bakes
+    its own uuid into the error, and `runTitle()` falls back to the pipeline's name.
 49. Post-2.353.0 verification of the presentation path (loop 72b7b81c, 09:15, read-only as frank/connor, all
     green): a completed loop's replay shows the deck card inside its step row with a ~590 px slide frame, the pager,
     "Open presentation" → the document route, "Download .pptx" 200, the meeting card and the agenda card listing its
