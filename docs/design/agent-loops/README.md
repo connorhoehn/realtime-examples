@@ -203,6 +203,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   the platform pod on mounted credentials that expire; the honest fallback is by design, the actionable message now
   reaches both paths.
 
+- **00:35, credentials re-extracted:** `POST /api/deck/fixture` from BOTH the Release plan document and the Planning
+  sync recording now answers `source: 'model'`, six slides, both materials cited ("Release Plan" and "Planning Sync"),
+  `warnings: []`. The loop started in the same window died at planning because the planner-error commit landed
+  mid-run (live_update restart); a clean run follows.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
