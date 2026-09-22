@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 11:20: ui-components **2.357.0** (`62bf81a9…`, dist/index.js `6063413bf86ec4af8ec6dbb77b12cc646eef37a3`),
+Pins as of 2026-09-22 11:55: ui-components **2.358.0** (`0e7452d5…`, dist/index.js `004f1d61cf8b9280043dc793d74a16eb5b3f7f16`, dist/graph.js `a93c6a8a…`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth. Bare-control sweep re-confirmed after the
 `UserPicker` deletion: `<button` 0, `<input` 0, `<select` 0, `<textarea` 0 outside tests (comment lines excluded).
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
@@ -111,6 +111,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 
 | Repo | What | Ref |
 | --- | --- | --- |
+| ui-components | 2.358.0 `WorkActivityCanvas`/`WorkGraph` `maxEfforts` (default `WORK_ACTIVITY_DEFAULT_MAX_EFFORTS` = 2, `WORK_ACTIVITY_ALL_EFFORTS` = 0 lifts it, focused effort never dropped); `WorkActivityHeader` "Show N of M activities" Select (`effortCount`/`maxEfforts`/`onMaxEffortsChange`); `limitWorkEfforts` exported on `.` and `./graph` | `0e7452d55970831a62e9a254fb939fa3656db6d6` |
 | ui-components | 2.357.0 `MessageRow` `contentLayout?: 'inline'\|'block'` (`ChatPanel` passes `'block'` for card bodies, fixing collapsed own-message cards); `setApiBaseUrl`/`getApiBaseUrl` root exports; optional identity/presence contexts | `62bf81a90445645659aefdbcce424922eaa941bd` |
 | ui-components | 2.340.0 `ChatLabShell`, `ChatLabPill`, `formatTokens` (root export, xterm lazy) | `ca81e908b7fa129d873483ce739cc826586bc88e` |
 | ui-components | 2.339.0 `ComposerReferences`; 2.338.0 composer `privacy` | `713bc077…`, `76da7fcb…` |
@@ -809,6 +810,16 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     269 px for the doc card when the pre-fix `max-w-[85%]` shrink-to-fit bubble is re-applied in the page. Plain
     own-message text bubbles are untouched (344 px / 306 px, still inline), and frank's view of the same three
     cards is unchanged at 1321 px full width, left-aligned. Console clean; `npm run typecheck` and 896 tests green.
+    (c) SHIPPED and verified live at 11:55 on the 2.358.0 pin (`c4ab2b21`, host): the panel opens on the newest two
+    of Connor's eight parallel efforts — header "Show 2 of 8 activities", footer "Showing 2 of 8 parallel
+    activities · Newest work first", no `panel.max` in the URL. Picking 5 writes `panel.max=5` ("Showing 5 of 8");
+    picking "All 8 activities" writes `panel.max=0`, the footer drops the cap clause ("8 parallel activities") and
+    the canvas falls back to the renderer's own readability banner — which is exactly the state the default of two
+    exists to avoid. A reload of either URL comes back on the same cap. The cap is the panel's, not the renderer's:
+    the host draws this header itself, so it passes `effortCount`/`onMaxEffortsChange` there and hands the canvas
+    the same value controlled; the standalone route carries it unprefixed as `max=<n>`; an unusable value reads as
+    the default rather than refusing the link. Console clean (`error|fail`: none); `npm run typecheck` and 603
+    tests across `src/chat`, `src/work-graph`, `src/components/social` and `src/pages` green, 10 of them new.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
