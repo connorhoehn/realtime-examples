@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { Button, InlineMenu } from '@connorhoehn/ui-components';
 
 interface NodeContextMenuState {
@@ -39,8 +40,8 @@ export default function CanvasContextMenu({
     // positioned panel, so no extra `relative` wrapper is needed.
     <div
       data-testid="canvas-node-context-menu"
-      className="fixed z-50"
-      style={{ top: nodeMenu.y, left: nodeMenu.x }}
+      className="fixed top-[var(--pos-top)] left-[var(--pos-left)] z-50"
+      style={{ '--pos-top': `${nodeMenu.y}px`, '--pos-left': `${nodeMenu.x}px` } as CSSProperties}
     >
       <InlineMenu
         open
