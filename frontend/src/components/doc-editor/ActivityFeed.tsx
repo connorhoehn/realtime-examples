@@ -18,7 +18,7 @@
 // logic here and swapped only the DOM for composites.
 
 import { useState } from 'react';
-import { Avatar, Card, EmptyState, Inline } from '@connorhoehn/ui-components';
+import { Avatar, Button, Card, EmptyState, Inline } from '@connorhoehn/ui-components';
 import type { Participant } from '../../types/document';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
 import { activityPhrase } from '../shared/activityText';
@@ -88,15 +88,17 @@ export default function ActivityFeed({ events, participants }: ActivityFeedProps
 
   return (
     <Card padding="none" className="overflow-hidden" data-testid="doc-activity-feed">
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        fullWidth
         aria-expanded={!collapsed}
         onClick={() => setCollapsed(v => !v)}
-        className="flex w-full items-center justify-between border-b border-border bg-surface-hover px-3 py-2 text-left text-sm font-semibold text-text-secondary"
+        className="justify-between rounded-none border-b border-border bg-surface-hover px-3 py-2 text-left text-sm font-semibold text-text-secondary"
       >
         <span>Activity {events.length > 0 && `(${events.length})`}</span>
         <span className="text-xs font-normal text-text-tertiary">{collapsed ? '▶' : '▼'}</span>
-      </button>
+      </Button>
 
       {!collapsed && (
         <>
