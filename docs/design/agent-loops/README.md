@@ -521,8 +521,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 33. ~~Vendored host pipeline pages in ui-components~~ — removed in 2.348.0 (`a5d03531…`).
 34. ~~Library gaps from the migrations~~ — shipped in 2.349.0 (`1f2b8267…`); the frontend re-pin applying them is
     in progress.
-35. Pre-existing, outside the migrations: in document review mode, Approve / Request changes POST 201 but the
-    `useDocumentReviews` refetch path does not reflect the new review (`DocumentEditorPage.tsx` wiring) — to fix.
+35. ~~Review verdict never showed~~ — closed (`32aeef15`): the page handed `ReviewMode` the CRDT awareness client id
+    as `userId` while the server stamps reviews with the JWT `sub`, so the reviewer's own verdict never matched;
+    now the identity user id.
 36. `Tabs` has no per-item `data-testid`/ref, so pages with e2e specs asserting tab test ids keep hand-built tab bars —
     add `itemTestId`/`data-testid` per item to `Tabs` in ui-components, then migrate the replay page's tab bar.
 37. Pre-existing: the replay page's Executor Log tab crashes with "useEventStreamContext must be used within an
