@@ -58,6 +58,8 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
+Pins as of 2026-09-22 05:45: ui-components **2.353.0** (`a5433198…`, dist/index.js `6a5eb678…`),
+realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth.
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
 missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
 InlineMenu, Tabs testId/stretch, compact BarChart, plain Disclosure, FormField ReactNode hint, InlinePanel ref,
@@ -626,19 +628,49 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     and `Button variant="link"` for text-link actions.
 41. ~~Library gap: `FormField.hint` string-only~~ — closed in ui-components 2.351.0 (`8a71c841`): `ReactNode` hint +
     `hintTestId`.
-45. Library gaps the week's migrations hand-rolled around — SHIPPED as ui-components 2.352.0 (`73b95a49`) and
-    2.353.0 (`a5433198`, dist/index.js `6a5eb678…`): pill `Select`, `Avatar autoContrast`/`showTitle`, `SectionLabel
-    case="sentence"`, `Chip onRemove`, `Tabs data-testid`, `ProgressBar completeTone`/`valueLabel`, round tone
-    `Checkbox`, compact `EmptyState`, `PresentationView` keyboard paging + `maxSlideWidth` 16:9 cap, `TranscriptPanel`
-    tolerating a missing `speakerId`, `ActivityPanel baseUrl`/`fetchActivity` (+ `useTypedDocuments baseUrl`,
-    `setDocumentTypeApiBaseUrl`), `WorkActivityCanvas` fit floor 0.1 vs user floor 0.4 + `onViewAsList` hint, `Drawer
-    docked`, `FileUploadDrop inputTestId`, `ShortcutsHelp sections`, `StepTree renderStepDetail`,
-    `useRetryFromStepIfWired` export. Host re-pin + adoption in progress. Original list: pill-shaped tone-coloured `Select`
-    (TaskItemRow status/priority), `Avatar` foreground contrast on light fills + `title` opt-out, sentence-case
-    `SectionLabel` (ApprovalConfig "If timeout"), `Chip onRemove` (approver chips), `Tabs` container test id (replay
-    tab wrapper), `ProgressBar completeTone` + label slot (checklist), round tone `Checkbox` (tasks reader), compact
-    `EmptyState`. Adoption pass after the pin: TaskItemRow, TasksReaderRenderer, ChecklistReaderRenderer,
-    ApprovalConfig, PipelineRunReplayPage.
+45. ~~Library gaps the week's migrations hand-rolled around~~ — CLOSED. Shipped as ui-components 2.352.0
+    (`73b95a49`) and 2.353.0 (`a5433198`, dist/index.js `6a5eb678…`), and the host re-pinned onto 2.353.0 and
+    adopted them (`a5953d07` … `e80e58a1`, `tsc -b --force` clean, `npx vitest run` green, live check
+    `PROBLEMS []`):
+    - `TaskItemRow` — status/priority pills onto `Select variant="pill" tone`, which also retired the file's
+      last inline style (a background-image data-URI chevron); assignee badge onto `Avatar autoContrast`
+      + `showTitle={false}` (`3d23a7fe`).
+    - `TasksReaderRenderer` — the round tone toggle onto `Checkbox shape="round" tone`, so it is a real
+      `<input type="checkbox">` again (focus, space-to-toggle, labels); assignee onto `Avatar autoContrast`
+      (`c9e64287`).
+    - `ApprovalConfig` — approver chips onto `Chip onRemove`/`removeLabel`/`removeTestId`; "If timeout" onto
+      `SectionLabel case="sentence"` (`15470c16`).
+    - `PipelineRunReplayPage` — `Tabs data-testid="run-replay-tabs"` on the tablist (the wrapper `Stack` that
+      existed only to carry that id is gone); the deck/meeting/agenda cards moved out of the run-level
+      `RunArtifactCards` section and into `StepTree renderStepDetail(step, stepId)`, so each card sits in the
+      row of the step that made it (the module is now `RunArtifactStepCard`); the deck/meeting/agenda node
+      faces onto `useRetryFromStepIfWired`, so a failed node no longer draws a Retry pill backed by a no-op
+      (`04079934`).
+    - `ChecklistReaderRenderer` — `ProgressBar completeTone="success"` + `valueLabel`, which replaced the
+      hand-written done-count/percent row; "No items." onto `EmptyState density="compact"` (`052f3353`).
+    - `FileUploadEditorRenderer` — the `<label>` + hidden input onto `FileUploadDrop inputTestId`, keeping
+      `newSectionTypes.test.tsx` green and gaining drag-and-drop (`5df06344`).
+    - `ShortcutsHelp` — the local overlay onto the library's with `sections`; all that remains in the host
+      file is this app's own bindings (`6d8d6586`).
+    - `MyMentionsPanel` / `DocumentChatPanel` — the docked branches onto `Drawer docked` (`c62875df`).
+    - `DeckOutputCard` — `PresentationView maxSlideWidth={720}`, so the slide frame stops letterboxing in a
+      wide run card (`e80e58a1`).
+    Not adopted, with reasons:
+    - `components/ui/Panel.tsx` stays. Its FLOATING form is a portalled fixed panel with deliberately no
+      backdrop, no focus trap and no `role="dialog"`, and both consumers' bodies already open with their own
+      header (`PanelHeader`, `ChannelHeader`). The library's floating `Drawer` always draws its own header +
+      close — the `hasHeader` guard is on the docked branch only — so adopting it there would mean two
+      competing close buttons, and `e2e/sidebar-panels.spec.ts` keys on Panel's fixed div and its
+      `aria-label="Close panel"` (Drawer renders "Close"). Needs the docked branch's `hasHeader` guard
+      extended to the floating one, plus a settable close label.
+    - `components/ActivityPanel.tsx` stays. The prop shape does match, but the library's own `ActivityPanel`
+      renders raw `<div>`s and a hand-styled Retry button where the host copy is already on `Card`,
+      `LoadingState`, `ErrorState`, `EmptyState` and `StatusDot` — adopting it would be a step BACKWARD on
+      the composite rule — and the host copy also toasts on a hydrate failure, which the library's does not.
+      The `baseUrl` bug 2.352.0 fixes is a library-build-time `import.meta.env` substitution the host copy is
+      structurally immune to, since it reads its own env.
+    - `WorkGraphPanel` needed no change: it renders `WorkGraph`, which routes to `WorkActivityGraph`, which
+      already supplies `onViewAsList` to the canvas — the unreadable-zoom hint is wired inside the library.
 47. Deck/meeting/agenda were first-class on the server and invisible in the editor: `nodes/index.ts` had no rows for
     them, so `rfTypeFor` mapped all three onto `ServerStepNode` — a bare kind string on the canvas, "kind + retries"
     in the config rail, and raw JSON as the only record of what a run produced. Closed (`683528fc`, `f6ca6219`,
