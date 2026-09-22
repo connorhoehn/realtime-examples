@@ -615,7 +615,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     was ui-components' `TranscriptPanel` hashing `segment.speakerId.length` for its colour dot on a segment without a
     `speakerId`; the host backfills from `speakerLabel` (+ a regression test), and the library helper is being made
     tolerant in 2.352.0. The same commit makes `view-document` drilldowns refuse a path without a document id and carry
-    the tab's `?as=`; the root cause of the bare `/documents` path (which node, which platform branch) is being traced.
+    the tab's `?as=`. Root cause of (b) found and closed in platform-api `f2842a3`: the exchange adapter
+    (`work-graph/runtime.ts` ~584) split a `change` node's `documentId:revisionId` on the last colon without guarding
+    the empty-prefix case and answered `allow` + `/documents/`, which the host's document route collapsed to the
+    explorer; it now denies (honest 404 → toast). Today's rows resolve correctly — the bug needs a stale `change` node
+    whose resourceId lost its document prefix. Test added. The save live-restarted the platform pod (~08:59).
     (e) closed by `f20b5653`: the editor's source search only ever queried documents; it now merges `useDeckRecordings`
     (the recording lists under its participants' names — the seed's "Planning sync" label lives only on the work-graph
     node). (d) could not be reproduced after a clean Vite restart: `vite.config.ts` already dedupes `yjs`/`y-protocols`
