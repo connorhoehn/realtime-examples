@@ -88,6 +88,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | effort membership follows the source-written containment (`runId::stepId`), so a run's steps, workspace and produced artifact frame together even when the queue projects a step before its run; a settled run settles its steps (no lease, no operation; 0-iteration steps claim none) | `8a497cb` |
 | platform-api | deck source `kind` from what the handler knows (transcript ids from the reader/fixture, never id spelling); planner prompt requires every provided material to be cited, `warnings[]` "<material> was provided but not cited" on fixture/preview; loop planner retries once after a silent CLI exit, stderr drained and carried on the error | `c8ae95e`, `7f4a763` |
 | platform-api | one run node per loop: the accept-time row that points at the executor run no longer projects as a run of its own; a loop whose planner never answered is named from its kept definition snapshot (existing twins age out with the day partition — the pipeline source has no delete lifecycle) | `1468844` |
+| platform-api | outbox drainer pages with `ExclusiveStartKey` — the old `Limit + status filter` scan examined only the first 25 rows in table order, so once a batch of kept terminal rows sat ahead, every poll came back empty and lifecycle rows stayed `UNPROCESSED` silently (335 rows found in `social-outbox`) | `af3cdb4` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -269,8 +270,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     record was refused as `invalid-payload` while the producer logged clean publishes (now `::`, `90f2778`); and
     membership followed cross-source edges that were dropped when a step projected before its run (now by
     containment, `8a497cb`). Denials name source and field; settled runs and steps hold no lease.
-18. A loop's lifecycle rows did not reach the projection after the pod took live-update restarts mid-window
-    (announce logged, no denials, three publishes) — outbox durability across restarts under investigation.
+18. ~~Lifecycle rows not reaching the projection~~ — not the restarts: the outbox drainer's `Limit`+filter scan
+    starved once terminal rows filled the first page; fixed `af3cdb4` (pages until the batch fills). This also
+    explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. One loop projects as two run nodes/efforts ("Agent loop · <instruction>" and the bare instruction) with the
     steps and artifact framed under one of them — the loop id vs executor run id, or the accept-time row vs the
     announce, are being projected as two resources (in progress).
