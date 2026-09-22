@@ -536,7 +536,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 95 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+29. Legacy pages carry ~95 inline styles (was 1,155; the tail sweep is closing the rest) and — the next campaign,
+    started 07:05 — 90 bare `<button>`, 28 `<input>`, 6 `<select>`, 5 `<textarea>` outside tests (worst:
+    `PipelineEditorPage.tsx` 20, `ContextInspector.tsx` 11, `CanvasContextMenu.tsx` 4, `IncomingCallToast.tsx` 4) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
     `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`),
