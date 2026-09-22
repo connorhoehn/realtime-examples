@@ -357,6 +357,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   `deck:s2` rendered `9c47c93d… v1` (4 slides) — and the summary enumerates the real nodes. The produced deck is a
   `document` node in frank's graph; the created room does not yet appear as a `meeting` node (being traced).
 
+- **Nineteenth run (08:10, image with `12cfa77`/`bbf993c`):** every kind ran and completed — draft agenda →
+  `agenda:write` (a real page), `meeting:create` (a real room with `startsAt`), draft slides → `deck` (v1, 4 slides) —
+  and the effort frames them; two defects found: the deck step rendered onto the agenda page's document id instead of
+  a fresh presentation row (open item 27), and the created room still does not appear as a `meeting` node (item 6
+  reopened for the read path).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -414,6 +420,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 26. ~~Meeting step failed silently / summary listed plan ids~~ — the loop context lacked `organizationId`
     (`81af68e`: carried now, honest fallbacks) and the summary now enumerates the generated nodes with errors
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
+27. `deck:` wrote its revision onto the agenda page's document id when the loop context carried one — must create a
+    fresh presentation row and cite the page (in progress).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
