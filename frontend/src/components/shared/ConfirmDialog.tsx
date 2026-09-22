@@ -1,4 +1,4 @@
-import Modal from './Modal';
+import { Modal } from '@connorhoehn/ui-components';
 import { colors } from '../../constants/styles';
 
 export interface ConfirmDialogProps {

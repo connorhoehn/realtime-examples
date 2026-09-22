@@ -25,6 +25,7 @@ import {
   FormField,
   InlineAlert,
   LogStream,
+  Modal,
   NumberInput,
   Select,
   Stack,
@@ -32,7 +33,6 @@ import {
   type LogLine,
   type SelectOption,
 } from '@connorhoehn/ui-components';
-import Modal from '../../shared/Modal';
 import { useToast } from '../../shared/ToastProvider';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import type { GatewayMessage } from '../../../types/gateway';

@@ -31,6 +31,7 @@ import {
   IconButton,
   InlineMenu,
   Inline,
+  Modal,
   SectionLabel,
   Stack,
   StatusPill,
@@ -101,7 +102,6 @@ import type {
   ValidationIssue,
 } from '../../types/pipeline';
 import { downloadJSON } from './utils/fileUtils';
-import Modal from '../shared/Modal';
 
 // ---------------------------------------------------------------------------
 // Small helpers

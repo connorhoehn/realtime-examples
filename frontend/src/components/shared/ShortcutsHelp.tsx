@@ -3,9 +3,17 @@
 // Global keyboard-shortcut help overlay. Opens when the user presses `?`
 // (shift+/) anywhere outside a text input. Sections mirror the shortcut map
 // in PIPELINES_PLAN.md §18.13.
+//
+// ui-components ships its own `ShortcutsHelp` (same open/onClose shape, same
+// section-list idea), but it takes no content prop — its rows are baked in
+// and have drifted from this app's actual bindings (its "List view" section
+// documents different shortcuts than PipelinesListPage implements, and it's
+// missing the call/transcribe rows below). Swapping to it would silently
+// change what users are told their keys do, so this stays local; only the
+// markup is migrated onto library composites (Modal, SectionLabel, Chip,
+// Stack, Button) to drop the inline styles.
 
-import type { CSSProperties } from 'react';
-import Modal from './Modal';
+import { Button, Chip, Modal, SectionLabel, Stack } from '@connorhoehn/ui-components';
 
 export interface ShortcutsHelpProps {
   open: boolean;
@@ -89,59 +97,6 @@ const SECTIONS: Section[] = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// Styles (inline, matching app conventions)
-// ---------------------------------------------------------------------------
-
-const sectionHeadingStyle: CSSProperties = {
-  fontSize: 12,
-  fontWeight: 700,
-  color: 'var(--color-text-primary, #0f172a)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.05em',
-  margin: '16px 0 6px',
-  paddingTop: 6,
-  borderTop: '1px solid var(--color-border-subtle, #f1f5f9)',
-};
-
-const firstSectionHeadingStyle: CSSProperties = {
-  ...sectionHeadingStyle,
-  marginTop: 0,
-  paddingTop: 0,
-  borderTop: 'none',
-};
-
-const rowStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'baseline',
-  justifyContent: 'space-between',
-  padding: '4px 0',
-  fontSize: 13,
-  gap: 16,
-};
-
-const keyStyle: CSSProperties = {
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-  color: 'var(--color-text-primary, #0f172a)',
-  background: 'var(--color-surface-hover, #f1f5f9)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 4,
-  padding: '2px 6px',
-  fontSize: 12,
-  whiteSpace: 'nowrap',
-  flexShrink: 0,
-};
-
-const actionStyle: CSSProperties = {
-  color: 'var(--color-text-secondary, #64748b)',
-  textAlign: 'right',
-  flex: 1,
-};
-
-// ---------------------------------------------------------------------------
-// Component
-// ---------------------------------------------------------------------------
-
 export default function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
   return (
     <Modal
@@ -149,46 +104,49 @@ export default function ShortcutsHelp({ open, onClose }: ShortcutsHelpProps) {
       onClose={onClose}
       title="Keyboard shortcuts"
       maxWidth={560}
-      cardStyle={{ maxHeight: '85vh', display: 'flex', flexDirection: 'column' }}
+      cardClassName="flex max-h-[85vh] flex-col"
       rawChildren
     >
-      <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)', marginBottom: 10 }}>
+      <div className="mb-2.5 text-base font-semibold text-text-primary">
         Keyboard shortcuts
       </div>
-      <div style={{ overflowY: 'auto', paddingRight: 4 }}>
-        {SECTIONS.map((section, sectionIdx) => (
-          <div key={section.title}>
-            <div style={sectionIdx === 0 ? firstSectionHeadingStyle : sectionHeadingStyle}>
-              {section.title}
+      <div className="overflow-y-auto pr-1">
+        <Stack gap="none">
+          {SECTIONS.map((section, sectionIdx) => (
+            <div
+              key={section.title}
+              className={
+                sectionIdx === 0
+                  ? undefined
+                  : 'mt-4 border-t border-border-subtle pt-1.5'
+              }
+            >
+              <SectionLabel as="div" className="mb-1.5">
+                {section.title}
+              </SectionLabel>
+              <div>
+                {section.rows.map((row, rowIdx) => (
+                  <div
+                    key={`${section.title}-${rowIdx}`}
+                    className="flex items-baseline justify-between gap-4 py-1 text-[13px]"
+                  >
+                    <Chip mono size="sm" className="shrink-0 whitespace-nowrap">
+                      {row.keys}
+                    </Chip>
+                    <span className="flex-1 text-right text-text-secondary">
+                      {row.action}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
-            <div>
-              {section.rows.map((row, rowIdx) => (
-                <div key={`${section.title}-${rowIdx}`} style={rowStyle}>
-                  <span style={keyStyle}>{row.keys}</span>
-                  <span style={actionStyle}>{row.action}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ))}
+          ))}
+        </Stack>
       </div>
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 18 }}>
-        <button
-          onClick={onClose}
-          style={{
-            padding: '6px 14px',
-            fontSize: 13,
-            fontWeight: 600,
-            border: '1px solid var(--color-border, #e2e8f0)',
-            borderRadius: 6,
-            background: 'var(--color-surface, #fff)',
-            color: 'var(--color-text-primary, #374151)',
-            cursor: 'pointer',
-            fontFamily: 'inherit',
-          }}
-        >
+      <div className="mt-[18px] flex justify-end">
+        <Button variant="secondary" size="sm" onClick={onClose}>
           Close
-        </button>
+        </Button>
       </div>
     </Modal>
   );
