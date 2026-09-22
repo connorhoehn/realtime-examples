@@ -470,8 +470,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
 29. Legacy pages carry 1,155 inline styles (pipelines editor/runs/diff/compare, doc-editor ReviewMode, …) against the
     global no-hand-rolling rule — migrating file by file, starting with `PipelineRunsPanel.tsx` (in progress).
-30. The compute-pane derivation asks `/api/agent-loops/:runId` for every run node, including seeded pipeline runs
-    that are not loops (404 in the console) — gate on the loop provenance the platform returns (in progress).
+30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
+    the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
+    render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
+    is by design (`.env`), which is why forward flaps show as browser connection errors.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
