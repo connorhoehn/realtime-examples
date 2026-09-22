@@ -11,8 +11,24 @@
 // model config to produce real per-model USD totals.
 
 import { useEffect, useMemo, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { MouseEvent } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router';
+import {
+  Card,
+  EmptyState,
+  KPIGrid,
+  LoadingState,
+  PageHeader,
+  SectionLabel,
+  SegmentedControl,
+  StatCard,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+} from '@connorhoehn/ui-components';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
@@ -23,8 +39,6 @@ import {
   dailyCostTrend,
   type NodeCostRow,
 } from './cost/llmPricing';
-import EmptyState from '../shared/EmptyState';
-import SkeletonCard from '../shared/SkeletonCard';
 import { BarChart, LineChart, type LineSeries } from '../shared/Chart';
 import { colors } from '../../constants/styles';
 import type { PipelineDefinition, PipelineRun, StepExecution } from '../../types/pipeline';
@@ -213,13 +227,13 @@ function aggregate(runs: PipelineRun[], models: Map<string, string>): Stats {
 }
 
 // ---------------------------------------------------------------------------
-// Success-rate color ramp (≥90 green, ≥70 amber, else red)
+// Success-rate token class (≥90 success, ≥70 warning, else danger)
 // ---------------------------------------------------------------------------
 
-function successRateColor(pct: number): string {
-  if (pct >= 90) return colors.state.completed;
-  if (pct >= 70) return colors.state.awaiting;
-  return colors.state.failed;
+function successRateColorClass(pct: number): string {
+  if (pct >= 90) return 'text-success-fg';
+  if (pct >= 70) return 'text-warning-fg';
+  return 'text-danger-fg';
 }
 
 // ---------------------------------------------------------------------------
@@ -287,57 +301,16 @@ function buildTokenSeries(runs: PipelineRun[]): LineSeries[] {
 }
 
 // ---------------------------------------------------------------------------
-// Shared styles
-// ---------------------------------------------------------------------------
-
-const cardStyle: CSSProperties = {
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  padding: 16,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  minWidth: 0,
-};
-
-const cardLabelStyle: CSSProperties = {
-  fontSize: 11,
-  fontWeight: 600,
-  color: colors.textSecondary,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-};
-
-const cardValueStyle: CSSProperties = {
-  fontSize: 22,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  fontFamily: 'monospace',
-};
-
-const cardSubStyle: CSSProperties = {
-  fontSize: 12,
-  color: colors.textTertiary,
-  fontFamily: 'monospace',
-};
-
-const chartCardStyle: CSSProperties = {
-  ...cardStyle,
-  gap: 8,
-};
-
-const chartTitleStyle: CSSProperties = {
-  fontSize: 13,
-  fontWeight: 600,
-  color: colors.textPrimary,
-};
-
-// ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 type RangeSel = '10' | '50' | 'all';
+
+const RANGE_OPTIONS: Array<{ label: string; value: RangeSel }> = [
+  { label: 'Last 10', value: '10' },
+  { label: 'Last 50', value: '50' },
+  { label: 'All', value: 'all' },
+];
 
 const MAX_RUNS_PER_PIPELINE = Number(import.meta.env.VITE_MAX_RUNS_PER_PIPELINE) || 20;
 
@@ -428,17 +401,28 @@ export default function PipelineStatsPage() {
   );
 
   if (!pipelineId) return <Navigate to="/pipelines" replace />;
+
+  const back = pipelineId
+    ? {
+        label: def?.name ?? 'Pipeline',
+        to: `/pipelines/${pipelineId}`,
+        onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+          e.preventDefault();
+          navigate(`/pipelines/${pipelineId}`);
+        },
+      }
+    : undefined;
+
   if (loadState === 'loading') {
     return (
-      <div style={{ padding: 32 }} data-testid="pipeline-stats-loading">
-        <SkeletonCard height={32} />
-        <SkeletonCard height={48} />
+      <div className="p-8" data-testid="pipeline-stats-loading">
+        <LoadingState label="Loading execution stats…" />
       </div>
     );
   }
   if (!def) {
     return (
-      <div style={{ padding: 32 }}>
+      <div className="p-8">
         <EmptyState
           icon="🔍"
           title="Pipeline not found"
@@ -453,54 +437,22 @@ export default function PipelineStatsPage() {
   const hasRuns = visibleRuns.length > 0;
 
   return (
-    <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className="flex flex-col gap-4 p-6">
       {/* ─ Top bar ────────────────────────────────────────────────────────── */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          onClick={() => navigate(`/pipelines/${pipelineId}`)}
-          style={{
-            background: 'none',
-            border: 'none',
-            color: colors.primary,
-            cursor: 'pointer',
-            fontSize: 13,
-            padding: 0,
-          }}
-        >
-          ← {def.name}
-        </button>
-        <span style={{ color: colors.textTertiary }}>/</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-          Execution stats
-        </span>
-
-        <div
-          style={{ marginLeft: 'auto', display: 'flex', gap: 6 }}
-          data-testid="stats-range"
-        >
-          {(['10', '50', 'all'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setRange(r)}
-              style={{
-                padding: '4px 10px',
-                fontSize: 12,
-                fontWeight: 500,
-                border: `1px solid ${range === r ? colors.primary : colors.border}`,
-                background: range === r ? colors.primary : colors.surface,
-                color: range === r ? '#fff' : colors.textSecondary,
-                borderRadius: 4,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              {r === 'all' ? 'All' : `Last ${r}`}
-            </button>
-          ))}
-        </div>
-      </div>
+      <PageHeader
+        title="Execution stats"
+        back={back}
+        actions={
+          <SegmentedControl
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={(v) => setRange(v as RangeSel)}
+            size="sm"
+            aria-label="Runs range"
+            data-testid="stats-range"
+          />
+        }
+      />
 
       {/* ─ Empty state ────────────────────────────────────────────────────── */}
       {!hasRuns ? (
@@ -512,69 +464,45 @@ export default function PipelineStatsPage() {
       ) : (
         <>
           {/* ─ KPI row ───────────────────────────────────────────────────── */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-              gap: 12,
-            }}
-            data-testid="stats-kpis"
-          >
-            <div style={cardStyle}>
-              <div style={cardLabelStyle}>Success rate</div>
-              <div
-                style={{ ...cardValueStyle, color: successRateColor(stats.successRatePct) }}
-                data-testid="stats-success-rate"
-              >
-                {stats.completedCount}/{stats.totalCount} ({stats.successRatePct}%)
-              </div>
-              <div style={cardSubStyle}>
-                {stats.failedCount} failed · {stats.cancelledCount} cancelled
-              </div>
-            </div>
+          <KPIGrid columns={4} data-testid="stats-kpis">
+            <StatCard
+              label="Success rate"
+              value={
+                <span
+                  className={successRateColorClass(stats.successRatePct)}
+                  data-testid="stats-success-rate"
+                >
+                  {stats.completedCount}/{stats.totalCount} ({stats.successRatePct}%)
+                </span>
+              }
+              hint={`${stats.failedCount} failed · ${stats.cancelledCount} cancelled`}
+            />
 
-            <div style={cardStyle}>
-              <div style={cardLabelStyle}>Median duration</div>
-              <div style={cardValueStyle}>{formatDuration(stats.medianMs)}</div>
-              <div style={cardSubStyle}>p95 · {formatDuration(stats.p95Ms)}</div>
-            </div>
+            <StatCard
+              label="Median duration"
+              value={formatDuration(stats.medianMs)}
+              hint={`p95 · ${formatDuration(stats.p95Ms)}`}
+            />
 
-            <div style={cardStyle}>
-              <div style={cardLabelStyle}>Total tokens</div>
-              <div style={cardValueStyle}>
-                {stats.tokensIn.toLocaleString()} → {stats.tokensOut.toLocaleString()}
-              </div>
-              <div style={cardSubStyle}>
-                {stats.tokensPerRun.toLocaleString()} avg per run
-              </div>
-            </div>
+            <StatCard
+              label="Total tokens"
+              value={`${stats.tokensIn.toLocaleString()} → ${stats.tokensOut.toLocaleString()}`}
+              hint={`${stats.tokensPerRun.toLocaleString()} avg per run`}
+            />
 
-            <div style={cardStyle}>
-              <div style={cardLabelStyle}>Total cost</div>
-              <div style={cardValueStyle}>{formatMoney(stats.totalCost)}</div>
-              <div style={cardSubStyle}>{formatMoney(stats.costPerRun)} avg per run</div>
-            </div>
-          </div>
+            <StatCard
+              label="Total cost"
+              value={formatMoney(stats.totalCost)}
+              hint={`${formatMoney(stats.costPerRun)} avg per run`}
+            />
+          </KPIGrid>
 
           {/* ─ Cost charts row ───────────────────────────────────────────── */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-              gap: 12,
-            }}
-            data-testid="stats-cost-row"
-          >
-            <div style={chartCardStyle} data-testid="stats-cost-by-node">
-              <div style={chartTitleStyle}>Cost by node</div>
+          <KPIGrid columns={2} data-testid="stats-cost-row">
+            <Card padding="sm" className="flex flex-col gap-2" data-testid="stats-cost-by-node">
+              <SectionLabel as="div">Cost by node</SectionLabel>
               {nodeCostRows.length === 0 ? (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: colors.textTertiary,
-                    padding: '8px 0',
-                  }}
-                >
+                <div className="py-2 text-xs text-text-tertiary">
                   No per-node cost data in this range.
                 </div>
               ) : (
@@ -590,10 +518,10 @@ export default function PipelineStatsPage() {
                   yFormat={formatUsdAxis}
                 />
               )}
-            </div>
+            </Card>
 
-            <div style={chartCardStyle} data-testid="stats-cost-trend-30d">
-              <div style={chartTitleStyle}>30-day spend trend</div>
+            <Card padding="sm" className="flex flex-col gap-2" data-testid="stats-cost-trend-30d">
+              <SectionLabel as="div">30-day spend trend</SectionLabel>
               <LineChart
                 series={trendSeries}
                 height={200}
@@ -605,131 +533,87 @@ export default function PipelineStatsPage() {
                 }
                 yFormat={formatUsdAxis}
               />
-            </div>
-          </div>
+            </Card>
+          </KPIGrid>
 
           {/* ─ Charts grid ───────────────────────────────────────────────── */}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))',
-              gap: 12,
-            }}
-          >
-            <div style={chartCardStyle}>
-              <div style={chartTitleStyle}>Runs over time (cumulative)</div>
+          <KPIGrid columns={2}>
+            <Card padding="sm" className="flex flex-col gap-2">
+              <SectionLabel as="div">Runs over time (cumulative)</SectionLabel>
               <LineChart
                 series={buildRunsOverTime(visibleRuns)}
                 height={180}
                 xFormat={(v) => new Date(Number(v)).toLocaleDateString()}
               />
-            </div>
+            </Card>
 
-            <div style={chartCardStyle}>
-              <div style={chartTitleStyle}>Duration over time</div>
+            <Card padding="sm" className="flex flex-col gap-2">
+              <SectionLabel as="div">Duration over time</SectionLabel>
               <LineChart
                 series={buildDurationSeries(visibleRuns, stats.medianMs)}
                 height={180}
                 xFormat={(v) => new Date(Number(v)).toLocaleDateString()}
                 yFormat={(v) => formatDuration(v)}
               />
-            </div>
+            </Card>
 
-            <div style={chartCardStyle}>
-              <div style={chartTitleStyle}>Token usage over time</div>
+            <Card padding="sm" className="flex flex-col gap-2">
+              <SectionLabel as="div">Token usage over time</SectionLabel>
               <LineChart
                 series={buildTokenSeries(visibleRuns)}
                 height={180}
                 xFormat={(v) => new Date(Number(v)).toLocaleDateString()}
                 yFormat={(v) => v.toLocaleString()}
               />
-            </div>
+            </Card>
 
             {/* ─ Failure breakdown ─────────────────────────────────────── */}
-            <div style={chartCardStyle} data-testid="stats-failure-breakdown">
-              <div style={chartTitleStyle}>Failure breakdown (top 5)</div>
+            <Card padding="sm" className="flex flex-col gap-2" data-testid="stats-failure-breakdown">
+              <SectionLabel as="div">Failure breakdown (top 5)</SectionLabel>
               {stats.failureBreakdown.length === 0 ? (
-                <div style={{ fontSize: 12, color: colors.textTertiary, padding: '8px 0' }}>
-                  No failures in this range.
-                </div>
+                <div className="py-2 text-xs text-text-tertiary">No failures in this range.</div>
               ) : (
-                <table
-                  style={{
-                    width: '100%',
-                    borderCollapse: 'collapse',
-                    fontSize: 12,
-                  }}
-                >
-                  <thead>
-                    <tr style={{ textAlign: 'left' }}>
+                <Table>
+                  <TableHead>
+                    <TableRow>
                       {['Error', 'Count', 'Last seen', 'Example'].map((h) => (
-                        <th
-                          key={h}
-                          style={{
-                            padding: '6px 8px',
-                            fontSize: 10,
-                            fontWeight: 600,
-                            color: colors.textSecondary,
-                            textTransform: 'uppercase',
-                            letterSpacing: '0.04em',
-                            borderBottom: `1px solid ${colors.border}`,
-                          }}
-                        >
+                        <TableTh key={h} className="px-2 py-1.5">
                           {h}
-                        </th>
+                        </TableTh>
                       ))}
-                    </tr>
-                  </thead>
-                  <tbody>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
                     {stats.failureBreakdown.map((row) => (
-                      <tr key={row.key} style={{ borderBottom: `1px solid ${colors.border}` }}>
-                        <td
-                          style={{
-                            padding: '6px 8px',
-                            color: colors.textPrimary,
-                            maxWidth: 240,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
+                      <TableRow key={row.key}>
+                        <TableTd
+                          className="max-w-[240px] overflow-hidden text-ellipsis whitespace-nowrap px-2 py-1.5"
                           title={row.key}
                         >
                           {row.key}
-                        </td>
-                        <td
-                          style={{ padding: '6px 8px', fontFamily: 'monospace', color: colors.textPrimary }}
-                        >
-                          {row.count}
-                        </td>
-                        <td style={{ padding: '6px 8px', color: colors.textSecondary }}>
+                        </TableTd>
+                        <TableTd className="px-2 py-1.5 font-mono">{row.count}</TableTd>
+                        <TableTd className="px-2 py-1.5 text-text-secondary">
                           {relativeTime(row.lastSeenAt)}
-                        </td>
-                        <td style={{ padding: '6px 8px' }}>
+                        </TableTd>
+                        <TableTd className="px-2 py-1.5">
                           <button
                             type="button"
                             onClick={() =>
                               navigate(`/pipelines/${pipelineId}/runs/${row.exampleRunId}`)
                             }
-                            style={{
-                              background: 'none',
-                              border: 'none',
-                              color: colors.primary,
-                              cursor: 'pointer',
-                              fontSize: 12,
-                              fontFamily: 'monospace',
-                              padding: 0,
-                            }}
+                            className="cursor-pointer border-none bg-transparent p-0 font-mono text-xs text-primary"
                           >
                             {shortRunId(row.exampleRunId)} →
                           </button>
-                        </td>
-                      </tr>
+                        </TableTd>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               )}
-            </div>
-          </div>
+            </Card>
+          </KPIGrid>
         </>
       )}
     </div>
