@@ -345,8 +345,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     progress, consumer side).
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
-23. ~~Seeded slides without inline `svg`~~ — a platform restart mid-`--force`; the seed retries and self-heals
-    (`d176d2d9`), verified 200 on `…v2.title-slide`.
+23. Seeded slides DO carry inline `svg` (row read 05:05: v1 6/6, v2 7/7), yet the work-graph preview route 404s per
+    slide once the blob copies vanish — `activityReader.revisionPreview` reads the blob by asset key and never the
+    inline `svg`; it must go through the store's row-first `slidePreview` (in progress). This is why the pane's slide
+    preview came and went with pod replacements all night.
 22. ~~Ellipse preview frame / dark demo theme~~ — ui-components 2.346.0 (`0a19407a…`, frontend re-pin in round 5) and
     the `product`-theme seed (`5eda7228`).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
