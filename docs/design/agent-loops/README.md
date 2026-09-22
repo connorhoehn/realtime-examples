@@ -95,6 +95,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | one run node per loop: the accept-time row that points at the executor run no longer projects as a run of its own; a loop whose planner never answered is named from its kept definition snapshot (existing twins age out with the day partition — the pipeline source has no delete lifecycle) | `1468844` |
 | platform-api | outbox drainer pages with `ExclusiveStartKey` — the old `Limit + status filter` scan examined only the first 25 rows in table order, so once a batch of kept terminal rows sat ahead, every poll came back empty and lifecycle rows stayed `UNPROCESSED` silently (335 rows found in `social-outbox`) | `af3cdb4` |
 | platform-api | a merged effort is named by its run node (earliest run only as fallback); nodes reached from exactly one effort by a source-declared relationship join it — the produced deck, its revision, the devbox workspace | `0b280f2` |
+| platform-api | the devbox workspace node was projected but denied by the pipeline ACL (a bare session id matched no run); now addressed `runId::sessionId`, one per run, shared by its steps | `465852b` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -297,8 +298,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
-19. The pipeline source declares the produced presentation (`artifactRefs`) and the devbox workspace but projects no
-    `document` / `terminal` node for them, so the deck and the workspace cannot join the loop's effort (in progress).
+19. The devbox workspace `terminal` node is fixed (`465852b`). The produced presentation still has no `document` node:
+    a pipeline-sourced document would be a second identity, so platform-api is being admitted as the
+    `work-graph.document.lifecycle.v1` producer for presentation rows it writes (realtime-modules bump + re-pins, in
+    progress).
 16. Blob volume: the pod writes deck/pptx files to `/var/lib/pipeline-images` (40 files incl. `deck-37746d8b…-v1-*.svg`,
     `VolumeImageBlobStore`), and k8s reports the hostPath as the Mac's `.tilt-pipeline-images`, yet that Mac directory
     holds none of them (only June images) — under colima/virtiofs the hostPath resolves inside the VM, so the bytes are
