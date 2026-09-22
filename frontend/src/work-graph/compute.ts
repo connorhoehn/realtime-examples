@@ -66,11 +66,39 @@ export function isComputeNode(node: ViewerWorkNode | undefined): boolean {
  * shape yields null rather than a best guess at which segment is the run.
  */
 export function agentLoopRunIdFromPath(path: string): string | null {
+  return agentLoopRouteFromPath(path)?.runId ?? null;
+}
+
+/**
+ * The pipeline id inside that same authorized route, mirroring platform-api's
+ * `src/chat/agentLoopPlanner.ts::CHAT_AGENT_LOOP_PIPELINE_ID`.
+ *
+ * A pipeline run node's `view-run` exchange always resolves to
+ * `/pipelines/<pipelineId>/runs/<runId>` — `DynamoSourceActionAdapter`
+ * (platform-api `src/work-graph/runtime.ts`) reads the run's own row and
+ * refuses the exchange when it has no `pipelineId`, so this is the run's real
+ * pipeline, not a guess from the node's title or kind.
+ */
+export const CHAT_AGENT_LOOP_PIPELINE_ID = 'chat-agent-loop';
+
+/**
+ * Whether the authorized run route names an agent-loop run — the only kind
+ * `GET /api/agent-loops/:runId` has anything to say about. A seeded pipeline
+ * run (for example the "Generate presentation" run) resolves to a route just
+ * as authoritatively, with a different pipeline id, and must render its
+ * ordinary run pane instead of a 404 against the agent-loops API.
+ */
+export function isAgentLoopRoute(path: string): boolean {
+  return agentLoopRouteFromPath(path)?.pipelineId === CHAT_AGENT_LOOP_PIPELINE_ID;
+}
+
+function agentLoopRouteFromPath(path: string): { pipelineId: string; runId: string } | null {
   const match = /^\/pipelines\/([^/]+)\/runs\/([^/?#]+)$/.exec(path);
   if (!match) return null;
   try {
+    const pipelineId = decodeURIComponent(match[1]);
     const runId = decodeURIComponent(match[2]);
-    return runId.length > 0 ? runId : null;
+    return pipelineId.length > 0 && runId.length > 0 ? { pipelineId, runId } : null;
   } catch {
     return null;
   }

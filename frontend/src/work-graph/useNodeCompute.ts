@@ -26,6 +26,7 @@ import {
   agentLoopRunIdFromPath,
   agentLoopRunPath,
   buildWorkComputeDetail,
+  isAgentLoopRoute,
   isComputeNode,
   type WorkComputeDetail,
 } from './compute';
@@ -84,7 +85,14 @@ export function useNodeCompute({
           target: { kind: 'node', id: nodeId },
           capability: 'view-run',
         });
-        if (action.kind === 'route') found = agentLoopRunIdFromPath(action.path);
+        // The route is authorized for every pipeline run, not only agent
+        // loops — a seeded run like "Generate presentation" resolves to one
+        // just as validly. Only a route naming the loop pipeline is fetched
+        // from `/api/agent-loops`; anything else renders the node's ordinary
+        // run pane, with no network call and no 404.
+        if (action.kind === 'route' && isAgentLoopRoute(action.path)) {
+          found = agentLoopRunIdFromPath(action.path);
+        }
       } catch {
         // A refused or unavailable exchange is not an error the graph should
         // interrupt for: the node keeps its ordinary pane, which is what a

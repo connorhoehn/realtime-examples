@@ -6,6 +6,7 @@ import {
   computeRuntimeOf,
   computeTaskTitle,
   computeTerminalPreview,
+  isAgentLoopRoute,
   isComputeNode,
 } from '../compute';
 import type { AgentLoopView } from '../../hooks/useAgentLoop';
@@ -61,6 +62,23 @@ describe('agentLoopRunIdFromPath', () => {
 
   it('round-trips the path it would open', () => {
     expect(agentLoopRunIdFromPath(agentLoopRunPath(view()))).toBe('run-1');
+  });
+});
+
+describe('isAgentLoopRoute', () => {
+  it('is true only for a route naming the chat-agent-loop pipeline', () => {
+    expect(isAgentLoopRoute('/pipelines/chat-agent-loop/runs/run-42')).toBe(true);
+  });
+
+  it('is false for a route naming a different pipeline — a seeded run is not an agent loop', () => {
+    // The regression this guards: the "Generate presentation" run node
+    // resolves an authorized `view-run` route just as validly as a loop run
+    // does, but it must never be sent to `/api/agent-loops`.
+    expect(isAgentLoopRoute('/pipelines/generate-presentation/runs/active-now-2026-09-22-run-9')).toBe(false);
+  });
+
+  it('is false for any non-run route', () => {
+    expect(isAgentLoopRoute('/documents/deck-1')).toBe(false);
   });
 });
 
