@@ -32,6 +32,7 @@ import { useStepKinds } from '../hooks/useStepKinds';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
+import { Button } from '@connorhoehn/ui-components';
 import { payloadForEdge } from './edgePayload';
 import QuickInsertPopover from './QuickInsertPopover';
 import { useDevEditorBridge } from '../dev/useDevEditorBridge';
@@ -61,61 +62,10 @@ interface CanvasNodeData extends Record<string, unknown> {
 
 const edgeTypes = { animated: AnimatedEdge };
 
-const controlsStyleOverrides = `
-  .react-flow__controls button {
-    background: transparent;
-    border-bottom: 1px solid ${colors.border};
-    color: ${colors.textSecondary};
-  }
-  .react-flow__controls button:hover {
-    background: ${colors.surfaceHover};
-    color: ${colors.textPrimary};
-  }
-  .react-flow__controls button:last-child {
-    border-bottom: none;
-  }
-  .react-flow__controls-interactive.active {
-    color: ${colors.primary};
-  }
-  @keyframes node-error-pulse {
-    0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
-    50%      { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
-  }
-  .react-flow__node.node-error {
-    border-radius: 8px;
-    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
-    animation: node-error-pulse 2s ease-in-out infinite;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .react-flow__node.node-error {
-      animation: none;
-      box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.4);
-    }
-  }
-  @keyframes node-replay-active-pulse {
-    0%, 100% { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35); }
-    50%      { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.15); }
-  }
-  .react-flow__node.node-replay-active {
-    border-radius: 8px;
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
-    animation: node-replay-active-pulse 1.5s ease-in-out infinite;
-  }
-  .react-flow__node.node-replay-completed {
-    border-radius: 8px;
-    box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.3);
-  }
-  .react-flow__node.node-replay-failed {
-    border-radius: 8px;
-    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .react-flow__node.node-replay-active {
-      animation: none;
-      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.4);
-    }
-  }
-`;
+// React Flow controls/minimap overrides and the node-state pulse animations
+// live as static rules in index.css, scoped under `.pipeline-canvas` — see
+// that file. A component-local <style> tag is hand-rolled CSS; these values
+// never vary at runtime, so they belong in the stylesheet.
 
 const resolvedNodeTypes = registeredNodeTypes as unknown as NodeTypes;
 
@@ -854,7 +804,7 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
   return (
     <div
       ref={containerRef}
-      className="relative min-h-[520px] min-w-0 flex-1 bg-surface-inset"
+      className="pipeline-canvas relative min-h-[520px] min-w-0 flex-1 bg-surface-inset"
       role="application"
       aria-label="Pipeline editor canvas"
       tabIndex={0}
@@ -863,7 +813,6 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       onDrop={handleDrop}
       onDoubleClick={handlePaneDoubleClick}
     >
-      <style>{controlsStyleOverrides}</style>
       <ReactFlow
         // The notice describes the OPENING frame. Once the person moves the
         // view themselves it is theirs, and whatever it says about what is
@@ -947,14 +896,16 @@ function CanvasInner({ onFilterLog, errorNodeId, onErrorNodePosition, replayEdge
       {clipped ? (
         <div className={CLIP_NOTICE_CLASS} role="status" data-testid="canvas-clip-notice">
           <span>Zoomed in to keep step names readable — some steps are off-screen.</span>
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             className={CLIP_NOTICE_BUTTON_CLASS}
             onClick={showEverything}
             data-testid="canvas-show-everything"
           >
             Show all
-          </button>
+          </Button>
         </div>
       ) : null}
       {connectionHint ? (
