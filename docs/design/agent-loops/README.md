@@ -409,6 +409,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   flapped, the `ERR_ABORTED` entries are navigation aborts, and the one real 404 is the host asking
   `/api/agent-loops/active-now-2026-09-22-run-9` for a seeded pipeline run that is not a loop (open item 30).
 
+- **10:35 — pane check clean:** with the loop-provenance gating live, the artifact pane shows its slide and the
+  only remaining console entry was a navigation-aborted graph fetch, which the live check now ignores as benign.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
