@@ -487,8 +487,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
     render the ordinary pane with no call. `VITE_PLATFORM_API_URL=http://localhost:13001` bypassing the Vite proxy
     is by design (`.env`), which is why forward flaps show as browser connection errors.
-31. The artifact pane labels a failed preview fetch as "no longer stored" — distinct copy and a Retry for network
-    failures (in progress).
+31. ~~Pane labelled a failed fetch as "no longer stored"~~ — closed (`6b8c0e3f`): 404 keeps that copy; network
+    failures say "Preview could not be loaded." with Retry.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
