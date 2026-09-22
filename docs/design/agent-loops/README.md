@@ -329,6 +329,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (`evidence/r5-live-node-thumbnail-2026-09-22.png`). Not captured:
   the loop's effort frame with the produced deck — frank's own graph now takes 25–80 s to serve (open item 24).
 
+- **06:20 — four-kind loop on the image with `meeting:create`/`agenda:write`:** inconclusive — the pod took a
+  live-update SIGTERM 35 s into planning (agents editing platform src) and the loop was honestly failed as orphaned
+  ("agent loops orphaned by a restart were failed"); to be re-run once the meeting lifecycle and the slow-graph fix
+  are in and no edits are in flight.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
