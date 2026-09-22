@@ -1,7 +1,6 @@
-import Modal from '../shared/Modal';
+import { ConfirmDialog } from '@connorhoehn/ui-components';
 import VersionDiffModal from './versions/VersionDiffModal';
 import SimulatorPanel from './dev/SimulatorPanel';
-import { colors } from '../../constants/styles';
 import type { PipelineDefinition } from '../../types/pipeline';
 
 export interface EditorModalsProps {
@@ -45,97 +44,25 @@ export default function EditorModals(props: EditorModalsProps) {
 
   return (
     <>
-      <Modal
+      <ConfirmDialog
         open={deleteConfirmOpen}
-        onClose={onDeleteClose}
+        onCancel={onDeleteClose}
+        onConfirm={onDeleteConfirm}
         title="Delete pipeline?"
-        maxWidth={400}
-        footer={
-          <>
-            <button
-              onClick={onDeleteClose}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={onDeleteConfirm}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: '#dc2626',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Delete
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          <strong>"{definitionName}"</strong> will be permanently removed. Run
-          history for this pipeline will also be lost.
-        </p>
-      </Modal>
+        body={`"${definitionName}" will be permanently removed. Run history for this pipeline will also be lost.`}
+        confirmLabel="Delete"
+        tone="destructive"
+      />
 
-      <Modal
+      <ConfirmDialog
         open={clearRunsConfirmOpen}
-        onClose={onClearRunsClose}
+        onCancel={onClearRunsClose}
+        onConfirm={onClearRunsConfirm}
         title="Clear run history?"
-        maxWidth={400}
-        footer={
-          <>
-            <button
-              onClick={onClearRunsClose}
-              style={{
-                padding: '6px 12px',
-                fontSize: 13,
-                background: 'none',
-                border: 'none',
-                color: colors.textSecondary,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Cancel
-            </button>
-            <button
-              onClick={onClearRunsConfirm}
-              style={{
-                padding: '7px 16px',
-                fontSize: 13,
-                fontWeight: 600,
-                background: '#dc2626',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 7,
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-              }}
-            >
-              Clear history
-            </button>
-          </>
-        }
-      >
-        <p style={{ margin: 0 }}>
-          All stored run history for <strong>"{definitionName}"</strong> will
-          be permanently removed. This cannot be undone.
-        </p>
-      </Modal>
+        body={`All stored run history for "${definitionName}" will be permanently removed. This cannot be undone.`}
+        confirmLabel="Clear history"
+        tone="destructive"
+      />
 
       <VersionDiffModal
         open={versionDiffOpen}
