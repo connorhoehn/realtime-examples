@@ -63,6 +63,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | `src/deck/`: `DeckSpec` + validator (uncited slides rejected), `renderPptx` (pptxgenjs 4.0.1, real `.pptx`), `renderSlideSvg`, `deck` step handler writing `type:'presentation'` rows to `crdt-documents` (`revisions[]`, `revisionSlides`, `revisionPreviews`) with bytes in the generalized blob store (`putBlob/getBlob`), `/deck` builtin (`deck-generate`), routes `GET /api/documents/:id/revisions{,/:rev/file,/:rev/slides/:slideId.svg}` | `4d63d50`, `5d9cd2a`, `b2ba4ff`, `bdb7471` |
 | platform-api | deck preview/fixture/revision routes: `POST /api/deck/preview`, `POST /api/deck/fixture` (model-derived from real documents/transcripts, honest `fixture` fallback with `reason`), `POST /api/documents/:id/revisions`, `GET …/revisions/:rev/spec`; revisions store `spec` + `sources[]`; `/deck --preview`, `--from transcript|documents` | `b74a7b0`, `cb03575`, `74ec5f5`, `a95e429` |
 | platform-api | artifact card driven by real presentation rows: per-revision slides as `anchors`, per-slide preview handles `<nodeId>.<rev>.<slideId>`, `sources` from the newest revision's citations, `pending` "Rendering vN" only while a `deck` step runs; step-node projection read before the trigger normalises the definition (`616d42d`) | inside `a95e429`, `616d42d` |
+| ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
+| realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
 | ui-components | 2.341.0 `WorkComputePane` (+ `WorkActivityNodeDetail.compute`, `WorkActivityHeader.view/onViewChange/viewNote`), `RichChatComposer` modes/processes/hints/sendOptions/onShellCommand, `RisingParticles` working-state backdrop applied to `ChatLabShell`, the compute pane, `TailPane`, `ShellTerminal` | `4c6bf35f60904d1003b4cb0a3e1019aaae2f8ff8` |
 | aws-agentcore | workspace files endpoints on the internal router, mock writes a real `notes.md` | `145de868` |
 | realtime-examples `frontend/` | `/agent` command, `useAgentLoop`, lab mode (`?lab=<runId>`), `ChatLabPill`, planning state, chat column ≥340px; pins ui-components 2.340.0 + `@xterm/*` | `f08416c5`, `9f0d7df3` |
@@ -133,6 +135,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   ids listed). Anything written to local DDB earlier tonight and not seeded — the produced presentation
   `22e8d126…`, tonight's loop rows and any ad-hoc documents — is gone; the archived `.pptx` and SVG in
   `evidence/` are the record. Lesson: a helm values change under Tilt is a pod replacement, so seed afterwards.
+
+- **Frontend round 2 captures (22:40):** `evidence/live-compute-pane-2026-09-21.png` (Frank Davis · Yours · BUDGET,
+  `sonnet · ctx 90% · $0.0948`, Activity | Shell | Workspace), `live-computer-lab-…` (queue card, LAB bar, rail, live
+  shell pane), `live-composer-modes-…`, `live-composer-agent-…`, `live-composer-terminal-…`, `live-quick-open-…`,
+  `live-particles-…`/`live-particles-pane-…` (the CSS field, pre-2.343.0), `live-presentation-view-…` (a real
+  generated 4-slide deck rendered read-only). Two real bugs found by the captures and fixed: the panel body
+  collapsed to 0px (`OwnerWorkGraphControls` without `shrink-0`), and every deck page resolved the cover instead of
+  the selected slide.
 
 ## Open at this checkpoint
 
