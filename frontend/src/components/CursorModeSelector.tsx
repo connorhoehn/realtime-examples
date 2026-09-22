@@ -7,7 +7,12 @@
 // which triggers switchMode in useCursors (unsubscribe → clear → resubscribe).
 //
 // Part of Phase 07, Plan 07-04 (CURS-07).
+//
+// Migrated to ui-components' `SegmentedControl` — a built-in match for this
+// exact active/inactive toggle-group shape — instead of hand-rolled
+// style={{...}} literals (repo CLAUDE.md frontend rule).
 
+import { SegmentedControl } from '@connorhoehn/ui-components';
 import type { CursorMode } from '../hooks/useCursors';
 
 export type { CursorMode };
@@ -26,29 +31,13 @@ const MODES: { mode: CursorMode; label: string }[] = [
 
 export function CursorModeSelector({ activeMode, onModeChange }: CursorModeSelectorProps) {
   return (
-    <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-      {MODES.map(({ mode, label }) => {
-        const isActive = mode === activeMode;
-        return (
-          <button
-            key={mode}
-            onClick={() => onModeChange(mode)}
-            style={{
-              padding: '8px 16px',
-              border: '2px solid',
-              borderRadius: 6,
-              cursor: 'pointer',
-              fontSize: 14,
-              fontFamily: 'monospace',
-              background: isActive ? 'var(--color-primary)' : 'var(--color-surface)',
-              color: isActive ? 'var(--color-text-inverse)' : 'var(--color-text-secondary)',
-              borderColor: isActive ? 'var(--color-primary)' : 'var(--color-border-field)',
-            }}
-          >
-            {label}
-          </button>
-        );
-      })}
+    <div className="mb-4">
+      <SegmentedControl
+        aria-label="Cursor mode"
+        options={MODES.map(({ mode, label }) => ({ value: mode, label }))}
+        value={activeMode}
+        onChange={(value) => onModeChange(value as CursorMode)}
+      />
     </div>
   );
 }
