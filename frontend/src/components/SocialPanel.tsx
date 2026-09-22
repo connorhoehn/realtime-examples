@@ -713,8 +713,9 @@ export function SocialGraphPanel({
             <Avatar name={user.displayName} src={user.avatarUrl ?? undefined} size={32} />
             <div className="flex-1 min-w-0">
               {onViewProfile ? (
-                <button
+                <Button
                   type="button"
+                  variant="link"
                   onClick={(e) => {
                     const same = openFor?.id === user.id;
                     anchorRef.current = e.currentTarget;
@@ -723,10 +724,10 @@ export function SocialGraphPanel({
                   aria-haspopup="dialog"
                   aria-expanded={openFor?.id === user.id}
                   data-testid={`social-graph-person-${user.id}`}
-                  className="block max-w-full truncate rounded text-left text-base text-text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  className="block h-auto max-w-full truncate p-0 text-left text-base text-text-primary"
                 >
                   {user.displayName}
-                </button>
+                </Button>
               ) : (
                 <div className="truncate text-base text-text-primary">{user.displayName}</div>
               )}
