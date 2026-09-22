@@ -12,7 +12,9 @@
 // renders a compact bulk-action pane instead of a single-node config form.
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ReactElement } from 'react';
+import type { ReactElement } from 'react';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 import { useNavigate } from 'react-router';
 import type {
   NodeData,
@@ -21,8 +23,17 @@ import type {
   PipelineRun,
   RunStatus,
 } from '../../../types/pipeline';
-import { chipStyle, colors } from '../../../constants/styles';
-import { usePrefersReducedMotion } from '@connorhoehn/ui-components/hooks';
+import { colors } from '../../../constants/styles';
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Inline,
+  InlinePanel,
+  Stack,
+  StatusPill,
+  type StatusPillState,
+} from '@connorhoehn/ui-components';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { PipelineRunsContext } from '../context/PipelineRunsContext';
 import { formatDuration } from '../utils/formatTime';
@@ -69,6 +80,10 @@ import docsContent from '../nodes/docsContent';
 import { useStepKinds } from '../hooks/useStepKinds';
 import { useAuthedImageUrl } from '../../../hooks/useAuthedAttachmentSrc';
 
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
 // ---------------------------------------------------------------------------
 // Per-type icon + display name (matches NodePalette).
 // ---------------------------------------------------------------------------
@@ -94,28 +109,29 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
+/** Maps a run status onto <StatusPill>'s fixed state vocabulary + label. */
+function statusBadge(s: RunStatus): { state: StatusPillState; label: string } {
   switch (s) {
     case 'completed':
-      return { style: chipStyle('success'), label: 'Completed' };
+      return { state: 'success', label: 'Completed' };
     case 'rejected':
-      return { style: chipStyle('danger'), label: 'Rejected' };
+      return { state: 'error', label: 'Rejected' };
     case 'failed':
-      return { style: chipStyle('danger'), label: 'Failed' };
+      return { state: 'error', label: 'Failed' };
     case 'cancelled':
-      return { style: chipStyle('neutral'), label: 'Cancelled' };
+      return { state: 'neutral', label: 'Cancelled' };
     case 'running':
-      return { style: chipStyle('info'), label: 'Running' };
+      return { state: 'info', label: 'Running' };
     case 'pending':
-      return { style: chipStyle('neutral'), label: 'Pending' };
+      return { state: 'neutral', label: 'Pending' };
     case 'awaiting_approval':
-      return { style: chipStyle('warning'), label: 'Awaiting' };
+      return { state: 'warning', label: 'Awaiting' };
     case 'paused_at_breakpoint':
-      return { style: chipStyle('warning'), label: 'Paused' };
+      return { state: 'warning', label: 'Paused' };
     case 'stuck':
-      return { style: chipStyle('warning'), label: 'Stuck' };
+      return { state: 'warning', label: 'Stuck' };
     default:
-      return { style: chipStyle('neutral'), label: s };
+      return { state: 'neutral', label: s };
   }
 }
 
@@ -155,102 +171,20 @@ export interface ConfigPanelProps {
 }
 
 // ---------------------------------------------------------------------------
-// Styles
+// Sidebar tab row — equal-width Config/Runs/Docs tabs filling the panel's
+// full width. Not a match for the shared <Tabs> component: Tabs' items size
+// to their content inside an `inline-flex` row, and it has no per-item
+// className hook to force a `flex-1` fill — PipelineEditorPage's own
+// Config/Runs/Debug sidebar tabs hit the same wall and hand-roll this same
+// recipe for the same reason.
 // ---------------------------------------------------------------------------
 
-const wrapStyle = (_open: boolean, _reduceMotion: boolean): CSSProperties => ({
-  // When rendered inside the right sidebar, fill the parent flex container.
-  // The absolute positioning is no longer needed — the sidebar owns the
-  // width/height and border.
-  display: 'flex',
-  flexDirection: 'column',
-  flex: 1,
-  minHeight: 0,
-  background: 'var(--color-surface, #ffffff)',
-});
+const TAB_BASE =
+  'flex-1 border-none border-b-2 bg-transparent font-[inherit] text-xs font-semibold cursor-pointer';
 
-const headerStyle: CSSProperties = {
-  height: 44,
-  padding: '0 12px 0 14px',
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  borderBottom: '1px solid var(--color-border, #e2e8f0)',
-  flexShrink: 0,
-};
-
-const tabsRowStyle: CSSProperties = {
-  height: 36,
-  display: 'flex',
-  borderBottom: '1px solid var(--color-border, #e2e8f0)',
-  flexShrink: 0,
-};
-
-const tabStyle = (active: boolean): CSSProperties => ({
-  flex: 1,
-  border: 'none',
-  background: 'transparent',
-  fontSize: 12,
-  fontWeight: 600,
-  color: active ? '#0f172a' : '#64748b',
-  borderBottom: active ? '2px solid #646cff' : '2px solid transparent',
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-});
-
-const bodyStyle: CSSProperties = {
-  flex: 1,
-  overflowY: 'auto',
-};
-
-const footerStyle: CSSProperties = {
-  height: 40,
-  padding: '0 12px',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 8,
-  borderTop: '1px solid var(--color-border, #e2e8f0)',
-  flexShrink: 0,
-};
-
-const deleteBtnStyle: CSSProperties = {
-  padding: '6px 10px',
-  fontSize: 12,
-  fontWeight: 600,
-  background: 'transparent',
-  color: 'var(--color-danger-fg, #dc2626)',
-  border: '1px solid transparent',
-  borderRadius: 6,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const duplicateBtnStyle: CSSProperties = {
-  padding: '6px 10px',
-  fontSize: 12,
-  fontWeight: 600,
-  background: 'var(--color-surface-hover, #f1f5f9)',
-  color: 'var(--color-text-primary, #0f172a)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 6,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
-const closeBtnStyle: CSSProperties = {
-  width: 28,
-  height: 28,
-  padding: 0,
-  background: 'transparent',
-  border: 'none',
-  color: 'var(--color-text-secondary, #64748b)',
-  fontSize: 18,
-  lineHeight: 1,
-  cursor: 'pointer',
-  borderRadius: 4,
-  fontFamily: 'inherit',
-};
+function tabClass(active: boolean): string {
+  return cn(TAB_BASE, active ? 'border-primary text-text-primary' : 'border-transparent text-text-secondary');
+}
 
 // ---------------------------------------------------------------------------
 // Dispatch to per-type Config. Each *Config expects `{ data, onChange }`.
@@ -340,7 +274,6 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
   const [tab, setTab] = useState<Tab>('config');
   const panelRef = useRef<HTMLDivElement | null>(null);
   const tabsRef = useRef<HTMLDivElement | null>(null);
-  const reduceMotion = usePrefersReducedMotion();
 
   // Effective selection: multi-select wins when passed; else single from ctx.
   const effectiveIds = useMemo(() => {
@@ -445,337 +378,295 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
   };
 
   return (
-    <div ref={panelRef} style={wrapStyle(open, reduceMotion)} data-testid="config-panel">
-      {isMulti ? (
-        // ---------------------------------------------------------------
-        // Multi-select pane
-        // ---------------------------------------------------------------
-        <>
-          <div style={headerStyle}>
-            <span style={{ fontSize: 16 }} aria-hidden>⧉</span>
-            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
-              {effectiveIds.length} nodes selected
-            </div>
-            <button type="button" onClick={close} style={closeBtnStyle} aria-label="Close">
-              ×
-            </button>
-          </div>
-          <div style={{ ...bodyStyle, padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 12, color: 'var(--color-text-secondary, #64748b)', lineHeight: 1.5 }}>
-              Bulk actions apply to every selected node. Individual node
-              configuration is only shown for single selections.
-            </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" onClick={handleDelete} style={{ ...deleteBtnStyle, border: '1px solid #fecaca' }}>
-                Delete all
-              </button>
-              <button type="button" onClick={handleDuplicate} style={duplicateBtnStyle}>
-                Duplicate all
-              </button>
-            </div>
-          </div>
-        </>
-      ) : selectedNode && meta ? (
-        // ---------------------------------------------------------------
-        // Single-node pane
-        // ---------------------------------------------------------------
-        <>
-          <div style={headerStyle}>
-            <span style={{ fontSize: 18, lineHeight: 1 }} aria-hidden>{meta.icon}</span>
-            <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--color-text-primary, #0f172a)' }}>
-              {meta.name}
-            </div>
-            <button type="button" onClick={close} style={closeBtnStyle} aria-label="Close">
-              ×
-            </button>
-          </div>
-          <div
-            ref={tabsRef}
-            role="tablist"
-            aria-label="Node configuration tabs"
-            style={tabsRowStyle}
-            onKeyDown={(e) => {
-              // Roving tabindex: ←/→ move focus between tabs, Home/End jump
-              // to first/last, space/enter activate the focused tab.
-              const order: Tab[] = ['config', 'runs', 'docs'];
-              const idx = order.indexOf(tab);
-              let next: Tab | null = null;
-              if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length];
-              else if (e.key === 'ArrowLeft') next = order[(idx - 1 + order.length) % order.length];
-              else if (e.key === 'Home') next = order[0];
-              else if (e.key === 'End') next = order[order.length - 1];
-              if (next) {
-                e.preventDefault();
-                setTab(next);
-                const btn = tabsRef.current?.querySelector<HTMLButtonElement>(
-                  `[data-tab="${next}"]`,
-                );
-                btn?.focus();
-              }
-            }}
-          >
-            {(['config', 'runs', 'docs'] as Tab[]).map((key) => {
-              const active = tab === key;
-              const label = key === 'config' ? 'Config' : key === 'runs' ? 'Runs' : 'Docs';
-              return (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  tabIndex={active ? 0 : -1}
-                  data-tab={key}
-                  style={tabStyle(active)}
-                  onClick={() => setTab(key)}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-          <div style={bodyStyle}>
-            {tab === 'config' && (
-              <>
-                <NodeSummary
-                  nodeType={selectedNode.type}
-                  docs={meta.docs}
-                  isServerStep={isServerStepKind(selectedNode.type)}
-                />
-                {renderConfig(selectedNode, onChange)}
-              </>
-            )}
-            {tab === 'runs' && (
-              <div data-testid="config-panel-runs-tab">
-                {nodeRuns.length === 0 ? (
-                  <div style={{ padding: 24, fontSize: 12, color: 'var(--color-text-secondary, #64748b)', lineHeight: 1.5 }}>
-                    {definition?.status === 'published'
-                      ? 'Click ▶ Run in the toolbar to see results here.'
-                      : 'Publish this pipeline first, then run it to see results here.'}
-                  </div>
-                ) : (
-                  <ul
-                    style={{
-                      listStyle: 'none',
-                      margin: 0,
-                      padding: 0,
-                    }}
+    // InlinePanel doesn't forward a `ref` (unlike Stack/Button/IconButton in
+    // this version), so an unstyled flex passthrough wrapper carries the
+    // click-outside listener's target — InlinePanel itself still owns all
+    // the visual chrome. The host sidebar (PipelineEditorPage) already draws
+    // its own border-l/bg-surface around this slot, hence `border-l-0` (same
+    // reasoning as PipelineRunsPanel's InlinePanel usage).
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col" data-testid="config-panel">
+      <InlinePanel className="border-l-0">
+        {isMulti ? (
+          // ---------------------------------------------------------------
+          // Multi-select pane
+          // ---------------------------------------------------------------
+          <>
+            <Inline as="div" align="center" gap="sm" className="h-11 shrink-0 border-b border-border pl-3.5 pr-3">
+              <span className="text-base" aria-hidden>⧉</span>
+              <div className="flex-1 text-[13px] font-semibold text-text-primary">
+                {effectiveIds.length} nodes selected
+              </div>
+              <IconButton aria-label="Close" variant="ghost" size="sm" onClick={close}>
+                ×
+              </IconButton>
+            </Inline>
+            <Stack gap="md" className="flex-1 overflow-y-auto p-4">
+              <div className="text-xs leading-[1.5] text-text-secondary">
+                Bulk actions apply to every selected node. Individual node
+                configuration is only shown for single selections.
+              </div>
+              <Inline gap="sm">
+                <Button variant="danger" size="sm" onClick={handleDelete}>
+                  Delete all
+                </Button>
+                <Button variant="secondary" size="sm" onClick={handleDuplicate}>
+                  Duplicate all
+                </Button>
+              </Inline>
+            </Stack>
+          </>
+        ) : selectedNode && meta ? (
+          // ---------------------------------------------------------------
+          // Single-node pane
+          // ---------------------------------------------------------------
+          <>
+            <Inline as="div" align="center" gap="sm" className="h-11 shrink-0 border-b border-border pl-3.5 pr-3">
+              <span className="text-lg leading-none" aria-hidden>{meta.icon}</span>
+              <div className="flex-1 text-[13px] font-semibold text-text-primary">
+                {meta.name}
+              </div>
+              <IconButton aria-label="Close" variant="ghost" size="sm" onClick={close}>
+                ×
+              </IconButton>
+            </Inline>
+            <div
+              ref={tabsRef}
+              role="tablist"
+              aria-label="Node configuration tabs"
+              className="flex h-9 shrink-0 border-b border-border"
+              onKeyDown={(e) => {
+                // Roving tabindex: ←/→ move focus between tabs, Home/End jump
+                // to first/last, space/enter activate the focused tab.
+                const order: Tab[] = ['config', 'runs', 'docs'];
+                const idx = order.indexOf(tab);
+                let next: Tab | null = null;
+                if (e.key === 'ArrowRight') next = order[(idx + 1) % order.length];
+                else if (e.key === 'ArrowLeft') next = order[(idx - 1 + order.length) % order.length];
+                else if (e.key === 'Home') next = order[0];
+                else if (e.key === 'End') next = order[order.length - 1];
+                if (next) {
+                  e.preventDefault();
+                  setTab(next);
+                  const btn = tabsRef.current?.querySelector<HTMLButtonElement>(
+                    `[data-tab="${next}"]`,
+                  );
+                  btn?.focus();
+                }
+              }}
+            >
+              {(['config', 'runs', 'docs'] as Tab[]).map((key) => {
+                const active = tab === key;
+                const label = key === 'config' ? 'Config' : key === 'runs' ? 'Runs' : 'Docs';
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    tabIndex={active ? 0 : -1}
+                    data-tab={key}
+                    className={tabClass(active)}
+                    onClick={() => setTab(key)}
                   >
-                    {nodeRuns.map((run) => {
-                      const badge = statusBadge(run.status);
-                      const step = run.steps[selectedNode.id];
-                      // For vision-analyze nodes, pull the input
-                      // imageId off the step's vision slot OR its
-                      // output payload (one or the other is set
-                      // depending on whether the run is live or
-                      // historical). Drives the row's thumbnail.
-                      const visionImageId = (() => {
-                        if (selectedNode.type !== 'image:vision-analyze') return null;
-                        if (step?.vision?.imageId) return step.vision.imageId;
-                        const out = step?.output as { imageId?: unknown } | undefined;
-                        return typeof out?.imageId === 'string' ? out.imageId : null;
-                      })();
-                      const handleNavigateToRun = () => {
-                        if (!pipelineId) return;
-                        navigate(`/pipelines/${pipelineId}/runs/${run.id}`);
-                      };
-                      return (
-                        <li
-                          key={run.id}
-                          data-testid={`config-panel-run-row-${run.id}`}
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`View run ${run.id.slice(0, 8)}, status ${badge.label}`}
-                          onClick={handleNavigateToRun}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              handleNavigateToRun();
-                            } else if (e.key === ' ') {
-                              e.preventDefault();
-                              handleNavigateToRun();
-                            }
-                          }}
-                          onMouseEnter={(e) => {
-                            (e.currentTarget as HTMLElement).style.background =
-                              colors.surfaceHover;
-                          }}
-                          onMouseLeave={(e) => {
-                            (e.currentTarget as HTMLElement).style.background =
-                              'transparent';
-                          }}
-                          style={{
-                            padding: '10px 16px',
-                            borderBottom: `1px solid ${colors.border}`,
-                            cursor: 'pointer',
-                            display: 'flex',
-                            gap: 10,
-                            alignItems: 'flex-start',
-                          }}
-                        >
-                          {visionImageId && (
-                            // eslint-disable-next-line jsx-a11y/alt-text
-                            <img
-                              src={getImageUrl(visionImageId)}
-                              alt={`Run ${run.id.slice(0, 8)} input`}
-                              style={{
-                                width: 40,
-                                height: 40,
-                                objectFit: 'cover',
-                                borderRadius: 4,
-                                border: `1px solid ${colors.border}`,
-                                flexShrink: 0,
-                              }}
-                            />
-                          )}
-                          <div style={{ flex: 1, minWidth: 0 }}>
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 8,
-                              }}
-                            >
-                              <span
-                                aria-label={`Status: ${badge.label}`}
-                                style={badge.style}
-                              >
-                                {badge.label}
-                              </span>
-                              <span
-                                style={{
-                                  fontSize: 12,
-                                  color: colors.textSecondary,
-                                  fontFamily: 'monospace',
-                                }}
-                              >
-                                {run.id.slice(0, 8)}
-                              </span>
-                              <span
-                                style={{
-                                  marginLeft: 'auto',
-                                  fontSize: 11,
-                                  color: colors.textTertiary,
-                                }}
-                              >
-                                {relativeTime(run.startedAt)}
-                              </span>
-                            </div>
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                gap: 8,
-                                marginTop: 4,
-                                fontSize: 11,
-                                color: colors.textTertiary,
-                              }}
-                            >
-                              <span>{formatDuration(step?.durationMs ?? run.durationMs)}</span>
-                              {step?.status && step.status !== run.status && (
-                                <span style={{ marginLeft: 'auto' }}>
-                                  node: {step.status}
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex-1 overflow-y-auto">
+              {tab === 'config' && (
+                <>
+                  <NodeSummary
+                    nodeType={selectedNode.type}
+                    docs={meta.docs}
+                    isServerStep={isServerStepKind(selectedNode.type)}
+                  />
+                  {renderConfig(selectedNode, onChange)}
+                </>
+              )}
+              {tab === 'runs' && (
+                <div data-testid="config-panel-runs-tab">
+                  {nodeRuns.length === 0 ? (
+                    <EmptyState
+                      size="sm"
+                      title="No runs yet"
+                      description={
+                        definition?.status === 'published'
+                          ? 'Click ▶ Run in the toolbar to see results here.'
+                          : 'Publish this pipeline first, then run it to see results here.'
+                      }
+                    />
+                  ) : (
+                    <ul className="m-0 list-none p-0">
+                      {nodeRuns.map((run) => {
+                        const badge = statusBadge(run.status);
+                        const step = run.steps[selectedNode.id];
+                        // For vision-analyze nodes, pull the input
+                        // imageId off the step's vision slot OR its
+                        // output payload (one or the other is set
+                        // depending on whether the run is live or
+                        // historical). Drives the row's thumbnail.
+                        const visionImageId = (() => {
+                          if (selectedNode.type !== 'image:vision-analyze') return null;
+                          if (step?.vision?.imageId) return step.vision.imageId;
+                          const out = step?.output as { imageId?: unknown } | undefined;
+                          return typeof out?.imageId === 'string' ? out.imageId : null;
+                        })();
+                        const handleNavigateToRun = () => {
+                          if (!pipelineId) return;
+                          navigate(`/pipelines/${pipelineId}/runs/${run.id}`);
+                        };
+                        return (
+                          <li
+                            key={run.id}
+                            data-testid={`config-panel-run-row-${run.id}`}
+                            role="button"
+                            tabIndex={0}
+                            aria-label={`View run ${run.id.slice(0, 8)}, status ${badge.label}`}
+                            onClick={handleNavigateToRun}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                handleNavigateToRun();
+                              } else if (e.key === ' ') {
+                                e.preventDefault();
+                                handleNavigateToRun();
+                              }
+                            }}
+                            className="flex cursor-pointer items-start gap-2.5 border-b border-border px-4 py-2.5 transition-colors hover:bg-surface-hover"
+                          >
+                            {visionImageId && (
+                              // eslint-disable-next-line jsx-a11y/alt-text
+                              <img
+                                src={getImageUrl(visionImageId)}
+                                alt={`Run ${run.id.slice(0, 8)} input`}
+                                className="h-10 w-10 shrink-0 rounded border border-border object-cover"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <Inline align="center" gap="sm">
+                                <StatusPill
+                                  state={badge.state}
+                                  label={badge.label}
+                                  size="sm"
+                                  aria-label={`Status: ${badge.label}`}
+                                />
+                                <span className="font-mono text-xs text-text-secondary">
+                                  {run.id.slice(0, 8)}
                                 </span>
-                              )}
+                                <span className="ml-auto text-[11px] text-text-tertiary">
+                                  {relativeTime(run.startedAt)}
+                                </span>
+                              </Inline>
+                              <Inline align="center" gap="sm" className="mt-1 text-[11px] text-text-tertiary">
+                                <span>{formatDuration(step?.durationMs ?? run.durationMs)}</span>
+                                {step?.status && step.status !== run.status && (
+                                  <span className="ml-auto">node: {step.status}</span>
+                                )}
+                              </Inline>
                             </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            )}
-            {tab === 'docs' && (
-              <div
-                className="pipeline-docs-pane"
-                style={{
-                  padding: 16,
-                  fontSize: 13,
-                  color: colors.textPrimary,
-                  lineHeight: 1.4,
-                }}
-              >
-                {/* Scoped prose styles — we use inline <style> instead of CSS
-                    modules to keep this file self-contained (see §19.5). */}
-                <style>{`
-                  .pipeline-docs-pane h4 {
-                    font-size: 14px;
-                    font-weight: 600;
-                    color: ${colors.textPrimary};
-                    margin: 16px 0 8px;
-                    padding-bottom: 4px;
-                    border-bottom: 1px solid ${colors.border};
-                  }
-                  .pipeline-docs-pane h4:first-child {
-                    margin-top: 0;
-                  }
-                  .pipeline-docs-pane p {
-                    margin: 0 0 8px;
-                  }
-                  .pipeline-docs-pane ul {
-                    margin: 0 0 8px;
-                    padding-left: 18px;
-                  }
-                  .pipeline-docs-pane li {
-                    margin-bottom: 4px;
-                  }
-                  .pipeline-docs-pane code {
-                    font-size: 12px;
-                    color: ${colors.textSecondary};
-                    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-                  }
-                `}</style>
-                {/* The contract, from the server's own step-kind catalog.
-                    Every one of those entries is written from the handler or
-                    the executor, so it is the source that cannot drift from
-                    what actually runs — unlike the prose below it, which
-                    accumulated thirteen wrong claims about context paths and
-                    defaults before this audit. Shown first for that reason,
-                    and shown even when there is no prose at all: a kind with
-                    no entry here used to render "No docs available". */}
-                {kindInfo ? (
-                  <div data-testid="docs-contract">
-                    {/* The prose below opens with its own "What it does", so
-                        the catalog's one-liner would be the same sentence
-                        twice. It leads only when there is no prose at all. */}
-                    {docsContent[selectedNode.type] ? null : (
-                      <>
-                        <h4>What it does</h4>
-                        <p>{kindInfo.description}</p>
-                      </>
-                    )}
-                    {kindInfo.reads ? (
-                      <>
-                        <h4>Reads</h4>
-                        <p>{kindInfo.reads}</p>
-                      </>
-                    ) : null}
-                    {kindInfo.emits ? (
-                      <>
-                        <h4>Emits</h4>
-                        <p>{kindInfo.emits}</p>
-                      </>
-                    ) : null}
-                  </div>
-                ) : null}
-                {docsContent[selectedNode.type] ??
-                  (kindInfo ? null : (
-                    <p style={{ color: colors.textSecondary }}>
-                      No docs available for this node type.
-                    </p>
-                  ))}
-              </div>
-            )}
-          </div>
-          <div style={footerStyle}>
-            <button type="button" onClick={handleDelete} style={deleteBtnStyle}>
-              🗑 Delete node
-            </button>
-            <button type="button" onClick={handleDuplicate} style={duplicateBtnStyle}>
-              ⧉ Duplicate
-            </button>
-          </div>
-        </>
-      ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+              {tab === 'docs' && (
+                <div
+                  className="pipeline-docs-pane p-4 text-[13px] leading-[1.4] text-text-primary"
+                >
+                  {/* Scoped prose styles — we use inline <style> instead of CSS
+                      modules to keep this file self-contained (see §19.5).
+                      Stays a raw stylesheet rather than composites: it targets
+                      <h4>/<p>/<ul>/<li>/<code> rendered by docsContent.tsx (74
+                      call sites), which is out of scope for this migration. */}
+                  <style>{`
+                    .pipeline-docs-pane h4 {
+                      font-size: 14px;
+                      font-weight: 600;
+                      color: ${colors.textPrimary};
+                      margin: 16px 0 8px;
+                      padding-bottom: 4px;
+                      border-bottom: 1px solid ${colors.border};
+                    }
+                    .pipeline-docs-pane h4:first-child {
+                      margin-top: 0;
+                    }
+                    .pipeline-docs-pane p {
+                      margin: 0 0 8px;
+                    }
+                    .pipeline-docs-pane ul {
+                      margin: 0 0 8px;
+                      padding-left: 18px;
+                    }
+                    .pipeline-docs-pane li {
+                      margin-bottom: 4px;
+                    }
+                    .pipeline-docs-pane code {
+                      font-size: 12px;
+                      color: ${colors.textSecondary};
+                      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+                    }
+                  `}</style>
+                  {/* The contract, from the server's own step-kind catalog.
+                      Every one of those entries is written from the handler or
+                      the executor, so it is the source that cannot drift from
+                      what actually runs — unlike the prose below it, which
+                      accumulated thirteen wrong claims about context paths and
+                      defaults before this audit. Shown first for that reason,
+                      and shown even when there is no prose at all: a kind with
+                      no entry here used to render "No docs available". */}
+                  {kindInfo ? (
+                    <div data-testid="docs-contract">
+                      {/* The prose below opens with its own "What it does", so
+                          the catalog's one-liner would be the same sentence
+                          twice. It leads only when there is no prose at all. */}
+                      {docsContent[selectedNode.type] ? null : (
+                        <>
+                          <h4>What it does</h4>
+                          <p>{kindInfo.description}</p>
+                        </>
+                      )}
+                      {kindInfo.reads ? (
+                        <>
+                          <h4>Reads</h4>
+                          <p>{kindInfo.reads}</p>
+                        </>
+                      ) : null}
+                      {kindInfo.emits ? (
+                        <>
+                          <h4>Emits</h4>
+                          <p>{kindInfo.emits}</p>
+                        </>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  {docsContent[selectedNode.type] ??
+                    (kindInfo ? null : (
+                      <p className="text-text-secondary">
+                        No docs available for this node type.
+                      </p>
+                    ))}
+                </div>
+              )}
+            </div>
+            <Inline as="div" justify="between" align="center" gap="sm" className="h-10 shrink-0 border-t border-border px-3">
+              <Button variant="danger" size="sm" onClick={handleDelete}>
+                <Inline as="span" gap="xs">
+                  <span aria-hidden>🗑</span>
+                  <span>Delete node</span>
+                </Inline>
+              </Button>
+              <Button variant="secondary" size="sm" onClick={handleDuplicate}>
+                <Inline as="span" gap="xs">
+                  <span aria-hidden>⧉</span>
+                  <span>Duplicate</span>
+                </Inline>
+              </Button>
+            </Inline>
+          </>
+        ) : null}
+      </InlinePanel>
     </div>
   );
 }
