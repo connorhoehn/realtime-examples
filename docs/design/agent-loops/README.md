@@ -124,6 +124,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | `GET /api/agent-loops/:runId` enumerates the generated nodes per plan step (`agent:`, `agenda:write:`, `meeting:create:`, `deck:`) with status/`error`/`errorDetail`/`result`, run-level `error` + `errorNodeId`; a drift-guard test pins the enumerator to the real definition | `b2c024b` |
 | platform-api | a booked room is authorized by the people it concerns (creator + roster) instead of only its recording's participants — a room that has not happened yet was being withheld from everyone at read time; card attendees resolved through the directory; the `trigger` warn is gone | `12cfa77` |
 | platform-api | `HangoutRoom.startsAt` / `durationMinutes` persisted when a loop schedules a room; `meeting:create` returns `startsAt`, `durationMinutes`, `timeSource: 'given'|'proposed'` | `bbf993c` |
+| platform-api | the deck step files a fresh presentation when its `documentId` resolves to a non-presentation row (`displacedDocument`, notice, cites the page); `agenda:write` always mints its own id | `b8cfec0` |
+| platform-api | the booked-room authorization fallback restored inside the batched meeting ACL (the batch rewrite had dropped it; the image had carried the old dist) — a room no recording decides is authorized by its creator and roster, memoized per request | `79124c5` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -425,8 +427,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 26. ~~Meeting step failed silently / summary listed plan ids~~ — the loop context lacked `organizationId`
     (`81af68e`: carried now, honest fallbacks) and the summary now enumerates the generated nodes with errors
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
-27. `deck:` wrote its revision onto the agenda page's document id when the loop context carried one — must create a
-    fresh presentation row and cite the page (in progress).
+27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
