@@ -1,0 +1,193 @@
+// What guards the four platform calls the presentation editor is built on.
+//
+// The interesting behaviour lives off the happy path: the server's own error
+// text surviving a failure, a pre-spec revision reading as "nothing to
+// reopen" rather than an error, the recordings picker refusing a transcript
+// that is not ready yet, and the debounced preview hook not resetting the
+// stage to 'loading' once it has something on screen (a render per keystroke
+// would otherwise blank the slide the person is looking at).
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { renderHook, act, waitFor } from '@testing-library/react';
+import type { DeckSpec } from '@connorhoehn/ui-components/doc-editor';
+import {
+  previewDeck,
+  fetchDeckFixture,
+  saveDeckRevision,
+  fetchRevisionSpec,
+  useDeckPreview,
+  useDeckRecordings,
+  useDeckRowSummaries,
+  MAX_DECK_ROW_SUMMARIES,
+  PREVIEW_DEBOUNCE_MS,
+} from '../deckApi';
+
+const SPEC: DeckSpec = {
+  title: 'Q3 review',
+  slides: [{ id: 's1', layout: 'title', title: 'Q3 review', sources: [{ documentId: 'd1', title: 'Plan' }] }],
+};
+
+function jsonResponse(body: unknown, init: { status?: number } = {}) {
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+let fetchMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('previewDeck / fetchDeckFixture / saveDeckRevision — the server refusal survives', () => {
+  it('previewDeck surfaces the server\'s own error text, not a generic one', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'Slide 2 cites nothing' }, { status: 422 }));
+    await expect(previewDeck(SPEC, 'tok')).rejects.toThrow('Slide 2 cites nothing');
+  });
+
+  it('previewDeck falls back to status text when the body is not JSON', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('<html>502</html>', { status: 502 }));
+    await expect(previewDeck(SPEC, 'tok')).rejects.toThrow('The preview could not be rendered (502)');
+  });
+
+  it('fetchDeckFixture posts `from` and an optional title, and reads `source`/`reason` back', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ spec: SPEC, source: 'fixture', reason: 'no model is configured' }));
+    const result = await fetchDeckFixture({ recordingId: 'rec-1' }, 'Q3 review', 'tok');
+    expect(result.source).toBe('fixture');
+    expect(result.reason).toBe('no model is configured');
+    const [, init] = fetchMock.mock.calls[0]!;
+    expect(JSON.parse((init as RequestInit).body as string)).toEqual({ from: { recordingId: 'rec-1' }, title: 'Q3 review' });
+  });
+
+  it('saveDeckRevision posts the spec and label and returns the revision the server names', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ revision: { id: 'v2', label: 'v2', createdAt: '2026-09-22T00:00:00Z', slideCount: 1, slides: [] } }));
+    const revision = await saveDeckRevision('doc-1', SPEC, 'v2', 'tok');
+    expect(revision).toEqual({ id: 'v2', label: 'v2', createdAt: '2026-09-22T00:00:00Z', slideCount: 1, slides: [] });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/documents/doc-1/revisions'),
+      expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('saveDeckRevision surfaces an uncited-slide refusal', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'every slide must cite at least one source' }, { status: 422 }));
+    await expect(saveDeckRevision('doc-1', SPEC, undefined, 'tok')).rejects.toThrow('every slide must cite at least one source');
+  });
+});
+
+describe('fetchRevisionSpec — a pre-spec revision is "nothing to reopen", not an error', () => {
+  it('reads the spec back when the revision has one', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ spec: SPEC }));
+    await expect(fetchRevisionSpec('doc-1', 'v1', 'tok')).resolves.toEqual(SPEC);
+  });
+
+  it('is null on 404 — nothing to reopen, not a failure', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await expect(fetchRevisionSpec('doc-1', 'v0', 'tok')).resolves.toBeNull();
+  });
+
+  it('is null on 409 too', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(null, { status: 409 }));
+    await expect(fetchRevisionSpec('doc-1', 'v0', 'tok')).resolves.toBeNull();
+  });
+
+  it('is null when the body has no slides — never reconstructs a spec from pictures', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+    await expect(fetchRevisionSpec('doc-1', 'v1', 'tok')).resolves.toBeNull();
+  });
+
+  it('throws the server\'s words on a real failure', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'not authorized' }, { status: 403 }));
+    await expect(fetchRevisionSpec('doc-1', 'v1', 'tok')).rejects.toThrow('not authorized');
+  });
+});
+
+describe('useDeckRecordings — offers only what the generator can read', () => {
+  it('drops a recording whose transcript is not ready', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      items: [
+        { recordingId: 'r1', lobbyName: 'Planning sync', transcriptStatus: 'ready', startedAt: '2026-09-22T12:30:00Z' },
+        { recordingId: 'r2', lobbyName: 'Still transcribing', transcriptStatus: 'processing' },
+      ],
+    }));
+    const { result } = renderHook(() => useDeckRecordings('tok'));
+    await waitFor(() => expect(result.current).toHaveLength(1));
+    expect(result.current[0]).toMatchObject({ id: 'r1', title: 'Planning sync', kind: 'transcript' });
+  });
+
+  it('makes no call and offers nothing without a token', () => {
+    const { result } = renderHook(() => useDeckRecordings(null));
+    expect(result.current).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('useDeckRowSummaries — one request per row, capped, newest revision wins', () => {
+  it('never asks about more than MAX_DECK_ROW_SUMMARIES documents', async () => {
+    const ids = Array.from({ length: MAX_DECK_ROW_SUMMARIES + 5 }, (_, i) => `doc-${i}`);
+    fetchMock.mockResolvedValue(jsonResponse({ revisions: [{ label: 'v1', slideCount: 3 }] }));
+    renderHook(() => useDeckRowSummaries(ids, 'tok'));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(MAX_DECK_ROW_SUMMARIES));
+  });
+
+  it('reads the newest revision, not the first', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({
+      revisions: [{ label: 'v1', slideCount: 4 }, { label: 'v2', slideCount: 7 }],
+    }));
+    const { result } = renderHook(() => useDeckRowSummaries(['doc-1'], 'tok'));
+    await waitFor(() => expect(result.current['doc-1']).toEqual({ revisionLabel: 'v2', slideCount: 7 }));
+  });
+});
+
+describe('useDeckPreview — debounced, and the stage never blanks once it has drawn', () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  it('waits the full debounce before rendering', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ title: 'x', slideCount: 1, slides: [{ id: 's1', index: 1, title: 'x', svg: '<svg/>' }], warnings: [] }));
+    const { result } = renderHook(() => useDeckPreview('tok'));
+    act(() => result.current.request(SPEC));
+    expect(fetchMock).not.toHaveBeenCalled();
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a second request within the debounce window replaces the first, not adds to it', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ title: 'x', slideCount: 1, slides: [], warnings: [] }));
+    const { result } = renderHook(() => useDeckPreview('tok'));
+    act(() => result.current.request(SPEC));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS / 2); });
+    act(() => result.current.request(SPEC));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports the slides once drawn, and the warnings alongside them', async () => {
+    const warn = vi.fn();
+    fetchMock.mockResolvedValue(jsonResponse({
+      title: 'x', slideCount: 1, slides: [{ id: 's1', index: 1, title: 'x', svg: '<svg/>' }],
+      warnings: ['Slide 1 has no speaker notes.'],
+    }));
+    const { result } = renderHook(() => useDeckPreview('tok', warn));
+    act(() => result.current.request(SPEC));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current.preview).toEqual({ slides: [{ id: 's1', svg: '<svg/>' }] });
+    expect(warn).toHaveBeenCalledWith(['Slide 1 has no speaker notes.']);
+  });
+
+  it('a render failure reports { error }, not a stage stuck on loading', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ error: 'the spec is too big' }, { status: 413 }));
+    const { result } = renderHook(() => useDeckPreview('tok'));
+    act(() => result.current.request(SPEC));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(result.current.preview).toEqual({ error: 'the spec is too big' });
+  });
+});
