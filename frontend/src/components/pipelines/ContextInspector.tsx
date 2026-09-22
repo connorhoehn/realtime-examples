@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Chip, CODE_TONE_SOFT } from '@connorhoehn/ui-components';
+import { Button, Chip, CODE_TONE_SOFT, IconButton, Tabs, type TabItem } from '@connorhoehn/ui-components';
 import type { PipelineRun, StepAttempt, StepExecution } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
@@ -545,15 +545,15 @@ function ContextEditTable({
             </div>
             <div className="flex gap-1">
               {dirty && (
-                <button
-                  type="button"
+                <IconButton
                   data-testid={`context-edit-revert-${key}`}
                   onClick={() => onRemoveKey(key)}
                   title="Drop change"
+                  aria-label="Drop change"
                   className="px-1.5 py-0.5 text-[10px] bg-transparent text-code-comment border border-code-border rounded-sm cursor-pointer font-mono"
                 >
                   ↺
-                </button>
+                </IconButton>
               )}
             </div>
           </div>
@@ -587,8 +587,9 @@ function ContextEditTable({
           }}
           className={EDIT_INPUT_CLASSES}
         />
-        <button
+        <Button
           type="button"
+          variant="ghost"
           data-testid="context-edit-add-btn"
           onClick={onCommitNewKey}
           disabled={!newKeyDraft.key.trim()}
@@ -600,7 +601,7 @@ function ContextEditTable({
           )}
         >
           + Add field
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -934,63 +935,25 @@ export default function ContextInspector({
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-0 border-b border-border shrink-0">
-        <button
-          type="button"
-          className={cn(
-            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
-            activeTab === 'input' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
-          )}
-          onClick={() => setActiveTab('input')}
-        >
-          Input Context
-        </button>
-        <button
-          type="button"
-          className={cn(
-            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
-            activeTab === 'output' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
-          )}
-          onClick={() => setActiveTab('output')}
-        >
-          Output
-        </button>
-        {showPromptTab && (
-          <button
-            type="button"
-            className={cn(
-              'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
-              activeTab === 'prompt' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
-            )}
-            onClick={() => setActiveTab('prompt')}
-          >
-            Resolved Prompt
-          </button>
-        )}
-        <button
-          type="button"
-          className={cn(
-            'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
-            activeTab === 'details' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
-          )}
-          onClick={() => setActiveTab('details')}
-        >
-          Details
-        </button>
-        {showAttemptsTab && (
-          <button
-            type="button"
-            data-testid="attempts-tab"
-            className={cn(
-              'px-3.5 py-1.5 text-[11px] font-semibold bg-transparent border-none cursor-pointer uppercase tracking-wide border-b-2',
-              activeTab === 'attempts' ? 'text-primary border-b-primary' : 'text-text-tertiary border-b-transparent',
-            )}
-            onClick={() => setActiveTab('attempts')}
-          >
-            Attempts ({stepAttempts?.length})
-          </button>
-        )}
-      </div>
+      <Tabs
+        items={(
+          [
+            { id: 'input', label: 'Input Context' },
+            { id: 'output', label: 'Output' },
+            showPromptTab ? { id: 'prompt', label: 'Resolved Prompt' } : null,
+            { id: 'details', label: 'Details' },
+            showAttemptsTab
+              ? { id: 'attempts', label: `Attempts (${stepAttempts?.length})`, testId: 'attempts-tab' }
+              : null,
+          ] as (TabItem | null)[]
+        ).filter((item): item is TabItem => item !== null)}
+        value={activeTab}
+        onValueChange={(id) => setActiveTab(id as TabId)}
+        variant="underline"
+        size="sm"
+        className="border-b border-border shrink-0"
+        itemClassName="text-[11px] uppercase tracking-wide"
+      />
 
       {/* Body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -1037,17 +1000,19 @@ export default function ContextInspector({
                 {editingAllowed && (
                   <div className="flex gap-1.5 items-center">
                     {editMode && Object.keys(editBuffer).length > 0 && (
-                      <button
+                      <Button
                         type="button"
+                        variant="ghost"
                         onClick={discardChanges}
                         data-testid="context-inspector-discard"
                         className="px-2 py-0.5 text-[10px] font-semibold bg-transparent text-code-red border border-code-border rounded-sm cursor-pointer font-mono"
                       >
                         Discard changes
-                      </button>
+                      </Button>
                     )}
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
                       onClick={() => {
                         const next = !editMode;
                         setEditMode(next);
@@ -1062,7 +1027,7 @@ export default function ContextInspector({
                       )}
                     >
                       {editMode ? 'Editing' : 'Edit'}
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
@@ -1228,9 +1193,9 @@ export default function ContextInspector({
             <div>
               {/* Pair selector */}
               <div className="flex items-center gap-2 mb-3">
-                <button
-                  type="button"
+                <IconButton
                   data-testid="attempts-prev"
+                  aria-label="Previous attempt pair"
                   disabled={compareIdx === 0}
                   onClick={() => setCompareIdx((c) => c - 1)}
                   className={cn(
@@ -1239,16 +1204,16 @@ export default function ContextInspector({
                   )}
                 >
                   ←
-                </button>
+                </IconButton>
                 <span
                   data-testid="attempts-label"
                   className="text-[11px] text-code-comment flex-1 text-center"
                 >
                   Attempt {compareIdx + 1} vs {compareIdx + 2} of {stepAttempts.length}
                 </span>
-                <button
-                  type="button"
+                <IconButton
                   data-testid="attempts-next"
+                  aria-label="Next attempt pair"
                   disabled={compareIdx >= stepAttempts.length - 2}
                   onClick={() => setCompareIdx((c) => c + 1)}
                   className={cn(
@@ -1257,7 +1222,7 @@ export default function ContextInspector({
                   )}
                 >
                   →
-                </button>
+                </IconButton>
               </div>
               {/* Two-column diff */}
               <div className="grid grid-cols-2 gap-2.5">
