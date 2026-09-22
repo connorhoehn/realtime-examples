@@ -195,6 +195,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   workspace, artifact), an older loop's render step merged into its run's effort (members 3), and every settled step
   reads `fresh: false` with no lease. Loops projected before the fix keep their single-member framing.
 
+- **Ninth run (00:25, image with `c8ae95e`/`7f4a763`):** the fixture route honestly reported the real planner problem —
+  "claude is not authenticated in this environment: Not logged in … the mounted credentials have gone stale; re-extract
+  them (`tilt trigger claude-creds-extract`)" — and fell back to the static deck (every slide still cites Release plan /
+  Planning sync, `transcriptIds` classified correctly); the loop planner fell back for the same reason. Credentials
+  re-extracted and the run repeated (below). Note for operators: the loop and fixture planners run the `claude` CLI in
+  the platform pod on mounted credentials that expire; the honest fallback is by design, the actionable message now
+  reaches both paths.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
