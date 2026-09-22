@@ -6,11 +6,23 @@
 // Polls every 10s for live updates.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { MouseEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { BarChart, Bar, ResponsiveContainer, Cell } from 'recharts';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Inline,
+  KPIGrid,
+  LoadingState,
+  PageHeader,
+  SectionLabel,
+  StatCard,
+  type ChipTone,
+} from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
-import { colors } from '../../constants/styles';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -52,16 +64,18 @@ function successRate(started: number, completed: number): number {
   return Math.round((completed / started) * 100);
 }
 
-function rateColor(pct: number): string {
-  if (pct >= 90) return colors.state.completed;
-  if (pct >= 70) return colors.state.awaiting;
-  return colors.state.failed;
+/** Tailwind token classname for a rate figure — success/warning/danger by
+ * magnitude. Returns a `text-*` utility, never a literal colour. */
+function rateColorClass(pct: number): string {
+  if (pct >= 90) return 'text-success-fg';
+  if (pct >= 70) return 'text-warning-fg';
+  return 'text-danger-fg';
 }
 
-function latencyColor(ms: number): string {
-  if (ms <= 500) return colors.state.completed;
-  if (ms <= 2000) return colors.state.awaiting;
-  return colors.state.failed;
+function latencyColorClass(ms: number): string {
+  if (ms <= 500) return 'text-success-fg';
+  if (ms <= 2000) return 'text-warning-fg';
+  return 'text-danger-fg';
 }
 
 function formatCostUsd(usd: number | null | undefined): string {
@@ -80,20 +94,20 @@ function costPerRun(totalCost: number | null | undefined, runsCompleted: number)
   return `$${avg.toFixed(2)}`;
 }
 
-function costValueColor(usd: number | null | undefined): string {
-  if (usd == null || usd === 0) return colors.textTertiary;
-  if (usd < 1) return '#16a34a'; // green
-  if (usd < 10) return '#ca8a04'; // yellow
-  if (usd < 100) return '#ea580c'; // orange
-  return '#dc2626'; // red
+function costValueColorClass(usd: number | null | undefined): string {
+  if (usd == null || usd === 0) return 'text-text-tertiary';
+  if (usd < 1) return 'text-success-fg';
+  if (usd < 10) return 'text-warning-fg';
+  if (usd < 100) return 'text-caution-fg';
+  return 'text-danger-fg';
 }
 
-function failureRateColor(started: number, failed: number): string {
-  if (started === 0) return colors.textTertiary;
+function failureRateColorClass(started: number, failed: number): string {
+  if (started === 0) return 'text-text-tertiary';
   const pct = (failed / started) * 100;
-  if (pct <= 5) return colors.state.completed;
-  if (pct <= 20) return colors.state.awaiting;
-  return colors.state.failed;
+  if (pct <= 5) return 'text-success-fg';
+  if (pct <= 20) return 'text-warning-fg';
+  return 'text-danger-fg';
 }
 
 function relativeTimeAgo(iso: string): string {
@@ -105,99 +119,51 @@ function relativeTimeAgo(iso: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const cardStyle: CSSProperties = {
-  background: colors.surface,
-  border: `1px solid ${colors.border}`,
-  borderRadius: 8,
-  padding: 16,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 6,
-  minWidth: 0,
-};
-
-const cardLabelStyle: CSSProperties = {
-  fontSize: 11,
-  fontWeight: 600,
-  color: colors.textSecondary,
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-};
-
-const cardValueStyle: CSSProperties = {
-  fontSize: 22,
-  fontWeight: 700,
-  color: colors.textPrimary,
-  fontFamily: 'monospace',
-};
-
-const cardSubStyle: CSSProperties = {
-  fontSize: 12,
-  color: colors.textTertiary,
-  fontFamily: 'monospace',
-};
-
-// ---------------------------------------------------------------------------
-// Stat Card
-// ---------------------------------------------------------------------------
-
-interface StatCardProps {
-  label: string;
-  value: string;
-  sub?: string;
-  valueColor?: string;
-  testId?: string;
-}
-
-function StatCard({ label, value, sub, valueColor, testId }: StatCardProps) {
-  return (
-    <div style={cardStyle} data-testid={testId}>
-      <div style={cardLabelStyle}>{label}</div>
-      <div style={{ ...cardValueStyle, color: valueColor || colors.textPrimary }}>
-        {value}
-      </div>
-      {sub && <div style={cardSubStyle}>{sub}</div>}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
 // Mini Bar Chart — token usage
 // ---------------------------------------------------------------------------
 
+/** recharts `<Cell fill>` needs a real colour, not a Tailwind class — these
+ * mirror the same `--color-{tone}` variables Chip resolves its `tone` prop
+ * through (see ui-components `components/shared/tones.ts`), so a chart bar
+ * and its legend chip always agree. */
+const CHART_TONE_VAR: Record<ChipTone, string> = {
+  neutral: 'var(--color-neutral)',
+  success: 'var(--color-success)',
+  warning: 'var(--color-warning)',
+  danger: 'var(--color-danger)',
+  info: 'var(--color-info)',
+  caution: 'var(--color-caution)',
+  accent: 'var(--color-accent)',
+  purple: 'var(--color-accent)',
+};
+
 function TokenBarChart({ tokensIn, tokensOut }: { tokensIn: number; tokensOut: number }) {
-  const data = [
-    { name: 'In', value: tokensIn, color: colors.primary },
-    { name: 'Out', value: tokensOut, color: colors.state.completed },
+  const data: Array<{ name: string; value: number; tone: ChipTone }> = [
+    { name: 'In', value: tokensIn, tone: 'info' },
+    { name: 'Out', value: tokensOut, tone: 'success' },
   ];
   return (
-    <div style={{ ...cardStyle, gap: 8 }}>
-      <div style={cardLabelStyle}>Token Usage</div>
-      <div style={{ width: '100%', height: 80 }}>
+    <Card padding="sm" className="flex flex-col gap-2">
+      <SectionLabel as="div">Token Usage</SectionLabel>
+      <div className="h-20 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
             <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-              {data.map((entry, idx) => (
-                <Cell key={idx} fill={entry.color} />
+              {data.map((entry) => (
+                <Cell key={entry.name} fill={CHART_TONE_VAR[entry.tone]} />
               ))}
             </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <div style={{ display: 'flex', gap: 12, fontSize: 11, color: colors.textSecondary }}>
-        <span>
-          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: colors.primary, marginRight: 4 }} />
-          In: {formatNumber(tokensIn)}
-        </span>
-        <span>
-          <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: colors.state.completed, marginRight: 4 }} />
-          Out: {formatNumber(tokensOut)}
-        </span>
-      </div>
-    </div>
+      <Inline gap="sm" wrap>
+        {data.map((d) => (
+          <Chip key={d.name} tone={d.tone} dot="static" size="xs">
+            {d.name}: {formatNumber(d.value)}
+          </Chip>
+        ))}
+      </Inline>
+    </Card>
   );
 }
 
@@ -208,35 +174,34 @@ function TokenBarChart({ tokensIn, tokensOut }: { tokensIn: number; tokensOut: n
 function RunsBarChart({ started, completed, failed, active }: {
   started: number; completed: number; failed: number; active: number;
 }) {
-  const data = [
-    { name: 'Started', value: started, color: colors.primary },
-    { name: 'Completed', value: completed, color: colors.state.completed },
-    { name: 'Failed', value: failed, color: colors.state.failed },
-    { name: 'Active', value: active, color: colors.state.running },
+  const data: Array<{ name: string; value: number; tone: ChipTone }> = [
+    { name: 'Started', value: started, tone: 'neutral' },
+    { name: 'Completed', value: completed, tone: 'success' },
+    { name: 'Failed', value: failed, tone: 'danger' },
+    { name: 'Active', value: active, tone: 'info' },
   ];
   return (
-    <div style={{ ...cardStyle, gap: 8 }}>
-      <div style={cardLabelStyle}>Run Breakdown</div>
-      <div style={{ width: '100%', height: 80 }}>
+    <Card padding="sm" className="flex flex-col gap-2">
+      <SectionLabel as="div">Run Breakdown</SectionLabel>
+      <div className="h-20 w-full">
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 4, right: 4, bottom: 4, left: 4 }}>
             <Bar dataKey="value" radius={[4, 4, 0, 0]}>
-              {data.map((entry, idx) => (
-                <Cell key={idx} fill={entry.color} />
+              {data.map((entry) => (
+                <Cell key={entry.name} fill={CHART_TONE_VAR[entry.tone]} />
               ))}
             </Bar>
           </BarChart>
         </ResponsiveContainer>
       </div>
-      <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', fontSize: 11, color: colors.textSecondary }}>
+      <Inline gap="sm" wrap>
         {data.map((d) => (
-          <span key={d.name}>
-            <span style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: d.color, marginRight: 4 }} />
+          <Chip key={d.name} tone={d.tone} dot="static" size="xs">
             {d.name}: {d.value}
-          </span>
+          </Chip>
         ))}
-      </div>
-    </div>
+      </Inline>
+    </Card>
   );
 }
 
@@ -291,17 +256,21 @@ export default function PipelineMetrics() {
     };
   }, [fetchMetrics]);
 
+  const back = {
+    label: 'Pipelines',
+    to: '/pipelines',
+    onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+      e.preventDefault();
+      navigate('/pipelines');
+    },
+  };
+
   // Loading state
   if (loading && !metrics) {
     return (
-      <div
-        style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          height: '100%', color: colors.textTertiary, fontSize: 13,
-        }}
-        data-testid="metrics-loading"
-      >
-        Loading metrics...
+      <div className="flex h-full flex-col overflow-hidden p-6" data-testid="pipeline-metrics">
+        <PageHeader title="Pipeline Metrics" back={back} className="mb-4" />
+        <LoadingState label="Loading metrics…" testId="metrics-loading" />
       </div>
     );
   }
@@ -309,43 +278,18 @@ export default function PipelineMetrics() {
   // No data state
   if (!metrics && !loading) {
     return (
-      <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <button
-            type="button"
-            onClick={() => navigate('/pipelines')}
-            style={{
-              background: 'none', border: 'none', color: colors.primary,
-              cursor: 'pointer', fontSize: 13, padding: 0,
-            }}
-          >
-            ← Pipelines
-          </button>
-          <span style={{ color: colors.textTertiary }}>/</span>
-          <span style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-            Metrics
-          </span>
-        </div>
-        <div
-          data-testid="metrics-empty"
-          style={{
-            textAlign: 'center', padding: 48, fontSize: 14,
-            color: colors.textTertiary,
-            background: colors.surface,
-            border: `1px solid ${colors.border}`,
-            borderRadius: 8,
-          }}
-        >
-          <div style={{ fontSize: 32, marginBottom: 12 }}>--</div>
-          <div style={{ fontWeight: 600, color: colors.textSecondary, marginBottom: 4 }}>
-            No data yet
-          </div>
-          <div>
-            {error
+      <div className="flex flex-col gap-4 p-6" data-testid="pipeline-metrics">
+        <PageHeader title="Pipeline Metrics" back={back} />
+        <EmptyState
+          testId="metrics-empty"
+          icon="--"
+          title="No data yet"
+          description={
+            error
               ? `Could not load metrics: ${error}`
-              : 'The pipeline module has not started or has not produced any metrics yet.'}
-          </div>
-        </div>
+              : 'The pipeline module has not started or has not produced any metrics yet.'
+          }
+        />
       </div>
     );
   }
@@ -354,183 +298,102 @@ export default function PipelineMetrics() {
   const m = metrics!;
   const rate = successRate(m.runsStarted, m.runsCompleted);
   const tokenRateValue = m.tokenRate ?? 0;
+  const costPerRunValue = m.estimatedCostUsd != null && m.runsCompleted > 0
+    ? (m.estimatedCostUsd ?? 0) / m.runsCompleted
+    : null;
 
   return (
-    <div
-      style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 16, overflow: 'auto' }}
-      data-testid="pipeline-metrics"
-    >
-      {/* Top bar */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          onClick={() => navigate('/pipelines')}
-          style={{
-            background: 'none', border: 'none', color: colors.primary,
-            cursor: 'pointer', fontSize: 13, padding: 0,
-          }}
-        >
-          ← Pipelines
-        </button>
-        <span style={{ color: colors.textTertiary }}>/</span>
-        <span style={{ fontSize: 18, fontWeight: 700, color: colors.textPrimary }}>
-          Pipeline Metrics
-        </span>
-        <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
-          {error && (
-            <span style={{ fontSize: 11, color: colors.state.failed }}>
-              Fetch error: {error}
+    <div className="flex flex-col gap-4 overflow-auto p-6" data-testid="pipeline-metrics">
+      <PageHeader
+        title="Pipeline Metrics"
+        back={back}
+        actions={
+          <Inline gap="sm" align="center">
+            {error && (
+              <span className="text-[11px] text-danger-fg">Fetch error: {error}</span>
+            )}
+            <span className="text-[11px] text-text-tertiary" data-testid="metrics-last-updated">
+              Updated {relativeTimeAgo(m.asOf)}
             </span>
-          )}
-          <span
-            style={{ fontSize: 11, color: colors.textTertiary }}
-            data-testid="metrics-last-updated"
-          >
-            Updated {relativeTimeAgo(m.asOf)}
-          </span>
-          <button
-            type="button"
-            onClick={() => void fetchMetrics()}
-            style={{
-              padding: '4px 10px', fontSize: 12, fontWeight: 500,
-              background: colors.surface, color: colors.textSecondary,
-              border: `1px solid ${colors.border}`, borderRadius: 4,
-              cursor: 'pointer', fontFamily: 'inherit',
-            }}
-          >
-            Refresh
-          </button>
-        </div>
-      </div>
+            <Button variant="secondary" size="sm" onClick={() => void fetchMetrics()}>
+              Refresh
+            </Button>
+          </Inline>
+        }
+      />
 
       {/* KPI Row - Run Counts */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 12,
-        }}
-        data-testid="metrics-run-cards"
-      >
-        <StatCard
-          label="Runs Started"
-          value={formatNumber(m.runsStarted)}
-          testId="metric-runs-started"
-        />
+      <KPIGrid columns={4} data-testid="metrics-run-cards">
+        <StatCard label="Runs Started" value={formatNumber(m.runsStarted)} data-testid="metric-runs-started" />
         <StatCard
           label="Runs Completed"
-          value={formatNumber(m.runsCompleted)}
-          valueColor={colors.state.completed}
-          testId="metric-runs-completed"
+          value={<span className="text-success-fg">{formatNumber(m.runsCompleted)}</span>}
+          data-testid="metric-runs-completed"
         />
         <StatCard
           label="Runs Failed"
-          value={formatNumber(m.runsFailed)}
-          valueColor={failureRateColor(m.runsStarted, m.runsFailed)}
-          testId="metric-runs-failed"
+          value={<span className={failureRateColorClass(m.runsStarted, m.runsFailed)}>{formatNumber(m.runsFailed)}</span>}
+          data-testid="metric-runs-failed"
         />
         <StatCard
           label="Runs Active"
-          value={formatNumber(m.runsActive)}
-          valueColor={m.runsActive > 0 ? colors.state.running : colors.textTertiary}
-          testId="metric-runs-active"
+          value={<span className={m.runsActive > 0 ? 'text-info-fg' : 'text-text-tertiary'}>{formatNumber(m.runsActive)}</span>}
+          data-testid="metric-runs-active"
         />
-      </div>
+      </KPIGrid>
 
       {/* KPI Row - Rates & Latency */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: 12,
-        }}
-        data-testid="metrics-rate-cards"
-      >
+      <KPIGrid columns={4} data-testid="metrics-rate-cards">
         <StatCard
           label="Success Rate"
-          value={`${rate}%`}
-          valueColor={rateColor(rate)}
-          sub={`${m.runsCompleted} / ${m.runsStarted} runs`}
-          testId="metric-success-rate"
+          value={<span className={rateColorClass(rate)}>{rate}%</span>}
+          hint={`${m.runsCompleted} / ${m.runsStarted} runs`}
+          data-testid="metric-success-rate"
         />
         <StatCard
           label="Token Rate"
           value={`${tokenRateValue.toFixed(1)} tok/s`}
-          sub="Current throughput"
-          testId="metric-token-rate"
+          hint="Current throughput"
+          data-testid="metric-token-rate"
         />
         <StatCard
           label="Avg Duration"
-          value={formatMs(m.avgDurationMs)}
-          valueColor={latencyColor(m.avgDurationMs)}
-          sub="Per run"
-          testId="metric-avg-duration"
+          value={<span className={latencyColorClass(m.avgDurationMs)}>{formatMs(m.avgDurationMs)}</span>}
+          hint="Per run"
+          data-testid="metric-avg-duration"
         />
         <StatCard
           label="Avg First-Token Latency"
-          value={formatMs(m.avgFirstTokenLatencyMs)}
-          valueColor={latencyColor(m.avgFirstTokenLatencyMs)}
-          sub="Time to first token"
-          testId="metric-first-token-latency"
+          value={<span className={latencyColorClass(m.avgFirstTokenLatencyMs)}>{formatMs(m.avgFirstTokenLatencyMs)}</span>}
+          hint="Time to first token"
+          data-testid="metric-first-token-latency"
         />
-      </div>
+      </KPIGrid>
 
       {/* Cost KPI Row */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: 12,
-        }}
-        data-testid="metrics-cost-cards"
-      >
+      <KPIGrid columns={2} data-testid="metrics-cost-cards">
         <StatCard
           label="Total Cost"
-          value={formatCostUsd(m.estimatedCostUsd)}
-          valueColor={costValueColor(m.estimatedCostUsd)}
-          sub="Estimated LLM spend"
-          testId="metric-total-cost"
+          value={<span className={costValueColorClass(m.estimatedCostUsd)}>{formatCostUsd(m.estimatedCostUsd)}</span>}
+          hint="Estimated LLM spend"
+          data-testid="metric-total-cost"
         />
         <StatCard
           label="Cost per Run"
-          value={costPerRun(m.estimatedCostUsd, m.runsCompleted)}
-          valueColor={costValueColor(m.estimatedCostUsd != null && m.runsCompleted > 0 ? (m.estimatedCostUsd ?? 0) / m.runsCompleted : null)}
-          sub="Average per completed run"
-          testId="metric-cost-per-run"
+          value={<span className={costValueColorClass(costPerRunValue)}>{costPerRun(m.estimatedCostUsd, m.runsCompleted)}</span>}
+          hint="Average per completed run"
+          data-testid="metric-cost-per-run"
         />
-      </div>
+      </KPIGrid>
 
       {/* Token Usage & Run Breakdown */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 12,
-        }}
-        data-testid="metrics-charts"
-      >
-        <StatCard
-          label="Total Tokens In"
-          value={formatNumber(m.llmTokensIn)}
-          sub="Input tokens consumed"
-          testId="metric-tokens-in"
-        />
-        <StatCard
-          label="Total Tokens Out"
-          value={formatNumber(m.llmTokensOut)}
-          sub="Output tokens generated"
-          testId="metric-tokens-out"
-        />
-      </div>
+      <KPIGrid columns={2} data-testid="metrics-charts">
+        <StatCard label="Total Tokens In" value={formatNumber(m.llmTokensIn)} hint="Input tokens consumed" data-testid="metric-tokens-in" />
+        <StatCard label="Total Tokens Out" value={formatNumber(m.llmTokensOut)} hint="Output tokens generated" data-testid="metric-tokens-out" />
+      </KPIGrid>
 
       {/* Charts Row */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
-          gap: 12,
-        }}
-      >
+      <KPIGrid columns={2}>
         <TokenBarChart tokensIn={m.llmTokensIn} tokensOut={m.llmTokensOut} />
         <RunsBarChart
           started={m.runsStarted}
@@ -538,7 +401,7 @@ export default function PipelineMetrics() {
           failed={m.runsFailed}
           active={m.runsActive}
         />
-      </div>
+      </KPIGrid>
     </div>
   );
 }
