@@ -1,0 +1,65 @@
+# Agent loops from chat
+
+Checkpoint 2026-09-21 (evening). Goal, in the user's words: start agent loops from the chat; the
+chat box turns into a terminal-style lab like the aws-agentcore Computer Lab, with visibility into
+context and model; a command such as
+`/agent /meeting /agenda create a meeting with X team and create a ppt based on the X meeting and the active board work 200k`
+generates a pipeline with the right nodes, opens an agentcore microVM (devbox) session, and executes
+it continuously under a 200k context budget.
+
+`BRIEF.md` is the shared contract the four repos were built against. This file records what landed,
+what is verified, and what is still open.
+
+## Shape of the vertical
+
+```
+chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (platform-api, builtin command)
+                             │  parse grammar → planner (haiku, JSON steps, honest fallback)
+                             │  → generated pipeline `chat-agent-loop` (one `agent` node per step,
+                             │    runtime 'devbox', contextBudgetTokens) → run
+                             ▼
+                   DevboxAgentClient ──HMAC──▶ middleware /internal/devbox  (aws-agentcore, :14030)
+                             │  one session per run; POST /task {resume:true} until DONE / budget / max turns
+                             ▼
+       GET /api/agent-loops/:runId {,/tail,/instruct,/shell-url,/stop}  ◀── ChatLabShell (ui-components)
+                             │                                               in the chat column, `?lab=<runId>`
+                             ▼
+       work-graph projection → Active Now graph (run nodes per step, conversation anchor)
+```
+
+## Pins and commits (this checkpoint)
+
+| Repo | What | Ref |
+| --- | --- | --- |
+| ui-components | 2.340.0 `ChatLabShell`, `ChatLabPill`, `formatTokens` (root export, xterm lazy) | `ca81e908b7fa129d873483ce739cc826586bc88e` |
+| ui-components | 2.339.0 `ComposerReferences`; 2.338.0 composer `privacy` | `713bc077…`, `76da7fcb…` |
+| platform-api | devbox runtime on the agent step, `/agent` planner + builtin, `/api/agent-loops` | `ee2fbf9`, `843e8d4`, `4d4a93f`, `080a1f4`, `b9e2779` |
+| aws-agentcore | `middleware/src/routes/internal-devbox.ts` (HMAC-only), mock loop | `15a77512` |
+| realtime-examples | Tiltfile `AGENTCORE_DEVBOX_URL` | `cc6bdac5` |
+
+## Verified so far
+
+- **Backend loop, end to end (curl as `dev-frank`, 2026-09-21 20:23 local):**
+  `POST /api/chat/commands/agent/run` → 202 with `card.lab { model: 'sonnet', contextBudgetTokens: 200000, steps }`;
+  `GET /api/agent-loops/<runId>` → `status: completed`, `iterations: 4`, `contextTokens: 145800`,
+  `lab.runtime: 'devbox'` with a real session/box id from the middleware; the pipeline `chat-agent-loop`
+  is listed by `GET /api/pipelines` and the run by `GET /api/pipelines/chat-agent-loop/runs/<runId>`.
+  The middleware ran in `MOCK_AGENTCORE=true`, so the "agent" output is the mock loop (frames carry
+  `mock: true`); the platform ↔ middleware seam, session lifecycle, budget accounting and stop reasons
+  are real.
+
+## Open at this checkpoint
+
+1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
+   middleware verifies `{ boxId }` (fix in progress, platform side).
+2. The planner returned the single-step fallback ("Planner answered with nothing") although the
+   `claude` CLI answers in the pod in ~2s; the client's toolless `done` text is empty (fix in progress).
+3. The run does not yet project into the requester's Active Now graph (no conversation anchor for a
+   chat-only run) — in progress.
+4. Frontend lab mode (`/agent` command, `ChatLabShell` in the chat column, `ChatLabPill`, chat column
+   width in the four-pane split) — in progress; evidence goes to `evidence/`.
+5. Real agentcore runtime: the loop has only been exercised against the mock; `DEVBOX_RUNTIME_ARN` and
+   `DEVBOX_ALLOWED_MODELS` on a deployed middleware are required for real microVM sessions.
+6. Meetings/agenda/deck skills: no `meeting`, `agenda` or `pptx` capability exists on the fleet; the
+   planner can name such steps but the devbox agent has no tool for them yet — the pane must say so
+   rather than invent output (see the "unavailable" state in the aws-agentcore prototype).

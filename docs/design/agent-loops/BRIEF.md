@@ -1,0 +1,171 @@
+# Agent loops from chat — shared brief (2026-09-21)
+
+Goal (verbatim from the user): "start agent loops from the chat. Ideally the chat box can
+turn into a terminal shell like the computer lab in aws-agent-core project and i can have
+visibility into context and model. and then run things like `/meeting /agenda create a meeting
+with X team and create a ppt based on the X meeting and the active board work. 200k` and then
+what happens is a pipeline gets generated with the correct nodes and it iteratively creates an
+agent-core microvm computer lab session that builds the pipeline and executes it continuously
+with a context of 200k".
+
+Four repos, one contract. Every agent codes against THIS file. Do not invent other shapes.
+No fixture data in shipped code; honest states ("planner unavailable", "no devbox runtime").
+
+## 1. Command grammar (frontend parses, platform re-parses and is authoritative)
+
+```
+/agent <instruction …> [--model haiku|sonnet|opus] [<N>k]
+```
+- Leading `/word` tokens inside the instruction are *step hints* (`/meeting /agenda create …`
+  → hints `['meeting','agenda']`, instruction = the rest). Hints are advisory to the planner.
+- A trailing token matching `/^(\d+)k$/i` is `contextBudgetTokens = N * 1000`
+  (default 200_000, clamp 20_000..1_000_000). A trailing `--model x` picks the model
+  (default `sonnet`). Anything else stays in the instruction text (max 4000 chars).
+- Parsed shape (`AgentLoopRequest`):
+  ```ts
+  { instruction: string; hints: string[]; contextBudgetTokens: number;
+    model: 'haiku'|'sonnet'|'opus'|string; chatChannel: string;
+    requestedBy: string; requestedByName?: string; references?: { documentId?: string; workGraph?: { personId: string; nodeId?: string } } }
+  ```
+
+## 2. Platform: `/agent` builtin chat command (platform-api)
+
+- `registerChatCommandPipeline({ trigger: '/agent', pipelineId: 'chat-agent-loop', label: 'Start an agent loop', hint: 'in a cloud computer · budgeted', requires: { argumentText: true } })`
+  in `src/chat/builtinChatCommands.ts`. Extra fields arrive in `input.extra`:
+  `{ contextBudgetTokens?, model?, hints? }` (client-parsed); the server re-parses
+  `argumentText` and the server result wins.
+- `prepare`: run the **planner** (toolless agent call, model haiku, existing `AgentClient`,
+  30s cap) with a strict JSON contract:
+  ```ts
+  type LoopPlan = { steps: LoopStep[] }
+  type LoopStep = { id: string; title: string; kind: 'meeting'|'agenda'|'research'|'document'|'deck'|'code'|'review'|'other';
+                    prompt: string; dependsOn: string[]; done: string /* acceptance sentence */ }
+  ```
+  1..6 steps, ids `s1..s6`, `dependsOn` must reference earlier ids. Validate; if the planner
+  fails or returns garbage, fall back to ONE step `{ id:'s1', kind:'other', title: instruction.slice(0,80), prompt: instruction, dependsOn: [] }`
+  and set `plan.source = 'fallback'` (surfaced, never hidden).
+- `buildDefinition`: generated pipeline `chat-agent-loop:<runId-ish>`:
+  trigger(platform) → one `agent` node per step (chained by `dependsOn`; independent
+  steps fork/join). Node data:
+  ```ts
+  { type:'agent', prompt: step.prompt + '\n\nAcceptance: ' + step.done, model, runtime:'devbox',
+    contextBudgetTokens, maxTurns: 40, timeoutMs: 20*60_000, allowedTools: ['Read','Write','Edit','Bash','Glob','Grep'],
+    label: step.title, loop: { kind: step.kind, stepId: step.id } }
+  ```
+  Node ids = `agent:<stepId>`; node titles = `step.title` (these ARE the "correct nodes"
+  the user sees in the pipelines editor and in the Active Now graph).
+- `triggerPayload`: `{ instruction, hints, contextBudgetTokens, model, plan, chatChannel, requestedBy, requestedByName }`.
+- `card`: `{ kind:'agent-run', agent: { userId:'agent:loop', displayName:'Agent loop' },
+  lab: { model, contextBudgetTokens, planSource: 'planner'|'fallback', steps: [{ id, title, kind }] } }`.
+  `postCard: true` — the card is the visible anchor in the conversation.
+
+### `AgentNodeData` additions (`src/pipeline/agent/types.ts`)
+```ts
+runtime?: 'local' | 'devbox';         // default 'local' = existing ClaudeCodeAgentClient
+contextBudgetTokens?: number;         // devbox only; loop stops with stopReason 'budget'
+label?: string; loop?: { kind: string; stepId: string };
+```
+`AgentStopReason` gains `'budget'`. `AgentStepOutput` gains
+`{ iterations: number; contextTokens: number; contextBudgetTokens?: number; runtime: 'local'|'devbox'; sessionId?: string; boxId?: string }`.
+
+### `DevboxAgentClient implements AgentClient` (`src/pipeline/agent/DevboxAgentClient.ts`)
+- Base URL `AGENTCORE_DEVBOX_URL` (default = `WORK_GRAPH_COMPUTE_SOURCE_URL`, i.e.
+  `http://host.docker.internal:14030` under Tilt). Calls the **internal** HMAC router
+  (section 3) signed exactly like the existing work-graph compute-capabilities envelope
+  (`WORK_GRAPH_SERVICE_AUTH_SECRET`, ttl 30s) — reuse the signer already in platform-api.
+- One devbox session per pipeline **run** (shared workspace across steps): first devbox
+  step creates it (`POST /internal/devbox/sessions` → `{ sessionId, boxId }`) and stores it
+  in run context `context.lab = { sessionId, boxId }`; later steps reuse it. On
+  `pipeline:run:completed|failed|cancelled` platform calls `DELETE /internal/devbox/:sessionId`.
+- Continuous execution = the loop:
+  ```
+  iteration 1: POST /:sessionId/task { prompt, model, resume: (iteration>1 || context.lab existed) }
+  parse SSE (stream-json re-framed): assistant text, tool_use/tool_result → AgentToolCall,
+  result.usage → contextTokens = input_tokens + cache_read_input_tokens + cache_creation_input_tokens (last turn)
+  stop when: result text's last line is `DONE` (case-insensitive, alone on a line) → 'complete'
+             contextTokens >= contextBudgetTokens → 'budget'
+             iterations >= maxTurns → 'max_turns' ; wall clock → 'timeout' ; SSE error → 'error'
+  otherwise iteration n+1 prompt: "Continue the same task. When the acceptance is met, reply with the deliverable summary and the single word DONE on the last line."
+  ```
+  Emit `pipeline:step:agent:tool` as today plus `pipeline:step:agent:iteration`
+  `{ runId, stepId, iteration, contextTokens, contextBudgetTokens, model }` (LooseEmit, same
+  bridge as tool events).
+
+### Routes (`src/routes/agentLoops.ts`, mounted `/api/agent-loops`)
+- `GET /:runId` → `{ runId, pipelineId, status, model, contextBudgetTokens, contextTokens, iterations,
+  lab: { sessionId?, boxId?, runtime }, steps: [{ id, nodeId, title, kind, status, iterations, contextTokens, tokensIn, tokensOut, stopReason? }], plan: { source, steps } }`
+  (requester or a viewer of the chat channel).
+- `GET /:runId/tail` → SSE proxy of middleware `GET /internal/devbox/boxes/:boxId/tail`
+  (replay + live). Frames pass through unchanged: `{ type: 'task_started'|'assistant'|'tool_use'|'tool_result'|'result'|'devbox_error'|'status', … , ts }`.
+- `POST /:runId/instruct { text }` → `POST /:sessionId/task { prompt: text, resume: true }` fire-and-forget
+  (202) ONLY while the run is waiting/idle between iterations or finished; 409 while a step is mid-task.
+- `POST /:runId/shell-url` → proxy of `/:sessionId/shell-url` (requester only) → `{ url, expiresAt }`.
+- `POST /:runId/stop` → cancels the pipeline run (existing cancel path) and stops the session.
+
+## 3. Middleware (aws-agentcore `middleware/`): internal HMAC devbox router
+
+Mount `/internal/devbox` BEFORE `sessionMiddleware()` like `/internal/work-graph/compute-capabilities`,
+same `verifyEnvelope` (`WORK_GRAPH_SERVICE_AUTH_SECRET`/`SERVICE_AUTH_SECRET`, ttl 30s).
+Body carries `{ principal: { service: 'platform-api', requestedBy: <userId> } }` on writes.
+Routes (same handlers/semantics as `/api/devbox`, service principal instead of a browser session):
+- `GET  /status` · `POST /sessions { requestedBy, label?, projectId? }` → `{ sessionId, boxId }`
+  (registers the box with `ownerId = requestedBy`, `label`)
+- `POST /:sessionId/task` (SSE) · `GET /boxes/:boxId/tail` (SSE) · `POST /:sessionId/shell-url`
+  `{ requestedBy }` · `DELETE /:sessionId`.
+- `MOCK_AGENTCORE=true` (Tilt) must make the whole loop work offline: `/task` streams a
+  plausible stream-json sequence (`assistant` text, one `tool_use`+`tool_result`, then
+  `result` with `usage: { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens }`),
+  honours `resume` (the mock's cumulative context grows per resumed task so `budget`
+  is reachable), and its result text ends with `DONE` on the 3rd resumed iteration.
+  Never label mock output as real: include `mock: true` on frames.
+
+## 4. ui-components: the chat box becomes the lab (`social/ChatLabShell.tsx`, root export)
+
+`ChatLabShell` replaces the message list + composer inside the chat column while a loop is
+open. Composed from `PaneStatusLine`/`shortModelName`, `DotMeter`, `LogStream`, `ShellTerminal`
+(lazy, only when `shell` is provided), `Badge`, `Button`, `Tabs`. Tailwind tokens only.
+```ts
+export type LabStatus = 'planning'|'starting'|'running'|'waiting'|'done'|'failed'|'stopped'|'budget';
+export interface LabStep { id: string; title: string; kind: string; status: 'pending'|'running'|'done'|'failed'|'skipped'; iterations?: number; contextTokens?: number }
+export interface LabEvent { id: string; at: string; kind: 'command'|'text'|'tool'|'result'|'error'|'status'|'iteration'; text: string; detail?: string; mock?: boolean }
+export interface ChatLabShellProps {
+  title: string;                       // the instruction, truncated
+  status: LabStatus; model: string; contextBudgetTokens: number; contextTokens: number; iterations: number;
+  planSource?: 'planner'|'fallback';
+  steps: LabStep[]; events: LabEvent[];
+  onInstruct?: (text: string) => void | Promise<void>;   // the `›` prompt line; disabled while status==='running'
+  onStop?: () => void; onBackToChat: () => void; onOpenRun?: () => void; onOpenGraph?: () => void;
+  shell?: { sessionId: string; shellUrl?: string; onRequestShell?: () => void };  // ShellTerminal tab when present
+  notice?: string;                     // honest states: "Planner unavailable · single step", "Mock runtime"
+  className?: string; 'data-testid'?: string;
+}
+```
+Layout (top → bottom): status line (dot + status label · model chip · `contextTokens/contextBudgetTokens`
+as "42k / 200k" with DotMeter · iterations · Stop · Back to chat), step rail (horizontal chips
+with status dots; running step pulses), tabs `Stream | Terminal` (Terminal only when `shell`),
+LogStream body (monospace, autoscroll, tool events collapsed with detail), footer prompt line
+`› Continue with…` + Send. Keyboard: Escape = back to chat; Enter sends the instruction.
+Tests: render states, budget meter maths (k formatting), prompt disabled while running,
+Escape → onBackToChat. Also export a `formatTokens(n)` helper (`200000 → '200k'`).
+
+Also export `ChatLabPill` (small inline pill "Agent loop · running · 42k/200k" with Open) for the
+composer's chip row so a running loop stays reachable after "Back to chat".
+
+## 5. Host (realtime-examples `frontend/`) — after the Active Now host agent lands
+- `frontend/src/chat/commands/agentCommand.ts` (`/agent`, parses section 1, dispatches to
+  `POST /api/chat/commands/agent/run` with `extra`), registered in `buildAppChatCommands`.
+- Outcome `{ kind:'run', runId, lab:true }` → MessagesPage stores `lab=<runId>` in the URL for
+  that conversation and renders `ChatLabShell` in the chat column, fed by
+  `GET /api/agent-loops/:runId` (poll 2s while not terminal) + `EventSource(/api/agent-loops/:runId/tail)`;
+  `onInstruct` → `/instruct`; `onStop` → `/stop`; shell tab → `/shell-url`.
+- "Back to chat" keeps the loop alive and shows `ChatLabPill` above the composer.
+- The Active Now graph (already streaming pipeline runs as run nodes) shows the generated
+  nodes; clicking the run node's "Open run" opens the lab.
+- Playwright live check: type the example command as frank, expect the shell, the model chip,
+  the budget meter reaching a value, the step rail with ≥1 step, and a run node in the graph.
+
+## 6. Ports / env
+frontend 15174 · platform-api 13001 · gateway 18080 · middleware 14030 (`MOCK_AGENTCORE=true`
+under Tilt) · Tilt 11350. Env: `AGENTCORE_DEVBOX_URL`, `WORK_GRAPH_SERVICE_AUTH_SECRET`
+(already set for platform-api and middleware in the Tiltfile — confirm, add to docker-compose /
+k8s manifests where the compute-source URL already appears).
