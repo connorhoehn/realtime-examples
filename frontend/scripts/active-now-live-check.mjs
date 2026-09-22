@@ -12,7 +12,8 @@
 import { chromium } from '@playwright/test';
 
 const OUT = process.argv[2] ?? '/tmp';
-const SCOPE = 'as=frank&panel=work-graph%3Adev-connor&panel.day=2026-09-21&panel.timezone=America%2FNew_York';
+const DAY = process.env.ACTIVE_NOW_DAY ?? new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
+const SCOPE = `as=frank&panel=work-graph%3Adev-connor&panel.day=${DAY}&panel.timezone=America%2FNew_York`;
 const URL = `http://localhost:15174/social/chat/dm/dev-connor?${SCOPE}`;
 
 const browser = await chromium.launch();
