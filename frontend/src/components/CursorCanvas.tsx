@@ -6,7 +6,14 @@
 // Part of Phase 07 presence/cursors. Renders a bounded area where mouse
 // movement is tracked and broadcast, and remote users' cursors are shown
 // as colored circles with their initials.
-
+//
+// Migrated to ui-components composites + Tailwind token classes (repo
+// CLAUDE.md frontend rule). Board size and per-cursor position are the only
+// genuinely dynamic values, so they flow through the `--board-w`/`--board-h`
+// and `--cursor-x`/`--cursor-y` CSS custom properties already defined for
+// CanvasCursorBoard in index.css (see 3a9d533e) — reused as-is here rather
+// than duplicated, since both components share the same bounded-canvas shape.
+import { Avatar, Card } from '@connorhoehn/ui-components';
 import type { RemoteCursor } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 
@@ -37,34 +44,14 @@ export function CursorCanvas({
   }
 
   return (
-    <div
+    <Card
       onMouseMove={handleMouseMove}
-      style={{
-        position: 'relative',
-        width,
-        height,
-        border: '2px solid var(--color-border)',
-        borderRadius: 4,
-        overflow: 'hidden',
-        cursor: 'none',
-        backgroundImage:
-          'linear-gradient(color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--color-text-primary) 8%, transparent) 1px, transparent 1px)',
-        backgroundSize: '20px 20px',
-      }}
+      padding="none"
+      className="cursor-board-frame relative cursor-none cursor-board-grid overflow-hidden"
+      style={{ '--board-w': `${width}px`, '--board-h': `${height}px` } as React.CSSProperties}
     >
       {/* Label */}
-      <span
-        style={{
-          position: 'absolute',
-          top: 4,
-          left: 4,
-          color: 'var(--color-text-tertiary)',
-          fontSize: 12,
-          padding: 4,
-          pointerEvents: 'none',
-          userSelect: 'none',
-        }}
-      >
+      <span className="absolute top-1 left-1 text-text-tertiary text-xs p-1 pointer-events-none select-none">
         Move your mouse here
       </span>
 
@@ -74,30 +61,16 @@ export function CursorCanvas({
         const ly = localCursor.position.y as number;
         return (
           <div
-            style={{
-              position: 'absolute',
-              left: lx,
-              top: ly,
-              transform: 'translate(-50%, -50%)',
-              width: 24,
-              height: 24,
-              borderRadius: '50%',
-              background: '#3b82f6',
-              border: '2px dashed white',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'white',
-              fontSize: 9,
-              fontWeight: 'bold',
-              boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
-              zIndex: 11,
-              pointerEvents: 'none',
-              userSelect: 'none',
-              opacity: 0.8,
-            }}
+            className="cursor-marker absolute -translate-x-1/2 -translate-y-1/2 z-[11] pointer-events-none select-none opacity-80"
+            style={{ '--cursor-x': `${lx}px`, '--cursor-y': `${ly}px` } as React.CSSProperties}
           >
-            You
+            <Avatar
+              name="You"
+              initials="You"
+              size={24}
+              color="#3b82f6"
+              className="border-2 border-dashed border-white text-[9px]"
+            />
           </div>
         );
       })()}
@@ -116,31 +89,13 @@ export function CursorCanvas({
         return (
           <div
             key={cursor.clientId}
-            style={{
-              position: 'absolute',
-              left: x,
-              top: y,
-              transform: 'translate(-50%, -50%)',
-              width: 24,
-              height: 24,
-              borderRadius: '50%',
-              background: color,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: 'white',
-              fontSize: 10,
-              fontWeight: 'bold',
-              boxShadow: '0 2px 4px rgba(0,0,0,0.3)',
-              zIndex: 10,
-              pointerEvents: 'none',
-              userSelect: 'none',
-            }}
+            className="cursor-marker absolute -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none select-none"
+            style={{ '--cursor-x': `${x}px`, '--cursor-y': `${y}px` } as React.CSSProperties}
           >
-            {initials}
+            <Avatar name={initials} initials={initials} size={24} color={color} />
           </div>
         );
       })}
-    </div>
+    </Card>
   );
 }
