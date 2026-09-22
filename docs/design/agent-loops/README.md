@@ -543,8 +543,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
     `JoinConfig.tsx`, `TransformConfig.tsx`, `TaskItemRow.tsx`, `canvas/ErrorOverlay.tsx`, `canvas/PipelineOverview.tsx`,
-    `LoginForm.tsx`, `SignupForm.tsx`; `TaskItemRow.tsx` (`729e68a8`) done — 30 files; next `ActivityPanel.tsx`
-    (11), `TableCursorGrid.tsx` (10). `d5af8269` raised
+    `ActivityPanel.tsx`, `TableCursorGrid.tsx`; `TaskItemRow.tsx` (`729e68a8`), `LoginForm.tsx` (`59a42db1`),
+    `SignupForm.tsx` (`b2048fe4`) done — 32 files. `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
     the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
