@@ -3,7 +3,7 @@ import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
-import { Stack, Breadcrumbs, Button, LoadingState, ErrorState } from '@connorhoehn/ui-components';
+import { Stack, Breadcrumbs, Button, LoadingState, ErrorState, ToastProvider, useToast } from '@connorhoehn/ui-components';
 import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
@@ -32,7 +32,6 @@ import { useInboxItems } from '../hooks/useInboxItems';
 import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
 import { LVSProvider } from '@connorhoehn/lvs-react';
-import { ToastProvider, useToast } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { MediaEffectsProvider } from '../contexts/MediaEffectsContext';
 import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';

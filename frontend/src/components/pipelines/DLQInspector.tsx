@@ -41,7 +41,7 @@ import {
   runRetriggerPayload,
 } from '../../api/pipelineDLQ';
 import type { DLQEntry } from '../../api/pipelineDLQ';
-import { useToast } from '../shared/ToastProvider';
+import { useToast } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Helpers

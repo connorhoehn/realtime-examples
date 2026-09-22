@@ -44,7 +44,7 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
 
 // SUT and live ToastProvider — imported AFTER mocks so the mock applies.
 import SimulatorPanel from '../dev/SimulatorPanel';
-import { ToastProvider } from '../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 
 const HISTORY_KEY = 'pipeline-sim-history';
 

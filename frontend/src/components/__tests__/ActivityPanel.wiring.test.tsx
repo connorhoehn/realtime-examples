@@ -24,7 +24,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 // which is exactly the wiring under test.
 
 import { ActivityPanel } from '@connorhoehn/ui-components/social';
-import { ToastProvider } from '../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 
 // Cognito-style JWT with a `sub` claim. Valid base64 in the payload segment.
 const ID_TOKEN = `header.${btoa(JSON.stringify({ sub: 'user-123' }))}.sig`;

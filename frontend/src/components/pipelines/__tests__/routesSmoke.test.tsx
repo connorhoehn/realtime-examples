@@ -50,7 +50,7 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
 
 import { EventStreamProvider } from '../context/EventStreamContext';
 import { PipelineRunsProvider } from '../context/PipelineRunsContext';
-import { ToastProvider } from '../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 import PipelinesPage from '../PipelinesPage';
 import PendingApprovalsPage from '../PendingApprovalsPage';
 import PipelineRunsPage from '../PipelineRunsPage';

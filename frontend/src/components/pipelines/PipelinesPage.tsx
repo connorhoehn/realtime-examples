@@ -91,9 +91,8 @@ import {
 } from '@connorhoehn/ui-components/shared';
 // Checkbox lives in the ROOT barrel, not in /shared — which is why a previous
 // pass concluded the library had no checkbox primitive and hand-rolled one.
-import { Checkbox } from '@connorhoehn/ui-components';
+import { Checkbox, useToast } from '@connorhoehn/ui-components';
 
-import { useToast } from '../shared/ToastProvider';
 import { isRateLimited } from '../../api/rateLimitGate';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { downloadJSON } from './utils/fileUtils';

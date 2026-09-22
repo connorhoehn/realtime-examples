@@ -78,7 +78,7 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
 });
 
 import PipelinesPage from '../PipelinesPage';
-import { ToastProvider } from '../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 import {
   createPipeline,
   listPipelines,

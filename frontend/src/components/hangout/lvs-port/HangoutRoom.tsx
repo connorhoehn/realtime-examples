@@ -29,7 +29,7 @@ import {
   type PreJoinRosterEntry,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Avatar, Banner } from '@connorhoehn/ui-components';
+import { Avatar, Banner, useToast } from '@connorhoehn/ui-components';
 import {
   LVSHangoutSessionProvider,
   useLVSHangoutShared,
@@ -41,7 +41,6 @@ import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
 import { applySpeaker, useDevicePreferences } from '../../../hooks/useDevicePreferences';
-import { useToast } from '../../shared/ToastProvider';
 import { channelReady, joinHangout, listChannels } from './gatewayApi';
 
 interface SessionTicket {

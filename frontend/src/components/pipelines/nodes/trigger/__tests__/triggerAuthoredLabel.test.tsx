@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import TriggerConfig from '../TriggerConfig';
-import { ToastProvider } from '../../../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 import type { TriggerNodeData } from '../../../../../types/pipeline';
 
 function show(data: Partial<TriggerNodeData> & { label?: string }) {

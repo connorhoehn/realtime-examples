@@ -13,7 +13,7 @@ const toast = vi.fn();
 const captureStart = vi.fn();
 
 vi.mock('react-router', () => ({ useLocation: () => ({ pathname: '/documents/doc-1' }) }));
-vi.mock('../../components/shared/ToastProvider', () => ({ useToast: () => ({ toast }) }));
+vi.mock('@connorhoehn/ui-components', () => ({ useToast: () => ({ toast }) }));
 vi.mock('../../contexts/WebSocketContext', () => ({
   useWebSocketContext: () => ({
     sendMessage: vi.fn(),

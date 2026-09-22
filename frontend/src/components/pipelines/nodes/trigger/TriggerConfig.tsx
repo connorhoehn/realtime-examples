@@ -9,10 +9,9 @@
 
 import { useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, FormField, Input, Select, Stack, Inline } from '@connorhoehn/ui-components';
+import { Button, FormField, Input, Select, Stack, Inline, useToast } from '@connorhoehn/ui-components';
 import type { TriggerNodeData, TriggerType } from '../../../../types/pipeline';
 import { parseCron, nextFires } from '../../cron/cronUtils';
-import { useToast } from '../../../shared/ToastProvider';
 import { PipelineEditorContext } from '../../context/PipelineEditorContext';
 
 // Webhook path constraint — must mirror the regex enforced by the platform-api

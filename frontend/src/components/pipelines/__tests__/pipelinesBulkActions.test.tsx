@@ -91,7 +91,7 @@ import PipelinesPage, {
   parseStatusParam,
   STATUS_KEYS,
 } from '../PipelinesPage';
-import { ToastProvider } from '../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 import {
   createPipeline,
   loadPipeline,

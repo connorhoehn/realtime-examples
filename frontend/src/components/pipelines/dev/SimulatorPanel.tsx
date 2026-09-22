@@ -32,8 +32,8 @@ import {
   Textarea,
   type LogLine,
   type SelectOption,
+  useToast,
 } from '@connorhoehn/ui-components';
-import { useToast } from '../../shared/ToastProvider';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import type { GatewayMessage } from '../../../types/gateway';
 import type { PipelineEventMap } from '../../../types/pipeline';

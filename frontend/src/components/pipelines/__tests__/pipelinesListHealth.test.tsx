@@ -95,7 +95,7 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
 });
 
 import PipelinesPage, { parseHealthParam } from '../PipelinesPage';
-import { ToastProvider } from '../../shared/ToastProvider';
+import { ToastProvider } from '@connorhoehn/ui-components';
 import { createPipeline, loadPipeline, savePipeline } from '../persistence/pipelineStorage';
 import { __resetPipelineHealthCache } from '../hooks/usePipelineHealth';
 

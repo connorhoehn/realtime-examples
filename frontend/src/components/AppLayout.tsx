@@ -27,10 +27,9 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, CallPresenceIndicator, NavTabs, Button, IconButton } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, CallPresenceIndicator, NavTabs, Button, IconButton, useToast } from '@connorhoehn/ui-components';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
-import { useToast } from './shared/ToastProvider';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { CollapsedIconStrip } from './CollapsedIconStrip';
 import { ReactionsOverlay } from './ReactionsOverlay';

@@ -141,9 +141,9 @@ export default function PanelsView({
           Handing it this app's own resolved origin closes that.
 
           No `onError`: the panel already raises "Couldn't load activity feed"
-          through `useToast`, and this app's ToastProvider IS the library's
-          (components/shared/ToastProvider.tsx re-exports it, mounted once in
-          App.tsx), so a second toast here would just say it twice. The prop
+          through `useToast`, and this app mounts the library's own
+          `<ToastProvider>` once in App.tsx, so a second toast here would
+          just say it twice. The prop
           is for a host with error reporting OF ITS OWN — a Sentry, a status
           bar — which this app does not have. */}
       <ErrorBoundary name="ActivityPanel">
