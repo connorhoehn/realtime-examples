@@ -530,12 +530,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ConfigPanel.tsx` (`2b176d15`), `PipelineRunsPage.tsx` (`10364d20`), `SimulatorPanel.tsx` (`e1d8905d`),
     `LLMConfig.tsx` (`5d1857a0`), `CanvasCursorBoard.tsx` (`3a9d533e`), `RunsFilterBar.tsx` (`3a4ed3a2`),
     `VersionDiffModal.tsx` (`dd33a180`), `TemplatesModal.tsx` (`daf708f9`), `AgentConfig.tsx` (`12e32f3a`),
-    `ChecklistReaderRenderer.tsx` (`395581bd`) done — 26 files; in progress: `ApprovalConfig.tsx`,
-    `TasksReaderRenderer.tsx`; next `ActionConfig.tsx` (13). ui-components 2.351.0 shipped
+    `ChecklistReaderRenderer.tsx` (`395581bd`), `ApprovalConfig.tsx` (`bee73132`), `TasksReaderRenderer.tsx`
+    (`e724749d`) done — 28 files; next `ActionConfig.tsx` (13). Frontend pinned to 2.351.0 in `cd94b8cd`; the
+    adoption commits follow (`c3fadd1f` replay tabs …). ui-components 2.351.0 shipped
     (`8a71c841e00dc08cdf4be7d29e9e5713ff2c2d58`, dist/index.js `fe447ed1…`: Button info/link, compact BarChart, plain
     Disclosure, FormField ReactNode hint + hintTestId, Tabs stretch/itemClassName, InlinePanel ref, Prose); the frontend
     re-pin that adopts them is in progress. `AgentNodeData` in the frontend lacked the platform's `runtime` and
-    `contextBudgetTokens`, so the editor showed the generated loop's agent nodes without runtime or budget — being added.
+    `contextBudgetTokens`, so the editor showed the generated loop's agent nodes without runtime or budget — `b3a1e962`
+    adds both (Runtime select, Devbox-only budget field with `k` hint, `'budget'` stop reason, 5 tests).
     `d9c77e45` fixed the one failing frontend test (the activity fixture's meeting now carries `startedAt`, so the
     0.79.0 "Scheduled" badge does not fire on a meeting that already happened). Library gaps surfaced so far: `InlinePanel` + `Disclosure` (shipped 2.347.0), a success-tone
     `Button` variant, a compact `Disclosure` density, code-palette translucent `Chip` tones, a non-portal popover
