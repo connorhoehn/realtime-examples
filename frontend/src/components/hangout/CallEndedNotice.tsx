@@ -15,6 +15,7 @@
 // ui-components.css (this app has no Tailwind build of its own).
 
 import { useEffect } from 'react';
+import { IconButton } from '@connorhoehn/ui-components';
 
 export interface CallEndedNoticeInfo {
   /** Display name of whoever left, when we know it. */
@@ -74,15 +75,15 @@ export function CallEndedNotice({
           <strong className="font-semibold">Call ended.</strong>{' '}
           {describe(notice)}
         </span>
-        <button
-          type="button"
+        <IconButton
           data-testid="call-ended-notice-dismiss"
           onClick={onDismiss}
           aria-label="Dismiss call ended notice"
-          className="text-base text-text-tertiary bg-transparent border-none cursor-pointer px-1 py-0 shrink-0"
-        >
-          ×
-        </button>
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          icon={<span aria-hidden className="text-base leading-none">×</span>}
+        />
       </div>
     </div>
   );
