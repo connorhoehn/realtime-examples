@@ -788,7 +788,15 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     rendering only the N newest parallel efforts (default 2, persisted in the panel URL), library `maxEfforts` +
     header control (2.358.0) then host wiring. Also from the same screenshot: a `/deck --preview` run through the
     recording picker posted a visible message and created a document titled "Frank Davis · Sep 22, 08" — the title
-    was cut at the colon and `--preview` lost; parser + picker fix in flight.
+    was cut at the colon and `--preview` lost; parser + picker fix in flight. Verification agent's account (07:40):
+    the picker inserts the recording's LABEL as draft text, not `--from transcript`, so a pick alone was dropped —
+    `4f5affde` treats a picked id that matches an available recording as the transcript source (16 tests). Its sends:
+    one visible failed `/deck Frank Davis · Sep 22, 08:30 AM` in the Frank DM (join timeout) that created the empty
+    presentation `6a059926-ffe8-420e-b359-cf2da56ea237`; and `audit-skill-070534` (`244e561b-285a-4bff-8fba-b2c1230620ed`)
+    through the New-document modal — both safe to delete, nothing deleted. Second defect it surfaced: platform's
+    `/deck` registration declares `requires: { document: true }` and the registry checks it before `start()`, so
+    `--preview` through the real command path always answers "/deck needs documentId" — only `buildDeckPreviewCard`
+    unit tests covered preview. Handed to the parser-fix agent with the request for a `runChatCommand`-level test.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
