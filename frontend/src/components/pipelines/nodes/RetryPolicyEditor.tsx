@@ -3,26 +3,25 @@
 // Hub#1289 — shared editor for the canonical `RetryPolicy` field on LLM,
 // Transform, and Action nodes. Until this landed, retryPolicy was defined in
 // types but had no UI surface — operators had to hand-edit JSON.
+//
+// Migrated off inline styles onto ui-components form composites + Tailwind
+// token classes, following ActionConfig/TriggerConfig/LLMConfig (31602772,
+// 4cf1d0bc). Field vocabulary (RetryPolicy in types/pipeline.ts) and every
+// data-testid/behaviour are unchanged.
 
-import type { CSSProperties } from 'react';
+import { Checkbox, Chip, FormField, Inline, NumberInput, Stack } from '@connorhoehn/ui-components';
 import type { RetryPolicy } from '../../../types/pipeline';
-import { fieldStyle, colors } from '../../../constants/styles';
 
 export interface RetryPolicyEditorProps {
   value: RetryPolicy | undefined;
   onChange: (next: RetryPolicy | undefined) => void;
 }
 
-const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 4 };
-const warningStyle: CSSProperties = { fontSize: 11, color: '#ca8a04', marginTop: 4 };
-
 const DEFAULT_POLICY: RetryPolicy = {
   maxAttempts: 3,
   backoffMs: 1000,
   backoffMultiplier: 2,
 };
-
 
 function formatMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -59,76 +58,83 @@ export default function RetryPolicyEditor({ value, onChange }: RetryPolicyEditor
   const tailRiskMs = totalDelayMs > 5 * 60 * 1000;
 
   return (
-    <div data-testid="retry-policy-editor" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <input
-          type="checkbox"
+    <Stack gap="sm" data-testid="retry-policy-editor">
+      <label
+        htmlFor="retry-policy-enabled"
+        className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-text-primary"
+      >
+        <Checkbox
+          id="retry-policy-enabled"
           checked={enabled}
-          onChange={(e) => onChange(e.target.checked ? DEFAULT_POLICY : undefined)}
+          onChange={(checked) => onChange(checked ? DEFAULT_POLICY : undefined)}
           aria-label="Enable retries"
         />
         Retry policy
       </label>
       {!enabled && (
-        <div style={helpStyle}>No retries — failure is terminal on first attempt.</div>
+        <div className="text-[11px] text-neutral">No retries — failure is terminal on first attempt.</div>
       )}
       {enabled && (
         <>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginTop: 4 }}>
-            <div>
-              <label style={{ ...labelStyle, fontSize: 11 }}>Max attempts</label>
-              <input
-                type="number"
-                min={1}
-                max={10}
-                step={1}
-                style={{ ...fieldStyle, marginTop: 2 }}
-                value={policy.maxAttempts}
-                onChange={(e) => {
-                  const n = Math.max(1, Math.min(10, parseInt(e.target.value, 10) || 1));
-                  onChange({ ...policy, maxAttempts: n });
-                }}
-                aria-label="Max attempts"
-              />
-            </div>
-            <div>
-              <label style={{ ...labelStyle, fontSize: 11 }}>Initial backoff (ms)</label>
-              <input
-                type="number"
-                min={0}
-                step={100}
-                style={{ ...fieldStyle, marginTop: 2 }}
-                value={policy.backoffMs}
-                onChange={(e) => {
-                  const n = Math.max(0, parseInt(e.target.value, 10) || 0);
-                  onChange({ ...policy, backoffMs: n });
-                }}
-                aria-label="Initial backoff in milliseconds"
-              />
-            </div>
-            <div>
-              <label style={{ ...labelStyle, fontSize: 11 }}>Backoff multiplier</label>
-              <input
-                type="number"
-                min={1}
-                max={4}
-                step={0.5}
-                style={{ ...fieldStyle, marginTop: 2 }}
-                value={policy.backoffMultiplier}
-                onChange={(e) => {
-                  const n = Math.max(1, Math.min(4, parseFloat(e.target.value) || 1));
-                  onChange({ ...policy, backoffMultiplier: n });
-                }}
-                aria-label="Backoff multiplier"
-              />
-            </div>
+          <div className="grid grid-cols-3 gap-2">
+            <FormField label="Max attempts">
+              {(wiring) => (
+                <NumberInput
+                  {...wiring}
+                  size="sm"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={policy.maxAttempts}
+                  onChange={(n) => {
+                    const clamped = Math.max(1, Math.min(10, Math.round(n) || 1));
+                    onChange({ ...policy, maxAttempts: clamped });
+                  }}
+                />
+              )}
+            </FormField>
+            <FormField label="Initial backoff (ms)">
+              {(wiring) => (
+                <NumberInput
+                  {...wiring}
+                  aria-label="Initial backoff in milliseconds"
+                  size="sm"
+                  min={0}
+                  step={100}
+                  value={policy.backoffMs}
+                  onChange={(n) => onChange({ ...policy, backoffMs: Math.max(0, Math.round(n) || 0) })}
+                />
+              )}
+            </FormField>
+            <FormField label="Backoff multiplier">
+              {(wiring) => (
+                <NumberInput
+                  {...wiring}
+                  size="sm"
+                  min={1}
+                  max={4}
+                  step={0.5}
+                  value={policy.backoffMultiplier}
+                  onChange={(n) => onChange({ ...policy, backoffMultiplier: Math.max(1, Math.min(4, n || 1)) })}
+                />
+              )}
+            </FormField>
           </div>
-          <div style={helpStyle} data-testid="retry-policy-preview">
-            {policy.maxAttempts === 1
-              ? 'Effectively no retry (1 attempt).'
-              : delays.length === 0
-                ? `Retries up to ${policy.maxAttempts}× with no delay.`
-                : `Retries up to ${policy.maxAttempts}× with delays: ${delays.map(formatMs).join(', ')}.`}
+          <div className="text-[11px] text-neutral" data-testid="retry-policy-preview">
+            {policy.maxAttempts === 1 ? (
+              'Effectively no retry (1 attempt).'
+            ) : delays.length === 0 ? (
+              `Retries up to ${policy.maxAttempts}× with no delay.`
+            ) : (
+              <Inline gap="xs" align="center" wrap>
+                <span>Retries up to {policy.maxAttempts}× with delays:</span>
+                {delays.map((d, i) => (
+                  <Chip key={i} size="xs" mono>
+                    {formatMs(d)}
+                  </Chip>
+                ))}
+              </Inline>
+            )}
           </div>
           {/* "Retries up to N×" reads as unconditional, and it is not: the
               executor classifies the failure first and only retries a
@@ -136,7 +142,7 @@ export default function RetryPolicyEditor({ value, onChange }: RetryPolicyEditor
               unclassifiable too. A step that fails on bad input is not retried
               at all, whatever this number says. */}
           {policy.maxAttempts > 1 && (
-            <div style={helpStyle}>
+            <div className="text-[11px] text-neutral">
               Only failures the executor judges transient are retried
               {policy.retryUnknown === false
                 ? ' — this policy skips the ones it cannot classify.'
@@ -145,12 +151,12 @@ export default function RetryPolicyEditor({ value, onChange }: RetryPolicyEditor
             </div>
           )}
           {tailRiskMs && (
-            <div style={warningStyle} data-testid="retry-policy-tail-warning">
+            <Chip tone="warning" size="sm" data-testid="retry-policy-tail-warning" className="w-fit">
               ⚠ Total backoff &gt;5min — long-tail latency risk on persistent failures.
-            </div>
+            </Chip>
           )}
         </>
       )}
-    </div>
+    </Stack>
   );
 }
