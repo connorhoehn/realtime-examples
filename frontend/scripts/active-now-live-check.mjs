@@ -20,8 +20,25 @@ const page = await browser.newPage({ viewport: { width: 1506, height: 900 } });
 const problems = [];
 page.on('console', async (m) => {
   if (m.type() !== 'error') return;
-  const args = await Promise.all(m.args().map((a) => a.jsonValue().catch(() => '?')));
-  problems.push(`${m.type()}: ${args.map((a) => String(a)).join(' | ').slice(0, 400)}`);
+  // jsonValue() serialises an Error, an ErrorEvent and a PromiseRejectionEvent
+  // all to `{}`, which is how this used to report a bare "error: " with nothing
+  // after it. Reach through to the thing that actually failed instead.
+  const args = await Promise.all(m.args().map((a) => a.evaluate((v) => {
+    if (v instanceof Error) return `${v.name}: ${v.message}`;
+    if (typeof ErrorEvent !== 'undefined' && v instanceof ErrorEvent) {
+      return v.error?.message ?? v.message ?? 'ErrorEvent';
+    }
+    if (typeof PromiseRejectionEvent !== 'undefined' && v instanceof PromiseRejectionEvent) {
+      return v.reason?.message ?? String(v.reason ?? 'unhandled rejection');
+    }
+    if (v && typeof v === 'object') {
+      if (typeof v.message === 'string' && v.message) return v.message;
+      try { return JSON.stringify(v); } catch { return Object.prototype.toString.call(v); }
+    }
+    return String(v);
+  }).catch(() => '?')));
+  const text = args.map((a) => String(a)).filter((a) => a && a !== '{}').join(' | ').trim();
+  problems.push(`${m.type()}: ${(text || m.text() || '(no message)').slice(0, 400)}`);
 });
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 
