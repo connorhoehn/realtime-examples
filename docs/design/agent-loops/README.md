@@ -52,8 +52,8 @@ row-first (`af94b65`), a 16:9 frame (ui-components 2.346.0), v1 | v2 | v3 · Gen
 presentation type is live (`PresentationEditor` behind `/documents/:id`, "New document → Presentation"
 from blank / transcript / document, `/deck --preview` with the recording picker, Save as vN, Download);
 loops frame run + steps + workspace under one effort; the deck's document event is produced,
-published and (after `3620171`) accepted by the consumer — the loop that proves the document node
-inside the frame is the run in progress. Open: the `.pptx` bytes are VM-local under Tilt (item 16);
+published and accepted; a loop's effort frames run, steps, workspace and the produced deck with
+its revision (verified 05:00). Open: the `.pptx` bytes are VM-local under Tilt (item 16);
 meeting/agenda skills do not exist on the fleet (item 6). Standing hourly loops keep auditing.
 
 ## Shape of the vertical
@@ -309,6 +309,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (`evidence/live-pane-artifact-durable-2026-09-22.png`, `preview in pane 1`, v1 | v2 | v3 · Generating), and the live
   check's console capture now prints real messages (one "Failed to load resource: 404" left to attribute).
 
+- **Seventeenth run (05:00, image with `3620171`, run entirely from inside the pod):** the deck's document lifecycle is
+  produced, published and accepted; frank's graph now holds `document` nodes for the produced decks ("Create PowerPoint
+  presentation", completed, 1 revision) and the loop frames as one effort with `members: 9, kinds ['change','document',
+  'run','terminal']` — run, steps, workspace, the produced deck and its revision. Item 19 closed.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -348,10 +353,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     explains the evening's intermittent "steps missing" and the split efforts on older loops.
 17. ~~One loop projects as two efforts~~ — closed 01:45 (`1468844` + `af3cdb4`); remaining nits: effort title
     precedence for merged frames and artifact/workspace membership (in progress).
-19. Workspace `terminal` node framed (`465852b`, verified). With `8248e1c` the deck's document lifecycle is enqueued
-    and published (loop `e13c3613`, deck `b7380c6e`), but the projection consumer denies it —
-    `producer-or-source-mismatch (source=document … lifecycle=revision-saved)` — so no `document` node yet (in
-    progress, consumer side).
+19. ~~No `document`/`terminal` node for the produced deck and workspace~~ — closed 05:00 (`465852b`, realtime-modules
+    0.78.0, `3f04dd9`, `6a47bd1`, `8248e1c`, `3620171`): the loop's effort frames run, steps, workspace and the
+    produced deck with its revision.
 20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
 21. ~~Seeded recording not listed~~ — closed (`5eda7228`, `855f0f6`).
 23. ~~Per-slide previews vanishing with pod replacements~~ — closed 05:15 (`af94b65`): the reader now resolves through
