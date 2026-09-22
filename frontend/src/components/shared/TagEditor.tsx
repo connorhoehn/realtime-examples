@@ -7,7 +7,7 @@
 // the draft — click one to add it.
 
 import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import { Chip, Input, InlineMenu } from '@connorhoehn/ui-components';
+import { Button, Chip, Input, InlineMenu } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -124,18 +124,20 @@ export default function TagEditor({
           className="flex max-w-xs flex-wrap gap-1 p-1.5"
         >
           {shownSuggestions.map((s) => (
-            <button
+            <Button
               key={s}
               type="button"
+              variant="ghost"
+              size="sm"
               onMouseDown={(e) => {
                 // Prevent the blur from firing before we handle the click.
                 e.preventDefault();
               }}
               onClick={() => addTag(s)}
-              className="inline-block cursor-pointer rounded border border-dashed border-border-emphasis bg-surface-hover px-2 py-0.5 text-[11px] font-semibold text-text-secondary"
+              className="border border-dashed border-border-emphasis bg-surface-hover px-2 py-0.5 text-[11px] font-semibold text-text-secondary"
             >
               + {s}
-            </button>
+            </Button>
           ))}
         </InlineMenu>
       </div>

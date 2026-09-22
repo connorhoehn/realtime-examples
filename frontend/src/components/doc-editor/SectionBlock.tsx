@@ -31,7 +31,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Card, Chip, IconButton, Inline, PresenceAvatars } from '@connorhoehn/ui-components';
+import { Card, Chip, IconButton, Inline, Input, PresenceAvatars } from '@connorhoehn/ui-components';
 import type { Section, TaskItem, Participant } from '../../types/document';
 import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { getFieldType, getRenderer } from '../../renderers';
@@ -234,12 +234,14 @@ export default function SectionBlock({
           }
         />
 
-        <input
+        <Input
           type="text"
+          size="sm"
+          aria-label="Section title"
           value={section.title}
           onChange={(e) => onUpdateSection({ title: e.target.value })}
           readOnly={!editable}
-          className="flex-1 cursor-text rounded border border-transparent bg-transparent px-1.5 py-0.5 text-[15px] font-semibold text-text-primary outline-none focus:border-info"
+          className="flex-1 cursor-text border-transparent bg-transparent px-1.5 py-0.5 text-[15px] font-semibold text-text-primary shadow-none focus:border-info"
         />
 
         <Chip tone={TYPE_TONE[section.type]} solid size="xs" className="shrink-0 capitalize">
