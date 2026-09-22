@@ -20,8 +20,8 @@ import { test, expect, type Page } from '@playwright/test';
 
 const DOC_ROUTE = '/documents/e2e-test-doc';
 
-// Panel-specific titles rendered inside the slide-out panel body.
-// Sourced from the panel components' <PanelHeader title=... /> props.
+// Panel-specific titles rendered by the panel's header.
+// Sourced from the panel components' <Drawer title=... /> props.
 const PANEL_TITLES = {
   history: 'Version History',
   myItems: 'My Mentions & Tasks',
@@ -36,12 +36,19 @@ function headerButton(page: Page, name: string | RegExp) {
 }
 
 function panelHeading(page: Page, title: string) {
-  // PanelHeader renders the title in a <span>, so we target `span` specifically
-  // to avoid colliding with any header <button> that shares the same text.
-  // The panel span sits inside the fixed-position .Panel, next to the
-  // "Close panel" button.
-  return page.locator('span', { hasText: new RegExp(`^${escapeRe(title)}$`) });
+  // Every one of these panels is a library `Drawer` now (the local Panel.tsx
+  // is gone), and Drawer renders its title as the <h2> that names the panel
+  // via aria-labelledby. Targeting the heading ROLE rather than a bare <span>
+  // keeps this scoped to the panel's own title and off any header <button>
+  // that happens to share the text — the same thing the old `span` selector
+  // was buying, expressed as the semantics instead of the tag.
+  return page.getByRole('heading', { name: new RegExp(`^${escapeRe(title)}$`) });
 }
+
+// The panels do not agree on one close label and should not have to: the
+// floating side panels ask for "Close panel" (what this spec has always keyed
+// on), while Version History takes Drawer's default "Close".
+const CLOSE_BUTTON = /^Close( panel)?$/;
 
 function escapeRe(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -51,9 +58,9 @@ function escapeRe(s: string): string {
 // we need to target something "inside the panel" unambiguously — e.g. the
 // close button, which also exists on other fixed overlays.
 function panelRoot(page: Page) {
-  // Panel.tsx renders a fixed div with a child "Close panel" aria-labelled
-  // button. We scope via the close button's ancestor.
-  return page.locator('div').filter({ has: page.getByRole('button', { name: 'Close panel' }) }).first();
+  // Drawer portals a fixed wrapper whose panel carries the close button. We
+  // scope via that button's ancestor, exactly as before.
+  return page.locator('div').filter({ has: page.getByRole('button', { name: CLOSE_BUTTON }) }).first();
 }
 
 async function gotoEditor(page: Page) {
@@ -85,10 +92,12 @@ async function gotoEditor(page: Page) {
   }
 }
 
-// NOTE on direct-dispatch clicks: The slide-out `<Panel>` is `position:
-// fixed; right: 0;` with `zIndex: 40`. It visually covers the rightmost
-// header buttons (Past Calls, Export, Finalize) and the top ~53px of the
-// panel itself is covered by the AppLayout top bar (zIndex 50). This means
+// NOTE on direct-dispatch clicks: the slide-out panel is a portalled
+// `Drawer`, `position: fixed; right: 0`. It visually covers the rightmost
+// header buttons (Past Calls, Export, Finalize). It no longer loses its own
+// top strip to the AppLayout top bar — Drawer sits at z-9000 against that
+// bar's z-50, where the local Panel sat below it at z-60 — but it still
+// covers what is underneath it on the right edge. This means
 // Playwright's real mouse clicks — even `{ force: true }` — will hit whatever
 // sits on top (the panel body, or the Sign Out button). Since we're testing
 // the React state machine, not hit-testing, we dispatch the click directly
@@ -143,7 +152,7 @@ test.describe('Sidebar panel mutual exclusion', () => {
 
     // Real mouse click (no evaluate fallback). If the header overlays the
     // panel's top strip, Playwright will hit something else and this fails.
-    await panelRoot(page).getByRole('button', { name: 'Close panel' }).click();
+    await panelRoot(page).getByRole('button', { name: CLOSE_BUTTON }).click();
     await expect(panelHeading(page, PANEL_TITLES.history)).toHaveCount(0);
   });
 
@@ -155,12 +164,12 @@ test.describe('Sidebar panel mutual exclusion', () => {
     await clickDirect(page.getByRole('button', { name: /^History$/ }));
     await expect(panelHeading(page, PANEL_TITLES.history)).toBeVisible();
 
-    // Close via the panel's close button. The Panel's top (where the button
-    // sits) is covered by the AppLayout top bar (z-index 50 > panel's 40) —
-    // a real UX bug. A real mouse click at the close button's coords would
-    // land on the app header's "Sign Out" instead. `clickDirect` bypasses
-    // hit-testing and still exercises the React onClose handler.
-    await clickDirect(panelRoot(page).getByRole('button', { name: 'Close panel' }));
+    // Close via the panel's close button. `clickDirect` bypasses hit-testing
+    // and still exercises the React onClose handler — which is all this test
+    // is about. (The test above it is the one that asserts a REAL mouse click
+    // reaches the button; that used to be the documented bug, and Drawer's
+    // z-9000 is what fixed it.)
+    await clickDirect(panelRoot(page).getByRole('button', { name: CLOSE_BUTTON }));
     await expect(panelHeading(page, PANEL_TITLES.history)).toHaveCount(0);
 
     // Now open My Items — closePanel() path did not wedge state.

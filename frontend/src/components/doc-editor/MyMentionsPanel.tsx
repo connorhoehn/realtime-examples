@@ -18,7 +18,6 @@ import {
   type TabItem,
 } from '@connorhoehn/ui-components';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
-import { Panel, PanelHeader, PanelBody } from '../ui/Panel';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -217,37 +216,32 @@ export default function MyMentionsPanel({
     return item.kind === 'task';
   });
 
+  const headerActions = (
+    <>
+      {/*
+        The way out of this document.
+
+        This panel is, by construction, the answer to "what in THIS page
+        concerns me" — it is handed the open document's sections and comments
+        and can see nothing else. That is the right scope for a margin panel
+        and the wrong scope for the question people actually have, which is
+        "what needs me anywhere". Without this link the cross-document inbox
+        is reachable only by typing its URL: the documents sub-nav is owned by
+        AppLayout, so a nav entry has to be added there.
+      */}
+      <Button variant="secondary" size="sm" onClick={() => navigate('/documents/inbox')}>
+        All my items
+      </Button>
+      {filtered.length > 0 ? (
+        <Button variant="secondary" size="sm" onClick={clearAll}>
+          Clear all
+        </Button>
+      ) : null}
+    </>
+  );
+
   const body = (
     <>
-      <PanelHeader
-        title="My Mentions &amp; Tasks"
-        onClose={onClose}
-        actions={
-          <>
-            {/*
-              The way out of this document.
-
-              This panel is, by construction, the answer to "what in THIS page
-              concerns me" — it is handed the open document's sections and
-              comments and can see nothing else. That is the right scope for a
-              margin panel and the wrong scope for the question people
-              actually have, which is "what needs me anywhere". Without this
-              link the cross-document inbox is reachable only by typing its
-              URL: the documents sub-nav is owned by AppLayout, so a nav entry
-              has to be added there.
-            */}
-            <Button variant="secondary" size="sm" onClick={() => navigate('/documents/inbox')}>
-              All my items
-            </Button>
-            {filtered.length > 0 ? (
-              <Button variant="secondary" size="sm" onClick={clearAll}>
-                Clear all
-              </Button>
-            ) : null}
-          </>
-        }
-      />
-
       {/* Filter tabs */}
       <Tabs
         items={FILTER_TABS}
@@ -258,8 +252,10 @@ export default function MyMentionsPanel({
         aria-label="Filter mentions and tasks"
       />
 
-      {/* Item list */}
-      <PanelBody padding="0.5rem 0">
+      {/* Item list. Its own scroller, so the tabs above stay put instead of
+          scrolling away with the rows — what PanelBody bought by being the
+          only scrolling part of the panel. */}
+      <div className="min-h-0 flex-1 overflow-y-auto py-2">
         {filtered.length === 0 && (
           <EmptyState title="No mentions or tasks for you" density="compact" />
         )}
@@ -281,38 +277,58 @@ export default function MyMentionsPanel({
             />
           ),
         )}
-      </PanelBody>
+      </div>
     </>
   );
 
   // Docked: `Drawer docked` (2.352.0) — the library's own inline panel shell,
   // with no portal, no backdrop and no focus trap, so the column it is placed
   // in owns the surface and the panel cannot escape the layout it belongs to.
-  // No `title`/`actions`, which is what keeps it a bare width shell: `body`
-  // brings its own PanelHeader, and a second close button above it would be a
-  // competing header. `bodyClassName` drops the drawer's own padding (the
-  // rows are full-bleed) and `className` drops its left border, which the
-  // margin column already draws.
+  // `bodyClassName` drops the drawer's own padding (the rows are full-bleed)
+  // and `className` drops its left border, which the margin column already
+  // draws.
   //
-  // The FLOATING branch is still the local `Panel`. The library's floating
-  // Drawer always draws that header — the `hasHeader` guard is on the docked
-  // branch only — so adopting it here would put a second close button above
-  // this panel's own, and it would add a backdrop, a focus trap and
-  // `role="dialog"` that this side panel deliberately does not have.
-  // e2e/sidebar-panels.spec.ts also keys on Panel's fixed div and its
-  // `aria-label="Close panel"`, which Drawer renders as "Close".
+  // Both forms take the SAME `title`/`actions`, so the panel's header is
+  // Drawer's — the local `PanelHeader` that used to draw it is gone with the
+  // rest of `components/ui/Panel.tsx`. `closeLabel` is what makes that
+  // possible without a fork: Drawer's default is "Close", and this panel's
+  // close control has always been named "Close panel" (that is what
+  // e2e/sidebar-panels.spec.ts reaches for).
+  //
+  // Floating (2.354.x): the same Drawer, overlaid, told to behave like the
+  // bare fixed strip `Panel` was rather than like a dialog — `modal={false}`
+  // drops `role="dialog"`, `aria-modal` and Escape-to-close; `trapFocus`
+  // leaves focus where the page put it; `backdrop={false}` draws nothing
+  // behind it and (2.354.1) keeps the document underneath clickable.
+  const shared = {
+    open: true as const,
+    onClose,
+    title: 'My Mentions & Tasks',
+    actions: headerActions,
+    closeLabel: 'Close panel',
+  };
+
   return docked ? (
     <Drawer
+      {...shared}
       docked
-      open
-      onClose={onClose}
       data-testid="my-items-docked"
       className="border-l-0 bg-transparent"
-      bodyClassName="p-0"
+      bodyClassName="flex min-h-0 flex-1 flex-col p-0"
     >
       {body}
     </Drawer>
   ) : (
-    <Panel width={340}>{body}</Panel>
+    <Drawer
+      {...shared}
+      width={340}
+      modal={false}
+      trapFocus={false}
+      backdrop={false}
+      data-testid="my-items-floating"
+      bodyClassName="flex min-h-0 flex-1 flex-col p-0"
+    >
+      {body}
+    </Drawer>
   );
 }
