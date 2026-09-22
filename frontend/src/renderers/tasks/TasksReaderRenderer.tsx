@@ -3,23 +3,68 @@
 // Reader-mode renderer for sectionType='tasks'.
 // Compact status-grouped list for individual section cards.
 // Supports inline status updates when onUpdateItem is provided.
+//
+// Styling: `Chip` (due-date badge, quick-status affordance) + `StatusDot`
+// (priority dot) composites from ui-components, plus `toneVar` for the one
+// dynamic color the StatusDot needs, Tailwind v4 token classes everywhere
+// else — no inline `style={{...}}`.
+//
+// Two things were considered and deliberately NOT used:
+//  - `Checkbox`: the status toggle here is a round, tone-colored ring that
+//    fills solid and shows a checkmark when done, and doubles as the anchor
+//    for a hover-revealed full status `<select>` — a different control from
+//    Checkbox's square `accent-primary` input. Swapping it in would change
+//    the rendered widget, so it stays a plain `<button>` with token classes,
+//    matching the ReaderSectionCard precedent (3bce8b72) for its own
+//    hand-rolled toggle rows.
+//  - `Avatar`: always renders white initials text (see Avatar.tsx), but this
+//    file's assignee badge is dark indigo text on a light indigo tint — white
+//    text on that light background would fail contrast, and indigo has no
+//    matching semantic Tone either. Kept as a plain span with the original
+//    literal colors via Tailwind arbitrary-value classes, matching how
+//    ReaderSectionCard kept its own no-Tone-match section-type badges.
 
 import { useState } from 'react';
 import type { TaskItem } from '../../types/document';
 import type { SectionRendererProps } from '../types';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
+import { Chip, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
 
-const STATUS_META: Record<TaskItem['status'], { label: string; color: string; bg: string }> = {
-  pending: { label: 'Pending', color: '#92400e', bg: '#fef3c7' },
-  acked:   { label: 'Acked',   color: '#1e40af', bg: '#dbeafe' },
-  done:    { label: 'Done',    color: '#065f46', bg: '#d1fae5' },
-  rejected:{ label: 'Rejected',color: '#991b1b', bg: '#fee2e2' },
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+// ---------------------------------------------------------------------------
+// Tone maps
+// ---------------------------------------------------------------------------
+
+const STATUS_RING_CLASS: Record<TaskItem['status'], string> = {
+  pending: 'border-warning',
+  acked: 'border-info',
+  done: 'border-success',
+  rejected: 'border-danger',
 };
 
-const PRIORITY_COLORS: Record<TaskItem['priority'], string> = {
-  high:   '#ef4444',
-  medium: '#f97316',
-  low:    '#94a3b8',
+const STATUS_FILL_CLASS: Record<TaskItem['status'], string> = {
+  pending: 'bg-warning',
+  acked: 'bg-info',
+  done: 'bg-success',
+  rejected: 'bg-danger',
+};
+
+const STATUS_SELECT_CLASS: Record<TaskItem['status'], string> = {
+  pending: 'border-warning-border bg-warning-bg text-warning-fg',
+  acked: 'border-info-border bg-info-bg text-info-fg',
+  done: 'border-success-border bg-success-bg text-success-fg',
+  rejected: 'border-danger-border bg-danger-bg text-danger-fg',
+};
+
+const PRIORITY_TONE: Record<TaskItem['priority'], ChipTone> = {
+  high: 'danger',
+  medium: 'warning',
+  low: 'neutral',
 };
 
 // `dueDate` is a bare calendar date, so both of these go through dateOnly —
@@ -39,7 +84,6 @@ interface ItemRowProps {
 
 function ItemRow({ item, onUpdateItem }: ItemRowProps) {
   const [hovered, setHovered] = useState(false);
-  const meta = STATUS_META[item.status];
   const overdue = item.dueDate && item.status === 'pending' ? isOverdue(item.dueDate) : false;
   const isDone = item.status === 'done' || item.status === 'acked';
 
@@ -47,25 +91,17 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 8,
-        padding: '6px 0',
-        borderBottom: '1px solid #f1f5f9',
-        opacity: isDone ? 0.65 : 1,
-      }}
+      className={cn(
+        'flex items-center gap-2 border-b border-border-subtle py-1.5',
+        isDone ? 'opacity-65' : 'opacity-100',
+      )}
     >
       {/* Priority dot */}
-      <span
+      <StatusDot
         title={`Priority: ${item.priority}`}
-        style={{
-          width: 7,
-          height: 7,
-          borderRadius: '50%',
-          background: PRIORITY_COLORS[item.priority],
-          flexShrink: 0,
-        }}
+        color={toneVar(PRIORITY_TONE[item.priority])}
+        size="sm"
+        className="shrink-0"
       />
 
       {/* Status toggle */}
@@ -77,19 +113,12 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
           const next: TaskItem['status'] = item.status === 'done' ? 'pending' : 'done';
           onUpdateItem(item.id, { status: next });
         }}
-        style={{
-          width: 18,
-          height: 18,
-          borderRadius: '50%',
-          border: `2px solid ${meta.color}`,
-          background: isDone ? meta.color : 'transparent',
-          cursor: onUpdateItem ? 'pointer' : 'default',
-          flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          padding: 0,
-        }}
+        className={cn(
+          'flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border-2 p-0',
+          STATUS_RING_CLASS[item.status],
+          isDone ? STATUS_FILL_CLASS[item.status] : 'bg-transparent',
+          onUpdateItem ? 'cursor-pointer' : 'cursor-default',
+        )}
       >
         {isDone && (
           <svg width="9" height="9" viewBox="0 0 10 10" fill="none">
@@ -99,33 +128,20 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
       </button>
 
       {/* Text */}
-      <span style={{
-        flex: 1,
-        fontSize: 13,
-        color: isDone ? '#94a3b8' : '#1e293b',
-        textDecoration: isDone ? 'line-through' : 'none',
-        lineHeight: 1.4,
-      }}>
-        {item.text || <span style={{ color: '#cbd5e1', fontStyle: 'italic' }}>Untitled item</span>}
+      <span
+        className={cn(
+          'flex-1 text-[13px] leading-[1.4]',
+          isDone ? 'text-text-tertiary line-through' : 'text-text-secondary',
+        )}
+      >
+        {item.text || <span className="italic text-text-disabled">Untitled item</span>}
       </span>
 
       {/* Assignee */}
       {item.assignee && (
         <span
           title={item.assignee}
-          style={{
-            width: 22,
-            height: 22,
-            borderRadius: '50%',
-            background: '#e0e7ff',
-            color: '#4338ca',
-            fontSize: 9,
-            fontWeight: 700,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            flexShrink: 0,
-          }}
+          className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#e0e7ff] text-[9px] font-bold text-[#4338ca]"
         >
           {getInitials(item.assignee)}
         </span>
@@ -133,19 +149,13 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
 
       {/* Due date */}
       {item.dueDate && (
-        <span style={{
-          fontSize: 10,
-          fontWeight: 600,
-          padding: '1px 6px',
-          borderRadius: 10,
-          background: overdue ? '#fef2f2' : '#f0f9ff',
-          color: overdue ? '#dc2626' : '#64748b',
-          border: overdue ? '1px solid #fecaca' : '1px solid #e0f2fe',
-          whiteSpace: 'nowrap',
-          flexShrink: 0,
-        }}>
+        <Chip
+          tone={overdue ? 'danger' : 'neutral'}
+          size="xs"
+          className={cn('shrink-0 rounded-full border', overdue ? 'border-danger-border' : 'border-neutral-border')}
+        >
           {overdue ? '⚠ ' : ''}{formatDate(item.dueDate)}
-        </span>
+        </Chip>
       )}
 
       {/* Quick-update dropdown — visible on hover */}
@@ -154,19 +164,10 @@ function ItemRow({ item, onUpdateItem }: ItemRowProps) {
           value={item.status}
           onChange={(e) => onUpdateItem(item.id, { status: e.target.value as TaskItem['status'] })}
           onClick={(e) => e.stopPropagation()}
-          style={{
-            fontSize: 10,
-            padding: '1px 4px',
-            borderRadius: 6,
-            border: `1px solid ${meta.color}`,
-            background: meta.bg,
-            color: meta.color,
-            fontWeight: 600,
-            cursor: 'pointer',
-            outline: 'none',
-            fontFamily: 'inherit',
-            flexShrink: 0,
-          }}
+          className={cn(
+            'shrink-0 cursor-pointer rounded-md border px-1 py-px font-[inherit] text-[10px] font-semibold outline-none',
+            STATUS_SELECT_CLASS[item.status],
+          )}
         >
           <option value="pending">pending</option>
           <option value="acked">acked</option>
@@ -183,7 +184,7 @@ export default function TasksReaderRenderer({ section, onUpdateItem, onNavigateT
 
   if (items.length === 0) {
     return (
-      <div style={{ color: '#94a3b8', fontStyle: 'italic', fontSize: 13, padding: '4px 0' }}>
+      <div className="py-1 text-[13px] italic text-text-tertiary">
         No items.
       </div>
     );
@@ -196,14 +197,14 @@ export default function TasksReaderRenderer({ section, onUpdateItem, onNavigateT
   return (
     <div>
       {pending.length > 0 && (
-        <div style={{ marginBottom: 4 }}>
+        <div className="mb-1">
           {pending.map(item => (
             <ItemRow key={item.id} item={item} onUpdateItem={onUpdateItem} />
           ))}
         </div>
       )}
       {done.length > 0 && (
-        <div style={{ marginBottom: 4 }}>
+        <div className="mb-1">
           {done.map(item => (
             <ItemRow key={item.id} item={item} onUpdateItem={onUpdateItem} />
           ))}
@@ -221,16 +222,7 @@ export default function TasksReaderRenderer({ section, onUpdateItem, onNavigateT
         <button
           type="button"
           onClick={() => onNavigateToEditor(section.id)}
-          style={{
-            marginTop: 6,
-            background: 'none',
-            border: 'none',
-            color: '#3b82f6',
-            fontSize: 12,
-            cursor: 'pointer',
-            padding: 0,
-            fontFamily: 'inherit',
-          }}
+          className="mt-1.5 cursor-pointer border-none bg-transparent p-0 font-[inherit] text-xs text-info"
         >
           Edit in editor →
         </button>
