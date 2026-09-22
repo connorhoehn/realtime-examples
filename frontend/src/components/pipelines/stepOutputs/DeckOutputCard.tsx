@@ -204,6 +204,13 @@ export function DeckOutputCard({
           onDownload={idToken ? download : undefined}
           downloadLabel="Download .pptx"
           state="ready"
+          // The card is a row in a step tree, so its height is whatever the
+          // content makes it — not a definite box the 16:9 cap can measure
+          // against. Without a width cap the frame grew to the full card
+          // width (~1,100px was measured here) while the slide inside kept
+          // its natural size, and the deck read as a small picture marooned
+          // in grey. 720px is a 16:9 slide at a comfortable reading size.
+          maxSlideWidth={720}
           {...(notice ? { notice } : {})}
           data-testid={`${testId}-view`}
         />
