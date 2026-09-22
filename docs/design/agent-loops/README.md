@@ -188,6 +188,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   terminal · WORK-144"), actions present (Open larger preview, Open presentation, Open in Recordings, Ask in the
   recording, Inspect available v2, Reference in chat).
 
+- **Eighth run (00:05, image with `8a497cb`):** effort membership by containment works — the app-started loop
+  "find the tests that failed intermittently…" frames as one effort anchored on `#general` with 10 members (run, steps,
+  workspace, artifact), an older loop's render step merged into its run's effort (members 3), and every settled step
+  reads `fresh: false` with no lease. Loops projected before the fix keep their single-member framing.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -217,7 +222,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 12. Tilt's port-forward on :13001 wedges on every platform pod replacement (`tilt trigger` leaves a dead
     forwarder holding the LISTEN socket); restarting the Tilt daemon clears it. Verify through a throwaway
     `kubectl port-forward` when in doubt.
-13. ~~Graph: step nodes never landed~~ — root cause found 23:05: the run/step id separator `#` is outside the
+13. ~~Graph: step nodes never landed / no effort membership~~ — closed 00:05 (`90f2778`, `8a497cb`).
+13a. ~~Graph: step nodes never landed~~ — root cause found 23:05: the run/step id separator `#` is outside the
     work-graph id grammar (`[A-Za-z0-9][A-Za-z0-9._:-]*`), so every `pipeline-step` record was refused as
     `invalid-payload` while the producer logged clean publishes; now `::` (`90f2778`), denials name source and field,
     settled runs hold no lease. Awaiting the next image + `check-work-graph.sh`.
