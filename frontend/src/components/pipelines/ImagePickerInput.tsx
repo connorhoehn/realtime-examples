@@ -11,10 +11,20 @@
 //
 // Renders a thumbnail preview from imageDisplayUrl() once a value is
 // committed.
+//
+// Migrated to ui-components composites + Tailwind token classes (repo
+// CLAUDE.md frontend rule): `Input`/`Button` for the URL row, `FileUploadDrop`
+// for the file picker (its own drag/drop + click-to-choose + validation
+// banner replace the hand-rolled dropzone), and `Chip` for the imageId
+// meta badge. No data-testid exists on this component today (unlike
+// FileUploadEditorRenderer/DiagramEditorRenderer, which stuck with a raw
+// `<input>` specifically to keep a testid FileUploadDrop's hidden input
+// doesn't carry), so there's nothing here for FileUploadDrop's aria-hidden
+// input to break.
 
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type CSSProperties, type DragEvent, type SyntheticEvent } from 'react';
+import { useEffect, useState, type ClipboardEvent, type SyntheticEvent } from 'react';
+import { Button, Chip, FileUploadDrop, Input } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../contexts/IdentityContext';
-import { colors } from '../../constants/styles';
 import {
   ALLOWED_MIME,
   ImageUploadError,
@@ -35,112 +45,6 @@ export interface ImagePickerInputProps {
   autoFocus?: boolean;
 }
 
-const wrapStyle: CSSProperties = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  fontSize: 12,
-};
-
-const labelStyle: CSSProperties = {
-  fontWeight: 600,
-  color: colors.textPrimary,
-};
-
-const helpStyle: CSSProperties = {
-  fontSize: 11,
-  color: colors.textTertiary,
-};
-
-const errorStyle: CSSProperties = {
-  fontSize: 11,
-  color: '#dc2626',
-};
-
-const inputRowStyle: CSSProperties = {
-  display: 'flex',
-  gap: 6,
-  alignItems: 'stretch',
-};
-
-const urlInputStyle: CSSProperties = {
-  flex: 1,
-  padding: '6px 8px',
-  borderRadius: 6,
-  border: `1px solid ${colors.border}`,
-  fontSize: 12,
-  fontFamily: 'inherit',
-  background: colors.surface,
-  color: colors.textPrimary,
-};
-
-const fetchBtnStyle = (disabled: boolean): CSSProperties => ({
-  padding: '6px 12px',
-  fontSize: 12,
-  fontWeight: 600,
-  borderRadius: 6,
-  border: `1px solid ${disabled ? colors.border : '#646cff'}`,
-  background: disabled ? colors.surfaceInset : '#646cff',
-  color: disabled ? colors.textTertiary : '#fff',
-  cursor: disabled ? 'not-allowed' : 'pointer',
-  fontFamily: 'inherit',
-});
-
-const dropZoneStyle = (hover: boolean): CSSProperties => ({
-  marginTop: 4,
-  padding: '14px 12px',
-  borderRadius: 8,
-  border: `1px dashed ${hover ? '#646cff' : colors.border}`,
-  background: hover ? '#eef2ff' : colors.surfaceInset,
-  color: colors.textSecondary,
-  textAlign: 'center',
-  cursor: 'pointer',
-  fontSize: 12,
-});
-
-const thumbWrapStyle: CSSProperties = {
-  marginTop: 4,
-  display: 'flex',
-  gap: 10,
-  alignItems: 'flex-start',
-  padding: 8,
-  borderRadius: 8,
-  background: colors.surfaceInset,
-  border: `1px solid ${colors.border}`,
-};
-
-const thumbStyle: CSSProperties = {
-  width: 80,
-  height: 80,
-  objectFit: 'cover',
-  borderRadius: 6,
-  background: '#0001',
-};
-
-const metaStyle: CSSProperties = {
-  flex: 1,
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 2,
-  fontSize: 11,
-  color: colors.textSecondary,
-  fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-  wordBreak: 'break-all',
-};
-
-const clearBtnStyle: CSSProperties = {
-  alignSelf: 'flex-start',
-  padding: '4px 8px',
-  fontSize: 11,
-  fontWeight: 600,
-  borderRadius: 4,
-  border: `1px solid ${colors.border}`,
-  background: 'transparent',
-  color: colors.textSecondary,
-  cursor: 'pointer',
-  fontFamily: 'inherit',
-};
-
 export default function ImagePickerInput({
   label,
   value,
@@ -148,11 +52,9 @@ export default function ImagePickerInput({
   autoFocus,
 }: ImagePickerInputProps) {
   const { idToken } = useIdentityContext();
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [url, setUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [dropHover, setDropHover] = useState(false);
   // Wave 11.4: thumb loading skeleton — true until onLoad or onError fires.
   const [thumbLoaded, setThumbLoaded] = useState(false);
   // platform-api's GET /api/images/:id is behind the app's global requireAuth
@@ -188,20 +90,6 @@ export default function ImagePickerInput({
 
   const handleFile = (file: File) => {
     void runUpload(() => uploadImage(file, { authToken: idToken ?? undefined }));
-  };
-
-  const handleFileInput = (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) handleFile(file);
-    // Reset the file input so picking the same file twice re-fires the change.
-    e.target.value = '';
-  };
-
-  const handleDrop = (e: DragEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    setDropHover(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) handleFile(file);
   };
 
   // Clipboard paste — Cmd/Ctrl-V anywhere in the modal lifts the
@@ -242,13 +130,14 @@ export default function ImagePickerInput({
   }, [value, busy]);
 
   return (
-    <div style={wrapStyle}>
-      <span style={labelStyle}>{label}</span>
+    <div className="flex flex-col gap-2 text-xs">
+      <span className="font-semibold text-text-primary">{label}</span>
 
       {/* URL input + fetch button */}
-      <div style={inputRowStyle}>
-        <input
+      <div className="flex gap-1.5 items-stretch">
+        <Input
           type="url"
+          size="sm"
           spellCheck={false}
           placeholder="Paste an image URL (https://…)"
           value={url}
@@ -259,75 +148,50 @@ export default function ImagePickerInput({
               handleFetchUrl();
             }
           }}
-          style={urlInputStyle}
+          className="flex-1"
           autoFocus={autoFocus}
           disabled={busy}
           data-autofocus={autoFocus ? true : undefined}
         />
-        <button
+        <Button
           type="button"
+          variant="primary"
+          size="sm"
           onClick={handleFetchUrl}
           disabled={busy || url.trim().length === 0}
-          style={fetchBtnStyle(busy || url.trim().length === 0)}
         >
           {busy ? 'Loading…' : 'Fetch'}
-        </button>
+        </Button>
       </div>
 
       {/* OR — file drop / picker */}
-      <div
-        onClick={() => fileInputRef.current?.click()}
-        onDragOver={(e) => {
-          e.preventDefault();
-          if (!dropHover) setDropHover(true);
+      <FileUploadDrop
+        accept={[...ALLOWED_MIME].join(',')}
+        disabled={busy}
+        label={busy ? 'Uploading…' : undefined}
+        onFiles={(files) => {
+          const file = files[0];
+          if (file) handleFile(file);
         }}
-        onDragLeave={() => setDropHover(false)}
-        onDrop={handleDrop}
-        style={dropZoneStyle(dropHover)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            fileInputRef.current?.click();
-          }
-        }}
-      >
-        {busy ? 'Uploading…' : 'or drop an image here / click to choose a file'}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={[...ALLOWED_MIME].join(',')}
-          onChange={handleFileInput}
-          style={{ display: 'none' }}
-        />
-      </div>
+      />
 
-      <div style={helpStyle}>
+      <div className="text-[11px] text-text-tertiary">
         Accepts JPEG, PNG, or WebP. Server resizes to 1568px long edge and strips EXIF.
         Tip: <kbd>⌘V</kbd>/<kbd>Ctrl+V</kbd> pastes a screenshot from the clipboard.
       </div>
-      {error && <div style={errorStyle}>{error}</div>}
+      {error && <div className="text-[11px] text-danger-fg">{error}</div>}
 
       {value && (
-        <div style={thumbWrapStyle}>
+        <div className="mt-1 flex gap-2.5 items-start p-2 rounded-lg bg-surface-inset border border-border">
           {/* Wave 11.4: grey skeleton shown until image loads */}
           {!thumbLoaded && (
-            <div
-              aria-hidden="true"
-              style={{
-                ...thumbStyle,
-                background: colors.surfaceHover,
-                animation: 'pulse 1.5s ease-in-out infinite',
-                flexShrink: 0,
-              }}
-            />
+            <div aria-hidden="true" className="w-20 h-20 rounded-md shrink-0 bg-surface-hover animate-pulse" />
           )}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={thumbSrc}
             alt="Uploaded preview"
-            style={{ ...thumbStyle, display: thumbLoaded ? undefined : 'none' }}
+            className={`w-20 h-20 object-cover rounded-md bg-black/5${thumbLoaded ? '' : ' hidden'}`}
             // The resolver answers with a transparent placeholder while the
             // authenticated fetch is in flight, and that placeholder fires
             // `load` too — so an unguarded handler hid the skeleton and
@@ -335,15 +199,15 @@ export default function ImagePickerInput({
             onLoad={() => { if (thumbSrc !== TRANSPARENT_PIXEL) setThumbLoaded(true); }}
             onError={(_e: SyntheticEvent<HTMLImageElement>) => setThumbLoaded(true)}
           />
-          <div style={metaStyle}>
-            <span>imageId: {value.imageId.slice(0, 18)}…</span>
+          <div className="flex-1 flex flex-col gap-0.5 text-[11px] text-text-secondary font-mono break-all">
+            <Chip mono size="xs">imageId: {value.imageId.slice(0, 18)}…</Chip>
             <span>
               {value.width} × {value.height} · {Math.ceil(value.sizeBytes / 1024)} KB · {value.mimeType}
             </span>
           </div>
-          <button type="button" onClick={() => onChange(null)} style={clearBtnStyle}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => onChange(null)} className="self-start">
             Clear
-          </button>
+          </Button>
         </div>
       )}
     </div>
