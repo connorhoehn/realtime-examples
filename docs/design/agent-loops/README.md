@@ -59,7 +59,8 @@ and roster (a `meeting` node in the requester's graph), draft slides → a real 
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
 Pins as of 2026-09-22 09:45: ui-components **2.356.0** (`ea32e60a…`, dist/index.js `ca8efff5a0d67dc97a4532d1ddba4ab4d13e0a5b`),
-realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth.
+realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth. Bare-control sweep re-confirmed after the
+`UserPicker` deletion: `<button` 0, `<input` 0, `<select` 0, `<textarea` 0 outside tests (comment lines excluded).
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
 missing primitive shipped to ui-components first (2.349.0 → 2.351.0: Button success/info/link, Chip translucent,
 InlineMenu, Tabs testId/stretch, compact BarChart, plain Disclosure, FormField ReactNode hint, InlinePanel ref,
