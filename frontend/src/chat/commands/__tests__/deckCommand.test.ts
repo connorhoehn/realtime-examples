@@ -39,12 +39,38 @@ describe('parseDeckText', () => {
   it('keeps an unrecognised flag in the prompt rather than dropping it', () => {
     expect(parseDeckText('ship it --wide').prompt).toBe('ship it --wide');
   });
+
+  it('reads the recording id straight out of a `recording:<id>` token — the one the picker inserts', () => {
+    expect(parseDeckText('x --from recording:rec-2')).toEqual({
+      prompt: 'x', preview: false, from: 'transcript', recordingId: 'rec-2',
+    });
+    expect(parseDeckText('--from=recording:rec-2 x')).toEqual({
+      prompt: 'x', preview: false, from: 'transcript', recordingId: 'rec-2',
+    });
+  });
+
+  it('finds --preview and a recording token anywhere in the text, not only trailing — the exact input that reached a real conversation', () => {
+    // `/deck` with the recording picker's inserted token, then more typed
+    // after it — the bug this guards: --preview must not be lost, and a
+    // colon-bearing recording id must not corrupt anything downstream.
+    expect(parseDeckText('--from recording:rec-2 Frank Davis · Sep 22, 08:30 AM --preview')).toEqual({
+      prompt: 'Frank Davis · Sep 22, 08:30 AM', preview: true, from: 'transcript', recordingId: 'rec-2',
+    });
+  });
 });
 
 describe('deckTitleFrom', () => {
-  it('takes the title before an em dash or colon', () => {
+  it('takes the title before an em dash', () => {
     expect(deckTitleFrom('Sprint review — the release risks')).toBe('Sprint review');
-    expect(deckTitleFrom('Sprint review: the release risks')).toBe('Sprint review');
+    expect(deckTitleFrom('Sprint review – the release risks')).toBe('Sprint review');
+  });
+
+  it('keeps a colon rather than splitting on it — a time or a `key:value` option value is not a title separator', () => {
+    // This is the exact truncation a real conversation hit: the recording
+    // label "Frank Davis · Sep 22, 08:30 AM" has a colon in the time, and
+    // splitting on any bare colon cut the title at "08".
+    expect(deckTitleFrom('Frank Davis · Sep 22, 08:30 AM')).toBe('Frank Davis · Sep 22, 08:30 AM');
+    expect(deckTitleFrom('Sprint review: the release risks')).toBe('Sprint review: the release risks');
   });
 
   it('otherwise uses the first few words, and falls back to the conversation', () => {
@@ -71,11 +97,15 @@ describe('recordingIdFor', () => {
 });
 
 describe('/deck', () => {
-  it('offers this conversation’s recordings, filtered by what is typed', () => {
+  it('offers this conversation’s recordings, filtered by what is typed, and inserts a machine token rather than the label', () => {
     const command = deckCommand(makeDeps({ loadRecordings: () => RECORDINGS }).deps);
-    const all = command.argument!.search('') as Array<{ id: string; hint?: string }>;
+    const all = command.argument!.search('') as Array<{ id: string; label: string; hint?: string }>;
     expect(all.map((row) => row.id)).toEqual(['rec-1', 'rec-2']);
-    expect(all[0]!.hint).toBe('2 on the call');
+    // What actually lands in the draft on pick: a token `parseDeckText`
+    // understands, not the human label — see `argument.search`'s comment for
+    // why a raw label (colons, punctuation) corrupts the title and the grammar.
+    expect(all[0]!.label).toBe('--from recording:rec-1');
+    expect(all[0]!.hint).toBe('#design · 21 Sept, 08:42 · 2 on the call');
     expect((command.argument!.search('14:10') as Array<{ id: string }>).map((row) => row.id)).toEqual(['rec-2']);
     // Picking names the source; the person still says what the deck is about.
     expect(command.argument!.onPick!({ id: 'rec-1', label: 'x' })).toBe('insert');
@@ -97,14 +127,44 @@ describe('/deck', () => {
     expect(opened[0]).toMatchObject({ kind: 'document', id: 'new-1' });
   });
 
-  it('honours a picked recording even when --from transcript was never typed — the menu writes the label, not the flag', async () => {
+  it('reads the recording straight out of the inserted `recording:<id>` token — no dependence on `ctx.argument` surviving further edits', async () => {
     const stubs = makeDeps({ loadRecordings: () => RECORDINGS });
     const dispatch = stubDispatch();
-    const { ctx } = makeCtx('/deck #design · 21 Sept, 14:10', {
+    // The picker inserted the token, then the person kept typing — exactly
+    // what the composer's own doc comment says invalidates `ctx.argument`
+    // ("an edited-away label means the person changed their mind"). The
+    // token itself, not the argument metadata, is what must carry the pick.
+    const { ctx } = makeCtx('/deck --from recording:rec-2 what shipped this sprint');
+    await deckCommand(stubs.deps).run(ctx);
+    expect(dispatch.request().body).toMatchObject({ extra: { recordingId: 'rec-2' } });
+  });
+
+  it('honours a bare picked argument id too — the legacy path some callers still use', async () => {
+    const stubs = makeDeps({ loadRecordings: () => RECORDINGS });
+    const dispatch = stubDispatch();
+    const { ctx } = makeCtx('/deck what shipped', {
       argument: { id: 'rec-2', label: '#design · 21 Sept, 14:10' },
     });
     await deckCommand(stubs.deps).run(ctx);
     expect(dispatch.request().body).toMatchObject({ extra: { recordingId: 'rec-2' } });
+  });
+
+  it('the reported bug: a picked recording plus --preview typed after it must stay a preview, and its title keeps the colon in the time', async () => {
+    const stubs = makeDeps({ loadRecordings: () => RECORDINGS });
+    const dispatch = stubDispatch({ kind: 'deck-preview', persisted: false, spec: { title: 'X', slides: [] } });
+    // `/deck --from recording:rec-2 Frank Davis · Sep 22, 08:30 AM --preview`
+    // — the picker's token followed by free text followed by --preview.
+    const { ctx } = makeCtx('/deck --from recording:rec-2 Frank Davis · Sep 22, 08:30 AM --preview');
+    const outcome = await deckCommand(stubs.deps).run(ctx);
+
+    expect(stubs.created).toHaveLength(0);
+    const req = dispatch.request();
+    expect(req.body).not.toHaveProperty('documentId');
+    expect(req.body).toMatchObject({ extra: { recordingId: 'rec-2' } });
+    expect(outcome).toMatchObject({ kind: 'run', visibility: 'private' });
+    // deckTitleFrom is never reached on the preview path, but the same prompt
+    // must not truncate if it ever is (save-as-document reuses it).
+    expect(deckTitleFrom('Frank Davis · Sep 22, 08:30 AM')).toBe('Frank Davis · Sep 22, 08:30 AM');
   });
 
   it('falls back to the conversation’s only recording when nothing was picked', async () => {

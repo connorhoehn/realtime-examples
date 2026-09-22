@@ -45,16 +45,26 @@ export interface ParsedDeckCommand {
   prompt: string;
   preview: boolean;
   from?: 'transcript' | 'documents';
+  /**
+   * The recording, when `--from` named one directly as `recording:<id>` —
+   * the token the picker inserts. Set alongside `from: 'transcript'`.
+   */
+  recordingId?: string;
 }
 
 /**
  * The same grammar `parseDeckCommand` implements on the server, read here only
  * to know what to SEND. Anything unrecognised stays in the prompt rather than
  * being dropped, so a typo reaches the server as text instead of vanishing.
+ *
+ * `--preview` and `--from` are recognised WHEREVER they fall in the text, not
+ * only trailing — every word is scanned, so appending `--preview` after a
+ * picked recording (or any other free text) still lands.
  */
 export function parseDeckText(argumentText: string): ParsedDeckCommand {
   let preview = false;
   let from: ParsedDeckCommand['from'];
+  let recordingId: string | undefined;
   const words = argumentText.trim().split(/\s+/).filter(Boolean);
   const kept: string[] = [];
   for (let index = 0; index < words.length; index += 1) {
@@ -62,20 +72,35 @@ export function parseDeckText(argumentText: string): ParsedDeckCommand {
     const lowered = word.toLowerCase();
     if (lowered === '--preview') { preview = true; continue; }
     if (lowered === '--from' || lowered.startsWith('--from=')) {
-      const value = (lowered.startsWith('--from=') ? lowered.slice('--from='.length) : (words[index + 1] ?? '')).toLowerCase();
+      const rawValue = lowered.startsWith('--from=') ? word.slice('--from='.length) : (words[index + 1] ?? '');
+      const value = rawValue.toLowerCase();
       if (!lowered.startsWith('--from=')) index += 1;
-      if (value.startsWith('transcript') || value.startsWith('recording') || value.startsWith('meeting')) from = 'transcript';
+      // `recording:<id>` is the machine token the picker writes — the id
+      // rides the value itself, so which recording survives even if
+      // `ctx.argument` does not (the draft was edited further after picking).
+      const recordingMatch = /^recording:(.+)$/i.exec(rawValue);
+      if (recordingMatch) { from = 'transcript'; recordingId = recordingMatch[1]; }
+      else if (value.startsWith('transcript') || value.startsWith('recording') || value.startsWith('meeting')) from = 'transcript';
       else if (value) from = 'documents';
       continue;
     }
     kept.push(word);
   }
-  return { prompt: kept.join(' ').trim(), preview, ...(from ? { from } : {}) };
+  return { prompt: kept.join(' ').trim(), preview, ...(from ? { from } : {}), ...(recordingId ? { recordingId } : {}) };
 }
 
-/** "Sprint review — the release risks" → the deck's title and its subject. */
+/**
+ * "Sprint review — the release risks" → the deck's title and its subject.
+ *
+ * Only an em dash or en dash ends the title — NOT a bare colon. A colon shows
+ * up in ordinary text that has nothing to do with naming a deck (a time like
+ * "08:30 AM", a `key:value` option value) and splitting on it there truncates
+ * the title mid-sentence. A title that really means "name: subject" keeps its
+ * colon; there is no way to tell that case apart from a timestamp without
+ * requiring the em/en dash instead, so this only recognises the dash.
+ */
 export function deckTitleFrom(prompt: string, conversationName?: string): string {
-  const match = /^(.+?)\s*(?:—|–|:)\s*(.+)$/s.exec(prompt.trim());
+  const match = /^(.+?)\s*(?:—|–)\s*(.+)$/s.exec(prompt.trim());
   const named = match?.[1]?.trim();
   if (named) return named.slice(0, 120);
   const words = prompt.trim().split(/\s+/).slice(0, 8).join(' ');
@@ -130,9 +155,18 @@ export function deckCommand(deps: AppChatCommandDeps): ChatCommand {
           .filter((item) => !needle || item.label.toLowerCase().includes(needle))
           .map((item) => ({
             id: item.recordingId,
-            label: item.label,
+            // Inserted into the draft VERBATIM on pick — `ComposerArgumentItem`
+            // has no separate insert-text field, so whatever goes here is what
+            // lands in the message. It must be the token `parseDeckText`
+            // understands, not the recording's display label: a label like
+            // "Frank Davis · Sep 22, 08:30 AM" is ordinary prose to the
+            // grammar — its colon truncates the title, and there is nothing
+            // left in the text naming which recording was meant once the
+            // picked argument metadata is gone. `hint` carries the
+            // human-readable text for the row itself.
+            label: `--from recording:${item.recordingId}`,
             icon: '🎙️',
-            ...(item.hint ? { hint: item.hint } : {}),
+            hint: item.hint ? `${item.label} · ${item.hint}` : item.label,
           }));
       },
       // The pick names the source; the person still says what the deck is
@@ -142,18 +176,16 @@ export function deckCommand(deps: AppChatCommandDeps): ChatCommand {
     async run(ctx): Promise<ChatCommandOutcome> {
       const parsed = parseDeckText(ctx.argumentText);
       const available = recordings();
-      // `onPick: () => 'insert'` writes the recording's LABEL into the draft,
-      // not the literal text `--from transcript` — so picking a row from the
-      // argument menu alone leaves `parsed.from` unset. Without this check the
-      // pick is silently ignored: the label text becomes the deck's title and
-      // the transcript is never cited. A picked id that actually names one of
-      // this conversation's recordings means "from transcript" on its own,
-      // same as typing the flag.
+      // The picker now inserts `--from recording:<id>` (see `argument.search`
+      // above), so `parsed.recordingId` is the primary source. `ctx.argument`
+      // is the fallback for anything that still hands over a bare picked id —
+      // a picked id that names one of this conversation's recordings means
+      // "from transcript" on its own, same as typing the flag.
       const pickedRecording = !!ctx.argument?.id
         && available.some((item) => item.recordingId === ctx.argument!.id);
       const wantsTranscript = parsed.from === 'transcript' || pickedRecording;
       const recordingId = wantsTranscript
-        ? recordingIdFor(ctx.argument?.id, available)
+        ? recordingIdFor(parsed.recordingId ?? ctx.argument?.id, available)
         : undefined;
       if (wantsTranscript && !recordingId) {
         throw new Error(available.length === 0
