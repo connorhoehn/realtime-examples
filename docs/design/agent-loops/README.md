@@ -526,8 +526,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     now the identity user id.
 36. `Tabs` has no per-item `data-testid`/ref, so pages with e2e specs asserting tab test ids keep hand-built tab bars —
     add `itemTestId`/`data-testid` per item to `Tabs` in ui-components, then migrate the replay page's tab bar.
-37. Pre-existing: the replay page's Executor Log tab crashes with "useEventStreamContext must be used within an
-    EventStreamProvider" — the tab renders outside the provider; wrap it (host).
+37. ~~Executor Log tab crash~~ — closed (`a472417f`): the library's `ExecutorLog` reads the library's own event-stream
+    context, not the app's; the tab now mounts ui-components' `EventStreamProvider` (no live transport — replay is
+    historical, the log comes from its own REST audit fetch).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
