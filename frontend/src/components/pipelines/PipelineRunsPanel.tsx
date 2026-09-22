@@ -376,13 +376,14 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
         {selectedRun && (
           <div className="absolute inset-0 z-[2] flex flex-col overflow-hidden bg-surface">
             <Inline gap="sm" align="center" className="shrink-0 border-b border-border px-4 py-2.5">
-              <button
+              <Button
                 type="button"
+                variant="link"
                 onClick={() => setSelectedRunId(null)}
-                className="cursor-pointer border-none bg-transparent p-0 font-[inherit] text-[13px] text-primary"
+                className="h-auto p-0 text-[13px]"
               >
                 &larr; Back
-              </button>
+              </Button>
               <span className="font-mono text-xs text-text-tertiary">
                 {selectedRun.id.slice(0, 12)}
               </span>
