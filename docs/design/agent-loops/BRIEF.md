@@ -266,3 +266,65 @@ Apply it (all "working" = `status ∈ planning|starting|running`):
 - compute pane (`WorkComputePane`): the live terminal preview block and the Activity/Shell tabs.
 - compute `TailPane` / `ShellTerminal` chrome when the computer's status is `running`.
 Tests: active vs inactive DOM, reduced-motion, deterministic seed, intensity counts.
+
+## 10. Presentation generator (goal 2026-09-21 21:07) — real `.pptx`, sources from the Documents explorer
+
+Reference: the Codex artifact pane (Active Now `reference/PANES.md` §1 and
+`docs/design/active-now/evidence/live-pane-artifact-2026-09-21.png`): banner, REVISIONS segmented
+`v1 | v2 | v3 · Generating`, slide preview, `‹ Slide 1 of 12 ›` + slide select, "Open larger preview",
+"Open presentation", SOURCES USED rows (`Project documents ↗`, `Transcript — Meeting transcript ↗`).
+User instruction: "Sources used should be the documents page explorer. You need to build a
+PowerPoint-compatible presentation generator tool to support this."
+
+### 10a. Generator (platform-api, `src/deck/`)
+- `DeckSpec` (the contract an agent/LLM step produces, strictly validated):
+  ```ts
+  { title: string; subtitle?: string; theme?: 'product'|'engineering'|'plain';
+    slides: { id: string; layout: 'title'|'section'|'bullets'|'two-column'|'chart'|'quote'|'image';
+              title: string; eyebrow?: string; bullets?: string[]; columns?: [string[], string[]];
+              chart?: { kind: 'bar'|'line'; labels: string[]; series: { name: string; values: number[] }[] };
+              quote?: { text: string; by: string }; notes?: string;
+              sources: { documentId: string; anchor?: string; title: string }[] }[] }
+  ```
+  Every slide cites ≥1 source from the run's inputs; a slide with none is rejected (the generator is
+  grounded, never decorative).
+- `renderPptx(spec) → Buffer` with `pptxgenjs` (pure JS, no native deps; add to platform-api
+  dependencies, pin exact). 16:9, one master with the eyebrow / title / accent underline / footer
+  `<deck title> · <n> / <total>` the prototype thumbnail shows; charts via pptxgenjs charts; speaker
+  notes from `notes`; the source citations go into each slide's notes and a final "Sources" slide
+  (title + document links).
+- `renderSlideSvg(spec, slideIndex) → string` — a faithful SVG of the same layout for previews (used by
+  the existing preview route; no headless browser).
+- Pipeline step handler `deck` (`type:'deck'` node data `{ specFrom: '{{ context.<step> }}' | inline,
+  documentId?, title }`): validates the spec, renders pptx + per-slide SVGs, stores the `.pptx` as a
+  document revision (binary asset via the existing blob store) under a document of type `presentation`
+  in the requester's Documents (created if `documentId` absent; title = spec.title), records
+  `revisions[]` + `slides[]` (id, index, title, previewHandle per slide) on the work-graph artifact
+  node for that document, and returns `{ documentId, revisionId, slideCount, pptxBytes, previewHandles[] }`.
+- Agent-loop steps with `kind: 'deck'` are generated as TWO nodes: an `agent` node (devbox or local,
+  toolless when local) whose prompt asks for a `DeckSpec` JSON grounded in the named sources (the
+  transcript text and the selected documents' text are placed in the prompt, capped), then the `deck`
+  node. Node titles: `Draft slides for <title>` and `Render <title> (.pptx)`.
+- Chat command `/deck <what> [#doc …]` (builtin, pipeline `deck-generate`): sources = the `#`-referenced
+  documents (composer `onSearchDocuments` → `ComposedMessage.documents`) plus any transcript in the
+  conversation's recordings; the client creates the fresh presentation document first, like `/diagram`.
+- Routes: `GET /api/documents/:id/revisions/:rev/file` (or the existing asset download) serves the
+  `.pptx` with `application/vnd.openxmlformats-officedocument.presentationml.presentation`;
+  `GET /api/work-graph/previews/:handle` learns per-slide handles `<nodeId>.<revisionId>.<slideId>`
+  (Active Now known gap 1 closes).
+- Tests: spec validation (uncited slide rejected), pptx renders and re-opens with a zip listing of
+  `ppt/slides/slideN.xml` count = slides, SVG per slide, handler stores the revision and the artifact
+  projection lists `slides[]`.
+
+### 10b. Sources = the Documents explorer (host + ui-components)
+- `WorkActivityNodeDetail.sections.sources[]` rows are REAL documents: `{ id: documentId, title,
+  meta: '<type> · Revision <n> · <folder path>', icon: the type's icon, onOpen → /documents/<slug>
+  (revision/anchor when the citation has one) }`, rendered with the same row component the Documents
+  page explorer uses (ship/extract that row from the explorer into ui-components if it is page-local);
+  a transcript source opens the Recordings page transcript. Sources come from the artifact's
+  `sources`/`inputs` in the v2 details (declared by the generator), never inferred in the UI.
+- "Open presentation" opens the presentation document (existing `view-document` exchange) whose page
+  renders the slide previews (SVG) with the `.pptx` download; "Open larger preview" = lightbox of the
+  slide SVG.
+- The deck step's source picker (in `/deck` and in the planner's deck step) is the Documents explorer
+  search (`onSearchDocuments`), so what the user picks is what the generator cites.
