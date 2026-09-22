@@ -29,6 +29,7 @@ import { searchDocuments } from '../chat/commands/deps';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
 import { useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
 import { useInboxItems } from '../hooks/useInboxItems';
+import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ToastProvider, useToast } from '../components/shared/ToastProvider';
@@ -343,6 +344,13 @@ function GatewayDemo({
     };
   }, []);
 
+  // Rooms for the /dashboard BigBrotherPanel — same GET /api/rooms hydrate
+  // SocialNotifications and the document-share picker already use. Not
+  // `hangoutRooms` (AppLayout/useHangoutDomain): that's a different shape
+  // from realtime-modules' useHangoutRooms, while BigBrotherPanel's `rooms`
+  // prop is typed as `RoomItem[]` from this hook.
+  const { rooms: dashboardRooms } = useRooms({ idToken: auth.idToken, onMessage });
+
   // AUTH-09: When cognitoToken changes (silent refresh), reconnect so the
   // gateway receives the updated JWT. prevTokenRef skips the initial mount.
   const prevTokenRef = useRef(config.cognitoToken);
@@ -608,7 +616,7 @@ function GatewayDemo({
               <Route path="/social/rooms" element={<Navigate to="/social/chat" replace />} />
               <Route path="/dashboard" element={
                 <BigBrotherPanel
-                  rooms={[]}
+                  rooms={dashboardRooms}
                   activityEvents={activityBus.events}
                   activityIsLive={activityBus.isLive}
                 />
