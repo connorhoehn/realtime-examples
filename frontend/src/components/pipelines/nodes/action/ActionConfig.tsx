@@ -12,20 +12,35 @@
 //   - Retry N times         → onError = 'fail-run' with config.retryCount = N
 // The runtime type only admits two onError values, so "Retry" is
 // represented as a halt with an attached retry budget in config.
+//
+// Migrated off inline styles onto ui-components form composites +
+// Tailwind token classes, following TriggerConfig, LLMConfig and
+// AgentConfig. `ActionNodeData` (types/pipeline.ts) is the field
+// vocabulary here — actionType, config, idempotent, idempotencyMode,
+// onError, retryPolicy — unchanged by this migration. The "On error"
+// three-way choice uses ui-components' `RadioGroup`, the same composite
+// ApprovalConfig's timeout-action row uses, with its own caption above
+// it rather than through FormField — same non-FormField-label pattern
+// ApprovalConfig's "If timeout" caption uses, since RadioGroup owns its
+// own option rendering and doesn't take FormField's single-control wiring.
 
-import type { CSSProperties } from 'react';
+import {
+  Checkbox,
+  FormField,
+  Input,
+  NumberInput,
+  RadioGroup,
+  Select,
+  Stack,
+  Textarea,
+} from '@connorhoehn/ui-components';
 import type { ActionNodeData, ActionType } from '../../../../types/pipeline';
-import { fieldStyle, colors } from '../../../../constants/styles';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 
 export interface ActionConfigProps {
   data: ActionNodeData;
   onChange: (patch: Partial<ActionNodeData>) => void;
 }
-
-const labelStyle: CSSProperties = { fontSize: 12, fontWeight: 600, color: colors.textSecondary };
-const requiredDot: CSSProperties = { color: '#dc2626', marginLeft: 4 };
-const helpStyle: CSSProperties = { fontSize: 11, color: colors.textTertiary, marginTop: 2 };
 
 const ACTION_OPTIONS: Array<{ value: ActionType; label: string }> = [
   { value: 'update-document', label: 'Update document' },
@@ -73,6 +88,12 @@ const SUBTYPE_FIELD_DEFS: Record<ActionType, FieldDef[]> = {
   ],
 };
 
+const ON_ERROR_OPTIONS: Array<{ value: 'route-error' | 'halt' | 'retry'; label: string; description?: string }> = [
+  { value: 'route-error', label: 'Route to error handle' },
+  { value: 'halt', label: 'Halt pipeline' },
+  { value: 'retry', label: 'Retry', description: 'Retries a fixed number of times, then halts.' },
+];
+
 export default function ActionConfig({ data, onChange }: ActionConfigProps) {
   const fieldDefs = SUBTYPE_FIELD_DEFS[data.actionType];
   const config = data.config ?? {};
@@ -101,49 +122,53 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '12px 16px' }}>
+    <Stack gap="md" className="px-4 py-3" data-testid="action-config">
       {/* Action type */}
-      <div>
-        <label style={labelStyle}>Action type<span style={requiredDot}>●</span></label>
-        <select
-          style={{ ...fieldStyle, marginTop: 4 }}
-          value={data.actionType}
-          onChange={(e) => onChange({ actionType: e.target.value as ActionType, config: {} })}
-        >
-          {ACTION_OPTIONS.map(opt => (
-            <option key={opt.value} value={opt.value}>{opt.label}</option>
-          ))}
-        </select>
-      </div>
+      <FormField label="Action type" required>
+        {(wiring) => (
+          <Select
+            {...wiring}
+            value={data.actionType}
+            onChange={(e) => onChange({ actionType: e.target.value as ActionType, config: {} })}
+            options={ACTION_OPTIONS}
+          />
+        )}
+      </FormField>
 
       {/* Per-subtype fields */}
       <div>
-        <label style={labelStyle}>Configuration</label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 4 }}>
-          {fieldDefs.map(fd => (
-            <div key={fd.key}>
-              <label style={{ ...labelStyle, fontSize: 11 }}>{fd.label}</label>
-              {fd.multiline ? (
-                <textarea
-                  style={{ ...fieldStyle, marginTop: 2, resize: 'vertical', minHeight: 48, fontFamily: 'inherit' }}
-                  rows={2}
-                  placeholder={fd.placeholder}
-                  value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
-                  onChange={(e) => setConfigField(fd.key, e.target.value)}
-                />
-              ) : (
-                <input
-                  type="text"
-                  style={{ ...fieldStyle, marginTop: 2 }}
-                  placeholder={fd.placeholder}
-                  value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
-                  onChange={(e) => setConfigField(fd.key, e.target.value)}
-                />
-              )}
-              {fd.help && <div style={helpStyle}>{fd.help}</div>}
-            </div>
+        {/*
+          Not a SectionLabel — that composite is always uppercase with wide
+          tracking, and this caption sits inline with the sentence-case
+          FormField labels around it. Matches ApprovalConfig's "If timeout"
+          caption for the same reason.
+        */}
+        <div className="text-[12px] font-medium text-text-primary">Configuration</div>
+        <Stack gap="sm" className="mt-1">
+          {fieldDefs.map((fd) => (
+            <FormField key={fd.key} label={fd.label} hint={fd.help}>
+              {(wiring) =>
+                fd.multiline ? (
+                  <Textarea
+                    {...wiring}
+                    rows={2}
+                    placeholder={fd.placeholder}
+                    value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
+                    onChange={(e) => setConfigField(fd.key, e.target.value)}
+                  />
+                ) : (
+                  <Input
+                    {...wiring}
+                    type="text"
+                    placeholder={fd.placeholder}
+                    value={typeof config[fd.key] === 'string' ? (config[fd.key] as string) : ''}
+                    onChange={(e) => setConfigField(fd.key, e.target.value)}
+                  />
+                )
+              }
+            </FormField>
           ))}
-        </div>
+        </Stack>
       </div>
 
       {/* Idempotent
@@ -157,13 +182,16 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
 
           So the box now writes the mode it claims, and unticking clears it. */}
       <div>
-        <label style={{ ...labelStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
-          <input
-            type="checkbox"
+        <label
+          htmlFor="action-idempotent"
+          className="flex cursor-pointer items-center gap-2 text-[12px] font-medium text-text-primary"
+        >
+          <Checkbox
+            id="action-idempotent"
             checked={!!data.idempotent}
-            onChange={(e) =>
+            onChange={(checked) =>
               onChange(
-                e.target.checked
+                checked
                   ? { idempotent: true, idempotencyMode: data.idempotencyMode ?? 'per-step' }
                   : { idempotent: false, idempotencyMode: undefined },
               )
@@ -171,7 +199,7 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
           />
           Idempotent
         </label>
-        <div style={helpStyle}>
+        <div className="mt-1 text-[11px] text-neutral">
           Safe to run twice. Leave this off and the action fires again on every
           retry — which is what you want for a PUT and not for a comment.
         </div>
@@ -179,22 +207,26 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
 
       {/* Idempotency mode — visible only when idempotent is checked */}
       {data.idempotent && (
-        <div>
-          <label style={labelStyle}>Dedup scope</label>
-          <select
-            style={{ ...fieldStyle, marginTop: 4 }}
-            value={data.idempotencyMode ?? 'per-step'}
-            onChange={(e) => onChange({ idempotencyMode: e.target.value as 'per-attempt' | 'per-step' })}
-          >
-            <option value="per-step">Per step — fire once regardless of retries</option>
-            <option value="per-attempt">Per attempt — fire once per retry window</option>
-          </select>
-          <div style={helpStyle}>
-            {(data.idempotencyMode ?? 'per-step') === 'per-step'
+        <FormField
+          label="Dedup scope"
+          hint={
+            (data.idempotencyMode ?? 'per-step') === 'per-step'
               ? 'One key for the whole step, so every retry of it is deduplicated against the first. Best for a comment or a notification, where a second one is a bug.'
-              : 'A fresh key each attempt, so a retry can fire the action again. Only deduplicates a repeat dispatch inside one attempt. Best for a PUT that is safe to repeat.'}
-          </div>
-        </div>
+              : 'A fresh key each attempt, so a retry can fire the action again. Only deduplicates a repeat dispatch inside one attempt. Best for a PUT that is safe to repeat.'
+          }
+        >
+          {(wiring) => (
+            <Select
+              {...wiring}
+              value={data.idempotencyMode ?? 'per-step'}
+              onChange={(e) => onChange({ idempotencyMode: e.target.value as 'per-attempt' | 'per-step' })}
+              options={[
+                { value: 'per-step', label: 'Per step — fire once regardless of retries' },
+                { value: 'per-attempt', label: 'Per attempt — fire once per retry window' },
+              ]}
+            />
+          )}
+        </FormField>
       )}
 
       {/* Retry policy (hub#1289) — canonical retryPolicy field, separate from
@@ -206,49 +238,30 @@ export default function ActionConfig({ data, onChange }: ActionConfigProps) {
 
       {/* On error */}
       <div>
-        <label style={labelStyle}>On error</label>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: colors.textPrimary, cursor: 'pointer' }}>
-            <input
-              type="radio"
-              name="action-on-error"
-              checked={onErrorUI === 'route-error'}
-              onChange={() => setOnErrorUI('route-error')}
-            />
-            Route to error handle
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: colors.textPrimary, cursor: 'pointer' }}>
-            <input
-              type="radio"
-              name="action-on-error"
-              checked={onErrorUI === 'halt'}
-              onChange={() => setOnErrorUI('halt')}
-            />
-            Halt pipeline
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, color: colors.textPrimary, cursor: 'pointer' }}>
-            <input
-              type="radio"
-              name="action-on-error"
-              checked={onErrorUI === 'retry'}
-              onChange={() => setOnErrorUI('retry')}
-            />
-            Retry up to
-            <input
-              type="number"
-              min={1}
-              disabled={onErrorUI !== 'retry'}
-              style={{ ...fieldStyle, width: 64, flex: 'none' }}
-              value={retryCount}
-              onChange={(e) => {
-                const n = Math.max(1, parseInt(e.target.value, 10) || 1);
-                onChange({ onError: 'fail-run', config: { ...config, retryCount: n } });
-              }}
-            />
-            times
-          </label>
+        <div className="text-[12px] font-medium text-text-primary">On error</div>
+        <div className="mt-1">
+          <RadioGroup
+            name="action-on-error"
+            value={onErrorUI}
+            onChange={setOnErrorUI}
+            options={ON_ERROR_OPTIONS}
+          />
         </div>
+        {onErrorUI === 'retry' && (
+          <div className="mt-2 pl-6">
+            <FormField label="Retry limit" hint="Number of attempts before the step halts.">
+              {(wiring) => (
+                <NumberInput
+                  {...wiring}
+                  value={retryCount}
+                  onChange={(n) => onChange({ onError: 'fail-run', config: { ...config, retryCount: Math.max(1, n) } })}
+                  min={1}
+                />
+              )}
+            </FormField>
+          </div>
+        )}
       </div>
-    </div>
+    </Stack>
   );
 }
