@@ -18,9 +18,11 @@ import {
 } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import {
+  Banner,
   Button,
   Checkbox,
   Chip,
+  ConfirmDialog,
   DropdownMenu,
   EmptyState,
   IconButton,
@@ -48,8 +50,6 @@ import { resumeFromStep } from '../../api/pipelineResume';
 import RunArtifactStepCard, { hasRunArtifactCard } from './stepOutputs/RunArtifactStepCard';
 import { asIdentitySuffix } from './utils/agentLoopOutputs';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
-import Banner from '../shared/Banner';
-import ConfirmDialog from '../shared/ConfirmDialog';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
 import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
