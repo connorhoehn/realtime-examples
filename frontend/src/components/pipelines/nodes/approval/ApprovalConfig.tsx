@@ -9,9 +9,11 @@
 // role support in a later phase).
 
 import { useState } from 'react';
-import { Chip, FormField, Input, RadioGroup, SectionLabel, Select, Stack, Inline, Textarea } from '@connorhoehn/ui-components';
+import { Chip, FormField, Input, RadioGroup, SectionLabel, Select, Stack, Inline, Textarea, UserPicker } from '@connorhoehn/ui-components';
 import type { ApprovalNodeData, Approver, ApprovalTimeoutAction } from '../../../../types/pipeline';
-import UserPicker from '../../../shared/UserPicker';
+import { usePresenceContext } from '../../../../contexts/PresenceContext';
+import { useIdentityContext } from '../../../../contexts/IdentityContext';
+import { PLATFORM_API_URL } from '../../../../utils/platformApi';
 
 export interface ApprovalConfigProps {
   data: ApprovalNodeData;
@@ -46,6 +48,8 @@ function inferUnit(ms: number | undefined): TimeUnit {
 }
 
 export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) {
+  const { presenceUsers } = usePresenceContext();
+  const { idToken } = useIdentityContext();
   const approvers = data.approvers ?? [];
   const approversMissing = approvers.length === 0;
 
@@ -112,6 +116,9 @@ export default function ApprovalConfig({ data, onChange }: ApprovalConfigProps) 
               value={userApproverIds}
               onChange={setUserApprovers}
               placeholder="Add approver…"
+              presenceUsers={presenceUsers}
+              idToken={idToken}
+              baseUrl={PLATFORM_API_URL}
             />
             {approvers.length > 0 && (
               <Inline gap="xs" wrap>
