@@ -1116,15 +1116,32 @@ function DocumentEditorRoute(props: {
   // gets the reading surface rather than an editor whose Save would 403.
   const canEditPresentation = documents.some((d) => d.id === documentId && d.createdBy === props.personId);
 
-  // The deck editor's source picker IS the Documents explorer's search, so a
-  // citation names a document the generator can actually read.
+  // The deck editor's source picker IS the Documents explorer's search, PLUS
+  // this viewer's own recordings — the same `GET /api/recordings` list the
+  // "New document → Presentation" modal already offers via `useDeckRecordings`.
+  // Before this, the picker only ever searched `documents`, so a citation
+  // could name a document but never the meeting a deck was actually built
+  // from — the recording existed and the transcript pane could show it, but
+  // this search never asked the recordings endpoint at all.
+  const deckRecordings = useDeckRecordings(idToken, true, props.personId);
   const searchPresentationSources = useCallback(
-    (query: string) => searchDocuments(documents, query).map((doc) => ({
-      documentId: doc.id,
-      title: doc.title || 'Untitled',
-      kind: 'document' as const,
-    })),
-    [documents],
+    (query: string) => {
+      const needle = query.trim().toLowerCase();
+      const documentSources = searchDocuments(documents, query).map((doc) => ({
+        documentId: doc.id,
+        title: doc.title || 'Untitled',
+        kind: 'document' as const,
+      }));
+      const recordingSources = deckRecordings
+        .filter((r) => !needle || r.title.toLowerCase().includes(needle))
+        .map((r) => ({
+          documentId: r.id,
+          title: r.title,
+          kind: 'transcript' as const,
+        }));
+      return [...documentSources, ...recordingSources];
+    },
+    [documents, deckRecordings],
   );
 
   if (!documentId) return <Navigate to="/documents" replace />;

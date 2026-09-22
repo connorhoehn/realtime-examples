@@ -236,7 +236,26 @@ export function useDeckPreview(
  * An empty answer is an empty picker, not a fabricated one: what this list
  * does NOT contain is a recording the person cannot open.
  */
-export function useDeckRecordings(idToken: string | null, enabled = true): DeckSourceOption[] {
+/**
+ * A human label for a recording row, from its own participants.
+ *
+ * The row itself carries no meeting title — `lobbyName` is the wire id
+ * (`dm:dev-connor:dev-frank`), never something a person wrote — so the label
+ * is built from who was on the call, same as the `/deck --from transcript`
+ * chat picker names its rows. `personId`, when given, is left out of the
+ * name so a DM with yourself reads as the other person, not as your own name.
+ */
+function recordingTitle(item: Record<string, unknown>, personId?: string): string {
+  const participants = Array.isArray(item.participants) ? item.participants as Array<Record<string, unknown>> : [];
+  const names = participants
+    .filter((p) => !personId || p.userId !== personId)
+    .map((p) => (typeof p.displayName === 'string' && p.displayName) || (typeof p.userId === 'string' ? p.userId : undefined))
+    .filter((name): name is string => !!name);
+  if (names.length > 0) return names.join(', ');
+  return String(item.lobbyName ?? 'Recording');
+}
+
+export function useDeckRecordings(idToken: string | null, enabled = true, personId?: string): DeckSourceOption[] {
   const [recordings, setRecordings] = useState<DeckSourceOption[]>([]);
 
   useEffect(() => {
@@ -259,7 +278,7 @@ export function useDeckRecordings(idToken: string | null, enabled = true): DeckS
             const started = typeof item.startedAt === 'string' ? new Date(item.startedAt) : null;
             return {
               id,
-              title: String(item.lobbyName ?? 'Recording'),
+              title: recordingTitle(item, personId),
               kind: 'transcript' as const,
               ...(started && !Number.isNaN(started.getTime()) ? { subtitle: started.toLocaleString() } : {}),
             };
@@ -270,7 +289,7 @@ export function useDeckRecordings(idToken: string | null, enabled = true): DeckS
       }
     })();
     return () => { live = false; controller.abort(); };
-  }, [idToken, enabled]);
+  }, [idToken, enabled, personId]);
 
   return recordings;
 }
