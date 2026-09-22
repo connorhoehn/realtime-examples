@@ -598,8 +598,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     revision chips. Real findings: (a) `/social/recordings` crashes (`reading 'length'` inside ui-components' video
     bundle on the host's minimal `RecordingListItem`) — host mapping fix + library default in flight; (b) the artifact
     card's open-in-new landed on `/documents?as=connor` instead of `/documents/<id>` — fix in flight; (c) ←/→ does not
-    change slides in `PresentationView` — 2.352.0 item. The "no edit form" result was the viewer role, not a bug; a
-    second pass as connor (`?as=connor`) is running.
+    change slides in `PresentationView` — 2.352.0 item. The "no edit form" result was the viewer role, not a bug. Second
+    pass as connor (~05:05): the editor loads with rail, preview, form, revision tabs; a bullet edit re-renders the
+    preview (`POST /api/deck/preview` 200); Save as v4 persists (`GET …/v4/spec` carries the edit; the first attempt was
+    lost to another agent navigating the shared tab); `.pptx` v4 downloads (127,926 bytes); the sources picker adds
+    "Release plan" and the Sources slide updates; ←/→ works inside the editor; "Open in presentation view" round-trips.
+    Two new findings: (d) `Yjs was already imported` on every load (two module instances under Vite) and (e)
+    `GET /api/recordings` lists nothing for connor although the seeded planning recording exists (the fixture route
+    finds it), so the picker cannot offer a transcript — both being fixed.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
