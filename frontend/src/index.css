@@ -283,3 +283,29 @@ body {
 .cursor-marker-label {
   background-color: var(--cursor-color, var(--color-info));
 }
+
+/* ===========================================================================
+   TableCursorGrid — per-cell remote cursor overlays
+
+   Multiple remote cursors can land on the same cell, so each overlay's
+   color (identityToColor), border stacking width, badge horizontal offset,
+   opacity fade and z-index are all per-cursor and computed at render time —
+   the same "genuinely dynamic, can't be a static Tailwind class" situation
+   as CanvasCursorBoard above, so the same CSS-custom-property pattern
+   applies. Position itself needs no custom property here: each overlay is
+   `absolute inset-0` inside its own `relative` <td>, not free-floating.
+   =========================================================================== */
+.cell-cursor-border {
+  border-style: solid;
+  border-width: var(--cell-cursor-border-width, 3px);
+  border-color: var(--cell-cursor-color, var(--color-info));
+  box-shadow: 0 0 0 1px var(--cell-cursor-color, var(--color-info));
+  opacity: var(--cell-cursor-opacity, 1);
+  z-index: var(--cell-cursor-z, 10);
+}
+
+.cell-cursor-avatar {
+  top: -10px;
+  left: var(--cell-cursor-offset, 0px);
+  z-index: var(--cell-cursor-badge-z, 20);
+}
