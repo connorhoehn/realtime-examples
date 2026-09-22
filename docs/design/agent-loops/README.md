@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 09:45: ui-components **2.356.0** (`ea32e60a…`, dist/index.js `ca8efff5a0d67dc97a4532d1ddba4ab4d13e0a5b`),
+Pins as of 2026-09-22 11:20: ui-components **2.357.0** (`62bf81a9…`, dist/index.js `6063413bf86ec4af8ec6dbb77b12cc646eef37a3`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth. Bare-control sweep re-confirmed after the
 `UserPicker` deletion: `<button` 0, `<input` 0, `<select` 0, `<textarea` 0 outside tests (comment lines excluded).
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
@@ -111,6 +111,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 
 | Repo | What | Ref |
 | --- | --- | --- |
+| ui-components | 2.357.0 `MessageRow` `contentLayout?: 'inline'\|'block'` (`ChatPanel` passes `'block'` for card bodies, fixing collapsed own-message cards); `setApiBaseUrl`/`getApiBaseUrl` root exports; optional identity/presence contexts | `62bf81a90445645659aefdbcce424922eaa941bd` |
 | ui-components | 2.340.0 `ChatLabShell`, `ChatLabPill`, `formatTokens` (root export, xterm lazy) | `ca81e908b7fa129d873483ce739cc826586bc88e` |
 | ui-components | 2.339.0 `ComposerReferences`; 2.338.0 composer `privacy` | `713bc077…`, `76da7fcb…` |
 | platform-api | devbox runtime on the agent step, `/agent` planner + builtin, `/api/agent-loops` | `ee2fbf9`, `843e8d4`, `4d4a93f`, `080a1f4`, `b9e2779` |
@@ -797,6 +798,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `/deck` registration declares `requires: { document: true }` and the registry checks it before `start()`, so
     `--preview` through the real command path always answers "/deck needs documentId" — only `buildDeckPreviewCard`
     unit tests covered preview. Handed to the parser-fix agent with the request for a `runChatCommand`-level test.
+    (a) SHIPPED and verified live at 11:20 on the 2.357.0 pin (`b9d9943f`): in the connor→frank DM the own-message
+    card bodies now measure **576 px** (the `w-full max-w-[36rem]` span) — "Sprint review" doc card, the `/doc`
+    suggestion `AgentRunCard` and the failed 06:58 `/deck` card — against **18 px** for the two agent cards and
+    269 px for the doc card when the pre-fix `max-w-[85%]` shrink-to-fit bubble is re-applied in the page. Plain
+    own-message text bubbles are untouched (344 px / 306 px, still inline), and frank's view of the same three
+    cards is unchanged at 1321 px full width, left-aligned. Console clean; `npm run typecheck` and 896 tests green.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
