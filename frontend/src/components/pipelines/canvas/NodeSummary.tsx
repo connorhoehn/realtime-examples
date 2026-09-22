@@ -46,6 +46,11 @@ const proseStyle: CSSProperties = {
   color: colors.textSecondary,
 };
 
+const proseStyleSmall: CSSProperties = {
+  ...proseStyle,
+  fontSize: 11,
+};
+
 const kindRowStyle: CSSProperties = {
   display: 'flex',
   alignItems: 'center',
@@ -99,7 +104,7 @@ export default function NodeSummary({ nodeType, docs, isServerStep }: NodeSummar
     status === 'unknown' ? null : (
       <div style={kindRowStyle}>
         {statusChip(status)}
-        <span style={{ ...proseStyle, fontSize: 11 }}>
+        <span style={proseStyleSmall}>
           {status === 'executable'
             ? 'This server has a handler for this kind and can run the step.'
             : 'This server has no handler for this kind, so the step will fail when the pipeline runs.'}
