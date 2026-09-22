@@ -31,6 +31,8 @@ import {
   type StatusPillState,
 } from '@connorhoehn/ui-components';
 import SectionComments from './SectionComments';
+import { getRenderer } from '../../renderers';
+import DefaultRenderer from '../../renderers/default/DefaultRenderer';
 
 /** Local `cn` — this file has no shared classname-merge util (per-file, not
  * a new cross-app dependency); `clsx` + `tailwind-merge` are already direct
@@ -256,6 +258,13 @@ export default function ReviewMode({
           const sectionParticipants = participants.filter((p) => p.currentSectionId === section.id);
           const isChanging = changingReview[section.id] ?? false;
           const accentClass = myReview ? borderToneClass(statusTone(myReview.status)) : 'border-l-border-field';
+          // Section types with a dedicated ack-mode renderer (checklist,
+          // decisions, tasks, file-upload, diagram, link-block, rich-text)
+          // dispatch through the registry, same as ReaderSectionCard —
+          // otherwise every section fell through to the raw Tiptap + plain
+          // task-item list below regardless of type.
+          const CustomAck = getRenderer(section.sectionType ?? section.type, 'ack');
+          const hasCustomAck = !!CustomAck && CustomAck !== DefaultRenderer;
 
           return (
             <div
@@ -275,53 +284,68 @@ export default function ReviewMode({
                 </Chip>
               </div>
 
-              {/* Rich-text content (read-only) */}
-              {fragment && (
-                <div className={section.items.length > 0 ? 'mb-4' : 'mb-2'}>
-                  <TiptapEditor
+              {hasCustomAck && CustomAck ? (
+                <div className={section.items.length > 0 || (comments?.[section.id]?.length ?? 0) > 0 ? 'mb-4' : 'mb-2'}>
+                  <CustomAck
+                    section={section}
+                    viewMode="ack"
+                    editable={false}
                     fragment={fragment}
                     ydoc={ydoc}
                     provider={provider}
-                    user={{ name: '', color: '' }}
-                    editable={false}
-                    sectionId={section.id}
                   />
                 </div>
-              )}
+              ) : (
+                <>
+                  {/* Rich-text content (read-only) */}
+                  {fragment && (
+                    <div className={section.items.length > 0 ? 'mb-4' : 'mb-2'}>
+                      <TiptapEditor
+                        fragment={fragment}
+                        ydoc={ydoc}
+                        provider={provider}
+                        user={{ name: '', color: '' }}
+                        editable={false}
+                        sectionId={section.id}
+                      />
+                    </div>
+                  )}
 
-              {/* No content */}
-              {!fragment && section.items.length === 0 && (
-                <EmptyState size="sm" title="This section has no content." />
-              )}
+                  {/* No content */}
+                  {!fragment && section.items.length === 0 && (
+                    <EmptyState size="sm" title="This section has no content." />
+                  )}
 
-              {/* Task items list */}
-              {section.items.length > 0 && (
-                <div className="mb-3">
-                  {section.items.map((item) => {
-                    const itemStatus = itemStatusClasses(item.status);
-                    return (
-                      <div key={item.id} className="flex items-start gap-2 border-b border-border-subtle py-1.5 text-sm">
-                        <span className={cn('mt-[5px] inline-block h-2 w-2 shrink-0 rounded-full', itemStatus.dot)} />
-                        <div className="flex-1">
-                          <span className="text-text-primary">{item.text}</span>
-                          {item.assignee && (
-                            <span className="ml-2 text-xs text-text-secondary">
-                              — {item.assignee}
+                  {/* Task items list */}
+                  {section.items.length > 0 && (
+                    <div className="mb-3">
+                      {section.items.map((item) => {
+                        const itemStatus = itemStatusClasses(item.status);
+                        return (
+                          <div key={item.id} className="flex items-start gap-2 border-b border-border-subtle py-1.5 text-sm">
+                            <span className={cn('mt-[5px] inline-block h-2 w-2 shrink-0 rounded-full', itemStatus.dot)} />
+                            <div className="flex-1">
+                              <span className="text-text-primary">{item.text}</span>
+                              {item.assignee && (
+                                <span className="ml-2 text-xs text-text-secondary">
+                                  — {item.assignee}
+                                </span>
+                              )}
+                              {item.priority && item.priority !== 'medium' && (
+                                <Chip tone={item.priority === 'high' ? 'danger' : 'success'} size="xs" className="ml-1.5">
+                                  {item.priority}
+                                </Chip>
+                              )}
+                            </div>
+                            <span className={cn('shrink-0 text-[11px] font-semibold capitalize', itemStatus.text)}>
+                              {item.status}
                             </span>
-                          )}
-                          {item.priority && item.priority !== 'medium' && (
-                            <Chip tone={item.priority === 'high' ? 'danger' : 'success'} size="xs" className="ml-1.5">
-                              {item.priority}
-                            </Chip>
-                          )}
-                        </div>
-                        <span className={cn('shrink-0 text-[11px] font-semibold capitalize', itemStatus.text)}>
-                          {item.status}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               )}
 
               {/* Review action bar */}

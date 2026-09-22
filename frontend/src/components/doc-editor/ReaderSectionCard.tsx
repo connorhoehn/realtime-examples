@@ -35,6 +35,8 @@ import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-
 import { Card, Chip, Disclosure, SectionLabel } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { getRenderer } from '../../renderers';
+import DefaultRenderer from '../../renderers/default/DefaultRenderer';
 
 function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -340,6 +342,14 @@ export function SectionSummariesCard({
             const isOpen = !!expanded[section.id];
             const hasContent = sectionContent.trim().length > 0;
             const typeBadgeClass = TYPE_BADGE_CLASS[section.type] ?? TYPE_BADGE_CLASS.custom;
+            // Section types with a dedicated read-mode renderer (checklist,
+            // decisions, tasks, file-upload, diagram, link-block, rich-text)
+            // dispatch through the registry so custom sections render the
+            // same way here as they do via SectionBlock's 'editor' dispatch
+            // — otherwise every section fell through to the raw Tiptap +
+            // plain task-item list below regardless of type.
+            const CustomReader = getRenderer(section.sectionType ?? section.type, 'reader');
+            const hasCustomReader = !!CustomReader && CustomReader !== DefaultRenderer;
 
             return (
               <div
@@ -383,58 +393,78 @@ export function SectionSummariesCard({
                 >
                   {isOpen && (
                   <div className="pl-6 pb-2">
-                    {/* Rich-text content */}
-                    {(() => {
-                      const frag = getSectionFragment?.(section.id);
-                      if (frag && ydoc) {
-                        return (
-                          <div
-                            className={cn(
-                              'py-1 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
-                              section.items.length > 0 && 'mb-2',
-                            )}
-                          >
-                            <TiptapEditor
-                              fragment={frag}
-                              ydoc={ydoc}
-                              provider={provider ?? null}
-                              user={{ name: '', color: '' }}
-                              editable={false}
-                            />
-                          </div>
-                        );
-                      }
-                      if (hasContent) {
-                        return (
-                          <div
-                            className={cn(
-                              'text-[13px] text-text-secondary leading-relaxed whitespace-pre-wrap py-2 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
-                              section.items.length > 0 && 'mb-2',
-                            )}
-                          >
-                            {sectionContent.trim()}
-                          </div>
-                        );
-                      }
-                      return null;
-                    })()}
-
-                    {/* Task items */}
-                    {section.items.map((item) => (
+                    {hasCustomReader && CustomReader ? (
                       <div
-                        key={item.id}
-                        className="flex items-center gap-1.5 py-[3px] text-xs text-text-secondary"
+                        className={cn(
+                          'py-1 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
+                          (section.items.length > 0 || sectionComments.length > 0) && 'mb-2',
+                        )}
                       >
-                        <span className="shrink-0">{statusIcon(item.status)}</span>
-                        <span
-                          className={
-                            item.status === 'acked' || item.status === 'done' ? 'line-through' : undefined
-                          }
-                        >
-                          {item.text}
-                        </span>
+                        <CustomReader
+                          section={section}
+                          viewMode="reader"
+                          editable={false}
+                          fragment={getSectionFragment?.(section.id) ?? null}
+                          ydoc={ydoc ?? null}
+                          provider={provider ?? null}
+                        />
                       </div>
-                    ))}
+                    ) : (
+                      <>
+                        {/* Rich-text content */}
+                        {(() => {
+                          const frag = getSectionFragment?.(section.id);
+                          if (frag && ydoc) {
+                            return (
+                              <div
+                                className={cn(
+                                  'py-1 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
+                                  section.items.length > 0 && 'mb-2',
+                                )}
+                              >
+                                <TiptapEditor
+                                  fragment={frag}
+                                  ydoc={ydoc}
+                                  provider={provider ?? null}
+                                  user={{ name: '', color: '' }}
+                                  editable={false}
+                                />
+                              </div>
+                            );
+                          }
+                          if (hasContent) {
+                            return (
+                              <div
+                                className={cn(
+                                  'text-[13px] text-text-secondary leading-relaxed whitespace-pre-wrap py-2 px-2.5 bg-surface-panel rounded border-l-2 border-l-border-emphasis',
+                                  section.items.length > 0 && 'mb-2',
+                                )}
+                              >
+                                {sectionContent.trim()}
+                              </div>
+                            );
+                          }
+                          return null;
+                        })()}
+
+                        {/* Task items */}
+                        {section.items.map((item) => (
+                          <div
+                            key={item.id}
+                            className="flex items-center gap-1.5 py-[3px] text-xs text-text-secondary"
+                          >
+                            <span className="shrink-0">{statusIcon(item.status)}</span>
+                            <span
+                              className={
+                                item.status === 'acked' || item.status === 'done' ? 'line-through' : undefined
+                              }
+                            >
+                              {item.text}
+                            </span>
+                          </div>
+                        ))}
+                      </>
+                    )}
 
                     {/* Comments summary */}
                     {sectionComments.length > 0 && (
@@ -460,8 +490,8 @@ export function SectionSummariesCard({
                       </div>
                     )}
 
-                    {/* Empty state */}
-                    {!hasContent && section.items.length === 0 && sectionComments.length === 0 && (
+                    {/* Empty state — custom renderers show their own "no content" state */}
+                    {!hasCustomReader && !hasContent && section.items.length === 0 && sectionComments.length === 0 && (
                       <div className="text-xs text-text-tertiary italic">No content in this section</div>
                     )}
                   </div>
