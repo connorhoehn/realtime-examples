@@ -143,6 +143,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `PipelineEditorPage.tsx` migrated off inline styles (58 literals + 16 `CSSProperties` constants → 0) onto `Button`, `IconButton`, `StatusPill`, `Inline`, `Stack`, `SectionLabel`; four documented non-mappings (a success-tone `Button`, a compact disclosure, translucent code badges, popovers without portal/focus-trap) | `440e5467` |
 | realtime-examples `frontend/` | the artifact pane's source rows take the explorer's document title ("Release plan · Custom") with the graph's disclosure-safe label only as a fallback; revision/folder lines omitted honestly when the row has none | `3adf196c` (`evidence/live-sources-explorer-2026-09-22.png`) |
 | realtime-examples `frontend/` | pin ui-components 2.348.0; `PipelineRunsPanel` root → `InlinePanel`, its JSON disclosure and the compare page's diff rows → `Disclosure` (native details semantics kept, tests unchanged) | `afef5eef` |
+| realtime-examples `frontend/` | `ReviewMode.tsx` migrated off inline styles (55 → 0) onto `Button`, `Card`, `Chip`, `StatusPill`, `Avatar`, `Stack`, `Inline`, `Textarea`, `EmptyState`; review statuses map to `StatusPill` states via a bounded `statusTone()`; a pre-existing defect noted — approving a section POSTs 201 but the review refetch does not reflect it (item 35) | `2a43e3a9` |
 | ui-components | 2.348.0 removes the vendored host pipeline pages (`PipelineRunDiff`, `PipelineRunComparePage`, `DiffStepTable`, `DiffOutputViewer`, `DiffMetadataHeader`, `CompareStepMatrix` — no consumer imported them); keeps `ContextInspector` (live inside `PipelineEditorPage`); `packaging.test.ts` records `@dnd-kit` as real dynamic peers | `a5d03531ac3ace4a88d92eaebfd594c26e91b5cf` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
@@ -515,6 +516,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 33. ~~Vendored host pipeline pages in ui-components~~ — removed in 2.348.0 (`a5d03531…`).
 34. Library gaps from the migrations, to add rather than hand-roll: `Button` `tone="success"`, a `density="compact"`
     on `Disclosure`/`CollapsibleSection`, translucent code-palette `Chip` tones, an inline (non-portal) popover.
+35. Pre-existing, outside the migrations: in document review mode, Approve / Request changes POST 201 but the
+    `useDocumentReviews` refetch path does not reflect the new review (`DocumentEditorPage.tsx` wiring) — to fix.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
