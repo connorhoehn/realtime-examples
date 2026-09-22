@@ -97,6 +97,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | a merged effort is named by its run node (earliest run only as fallback); nodes reached from exactly one effort by a source-declared relationship join it — the produced deck, its revision, the devbox workspace | `0b280f2` |
 | platform-api | the devbox workspace node was projected but denied by the pipeline ACL (a bare session id matched no run); now addressed `runId::sessionId`, one per run, shared by its steps | `465852b` |
 | realtime-examples `frontend/` round 4 | pin 2.345.0; `/documents/:id` opens `PresentationEditor` for the creator and `PresentationView` for others (`deckApi.ts`: debounced preview, save as vN, spec, download); "New document → Presentation" drafts through `/api/deck/fixture` first (Blank · From a transcript · From a project document) and says when the model did not write the slides; `/deck` gains the conversation's recording picker and a private `--preview` card whose "Save as document" is the only path to a stored deck; explorer rows read `v2 · 7 slides`; the `#` glyph is an `Avatar glyph`; artifact pane: a refused `view-document` exchange now toasts, "Preview unavailable" split into loading vs no-bytes, slide fetches 32 → 10 | `90c460ed`, `3fa87e6a` |
+| platform-api | `locateTarget`: one person on two day partitions resolves to the newest day (the deck node lived on 09-21 and 09-22, so "Open presentation" 404'd as "ambiguous"); two people on one id still discloses nothing | `3295f83` |
+| realtime-examples | seed: the Planning sync recording is listable (`lobbyName dm:dev-connor:dev-frank`, participant fan-out rows), demo decks forced to the light `product` theme (`#FFFFFF` / `#6D4AFF`) | `5eda7228` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -315,9 +317,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     a pipeline-sourced document would be a second identity, so platform-api is being admitted as the
     `work-graph.document.lifecycle.v1` producer for presentation rows it writes (realtime-modules bump + re-pins, in
     progress).
-20. "Open presentation" 404s for the presentation's own node (`locateTarget` has no lookup row) — in progress.
-21. The seeded Planning sync recording is not listed by `GET /api/recordings`, so the transcript picker is empty for
-    the demo conversation — seed fix in progress.
+20. ~~"Open presentation" 404s for the presentation's own node~~ — closed (`3295f83`).
+21. ~~Seeded recording not listed~~ — closed for the DM lobby (`5eda7228`); plain `GET /api/recordings` still reports
+    `transcriptStatus` undefined because a `ProjectionExpression` uses the reserved word `segments` (platform fix in
+    progress).
 22. Artifact pane and node card render the slide preview clipped into a black ellipse (ui-components preview frame),
     and the demo deck was drafted in the dark `engineering` theme — 2.346.0 frame fix and a `product`-theme seed in
     progress.
