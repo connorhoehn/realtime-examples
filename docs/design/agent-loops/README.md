@@ -22,6 +22,10 @@ folder over HTTP; `file://` is refused by the browser tool) is the layout refere
 `evidence/proto-terminal-inspector.jpg`, `evidence/proto-computer-lab.jpg`,
 `evidence/proto-activity-two-efforts.jpg`.
 
+Third goal (2026-09-21 21:07): the artifact pane's SOURCES USED rows are the Documents page
+explorer's own documents, and a PowerPoint-compatible presentation generator (real `.pptx`, grounded
+in those sources, per-slide previews) backs the deck step and a `/deck` command — `BRIEF.md` §10.
+
 ## Shape of the vertical
 
 ```
