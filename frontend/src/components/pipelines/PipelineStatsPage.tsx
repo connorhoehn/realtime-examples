@@ -5,7 +5,7 @@
 // capped at 50) into a lightweight KPI + charts view.
 //
 // Layout mirrors PipelineRunsPage (back-breadcrumb + title + last-N selector).
-// Charts use the shared <LineChart/>/<BarChart/> wrappers in shared/Chart.tsx.
+// Charts use the library's <LineChart/>/<BarChart/> composites.
 //
 // Cost calc uses cost/llmPricing.aggregateCost with the pipeline's LLM node
 // model config to produce real per-model USD totals.
@@ -14,10 +14,12 @@ import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent } from 'react';
 import { useParams, useNavigate, Navigate } from 'react-router';
 import {
+  BarChart,
   Button,
   Card,
   EmptyState,
   KPIGrid,
+  LineChart,
   LoadingState,
   PageHeader,
   SectionLabel,
@@ -29,6 +31,7 @@ import {
   TableRow,
   TableTd,
   TableTh,
+  type LineSeries,
 } from '@connorhoehn/ui-components';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
@@ -40,7 +43,6 @@ import {
   dailyCostTrend,
   type NodeCostRow,
 } from './cost/llmPricing';
-import { BarChart, LineChart, type LineSeries } from '../shared/Chart';
 import { colors } from '../../constants/styles';
 import type { PipelineDefinition, PipelineRun, StepExecution } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
