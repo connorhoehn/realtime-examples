@@ -150,7 +150,12 @@ import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-graph/api';
 import { parseWorkGraphPanel, workGraphFullPagePath, workGraphPanelRef } from '../chat/workGraphPanel';
 import { MessageWorkReferences } from '../work-graph/MessageWorkReferences';
-import { authorizedOpenCapability, workGraphDrilldownDestination } from '../work-graph/drilldowns';
+import {
+  authorizedOpenCapability,
+  requireDocumentRoute,
+  workGraphDrilldownDestination,
+  workGraphDrilldownPath,
+} from '../work-graph/drilldowns';
 import { formatWorkReferenceLabel, workReferenceChipId } from '../work-graph/references';
 import type { WorkReference, WorkReferenceResolution } from '../work-graph/contracts';
 
@@ -3271,12 +3276,29 @@ function MessagesPageBody() {
       resolution.edge ? [resolution.edge] : [],
     );
     if (!capability) return;
-    const destination = workGraphDrilldownDestination(await workGraphApi.exchangeAction({
-      target: resolution.reference.target,
-      capability,
-    }));
-    if (destination) navigate(destination.path);
-  }, [navigate, workGraphApi]);
+    try {
+      const destination = workGraphDrilldownDestination(await workGraphApi.exchangeAction({
+        target: resolution.reference.target,
+        capability,
+      }));
+      if (!destination) return;
+      // Same guard as the artifact pane's own open: a document-kind
+      // reference has to land ON the document, not the bare `/documents`
+      // explorer a degenerate exchange can answer with.
+      if (destination.kind === 'route') requireDocumentRoute(capability, destination.path);
+      // `?as=` is this tab's dev-identity override (sessionStorage-backed,
+      // per `useAuth`), not part of the server's response — carried onto
+      // the destination here rather than lost, the way every other
+      // work-graph drilldown already does it (`workGraphDrilldownPath`).
+      navigate(workGraphDrilldownPath(
+        destination.path,
+        resolution.reference.target,
+        new URLSearchParams(location.search).get('as'),
+      ));
+    } catch (error) {
+      toastApi?.toast(error instanceof Error && error.message ? error.message : 'That could not be opened.', { type: 'error' });
+    }
+  }, [navigate, workGraphApi, location.search, toastApi]);
 
   return (
     // The app shell is min-height:100vh, so `h-full` here resolved to

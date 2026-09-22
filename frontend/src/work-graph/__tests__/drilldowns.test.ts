@@ -3,6 +3,7 @@ import {
   authorizedOpenCapability,
   isSafeWorkGraphActionPath,
   parseWorkGraphActionResponse,
+  requireDocumentRoute,
   workGraphActionTarget,
   workGraphDrilldownDestination,
   workGraphDrilldownPath,
@@ -102,5 +103,46 @@ describe('carrying a revision without breaking the exchange', () => {
       .toBe('/documents/deck-1');
     expect(workGraphDrilldownPath('/social/recordings/rec-1', { kind: 'edge', id: 'wg_edge_1' }))
       .toBe('/social/recordings/rec-1');
+  });
+
+  // Identity in this app is per-tab sessionStorage (`useAuth`'s dev
+  // impersonation), not a server session — a drilldown reached without the
+  // tab's `?as=` renders as whichever identity that tab already had, not the
+  // one the reader was using. "Open presentation" from Active Now, and a
+  // chat message's work-graph reference card, both funnel through this
+  // function, so it is the one place that has to carry it.
+  it('carries the current tab\'s ?as= onto the destination, when there is one', () => {
+    expect(workGraphDrilldownPath(
+      '/documents/deck-1',
+      { kind: 'node', id: 'wg_node_deck', revisionId: 'v2', anchorId: 'slide-4' },
+      'connor',
+    )).toBe('/documents/deck-1?revision=v2&anchor=slide-4&as=connor');
+    expect(workGraphDrilldownPath('/documents/deck-1', { kind: 'node', id: 'wg_node_deck' }, 'frank'))
+      .toBe('/documents/deck-1?as=frank');
+    // No override on the tab: nothing invented.
+    expect(workGraphDrilldownPath('/documents/deck-1', { kind: 'node', id: 'wg_node_deck' }, null))
+      .toBe('/documents/deck-1');
+    expect(workGraphDrilldownPath('/documents/deck-1', { kind: 'node', id: 'wg_node_deck' }))
+      .toBe('/documents/deck-1');
+  });
+});
+
+describe('requireDocumentRoute — the artifact card and chat reference open onto the document itself', () => {
+  // Live finding (agent-loops README item 46): clicking the artifact card's
+  // "Open presentation" landed on `/documents?as=connor` — the bare
+  // explorer, no id — instead of `/documents/<id>`. `isSafeWorkGraphActionPath`
+  // accepts `/documents` as a perfectly safe root-relative path, so nothing
+  // upstream had caught it; this is the guard that does.
+  it('rejects a view-document exchange that resolves to the bare explorer', () => {
+    expect(() => requireDocumentRoute('view-document', '/documents')).toThrow(/could not be opened/i);
+  });
+
+  it('accepts a view-document exchange that names the document', () => {
+    expect(() => requireDocumentRoute('view-document', '/documents/deck-1')).not.toThrow();
+  });
+
+  it('leaves every other capability\'s route untouched', () => {
+    expect(() => requireDocumentRoute('view-run', '/pipelines/p/runs/r')).not.toThrow();
+    expect(() => requireDocumentRoute('view-transcript', '/social/recordings/rec-1')).not.toThrow();
   });
 });

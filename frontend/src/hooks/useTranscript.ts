@@ -57,6 +57,31 @@ interface TranscriptDoc {
 }
 
 /**
+ * `TranscriptSegment.speakerId` is typed required, but the transcription
+ * service has sent rows without one (an unattributed stretch, or a source
+ * that only carried the human label) — and `TranscriptPanel` reads
+ * `speakerId.length` unconditionally to pick the speaker's color, which
+ * crashed the whole Recordings page on the first such row
+ * (`Cannot read properties of undefined (reading 'length')`, ui-components
+ * video bundle).
+ *
+ * `speakerLabel` is the same real, per-segment fact — whose speech this is —
+ * that already arrived with the row, so it stands in for a missing
+ * `speakerId` here: segments from the same speaker still land on one color,
+ * and this is the API's own data, not an invented placeholder. Only when
+ * neither is present does this fall back to the segment's own start time,
+ * which is likewise real per-segment data and, being distinct per row, still
+ * avoids the same crash for two speakerless segments.
+ */
+function withSpeakerId(segments: TranscriptSegment[]): TranscriptSegment[] {
+  return segments.map((segment) => (
+    segment.speakerId
+      ? segment
+      : { ...segment, speakerId: segment.speakerLabel || String(segment.startMs) }
+  ));
+}
+
+/**
  * The summary's own state, straight off `X-Summary-Status`.
  *
  * 'none' is not a failure — it is the server saying no summary was ever
@@ -432,7 +457,7 @@ export function useTranscript(
         // `errorMessage` stays null, so the transcript panel renders
         // normally. A failed summary is reported on its own fields.
         setStatus('ready');
-        setSegments(t.doc.segments);
+        setSegments(withSpeakerId(t.doc.segments));
         setErrorMessage(null);
         setStalled(false);
         setWaitedFrom(null);

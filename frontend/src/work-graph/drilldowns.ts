@@ -5,6 +5,7 @@ import type {
   WorkGraphCapability,
   WorkGraphSelection,
 } from './contracts';
+import { documentIdFromPath } from './sourceDocuments';
 
 export type WorkGraphDrilldownDestination =
   | { kind: 'route'; path: string }
@@ -30,16 +31,42 @@ export function workGraphActionTarget(
  * The authorized route, deep-linked to the revision and anchor the reader had
  * open. The server's path is used exactly as validated (it can carry neither a
  * query nor a fragment); these are appended after that check, never before it.
+ *
+ * `asParam` is the current tab's `?as=` dev-identity override, when the
+ * caller is on one. It is carried onto the destination for the same reason
+ * every other in-app navigation does: identity here is per-tab sessionStorage
+ * (`useAuth`'s `getDevIdentity`), not a server session, so a route reached
+ * without it renders as whichever identity that tab already had — a
+ * different, unrelated person if this navigation happens to land in a fresh
+ * tab. Omitted when the caller has none, and never invented.
  */
 export function workGraphDrilldownPath(
   path: string,
   selection: Exclude<WorkGraphSelection, null>,
+  asParam?: string | null,
 ): string {
   const params = new URLSearchParams();
   if (selection.kind === 'node' && selection.revisionId) params.set('revision', selection.revisionId);
   if (selection.kind === 'node' && selection.anchorId) params.set('anchor', selection.anchorId);
+  if (asParam) params.set('as', asParam);
   const query = params.toString();
   return query ? `${path}?${query}` : path;
+}
+
+/**
+ * A `view-document` exchange has to land ON the document. `/documents` (the
+ * bare explorer, no id) has been observed as this route's answer for a
+ * document-kind node — a valid `isSafeWorkGraphActionPath` shape, so nothing
+ * upstream rejects it — and taking it at face value opens the wrong page
+ * with no visible error: the reader clicked "Open presentation", or a chat
+ * message's work-graph reference card, and landed on an unrelated list.
+ * Every other capability's route is trusted as returned; this only tightens
+ * the one shape the host means to land on `/documents/<id>`.
+ */
+export function requireDocumentRoute(capability: WorkGraphCapability, path: string): void {
+  if (capability === 'view-document' && !documentIdFromPath(path)) {
+    throw new Error('That could not be opened.');
+  }
 }
 
 const preferredNodeCapability: Partial<Record<ViewerWorkNode['kind'], WorkGraphCapability>> = {

@@ -20,6 +20,7 @@ import { createWorkGraphApiClient } from './api';
 import type { WorkGraphCapability, WorkGraphSelection } from './contracts';
 import {
   authorizedOpenCapability,
+  requireDocumentRoute,
   workGraphActionTarget,
   workGraphDrilldownDestination,
   workGraphDrilldownPath,
@@ -293,8 +294,10 @@ function WorkGraphPanelBody({
       capability,
     });
     const destination = workGraphDrilldownDestination(action);
-    if (destination) navigate(workGraphDrilldownPath(destination.path, selection));
-  }, [edges, graphApi, navigate, nodes]);
+    if (!destination) return;
+    if (destination.kind === 'route') requireDocumentRoute(capability, destination.path);
+    navigate(workGraphDrilldownPath(destination.path, selection, new URLSearchParams(location.search).get('as')));
+  }, [edges, graphApi, navigate, nodes, location.search]);
 
   // A refused or failed open used to be an unhandled rejection: nothing moved,
   // nothing was said, and the reader was left clicking a dead button.
