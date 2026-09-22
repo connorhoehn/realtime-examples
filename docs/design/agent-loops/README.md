@@ -540,10 +540,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ChecklistReaderRenderer.tsx` (`395581bd`), `ApprovalConfig.tsx` (`bee73132`), `TasksReaderRenderer.tsx`
     (`e724749d`) done — 28 files. Frontend pinned to 2.351.0 in `cd94b8cd`; adoption in `c3fadd1f` (replay
     tabs), `7b02e5c0` (ConfigPanel), `55c66e98` (editor tab row), `c3ebd10b` (Prose), `cf1fdf8e` (info/link),
-    `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart). Next: `ActionConfig.tsx`
-    (13), `JoinConfig.tsx` (12), `TaskItemRow.tsx` (12), `canvas/ErrorOverlay.tsx` (11), `ActivityPanel.tsx` (11),
-    `TableCursorGrid.tsx` (10), `SignupForm.tsx` (10), `TransformConfig.tsx` (10), `PipelineOverview.tsx` (10),
-    `LoginForm.tsx` (10). The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
+    `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
+    chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
+    `JoinConfig.tsx`, `TransformConfig.tsx`, `TaskItemRow.tsx`, `canvas/ErrorOverlay.tsx`, `canvas/PipelineOverview.tsx`,
+    `LoginForm.tsx`, `SignupForm.tsx`; next `ActivityPanel.tsx` (11), `TableCursorGrid.tsx` (10). `d5af8269` raised
+    testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
+    the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
     (`8a71c841e00dc08cdf4be7d29e9e5713ff2c2d58`, dist/index.js `fe447ed1…`: Button info/link, compact BarChart, plain
     Disclosure, FormField ReactNode hint + hintTestId, Tabs stretch/itemClassName, InlinePanel ref, Prose); the frontend
