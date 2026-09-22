@@ -543,7 +543,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `9cd0ae17` (plain Disclosure), `4cf1d0bc` (rich hints), `ca086cc3` (compact BarChart), `79ba0c28` (ApprovalConfig
     chip remove → `Button variant="link"`). `ActionConfig.tsx` (`31602772`) done — 29 files. In progress:
     `JoinConfig.tsx`, `TransformConfig.tsx`, `TaskItemRow.tsx`, `canvas/ErrorOverlay.tsx`, `canvas/PipelineOverview.tsx`,
-    `LoginForm.tsx`, `SignupForm.tsx`; next `ActivityPanel.tsx` (11), `TableCursorGrid.tsx` (10). `d5af8269` raised
+    `LoginForm.tsx`, `SignupForm.tsx`; `TaskItemRow.tsx` (`729e68a8`) done — 30 files; next `ActivityPanel.tsx`
+    (11), `TableCursorGrid.tsx` (10). `d5af8269` raised
     testing-library's async budget to 5s: under load ~11 the first page test in a file paid the cold transform inside
     the 1s default and read as a regression. The library exports no `CanvasCursorBoard`/`CursorCanvas` (an earlier agent's claim was
     wrong), so the host cursor board keeps its `.cursor-board-*` rules. ui-components 2.351.0 shipped
@@ -582,6 +583,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     and `Button variant="link"` for text-link actions.
 41. ~~Library gap: `FormField.hint` string-only~~ — closed in ui-components 2.351.0 (`8a71c841`): `ReactNode` hint +
     `hintTestId`.
+45. Library gaps the week's migrations hand-rolled around (2.352.0 in progress): pill-shaped tone-coloured `Select`
+    (TaskItemRow status/priority), `Avatar` foreground contrast on light fills + `title` opt-out, sentence-case
+    `SectionLabel` (ApprovalConfig "If timeout"), `Chip onRemove` (approver chips), `Tabs` container test id (replay
+    tab wrapper), `ProgressBar completeTone` + label slot (checklist), round tone `Checkbox` (tasks reader), compact
+    `EmptyState`. Adoption pass after the pin: TaskItemRow, TasksReaderRenderer, ChecklistReaderRenderer,
+    ApprovalConfig, PipelineRunReplayPage.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
