@@ -1,0 +1,138 @@
+// frontend/src/components/doc-editor/PresentationDocumentPage.tsx
+//
+// `/documents/<id>` for a generated deck.
+//
+// A presentation is not an editable CRDT document — it is the output of a run,
+// and the thing to do with it is read it and take the file. So this route
+// renders the library's read-only `PresentationView` instead of the editor.
+//
+// ## Why the bytes are fetched rather than linked
+//
+// Both platform routes answer `private, no-store` behind a bearer:
+// `/revisions/:rev/slides/:slideId.svg` serves the preview inert (its own CSP,
+// `nosniff`, no framing) and `/revisions/:rev/file` serves the `.pptx` as an
+// attachment. Neither has an address a browser could request on its own, so
+// each is fetched with the same bearer as every other platform call and held
+// as an object URL for exactly as long as it is on screen. This is the same
+// treatment `work-graph/previews.tsx` gives revision previews, for the same
+// reason.
+//
+// ## What it will not do
+//
+// If a slide's SVG cannot be read, that slide renders as absent. It does not
+// fall back to a placeholder, because a placeholder in a deck is
+// indistinguishable from a slide the generator produced empty.
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ImageLightbox } from '@connorhoehn/ui-components';
+import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-components/doc-editor';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { usePresentationDocument, useSlidePreviews } from './presentationDocument';
+
+export interface PresentationDocumentPageProps {
+  documentId: string;
+  idToken: string | null;
+  className?: string;
+}
+
+export function PresentationDocumentPage({ documentId, idToken, className }: PresentationDocumentPageProps) {
+  const presentation = usePresentationDocument({ documentId, idToken });
+  const [revisionId, setRevisionId] = useState<string | null>(null);
+  const [slideIndex, setSlideIndex] = useState(1);
+  const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
+
+  // Newest until the reader picks one; a pick that outlives its revision falls
+  // back rather than showing an empty stage.
+  const revision = presentation.revisions.find((candidate) => candidate.id === revisionId)
+    ?? presentation.revisions[presentation.revisions.length - 1];
+  const previews = useSlidePreviews(documentId, revision, idToken);
+
+  useEffect(() => { setSlideIndex(1); }, [revision?.id]);
+
+  const viewRevisions = useMemo<PresentationRevision[]>(
+    () => presentation.revisions.map((candidate) => ({
+      id: candidate.id,
+      label: candidate.label,
+      createdAt: candidate.createdAt,
+      slides: candidate.slides.map((slide) => {
+        const src = candidate.id === revision?.id ? previews[slide.id] : undefined;
+        return {
+          id: slide.id,
+          index: slide.index,
+          title: slide.title,
+          // Absent stays absent — no placeholder stands in for a slide.
+          ...(src ? { preview: <img src={src} alt={slide.title} className="max-h-[60vh] w-full object-contain" /> } : {}),
+        };
+      }),
+    })),
+    [presentation.revisions, previews, revision?.id],
+  );
+
+  const download = useCallback(() => {
+    if (!revision || !idToken) return;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revision.id)}/file`,
+          { headers: { authorization: `Bearer ${idToken}` } },
+        );
+        if (!res.ok) throw new Error(`the file answered ${res.status}`);
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `${presentation.title.replace(/[^\w.-]+/g, '-')}-${revision.label}.pptx`;
+        link.rel = 'noopener';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      } catch {
+        // The button stays; nothing is claimed to have downloaded.
+      }
+    })();
+  }, [documentId, idToken, revision, presentation.title]);
+
+  const openPreview = useCallback((slideId: string) => {
+    const src = previews[slideId];
+    const slide = revision?.slides.find((candidate) => candidate.id === slideId);
+    if (!src || !slide) return;
+    setLightbox({ src, alt: slide.title, caption: `${presentation.title} · ${revision?.label} · Slide ${slide.index}` });
+  }, [previews, revision, presentation.title]);
+
+  const unreadable = revision
+    ? revision.slides.filter((slide) => !previews[slide.id]).length
+    : 0;
+
+  return (
+    <>
+      <PresentationView
+        title={presentation.title}
+        revisions={viewRevisions}
+        revisionId={revision?.id ?? ''}
+        onRevisionChange={setRevisionId}
+        slideIndex={slideIndex}
+        onSlideChange={setSlideIndex}
+        onDownload={revision ? download : undefined}
+        onOpenPreview={openPreview}
+        state={presentation.state}
+        {...(presentation.error ? { errorMessage: presentation.error } : {})}
+        onRetry={presentation.reload}
+        {...(unreadable > 0
+          ? { notice: `${unreadable} of ${revision?.slides.length} slide previews could not be read. The .pptx download is unaffected.` }
+          : {})}
+        className={className}
+        data-testid="presentation-document"
+      />
+      {/* The app's own viewer: these bytes are a `no-store` object URL only
+          this document holds, so a new tab would have nothing to open. */}
+      <ImageLightbox
+        images={lightbox ? [lightbox] : []}
+        openIndex={lightbox ? 0 : null}
+        onClose={() => setLightbox(null)}
+      />
+    </>
+  );
+}
+
+export default PresentationDocumentPage;

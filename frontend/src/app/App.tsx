@@ -24,6 +24,7 @@ import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
+import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
 import { useInboxItems } from '../hooks/useInboxItems';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
 import { LVSProvider } from '@connorhoehn/lvs-react';
@@ -656,6 +657,7 @@ function GatewayDemo({
                       ws={wsReturn}
                       userId={clientId ?? 'anonymous'}
                       displayName={displayName}
+                      idToken={auth.idToken}
                       onMessage={onMessage}
                       activityPublish={activityBus.publish}
                       activityEvents={activityBus.events}
@@ -1038,18 +1040,37 @@ function DocumentEditorRoute(props: {
   ws: ReturnType<typeof useWebSocket>;
   userId: string;
   displayName: string;
+  idToken: string | null;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
   activityPublish: (eventType: string, detail: Record<string, unknown>) => void;
   activityEvents: import('../hooks/useActivityBus').ActivityEvent[];
 }) {
   const { documentId } = useParams<{ documentId: string }>();
+  const { documents } = useDocumentsDomain();
+  const { idToken } = props;
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { dockedVideoDocId, setDockedVideoDocId } = useOutletContext<DockVideoContext>();
 
-  const documentType = searchParams.get('type') ?? undefined;
+  const documentType = searchParams.get('type') ?? documents.find((d) => d.id === documentId)?.type;
 
   if (!documentId) return <Navigate to="/documents" replace />;
+
+  // A presentation is the OUTPUT of a run, not an editable CRDT document:
+  // there is nothing to type into it, and the editor's cursor, presence and
+  // suggestion machinery are all claims about collaboration that cannot
+  // happen here. It gets the read-only deck view instead.
+  if (documentType === 'presentation') {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <PresentationDocumentPage
+          documentId={documentId}
+          idToken={idToken}
+          className="min-h-0 flex-1"
+        />
+      </div>
+    );
+  }
 
   return (
     <div style={{ flex: 1, minHeight: 0 }}>

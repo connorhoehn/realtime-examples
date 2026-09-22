@@ -1,0 +1,152 @@
+// frontend/src/components/doc-editor/presentationDocument.ts
+//
+// Reading a generated deck: its revisions, and one revision's slide previews.
+//
+// Both platform routes answer `private, no-store` behind a bearer —
+// `/revisions` lists what exists, `/revisions/:rev/slides/:id.svg` serves one
+// preview inert (its own CSP, `nosniff`, no framing) — so neither has an
+// address a browser could request on its own. Each is fetched with the same
+// bearer as every other platform call and held as an object URL for exactly as
+// long as it is on screen, the same treatment `work-graph/previews.tsx` gives
+// revision previews.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+
+/** One revision, as `GET /api/documents/:id/revisions` shapes it. */
+export interface PresentationRevisionView {
+  id: string;
+  label: string;
+  createdAt: string;
+  createdBy: string;
+  slideCount: number;
+  contentType?: string;
+  sizeBytes?: number;
+  slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
+}
+
+export interface PresentationDocumentResponse {
+  documentId: string;
+  title: string;
+  type: string;
+  revisions: PresentationRevisionView[];
+}
+
+/** How many slide previews are held at once. A deck, not an image cache. */
+export const MAX_SLIDE_PREVIEWS = 40;
+
+export interface UsePresentationOptions {
+  documentId: string;
+  idToken: string | null;
+}
+
+export interface PresentationState {
+  title: string;
+  revisions: PresentationRevisionView[];
+  state: 'loading' | 'ready' | 'empty' | 'error';
+  error: string | null;
+  reload: () => void;
+}
+
+export function usePresentationDocument({ documentId, idToken }: UsePresentationOptions): PresentationState {
+  const [data, setData] = useState<PresentationDocumentResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [generation, setGeneration] = useState(0);
+  const reload = useCallback(() => setGeneration((n) => n + 1), []);
+
+  useEffect(() => {
+    if (!idToken) return undefined;
+    const controller = new AbortController();
+    let live = true;
+    setLoading(true);
+    void (async () => {
+      try {
+        const res = await fetch(
+          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`,
+          { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
+        );
+        if (!res.ok) throw new Error(`the revisions answered ${res.status}`);
+        const body = await res.json() as PresentationDocumentResponse;
+        if (!live) return;
+        setData(body);
+        setError(null);
+      } catch (err) {
+        if (!live || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : 'The presentation could not be read');
+      } finally {
+        if (live) setLoading(false);
+      }
+    })();
+    return () => { live = false; controller.abort(); };
+  }, [documentId, idToken, generation]);
+
+  const revisions = data?.revisions ?? [];
+  return {
+    title: data?.title ?? 'Presentation',
+    revisions,
+    state: loading && !data ? 'loading'
+      : error && !data ? 'error'
+        : revisions.length === 0 ? 'empty' : 'ready',
+    error,
+    reload,
+  };
+}
+
+/**
+ * Every slide of ONE revision, as object URLs.
+ *
+ * Scoped to the revision on screen: switching revisions revokes what the
+ * previous one held, so a twelve-slide deck with four attempts never holds
+ * forty-eight images.
+ */
+export function useSlidePreviews(
+  documentId: string,
+  revision: PresentationRevisionView | undefined,
+  idToken: string | null,
+): Record<string, string> {
+  const [urls, setUrls] = useState<Record<string, string>>({});
+  const held = useRef(new Map<string, string>());
+  const revisionId = revision?.id;
+  const slideKey = (revision?.slides ?? []).map((slide) => slide.id).join(' ');
+
+  useEffect(() => {
+    for (const url of held.current.values()) URL.revokeObjectURL(url);
+    held.current.clear();
+    setUrls({});
+    if (!revisionId || !idToken) return undefined;
+    const controller = new AbortController();
+    let live = true;
+    const slides = (revision?.slides ?? []).slice(0, MAX_SLIDE_PREVIEWS);
+    void Promise.all(slides.map(async (slide) => {
+      try {
+        const res = await fetch(
+          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/slides/${encodeURIComponent(slide.id)}.svg`,
+          { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
+        );
+        if (!res.ok) return;
+        const blob = await res.blob();
+        if (!live) return;
+        const url = URL.createObjectURL(blob);
+        held.current.set(slide.id, url);
+        setUrls((current) => ({ ...current, [slide.id]: url }));
+      } catch {
+        // An unreadable slide stays unreadable; the view says so per slide.
+      }
+    }));
+    return () => { live = false; controller.abort(); };
+    // `revision.slides` is a fresh array each render; its ids are the identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [documentId, revisionId, slideKey, idToken]);
+
+  useEffect(() => {
+    const map = held.current;
+    return () => {
+      for (const url of map.values()) URL.revokeObjectURL(url);
+      map.clear();
+    };
+  }, []);
+
+  return urls;
+}
+
