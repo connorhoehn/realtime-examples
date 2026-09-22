@@ -121,6 +121,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | v2 request authorization and activity read in bulk: ids collected first, one filtered Scan per table per pass, one `BatchGetItem` for documents, memoized membership/compute checks, per-target work in parallel — frank's 101-node day serves in 293–506 ms (was 25–80 s; the old path scanned `pipeline-runs` two items per round trip per node); `WORK_GRAPH_PROFILE=1` logs phase durations; pattern in `.agent/DDB_PATTERNS.md` | `0a8a81e` |
 | platform-api | `/agent` carries `organizationId`; `meeting:create` falls back to `WORK_GRAPH_ORG` / `default-org` with a notice, tries a person when the team is not in the directory, the fixture pins team and time | `81af68e` |
 | platform-api | ACL authorization scans page fully (were two rows per round trip); withheld-under-load nodes explained | `94865bc` |
+| platform-api | `GET /api/agent-loops/:runId` enumerates the generated nodes per plan step (`agent:`, `agenda:write:`, `meeting:create:`, `deck:`) with status/`error`/`errorDetail`/`result`, run-level `error` + `errorNodeId`; a drift-guard test pins the enumerator to the real definition | `b2c024b` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
 | realtime-examples `frontend/` round 2 | compute pane (node → run via `view-run`), Computer Lab tab (`panel.view=lab`), composer Chat/Agent/Terminal + ⌘K palette, explorer-enriched source rows, `/documents/:id` presentation view, per-slide previews, derived sharing copy, audit swaps, panel width fix | `a4c3b69d`…`e5e7b1c5` |
@@ -403,9 +404,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     transcript and both documents; the 7-node reading was transient withholding while dynamodb-local was refusing
     connections (the contract withholds what it cannot authorize). Real weakness fixed: the ACL scan paged two rows
     per round trip, slow enough to withhold under load — now full bounded pages.
-26. Correction: the planner DID classify (agenda, meeting, deck) and the expansion ran `meeting:create:s2`, which
-    failed and was dead-lettered with no error surfaced; the loop summary still lists plan-id steps (`agent:s2`
-    pending) instead of the generated nodes — handler failure and summary mapping both in progress.
+26. ~~Meeting step failed silently / summary listed plan ids~~ — the loop context lacked `organizationId`
+    (`81af68e`: carried now, honest fallbacks) and the summary now enumerates the generated nodes with errors
+    (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
