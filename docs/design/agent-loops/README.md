@@ -548,8 +548,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the 2.353.0 re-pin lands — and — the next campaign,
     started 07:05 — bare form controls outside tests: 90 `<button>` → 62, 28 `<input>` → 22, 6 `<select>` → 5,
     5 `<textarea>` → 4 after the first batch (`IncomingCallToast`, `RoomsPage`, `TagEditor` → `Chip onRemove`,
-    `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch (`PipelineEditorPage` 20,
-    `ContextInspector` 11, `CanvasContextMenu`, `PipelineOverview`, `PipelineRunDiff`) is in flight. Sanctioned
+    `UserPicker`, `RoomAdminPage` → `Input`/`Textarea`/`Slider`); the pipelines batch landed (`PipelineEditorPage`
+    `bcfe266d`, `ContextInspector` → `Tabs` `71f9f534`, `CanvasContextMenu` → `InlineMenu` `7bac87bc`,
+    `PipelineOverview` `56f88790`, `PipelineRunDiff` inside `6c71c41f`): 38 bare buttons left, the final sweep
+    (doc-editor rows, comment thread, reader renderers, `SocialPanel`) in flight. Sanctioned
     exception: `shared/CodeEditor.tsx`'s textarea drives a hand-built line-number gutter — swap the whole file for the
     library `CodeEditor` when its pipelines importers are free; likewise `shared/UserPicker.tsx` (the library ships the
     same signature) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
