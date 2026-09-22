@@ -404,6 +404,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (platform, gateway, Vite and middleware all answer); after the re-seed the artifact pane again reads
   "Generating v3 · v2 is available" with a real slide, all panes render, one residual 404 to attribute.
 
+- **10:20 — the residual console errors, attributed:** the live check now names failed requests (`ad65fd70`): the
+  "connection refused" bursts were the browser hitting `http://localhost:13001` directly while the Tilt forward
+  flapped, the `ERR_ABORTED` entries are navigation aborts, and the one real 404 is the host asking
+  `/api/agent-loops/active-now-2026-09-22-run-9` for a seeded pipeline run that is not a loop (open item 30).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -465,6 +470,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
 29. Legacy pages carry 1,155 inline styles (pipelines editor/runs/diff/compare, doc-editor ReviewMode, …) against the
     global no-hand-rolling rule — migrating file by file, starting with `PipelineRunsPanel.tsx` (in progress).
+30. The compute-pane derivation asks `/api/agent-loops/:runId` for every run node, including seeded pipeline runs
+    that are not loops (404 in the console) — gate on the loop provenance the platform returns (in progress).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
