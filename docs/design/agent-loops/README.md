@@ -139,6 +139,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | realtime-examples `frontend/` | `PipelineRunsPanel.tsx` migrated off inline styles (64 → 0; 1138 → 730 lines) onto `Button`, `IconButton`, `Card`, `Stack`/`Inline`, `StatusPill`, `Tabs`/`TabPanel`, `Checkbox`, `SectionLabel`, `EmptyState`; two documented non-mappings (a sidebar-filling root, a native `<details>` disclosure) | `5d465595` |
 | realtime-examples `frontend/` | `PipelineRunDiff.tsx` migrated off inline styles (63 → 0) onto `CollapsibleSection`, `StatusPill`, `Card`, `Table*`, `Stack`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; no missing primitives | `ee91414c` |
 | realtime-examples `frontend/` | `ContextInspector.tsx` migrated off inline styles (65 → 0; 1487 → 1273 lines) onto token classes + `Chip`/`CODE_TONE_SOFT`; ui-components carries an unexported reference port of this panel (`d54341d8`) tied to its own event-stream context — used for parity, not swapped in | `5c47d3c5` |
+| realtime-examples `frontend/` | `PipelineRunComparePage.tsx` migrated off inline styles (46 → 0) onto `StatusPill`, `Chip`, `Table*`, `Inline`, `SectionLabel`, `EmptyState`, `SkeletonCard`; the per-row diff disclosure stays a native details/summary (a test reads its content unopened) — a candidate for the new `Disclosure` | `77e4e495` |
 | ui-components | 2.347.0 `InlinePanel` (fills its parent, no portal/fixed width) and `Disclosure` (native details/summary, controlled or uncontrolled, tones) — the two primitives the migration proved missing | `fee3ae07ff27b83f7210b8909f00db9435dc6544` |
 | ui-components | 2.345.0 `LogStream` honours `tone="transparent"` on its outer card, so the lab shell and compute pane show the particle field through the stream | `00355a8b04918766f876e9eec4e1811b6fa6134b` |
 | ui-components | 2.342.0 `PresentationView` (read-only deck); 2.343.0 `ParticlesBackground`, `RippleGridBackground`, `ChatColumnBackdrop` (ReactBits shaders on raw WebGL, `RisingParticles` as fallback), `WorkActivityCanvas.background='ripple-grid'` default | `5098322a`, `79c21ce52a5f4998f6f73de154a26e1bfdf38731` |
@@ -489,8 +490,9 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
 29. Legacy pages carry ~960 inline styles (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
-    (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`) done; next `PipelineEditorPage.tsx` (58), `ReviewMode.tsx` (55),
-    `PipelineRunComparePage.tsx` (46). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
+    (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
+    `PipelineEditorPage.tsx` (58) in progress; next `ReviewMode.tsx` (55), `PipelineRunReplayPage.tsx` (40),
+    `ReaderSectionCard.tsx` (37). Library gaps surfaced: a sidebar-filling `Panel` variant and a `Disclosure`
     composite (in progress).
 30. ~~Compute pane asked the loop API for every run~~ — closed: `useNodeCompute` fetches `/api/agent-loops` only when
     the `view-run` route names `pipelineId === 'chat-agent-loop'` (the platform reads it off the run row); other runs
