@@ -11,8 +11,14 @@
 // Loading: 3 skeleton cards while the dashboard endpoint is in flight.
 // Error:   red banner with retry.
 // Empty:   friendly empty-state once load resolves with zero approvals.
+//
+// Migrated to ui-components composites + Tailwind token classes (repo
+// CLAUDE.md frontend rule): PageHeader (title + pending-count Chip badge),
+// Card (per-approval shell), Chip (approver pills), Textarea, Button, and
+// InlineAlert (submit/load error banners — the built-in dismiss X has no
+// data-testid of its own, so the Retry/Dismiss actions stay explicit
+// Buttons inside the alert body to keep every existing data-testid).
 
-import type { CSSProperties } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { usePipelineRuns } from './context/PipelineRunsContext';
@@ -23,66 +29,9 @@ import {
 import { loadPipeline } from './persistence/pipelineStorage';
 import { getPipelineRun } from '../../api/pipelineRuns';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import { EmptyState } from '@connorhoehn/ui-components';
+import { Button, Card, Chip, EmptyState, InlineAlert, PageHeader, Textarea } from '@connorhoehn/ui-components';
 import SkeletonCard from '../shared/SkeletonCard';
-import {
-  colors,
-  chipStyle,
-  fieldStyle,
-  saveBtnStyle,
-} from '../../constants/styles';
 import type { Approver, PipelineDefinition } from '../../types/pipeline';
-
-// ---------------------------------------------------------------------------
-// Static styles — hoisted so we don't reallocate on every render.
-// ---------------------------------------------------------------------------
-
-const styles: Record<string, CSSProperties> = {
-  page: { display: 'flex', flexDirection: 'column', height: '100%', overflow: 'hidden', background: colors.surfaceInset, fontFamily: 'inherit' },
-  header: { height: 56, flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 24px', borderBottom: `1px solid ${colors.border}`, background: colors.surface, position: 'sticky', top: 0, zIndex: 2 },
-  headerTitle: { fontSize: 18, fontWeight: 700, color: colors.textPrimary },
-  body: { flex: 1, overflowY: 'auto', padding: 20 },
-  card: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, background: colors.surface, border: `1px solid ${colors.border}`, borderRadius: 10 },
-  cardHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  pipelineButton: { fontSize: 14, fontWeight: 600, color: colors.textPrimary, background: 'transparent', border: 'none', padding: 0, cursor: 'pointer', fontFamily: 'inherit', textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' },
-  runTail: { fontFamily: 'ui-monospace, monospace', fontSize: 11, color: colors.textTertiary },
-  message: { fontSize: 13, color: colors.textSecondary, background: colors.surfaceInset, padding: '8px 12px', borderRadius: 6, lineHeight: 1.5, boxSizing: 'border-box' },
-  approversRow: { display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' },
-  approverChipBase: { ...chipStyle('info'), display: 'inline-flex', alignItems: 'center', gap: 4 },
-  textarea: { ...fieldStyle, width: '100%', padding: '8px 12px', fontSize: 13, resize: 'vertical', fontFamily: 'inherit', boxSizing: 'border-box', display: 'block' },
-  actions: { display: 'flex', gap: 8, justifyContent: 'flex-end' },
-  rejectBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 600, background: colors.state.failed, color: '#fff', border: 'none', borderRadius: 6, fontFamily: 'inherit', cursor: 'pointer' },
-  approveBtn: { ...saveBtnStyle(false), padding: '6px 14px', fontSize: 13, background: colors.state.completed },
-  errorBanner: { padding: '12px 16px', background: '#fef2f2', border: `1px solid ${colors.state.failed}`, color: colors.state.failed, borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 16 },
-  retryBtn: { padding: '6px 14px', fontSize: 13, fontWeight: 500, background: 'var(--color-surface, #fff)', color: colors.state.failed, border: `1px solid ${colors.state.failed}`, borderRadius: 6, cursor: 'pointer', fontFamily: 'inherit' },
-  list: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680, margin: '0 auto' },
-  hand: { fontSize: 18 },
-  rowMeta: { display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 },
-  elapsed: { fontSize: 12, color: colors.textTertiary, whiteSpace: 'nowrap' },
-  approverLabel: { fontSize: 11, color: colors.textTertiary, marginRight: 4 },
-  approverNote: { fontSize: 11, color: colors.textTertiary, marginLeft: 4 },
-  errorText: { fontSize: 13, fontWeight: 500 },
-  pendingHeaderRow: { display: 'flex', alignItems: 'center', gap: 10 },
-  contextSection: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: colors.surfaceInset, borderRadius: 6, border: `1px solid ${colors.border}` },
-  contextLabel: { fontSize: 11, fontWeight: 600, color: colors.textTertiary, textTransform: 'uppercase', letterSpacing: '0.5px' },
-  contextItem: { display: 'flex', flexDirection: 'column', gap: 2 },
-  contextItemLabel: { fontSize: 11, fontWeight: 500, color: colors.textSecondary },
-  // Cap raised from 120 → 320 so multi-paragraph LLM responses are mostly
-  // visible without scrolling. The collapsible <details> wrapper kicks in
-  // for values >LONG_VALUE_THRESHOLD chars.
-  contextItemValue: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'inherit', maxHeight: 320, overflow: 'auto' },
-  // Markdown-y values (LLM responses) get a monospace font so headers /
-  // backticks / code blocks render legibly without a markdown parser.
-  contextItemValueMono: { margin: 0, fontSize: 12, lineHeight: 1.5, color: colors.textPrimary, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', maxHeight: 320, overflow: 'auto' },
-  // <details> summary used for collapsible long values. Keeps the chevron
-  // visible and matches the surrounding label typography.
-  contextItemDetails: { margin: 0 },
-  contextItemSummary: { fontSize: 11, fontWeight: 500, color: colors.textSecondary, cursor: 'pointer', listStyle: 'revert', marginBottom: 4 },
-  // "Latest LLM step" highlight panel — same shell as contextSection but
-  // with an accent border so the most relevant block stands out.
-  latestLlmSection: { display: 'flex', flexDirection: 'column', gap: 6, padding: '10px 12px', background: colors.surface, borderRadius: 6, border: `1px solid ${colors.primary}` },
-  latestLlmLabel: { fontSize: 11, fontWeight: 700, color: colors.textPrimary, textTransform: 'uppercase', letterSpacing: '0.5px' },
-};
 
 /** Values longer than this are wrapped in a collapsible <details>. Picked
  *  to comfortably show ~4-6 lines of plain text inline before clipping. */
@@ -120,13 +69,9 @@ function runIdTail(id: string): string {
 function ApproverChip({ approver, idx }: { approver: Approver; idx: number }) {
   const icon = approver.type === 'role' ? '🎖' : '👤';
   return (
-    <span
-      key={`${approver.type}:${approver.value}:${idx}`}
-      style={styles.approverChipBase}
-    >
-      <span aria-hidden>{icon}</span>
-      <span>{approver.value}</span>
-    </span>
+    <Chip key={`${approver.type}:${approver.value}:${idx}`} tone="info" size="sm">
+      <span aria-hidden>{icon}</span> {approver.value}
+    </Chip>
   );
 }
 
@@ -244,7 +189,10 @@ function renderWithCodeBlocks(text: string): React.ReactNode[] {
       parts.push(<span key={key++}>{text.slice(lastIndex, match.index).trim()}</span>);
     }
     parts.push(
-      <code key={key++} style={{ display: 'block', background: colors.surfaceInset, border: `1px solid ${colors.border}`, borderRadius: 4, padding: '6px 10px', margin: '4px 0', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+      <code
+        key={key++}
+        className="block bg-surface-inset border border-border rounded px-2.5 py-1.5 my-1 font-mono text-xs whitespace-pre-wrap break-words"
+      >
         {match[1].trim()}
       </code>,
     );
@@ -266,18 +214,20 @@ function renderWithCodeBlocks(text: string): React.ReactNode[] {
 function ReviewValue({ value }: { value: string }) {
   const hasCodeBlocks = /```/.test(value);
   const monospace = !hasCodeBlocks && looksMarkdown(value);
-  const valueStyle = monospace ? styles.contextItemValueMono : styles.contextItemValue;
+  const valueClassName = `m-0 text-xs leading-relaxed text-text-primary whitespace-pre-wrap break-words max-h-[320px] overflow-auto ${
+    monospace ? 'font-mono' : 'font-[inherit]'
+  }`;
 
   const content = hasCodeBlocks ? (
-    <div style={styles.contextItemValue}>{renderWithCodeBlocks(value)}</div>
+    <div className={valueClassName}>{renderWithCodeBlocks(value)}</div>
   ) : (
-    <pre style={valueStyle}>{value}</pre>
+    <pre className={valueClassName}>{value}</pre>
   );
 
   if (value.length > LONG_VALUE_THRESHOLD) {
     return (
-      <details style={styles.contextItemDetails} open>
-        <summary style={styles.contextItemSummary}>
+      <details open>
+        <summary className="text-[11px] font-medium text-text-secondary cursor-pointer mb-1">
           {`Show / collapse (${value.length} chars)`}
         </summary>
         {content}
@@ -304,32 +254,33 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
   const reviewItems = useMemo(() => extractReviewContext(row.runContext, row.runSteps, latestLlm?.stepId), [row.runContext, row.runSteps, latestLlm]);
 
   return (
-    <div data-testid={`approval-card-${row.runId}`} style={styles.card}>
-      <div style={styles.cardHeader}>
-        <div style={styles.rowMeta}>
-          <span style={styles.hand} aria-hidden>✋</span>
-          <div style={{ minWidth: 0 }}>
-            <button
+    <Card data-testid={`approval-card-${row.runId}`} padding="md" className="flex flex-col gap-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="text-lg" aria-hidden>✋</span>
+          <div className="min-w-0">
+            <Button
               type="button"
+              variant="link"
               onClick={onOpenPipeline}
               data-testid={`open-pipeline-${row.pipelineId}`}
-              style={styles.pipelineButton}
               title={row.pipelineName}
+              className="block max-w-full truncate text-left text-sm font-semibold text-text-primary"
             >
               {row.pipelineName}
-            </button>
-            <div style={styles.runTail}>
+            </Button>
+            <div className="font-mono text-[11px] text-text-tertiary">
               {row.stepName ? `${row.stepName} · ` : ''}run #{runIdTail(row.runId)}
               {row.requestedBy ? ` · requested by ${row.requestedBy}` : ''}
               {row.triggerType ? ` · ${row.triggerType}` : ''}
             </div>
           </div>
         </div>
-        <span style={styles.elapsed}>{formatElapsed(row.requestedAt)}</span>
+        <span className="text-xs text-text-tertiary whitespace-nowrap">{formatElapsed(row.requestedAt)}</span>
       </div>
 
       {row.message ? (
-        <div data-testid={`approval-message-${row.runId}`} style={styles.message}>
+        <div data-testid={`approval-message-${row.runId}`} className="text-[13px] text-text-secondary bg-surface-inset px-3 py-2 rounded-md leading-relaxed box-border">
           {row.message}
         </div>
       ) : null}
@@ -340,9 +291,9 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
       {latestLlm ? (
         <div
           data-testid={`approval-latest-llm-${row.runId}`}
-          style={styles.latestLlmSection}
+          className="flex flex-col gap-1.5 px-3 py-2.5 bg-surface rounded-md border border-primary"
         >
-          <div style={styles.latestLlmLabel}>
+          <div className="text-[11px] font-bold text-text-primary uppercase tracking-wide">
             Latest LLM step · {latestLlm.stepId.slice(0, 8)}
           </div>
           <ReviewValue value={latestLlm.response} />
@@ -354,11 +305,11 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
           had nothing but uuids and a banner saying no reviewable output
           existed. */}
       {row.upstream && row.upstream.length > 0 ? (
-        <div data-testid={`approval-upstream-${row.runId}`} style={styles.contextSection}>
-          <div style={styles.contextLabel}>Awaiting review</div>
+        <div data-testid={`approval-upstream-${row.runId}`} className="flex flex-col gap-1.5 px-3 py-2.5 bg-surface-inset rounded-md border border-border">
+          <div className="text-[11px] font-semibold text-text-tertiary uppercase tracking-wide">Awaiting review</div>
           {row.upstream.map((step) => (
-            <div key={step.stepId} style={styles.contextItem}>
-              <div style={styles.contextItemLabel}>
+            <div key={step.stepId} className="flex flex-col gap-0.5">
+              <div className="text-[11px] font-medium text-text-secondary">
                 {step.name} · {step.type}
                 {step.status ? ` · ${step.status}` : ''}
               </div>
@@ -366,7 +317,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
               (typeof step.output === 'object' &&
                 step.output !== null &&
                 Object.keys(step.output as Record<string, unknown>).length === 0) ? (
-                <pre style={styles.contextItemValue}>(no output)</pre>
+                <pre className="m-0 text-xs leading-relaxed text-text-primary whitespace-pre-wrap break-words font-[inherit] max-h-[320px] overflow-auto">(no output)</pre>
               ) : (
                 <ReviewValue
                   value={
@@ -386,32 +337,32 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
         </div>
       ) : null}
 
-      <div style={styles.contextSection}>
-        <div style={styles.contextLabel}>
+      <div className="flex flex-col gap-1.5 px-3 py-2.5 bg-surface-inset rounded-md border border-border">
+        <div className="text-[11px] font-semibold text-text-tertiary uppercase tracking-wide">
           {reviewItems.length > 0 ? 'Context' : 'Run details'}
         </div>
         {reviewItems.length > 0 ? (
           reviewItems.map(({ label, value }) => (
-            <div key={label} style={styles.contextItem}>
-              <div style={styles.contextItemLabel}>{label}</div>
+            <div key={label} className="flex flex-col gap-0.5">
+              <div className="text-[11px] font-medium text-text-secondary">{label}</div>
               <ReviewValue value={value} />
             </div>
           ))
         ) : (
           <>
-            <div style={styles.contextItem}>
-              <div style={styles.contextItemLabel}>Run</div>
-              <pre style={styles.contextItemValue}>{row.runId}</pre>
+            <div className="flex flex-col gap-0.5">
+              <div className="text-[11px] font-medium text-text-secondary">Run</div>
+              <pre className="m-0 text-xs leading-relaxed text-text-primary whitespace-pre-wrap break-words font-[inherit] max-h-[320px] overflow-auto">{row.runId}</pre>
             </div>
-            <div style={styles.contextItem}>
-              <div style={styles.contextItemLabel}>Step</div>
-              <pre style={styles.contextItemValue}>
+            <div className="flex flex-col gap-0.5">
+              <div className="text-[11px] font-medium text-text-secondary">Step</div>
+              <pre className="m-0 text-xs leading-relaxed text-text-primary whitespace-pre-wrap break-words font-[inherit] max-h-[320px] overflow-auto">
                 {row.stepName ? `${row.stepName} (${row.stepId})` : row.stepId}
               </pre>
             </div>
-            <div style={styles.contextItem}>
-              <div style={styles.contextItemLabel}>Status</div>
-              <pre style={styles.contextItemValue}>
+            <div className="flex flex-col gap-0.5">
+              <div className="text-[11px] font-medium text-text-secondary">Status</div>
+              <pre className="m-0 text-xs leading-relaxed text-text-primary whitespace-pre-wrap break-words font-[inherit] max-h-[320px] overflow-auto">
                 Awaiting your approval — upstream steps haven't produced reviewable output yet
                 (or this approval node runs in parallel with them).
               </pre>
@@ -420,36 +371,35 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
         )}
       </div>
 
-      <div style={styles.approversRow}>
-        <span style={styles.approverLabel}>Approvers:</span>
+      <div className="flex flex-wrap gap-1.5 items-center">
+        <span className="text-[11px] text-text-tertiary mr-1">Approvers:</span>
         {row.approvers.length === 0 ? (
-          <span style={styles.approverLabel}>(anyone)</span>
+          <span className="text-[11px] text-text-tertiary mr-1">(anyone)</span>
         ) : (
           row.approvers.map((a, i) => <ApproverChip approver={a} idx={i} key={i} />)
         )}
         {required > 1 ? (
-          <span style={styles.approverNote}>({recorded}/{required} approvals)</span>
+          <span className="text-[11px] text-text-tertiary ml-1">({recorded}/{required} approvals)</span>
         ) : null}
       </div>
 
-      <textarea
+      <Textarea
         data-testid={`approval-comment-${row.runId}`}
         value={comment}
         onChange={(e) => setComment(e.target.value)}
         placeholder="Optional comment…"
         rows={2}
-        style={styles.textarea}
       />
 
-      <div style={styles.actions}>
-        <button data-testid={`reject-${row.runId}`} onClick={() => submit('reject')} style={styles.rejectBtn}>
+      <div className="flex gap-2 justify-end">
+        <Button data-testid={`reject-${row.runId}`} variant="danger-solid" size="sm" onClick={() => submit('reject')}>
           Reject
-        </button>
-        <button data-testid={`approve-${row.runId}`} onClick={() => submit('approve')} style={styles.approveBtn}>
+        </Button>
+        <Button data-testid={`approve-${row.runId}`} variant="success" size="sm" onClick={() => submit('approve')}>
           Approve
-        </button>
+        </Button>
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -620,42 +570,44 @@ export default function PendingApprovalsPage() {
   const count = rows.length;
 
   return (
-    <div data-testid="pending-approvals-page" style={styles.page}>
-      <div style={styles.header}>
-        <div style={styles.pendingHeaderRow}>
-          <div style={styles.headerTitle}>Pending approvals</div>
-          <span data-testid="pending-count" style={chipStyle(count > 0 ? 'warning' : 'neutral')}>
+    <div data-testid="pending-approvals-page" className="flex flex-col h-full overflow-hidden bg-surface-inset">
+      <PageHeader
+        title="Pending approvals"
+        badge={
+          <Chip data-testid="pending-count" tone={count > 0 ? 'warning' : 'neutral'} size="sm">
             {count}
-          </span>
-        </div>
-      </div>
+          </Chip>
+        }
+      />
 
-      <div style={styles.body}>
+      <div className="flex-1 overflow-y-auto p-5">
         {/* A decision that did not reach the server. Above the load error
             because it is about something the operator just did, not about the
             list failing to arrive. */}
         {submitError ? (
-          <div data-testid="approvals-submit-error" role="alert" style={styles.errorBanner}>
-            <span style={styles.errorText}>{submitError}</span>
-            <button
-              data-testid="approvals-submit-error-dismiss"
-              onClick={() => setSubmitError(null)}
-              style={styles.retryBtn}
-            >
-              Dismiss
-            </button>
-          </div>
+          <InlineAlert tone="error" data-testid="approvals-submit-error" className="mb-4">
+            <div className="flex items-center justify-between gap-3 text-[13px] font-medium">
+              <span>{submitError}</span>
+              <Button data-testid="approvals-submit-error-dismiss" variant="secondary" size="sm" onClick={() => setSubmitError(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </InlineAlert>
         ) : null}
 
         {error ? (
-          <div data-testid="approvals-error" role="alert" style={styles.errorBanner}>
-            <span style={styles.errorText}>Couldn't load pending approvals. Try again.</span>
-            <button data-testid="approvals-retry" onClick={retry} style={styles.retryBtn}>Retry</button>
-          </div>
+          <InlineAlert tone="error" data-testid="approvals-error" className="mb-4">
+            <div className="flex items-center justify-between gap-3 text-[13px] font-medium">
+              <span>Couldn't load pending approvals. Try again.</span>
+              <Button data-testid="approvals-retry" variant="secondary" size="sm" onClick={retry}>
+                Retry
+              </Button>
+            </div>
+          </InlineAlert>
         ) : null}
 
         {isLoading && count === 0 ? (
-          <div data-testid="approvals-loading" style={styles.list}>
+          <div data-testid="approvals-loading" className="flex flex-col gap-3 max-w-[680px] mx-auto">
             <SkeletonCard height={140} />
             <SkeletonCard height={140} />
             <SkeletonCard height={140} />
@@ -668,7 +620,7 @@ export default function PendingApprovalsPage() {
             testId="approvals-empty"
           />
         ) : (
-          <div data-testid="approvals-list" style={styles.list}>
+          <div data-testid="approvals-list" className="flex flex-col gap-3 max-w-[680px] mx-auto">
             {rows.map((row) => (
               <ApprovalCard
                 key={`${row.runId}:${row.stepId}`}
