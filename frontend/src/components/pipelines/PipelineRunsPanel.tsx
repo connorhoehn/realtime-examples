@@ -5,8 +5,24 @@
 // "Runs" button in the PipelineEditorPage top bar.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
+import type { ReactNode } from 'react';
 import { useNavigate } from 'react-router';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+import {
+  Button,
+  Card,
+  Checkbox,
+  EmptyState,
+  IconButton,
+  Inline,
+  SectionLabel,
+  Stack,
+  StatusPill,
+  Tabs,
+  TabPanel,
+  type StatusPillState,
+} from '@connorhoehn/ui-components';
 import {
   ImageLineageGraph,
   JudgmentResultViewer,
@@ -18,7 +34,6 @@ import { listPipelineRuns, getRunImageLineage, type ImageLineageEntry } from '..
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import type { PipelineRun, RunStatus } from '../../types/pipeline';
-import { colors, chipStyle } from '../../constants/styles';
 import { formatDuration } from './utils/formatTime';
 import { classifyStepOutput } from './utils/classifyStepOutput';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
@@ -36,6 +51,13 @@ interface PipelineRunsPanelProps {
 // Helpers
 // ---------------------------------------------------------------------------
 
+/** Local `cn` — this file has no shared classname-merge util (per-file, not
+ * a new cross-app dependency); `clsx` + `tailwind-merge` are already direct
+ * deps (ui-components uses the same pair internally). */
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
 function formatCost(usd?: number): string {
   if (usd == null || usd === 0) return '--';
   if (usd < 0.001) return '<$0.001';
@@ -44,12 +66,14 @@ function formatCost(usd?: number): string {
   return `$${usd.toFixed(2)}`;
 }
 
-function costColor(usd?: number): string {
-  if (usd == null || usd === 0) return colors.textTertiary;
-  if (usd < 0.01) return '#16a34a'; // green
-  if (usd < 0.10) return '#ca8a04'; // yellow
-  if (usd < 1.00) return '#ea580c'; // orange
-  return '#dc2626'; // red
+/** Tailwind token classname for a cost figure — green/yellow/orange/red by
+ * magnitude. Returns a `text-*` utility, never a literal colour. */
+function costColorClass(usd?: number): string {
+  if (usd == null || usd === 0) return 'text-text-tertiary';
+  if (usd < 0.01) return 'text-success-fg';
+  if (usd < 0.10) return 'text-warning-fg';
+  if (usd < 1.00) return 'text-caution-fg';
+  return 'text-danger-fg';
 }
 
 function relativeTime(iso: string): string {
@@ -61,26 +85,27 @@ function relativeTime(iso: string): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function statusBadge(s: RunStatus): { style: CSSProperties; label: string } {
+/** Maps a run/step status onto <StatusPill>'s fixed state vocabulary + label. */
+function statusPillInfo(s: RunStatus): { state: StatusPillState; label: string } {
   switch (s) {
     case 'completed':
-      return { style: chipStyle('success'), label: 'Completed' };
+      return { state: 'success', label: 'Completed' };
     case 'rejected':
-      return { style: chipStyle('danger'), label: 'Rejected' };
+      return { state: 'error', label: 'Rejected' };
     case 'failed':
-      return { style: chipStyle('danger'), label: 'Failed' };
+      return { state: 'error', label: 'Failed' };
     case 'cancelled':
-      return { style: chipStyle('neutral'), label: 'Cancelled' };
+      return { state: 'neutral', label: 'Cancelled' };
     case 'running':
-      return { style: chipStyle('info'), label: 'Running' };
+      return { state: 'info', label: 'Running' };
     case 'pending':
-      return { style: chipStyle('neutral'), label: 'Pending' };
+      return { state: 'pending', label: 'Pending' };
     case 'awaiting_approval':
-      return { style: chipStyle('warning'), label: 'Awaiting' };
+      return { state: 'warning', label: 'Awaiting' };
     case 'stuck':
-      return { style: chipStyle('warning'), label: 'Stuck' };
+      return { state: 'warning', label: 'Stuck' };
     default:
-      return { style: chipStyle('neutral'), label: s };
+      return { state: 'neutral', label: s };
   }
 }
 
@@ -88,61 +113,6 @@ function triggerLabel(run: PipelineRun): string {
   if (run.triggeredBy.userId) return run.triggeredBy.userId;
   return run.triggeredBy.triggerType || 'manual';
 }
-
-// ---------------------------------------------------------------------------
-// Styles
-// ---------------------------------------------------------------------------
-
-const panelStyle: CSSProperties = {
-  // Fill parent sidebar container (no longer standalone side panel).
-  flex: 1,
-  minHeight: 0,
-  background: colors.surface,
-  display: 'flex',
-  flexDirection: 'column',
-  overflow: 'hidden',
-  position: 'relative',
-};
-
-const headerStyle: CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  padding: '12px 16px',
-  borderBottom: `1px solid ${colors.border}`,
-  flexShrink: 0,
-};
-
-const listStyle: CSSProperties = {
-  flex: 1,
-  overflowY: 'auto',
-  padding: 0,
-  margin: 0,
-  listStyle: 'none',
-};
-
-const rowStyle: CSSProperties = {
-  padding: '10px 16px',
-  borderBottom: `1px solid ${colors.border}`,
-  cursor: 'pointer',
-  transition: 'background 0.1s',
-};
-
-/** Top spacing for the inline composite viewer wrappers (judge / vision)
- * rendered under each step row. Module-level constant so the JSX below
- * doesn't carry literal `style={{}}` object expressions, matching the
- * pattern used by every other style constant in this file. */
-const stepViewerWrapperStyle: CSSProperties = { marginTop: 4 };
-
-const detailOverlayStyle: CSSProperties = {
-  position: 'absolute',
-  inset: 0,
-  background: colors.surface,
-  display: 'flex',
-  flexDirection: 'column',
-  overflow: 'hidden',
-  zIndex: 2,
-};
 
 // ---------------------------------------------------------------------------
 // Component
@@ -304,6 +274,16 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
     });
   }, [selectedRun]);
 
+  // Tab items for the detail overlay — Lineage tab only shown when the run
+  // has image-producing steps.
+  const detailTabItems = useMemo(
+    () => [
+      { id: 'details' as const, label: 'Details' },
+      ...(selectedRunHasImages ? [{ id: 'lineage' as const, label: 'Lineage' }] : []),
+    ],
+    [selectedRunHasImages],
+  );
+
   // Fetch lineage when the lineage tab is activated for a run.
   useEffect(() => {
     if (detailTab !== 'lineage' || !selectedRunId) return;
@@ -338,208 +318,100 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
   // ---- Render ----
 
   return (
-    <div style={panelStyle} data-testid="pipeline-runs-panel">
-      <div style={headerStyle}>
-        <span style={{ fontSize: 14, fontWeight: 700, color: colors.textPrimary }}>
-          Run History
-        </span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
-          <button
+    <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden bg-surface" data-testid="pipeline-runs-panel">
+      <Inline as="div" justify="between" align="center" gap="sm" className="shrink-0 border-b border-border px-4 py-3">
+        <span className="text-sm font-bold text-text-primary">Run History</span>
+        <Inline gap="sm" align="center">
+          <Button
             type="button"
+            variant={compareMode ? 'primary' : 'secondary'}
+            size="sm"
             onClick={() => {
               setCompareMode(!compareMode);
               if (compareMode) setComparePair([]);
             }}
             data-testid="runs-panel-compare-toggle"
-            style={{
-              padding: '3px 8px',
-              fontSize: 11,
-              fontWeight: 500,
-              border: `1px solid ${compareMode ? colors.primary : colors.border}`,
-              background: compareMode ? colors.primary : colors.surface,
-              color: compareMode ? '#fff' : colors.textSecondary,
-              borderRadius: 4,
-              cursor: 'pointer',
-              fontFamily: 'inherit',
-            }}
           >
             Compare
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close runs panel"
-            style={{
-              background: 'none',
-              border: 'none',
-              cursor: 'pointer',
-              fontSize: 16,
-              color: colors.textTertiary,
-              padding: '2px 6px',
-              borderRadius: 4,
-            }}
-          >
+          </Button>
+          <IconButton aria-label="Close runs panel" variant="ghost" size="sm" onClick={onClose}>
             x
-          </button>
-        </div>
-      </div>
+          </IconButton>
+        </Inline>
+      </Inline>
 
       {/* Compare action bar — visible when in compare mode */}
       {compareMode && (
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 16px',
-            borderBottom: `1px solid ${colors.border}`,
-            background: colors.surfaceInset,
-            flexShrink: 0,
-          }}
+        <Inline
+          as="div"
+          justify="between"
+          align="center"
+          gap="sm"
+          className="shrink-0 border-b border-border bg-surface-inset px-4 py-2"
           data-testid="runs-panel-compare-bar"
         >
-          <span style={{ fontSize: 11, color: colors.textSecondary }}>
-            {comparePair.length}/2 selected
-          </span>
-          <button
+          <span className="text-[11px] text-text-secondary">{comparePair.length}/2 selected</span>
+          <Button
             type="button"
+            variant={comparePair.length === 2 ? 'primary' : 'secondary'}
+            size="sm"
             disabled={comparePair.length !== 2}
             onClick={handleCompare}
             data-testid="runs-panel-compare-action"
-            style={{
-              padding: '3px 10px',
-              fontSize: 11,
-              fontWeight: 600,
-              border: `1px solid ${comparePair.length === 2 ? colors.primary : colors.border}`,
-              background: comparePair.length === 2 ? colors.primary : colors.surface,
-              color: comparePair.length === 2 ? '#fff' : colors.textDisabled,
-              borderRadius: 4,
-              cursor: comparePair.length === 2 ? 'pointer' : 'not-allowed',
-              fontFamily: 'inherit',
-              marginLeft: 'auto',
-            }}
           >
             Compare
-          </button>
-        </div>
+          </Button>
+        </Inline>
       )}
 
-      <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
+      <div className="relative flex-1 min-h-0">
         {/* Run detail overlay */}
         {selectedRun && (
-          <div style={detailOverlayStyle}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '10px 16px',
-                borderBottom: `1px solid ${colors.border}`,
-                flexShrink: 0,
-              }}
-            >
+          <div className="absolute inset-0 z-[2] flex flex-col overflow-hidden bg-surface">
+            <Inline gap="sm" align="center" className="shrink-0 border-b border-border px-4 py-2.5">
               <button
                 type="button"
                 onClick={() => setSelectedRunId(null)}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  cursor: 'pointer',
-                  fontSize: 13,
-                  color: colors.primary,
-                  padding: 0,
-                  fontFamily: 'inherit',
-                }}
+                className="cursor-pointer border-none bg-transparent p-0 font-[inherit] text-[13px] text-primary"
               >
                 &larr; Back
               </button>
-              <span style={{ fontSize: 12, color: colors.textTertiary, fontFamily: 'monospace' }}>
+              <span className="font-mono text-xs text-text-tertiary">
                 {selectedRun.id.slice(0, 12)}
               </span>
-            </div>
+            </Inline>
+
             {/* Tab bar — Lineage tab only shown when the run has image-producing steps */}
-            <div
-              style={{
-                display: 'flex',
-                borderBottom: `1px solid ${colors.border}`,
-                flexShrink: 0,
-              }}
-              role="tablist"
+            <Tabs
+              items={detailTabItems}
+              value={detailTab}
+              onValueChange={(id) => setDetailTab(id as 'details' | 'lineage')}
+              variant="underline"
+              size="sm"
               aria-label="Run detail tabs"
-            >
-              {(['details', ...(selectedRunHasImages ? ['lineage'] as const : [])] as Array<'details' | 'lineage'>).map((tab) => (
-                <button
-                  key={tab}
-                  type="button"
-                  role="tab"
-                  aria-selected={detailTab === tab}
-                  data-testid={`runs-panel-tab-${tab}`}
-                  onClick={() => setDetailTab(tab)}
-                  style={{
-                    padding: '6px 14px',
-                    fontSize: 11,
-                    fontWeight: detailTab === tab ? 700 : 500,
-                    color: detailTab === tab ? colors.primary : colors.textSecondary,
-                    background: 'none',
-                    border: 'none',
-                    borderBottom: detailTab === tab ? `2px solid ${colors.primary}` : '2px solid transparent',
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                    textTransform: 'capitalize',
-                    marginBottom: -1,
-                  }}
-                >
-                  {tab}
-                </button>
-              ))}
-            </div>
+              className="shrink-0"
+            />
+
             {/* Lineage tab content */}
-            {detailTab === 'lineage' && (
-              <div
-                style={{ flex: 1, minHeight: 0, position: 'relative' }}
-                data-testid="runs-panel-lineage-tab"
-              >
-                {lineageLoading ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      height: '100%',
-                      fontSize: 12,
-                      color: colors.textTertiary,
-                    }}
-                  >
-                    Loading lineage...
-                  </div>
-                ) : lineageEntries.length === 0 ? (
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      height: '100%',
-                      fontSize: 12,
-                      color: colors.textTertiary,
-                    }}
-                  >
-                    No image artifacts for this run.
-                  </div>
-                ) : (
-                  <ImageLineageGraph entries={lineageEntries} />
-                )}
-              </div>
-            )}
-            {detailTab !== 'lineage' && (
-            <div style={{ flex: 1, overflowY: 'auto', padding: 16 }}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <TabPanel id="lineage" when={detailTab} className="relative min-h-0 flex-1">
+              {lineageLoading ? (
+                <div className="flex h-full items-center justify-center">
+                  <EmptyState size="sm" title="Loading lineage..." />
+                </div>
+              ) : lineageEntries.length === 0 ? (
+                <div className="flex h-full items-center justify-center">
+                  <EmptyState size="sm" title="No image artifacts for this run." />
+                </div>
+              ) : (
+                <ImageLineageGraph entries={lineageEntries} />
+              )}
+            </TabPanel>
+
+            {/* Details tab content */}
+            <TabPanel id="details" when={detailTab} className="flex-1 overflow-y-auto p-4">
+              <Stack gap="md">
                 <DetailRow label="Status">
-                  <span
-                    aria-label={`Status: ${statusBadge(selectedRun.status).label}`}
-                    style={statusBadge(selectedRun.status).style}
-                  >
-                    {statusBadge(selectedRun.status).label}
-                  </span>
+                  <StatusPill {...statusPillInfo(selectedRun.status)} />
                 </DetailRow>
                 <DetailRow label="Started">
                   {new Date(selectedRun.startedAt).toLocaleString()}
@@ -560,183 +432,81 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                 </DetailRow>
                 {selectedRun.estimatedCostUsd != null && selectedRun.estimatedCostUsd > 0 && (
                   <DetailRow label="Est. Cost">
-                    <span style={{ color: costColor(selectedRun.estimatedCostUsd), fontWeight: 600 }}>
+                    <span className={cn('font-semibold', costColorClass(selectedRun.estimatedCostUsd))}>
                       {formatCost(selectedRun.estimatedCostUsd)}
                     </span>
                     {selectedRun.estimatedCostUsd > 1.0 && (
-                      <span
-                        style={{
-                          background: '#fef3c7',
-                          color: '#92400e',
-                          fontSize: 9,
-                          fontWeight: 700,
-                          padding: '1px 4px',
-                          borderRadius: 3,
-                          marginLeft: 6,
-                          textTransform: 'uppercase',
-                        }}
-                      >
-                        Budget Warning
-                      </span>
+                      <StatusPill state="warning" label="Budget Warning" size="sm" className="ml-1.5" />
                     )}
                   </DetailRow>
                 )}
                 {selectedRun.tokenUsage && Object.keys(selectedRun.tokenUsage).length > 0 && (
-                  <div style={{ marginTop: 8 }}>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: colors.textSecondary,
-                        marginBottom: 6,
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Cost Breakdown
-                    </div>
+                  <div className="mt-2">
+                    <SectionLabel as="div" className="mb-1.5">Cost Breakdown</SectionLabel>
                     {Object.entries(selectedRun.tokenUsage).map(([model, usage]) => (
-                      <div
-                        key={model}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '3px 0',
-                          fontSize: 11,
-                        }}
-                      >
-                        <span
-                          style={{
-                            fontFamily: 'monospace',
-                            color: colors.textSecondary,
-                            minWidth: 100,
-                          }}
-                        >
+                      <Inline key={model} align="center" gap="sm" className="py-[3px] text-[11px]">
+                        <span className="min-w-[100px] font-mono text-text-secondary">
                           {model}
                         </span>
-                        <span style={{ color: colors.textTertiary }}>
+                        <span className="text-text-tertiary">
                           {usage.tokensIn.toLocaleString()} in / {usage.tokensOut.toLocaleString()} out
                         </span>
-                      </div>
+                      </Inline>
                     ))}
                   </div>
                 )}
                 {selectedRun.error && (
-                  <div style={{ marginTop: 8 }}>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: colors.state.failed,
-                        marginBottom: 4,
-                        textTransform: 'uppercase',
-                      }}
-                    >
-                      Error
-                    </div>
-                    <div
-                      style={{
-                        padding: '8px 10px',
-                        background: '#fef2f2',
-                        borderRadius: 6,
-                        fontSize: 12,
-                        color: '#991b1b',
-                        fontFamily: 'monospace',
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-word',
-                      }}
-                    >
+                  <div className="mt-2">
+                    <SectionLabel as="div" className="mb-1 text-danger-fg">Error</SectionLabel>
+                    <Card padding="none" className="rounded-md border-none bg-danger-bg px-2.5 py-2 text-xs text-danger-fg font-mono whitespace-pre-wrap break-words">
                       {selectedRun.error.message}
                       {selectedRun.error.nodeId && (
-                        <div style={{ marginTop: 4, fontSize: 11, color: '#b91c1c' }}>
+                        <div className="mt-1 text-[11px] text-danger-fg">
                           at node: {selectedRun.error.nodeId}
                         </div>
                       )}
-                    </div>
+                    </Card>
                   </div>
                 )}
                 {/* View full run detail page */}
-                <button
+                <Button
                   type="button"
+                  variant="primary"
+                  fullWidth
                   onClick={() => navigate(`/pipelines/${pipelineId}/runs/${selectedRun.id}`)}
                   data-testid="runs-panel-replay-btn"
-                  style={{
-                    marginTop: 12,
-                    width: '100%',
-                    padding: '8px 14px',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    background: colors.primary,
-                    color: '#ffffff',
-                    border: 'none',
-                    borderRadius: 6,
-                    cursor: 'pointer',
-                    fontFamily: 'inherit',
-                  }}
+                  className="mt-3"
                 >
                   View Full Run
-                </button>
+                </Button>
                 {/* Steps summary */}
                 {Object.keys(selectedRun.steps).length > 0 && (
-                  <div style={{ marginTop: 8 }}>
-                    <div
-                      style={{
-                        fontSize: 11,
-                        fontWeight: 600,
-                        color: colors.textSecondary,
-                        marginBottom: 6,
-                        textTransform: 'uppercase',
-                      }}
-                    >
+                  <div className="mt-2">
+                    <SectionLabel as="div" className="mb-1.5">
                       Steps ({Object.keys(selectedRun.steps).length})
-                    </div>
+                    </SectionLabel>
                     {Object.entries(selectedRun.steps).map(([stepId, step]) => {
-                      const badge = statusBadge(step.status as RunStatus);
+                      const badge = statusPillInfo(step.status as RunStatus);
                       const output = step.output as Record<string, unknown> | undefined;
                       const llmResponse = output?.response as string | undefined;
                       return (
-                        <div key={stepId} style={{ marginBottom: 8 }}>
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              padding: '4px 0',
-                              fontSize: 12,
-                            }}
-                          >
-                            <span aria-label={`Status: ${badge.label}`} style={badge.style}>{badge.label}</span>
-                            <span
-                              style={{
-                                fontFamily: 'monospace',
-                                color: colors.textSecondary,
-                                fontSize: 11,
-                              }}
-                            >
+                        <div key={stepId} className="mb-2">
+                          <Inline align="center" gap="sm" className="py-1 text-xs">
+                            <StatusPill {...badge} size="sm" />
+                            <span className="font-mono text-[11px] text-text-secondary">
                               {stepId.slice(0, 10)}
                             </span>
                             {step.durationMs != null && (
-                              <span style={{ color: colors.textTertiary, fontSize: 11, marginLeft: 'auto' }}>
+                              <span className="ml-auto text-[11px] text-text-tertiary">
                                 {formatDuration(step.durationMs)}
                               </span>
                             )}
-                          </div>
+                          </Inline>
                           {/* Produced images grid — surfaces crop / adjust /
                               save artifacts from scatter-arm steps directly
                               in the history panel (matches StepThread). */}
                           {step.images && step.images.length > 0 && (
-                            <div
-                              style={{
-                                marginTop: 4,
-                                padding: '6px 8px',
-                                display: 'flex',
-                                flexWrap: 'wrap',
-                                gap: 6,
-                                background: colors.surfaceInset,
-                                border: `1px solid ${colors.border}`,
-                                borderRadius: 6,
-                              }}
-                            >
+                            <Card padding="none" className="mt-1 flex flex-wrap gap-1.5 rounded-md border-border bg-surface-inset px-2 py-1.5">
                               {step.images.map((img) => (
                                 <img
                                   key={img.imageId}
@@ -746,45 +516,22 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                                   title={img.bbox
                                     ? `${img.imageId} — [${img.bbox.x},${img.bbox.y} ${img.bbox.width}×${img.bbox.height}]`
                                     : `${img.imageId} — ${img.width}×${img.height}`}
-                                  style={{
-                                    width: 96,
-                                    height: 72,
-                                    objectFit: 'cover',
-                                    borderRadius: 4,
-                                    border: `1px solid ${colors.border}`,
-                                    display: 'block',
-                                    background: colors.surface,
-                                  }}
+                                  className="block h-[72px] w-24 rounded border border-border bg-surface object-cover"
                                 />
                               ))}
-                            </div>
+                            </Card>
                           )}
                           {llmResponse && (
-                            <div
-                              style={{
-                                marginTop: 4,
-                                padding: '8px 10px',
-                                background: colors.surfaceInset,
-                                border: `1px solid ${colors.border}`,
-                                borderRadius: 6,
-                                fontSize: 12,
-                                color: colors.textPrimary,
-                                whiteSpace: 'pre-wrap',
-                                wordBreak: 'break-word',
-                                lineHeight: 1.5,
-                                maxHeight: 160,
-                                overflowY: 'auto',
-                              }}
-                            >
+                            <Card padding="none" className="mt-1 max-h-40 overflow-y-auto rounded-md border-border bg-surface-inset px-2.5 py-2 text-xs leading-[1.5] text-text-primary whitespace-pre-wrap break-words">
                               {llmResponse}
-                            </div>
+                            </Card>
                           )}
                           {(() => {
                             if (!output || llmResponse) return null;
                             const kind = classifyStepOutput(output);
                             if (kind === 'judgment') {
                               return (
-                                <div style={stepViewerWrapperStyle}>
+                                <div className="mt-1">
                                   <JudgmentResultViewer
                                     result={output as unknown as JudgmentResult}
                                     showRawText
@@ -814,27 +561,17 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                                 ...(imageId ? { imageUrl: getImageUrl(imageId) } : {}),
                               } as VisionResult;
                               return (
-                                <div style={stepViewerWrapperStyle}>
+                                <div className="mt-1">
                                   {/* Wave 11.5: copy JSON button */}
-                                  <button
+                                  <Button
                                     type="button"
+                                    variant="secondary"
+                                    size="sm"
                                     onClick={() => handleCopyOutput(output)}
-                                    style={{
-                                      marginBottom: 4,
-                                      padding: '3px 8px',
-                                      fontSize: 11,
-                                      fontWeight: 500,
-                                      border: `1px solid ${colors.border}`,
-                                      borderRadius: 4,
-                                      background: 'transparent',
-                                      cursor: 'pointer',
-                                      fontFamily: 'inherit',
-                                      color: colors.textSecondary,
-                                      display: 'block',
-                                    }}
+                                    className="mb-1 block"
                                   >
                                     {copyLabel}
-                                  </button>
+                                  </Button>
                                   <VisionResultViewer
                                     result={adapted}
                                     showRawText={false}
@@ -844,24 +581,9 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                             }
                             if (Object.keys(output).length === 0) return null;
                             return (
-                              <div
-                                style={{
-                                  marginTop: 4,
-                                  padding: '6px 10px',
-                                  background: colors.surfaceInset,
-                                  border: `1px solid ${colors.border}`,
-                                  borderRadius: 6,
-                                  fontSize: 11,
-                                  fontFamily: 'monospace',
-                                  color: colors.textSecondary,
-                                  whiteSpace: 'pre-wrap',
-                                  wordBreak: 'break-word',
-                                  maxHeight: 120,
-                                  overflowY: 'auto',
-                                }}
-                              >
+                              <Card padding="none" className="mt-1 max-h-[120px] overflow-y-auto rounded-md border-border bg-surface-inset px-2.5 py-1.5 font-mono text-[11px] text-text-secondary whitespace-pre-wrap break-words">
                                 {JSON.stringify(output, null, 2)}
-                              </div>
+                              </Card>
                             );
                           })()}
                         </div>
@@ -870,128 +592,64 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                   </div>
                 )}
                 {/* Raw JSON for debugging */}
-                <div style={{ marginTop: 12 }}>
+                <div className="mt-3">
                   <details>
-                    <summary
-                      style={{
-                        fontSize: 11,
-                        color: colors.textTertiary,
-                        cursor: 'pointer',
-                        userSelect: 'none',
-                      }}
-                    >
+                    <summary className="cursor-pointer select-none text-[11px] text-text-tertiary">
                       Raw snapshot JSON
                     </summary>
-                    <pre
-                      style={{
-                        marginTop: 6,
-                        padding: 10,
-                        background: colors.surfaceInset,
-                        border: `1px solid ${colors.border}`,
-                        borderRadius: 6,
-                        fontSize: 10,
-                        overflow: 'auto',
-                        maxHeight: 300,
-                        whiteSpace: 'pre-wrap',
-                        wordBreak: 'break-all',
-                      }}
-                    >
+                    <Card padding="none" className="mt-1.5 max-h-[300px] overflow-auto rounded-md border-border bg-surface-inset px-2.5 py-2 text-[10px] whitespace-pre-wrap break-all">
                       {JSON.stringify(selectedRun, null, 2)}
-                    </pre>
+                    </Card>
                   </details>
                 </div>
-              </div>
-            </div>
-            )}
+              </Stack>
+            </TabPanel>
           </div>
         )}
 
         {/* Run list */}
         {loading && runs.length === 0 && (
-          <div
-            style={{
-              padding: 24,
-              textAlign: 'center',
-              color: colors.textTertiary,
-              fontSize: 13,
-            }}
-          >
-            Loading runs...
-          </div>
+          <EmptyState size="sm" title="Loading runs..." />
         )}
 
         {error && (
-          <div
-            style={{
-              padding: 16,
-              textAlign: 'center',
-              color: colors.state.failed,
-              fontSize: 12,
-            }}
-          >
-            {error}
-            <button
-              type="button"
-              onClick={() => void fetchRuns()}
-              style={{
-                display: 'block',
-                margin: '8px auto 0',
-                fontSize: 12,
-                color: colors.primary,
-                background: 'none',
-                border: 'none',
-                cursor: 'pointer',
-                fontFamily: 'inherit',
-                textDecoration: 'underline',
-              }}
-            >
-              Retry
-            </button>
-          </div>
+          <EmptyState
+            size="sm"
+            icon="⚠️"
+            title={error}
+            actionLabel="Retry"
+            onAction={() => void fetchRuns()}
+          />
         )}
 
         {!loading && !error && runs.length === 0 && (
-          <div
-            style={{
-              padding: 24,
-              textAlign: 'center',
-              color: colors.textTertiary,
-              fontSize: 13,
-            }}
-          >
-            No runs yet. Trigger this pipeline to see history here.
-          </div>
+          <EmptyState
+            size="sm"
+            title="No runs yet"
+            description="Trigger this pipeline to see history here."
+          />
         )}
 
         {runs.length > 0 && (
           <>
             {/* Wave 11.6: aggregate cost + run count header */}
-            <div
-              style={{
-                padding: '6px 16px',
-                fontSize: 11,
-                color: colors.textTertiary,
-                borderBottom: `1px solid ${colors.border}`,
-                display: 'flex',
-                gap: 6,
-              }}
-            >
+            <Inline gap="xs" align="center" className="border-b border-border px-4 py-1.5 text-[11px] text-text-tertiary">
               <span>{runs.length} run{runs.length !== 1 ? 's' : ''}</span>
               {totalCostUsd > 0 && (
                 <>
                   <span>·</span>
-                  <span style={{ color: costColor(totalCostUsd), fontWeight: 600 }}>
+                  <span className={cn('font-semibold', costColorClass(totalCostUsd))}>
                     {formatCost(totalCostUsd)} total
                   </span>
                 </>
               )}
-            </div>
+            </Inline>
           </>
         )}
         {runs.length > 0 && (
-          <ul style={listStyle}>
+          <ul className="m-0 flex-1 list-none overflow-y-auto p-0">
             {runs.map((run) => {
-              const badge = statusBadge(run.status);
+              const badge = statusPillInfo(run.status);
               const isCompareSelected = comparePair.includes(run.id);
               return (
                 <li
@@ -1004,102 +662,47 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                       setSelectedRunId(run.id);
                     }
                   }}
-                  onMouseEnter={(e) => {
-                    (e.currentTarget as HTMLElement).style.background = colors.surfaceHover;
-                  }}
-                  onMouseLeave={(e) => {
-                    (e.currentTarget as HTMLElement).style.background = isCompareSelected
-                      ? '#eff6ff'
-                      : 'transparent';
-                  }}
-                  style={{
-                    ...rowStyle,
-                    background: isCompareSelected ? '#eff6ff' : undefined,
-                  }}
+                  className={cn(
+                    'cursor-pointer border-b border-border px-4 py-2.5 transition-colors hover:bg-surface-hover',
+                    isCompareSelected && 'bg-info-bg',
+                  )}
                 >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <Inline align="center" gap="sm">
                     {compareMode && (
-                      <input
-                        type="checkbox"
+                      <Checkbox
                         checked={isCompareSelected}
                         onChange={() => toggleCompareSelection(run.id)}
                         onClick={(e) => e.stopPropagation()}
                         data-testid={`runs-panel-compare-check-${run.id}`}
-                        style={{ margin: 0, accentColor: colors.primary, flexShrink: 0 }}
                         aria-label={`Select run ${run.id.slice(0, 8)} for comparison`}
+                        className="shrink-0"
                       />
                     )}
-                    <span aria-label={`Status: ${badge.label}`} style={badge.style}>{badge.label}</span>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        color: colors.textSecondary,
-                        fontFamily: 'monospace',
-                      }}
-                    >
+                    <StatusPill {...badge} size="sm" />
+                    <span className="font-mono text-xs text-text-secondary">
                       {run.id.slice(0, 8)}
                     </span>
-                    <span
-                      style={{
-                        marginLeft: 'auto',
-                        fontSize: 11,
-                        color: colors.textTertiary,
-                      }}
-                    >
+                    <span className="ml-auto text-[11px] text-text-tertiary">
                       {relativeTime(run.startedAt)}
                     </span>
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      marginTop: 4,
-                      fontSize: 11,
-                      color: colors.textTertiary,
-                    }}
-                  >
+                  </Inline>
+                  <Inline align="center" gap="sm" className="mt-1 text-[11px] text-text-tertiary">
                     <span>{formatDuration(run.durationMs)}</span>
                     {run.estimatedCostUsd != null && run.estimatedCostUsd > 0 && (
                       <span
-                        style={{
-                          color: costColor(run.estimatedCostUsd),
-                          fontWeight: 600,
-                          fontFamily: 'monospace',
-                        }}
+                        className={cn('font-mono font-semibold', costColorClass(run.estimatedCostUsd))}
                         title={`Estimated cost: ${formatCost(run.estimatedCostUsd)}`}
                       >
                         {formatCost(run.estimatedCostUsd)}
                       </span>
                     )}
                     {run.estimatedCostUsd != null && run.estimatedCostUsd > 1.0 && (
-                      <span
-                        style={{
-                          background: '#fef3c7',
-                          color: '#92400e',
-                          fontSize: 9,
-                          fontWeight: 700,
-                          padding: '1px 4px',
-                          borderRadius: 3,
-                          textTransform: 'uppercase',
-                        }}
-                      >
-                        High Cost
-                      </span>
+                      <StatusPill state="warning" label="High Cost" size="sm" />
                     )}
-                    <span style={{ marginLeft: 'auto' }}>{triggerLabel(run)}</span>
-                  </div>
+                    <span className="ml-auto">{triggerLabel(run)}</span>
+                  </Inline>
                   {run.error && (
-                    <div
-                      style={{
-                        marginTop: 4,
-                        fontSize: 11,
-                        color: colors.state.failed,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
+                    <div className="mt-1 overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-danger-fg">
                       {run.error.message}
                     </div>
                   )}
@@ -1117,21 +720,11 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
 // Detail row helper
 // ---------------------------------------------------------------------------
 
-function DetailRow({ label, children }: { label: string; children: React.ReactNode }) {
+function DetailRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
-      <span
-        style={{
-          fontSize: 11,
-          fontWeight: 600,
-          color: colors.textTertiary,
-          minWidth: 80,
-          textTransform: 'uppercase',
-        }}
-      >
-        {label}
-      </span>
-      <span style={{ fontSize: 13, color: colors.textPrimary }}>{children}</span>
-    </div>
+    <Inline align="baseline" gap="sm">
+      <SectionLabel className="min-w-[80px] normal-case tracking-normal text-[11px]">{label}</SectionLabel>
+      <span className="text-[13px] text-text-primary">{children}</span>
+    </Inline>
   );
 }
