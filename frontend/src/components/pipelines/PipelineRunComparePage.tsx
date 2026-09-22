@@ -14,6 +14,7 @@
 import { useMemo } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
 import {
+  Button,
   Chip,
   Disclosure,
   EmptyState,
@@ -424,13 +425,14 @@ export default function PipelineRunComparePage() {
     <div className="flex flex-col gap-4 p-6 text-text-primary" data-testid="run-compare">
       {/* ── Breadcrumb ──────────────────────────────────────────────── */}
       <Inline align="center" gap="md">
-        <button
+        <Button
           type="button"
+          variant="link"
           onClick={() => navigate(`/pipelines/${pipelineId}/runs`)}
-          className="cursor-pointer border-none bg-transparent p-0 text-[13px] text-primary"
+          className="h-auto p-0 text-[13px]"
         >
           ← {def.name}
-        </button>
+        </Button>
         <span className="text-text-tertiary">/</span>
         <span className="text-lg font-bold text-text-primary">Compare runs</span>
         <span
