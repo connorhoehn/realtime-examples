@@ -365,3 +365,133 @@ body {
   height: var(--text-cursor-sel-height, 18px);
   background: color-mix(in srgb, var(--text-cursor-sel-color, var(--color-info)) 25%, transparent);
 }
+
+/* ===========================================================================
+   ReactionsOverlay — ephemeral emoji burst animations
+
+   Each reaction's spawn point (x/y percent) is the one genuinely dynamic
+   value — a random position picked per reaction — so it flows through the
+   --reaction-x/--reaction-y custom properties, consumed here, rather than a
+   style={{}} literal. Which of the 12 per-emoji animations plays is NOT
+   dynamic in that sense: it's a lookup into a fixed, finite set, so it's a
+   plain per-emoji class chosen in JS (see EMOJI_ANIMATION_CLASS in
+   ReactionsOverlay.tsx), not a custom property either.
+   =========================================================================== */
+.reactions-overlay {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.reaction-emoji {
+  position: absolute;
+  left: var(--reaction-x, 50%);
+  top: var(--reaction-y, 50%);
+  font-size: 2rem;
+  user-select: none;
+}
+
+@keyframes reaction-fade-up {
+  0%   { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-60px); }
+}
+
+@keyframes reaction-heart {
+  0%   { opacity: 1; transform: scale(1); }
+  50%  { opacity: 1; transform: scale(1.4); }
+  100% { opacity: 0; transform: scale(0.8) translateY(-80px); }
+}
+
+@keyframes reaction-laugh {
+  0%   { opacity: 1; transform: translateX(0) translateY(0); }
+  20%  { transform: translateX(10px) translateY(-14px); }
+  40%  { transform: translateX(-10px) translateY(-28px); }
+  60%  { transform: translateX(10px) translateY(-42px); }
+  80%  { transform: translateX(-10px) translateY(-56px); }
+  100% { opacity: 0; transform: translateX(0) translateY(-70px); }
+}
+
+@keyframes reaction-thumbsup {
+  0%   { opacity: 1; transform: translateX(0) translateY(0); }
+  100% { opacity: 0; transform: translateX(30px) translateY(-70px); }
+}
+
+@keyframes reaction-thumbsdown {
+  0%   { opacity: 1; transform: translateX(0) translateY(0); }
+  60%  { opacity: 1; transform: translateX(-30px) translateY(20px); }
+  100% { opacity: 0; transform: translateX(-30px) translateY(20px); }
+}
+
+@keyframes reaction-wow {
+  0%   { opacity: 1; transform: scale(1) translateY(0); }
+  30%  { opacity: 1; transform: scale(2) translateY(-20px); }
+  60%  { opacity: 1; transform: scale(1) translateY(-40px); }
+  100% { opacity: 0; transform: scale(0.8) translateY(-60px); }
+}
+
+@keyframes reaction-cry {
+  0%   { opacity: 1; transform: translateY(0); }
+  30%  { opacity: 1; transform: translateY(30px); }
+  100% { opacity: 0; transform: translateY(-40px); }
+}
+
+@keyframes reaction-angry {
+  0%   { opacity: 1; transform: translateX(0) translateY(0); }
+  10%  { transform: translateX(8px) translateY(-5px); }
+  20%  { transform: translateX(-8px) translateY(-10px); }
+  30%  { transform: translateX(8px) translateY(-15px); }
+  40%  { transform: translateX(-8px) translateY(-20px); }
+  50%  { transform: translateX(8px) translateY(-25px); }
+  60%  { transform: translateX(-8px) translateY(-30px); }
+  100% { opacity: 0; transform: translateX(0) translateY(-50px); }
+}
+
+@keyframes reaction-party {
+  0%   { opacity: 1; transform: rotate(0deg) translateY(0); }
+  50%  { opacity: 1; transform: rotate(180deg) translateY(-40px); }
+  100% { opacity: 0; transform: rotate(360deg) translateY(-80px); }
+}
+
+@keyframes reaction-fire {
+  0%   { opacity: 1; transform: scale(1) translateY(0); }
+  20%  { transform: scale(1.2) translateY(-14px); }
+  40%  { transform: scale(0.9) translateY(-28px); }
+  60%  { transform: scale(1.2) translateY(-42px); }
+  80%  { transform: scale(0.9) translateY(-56px); }
+  100% { opacity: 0; transform: scale(1) translateY(-70px); }
+}
+
+@keyframes reaction-lightning {
+  0%   { opacity: 1; transform: translateY(0); }
+  15%  { opacity: 0.1; }
+  30%  { opacity: 1; }
+  45%  { opacity: 0.1; }
+  60%  { opacity: 1; transform: translateY(-30px); }
+  100% { opacity: 0; transform: translateY(-60px); }
+}
+
+@keyframes reaction-hundred {
+  0%   { opacity: 1; transform: rotate(0deg) scale(1); }
+  50%  { opacity: 1; transform: rotate(360deg) scale(1.5); }
+  100% { opacity: 0; transform: rotate(720deg) scale(0); }
+}
+
+@keyframes reaction-rocket {
+  0%   { opacity: 1; transform: translateX(0) translateY(0); }
+  100% { opacity: 0; transform: translateX(-20px) translateY(-120px); }
+}
+
+.reaction-anim-fade-up  { animation: reaction-fade-up 2.5s ease-out forwards; }
+.reaction-anim-heart    { animation: reaction-heart 2.5s ease-out forwards; }
+.reaction-anim-laugh    { animation: reaction-laugh 2.5s ease-out forwards; }
+.reaction-anim-thumbsup { animation: reaction-thumbsup 2.5s ease-out forwards; }
+.reaction-anim-thumbsdown { animation: reaction-thumbsdown 2.5s ease-out forwards; }
+.reaction-anim-wow      { animation: reaction-wow 2.5s ease-out forwards; }
+.reaction-anim-cry      { animation: reaction-cry 2.5s ease-out forwards; }
+.reaction-anim-angry    { animation: reaction-angry 1.8s ease-out forwards; }
+.reaction-anim-party    { animation: reaction-party 2.5s ease-out forwards; }
+.reaction-anim-fire     { animation: reaction-fire 2.5s ease-out forwards; }
+.reaction-anim-lightning { animation: reaction-lightning 1.5s ease-out forwards; }
+.reaction-anim-hundred  { animation: reaction-hundred 2.0s ease-out forwards; }
+.reaction-anim-rocket   { animation: reaction-rocket 2.0s ease-out forwards; }
