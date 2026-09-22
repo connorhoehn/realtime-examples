@@ -17,8 +17,6 @@ import {
   useState,
 } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router';
-import { clsx, type ClassValue } from 'clsx';
-import { twMerge } from 'tailwind-merge';
 import {
   Button,
   Checkbox,
@@ -31,6 +29,8 @@ import {
   Stack,
   StatusPill,
   type StatusPillState,
+  Tabs,
+  type TabItem,
 } from '@connorhoehn/ui-components';
 
 import {
@@ -66,17 +66,6 @@ import {
 } from '@connorhoehn/ui-components/pipelines';
 
 // ---------------------------------------------------------------------------
-// Local `cn` — matches the pattern PipelineRunDiff.tsx / PipelineRunsPanel.tsx
-// established: no shared classname-merge util in this file, so `clsx` +
-// `tailwind-merge` (already direct deps, ui-components uses the same pair
-// internally).
-// ---------------------------------------------------------------------------
-
-function cn(...inputs: ClassValue[]) {
-  return twMerge(clsx(inputs));
-}
-
-// ---------------------------------------------------------------------------
 // Frame class strings — the ex-`pageStyle` / `topBarStyle` CSSProperties
 // consts, now Tailwind token classes. Used by both the missing-run fallback
 // and the main render below.
@@ -86,6 +75,12 @@ const PAGE_FRAME_CLASS =
   'flex h-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface-inset text-text-primary';
 const TOP_BAR_CLASS =
   'relative z-[5] flex h-11 shrink-0 items-center gap-2.5 border-b border-border bg-surface px-3';
+
+/** Hoisted so <Tabs> gets a stable `items` identity across renders. */
+const TAB_ITEMS: TabItem[] = [
+  { id: 'steps', label: 'Steps' },
+  { id: 'log', label: 'Executor Log' },
+];
 
 /** Maps a run status onto <StatusPill>'s fixed state vocabulary + label,
  *  mirroring PipelineRunsPanel.tsx's statusPillInfo. */
@@ -700,45 +695,24 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             </div>
           )}
 
-          {/* hub#2225: Tab bar — Steps timeline vs Executor Log audit trail.
-              Hand-rolled rather than <Tabs>: e2e specs (pipeline-failure,
-              pipeline-execution-log, pipeline-mega, pipelines) assert on
-              `run-replay-tab-steps` / `run-replay-tab-log` data-testids and
-              `aria-selected`, and <Tabs> exposes neither a per-item testid
-              nor a ref to attach one — it only accepts item id/label/icon/
-              badge/disabled. Classes below mirror <Tabs variant="underline">
-              exactly (see Tabs.tsx's variantItemClasses). */}
-          <div
-            role="tablist"
-            aria-label="Run detail view"
-            className="mb-3 flex gap-1 border-b border-border"
-            data-testid="run-replay-tabs"
-          >
-            {([
-              { id: 'steps' as const, label: 'Steps' },
-              { id: 'log' as const, label: 'Executor Log' },
-            ]).map((tab) => {
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveTab(tab.id)}
-                  data-testid={`run-replay-tab-${tab.id}`}
-                  className={cn(
-                    '-mb-px cursor-pointer rounded-none border-x-0 border-t-0 border-b-2 bg-transparent px-3.5 py-1.5 font-[inherit] text-[13px] font-semibold transition-colors',
-                    active
-                      ? 'border-primary text-text-primary'
-                      : 'border-transparent text-text-tertiary hover:text-text-primary',
-                  )}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </div>
+          {/* hub#2225: Steps timeline vs Executor Log audit trail. `Tabs`
+              (ui-components 2.350.0) grew `getItemTestId`, so the e2e specs'
+              `run-replay-tab-steps` / `run-replay-tab-log` ids and
+              `aria-selected` survive the switch off the hand-rolled bar. The
+              `run-replay-tabs` id stays on the wrapper because `Tabs` puts
+              `role="tablist"` on its own root and takes no container testid;
+              `className="flex"` restores the full-width bottom rule the
+              variant's `inline-flex` would shrink to the labels. */}
+          <Stack className="mb-3" data-testid="run-replay-tabs">
+            <Tabs
+              items={TAB_ITEMS}
+              value={activeTab}
+              onValueChange={(id) => setActiveTab(id as 'steps' | 'log')}
+              aria-label="Run detail view"
+              className="flex"
+              getItemTestId={(item) => `run-replay-tab-${item.id}`}
+            />
+          </Stack>
 
           {activeTab === 'steps' ? (
             /* Threaded step list with fork nesting. The services provider is
