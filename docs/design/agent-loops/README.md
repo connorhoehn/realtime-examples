@@ -450,6 +450,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   concurrent agent's finished file was swept into another agent's commit (content verified, attribution mixed). Later
   rounds stage by path and commit immediately; a per-agent worktree is the durable fix.
 
+- **Loop `ccdd649b` pass 9 (13:05):** inline styles down to 552 (from 1,155); all four Active Now panes render on the
+  2.349.0 pin with `PROBLEMS []`. Next targets after the in-flight files: `BigBrotherPanel.tsx` (19),
+  `dev/SimulatorPanel.tsx` (18), `CanvasCursorBoard.tsx` (18), `PipelineRunsPage.tsx` (17), `nodes/llm/LLMConfig.tsx` (17).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -511,7 +515,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
-29. Legacy pages carry 730 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
+29. Legacy pages carry 552 inline styles (was 1,155) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
     no-hand-rolling rule — migrating file by file: `PipelineRunsPanel.tsx` (`5d465595`), `PipelineRunDiff.tsx`
     (`ee91414c`), `ContextInspector.tsx` (`5c47d3c5`), `PipelineRunComparePage.tsx` (`77e4e495`) done;
     `PipelineEditorPage.tsx` (`440e5467`), `ReviewMode.tsx` (`2a43e3a9`), `ReaderSectionCard.tsx` (`3bce8b72`) done;
