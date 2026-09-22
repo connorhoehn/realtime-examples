@@ -293,6 +293,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   (`members: 6, kinds ['run','terminal']`); still no `document` node and zero `work-graph.document` outbox publishes on
   the pod — the deck's lifecycle emit is not firing on the live path (item 19 reopened; with the projection agent).
 
+- **Loop `ccdd649b` pass 5 (05:15, library side):** `ChatLabShell`, `ChatColumnBackdrop`, `WorkComputePane`,
+  `PresentationEditor`, `ParticlesBackground`, `RippleGridBackground` carry zero inline styles; the one `style={{` in
+  `RisingParticles` sets the generated star-field `box-shadow`/duration as CSS custom properties (allowlisted with its
+  reason in the library's static-style check, per BRIEF §9).
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
