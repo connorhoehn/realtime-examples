@@ -147,8 +147,7 @@ export function MeetingOutputCard({
             <>
               <PresenceAvatars users={users} maxVisible={6} size={22} />
               <Text className="text-[11px] text-text-secondary" data-testid={`${testId}-attendees`}>
-                {output.attendeeCount} attendee{output.attendeeCount === 1 ? '' : 's'}
-                {output.team ? ` · ${output.team.name}` : ''}
+                {`${output.attendeeCount} attendee${output.attendeeCount === 1 ? '' : 's'}${output.team ? ` · ${output.team.name}` : ''}`}
               </Text>
             </>
           ) : (

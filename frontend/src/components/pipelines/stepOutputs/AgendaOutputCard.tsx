@@ -142,9 +142,7 @@ export function AgendaOutputCard({
           </Prose>
         ) : (
           <Text className="text-[11px] leading-[1.5] text-text-secondary" data-testid={`${testId}-no-excerpt`}>
-            The agenda was drafted into the run&apos;s context rather than pinned on the step, so its
-            wording lives on the page. Open it to read the {output.itemCount} item
-            {output.itemCount === 1 ? '' : 's'}.
+            {`The agenda was drafted into the run's context rather than pinned on the step, so its wording lives on the page. Open it to read the ${output.itemCount} item${output.itemCount === 1 ? '' : 's'}.`}
           </Text>
         )}
 

@@ -609,6 +609,16 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     tab wrapper), `ProgressBar completeTone` + label slot (checklist), round tone `Checkbox` (tasks reader), compact
     `EmptyState`. Adoption pass after the pin: TaskItemRow, TasksReaderRenderer, ChecklistReaderRenderer,
     ApprovalConfig, PipelineRunReplayPage.
+47. Deck/meeting/agenda were first-class on the server and invisible in the editor: `nodes/index.ts` had no rows for
+    them, so `rfTypeFor` mapped all three onto `ServerStepNode` — a bare kind string on the canvas, "kind + retries"
+    in the config rail, and raw JSON as the only record of what a run produced. Closed (`683528fc`, `0ce39d7b`,
+    `e0d5b0e2`): node data + step-output types mirroring the handlers (the brief drifts — it says `pptxBytes` for
+    `pptxSizeBytes` and names the kinds `meeting`/`agenda`, not `meeting:create`/`agenda:write`), config panels with
+    the real fallback-path pills, local `BaseNode` faces, and a "What this run produced" section on the replay page:
+    the deck card is `PresentationView` + `useSlidePreviews` (real SVGs, `‹ n of 4 ›`, revision chip, Download .pptx),
+    the meeting card carries "Time proposed" + "No calendar", the agenda card flags `written: 'row-only'`. Verified
+    live on run `4ff03bd4`. Two gaps left: `agenda:write` emits `itemCount` but not `items[]`, so the excerpt reads the
+    node's pinned agenda; and no route opens a room by slug, so the meeting card draws no button.
 46. Live browser pass on the presentation route (loop 72b7b81c, ~04:45, run as frank = viewer): the read-only view,
     revision toggle and `.pptx` download (v2, 127,912 bytes) work; the artifact cards show real slide thumbnails and
     revision chips. Real findings: (a) `/social/recordings` crashes (`reading 'length'` inside ui-components' video

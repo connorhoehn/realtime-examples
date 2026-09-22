@@ -208,13 +208,14 @@ export function DeckOutputCard({
           data-testid={`${testId}-view`}
         />
 
-        {/* The deck says what it could not do, in its own words. */}
+        {/* The deck says what it could not do, in its own words.
+            One interpolated string, not a sentence assembled from elements:
+            `Text` renders a flex row, and a whitespace-only child between two
+            flex items is an anonymous flex item the spec drops — which is how
+            this line first shipped reading "a revision ofFixture agenda". */}
         {output.displacedDocument && (
           <Text className="text-[11px] leading-[1.5] text-text-secondary" data-testid={`${testId}-displaced`}>
-            Filed as a new presentation rather than a revision of{' '}
-            <span className="font-medium">{output.displacedDocument.title}</span>, which is a{' '}
-            {output.displacedDocument.type}.
-            {output.citesDisplacedDocument ? ' The deck still cites it.' : ''}
+            {`Filed as a new presentation rather than a revision of ${output.displacedDocument.title}, which is a ${output.displacedDocument.type}.${output.citesDisplacedDocument ? ' The deck still cites it.' : ''}`}
           </Text>
         )}
         {output.notices?.map((line) => (
