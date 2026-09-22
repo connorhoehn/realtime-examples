@@ -656,10 +656,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the canvas already refits on resize. 2.352.0 item 13: fit ignores the floor (floor applies to user zoom only) and
     the accessible-list affordance surfaces when the fitted zoom is unreadable. The check now presses Fit graph before
     each click (`70eb2b3e`); until the library lands, only the terminal pane click succeeds and `PROBLEMS []` holds.
-48. Reader/Review pages are the library's generic `ReaderMode`/`AckMode`, which render each section's rich-text
-    fragment — the app's per-section-type READ renderers (`renderers/*ReaderRenderer`) are never reached through
-    navigation, so custom sections (checklist, decisions, file-upload, diagram) show raw in reader mode. Being traced:
-    wire the registry through a `ReaderMode` renderer prop if one exists, else a 2.352.x library item.
+48. ~~Reader/Review never reached the per-section-type read renderers~~ — closed (`2c51bb02`). The premise was
+    half wrong: Reader/Review are host-authored pages, not the library's composites; the gap was that
+    `ReaderSectionCard` and `ReviewMode` always rendered the Y.js fragment through a raw editor and never called
+    `getRenderer(type, 'reader'|'ack')` although the registry had those variants. They do now (fallback unchanged
+    for plain rich text); verified live on the audit document in `?mode=reader`.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
