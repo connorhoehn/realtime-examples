@@ -31,6 +31,7 @@ import {
   IconButton,
   InlineMenu,
   Inline,
+  Input,
   Modal,
   SectionLabel,
   Stack,
@@ -38,6 +39,7 @@ import {
   type StatusPillState,
   Tabs,
   type TabItem,
+  Textarea,
 } from '@connorhoehn/ui-components';
 
 import {
@@ -1242,7 +1244,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
         />
 
         {nameEditing ? (
-          <input
+          <Input
             ref={nameInputRef}
             value={nameDraft}
             onChange={(e) => setNameDraft(e.target.value)}
@@ -1254,7 +1256,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 setNameEditing(false);
               }
             }}
-            className="w-[260px] rounded-md border border-border-field bg-surface px-2 py-1 font-[inherit] text-sm font-bold text-text-primary outline-none"
+            className="w-[260px] font-bold"
             data-testid="pipeline-name-input"
           />
         ) : (
@@ -1983,10 +1985,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
                 className="flex flex-col gap-1 text-xs"
               >
                 <span className="font-medium text-text-primary">{spec.key}</span>
-                <textarea
+                <Textarea
                   data-autofocus={idx === 0 ? true : undefined}
                   rows={3}
-                  className="resize-y rounded-md border border-border px-2 py-1.5 font-[inherit] text-xs"
+                  className="resize-y text-xs"
                   value={textVal}
                   onChange={(e) =>
                     setTriggerInputValues((prev) => ({ ...prev, [spec.key]: e.target.value }))
