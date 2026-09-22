@@ -6,7 +6,7 @@ import { makeCtx, makeDeps } from './fixtures';
 describe('buildAppChatCommands', () => {
   it('registers the whole vocabulary, documents first, the call and the agent loop last', () => {
     const triggers = buildAppChatCommands(makeDeps().deps).map((c) => c.trigger);
-    expect(triggers).toEqual(['/doc', '/open', '/create', '/share', '/transform', '/summarize', '/diagram', '/call', '/agent']);
+    expect(triggers).toEqual(['/doc', '/open', '/create', '/share', '/transform', '/summarize', '/diagram', '/deck', '/call', '/agent']);
   });
 
   it('drops every document command where the host ships chat without documents', () => {
@@ -46,7 +46,7 @@ describe('buildAppChatCommands', () => {
     const search: ChatCommand = { trigger: '/search', label: 'Find people', run: async () => ({ kind: 'none' }) };
     const myDoc: ChatCommand = { trigger: '/DOC', label: 'Their doc', run: async () => ({ kind: 'none' }) };
     const merged = mergeChatCommands(buildAppChatCommands(makeDeps().deps), [search, myDoc]);
-    expect(merged.map((c) => c.trigger)).toEqual(['/DOC', '/open', '/create', '/share', '/transform', '/summarize', '/diagram', '/call', '/agent', '/search']);
+    expect(merged.map((c) => c.trigger)).toEqual(['/DOC', '/open', '/create', '/share', '/transform', '/summarize', '/diagram', '/deck', '/call', '/agent', '/search']);
     expect(merged[0]!.label).toBe('Their doc');
   });
 });

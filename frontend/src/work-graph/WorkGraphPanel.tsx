@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import { WorkActivityHeader, WorkGraph, WorkNodePane } from '@connorhoehn/ui-components/graph';
-import { ImageLightbox, useToastOptional } from '@connorhoehn/ui-components';
+import { ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
 import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
@@ -105,6 +105,9 @@ function WorkGraphPanelBody({
   const openNode = useCallback((nodeId: string) => {
     openRef.current?.({ kind: 'node', id: nodeId });
   }, []);
+  // What the last refused open said, shown in the panel because the toast
+  // provider is not always above this component.
+  const [openError, setOpenError] = useState<string | null>(null);
   const previewRef = useRef<((nodeId: string, revisionId: string, anchorId?: string) => void) | null>(null);
   // "Open larger preview" stays in this app and on this page: the same
   // authorized bytes the pane is already showing, in the shell's own image
@@ -146,24 +149,41 @@ function WorkGraphPanelBody({
     };
   }, [graphApi, parsed.personId, parsed.day, parsed.timezone]);
 
-  // Every revision the snapshot disclosed a preview for. Resolved once per
-  // handle and held only while this scope is on screen.
+  // Every revision's COVER, and the slides of the ONE revision on screen.
+  //
+  // The revision's own handle is the cover; each slide or page has its own
+  // beneath it, `<revisionHandle>.<anchorId>`, which the platform serves per
+  // slide — that is what lets a reader paging through a deck look at the page
+  // they are on rather than at its cover.
+  //
+  // Only the open revision's slides are fetched, and that is not an
+  // optimisation for its own sake: every handle is a separate authorized
+  // request, so a four-attempt deck meant thirty-two of them before the first
+  // slide could appear, and for several seconds the pane showed the renderer's
+  // bare "Preview unavailable" while thirty of those were for revisions nobody
+  // was looking at.
+  const openRevisionId = stored.selection?.kind === 'node' ? stored.selection.revisionId : undefined;
   const previewHandles = useMemo(
-    () => (graph.graph.activity?.details ?? [])
-      .flatMap((detail) => detail.artifact?.revisions ?? [])
-      // The revision's own handle is the COVER; each slide or page has its own
-      // beneath it, `<revisionHandle>.<anchorId>`, which the platform serves
-      // per slide. Both are collected here so a reader paging through a deck
-      // is looking at the page they are on rather than at its cover.
-      .flatMap((revision) => (revision.previewHandle
-        ? [
+    () => (graph.graph.activity?.details ?? []).flatMap((detail) => {
+      const revisions = detail.artifact?.revisions ?? [];
+      return revisions.flatMap((revision, index) => {
+        if (!revision.previewHandle) return [];
+        // Per artifact, not across all of them: absent a pick, each deck opens
+        // on its own newest revision.
+        const isOpen = openRevisionId
+          ? revision.id === openRevisionId
+          : index === revisions.length - 1;
+        return [
           revision.previewHandle,
-          ...(revision.anchors ?? [])
-            .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
-            .map((anchor) => `${revision.previewHandle}.${anchor.id}`),
-        ]
-        : [])),
-    [graph.graph.activity],
+          ...(isOpen
+            ? (revision.anchors ?? [])
+              .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
+              .map((anchor) => `${revision.previewHandle}.${anchor.id}`)
+            : []),
+        ];
+      });
+    }),
+    [graph.graph.activity, openRevisionId],
   );
   const previewScope = useMemo(
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
@@ -278,12 +298,18 @@ function WorkGraphPanelBody({
 
   // A refused or failed open used to be an unhandled rejection: nothing moved,
   // nothing was said, and the reader was left clicking a dead button.
+  //
+  // The toast is OPTIONAL — this panel is mounted outside the app's
+  // ToastProvider on the standalone route, and was there too beside the chat —
+  // so the message also lands in the panel itself. "Open presentation" on an
+  // artifact whose node the server cannot locate is exactly this case, and it
+  // was silent: the exchange answered 404 and nothing on screen changed.
   openRef.current = (selection) => {
+    setOpenError(null);
     void open(selection).catch((error: unknown) => {
-      toastApi?.toast(
-        error instanceof Error && error.message ? error.message : 'That could not be opened.',
-        { type: 'error' },
-      );
+      const message = error instanceof Error && error.message ? error.message : 'That could not be opened.';
+      setOpenError(message);
+      toastApi?.toast(message, { type: 'error' });
     });
   };
 
@@ -518,7 +544,9 @@ function WorkGraphPanelBody({
       selection={stored.selection}
       onSelectionChange={select}
       onClose={() => select(null)}
-      onOpen={(selection) => { void open(selection); }}
+      // Through the ref, which catches: calling `open` directly here left a
+      // refused exchange as an unhandled rejection and a dead button.
+      onOpen={(selection) => openRef.current?.(selection)}
       onReference={reference}
       className={paneAsColumn
         ? 'w-[340px] shrink-0 border-l border-border'
@@ -547,6 +575,11 @@ function WorkGraphPanelBody({
         viewNote={panelView === 'lab' ? labViewNote(fleet.loops) : activityViewNote}
         data-testid="work-activity-header"
       />
+      {openError && (
+        <InlineAlert tone="error" onDismiss={() => setOpenError(null)} className="mx-3 mt-2" data-testid="work-graph-open-error">
+          {openError}
+        </InlineAlert>
+      )}
       <div ref={body} className="relative flex min-h-0 flex-1">
       {panelView === 'lab' ? (
         <ComputerLabView
@@ -582,7 +615,9 @@ function WorkGraphPanelBody({
         className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}
-        onOpen={(selection) => { void open(selection); }}
+        // Through the ref, which catches: calling `open` directly here left a
+      // refused exchange as an unhandled rejection and a dead button.
+      onOpen={(selection) => openRef.current?.(selection)}
         onReference={reference}
         onRequestCollaboration={(selection, capability) => { void requestCollaboration(selection, capability); }}
       />

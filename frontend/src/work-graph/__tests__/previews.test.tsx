@@ -76,13 +76,15 @@ describe('resolving authorized revision previews', () => {
     ));
   });
 
-  it('shows nothing at all when a preview is unavailable', async () => {
+  it('draws no picture when a preview is unavailable, and says why instead', async () => {
     const api = { fetchPreview: vi.fn().mockRejectedValue(new Error('unavailable')) };
     render(<Harness handles={['deck.v1']} scope={scope} api={api} />);
     await waitFor(() => expect(api.fetchPreview).toHaveBeenCalled());
     // No broken-image glyph and no grey rectangle: an absent deck looks absent.
     expect(screen.queryByTestId('work-artifact-preview')).not.toBeInTheDocument();
     expect(screen.queryByRole('img')).not.toBeInTheDocument();
-    expect(screen.getByTestId('out').textContent).toBe('');
+    // But the reader is told, because the renderer's own fallback is a bare
+    // "Preview unavailable" that reads the same as a slow network.
+    expect(await screen.findByTestId('work-artifact-preview-absent')).toHaveTextContent(/no longer stored/i);
   });
 });
