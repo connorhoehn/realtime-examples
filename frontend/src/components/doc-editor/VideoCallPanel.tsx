@@ -2,7 +2,7 @@
 //
 // Side panel for video calling within the document editor.
 // Backend: live-video-streaming via @connorhoehn/lvs-react WHIP/WHEP hooks.
-// UI: ui-components video primitives (VideoGrid / StreamVideo / CallControls).
+// UI: ui-components video primitives (HangoutLayout / StreamVideo / CallControls).
 //
 // THEMING: the panel scopes itself with `data-theme="dark"`. Call chrome is
 // dark by convention even in a light document, and ui-components 2.105.0
@@ -12,12 +12,26 @@
 // (#111827 / #374151 / #9ca3af …), which drifted from the design system
 // and could not follow it.
 //
-// CLASS CONSTRAINT: this app has NO Tailwind build — it gets only
-// ui-components' precompiled CSS, so a class absent from that file renders
-// NOTHING. Every utility here was verified present in
-// node_modules/@connorhoehn/ui-components/dist/ui-components.css. Arbitrary
-// values (text-[11px]) are dead by construction; the few exact sizes that
-// matter stay as inline styles rather than becoming silent no-ops.
+// TILES: `HangoutLayout` (ui-components' Meet/Teams-style tile composite)
+// replaces the former hand-rolled `ScreenShareTile` + `VideoGrid` pairing.
+// It is purely presentational — same as `VideoGrid` before it, it just
+// takes pre-rendered `videoElement`/`screenElement` nodes — so the lvs-react
+// session backend (`SessionMember[]`) is untouched; only the tile
+// compositing moved into the composite. When any participant supplies a
+// `screenElement`, HangoutLayout auto-flips to spotlight mode and promotes
+// it to the main slot while the sharer's camera stays in the filmstrip,
+// which is what the old manual PIP-in-screen-tile logic was doing by hand.
+// `WrappedLVSHangoutLayout` (`@connorhoehn/ui-components/integrations/
+// realtime-modules`) was considered and rejected: it drives
+// `useLVSHangout` from `@connorhoehn/realtime-modules/client/video`, a
+// different LVS integration than the `@connorhoehn/lvs-react` session this
+// panel is deliberately pinned to (see the vite.config.ts header comment on
+// the two divergent LVS paths) — adopting it would swap the call backend,
+// not just the styling.
+//
+// Tailwind v4 runs a real build here (`@tailwindcss/vite`, see
+// vite.config.ts) — arbitrary-value utilities compile fine — so the
+// remaining inline styles are gone in favour of token classes.
 
 import { useCallback, useState, useMemo, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../../types/document';
@@ -28,11 +42,11 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import {
-  VideoGrid,
+  HangoutLayout,
   CallControls,
   StreamVideo,
   useActiveSpeaker,
-  type Participant as VideoGridParticipant,
+  type HangoutLayoutParticipant,
 } from '@connorhoehn/ui-components/video';
 import { Button, IconButton } from '@connorhoehn/ui-components';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
@@ -52,65 +66,41 @@ interface VideoCallPanelProps {
   onCallEnd?: () => void;
 }
 
-function ScreenShareTile({ stream, userId, cameraStream, isLocal }: {
-  stream: MediaStream;
-  userId: string;
-  cameraStream?: MediaStream;
-  isLocal: boolean;
-}) {
-  return (
-    <div
-      className="relative overflow-hidden rounded-lg bg-black"
-      style={{ aspectRatio: '16 / 9', border: '2px solid var(--color-info)' }}
-    >
-      {/* Screen content is letterboxed, not cropped — `object-contain` keeps
-          shared slides/code readable where object-cover would clip them. */}
-      <StreamVideo stream={stream} muted className="h-full w-full object-contain" />
-      {isLocal && cameraStream && (
-        <div
-          className="absolute overflow-hidden rounded-lg"
-          style={{
-            bottom: 8,
-            right: 8,
-            width: 144,
-            aspectRatio: '16 / 9',
-            border: '2px solid color-mix(in srgb, var(--color-text-primary) 30%, transparent)',
-          }}
-        >
-          <StreamVideo stream={cameraStream} muted />
-        </div>
-      )}
-      <div
-        className="absolute text-xs"
-        style={{
-          bottom: 6,
-          left: 6,
-          padding: '3px 8px',
-          borderRadius: 999,
-          background: 'color-mix(in srgb, var(--color-info) 80%, transparent)',
-          color: 'var(--color-text-inverse)',
-        }}
-      >
-        {userId}'s screen
-      </div>
-    </div>
-  );
-}
+/** Split the flat lvs-react member list into HangoutLayout's local/remote
+ *  shape, wiring each member's camera (and screen, if sharing) stream into
+ *  pre-rendered `videoElement`/`screenElement` nodes. HangoutLayout uses
+ *  `screenElement` to auto-promote a share into the spotlight slot — no
+ *  manual PIP compositing needed here any more. */
+function toHangoutParticipants(members: SessionMember[]): {
+  localParticipant: HangoutLayoutParticipant | null;
+  remoteParticipants: HangoutLayoutParticipant[];
+} {
+  let localParticipant: HangoutLayoutParticipant | null = null;
+  const remoteParticipants: HangoutLayoutParticipant[] = [];
 
-function toGridParticipants(
-  members: SessionMember[],
-  activeSpeakerId: string | null,
-): VideoGridParticipant[] {
-  return members.map(m => ({
-    id: m.participantId,
-    displayName: m.displayName || m.userId || m.participantId,
-    isLocal: m.isSelf,
-    isSpeaking: m.participantId === activeSpeakerId,
-    videoElement: m.streams[0] ? (
-      // Local video must stay muted or the user hears themselves.
-      <StreamVideo stream={m.streams[0]} muted={m.isSelf} />
-    ) : undefined,
-  }));
+  for (const m of members) {
+    const participant: HangoutLayoutParticipant = {
+      id: m.participantId,
+      displayName: m.displayName || m.userId || m.participantId,
+      isLocal: m.isSelf,
+      videoElement: m.streams[0] ? (
+        // Local video must stay muted or the user hears themselves.
+        <StreamVideo stream={m.streams[0]} muted={m.isSelf} />
+      ) : undefined,
+      screenElement: m.screenStream ? (
+        // Screen content is letterboxed, not cropped — `object-contain`
+        // keeps shared slides/code readable where object-cover would clip.
+        <StreamVideo stream={m.screenStream} muted className="h-full w-full object-contain" />
+      ) : undefined,
+    };
+    if (m.isSelf) {
+      localParticipant = participant;
+    } else {
+      remoteParticipants.push(participant);
+    }
+  }
+
+  return { localParticipant, remoteParticipants };
 }
 
 /** Centred status/CTA block — the panel's four non-call states share it. */
@@ -140,12 +130,10 @@ function ActiveCallView({ onEndCall }: {
   const [isCameraOff, setIsCameraOff] = useState(false);
   const [showControls, setShowControls] = useState(false);
 
-  const gridParticipants = useMemo(
-    () => toGridParticipants(members, activeSpeakerId),
-    [members, activeSpeakerId],
+  const { localParticipant, remoteParticipants } = useMemo(
+    () => toHangoutParticipants(members),
+    [members],
   );
-
-  const screenSharer = members.find(m => Boolean(m.screenStream));
 
   const handleEndCall = () => {
     leave();
@@ -171,19 +159,12 @@ function ActiveCallView({ onEndCall }: {
       onMouseEnter={() => setShowControls(true)}
       onMouseLeave={() => setShowControls(false)}
     >
-      {screenSharer?.screenStream && (
-        <div className="p-2" style={{ paddingBottom: 0 }}>
-          <ScreenShareTile
-            stream={screenSharer.screenStream}
-            userId={screenSharer.displayName || screenSharer.userId || screenSharer.participantId}
-            cameraStream={screenSharer.streams[0]}
-            isLocal={screenSharer.isSelf}
-          />
-        </div>
-      )}
-
       <div className="p-2">
-        <VideoGrid participants={gridParticipants} />
+        <HangoutLayout
+          participants={remoteParticipants}
+          localParticipant={localParticipant}
+          activeSpeakerId={activeSpeakerId}
+        />
       </div>
 
       {/* Controls fade in on hover. They stay MOUNTED and focusable while
@@ -204,7 +185,7 @@ function ActiveCallView({ onEndCall }: {
         />
       </div>
 
-      <div className="text-center text-xs text-text-tertiary" style={{ padding: '2px 0 4px' }}>
+      <div className="pt-0.5 pb-1 text-center text-xs text-text-tertiary">
         {members.length} in call
       </div>
     </div>
@@ -321,8 +302,8 @@ export default function VideoCallPanel({
 
       <div>
         {callState === 'active' && stageToken && participantId && callUserId && (
-          // Mount the shared LVS session ONCE at this boundary so the grid,
-          // screen-share tile, and controls all read the same session.
+          // Mount the shared LVS session ONCE at this boundary so the tile
+          // layout and controls all read the same session.
           // transformVideoTrack: the shared media-effects engine processes
           // the outgoing camera here too, so a filter chosen in the hangout
           // overlay also applies to doc-editor calls. Identity passthrough
