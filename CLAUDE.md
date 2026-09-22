@@ -28,6 +28,11 @@ backlog priorities.
   ui-components 2.337.0 / realtime-modules 0.76.0; seed with
   `node scripts/seed-active-now-scenario.mjs [--variant failed]`; audit
   with `/loop 30m /active-now-audit`.
+- **Agent loops from chat (2026-09-21 evening):** `docs/design/agent-loops/README.md`
+  + `BRIEF.md` (shared contract, §1–10). `/agent <instruction> [200k]` in the
+  composer → planner → generated pipeline → agentcore devbox loop → `ChatLabShell`
+  in the chat column (`?lab=<runId>`). Smoke: `scratchpad`-style curl flow in the
+  README; only while no agent edits `platform-api/src` (live_update restarts the pod).
 - **Hub backlog:** agent-hub task IDs 963–1171 cover the multi-node
   sprint, audit closure, and recent self-driven test-coverage +
   ui-components migration work. hub#1074/#1076 remain blocked

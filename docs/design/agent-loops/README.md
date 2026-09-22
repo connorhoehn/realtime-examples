@@ -52,6 +52,11 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
 | platform-api | devbox runtime on the agent step, `/agent` planner + builtin, `/api/agent-loops` | `ee2fbf9`, `843e8d4`, `4d4a93f`, `080a1f4`, `b9e2779` |
 | aws-agentcore | `middleware/src/routes/internal-devbox.ts` (HMAC-only), mock loop | `15a77512` |
 | realtime-examples | Tiltfile `AGENTCORE_DEVBOX_URL` | `cc6bdac5` |
+| realtime-modules | 0.77.0: `inputs` declared on the lifecycle event schema, `workspace`/`produces` relations for leased step operations | `7dd9893a6e85abc380bf0c6400c57eb5b2eebf31` (gateway root + `src/package.json` `72edb902`; platform `0b3c245`) |
+| platform-api | tail `{ boxId }` signing, planner 90s cap + named stops; async planning, restart sweep, pane data (`label`, `startedAt`, `elapsedMs`, `costUsd`, `environment`, `artifacts[]`, `workItem?`), files stream, per-person day list; budget = bound not fault, later steps `skipped`; loops-by-person index rows | `558c49d`, `d315616`, `a5785a7`, `0b3c245`+ |
+| platform-api | work-graph projection of chat-command runs (org join), `pipeline-step` records, conversation anchor | `9dcafcc`, `0e67aeb` |
+| aws-agentcore | workspace files endpoints on the internal router, mock writes a real `notes.md` | `145de868` |
+| realtime-examples `frontend/` | `/agent` command, `useAgentLoop`, lab mode (`?lab=<runId>`), `ChatLabPill`, planning state, chat column ≥340px; pins ui-components 2.340.0 + `@xterm/*` | `f08416c5`, `9f0d7df3` |
 
 ## Verified so far
 
@@ -75,6 +80,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   completed after 4 iterations (145.8k / 200k); `/tail` streamed the re-framed stream-json frames (`mock: true`);
   `artifacts: [notes.md 1249 B]`, `costUsd: 0.0756`, `environment: 'devbox:task'`, `label`, `startedAt`, `elapsedMs`
   all present. Defects found in that run are open items 9–11.
+
+- **In the real app (frontend agent, run `41181560…`, as frank, 21:15):** `evidence/live-lab-command-2026-09-21.png`
+  (the composer's `/agent` command entry), `live-lab-shell-…` and `live-lab-budget-…` (the lab replacing list and
+  composer: `● Running · sonnet · 146k / 200k context · 4 turns`, notice "Mock runtime", four real planner steps with
+  the running one lit, Stream | Terminal tabs, MOCK-badged tail frames; the meter moved 0 → 146k), `live-lab-terminal-…`
+  (Terminal tab after "Connect terminal", labelled mock shell), `live-lab-pill-…` (Back to chat: the `/agent` card in
+  the thread and the loop pill in the composer), `live-lab-width-…` (chat column 426px at 1506px, was 165px),
+  `live-lab-run-page-…`, `live-lab-graph-…`.
 
 ## Open at this checkpoint
 
