@@ -2,7 +2,12 @@
 //
 // Grid of 12 emoji reaction buttons. Clicking a button calls onReact(emoji).
 // Buttons are disabled (with reduced opacity) when the disabled prop is true.
-// No external CSS — inline styles only, consistent with rest of app.
+//
+// Migrated to `Inline` (wrapping flex row) + `IconButton` (per-emoji button,
+// which already handles the disabled/opacity state) from ui-components,
+// per the repo CLAUDE.md frontend rule — no inline style={{...}} literals.
+
+import { IconButton, Inline } from '@connorhoehn/ui-components';
 
 // ---------------------------------------------------------------------------
 // Props
@@ -25,27 +30,21 @@ const EMOJIS = ['❤️', '😂', '👍', '👎', '😮', '😢', '😡', '🎉'
 
 export function ReactionButtons({ onReact, disabled = false }: Props) {
   return (
-    <div style={{ display: 'flex', gap: '0.25rem', flexWrap: 'wrap' }}>
+    <Inline gap="xs" wrap>
       {EMOJIS.map((emoji) => (
-        <button
+        <IconButton
           key={emoji}
           onClick={() => onReact(emoji)}
           disabled={disabled}
-          style={{
-            fontSize: '1.125rem',
-            background: 'none',
-            border: '1px solid var(--color-border)',
-            borderRadius: 6,
-            cursor: disabled ? 'not-allowed' : 'pointer',
-            padding: '0.2rem 0.4rem',
-            opacity: disabled ? 0.4 : 1,
-            lineHeight: 1,
-          }}
+          variant="ghost"
+          size="sm"
+          aria-label={emoji}
           title={emoji}
+          className="border border-border text-[1.125rem] leading-none"
         >
           {emoji}
-        </button>
+        </IconButton>
       ))}
-    </div>
+    </Inline>
   );
 }
