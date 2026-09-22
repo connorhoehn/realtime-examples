@@ -76,6 +76,7 @@ import {
   EmptyState,
   FilterChip,
   Inline,
+  Input,
   Modal,
   PageHeader,
   SearchInput,
@@ -311,7 +312,7 @@ function NewPipelineModal({
       >
         Name
       </label>
-      <input
+      <Input
         ref={inputRef}
         id="new-pipeline-name-input"
         data-testid="new-pipeline-name"
@@ -320,7 +321,7 @@ function NewPipelineModal({
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
         placeholder="e.g. Invoice summarizer"
-        className="box-border w-full rounded-md border border-border bg-surface px-3 py-2 text-sm text-text-primary"
+        className="w-full"
       />
     </Modal>
   );
@@ -440,7 +441,7 @@ function BulkActionBar({
             onClick={(e) => e.stopPropagation()}
             className="absolute left-0 top-full z-20 mt-1.5 flex min-w-[220px] flex-col gap-2 rounded-lg border border-border bg-surface p-2.5 shadow-lg"
           >
-            <input
+            <Input
               ref={addTagInputRef}
               type="text"
               data-testid="bulk-add-tag-input"
@@ -457,7 +458,7 @@ function BulkActionBar({
                   onCloseAddTag();
                 }
               }}
-              className="w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-sm text-text-primary"
+              className="w-full"
             />
             <Button
               data-testid="bulk-add-tag-submit"
@@ -527,15 +528,16 @@ function BulkActionBar({
         without putting a second, identical button in front of anybody.
       */}
       <VisuallyHidden>
-        <button
+        <Button
           type="button"
+          variant="ghost"
           tabIndex={-1}
           aria-hidden
           data-testid="bulk-delete-confirm-prompt"
           onClick={onDeleteWithConfirm}
         >
           Delete selected
-        </button>
+        </Button>
       </VisuallyHidden>
     </div>
   );
