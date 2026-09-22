@@ -20,9 +20,12 @@ import {
   Card,
   ConfirmDialog,
   FormField,
+  Input,
   PageHeader,
   PageSection,
+  Slider,
   Switch,
+  Textarea,
 } from '@connorhoehn/ui-components';
 import {
   addMember as apiAddMember,
@@ -334,37 +337,38 @@ export function RoomAdminPage() {
             <div className="flex flex-col gap-4">
               <FormField label="Name" required>
                 {(p) => (
-                  <input
+                  <Input
                     {...p}
                     type="text"
                     value={generalName}
                     onChange={(e) => setGeneralName(e.target.value)}
                     maxLength={100}
-                    className="w-full rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
+                    className="w-full"
                   />
                 )}
               </FormField>
               <FormField label="Slug" hint="Cannot be changed.">
                 {(p) => (
-                  <input
+                  <Input
                     {...p}
                     type="text"
                     value={room.slug}
                     readOnly
                     disabled
-                    className="w-full rounded-md border border-[var(--color-border)] bg-surface-inset px-3 py-2 text-sm font-mono text-[var(--color-text-secondary)]"
+                    mono
+                    className="w-full"
                   />
                 )}
               </FormField>
               <FormField label="Description">
                 {(p) => (
-                  <textarea
+                  <Textarea
                     {...p}
                     value={generalDesc}
                     onChange={(e) => setGeneralDesc(e.target.value)}
                     rows={3}
                     maxLength={500}
-                    className="w-full resize-y rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)] focus:outline-none focus:ring-2 focus:ring-primary"
+                    className="w-full resize-y"
                   />
                 )}
               </FormField>
@@ -425,21 +429,21 @@ export function RoomAdminPage() {
                 label={`Soft cap (${settings.softCap})`}
                 hint={`Advisory limit on concurrent participants (${SOFT_CAP_MIN}–${SOFT_CAP_MAX}). UI warns at this threshold; the SFU enforces a separate hard cap.`}
               >
-                {(p) => (
-                  <input
-                    {...p}
-                    type="range"
+                {() => (
+                  <Slider
+                    aria-label={`Soft cap (${settings.softCap})`}
                     min={SOFT_CAP_MIN}
                     max={SOFT_CAP_MAX}
                     step={1}
                     value={settings.softCap}
-                    onChange={(e) =>
+                    readout={false}
+                    onChange={(next) =>
                       setSettings((s) => ({
                         ...s,
-                        softCap: Number(e.target.value),
+                        softCap: next,
                       }))
                     }
-                    className="w-full accent-primary"
+                    className="w-full"
                   />
                 )}
               </FormField>
