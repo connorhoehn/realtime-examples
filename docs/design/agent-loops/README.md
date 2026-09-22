@@ -611,8 +611,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     ApprovalConfig, PipelineRunReplayPage.
 47. Deck/meeting/agenda were first-class on the server and invisible in the editor: `nodes/index.ts` had no rows for
     them, so `rfTypeFor` mapped all three onto `ServerStepNode` — a bare kind string on the canvas, "kind + retries"
-    in the config rail, and raw JSON as the only record of what a run produced. Closed (`683528fc`, `0ce39d7b`,
-    `e0d5b0e2`): node data + step-output types mirroring the handlers (the brief drifts — it says `pptxBytes` for
+    in the config rail, and raw JSON as the only record of what a run produced. Closed (`683528fc`, `f6ca6219`,
+    `13558b9b`, `aed0bc00`): node data + step-output types mirroring the handlers (the brief drifts — it says `pptxBytes` for
     `pptxSizeBytes` and names the kinds `meeting`/`agenda`, not `meeting:create`/`agenda:write`), config panels with
     the real fallback-path pills, local `BaseNode` faces, and a "What this run produced" section on the replay page:
     the deck card is `PresentationView` + `useSlidePreviews` (real SVGs, `‹ n of 4 ›`, revision chip, Download .pptx),
