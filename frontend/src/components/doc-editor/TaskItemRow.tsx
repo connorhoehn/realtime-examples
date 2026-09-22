@@ -1,12 +1,37 @@
 // frontend/src/components/doc-editor/TaskItemRow.tsx
 //
 // A single task item row with checkbox, text input, and metadata badges.
+//
+// Styling: `Checkbox` (done toggle — a plain checkbox here, unlike the
+// round ring-plus-hover-select control in TasksReaderRenderer, so it fits),
+// `Chip` (due-date / category badges), `StatusDot` (priority dot), `Avatar`
+// (assignee initials circles), `Input` (text + assignee search fields),
+// `IconButton` (remove), `Inline` (row/picker layout) from ui-components,
+// plus `toneVar` and Tailwind v4 token classes for the tone-colored
+// `<select>` pills — no inline `style={{...}}`.
+//
+// One thing considered and NOT used: the current-assignee badge's light
+// indigo background with dark indigo text is a fixed brand color with no
+// matching semantic Tone (same call TasksReaderRenderer made for its own
+// no-Tone section badges), and the "Unassigned" circle in the picker needs
+// dark text on a light-gray fill, which `Avatar` can't do — it always
+// renders white initials text, which fails contrast there even though it's
+// fine everywhere else in this file where circles sit on saturated
+// per-user colors. Both stay plain elements styled with Tailwind
+// arbitrary-value token classes.
 
 import { useState, useRef, useEffect, useCallback } from 'react';
 import type { TaskItem } from '../../types/document';
 import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
+import { Avatar, Checkbox, Chip, IconButton, Input, Inline, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { clsx, type ClassValue } from 'clsx';
+import { twMerge } from 'tailwind-merge';
+
+function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
 
 export interface TaskItemRowProps {
   item: TaskItem;
@@ -19,24 +44,35 @@ export interface TaskItemRowProps {
   onDidAutoFocus?: () => void;
 }
 
-const statusColors: Record<TaskItem['status'], string> = {
-  pending: '#94a3b8',
-  acked: '#3b82f6',
-  done: '#22c55e',
-  rejected: '#ef4444',
+const PRIORITY_TONE: Record<TaskItem['priority'], ChipTone> = {
+  high: 'danger',
+  medium: 'warning',
+  low: 'neutral',
 };
 
-const priorityColors: Record<TaskItem['priority'], string> = {
-  low: '#94a3b8',
-  medium: '#f97316',
-  high: '#ef4444',
+const STATUS_SELECT_CLASS: Record<TaskItem['status'], string> = {
+  pending: 'border-warning-border bg-warning-bg text-warning-fg',
+  acked: 'border-info-border bg-info-bg text-info-fg',
+  done: 'border-success-border bg-success-bg text-success-fg',
+  rejected: 'border-danger-border bg-danger-bg text-danger-fg',
 };
 
-const categoryColors: Record<string, string> = {
-  start: '#22c55e',
-  stop: '#ef4444',
-  continue: '#3b82f6',
+const PRIORITY_SELECT_CLASS: Record<TaskItem['priority'], string> = {
+  high: 'border-danger-border bg-danger-bg text-danger-fg',
+  medium: 'border-warning-border bg-warning-bg text-warning-fg',
+  low: 'border-neutral-border bg-neutral-bg text-neutral-fg',
 };
+
+const CATEGORY_TONE: Record<string, ChipTone> = {
+  start: 'success',
+  stop: 'danger',
+  continue: 'info',
+};
+
+const SELECT_ARROW_STYLE = {
+  backgroundImage:
+    'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'currentColor\'/%3E%3C/svg%3E")',
+} as const;
 
 /**
  * Format a due date as a short label like "Apr 15".
@@ -48,126 +84,6 @@ const formatDueDate = (iso: string): string => formatDayShort(iso);
 
 /** True when the due day is already past. A task due *today* is not overdue. */
 const isOverdue = (iso: string): boolean => isBeforeToday(iso);
-
-const rowStyle: React.CSSProperties = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '6px 0',
-  borderBottom: '1px solid var(--color-border-subtle, #f1f5f9)',
-};
-
-const badgeStyle = (bg: string): React.CSSProperties => ({
-  display: 'inline-block',
-  padding: '2px 8px',
-  fontSize: 11,
-  fontWeight: 600,
-  borderRadius: 12,
-  backgroundColor: bg,
-  color: '#fff',
-  textTransform: 'capitalize',
-  lineHeight: 1.4,
-  whiteSpace: 'nowrap',
-});
-
-const inputStyle: React.CSSProperties = {
-  flex: 1,
-  border: 'none',
-  outline: 'none',
-  fontSize: 14,
-  fontFamily: 'inherit',
-  background: 'transparent',
-  padding: '2px 4px',
-};
-
-const deleteBtnStyle: React.CSSProperties = {
-  border: 'none',
-  background: 'none',
-  color: '#ef4444',
-  cursor: 'pointer',
-  fontSize: 16,
-  padding: '2px 6px',
-  borderRadius: 4,
-  lineHeight: 1,
-};
-
-const assigneeBadgeStyle = (hasAssignee: boolean): React.CSSProperties => ({
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minWidth: hasAssignee ? 'auto' : 24,
-  height: 24,
-  padding: hasAssignee ? '2px 8px' : 0,
-  fontSize: 11,
-  fontWeight: 600,
-  borderRadius: 12,
-  background: hasAssignee ? '#e0e7ff' : '#fff',
-  color: hasAssignee ? '#4338ca' : '#94a3b8',
-  cursor: 'pointer',
-  border: hasAssignee ? 'none' : '1px dashed #cbd5e1',
-  whiteSpace: 'nowrap',
-  lineHeight: 1.4,
-});
-
-const assigneeInputStyle: React.CSSProperties = {
-  width: '100%',
-  fontSize: 11,
-  fontFamily: 'inherit',
-  padding: '4px 8px',
-  borderRadius: 6,
-  border: '1px solid var(--color-border-field, #d1d5db)',
-  outline: 'none',
-  height: 28,
-  background: 'var(--color-surface, #fff)',
-  color: 'var(--color-text-primary, #1e293b)',
-  boxSizing: 'border-box',
-};
-
-const assigneeDropdownStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: '100%',
-  left: 0,
-  marginTop: 4,
-  minWidth: 180,
-  maxHeight: 200,
-  overflowY: 'auto',
-  background: 'var(--color-surface, #fff)',
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 8,
-  boxShadow: '0 4px 12px rgba(0,0,0,0.12)',
-  zIndex: 1000,
-  padding: '4px 0',
-};
-
-const assigneeOptionStyle = (highlighted: boolean): React.CSSProperties => ({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  padding: '6px 10px',
-  fontSize: 12,
-  cursor: 'pointer',
-  background: highlighted ? '#f1f5f9' : 'transparent',
-  border: 'none',
-  width: '100%',
-  textAlign: 'left',
-  fontFamily: 'inherit',
-  color: 'var(--color-text-primary, #1e293b)',
-});
-
-const avatarCircleStyle = (color: string, size: number): React.CSSProperties => ({
-  width: size,
-  height: size,
-  borderRadius: '50%',
-  background: color,
-  color: '#fff',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  fontSize: size * 0.45,
-  fontWeight: 700,
-  flexShrink: 0,
-  lineHeight: 1,
-});
 
 export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFocusText, onDidAutoFocus }: TaskItemRowProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -290,87 +206,71 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
   };
 
   const overdue = item.dueDate && item.status !== 'done' ? isOverdue(item.dueDate) : false;
+  const isDone = item.status === 'done';
 
   return (
-    <div style={rowStyle}>
+    <Inline align="center" gap="sm" className="border-b border-border-subtle py-1.5">
       {/* Priority dot indicator */}
-      <span
+      <StatusDot
         title={`Priority: ${item.priority}`}
-        style={{
-          width: 8,
-          height: 8,
-          borderRadius: '50%',
-          background: priorityColors[item.priority],
-          flexShrink: 0,
-        }}
+        color={toneVar(PRIORITY_TONE[item.priority])}
+        size="sm"
+        className="shrink-0"
       />
 
-      <input
-        type="checkbox"
-        checked={item.status === 'done'}
+      <Checkbox
+        checked={isDone}
         onChange={toggleStatus}
         disabled={!editable}
-        style={{ cursor: editable ? 'pointer' : 'default', width: 16, height: 16, accentColor: '#3b82f6', background: 'var(--color-surface, #fff)', WebkitAppearance: 'checkbox' as never }}
       />
 
-      <input
+      <Input
         ref={textInputRef}
         data-testid={`task-text-${item.id}`}
         type="text"
         value={item.text}
         onChange={(e) => onUpdate({ text: e.target.value })}
         readOnly={!editable}
-        style={{
-          ...inputStyle,
-          textDecoration: item.status === 'done' ? 'line-through' : 'none',
-          color: item.status === 'done' ? '#94a3b8' : '#1e293b',
-        }}
+        size="sm"
+        className={cn('flex-1 border-none bg-transparent shadow-none', isDone ? 'text-text-tertiary line-through' : 'text-text-primary')}
       />
 
       {/* Due date badge */}
       {item.dueDate && (
-        <span
+        <Chip
+          tone={overdue ? 'danger' : 'neutral'}
+          size="xs"
           title={item.dueDate}
-          style={{
-            display: 'inline-block',
-            padding: '2px 8px',
-            fontSize: 10,
-            fontWeight: 600,
-            borderRadius: 12,
-            background: overdue ? '#fef2f2' : '#f0f9ff',
-            color: overdue ? '#dc2626' : '#64748b',
-            border: overdue ? '1px solid #fecaca' : '1px solid #e0f2fe',
-            whiteSpace: 'nowrap',
-            lineHeight: 1.4,
-          }}
+          className="shrink-0"
         >
-          {overdue ? '\u26A0 ' : ''}Due: {formatDueDate(item.dueDate)}
-        </span>
+          {overdue ? '⚠ ' : ''}Due: {formatDueDate(item.dueDate)}
+        </Chip>
       )}
 
       {/* Category badge (retro: start/stop/continue, etc.) */}
       {item.category && (
-        <span
-          style={badgeStyle(categoryColors[item.category.toLowerCase()] ?? '#6b7280')}
-        >
+        <Chip tone={CATEGORY_TONE[item.category.toLowerCase()] ?? 'neutral'} size="xs" className="shrink-0 capitalize">
           {item.category}
-        </span>
+        </Chip>
       )}
 
       {/* Assignee picker */}
-      <div ref={pickerRef} style={{ position: 'relative' }}>
+      <div ref={pickerRef} className="relative">
         <button
           type="button"
           onClick={openPicker}
-          style={assigneeBadgeStyle(!!item.assignee)}
           title={item.assignee || 'Unassigned'}
+          className={cn(
+            'inline-flex h-6 items-center justify-center whitespace-nowrap rounded-full text-[11px] font-semibold leading-[1.4]',
+            item.assignee
+              ? 'gap-1 bg-[#e0e7ff] px-2 text-[#4338ca]'
+              : 'min-w-6 border border-dashed border-border text-text-tertiary',
+          )}
         >
           {item.assignee ? (
             <>
-              <span style={avatarCircleStyle(assigneeUser?.color ?? '#94a3b8', 18)}>
-                {getInitials(item.assignee)}
-              </span>
-              <span style={{ marginLeft: 4, fontSize: 11 }}>{item.assignee.split(' ')[0]}</span>
+              <Avatar name={item.assignee} initials={getInitials(item.assignee)} color={assigneeUser?.color ?? '#94a3b8'} size={18} title="" />
+              <span>{item.assignee.split(' ')[0]}</span>
             </>
           ) : (
             '+'
@@ -378,16 +278,16 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         </button>
 
         {pickerOpen && (
-          <div style={assigneeDropdownStyle}>
-            <div style={{ padding: '4px 8px' }}>
-              <input
+          <div className="absolute left-0 top-full z-30 mt-1 min-w-[180px] max-h-[200px] overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
+            <div className="px-2 py-1">
+              <Input
                 ref={inputRef}
                 type="text"
                 value={filterText}
                 onChange={(e) => setFilterText(e.target.value)}
                 onKeyDown={handlePickerKeyDown}
                 placeholder="Search users..."
-                style={assigneeInputStyle}
+                size="sm"
               />
             </div>
 
@@ -396,10 +296,10 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
               <button
                 type="button"
                 onClick={clearAssignee}
-                style={assigneeOptionStyle(false)}
+                className="flex w-full items-center gap-2 border-none bg-transparent px-2.5 py-1.5 text-left text-xs hover:bg-surface-panel"
               >
-                <span style={{ ...avatarCircleStyle('#cbd5e1', 22), color: 'var(--color-text-secondary, #64748b)' }}>--</span>
-                <span style={{ color: 'var(--color-text-secondary, #64748b)', fontStyle: 'italic' }}>Unassigned</span>
+                <span className="flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full bg-[#cbd5e1] text-text-secondary">--</span>
+                <span className="italic text-text-secondary">Unassigned</span>
               </button>
             )}
 
@@ -409,17 +309,18 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
                 type="button"
                 onClick={() => selectUser(user)}
                 onMouseEnter={() => setHighlightIdx(idx)}
-                style={assigneeOptionStyle(idx === highlightIdx)}
+                className={cn(
+                  'flex w-full items-center gap-2 border-none px-2.5 py-1.5 text-left text-xs text-text-primary',
+                  idx === highlightIdx ? 'bg-surface-panel' : 'bg-transparent',
+                )}
               >
-                <span style={avatarCircleStyle(user.color, 22)}>
-                  {getInitials(user.displayName)}
-                </span>
+                <Avatar name={user.displayName} initials={getInitials(user.displayName)} color={user.color} size={22} />
                 <span>{user.displayName}</span>
               </button>
             ))}
 
             {filteredUsers.length === 0 && (
-              <div style={{ padding: '8px 10px', fontSize: 11, color: 'var(--color-text-tertiary, #94a3b8)' }}>
+              <div className="px-2.5 py-2 text-[11px] text-text-tertiary">
                 No users found
               </div>
             )}
@@ -431,19 +332,12 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         value={item.priority}
         disabled={!editable}
         onChange={(e) => onUpdate({ priority: e.target.value as TaskItem['priority'] })}
-        style={{
-          ...badgeStyle(priorityColors[item.priority]),
-          border: 'none',
-          cursor: editable ? 'pointer' : 'default',
-          appearance: 'none',
-          WebkitAppearance: 'none',
-          paddingRight: 16,
-          backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'%23fff\'/%3E%3C/svg%3E")',
-          backgroundRepeat: 'no-repeat',
-          backgroundPosition: 'right 5px center',
-          backgroundSize: '8px 5px',
-          outline: 'none',
-        }}
+        style={SELECT_ARROW_STYLE}
+        className={cn(
+          'h-6 appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold capitalize leading-[1.4] outline-none',
+          PRIORITY_SELECT_CLASS[item.priority],
+          editable ? 'cursor-pointer' : 'cursor-default',
+        )}
         title={`Priority: ${item.priority}`}
       >
         <option value="low">low</option>
@@ -455,19 +349,12 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
         value={item.status}
         disabled={!editable}
         onChange={(e) => onUpdate({ status: e.target.value as TaskItem['status'] })}
-        style={{
-          ...badgeStyle(statusColors[item.status]),
-          border: 'none',
-          cursor: editable ? 'pointer' : 'default',
-          appearance: 'none',
-          WebkitAppearance: 'none',
-          paddingRight: 16,
-          backgroundImage: 'url("data:image/svg+xml,%3Csvg width=\'8\' height=\'5\' viewBox=\'0 0 8 5\' xmlns=\'http://www.w3.org/2000/svg\'%3E%3Cpath d=\'M0 0l4 5 4-5z\' fill=\'%23fff\'/%3E%3C/svg%3E")',
-          backgroundRepeat: 'no-repeat',
-          backgroundPosition: 'right 5px center',
-          backgroundSize: '8px 5px',
-          outline: 'none',
-        }}
+        style={SELECT_ARROW_STYLE}
+        className={cn(
+          'h-6 appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold capitalize leading-[1.4] outline-none',
+          STATUS_SELECT_CLASS[item.status],
+          editable ? 'cursor-pointer' : 'cursor-default',
+        )}
         title={`Status: ${item.status}`}
       >
         <option value="pending">pending</option>
@@ -477,10 +364,15 @@ export default function TaskItemRow({ item, editable, onUpdate, onRemove, autoFo
       </select>
 
       {editable && (
-        <button type="button" onClick={onRemove} style={deleteBtnStyle} title="Remove task">
-          x
-        </button>
+        <IconButton
+          aria-label="Remove task"
+          title="Remove task"
+          variant="danger"
+          size="sm"
+          icon={<TrashIcon />}
+          onClick={onRemove}
+        />
       )}
-    </div>
+    </Inline>
   );
 }
