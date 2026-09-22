@@ -17,7 +17,7 @@
 // too narrow to read as a graph.
 
 import { useMemo } from 'react';
-import { Chip, EmptyState, SectionLabel, type ChipTone } from '@connorhoehn/ui-components';
+import { Button, Chip, EmptyState, SectionLabel, type ChipTone } from '@connorhoehn/ui-components';
 
 import type {
   PipelineDefinition,
@@ -289,15 +289,16 @@ export default function PipelineOverview({
           Starts
         </SectionLabel>
         {trigger ? (
-          <button
+          <Button
             type="button"
+            variant="ghost"
             className={ROW_CLASS}
             onClick={() => onSelectNode(trigger.id)}
             data-testid="overview-trigger"
           >
             <span aria-hidden="true">{metaFor(trigger.type).icon}</span>
             <span>{describeTrigger(trigger)}</span>
-          </button>
+          </Button>
         ) : (
           <p className="m-0 text-xs text-text-secondary">{describeTrigger(undefined)}</p>
         )}
@@ -319,8 +320,9 @@ export default function PipelineOverview({
               const branch = branchByNode.get(id);
               return (
                 <li key={id}>
-                  <button
+                  <Button
                     type="button"
+                    variant="ghost"
                     className={ROW_CLASS}
                     onClick={() => onSelectNode(id)}
                     data-testid={`overview-step-${id}`}
@@ -354,7 +356,7 @@ export default function PipelineOverview({
                         {issueHere.severity === 'error' ? '✗' : '⚠'}
                       </Chip>
                     ) : null}
-                  </button>
+                  </Button>
                 </li>
               );
             })}
@@ -370,8 +372,9 @@ export default function PipelineOverview({
           <ul className="m-0 list-none p-0">
             {groupIssues([...errors, ...warnings]).map((issue, i) => (
               <li key={`${issue.code}-${issue.nodeIds[0] ?? i}`}>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
                   className={ROW_CLASS}
                   disabled={issue.nodeIds.length === 0}
                   onClick={() => issue.nodeIds[0] && onSelectNode(issue.nodeIds[0])}
@@ -400,7 +403,7 @@ export default function PipelineOverview({
                     ) : null}
                     <span className="block text-[11px] text-text-secondary">{issue.message}</span>
                   </span>
-                </button>
+                </Button>
               </li>
             ))}
           </ul>
