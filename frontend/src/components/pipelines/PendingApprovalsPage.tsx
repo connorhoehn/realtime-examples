@@ -23,7 +23,7 @@ import {
 import { loadPipeline } from './persistence/pipelineStorage';
 import { getPipelineRun } from '../../api/pipelineRuns';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import EmptyState from '../shared/EmptyState';
+import { EmptyState } from '@connorhoehn/ui-components';
 import SkeletonCard from '../shared/SkeletonCard';
 import {
   colors,
