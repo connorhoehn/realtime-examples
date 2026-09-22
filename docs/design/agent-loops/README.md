@@ -31,6 +31,22 @@ node detailed nodes so they work; ui-components backs all UI, no hand rolling"; 
 ppt detail card in the activity node view actually works; a skill that builds a representative deck from
 mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
 
+## State at 2026-09-22 01:00 (read this first)
+
+Working in the real app, from real backend data: `/agent …` from the composer → 202 in under a second →
+planner (three to four real steps, honest fallback with the actual reason when the mounted `claude`
+credentials expire) → devbox loop with the 200k session budget → the chat column as the lab shell
+(model, budget meter, step rail, streaming tail, terminal tab, pill after "Back to chat") → run and step
+nodes in the requester's Active Now graph with telemetry lines → a `deck` step that renders a real
+`.pptx` with per-slide SVG previews stored on the row → the artifact card listing real revisions
+(v1 6 slides, v2 7 slides for the seeded Sprint review) with per-slide previews → `/deck --preview
+--from transcript` as the quick-preview skill → Agent/Terminal composer modes switching the whole
+column onto the WebGL star field, ripple grid behind the activity canvas → compute pane + Computer Lab
+tab. Open: one loop still projects as two efforts (item 17), the `.pptx` bytes are VM-local under Tilt
+(item 16), the editable presentation route and "New document → Presentation" are the running host
+round 4 (ui-components 2.344.0/2.345.0 shipped), meeting/agenda skills do not exist on the fleet
+(item 6). Standing hourly loops keep auditing (see below).
+
 ## Shape of the vertical
 
 ```
