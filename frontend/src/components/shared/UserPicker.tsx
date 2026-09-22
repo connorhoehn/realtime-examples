@@ -11,6 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Input } from '@connorhoehn/ui-components';
 import { usePresenceContext } from '../../contexts/PresenceContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
@@ -83,17 +84,6 @@ const chipRemoveStyle: CSSProperties = {
   fontSize: 14,
   lineHeight: 1,
   padding: '0 2px',
-};
-
-const inputStyle: CSSProperties = {
-  width: '100%',
-  padding: '6px 10px',
-  fontSize: 13,
-  border: '1px solid var(--color-border, #e2e8f0)',
-  borderRadius: 6,
-  fontFamily: 'inherit',
-  boxSizing: 'border-box',
-  outline: 'none',
 };
 
 const dropdownStyle: CSSProperties = {
@@ -290,9 +280,10 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
       )}
 
       <div style={{ position: 'relative' }}>
-        <input
+        <Input
           ref={inputRef}
           type="text"
+          size="sm"
           value={query}
           disabled={atMax}
           placeholder={atMax ? `Max ${maxSelect} selected` : (placeholder ?? 'Search users…')}
@@ -303,7 +294,7 @@ function UserPicker({ value, onChange, placeholder, maxSelect }: UserPickerProps
             blurTimer.current = setTimeout(() => setOpen(false), 120);
           }}
           onKeyDown={handleKeyDown}
-          style={inputStyle}
+          className="w-full"
         />
         {open && !atMax && filtered.length > 0 && (
           <div
