@@ -32,6 +32,8 @@ import {
   Tooltip,
   type ChipTone,
 } from '@connorhoehn/ui-components/shared';
+// Checkbox lives in the ROOT barrel, not in /shared.
+import { Checkbox } from '@connorhoehn/ui-components';
 import type { TriggerBinding } from '../../types/pipeline';
 import type { PipelineRow } from './PipelinesPage';
 import type { PipelineHealth } from './hooks/usePipelineHealth';
@@ -198,30 +200,18 @@ export default function PipelineListRow({
       {/* Selection. Always rendered — the checkbox used to appear on hover,
           which makes it unfindable by keyboard and invisible on touch. */}
       <TableTd className="w-8 py-2" onClick={(e) => e.stopPropagation()}>
-        {/* Still a native input, for one reason: this row supports shift-range
-            select, and the pinned Checkbox's `onChange(checked)` cannot carry
-            the click's modifier keys. ui-components 2.188.0 adds a second
-            `modifiers` argument for exactly this; swap here once it is pinned.
-            `accent-primary` is the real token — the previous
-            `accent-[var(--color-accent-solid)]` named one defined nowhere, so
-            the colour fell back to the browser default. */}
-        <input
-          type="checkbox"
+        {/* `Checkbox`'s `onChange(checked, modifiers)` (pinned 2.353.0) is the
+            shift-range-select primitive this row used to hand-roll a native
+            input to get — see the CheckboxProps doc comment, which names this
+            exact file's history. Keyboard space-to-toggle now comes for free
+            from the real `<input type="checkbox">` underneath, so the custom
+            onKeyDown that used to reimplement it is gone. */}
+        <Checkbox
           data-testid={`pipeline-select-${row.id}`}
           aria-label={`Select ${row.name}`}
           checked={selected}
-          className="h-4 w-4 cursor-pointer accent-primary"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleSelect((e as React.MouseEvent).shiftKey);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === ' ' || e.key === 'Spacebar') {
-              e.preventDefault();
-              onToggleSelect(e.shiftKey);
-            }
-          }}
-          onChange={() => {}}
+          onChange={(_checked, modifiers) => onToggleSelect(modifiers.shiftKey)}
+          onClick={(e) => e.stopPropagation()}
         />
       </TableTd>
 
