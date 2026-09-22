@@ -115,6 +115,15 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   node as `completed` (budget = bound reached); a loop started from the app the same evening anchored on `#general`
   with two members, while this API-started one still anchored on itself with one member and no `lines`.
 
+- **Loop `ccdd649b` pass 1 (22:15, read-only audit of `frontend/src` work-graph, lab, explorer, recordings):**
+  no inline styles anywhere in those paths; eight small hand-rolled spots (an empty state and a `#` glyph in
+  `MessagesPage.tsx`, a checkbox, a bare button and two bordered divs in `RecordingsPage.tsx`, a bordered wrapper and
+  a pagination row in `DocumentListPage.tsx`, two state spans in `ComputeCapabilitySessionPage.tsx`) and three
+  fabricated literals in the panes (`panes.ts:565` "Shared with you", `panes.ts:545` "Shared",
+  `WorkGraphPanel.tsx:516` "Shared work · newest first") — handed to the running host round to derive from the
+  v2 details or replace with `EmptyState`, `Switch`, `Button`, `Panel`, `Inline`, `StatusPill`. No polling that a
+  realtime-modules hook already covers.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
