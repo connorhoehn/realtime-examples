@@ -555,8 +555,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     and `Button variant="link"` for text-link actions.
 41. Library gap: `FormField.hint` accepts only a string and exposes no `hintTestId`; allow `ReactNode` hints with a
     test id so help text containing `<code>` or asserted by tests can use it.
-42. The `/dashboard` route renders `BigBrotherPanel` with `rooms={[]}` (App.tsx ~610) — the rooms table never
-    shows real data; wire the real rooms source or remove the dead prop.
+42. ~~`/dashboard` rooms hard-coded empty~~ — closed (`65779904`): wired to the existing `useRooms` hook (`GET /api/rooms`,
+    the exact `RoomItem[]` shape); the table shows the six real rooms.
 43. Library gaps from ConfigPanel/PipelineEditorPage: `Tabs` `stretch`/equal-width items (or per-item className),
     `InlinePanel` `forwardRef`, and a `Prose`/`MarkdownBody` composite so `docsContent.tsx`'s bare tags stop needing
     a scoped `<style>`.
