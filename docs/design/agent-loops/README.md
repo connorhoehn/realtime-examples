@@ -69,7 +69,11 @@ the PIPELINE run view too — `deck`, `meeting:create`, `agenda:write` are first
 a completed run's replay shows the deck card (real slide SVGs through `PresentationView`, pager, revision/slide-count/
 size chips, Open presentation, Download .pptx), the meeting card (local start time, "Time proposed", "No calendar",
 the handler's honest roster notice) and the agenda card (item 47, `683528fc` … `c9a4f499`). Live findings 46(a)–(f)
-closed on the host/platform or queued in the 2.352.0 library batch (item 45, 18 primitives).
+closed on the host/platform or queued in the 2.352.0 library batch (item 45, 18 primitives). Platform follow-ups
+(`3fc2344`): `agenda:write` emits `items[]` so the run card can excerpt the agenda; the v2 routes test suite loads
+again (it never imported Jest's globals — platform-api is Jest, not vitest) and its one stale assertion follows the
+documented "named last" effort rule; BRIEF §10a/§13 carry "As built" notes (`705a7af2`). Platform `npm run typecheck`
+reports 59 pre-existing errors, all in test files (`videoSessions`, `liveCaptions`, …) — not from this work.
 Verified 09:25: the room a loop creates sits inside the run-titled frame ("Agent loop · create a
 meeting …", 11 members: run, steps, workspace, agenda page, deck, room) with its card reading
 "02:00 · 30 min · No calendar invite". No open defects at this checkpoint; the hourly loops keep
