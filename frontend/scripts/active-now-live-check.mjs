@@ -42,6 +42,8 @@ page.on('console', async (m) => {
   problems.push(`${m.type()}: ${(text || m.text() || '(no message)').slice(0, 400)}`);
 });
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+// Name the resource behind a "Failed to load resource" console error, so a 404 can be attributed.
+page.on('response', (r) => { if (r.status() >= 400) problems.push(`http ${r.status()}: ${r.request().method()} ${r.url().slice(0, 160)}`); });
 
 async function settle(ms = 1400) { await page.waitForTimeout(ms); }
 
