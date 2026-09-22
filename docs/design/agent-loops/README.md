@@ -567,9 +567,10 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `PipelineOverview` `56f88790`, `PipelineRunDiff` inside `6c71c41f`); the final sweep converted 20 more files
     (doc-editor rows, comment thread, reader renderers, `SocialPanel`, `PipelineCard`'s row checkbox onto
     `Checkbox onChange(checked, modifiers)` from 2.354.0). At 08:50: 7 `<button>` (all in files other agents hold),
-    4 `<input>` (2 held + 3 `type="file"` whose "no test id" carve-out closed in 2.352.0 — being adopted),
-    1 `<select>` (→ pill `Select`), 0 `<textarea>`; `PipelineCanvas`'s component-scoped `<style>` block moves to
-    `index.css`. Sanctioned
+    4 `<input>`, 1 `<select>`, 0 `<textarea>`. 09:30: the file pickers are `FileUploadDrop` (`06e475e4`,
+    `3462a122`), the decisions status is a pill `Select` (`b54ceb01`), `PipelineCanvas` lost its last bare button and
+    its component-scoped `<style>` block (`681aaf8e`, rules now in `index.css`) — 2 `<button>` + 3 `<input>` left
+    (`SectionBlock`, `PipelineCard`, `PipelinesPage`, `TagEditor`, `UserPicker`), no `<select>`/`<textarea>`/`<style>`. Sanctioned
     exception: `shared/CodeEditor.tsx`'s textarea drives a hand-built line-number gutter — swap the whole file for the
     library `CodeEditor` when its pipelines importers are free; likewise `shared/UserPicker.tsx` (the library ships the
     same signature) (pipelines editor/compare, doc-editor ReviewMode, …) against the global
