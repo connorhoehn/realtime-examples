@@ -31,7 +31,7 @@ node detailed nodes so they work; ui-components backs all UI, no hand rolling"; 
 ppt detail card in the activity node view actually works; a skill that builds a representative deck from
 mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
 
-## State at 2026-09-22 02:00 (read this first)
+## State at 2026-09-22 05:25 (read this first)
 
 Working in the real app, from real backend data: `/agent …` from the composer → 202 in under a second →
 planner (three to four real steps, honest fallback with the actual reason when the mounted `claude`
@@ -46,11 +46,15 @@ tab. Since 01:00: a loop projects as exactly one effort named after its run with
 deck and the workspace as members (the evening's "steps missing" was the outbox drainer starving on
 `Limit` + filter, `af3cdb4`; the twin runs were the accept-time pointer row, `1468844`); the planner
 surfaces the CLI's real diagnosis (stale mounted credentials → `tilt trigger claude-creds-extract`).
-Open: the `.pptx` bytes are VM-local under Tilt (item 16); the artifact pane's slide preview still
-says "Preview unavailable" in the host although the handles serve (in the running host round 4, with
-the editable presentation route and "New document → Presentation"; ui-components 2.344.0/2.345.0
-shipped); meeting/agenda skills do not exist on the fleet (item 6). Standing hourly loops keep
-auditing (see below).
+Since 02:00: the ppt detail card is real end to end — light `product`-theme slides drafted by the
+model from the seeded Release plan and Planning sync, per-slide previews inline on the row and read
+row-first (`af94b65`), a 16:9 frame (ui-components 2.346.0), v1 | v2 | v3 · Generating; the editable
+presentation type is live (`PresentationEditor` behind `/documents/:id`, "New document → Presentation"
+from blank / transcript / document, `/deck --preview` with the recording picker, Save as vN, Download);
+loops frame run + steps + workspace under one effort; the deck's document event is produced,
+published and (after `3620171`) accepted by the consumer — the loop that proves the document node
+inside the frame is the run in progress. Open: the `.pptx` bytes are VM-local under Tilt (item 16);
+meeting/agenda skills do not exist on the fleet (item 6). Standing hourly loops keep auditing.
 
 ## Shape of the vertical
 
