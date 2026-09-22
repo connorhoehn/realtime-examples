@@ -393,6 +393,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
   step's title ("Create PPT from meeting and board work") and the run-titled effort lists the loop without the room
   (open item 28, last nit). The three rooms created before the fix keep their own single-member frames and age out.
 
+- **Loop `ccdd649b` pass 8 (09:45):** the Active Now / lab / presentation surfaces stay at zero inline styles, but a
+  whole-frontend sweep counts **1,155** `style={{` in legacy pages — top files `pipelines/ContextInspector.tsx` (65),
+  `pipelines/PipelineRunsPanel.tsx` (64), `pipelines/PipelineRunDiff.tsx` (63), `pipelines/PipelineEditorPage.tsx` (58),
+  `doc-editor/ReviewMode.tsx` (55), `pipelines/PipelineRunComparePage.tsx` (46). Started the migration with the page
+  the loop's "Open run" lands on (`PipelineRunsPanel.tsx`); the rest is open item 29. Today's scenario was re-seeded
+  after the rebuilds had failed its pending `/doc` run.
+
 ## Open at this checkpoint
 
 1. `GET /:runId/tail` answered 502: the platform signs the GET with the principal body while the
@@ -452,6 +459,8 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`b2c024b`); the four-kind verification loop is running on the rebuilt image.
 27. ~~Deck wrote onto the agenda page~~ — closed (`b8cfec0`).
 28. ~~Produced room folded into a step-titled frame~~ — closed 09:25 (`1681fb5`).
+29. Legacy pages carry 1,155 inline styles (pipelines editor/runs/diff/compare, doc-editor ReviewMode, …) against the
+    global no-hand-rolling rule — migrating file by file, starting with `PipelineRunsPanel.tsx` (in progress).
 16. ~~`.pptx` bytes VM-local under Tilt~~ — closed 05:45 (`8461326`): the `.pptx` is mirrored into the DDB blob store
     and read configured-store first, durable copy second; the 21st's Sprint review v1 re-rendered with the mirror
     downloads from inside the pod (200, 89,658 bytes). The Tilt hostPath still resolves inside the colima VM (kept as
