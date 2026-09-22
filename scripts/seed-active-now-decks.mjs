@@ -89,6 +89,17 @@ export const RELEASE_READINESS_VALUES = [35, 55, 80, 100];
  * title slide already cites (nothing invented — `spec.slides[0].sources` is
  * exactly what `buildDeckFixture` validated its own slides against).
  */
+/**
+ * The fixture model is free to pick a theme, and picked `engineering` (dark,
+ * `#0F1117`) for this deck — the prototype's card and canvas thumbnail
+ * (`docs/design/active-now/reference/NODES.md`) show a WHITE deck with an
+ * indigo accent, which is theme `product` (`src/deck/theme.ts`). Forced here
+ * rather than left to the model so the seed always matches the prototype.
+ */
+export function withProductTheme(spec) {
+  return { ...spec, theme: 'product' };
+}
+
 export function addReleaseReadinessSlide(spec) {
   const cite = spec.slides[0]?.sources ?? [];
   return {
@@ -239,8 +250,8 @@ export async function seedDecks({
       api(owner, `/api/documents/${deckId}/revisions/v2/spec`),
     ]);
     await clearDeckRevisions(ddb, table, deckId);
-    await renderRevision(api, owner, deckId, v1Spec.spec, 'v1');
-    await renderRevision(api, owner, deckId, v2Spec.spec, 'v2');
+    await renderRevision(api, owner, deckId, withProductTheme(v1Spec.spec), 'v1');
+    await renderRevision(api, owner, deckId, withProductTheme(v2Spec.spec), 'v2');
     const summary = await api(owner, `/api/documents/${deckId}/revisions`);
     printRevisionsSummary(summary);
     return summary;
@@ -257,8 +268,9 @@ export async function seedDecks({
   }
   console.log(`  ${fixture.spec.slides.length} slides drafted, citing ${JSON.stringify(fixture.material)}`);
 
-  await renderRevision(api, owner, deckId, fixture.spec, 'v1');
-  const v2Spec = addReleaseReadinessSlide(fixture.spec);
+  const v1Spec = withProductTheme(fixture.spec);
+  await renderRevision(api, owner, deckId, v1Spec, 'v1');
+  const v2Spec = addReleaseReadinessSlide(v1Spec);
   await renderRevision(api, owner, deckId, v2Spec, 'v2');
   console.log('  v2 adds "Release readiness", a real bar chart.');
 

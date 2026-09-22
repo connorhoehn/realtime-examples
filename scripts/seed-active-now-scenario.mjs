@@ -452,16 +452,38 @@ async function main() {
   //    activity reader consult; the graph never stores a copy of them.
   // Rewritten each run, like the documents below: this row is the seed's own
   // demo recording, not a record a person may have edited in the app.
+  //
+  // `lobbyName` used to be the human label 'Planning sync' — nothing real
+  // recordings ever put there. `GET /api/recordings?lobbyName=` (what
+  // useChannelRecordings / `/deck --from transcript`'s picker call) scans the
+  // primary table by exact match on this field against `dm:<sorted ids>` (see
+  // realtime-modules `lobbyForChannel`), so it never matched and the picker
+  // was honestly empty. The meeting was Connor and Frank's, in their DM, so
+  // its lobby is that DM's: `chat:dm:...` minus the `chat:` prefix.
+  //
+  // `GET /api/recordings` with no `lobbyName` (plain "Past Calls") is a
+  // different path — `listByUser`, which reads ONLY the fan-out
+  // `video-call-recording-participants` table, never the primary row. Real
+  // writes populate that table via `CallRecordingRepository.putRecording`'s
+  // fan-out (`participants[] ∪ {startedBy}`); this seed writes DDB directly,
+  // so it has to fan out by hand.
+  const recordingLobby = dmChannel(OWNER, VIEWER).slice('chat:'.length);
+  const recordingParticipants = [OWNER, VIEWER].map((sub) => ({
+    userId: sub, displayName: `${PEOPLE[sub].first} ${PEOPLE[sub].last}`,
+  }));
+  const recordingTtl = Math.floor(Date.now() / 1000) + 30 * 86400;
   await ddb.send(new PutCommand({ TableName: table('video-call-recordings'), Item: {
     callId: R.meeting,
     recordingId: R.recording,
     transcriptId: R.transcript,
-    lobbyName: 'Planning sync',
+    channelArn: `local:${recordingLobby}`,
+    lobbyName: recordingLobby,
     startedAt: T.meetingStart,
     endedAt: T.meetingEnd,
     durationMs: Date.parse(T.meetingEnd) - Date.parse(T.meetingStart),
     startedBy: OWNER,
-    participants: [{ userId: OWNER }, { userId: VIEWER }],
+    participants: recordingParticipants,
+    participantCount: recordingParticipants.length,
     segments: [],
     status: 'ready',
     transcriptStatus: 'ready',
@@ -476,7 +498,28 @@ async function main() {
       ],
       actionItems: ['Add an owner and mitigation for each release risk'],
     }),
+    ttl: recordingTtl,
   } }));
+  // The fan-out row `listByUser` (plain GET /api/recordings) actually reads.
+  // One per participant, keyed (userId, `${startedAt}#${recordingId}`) —
+  // same shape `CallRecordingRepository.putRecording` writes.
+  await Promise.all(recordingParticipants.map((participant) => ddb.send(new PutCommand({
+    TableName: table('video-call-recording-participants'),
+    Item: {
+      userId: participant.userId,
+      startedAtRecordingId: `${T.meetingStart}#${R.recording}`,
+      callId: R.meeting,
+      recordingId: R.recording,
+      channelArn: `local:${recordingLobby}`,
+      lobbyName: recordingLobby,
+      startedAt: T.meetingStart,
+      endedAt: T.meetingEnd,
+      durationMs: Date.parse(T.meetingEnd) - Date.parse(T.meetingStart),
+      participantCount: recordingParticipants.length,
+      participants: recordingParticipants,
+      ttl: recordingTtl,
+    },
+  }))));
 
   // The deck's own outline: twelve real slides, so the pane's navigator has
   // twelve places to go and the anchors point at named ones.
