@@ -22,6 +22,14 @@ export interface PresentationRevisionView {
   slideCount: number;
   contentType?: string;
   sizeBytes?: number;
+  /**
+   * Whether the DeckSpec this revision was rendered from was kept. False for
+   * revisions written before specs were stored: they can be read and
+   * downloaded, but not reopened for editing.
+   */
+  hasSpec?: boolean;
+  /** What the revision cited, as the generator recorded it. */
+  sources?: Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>;
   slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
 }
 

@@ -2,9 +2,18 @@
 //
 // `/documents/<id>` for a generated deck.
 //
-// A presentation is not an editable CRDT document — it is the output of a run,
-// and the thing to do with it is read it and take the file. So this route
-// renders the library's read-only `PresentationView` instead of the editor.
+// A presentation is not a CRDT document — it is a `DeckSpec` the server
+// validates and renders — so this route does not open the collaborative
+// editor. It opens one of two deck surfaces:
+//
+//   `PresentationEditor`  when the viewer may write revisions
+//   `PresentationView`    when they may only read one
+//
+// Which of those it is comes from the caller as `canEdit`, and the only thing
+// that gate protects is the offer: `POST …/revisions` re-decides authorization
+// on the server, so a reader who reaches the editor some other way still
+// cannot save. Offering an editor whose Save always 403s is the thing worth
+// avoiding.
 //
 // ## Why the bytes are fetched rather than linked
 //
@@ -24,20 +33,28 @@
 // indistinguishable from a slide the generator produced empty.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ImageLightbox } from '@connorhoehn/ui-components';
-import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-components/doc-editor';
+import { Button, ImageLightbox } from '@connorhoehn/ui-components';
+import { PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { PresentationEditorPage } from './PresentationEditorPage';
 import { usePresentationDocument, useSlidePreviews } from './presentationDocument';
 
 export interface PresentationDocumentPageProps {
   documentId: string;
   idToken: string | null;
+  /** Whether this viewer may write revisions. Read-only when absent or false. */
+  canEdit?: boolean;
+  /** The Documents explorer's search, so a citation names a real document. */
+  onSearchSources?: (query: string) => PresentationSourceOption[] | Promise<PresentationSourceOption[]>;
   className?: string;
 }
 
-export function PresentationDocumentPage({ documentId, idToken, className }: PresentationDocumentPageProps) {
+export function PresentationDocumentPage({ documentId, idToken, canEdit = false, onSearchSources, className }: PresentationDocumentPageProps) {
   const presentation = usePresentationDocument({ documentId, idToken });
   const [revisionId, setRevisionId] = useState<string | null>(null);
+  // An editor who asked for the reading surface. Local, not a URL state: it is
+  // a way of looking at the deck, not a different thing to link to.
+  const [reading, setReading] = useState(false);
   const [slideIndex, setSlideIndex] = useState(1);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
 
@@ -68,12 +85,19 @@ export function PresentationDocumentPage({ documentId, idToken, className }: Pre
     [presentation.revisions, previews, revision?.id],
   );
 
-  const download = useCallback(() => {
-    if (!revision || !idToken) return;
+  /**
+   * The `.pptx` for ONE revision, through the same bearer as everything else.
+   *
+   * Takes the revision rather than reading the one on screen, because the
+   * editor's Download belongs to the revision being EDITED, which is not
+   * always the newest.
+   */
+  const downloadRevision = useCallback((targetRevisionId: string) => {
+    if (!idToken) return;
     void (async () => {
       try {
         const res = await fetch(
-          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revision.id)}/file`,
+          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(targetRevisionId)}/file`,
           { headers: { authorization: `Bearer ${idToken}` } },
         );
         if (!res.ok) throw new Error(`the file answered ${res.status}`);
@@ -81,7 +105,7 @@ export function PresentationDocumentPage({ documentId, idToken, className }: Pre
         const url = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = url;
-        link.download = `${presentation.title.replace(/[^\w.-]+/g, '-')}-${revision.label}.pptx`;
+        link.download = `${presentation.title.replace(/[^\w.-]+/g, '-')}-${targetRevisionId}.pptx`;
         link.rel = 'noopener';
         document.body.appendChild(link);
         link.click();
@@ -91,7 +115,7 @@ export function PresentationDocumentPage({ documentId, idToken, className }: Pre
         // The button stays; nothing is claimed to have downloaded.
       }
     })();
-  }, [documentId, idToken, revision, presentation.title]);
+  }, [documentId, idToken, presentation.title]);
 
   const openPreview = useCallback((slideId: string) => {
     const src = previews[slideId];
@@ -104,6 +128,44 @@ export function PresentationDocumentPage({ documentId, idToken, className }: Pre
     ? revision.slides.filter((slide) => !previews[slide.id]).length
     : 0;
 
+  // An empty notice box is a claim that something needed saying, so the two
+  // things that can go in one are assembled first and the prop is omitted when
+  // neither applies.
+  const notice = unreadable > 0 || (canEdit && reading) ? (
+    <>
+      {unreadable > 0
+        ? `${unreadable} of ${revision?.slides.length} slide previews could not be read. The .pptx download is unaffected.`
+        : null}
+      {canEdit && reading ? (
+        <Button size="sm" variant="ghost" onClick={() => setReading(false)} data-testid="presentation-back-to-editing">
+          Back to editing
+        </Button>
+      ) : null}
+    </>
+  ) : null;
+
+  // `empty` is an editable state, not a failure: a deck created blank has no
+  // revisions until its first Save, and that is exactly what the editor is
+  // for. Only `loading` and `error` have nothing to open.
+  const editing = canEdit && !reading && (presentation.state === 'ready' || presentation.state === 'empty');
+
+  if (editing) {
+    return (
+      <PresentationEditorPage
+        documentId={documentId}
+        idToken={idToken}
+        title={presentation.title}
+        revisions={presentation.revisions}
+        reload={presentation.reload}
+        sources={[]}
+        {...(onSearchSources ? { onSearchSources } : {})}
+        onDownloadRevision={downloadRevision}
+        onOpenPresentationView={() => setReading(true)}
+        className={className}
+      />
+    );
+  }
+
   return (
     <>
       <PresentationView
@@ -113,14 +175,12 @@ export function PresentationDocumentPage({ documentId, idToken, className }: Pre
         onRevisionChange={setRevisionId}
         slideIndex={slideIndex}
         onSlideChange={setSlideIndex}
-        onDownload={revision ? download : undefined}
+        onDownload={revision ? () => downloadRevision(revision.id) : undefined}
         onOpenPreview={openPreview}
         state={presentation.state}
         {...(presentation.error ? { errorMessage: presentation.error } : {})}
         onRetry={presentation.reload}
-        {...(unreadable > 0
-          ? { notice: `${unreadable} of ${revision?.slides.length} slide previews could not be read. The .pptx download is unaffected.` }
-          : {})}
+        {...(notice ? { notice } : {})}
         className={className}
         data-testid="presentation-document"
       />

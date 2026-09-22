@@ -1,0 +1,332 @@
+// frontend/src/components/doc-editor/deckApi.ts
+//
+// The four platform calls the presentation editor is built on.
+//
+//   POST /api/deck/preview            → the slides, as SVG. Writes nothing.
+//   POST /api/deck/fixture            → a DeckSpec drafted from real material.
+//   POST /api/documents/:id/revisions → the only call that persists anything.
+//   GET  /api/documents/:id/revisions/:rev/spec → what a revision was rendered from.
+//
+// Preview and save are deliberately separate routes on the server, and they
+// stay separate here: editing is previewing until someone saves, and a preview
+// that quietly filed a revision would leave a trail of versions nobody asked
+// for.
+//
+// Every call carries the same bearer as the rest of the app. The server
+// answers `private, no-store`, so nothing here is ever turned into a bare URL.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { DeckSpec, NewDocumentModalProps, PresentationPreview } from '@connorhoehn/ui-components/doc-editor';
+
+/**
+ * One row the "Start from" picker can offer.
+ *
+ * Reached through the modal's own prop type rather than imported by name:
+ * 2.345.0 declares `NewPresentationSource` but does not export it from the
+ * `doc-editor` barrel, and a local re-declaration would drift the first time
+ * the library adds a field. (A one-line barrel fix belongs in the library.)
+ */
+export type DeckSourceOption = NonNullable<NewDocumentModalProps['recordings']>[number];
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+
+/** One rendered slide, as `POST /api/deck/preview` returns it. */
+export interface DeckPreviewSlide {
+  id: string;
+  index: number;
+  title: string;
+  svg: string;
+}
+
+export interface DeckPreviewResult {
+  title: string;
+  slideCount: number;
+  slides: DeckPreviewSlide[];
+  warnings: string[];
+}
+
+/** What `POST /api/deck/fixture` derived, and whether the model wrote it. */
+export interface DeckFixtureResult {
+  spec: DeckSpec;
+  source: 'model' | 'fixture';
+  /** Why the model did not write it. Present only when `source` is `fixture`. */
+  reason?: string;
+}
+
+/** What the deck was drafted from. One of the two ids is required. */
+export interface DeckFixtureFrom {
+  documentId?: string;
+  recordingId?: string;
+  personId?: string;
+}
+
+export interface SavedDeckRevision {
+  id: string;
+  label: string;
+  createdAt: string;
+  slideCount: number;
+  slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
+}
+
+/** How long the editor sits still before asking the server to draw again. */
+export const PREVIEW_DEBOUNCE_MS = 400;
+
+function authorized(idToken: string): HeadersInit {
+  return { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' };
+}
+
+/**
+ * The server's own words when it refuses.
+ *
+ * A deck is refused for reasons a person can act on — an uncited slide, a
+ * chart with no series — and those sentences are written on the server beside
+ * the rule that produced them. Replacing them with "Save failed" here would
+ * throw away the only part of the answer that says what to change.
+ */
+async function failure(res: Response, fallback: string): Promise<Error> {
+  try {
+    const body = await res.json() as { error?: unknown; message?: unknown };
+    const said = typeof body.error === 'string' ? body.error
+      : typeof body.message === 'string' ? body.message : '';
+    if (said) return new Error(said);
+  } catch {
+    // Not JSON. The status is all there is.
+  }
+  return new Error(`${fallback} (${res.status})`);
+}
+
+/** Renders a spec without keeping it. */
+export async function previewDeck(spec: DeckSpec, idToken: string, signal?: AbortSignal): Promise<DeckPreviewResult> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/deck/preview`, {
+    method: 'POST',
+    headers: authorized(idToken),
+    body: JSON.stringify({ spec }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) throw await failure(res, 'The preview could not be rendered');
+  return await res.json() as DeckPreviewResult;
+}
+
+/** A DeckSpec drafted from a real document and/or a real transcript. */
+export async function fetchDeckFixture(
+  from: DeckFixtureFrom,
+  title: string | undefined,
+  idToken: string,
+  signal?: AbortSignal,
+): Promise<DeckFixtureResult> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/deck/fixture`, {
+    method: 'POST',
+    headers: authorized(idToken),
+    body: JSON.stringify({ from, ...(title ? { title } : {}) }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) throw await failure(res, 'The deck could not be drafted');
+  return await res.json() as DeckFixtureResult;
+}
+
+/** Files the spec as the next revision. The one write in the deck path. */
+export async function saveDeckRevision(
+  documentId: string,
+  spec: DeckSpec,
+  label: string | undefined,
+  idToken: string,
+): Promise<SavedDeckRevision> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`, {
+    method: 'POST',
+    headers: authorized(idToken),
+    body: JSON.stringify({ spec, ...(label ? { label } : {}) }),
+  });
+  if (!res.ok) throw await failure(res, 'The revision could not be saved');
+  const body = await res.json() as { revision: SavedDeckRevision };
+  return body.revision;
+}
+
+/**
+ * The spec a revision was rendered from.
+ *
+ * Null when the revision predates specs being kept — the editor then says so
+ * rather than reopening a spec reconstructed from the revision's pictures,
+ * which would be a different deck wearing the same label.
+ */
+export async function fetchRevisionSpec(
+  documentId: string,
+  revisionId: string,
+  idToken: string,
+  signal?: AbortSignal,
+): Promise<DeckSpec | null> {
+  const res = await fetch(
+    `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/spec`,
+    { headers: { authorization: `Bearer ${idToken}` }, ...(signal ? { signal } : {}) },
+  );
+  if (res.status === 404 || res.status === 409) return null;
+  if (!res.ok) throw await failure(res, 'The revision could not be read');
+  const body = await res.json() as { spec?: DeckSpec } | DeckSpec;
+  const spec = (body as { spec?: DeckSpec }).spec ?? (body as DeckSpec);
+  return spec && Array.isArray((spec as DeckSpec).slides) ? spec as DeckSpec : null;
+}
+
+/**
+ * The preview for whatever spec was last requested, debounced.
+ *
+ * Request-driven rather than spec-driven, because the library's editor calls
+ * `onRequestPreview` for two different reasons — the spec changed, and the
+ * person pressed Retry on a failed render — and only a request can express the
+ * second. Keying on the spec instead would make Retry a no-op.
+ *
+ * The three states are the library's: 'loading' until the first render lands,
+ * `{ error }` when the server refused, `{ slides }` when it drew. The previous
+ * slides stay on screen while a new render is in flight — the editor asks on
+ * every keystroke, and a stage that blanks each time is unusable — so
+ * 'loading' is reported only while there is nothing yet.
+ */
+export function useDeckPreview(
+  idToken: string | null,
+  warn?: (warnings: string[]) => void,
+): { preview: PresentationPreview; request: (spec: DeckSpec) => void } {
+  const [preview, setPreview] = useState<PresentationPreview>('loading');
+  const warnRef = useRef(warn);
+  warnRef.current = warn;
+  const tokenRef = useRef(idToken);
+  tokenRef.current = idToken;
+  const timer = useRef<number | null>(null);
+  const inFlight = useRef<AbortController | null>(null);
+  const drew = useRef(false);
+
+  useEffect(() => () => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    inFlight.current?.abort();
+  }, []);
+
+  const request = useCallback((spec: DeckSpec) => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      const token = tokenRef.current;
+      if (!token) return;
+      // One render at a time: a keystroke that outruns the debounce would
+      // otherwise land out of order and show an older spec's slides.
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      if (!drew.current) setPreview('loading');
+      void (async () => {
+        try {
+          const result = await previewDeck(spec, token, controller.signal);
+          if (controller.signal.aborted) return;
+          drew.current = true;
+          setPreview({ slides: result.slides.map((slide) => ({ id: slide.id, svg: slide.svg })) });
+          warnRef.current?.(result.warnings ?? []);
+        } catch (err) {
+          if (controller.signal.aborted) return;
+          setPreview({ error: err instanceof Error ? err.message : 'The preview could not be rendered' });
+        }
+      })();
+    }, PREVIEW_DEBOUNCE_MS);
+  }, []);
+
+  return { preview, request };
+}
+
+/**
+ * The transcripts this person can build a deck from.
+ *
+ * `GET /api/recordings` scoped to the caller — the same list the Recordings
+ * page shows them — filtered to the ones whose transcript is actually ready.
+ * A recording still transcribing has nothing for the generator to read, and
+ * offering it would produce a deck about an empty meeting.
+ *
+ * An empty answer is an empty picker, not a fabricated one: what this list
+ * does NOT contain is a recording the person cannot open.
+ */
+export function useDeckRecordings(idToken: string | null, enabled = true): DeckSourceOption[] {
+  const [recordings, setRecordings] = useState<DeckSourceOption[]>([]);
+
+  useEffect(() => {
+    if (!idToken || !enabled) return undefined;
+    const controller = new AbortController();
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch(`${PLATFORM_API_URL}/api/recordings?limit=50`, {
+          headers: { authorization: `Bearer ${idToken}` },
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const body = await res.json() as { items?: Array<Record<string, unknown>> };
+        if (!live) return;
+        setRecordings((body.items ?? [])
+          .filter((item) => item.transcriptStatus === undefined || item.transcriptStatus === 'ready')
+          .map((item) => {
+            const id = String(item.recordingId ?? '');
+            const started = typeof item.startedAt === 'string' ? new Date(item.startedAt) : null;
+            return {
+              id,
+              title: String(item.lobbyName ?? 'Recording'),
+              kind: 'transcript' as const,
+              ...(started && !Number.isNaN(started.getTime()) ? { subtitle: started.toLocaleString() } : {}),
+            };
+          })
+          .filter((item) => !!item.id));
+      } catch {
+        // No recordings to offer is a real answer; the picker says so itself.
+      }
+    })();
+    return () => { live = false; controller.abort(); };
+  }, [idToken, enabled]);
+
+  return recordings;
+}
+
+/** What a presentation row says beyond its title: `v2 · 7 slides`. */
+export interface DeckRowSummary {
+  revisionLabel: string;
+  slideCount: number;
+}
+
+/** How many presentation rows one page of the list will ask about. */
+export const MAX_DECK_ROW_SUMMARIES = 12;
+
+/**
+ * The newest revision label and slide count for each presentation on screen.
+ *
+ * One request per deck, capped, and only for rows the list is actually
+ * showing. There is no batch route, and inventing a count from the document
+ * row would be a guess — a deck's length lives in its revisions, not in its
+ * metadata. A deck that answers nothing gets no chip rather than "0 slides",
+ * which would be a claim about an empty deck.
+ */
+export function useDeckRowSummaries(
+  documentIds: readonly string[],
+  idToken: string | null,
+): Record<string, DeckRowSummary> {
+  const [summaries, setSummaries] = useState<Record<string, DeckRowSummary>>({});
+  const wanted = documentIds.slice(0, MAX_DECK_ROW_SUMMARIES);
+  const key = wanted.join(' ');
+
+  useEffect(() => {
+    if (!idToken || !key) return undefined;
+    const controller = new AbortController();
+    let live = true;
+    void Promise.all(wanted.map(async (documentId) => {
+      try {
+        const res = await fetch(
+          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`,
+          { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
+        );
+        if (!res.ok) return;
+        const body = await res.json() as { revisions?: Array<{ label?: string; slideCount?: number }> };
+        const newest = (body.revisions ?? [])[(body.revisions ?? []).length - 1];
+        if (!live || !newest?.label) return;
+        setSummaries((current) => ({
+          ...current,
+          [documentId]: { revisionLabel: newest.label!, slideCount: Number(newest.slideCount ?? 0) },
+        }));
+      } catch {
+        // A deck that cannot be read keeps its title and says nothing more.
+      }
+    }));
+    return () => { live = false; controller.abort(); };
+    // `wanted` is a fresh array each render; its joined ids are the identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, idToken]);
+
+  return summaries;
+}

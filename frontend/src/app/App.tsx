@@ -25,10 +25,13 @@ import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
+import { searchDocuments } from '../chat/commands/deps';
+import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
+import { useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
 import { useInboxItems } from '../hooks/useInboxItems';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
 import { LVSProvider } from '@connorhoehn/lvs-react';
-import { ToastProvider } from '../components/shared/ToastProvider';
+import { ToastProvider, useToast } from '../components/shared/ToastProvider';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { MediaEffectsProvider } from '../contexts/MediaEffectsContext';
 import { JudgmentApiProvider } from '@connorhoehn/ui-components/pipelines';
@@ -626,6 +629,8 @@ function GatewayDemo({
                     sendMessage={loggedSendMessage}
                     onMessage={onMessage}
                     connectionState={connectionState}
+                    userId={cognitoSub ?? 'anonymous'}
+                    idToken={auth.idToken}
                   />
                 } />
                 {/* Declared before `/documents/:documentId` for readability only
@@ -656,6 +661,7 @@ function GatewayDemo({
                     <DocumentEditorRoute
                       ws={wsReturn}
                       userId={clientId ?? 'anonymous'}
+                      personId={cognitoSub ?? 'anonymous'}
                       displayName={displayName}
                       idToken={auth.idToken}
                       onMessage={onMessage}
@@ -913,16 +919,51 @@ function DocumentListRoute(props: {
   sendMessage: (msg: Record<string, unknown>) => void;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
   connectionState: ConnectionState;
+  userId: string;
+  idToken: string | null;
 }) {
   const navigate = useNavigate();
+  const { toast } = useToast();
   const { documents, presence: docPresence, createDocument, deleteDocument } = useDocuments({
     sendMessage: props.sendMessage,
     onMessage: props.onMessage,
     connectionState: props.connectionState,
   });
 
+  // "New document → Presentation" from the documents list: the same three
+  // starting points the app-wide modal offers, drafted from the same real
+  // material.
+  const deckRecordings = useDeckRecordings(props.idToken);
+  // The presentation rows on this page, so each can say `v2 · 7 slides`.
+  const deckIds = useMemo(
+    () => documents.filter((doc) => doc.type === 'presentation').map((doc) => doc.id),
+    [documents],
+  );
+  const deckSummaries = useDeckRowSummaries(deckIds, props.idToken);
+  const searchDocumentSources = useCallback(
+    (query: string) => {
+      const needle = query.trim().toLowerCase();
+      return documents
+        .filter((doc) => doc.type !== 'presentation' && (!needle || doc.title.toLowerCase().includes(needle)))
+        .slice(0, 8)
+        .map((doc) => ({ id: doc.id, title: doc.title || 'Untitled', kind: 'document' as const }));
+    },
+    [documents],
+  );
+  const createPresentation = useCreatePresentation({
+    idToken: props.idToken,
+    personId: props.userId,
+    createDocument,
+    onOpen: (doc) => navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`),
+    notify: (message, tone) => toast(message, { type: tone === 'error' ? 'error' : 'info' }),
+  });
+
   return (
     <DocumentListPage
+      onCreateFromFixture={(request) => { void createPresentation(request); }}
+      onSearchDocumentSources={searchDocumentSources}
+      deckRecordings={deckRecordings}
+      deckSummaries={deckSummaries}
       documents={documents}
       presence={docPresence}
       onOpenDocument={(id: string) => {
@@ -1038,7 +1079,10 @@ function InboxRoute(props: {
 
 function DocumentEditorRoute(props: {
   ws: ReturnType<typeof useWebSocket>;
+  /** The per-connection id the CRDT's awareness is keyed by. Not a person. */
   userId: string;
+  /** The stable identity (`cognitoSub`), which is what `createdBy` holds. */
+  personId: string;
   displayName: string;
   idToken: string | null;
   onMessage: (handler: (msg: GatewayMessage) => void) => () => void;
@@ -1054,18 +1098,42 @@ function DocumentEditorRoute(props: {
 
   const documentType = searchParams.get('type') ?? documents.find((d) => d.id === documentId)?.type;
 
+  // Whether the deck's Save is offered at all.
+  //
+  // `POST /api/documents/:id/revisions` is behind the document policy and
+  // re-decides this on every call, so this is about the OFFER, not the
+  // authority: the app knows a document is the viewer's own when the documents
+  // domain — the same list the explorer renders — says they created it. A deck
+  // reached through a work-graph share is not in that list, and its reader
+  // gets the reading surface rather than an editor whose Save would 403.
+  const canEditPresentation = documents.some((d) => d.id === documentId && d.createdBy === props.personId);
+
+  // The deck editor's source picker IS the Documents explorer's search, so a
+  // citation names a document the generator can actually read.
+  const searchPresentationSources = useCallback(
+    (query: string) => searchDocuments(documents, query).map((doc) => ({
+      documentId: doc.id,
+      title: doc.title || 'Untitled',
+      kind: 'document' as const,
+    })),
+    [documents],
+  );
+
   if (!documentId) return <Navigate to="/documents" replace />;
 
-  // A presentation is the OUTPUT of a run, not an editable CRDT document:
-  // there is nothing to type into it, and the editor's cursor, presence and
-  // suggestion machinery are all claims about collaboration that cannot
-  // happen here. It gets the read-only deck view instead.
+  // A presentation is a `DeckSpec`, not a CRDT document: there is nothing to
+  // type into it, and the editor's cursor, presence and suggestion machinery
+  // are all claims about collaboration that cannot happen here. It gets the
+  // deck surfaces instead — the slide editor for whoever owns it, the reading
+  // view for everyone else.
   if (documentType === 'presentation') {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <PresentationDocumentPage
           documentId={documentId}
           idToken={idToken}
+          canEdit={canEditPresentation}
+          onSearchSources={searchPresentationSources}
           className="min-h-0 flex-1"
         />
       </div>

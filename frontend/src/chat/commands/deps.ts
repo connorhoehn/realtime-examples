@@ -33,6 +33,15 @@ export interface AppChatCommandDeps {
   shareDocument?: (documentId: string) => void;
   /** The conversation's human name ("#design", "Grace"), for titles the commands mint. */
   conversationName?: () => string;
+  /**
+   * This conversation's recordings, for `/deck --from transcript`.
+   *
+   * A function, like everything else volatile here, so the command list is
+   * built once. Absent when the page has no call history to read — the
+   * recording picker is then empty and `--from transcript` says so rather than
+   * reaching for some other conversation's meeting.
+   */
+  loadRecordings?: () => Array<{ recordingId: string; label: string; hint?: string }>;
   /** How long to wait for the gateway to report a document this command asked to create. */
   createTimeoutMs?: number;
 }

@@ -75,7 +75,7 @@ import {
 // already owns `indeterminate`, which is a DOM property rather than an
 // attribute and therefore cannot be set from JSX at all.
 import { Card, Checkbox } from '@connorhoehn/ui-components';
-import { NewDocumentModal, type DocumentShape } from '@connorhoehn/ui-components/doc-editor';
+import { NewDocumentModal, type DocumentShape, type NewDocumentModalProps } from '@connorhoehn/ui-components/doc-editor';
 import { identityToColor } from '../../utils/identity';
 import {
   useDocumentShare,
@@ -146,6 +146,18 @@ export interface DocumentListPageProps {
   }) => void;
   onDeleteDocument: (documentId: string) => void;
   onJumpToUser: (documentId: string, userId: string) => void;
+  /**
+   * "New document → Presentation". Given this, the modal hands over the deck's
+   * starting point instead of calling `onCreateDocument`, and the caller
+   * drafts it, creates the row and files its v1 before opening the editor.
+   */
+  onCreateFromFixture?: NewDocumentModalProps['onCreateFromFixture'];
+  /** The Documents search behind "From a project document". */
+  onSearchDocumentSources?: NewDocumentModalProps['onSearchDocuments'];
+  /** The transcripts behind "From a transcript". */
+  deckRecordings?: NewDocumentModalProps['recordings'];
+  /** `v2 · 7 slides` per presentation row, keyed by document id. */
+  deckSummaries?: Readonly<Record<string, { revisionLabel: string; slideCount: number }>>;
   /** Open the editor with its revision history panel visible. */
   onOpenHistory?: (documentId: string) => void;
   /** Hide the header row (title + new button) when controlled externally */
@@ -321,6 +333,10 @@ export default function DocumentListPage({
   presence,
   onOpenDocument,
   onCreateDocument,
+  onCreateFromFixture,
+  onSearchDocumentSources,
+  deckRecordings,
+  deckSummaries,
   onDeleteDocument,
   onJumpToUser,
   onOpenHistory,
@@ -876,6 +892,15 @@ export default function DocumentListPage({
                             {doc.type}
                           </Chip>
                         )}
+                        {/* A deck's length lives in its revisions, not in its
+                            document row, so the chip appears only for the
+                            decks whose revisions were actually read. No
+                            answer, no chip — "0 slides" would be a claim. */}
+                        {deckSummaries?.[doc.id] && (
+                          <Chip tone="info" size="sm" className="shrink-0 whitespace-nowrap" data-testid={`document-deck-${doc.id}`}>
+                            {`${deckSummaries[doc.id]!.revisionLabel} · ${deckSummaries[doc.id]!.slideCount} slide${deckSummaries[doc.id]!.slideCount === 1 ? '' : 's'}`}
+                          </Chip>
+                        )}
                         {doc.activeCallSessionId && (
                           <Chip
                             tone="success"
@@ -1046,6 +1071,14 @@ export default function DocumentListPage({
         open={showModal}
         onClose={() => setShowModal(false)}
         onCreate={onCreateDocument}
+        {...(onCreateFromFixture ? {
+          onCreateFromFixture: (request: Parameters<NonNullable<NewDocumentModalProps['onCreateFromFixture']>>[0]) => {
+            setShowModal(false);
+            onCreateFromFixture(request);
+          },
+        } : {})}
+        {...(onSearchDocumentSources ? { onSearchDocuments: onSearchDocumentSources } : {})}
+        {...(deckRecordings ? { recordings: deckRecordings } : {})}
       />
 
       {/* See DocumentHeader for why none of these three asks is window.confirm. */}

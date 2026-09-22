@@ -55,6 +55,9 @@ import {
 } from '@connorhoehn/ui-components/social';
 import type { ComposerMode, ComposerProcess } from '@connorhoehn/ui-components/social/rich-composer';
 import { buildAppChatCommands } from '../chat/commands';
+import { deckPreviewFromMetadata, deckPreviewNote, svgDataUri, type DeckPreviewCard } from '../chat/deckPreviewCard';
+import { saveDeckRevision } from '../components/doc-editor/deckApi';
+import { createPresentationRow } from '../components/doc-editor/useCreatePresentation';
 import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import {
@@ -78,7 +81,7 @@ import {
   ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
-  Banner, Button, ConfirmDialog, HangoutPreJoinShell, Input, Modal,
+  Banner, Button, ConfirmDialog, HangoutPreJoinShell, ImageLightbox, Input, Modal,
   ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import {
@@ -351,6 +354,14 @@ function localCalendarDay(timezone: string, now = new Date()): string {
  * 'graph', id } }` opens as a picture through `?panel=graph:<id>`. An
  * embedding project nests its own `ChatSidePanelProvider` to add kinds.
  */
+/** "21 Sept, 08:42" — enough to tell two of a conversation's calls apart. */
+function recordingWhen(startedAt?: string): string {
+  if (!startedAt) return 'recording';
+  const at = Date.parse(startedAt);
+  if (!Number.isFinite(at)) return 'recording';
+  return new Date(at).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
 export function MessagesPage() {
   const identity = useIdentityContext();
   const navigate = useNavigate();
@@ -1975,6 +1986,15 @@ function MessagesPageBody() {
   // page still exists — only the private card is gone). That is the point of
   // "private", not a gap to close.
   const [privateRuns, setPrivateRuns] = useState<Map<string, LocalChatMessage[]>>(() => new Map());
+  // The one slide a `/deck --preview` drew, at full size in the app's own
+  // viewer. It is a data URI of markup the server rendered, not a URL — the
+  // preview was never stored anywhere a browser could fetch it from.
+  const [deckPreviewImage, setDeckPreviewImage] = useState<{ src: string; alt: string; caption?: string } | null>(null);
+  // Written after `holdPrivateRun` is defined; the card's Save runs long after
+  // the render that made it and must not close over a torn-down send path.
+  const saveDeckPreviewRef = useRef<(deck: DeckPreviewCard, channel: string, cardId: string) => Promise<void>>(
+    async () => {},
+  );
   const removePrivateRun = useCallback((channel: string, id: string) => {
     setPrivateRuns((prev) => {
       const list = prev.get(channel);
@@ -2006,6 +2026,31 @@ function MessagesPageBody() {
     if (reference) workGraphWorkspace.removeReference(reference);
   }, [workGraphWorkspace]);
 
+  /**
+   * Preview → document: create the row, then file the drafted spec as `v1`.
+   *
+   * In that order and only in that order — the row is the thing the revision
+   * hangs off, and a revision posted before it exists has nowhere to go. The
+   * card stays on screen until both land, so a failure leaves the preview
+   * where it was rather than half a deck in the explorer.
+   */
+  saveDeckPreviewRef.current = async (deck, channel, cardId) => {
+    const createDocument = docsDomainRef.current?.createDocument;
+    if (!createDocument || !identity.idToken) {
+      toast('The presentation could not be created here', { type: 'error' });
+      return;
+    }
+    try {
+      const doc = await createPresentationRow({ createDocument }, deck.title);
+      await saveDeckRevision(doc.id, deck.spec, 'v1', identity.idToken);
+      docsDomainRef.current?.updateDocumentMeta(doc.id, { channel });
+      removePrivateRun(channel, cardId);
+      navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`);
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'The presentation could not be saved', { type: 'error' });
+    }
+  };
+
   const holdPrivateRun = useCallback((channel: string, outcome: Extract<ChatCommandOutcome, { kind: 'run' }>, content: string, extra?: Record<string, unknown>) => {
     const metadata: Record<string, unknown> = { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId };
     const text = outcome.echo ?? content;
@@ -2020,15 +2065,42 @@ function MessagesPageBody() {
       removePrivateRun(channel, id);
       window.setTimeout(refreshRef.current, 800);
     };
+    // A `/deck --preview` card is a different offer from a run's: the run
+    // produced something and the question is whether to share it; the preview
+    // produced NOTHING and the question is whether to make it real. So its
+    // card leads with "Save as document" and with the picture it drew, and
+    // "Post to conversation" stays behind them for a preview worth showing.
+    const deck = deckPreviewFromMetadata(metadata);
     const local: LocalChatMessage = {
       id,
       timestamp: new Date().toISOString(),
       displayName: identity.displayName,
       content: text,
       metadata,
-      note: 'Only you can see this — post it when it is ready.',
+      note: deck ? deckPreviewNote(deck) : 'Only you can see this — post it when it is ready.',
       actions: [
-        { id: 'post', label: 'Post to conversation', onSelect: post, primary: true },
+        ...(deck
+          ? [
+            {
+              id: 'save',
+              label: 'Save as document',
+              primary: true,
+              onSelect: () => { void saveDeckPreviewRef.current(deck, channel, id); },
+            },
+            ...(deck.thumbnailSvg
+              ? [{
+                id: 'preview',
+                label: 'Open larger preview',
+                onSelect: () => setDeckPreviewImage({
+                  src: svgDataUri(deck.thumbnailSvg!),
+                  alt: deck.thumbnailTitle ?? deck.title,
+                  caption: `${deck.title} · preview · slide 1 of ${deck.slideCount}`,
+                }),
+              }]
+              : []),
+          ]
+          : []),
+        { id: 'post', label: 'Post to conversation', onSelect: post, primary: !deck },
         { id: 'dismiss', label: 'Dismiss', onSelect: () => removePrivateRun(channel, id) },
       ],
     };
@@ -2613,6 +2685,7 @@ function MessagesPageBody() {
   // `canCallRef` is declared beside `composerCommands`, which reads it.
   const shareRef = useRef(shareDocumentHere); shareRef.current = shareDocumentHere;
   const conversationNameRef = useRef(conversationName); conversationNameRef.current = conversationName;
+  const recordingsRef = useRef(recordings); recordingsRef.current = recordings;
   const hasDocuments = !!docsDomain;
   const appCommands = useMemo(() => buildAppChatCommands({
     apiBaseUrl: PLATFORM_API_URL,
@@ -2627,6 +2700,13 @@ function MessagesPageBody() {
     canCall: () => canCallRef.current,
     shareDocument: (documentId) => shareRef.current(documentId),
     conversationName: () => conversationNameRef.current,
+    // `/deck --from transcript` reads THIS conversation's calls, named the way
+    // the Calls tab names them.
+    loadRecordings: () => recordingsRef.current.map((recording) => ({
+      recordingId: recording.recordingId,
+      label: `${conversationNameRef.current || 'This conversation'} · ${recordingWhen(recording.startedAt)}`,
+      ...(recording.participantCount ? { hint: `${recording.participantCount} on the call` } : {}),
+    })),
   }), [hasDocuments]);
   useRegisterChatCommands(appCommands);
   // The second layer, beneath the app's: every command platform-api lists
@@ -3805,7 +3885,11 @@ function MessagesPageBody() {
                         testId="conversation-intro"
                         icon={isDmChatChannel(activeChannel)
                           ? <Avatar name={conversationName} size={40} />
-                          : <span className="text-2xl font-semibold text-text-tertiary" aria-hidden="true">#</span>}
+                          // A room's mark is a glyph in the same circle a
+                          // person's initials sit in, not a bare `#` beside
+                          // one: two different shapes for the same slot read
+                          // as two different kinds of thing.
+                          : <Avatar glyph="#" name={conversationName} size={40} />}
                         title={isDmChatChannel(activeChannel)
                           ? `This is the start of your conversation with ${conversationName}`
                           : `Welcome to ${conversationName}`}
@@ -4043,6 +4127,14 @@ function MessagesPageBody() {
                   />
                   </ChatColumnSurface>
                   )}
+                  {/* The app's own viewer for a `/deck --preview` slide. The
+                      bytes are markup the server rendered and handed back in
+                      the card — there is no URL a new tab could open. */}
+                  <ImageLightbox
+                    images={deckPreviewImage ? [deckPreviewImage] : []}
+                    openIndex={deckPreviewImage ? 0 : null}
+                    onClose={() => setDeckPreviewImage(null)}
+                  />
                   <ConfirmDialog
                     open={renameSlug !== null}
                     title="Rename this channel"

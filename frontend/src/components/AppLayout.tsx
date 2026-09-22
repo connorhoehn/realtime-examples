@@ -35,6 +35,8 @@ import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { CollapsedIconStrip } from './CollapsedIconStrip';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
+import { useDeckRecordings } from './doc-editor/deckApi';
+import { useCreatePresentation } from './doc-editor/useCreatePresentation';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -275,6 +277,28 @@ function AppLayoutInner({
     callUser,
     callUsers,
   } = useHangoutDomain();
+
+  // "New document → Presentation". The transcripts are this person's own
+  // recordings and the documents are the explorer's own list, so what the
+  // picker offers is what the generator can actually read.
+  const deckRecordings = useDeckRecordings(idToken);
+  const searchDocumentsForDeck = useCallback(
+    (query: string) => {
+      const needle = query.trim().toLowerCase();
+      return documents
+        .filter((doc) => doc.type !== 'presentation' && (!needle || doc.title.toLowerCase().includes(needle)))
+        .slice(0, 8)
+        .map((doc) => ({ id: doc.id, title: doc.title || 'Untitled', kind: 'document' as const }));
+    },
+    [documents],
+  );
+  const createPresentation = useCreatePresentation({
+    idToken,
+    personId: userId,
+    createDocument,
+    onOpen: (doc) => navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`),
+    notify: (message, tone) => toast(message, { type: tone === 'error' ? 'error' : 'info' }),
+  });
 
   // Header call chip — see summarizeActiveCall for the selection rules.
   const activeCall = useMemo(() => {
@@ -904,7 +928,11 @@ function AppLayoutInner({
         />
       )}
 
-      {/* New document modal — triggered from toolbar button */}
+      {/* New document modal — triggered from toolbar button. A presentation
+          takes the fixture path instead of `onCreate`: the deck is drafted,
+          the row created and its v1 filed before anything opens, so the editor
+          never appears empty for a deck that was asked to be built from
+          something. */}
       <NewDocumentModal
         open={showNewDocModal}
         onClose={() => setShowNewDocModal(false)}
@@ -912,6 +940,12 @@ function AppLayoutInner({
           createDocument(meta);
           setShowNewDocModal(false);
         }}
+        onCreateFromFixture={(request) => {
+          setShowNewDocModal(false);
+          void createPresentation(request);
+        }}
+        onSearchDocuments={searchDocumentsForDeck}
+        recordings={deckRecordings}
       />
 
       {/* Global keyboard shortcut help overlay — opened by pressing `?` */}
