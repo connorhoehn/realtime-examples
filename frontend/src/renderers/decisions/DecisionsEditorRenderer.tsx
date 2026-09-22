@@ -1,15 +1,11 @@
 // Editor-mode renderer for sectionType='decisions'.
 //
 // Styling: `StatusDot` (leading tone indicator) + `Input` (text field) +
-// `Button` (variant="link", the × remove action — matching
-// LinkBlockEditorRenderer's remove/add precedent, 000f9f8a) composites
-// from ui-components, plus `toneVar` for the dynamic StatusDot color and
-// Tailwind v4 token classes for the status `<select>` pill. The select's
-// arrow is a custom appearance-none chevron with no token/utility
-// equivalent — it used to be a literal `style={{...}}` object (matching
-// TaskItemRow's `SELECT_ARROW_STYLE`, 729e68a8), but the value never
-// varies at runtime, so it now lives as `.decisions-status-select` in
-// index.css instead of an inline style.
+// `Select` (variant="pill", the status picker — same tone-coloured capsule
+// shape a hand-rolled `<select>` used to fake) + `Button` (variant="link",
+// the × remove action — matching LinkBlockEditorRenderer's remove/add
+// precedent, 000f9f8a) composites from ui-components, plus `toneVar` for
+// the dynamic StatusDot color.
 //
 // `EmptyState` replaces the old plain "No decisions yet." line, matching
 // DecisionsReaderRenderer's own empty state (69bfec2c).
@@ -19,7 +15,7 @@
 // attributes to preserve (none existed before).
 
 import { useRef, useEffect } from 'react';
-import { Button, EmptyState, Input, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import { Button, EmptyState, Input, Select, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';
@@ -47,12 +43,11 @@ const STATUS_LABEL: Record<DecisionStatus, string> = {
   rejected: 'Vetoed',
 };
 
-const STATUS_SELECT_CLASS: Record<DecisionStatus, string> = {
-  pending: 'border-warning-border bg-warning-bg text-warning-fg',
-  acked: 'border-success-border bg-success-bg text-success-fg',
-  done: 'border-success-border bg-success-bg text-success-fg',
-  rejected: 'border-danger-border bg-danger-bg text-danger-fg',
-};
+const STATUS_OPTIONS = [
+  { value: 'pending', label: 'Open' },
+  { value: 'acked', label: 'Decided' },
+  { value: 'rejected', label: 'Vetoed' },
+];
 
 interface RowProps {
   item: TaskItem;
@@ -100,18 +95,15 @@ function DecisionRow({ item, editable, autoFocus, onDidAutoFocus, onUpdate, onRe
       />
 
       {editable && (
-        <select
+        <Select
+          variant="pill"
+          tone={tone}
+          size="sm"
+          options={STATUS_OPTIONS}
           value={status}
           onChange={(e) => onUpdate({ status: e.target.value as TaskItem['status'] })}
-          className={cn(
-            'decisions-status-select h-6 shrink-0 cursor-pointer appearance-none rounded-full border bg-[length:8px_5px] bg-[right_5px_center] bg-no-repeat pl-2 pr-4 text-[11px] font-semibold leading-[1.4] outline-none',
-            STATUS_SELECT_CLASS[status],
-          )}
-        >
-          <option value="pending">Open</option>
-          <option value="acked">Decided</option>
-          <option value="rejected">Vetoed</option>
-        </select>
+          className="shrink-0"
+        />
       )}
 
       {editable && (

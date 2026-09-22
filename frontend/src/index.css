@@ -497,13 +497,62 @@ body {
 .reaction-anim-rocket   { animation: reaction-rocket 2.0s ease-out forwards; }
 
 /* ===========================================================================
-   DecisionsEditorRenderer — status <select> arrow
+   PipelineCanvas — React Flow controls/minimap overrides + node-state pulses
 
-   The same custom appearance-none chevron TaskItemRow's SELECT_ARROW_STYLE
-   uses (729e68a8), but static for every viewer/theme — no runtime value, so
-   it belongs in the stylesheet rather than an inline `style={{...}}` object.
+   Static for every viewer/theme — none of these values vary at runtime, so
+   they live here instead of a component-local `<style>` tag. Scoped under
+   `.pipeline-canvas`, the class on PipelineCanvas's root element.
    =========================================================================== */
-.decisions-status-select {
-  background-image:
-    url("data:image/svg+xml,%3Csvg width='8' height='5' viewBox='0 0 8 5' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0l4 5 4-5z' fill='currentColor'/%3E%3C/svg%3E");
+.pipeline-canvas .react-flow__controls button {
+  background: transparent;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+}
+.pipeline-canvas .react-flow__controls button:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text-primary);
+}
+.pipeline-canvas .react-flow__controls button:last-child {
+  border-bottom: none;
+}
+.pipeline-canvas .react-flow__controls-interactive.active {
+  color: var(--color-primary);
+}
+@keyframes node-error-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5); }
+  50%      { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
+}
+.pipeline-canvas .react-flow__node.node-error {
+  border-radius: 8px;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
+  animation: node-error-pulse 2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-canvas .react-flow__node.node-error {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.4);
+  }
+}
+@keyframes node-replay-active-pulse {
+  0%, 100% { box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35); }
+  50%      { box-shadow: 0 0 0 6px rgba(37, 99, 235, 0.15); }
+}
+.pipeline-canvas .react-flow__node.node-replay-active {
+  border-radius: 8px;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.35);
+  animation: node-replay-active-pulse 1.5s ease-in-out infinite;
+}
+.pipeline-canvas .react-flow__node.node-replay-completed {
+  border-radius: 8px;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.3);
+}
+.pipeline-canvas .react-flow__node.node-replay-failed {
+  border-radius: 8px;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pipeline-canvas .react-flow__node.node-replay-active {
+    animation: none;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.4);
+  }
 }
