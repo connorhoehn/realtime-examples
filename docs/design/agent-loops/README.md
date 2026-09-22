@@ -7,8 +7,20 @@ context and model; a command such as
 generates a pipeline with the right nodes, opens an agentcore microVM (devbox) session, and executes
 it continuously under a 200k context budget.
 
-`BRIEF.md` is the shared contract the four repos were built against. This file records what landed,
-what is verified, and what is still open.
+`BRIEF.md` is the shared contract the four repos were built against (sections 7 and 8 added
+2026-09-21 20:30 for the compute-session detail pane and the composer modes). This file records
+what landed, what is verified, and what is still open.
+
+Second goal (2026-09-21 20:25): build the Codex detail-view and composer concepts through the
+backend — a compute-session pane (runtime breadcrumb, status, owner, Open shell / Reference in
+chat, task card, Model / Cost / Context / Environment, Activity | Shell | Workspace with live tail,
+progress, artifacts, work item) and chat that can start chats, compute, pipelines and generative
+processes from the existing composer (Chat | Agent | Terminal modes, process status line, hints),
+without losing the existing patterns (slash commands, `WorkNodePane` chrome). The in-repo
+prototype `aws-agentcore/portal/prototypes/active-now/build/index.html` (serve the `prototypes`
+folder over HTTP; `file://` is refused by the browser tool) is the layout reference:
+`evidence/proto-terminal-inspector.jpg`, `evidence/proto-computer-lab.jpg`,
+`evidence/proto-activity-two-efforts.jpg`.
 
 ## Shape of the vertical
 

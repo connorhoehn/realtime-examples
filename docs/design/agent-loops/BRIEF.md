@@ -169,3 +169,72 @@ frontend 15174 · platform-api 13001 · gateway 18080 · middleware 14030 (`MOCK
 under Tilt) · Tilt 11350. Env: `AGENTCORE_DEVBOX_URL`, `WORK_GRAPH_SERVICE_AUTH_SECRET`
 (already set for platform-api and middleware in the Tiltfile — confirm, add to docker-compose /
 k8s manifests where the compute-source URL already appears).
+
+## 7. Compute-session detail pane (Codex visual, 2026-09-21 20:24) — real data only
+
+Target capture: `scratchpad/target/codex-compute-pane.png`. The pane opens when a work-graph node
+whose provenance is an agent-loop run (node id = runId, kind 'run'/'agent'/'terminal') is selected,
+and for a Computer Lab session. Layout top → bottom (existing `WorkNodePane` chrome, `banner` slot
+replaced by the header card for this kind):
+- Header: drag handle · session label (e.g. `auth-migration-3` = `lab.boxId`/label) · breadcrumb
+  `AgentCore microVM › <project>` · status pill (RUNNING/QUEUED/DONE/FAILED/BUDGET) · close.
+- Owner row: avatar + display name · "Shared with you" / "Yours".
+- Actions: `>_ Open shell` (primary, only when the viewer may open a shell) · `Reference in chat` · `…`.
+- Task card: icon · title (step or instruction) · description · status pill · `Started 09:15 · 30m elapsed`.
+- Metrics grid (4): Model `claude-sonnet-5` · Cost `$0.0400` · Context `32% (128K)` (= contextTokens/contextBudgetTokens) · Environment `devbox:task`.
+- Tabs: Overview | Terminal | Files | Activity.
+  - Overview: "Live terminal preview" (dark block, last ≤8 tail lines, `$ <label>` first, ▶/✓/○ glyphs
+    by frame type, blinking cursor while running) + "Open in new"; "Progress · N steps" list
+    (step title · Completed · 2m 14s / Running · 30m elapsed / Queued); two cards: "Artifacts · N files"
+    (name, size, updated, download) and "Work item" (key, status pill, title, tags, ↗).
+  - Terminal: the real `ShellTerminal` (lazy) after "Open shell"; before that, the preview + button.
+  - Files: artifact list (full) with download via an authorized platform route.
+  - Activity: the tail events as a LogStream (same mapping as ChatLabShell).
+Data (host builds it; additive on `WorkActivityNodeDetail`):
+```ts
+compute?: {
+  label: string; runtime: 'agentcore-microvm'|'local'; project?: string; status: LabStatus;
+  owner: { id: string; name: string; avatarUrl?: string }; shared: boolean;
+  task: { title: string; description?: string; startedAt?: string; elapsedMs?: number; environment: string };
+  metrics: { model: string; costUsd?: number; contextTokens: number; contextBudgetTokens?: number };
+  terminalPreview: { lines: { glyph: 'prompt'|'step'|'done'|'pending'|'text'; text: string }[]; running: boolean };
+  progress: LabStep[];  // from the plan
+  artifacts: { id: string; name: string; sizeBytes?: number; updatedAt?: string; onDownload?: () => void }[];
+  workItem?: { key: string; status: string; title: string; tags: string[]; onOpen?: () => void };
+  events: LabEvent[];
+  onOpenShell?: () => void; onOpenInNew?: () => void;
+}
+```
+Backend for it: `GET /api/agent-loops/:runId` gains `label`, `project?`, `startedAt`, `elapsedMs`,
+`costUsd` (from the run's cost rows), `environment` ('devbox:task'), `artifacts[]` (from middleware
+`GET /internal/devbox/:sessionId/files`), `workItem?` (a `task` node the run references, if any);
+`GET /api/agent-loops/:runId/files/:fileId` streams a file (requester or channel viewer);
+`GET /api/agent-loops?person=<id>&day&timezone` lists a person's loops for the Computer Lab tab.
+Middleware: `GET /internal/devbox/:sessionId/files` → `{ files: [{ id, name, sizeBytes, updatedAt }] }`,
+`GET /internal/devbox/:sessionId/files/:fileId` → bytes. In mock mode the loop writes a real
+`notes.md` under a per-session temp dir with the mock output (no invented report names).
+
+Activity header gains a view switch `Activity | Computer Lab` (`view`, `onViewChange` on
+`WorkActivityHeader`); Computer Lab renders the existing `ComputerLab` composite (compute subpath)
+for the person's loops (host maps `GET /api/agent-loops?person=` into its `computers`).
+
+## 8. Composer modes (Codex visual, 2026-09-21 20:25) — additive on `RichChatComposer`
+
+Target capture: `scratchpad/target/codex-composer-modes.png`. Above the editor, below the
+reference row:
+- Process status line: dot + `Presentation agent · v3 generating · Terminal tests running`
+  (`processes: { id, label, tone: 'running'|'idle'|'failed'|'done' }[]`; hidden when empty).
+- Segmented control `Chat | Agent | Terminal` (`mode`, `onModeChange`, icons: chat bubble, cog, `>_`),
+  with the reference chip row on the same line at the right when there is room.
+- Editor placeholder per mode: chat "Message <name>, ask an agent, or run a command…", agent
+  "Tell the agent what to do… (budget and model in the status line)", terminal "$ command in the
+  cloud shell".
+- Hints row under the editor: `/` for commands · `>_` for shell · `⌘K` to quickly open
+  (`hints?: { key: string; label: string }[]`, defaults to those three; `⌘K` calls `onQuickOpen`).
+- Toolbar: attach · integrations (host-provided `toolbarExtras`) · Send with a split dropdown
+  (`sendOptions?: { id, label }[]`, `onSendOption`) — e.g. "Send", "Send as agent task", "Run in shell".
+- Terminal mode: the editor becomes a single-line monospace prompt; Enter calls `onCommand`-like
+  `onShellCommand(text)`; history with ↑/↓ (in-memory).
+- Agent mode: Enter composes `/agent <text>` through the existing command path (`onSend` receives
+  `{ text: '/agent …', mode: 'agent' }`), so the host's `/agent` command handles it.
+All controlled, all optional; the default render is byte-identical to today when none are given.
