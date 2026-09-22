@@ -620,6 +620,12 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (the recording lists under its participants' names — the seed's "Planning sync" label lives only on the work-graph
     node). (d) could not be reproduced after a clean Vite restart: `vite.config.ts` already dedupes `yjs`/`y-protocols`
     /`lib0` and pre-bundles them; one `yjs.js` request per load, no warning — treated as a stale `.vite` cache.
+    (f) Canvas capacity (05:50): the pane live check's meeting/artifact/agent clicks time out because the library's
+    `WorkActivityCanvas` clamps `fitView` to its 0.4 zoom floor — with today's ~9 parallel efforts the fit cannot fit, so
+    top cards sit outside the viewport and "Fit graph" changes nothing (measured bboxes before/after). Not a host bug:
+    the canvas already refits on resize. 2.352.0 item 13: fit ignores the floor (floor applies to user zoom only) and
+    the accessible-list affordance surfaces when the fitted zoom is unreadable. The check now presses Fit graph before
+    each click (`70eb2b3e`); until the library lands, only the terminal pane click succeeds and `PROBLEMS []` holds.
 44. Deck path audit (loop 72b7b81c, 2026-09-22 ~04:30, curl against the pod as frank): `/api/deck/fixture` from
     today's planning recording and from the release plan both answer `source:'model'` with 7 slides; `/api/deck/preview`
     renders 8 non-empty SVGs (auto-appended Sources slide) with honest warnings; `POST …/revisions` on a fresh id writes a
