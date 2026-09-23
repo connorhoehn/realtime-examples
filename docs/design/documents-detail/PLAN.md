@@ -602,8 +602,13 @@ committed). New subpath `./client/documents`, also re-exported from `./client`. 
 - An estimate is `null` when the body is `null`, `basis.runs` is 0 or `confidence` is `'none'`.
 
 **Open questions:**
-- A `type:` scope channel is not org-prefixed. If PA publishes `doc-work-scope:type:page` across orgs, the
-  channel would carry other orgs' ids. Prefix the org, or scope by org, in WS-B.
+- ~~A `type:` scope channel is not org-prefixed.~~ **Resolved (follow-up, gateway `7b71a8c4`, realtime-modules
+  0.91.1 `1e9903dc`).** The client still sends `scopeId: 'type:<type>'`; the gateway subscribes
+  `doc-work-scope:<orgId>:type:<type>` with the connection's verified `userContext.orgId`, never an org from the
+  frame. An org-less connection gets `AUTHZ_CHANNEL_DENIED`. `useWorkList` matches the org-qualified name
+  (`docWorkScopeChannelMatches`). Live: a dev-org socket that sent `orgId: 'other-org'` in the frame was acked on
+  `doc-work-scope:dev-org:type:page`. A PATCH moving `audit-nfr36-1790143756` into `type:page` answered at
+  1 390 ms, and `doc:work_updated` rev 5 reached that socket at 1 392 ms. An other-org socket got nothing.
 - event-catalog does not declare `client.doc-work.*` yet (the inbound validator only warns).
 
 ## WS-B as built (2026-09-23)
@@ -686,8 +691,7 @@ own cost, and `repriced` is then false.
   and the new scope both get it.
   - A parent-id scope uses `doc-work-scope:<parentId>`.
   - **A type scope uses `doc-work-scope:<orgId>:type:<type>`.** A row with no org publishes no type-scope signal.
-  - **The gateway (`2e9c82c2`) still subscribes `doc-work-scope:type:<type>`. WS-C must subscribe
-    `doc-work-scope:<connection org>:type:<type>` instead.**
+  - The gateway subscribes that name with the connection's org (`7b71a8c4`, follow-up; see WS-C as built).
 - `doc:run_draft_updated {documentId, draftId, status, revision, runId?}` goes on `doc-work:<documentId>`.
 - The durable `document.work.updated {documentId, organizationId?, revision, fields, updatedBy, status?,
   scopeId?}` goes through the outbox. Live, it reached the drainer about 0.5 s after the PATCH.
@@ -715,8 +719,24 @@ the same bar as comments; viewers read.
 - Case 2: a dispatcher that dies after the trigger answered. The claim is already committed, so a retry replays
   the same runId at once.
 - Case 3: a dispatcher that dies before claiming. A retry takes the claim at once.
-- **Residual risk.** A process that dies after `createResource` started the run but before the claim commit (a
-  window of a few ms) leaves a run behind. A takeover after 120 s starts a second run. Jest documents this case.
+- ~~**Residual risk.**~~ **Closed (follow-up, platform-api `e56064c`, distributed-core v0.46.2 `737b8824`).**
+  Step 1 now records `pendingRunId` (chosen before the trigger) and `dispatchOwnerNodeId` on the conditional
+  draft → dispatching write. The trigger starts the run under that id (`triggerPipelineRun`'s server-side
+  `runId`, validated, never read from the HTTP body; DC `createResource` accepts `applicationData.runId`). A
+  retry that meets the pending claim does one of three things:
+  - It looks the run up by id through `runId-index`. If the run exists, it adopts it: `adopted: true`, and no
+    second run.
+  - If there is no run and the owner's incarnation has lost its liveness lease, it CASes the dispatch over to
+    itself. Then it releases the dead holder's still-pending claim and triggers under the same id, straight away.
+  - If the owner is alive, or its liveness cannot be read, it answers 409 as before. The 120 s lease still bounds
+    the wait, and the takeover then adopts a run that has surfaced.
+- **Measured after the fix** (live, draft on `audit-nfr36-1790143756` → `audit-rollup-probe`, DDB state of a
+  dispatcher that died inside step 2, retried every second):
+  - Dead owner with no run: taken over in **1 148 ms with 0 refusals** (before: 121.2 s, 119 refusals). It used the
+    same runId, and exactly one run row exists.
+  - Crash between starting the run and committing the claim: **adopted in 359 ms**, with 0 runs added.
+  - Live-owner control: still 409 at 0 s and at 3 s.
+  - A normal dispatch answers `runId === pendingRunId`.
 - **Retry copy:** "Dispatch not confirmed — Retry" shows after 60 s. Before 120 s the retry may answer "still
   being dispatched, try again in about 2 minutes".
 
@@ -744,10 +764,10 @@ alignment batch). No runs were in flight.
   1 573–1 574 ms.
 
 **Open items.**
-1. WS-C gateway: subscribe type scopes on the org-qualified channel (above).
+1. ~~WS-C gateway: subscribe type scopes on the org-qualified channel.~~ Done: `7b71a8c4` and RM 0.91.1.
 2. `generate: true` on PUT: store the generator's `triggerPayload` on the draft, and resolve the definition as
    its creator at dispatch.
-3. Close the few-ms duplicate-run window with a `runDraftId` lookup before a takeover. The run row carries
-   `triggerPayload.runDraftId`, but the run table has no index on it.
+3. ~~Close the few-ms duplicate-run window.~~ Done: PA `e56064c`. The runId is chosen first and looked up by
+   `runId-index`, and a dead owner is taken over at once. No new GSI.
 4. The work-graph `task` projection from `document.work.updated` stays deferred (deck agent owns `work-graph/**`).
 5. Run drafts do not yet record composer `deck-revise-run` or `/doc` runs (risk 4).
