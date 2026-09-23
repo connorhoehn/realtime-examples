@@ -12,6 +12,9 @@ describe('isRecoverableError', () => {
         expect(isRecoverableError(Object.assign(new Error('x'), { name: 'ResourceNotFoundException', $metadata: { httpStatusCode: 400 } }))).toBe(true);
         expect(isRecoverableError(new Error('outer', { cause: econnrefused() }))).toBe(true);
         expect(isRecoverableError(new AggregateError([econnrefused()], 'all failed'))).toBe(true);
+        // node-redis's class does not set `name`: recognised by its class.
+        class SocketClosedUnexpectedlyError extends Error {}
+        expect(isRecoverableError(new SocketClosedUnexpectedlyError('Socket closed unexpectedly'))).toBe(true);
     });
 
     test('programming errors are not', () => {

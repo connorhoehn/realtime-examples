@@ -46,6 +46,11 @@ const RECOVERABLE_NAMES = new Set([
     'ProvisionedThroughputExceededException',
     'RequestLimitExceeded',
     'TransactionConflictException',
+    // node-redis: the connection dropped under an in-flight command; the
+    // client reconnects on its own (restarted the gateway at 10:13:07 on
+    // 2026-09-23 before this was listed).
+    'SocketClosedUnexpectedlyError',
+    'ConnectionTimeoutError',
 ]);
 
 const RECOVERABLE_MESSAGE = /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EPIPE|socket hang up|Connection is closed|connect ETIMEDOUT)\b/;
@@ -68,6 +73,10 @@ export function isRecoverableError(err: unknown, depth = 0): boolean {
     const e = err as ErrLike;
     if (typeof e.code === 'string' && RECOVERABLE_CODES.has(e.code)) return true;
     if (typeof e.name === 'string' && RECOVERABLE_NAMES.has(e.name)) return true;
+    // Some libraries subclass Error without setting `name` (node-redis's
+    // SocketClosedUnexpectedlyError reads as name 'Error'); the class says it.
+    const ctor = (err as { constructor?: { name?: unknown } }).constructor?.name;
+    if (typeof ctor === 'string' && RECOVERABLE_NAMES.has(ctor)) return true;
     // Any AWS SDK service exception carries $metadata: the service answered
     // (or the transport failed) for that one request.
     if (e.$metadata && typeof e.$metadata === 'object') return true;

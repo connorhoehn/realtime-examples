@@ -42,3 +42,16 @@ if (process.env.LOCALSTACK_ENDPOINT == null) {
 if (process.env.AWS_REGION == null) {
     process.env.AWS_REGION = 'us-east-1';
 }
+
+// A stray `npm install` inside src/ creates src/node_modules, which shadows
+// the root install for every src/ module: jest.mock('@aws-sdk/...') in a test
+// then mocks a DIFFERENT copy than the one the code under test loads, and 17
+// unrelated tests fail with "Number of calls: 0" (2026-09-23; the tree had sat
+// there since 09-20). Fail loudly with the cause instead. See .gitignore.
+{
+    const path = require('path');
+    const stray = path.join(__dirname, '..', 'src', 'node_modules');
+    if (require('fs').existsSync(stray)) {
+        throw new Error(`${stray} exists and shadows the root node_modules (breaks jest.mock). Remove it: rm -rf src/node_modules — src/package.json pins are for the Docker build only.`);
+    }
+}
