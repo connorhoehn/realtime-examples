@@ -405,6 +405,7 @@ function sameScope(left: WorkGraphQueryScope, right: Partial<WorkGraphQueryScope
  */
 export class WorkGraphSubscriptionService {
   private readonly activeByClient = new Map<string, ActiveSubscription>();
+  private revalidating = false;
   private readonly now: () => number;
   private enabled: boolean;
 
@@ -644,11 +645,37 @@ export class WorkGraphSubscriptionService {
    * generations promptly when a grant, membership, or source ACL is revoked.
    */
   async revalidateAll(): Promise<void> {
+    // NFR #94: a tick still running when the next one fires is not doubled —
+    // under a slow platform the 1 s ticks used to stack, each adding one
+    // authorize per stream.
+    if (this.revalidating) return;
+    this.revalidating = true;
+    try {
+      await this.revalidateOnce();
+    } finally {
+      this.revalidating = false;
+    }
+  }
+
+  private async revalidateOnce(): Promise<void> {
+    // One decision per (viewer, query): `authorize` sees nothing else, so
+    // streams that share both (several tabs, a team watching one person's
+    // day) share the platform call instead of paying one each per second.
+    const decisions = new Map<string, Promise<WorkGraphAccessDecision>>();
+    const decide = (state: ActiveSubscription): Promise<WorkGraphAccessDecision> => {
+      const key = revalidationKey(state);
+      let pending = decisions.get(key);
+      if (!pending) {
+        pending = this.options.authorization.authorize(state.viewer, state.query);
+        decisions.set(key, pending);
+      }
+      return pending;
+    };
     await Promise.all([...this.activeByClient.values()].map(async (state) => {
       if (!this.isCurrent(state)) return;
       let access: WorkGraphAccessDecision;
       try {
-        access = await this.options.authorization.authorize(state.viewer, state.query);
+        access = await decide(state);
       } catch {
         // An outage is not a revocation: the reader keeps its graph and refetches.
         await this.resetAndClose(state, 'source-unavailable');
@@ -902,7 +929,11 @@ export class WorkGraphSubscriptionService {
       clientId: state.clientId,
       error: error instanceof Error ? error.message : String(error),
     });
-    if (this.isCurrent(state)) await this.resetAndClose(state, 'replay-unavailable');
+    // A platform call that timed out or was refused says nothing about the
+    // replay: it is the transient case, so the browser keeps its graph and
+    // refetches with backoff instead of at once (NFR #95 — under load these
+    // were every "whole" first frame, and each immediate refetch added load).
+    if (this.isCurrent(state)) await this.resetAndClose(state, isTransientSourceError(error) ? 'source-unavailable' : 'replay-unavailable');
   }
 
   private async sendInvalidation(
@@ -929,3 +960,18 @@ export class WorkGraphSubscriptionService {
 }
 
 export const WORK_GRAPH_REPLAY_MAX_BATCHES = MAX_REPLAY_BATCHES;
+
+/** Everything `authorize` is asked with; streams with the same key get the same answer. */
+function revalidationKey(state: ActiveSubscription): string {
+  const { viewer, query } = state;
+  return JSON.stringify([viewer.organizationId, viewer.viewerId, [...viewer.conversationIds].sort(),
+    Object.entries(query).sort(([a], [b]) => a.localeCompare(b))]);
+}
+
+function isTransientSourceError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError' || error.name === 'AbortError') return true;
+  const code = (error as { code?: unknown; cause?: { code?: unknown } }).cause?.code ?? (error as { code?: unknown }).code;
+  return typeof code === 'string' && ['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)
+    || /aborted due to timeout|fetch failed/i.test(error.message);
+}

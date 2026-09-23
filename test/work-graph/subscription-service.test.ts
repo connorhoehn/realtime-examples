@@ -299,6 +299,29 @@ describe('WorkGraphSubscriptionService', () => {
       expect(streamPayloads(again.frames)).toEqual([outage]);
     });
 
+    it('revalidation asks once per (viewer, query) and never stacks ticks (NFR #94)', async () => {
+      const harness = makeHarness();
+      await harness.service.subscribe('client-1', harness.frame);
+      await harness.service.subscribe('client-2', harness.frame);
+      await harness.service.subscribe('client-3', harness.frame);
+      const before = harness.authorizeCalls();
+      await harness.service.revalidateAll();
+      expect(harness.authorizeCalls() - before).toBe(1);
+
+      const first = harness.service.revalidateAll();
+      const overlapping = harness.service.revalidateAll();
+      await Promise.all([first, overlapping]);
+      expect(harness.authorizeCalls() - before).toBe(2);
+    });
+
+    it('a platform call that timed out during subscribe is a transient reset (NFR #95)', async () => {
+      const timeout = Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      const harness = makeHarness({ duringReplay: () => { throw timeout; } });
+      await harness.service.subscribe('client-1', harness.frame);
+      await tick();
+      expect(streamPayloads(harness.frames)).toEqual([outage]);
+    });
+
     it('a denial the platform made is still an invalidation', async () => {
       const harness = makeHarness();
       await harness.service.subscribe('client-1', harness.frame);
