@@ -18,10 +18,12 @@
 // manage a hundred of them.
 //
 // Each row carries a ⋯ menu: open in a new tab, copy link, share into any
-// conversation, delete. What is deliberately NOT on it is rename, duplicate
-// and change-status — all three are server mutations this page has no callback
-// for, and a menu item that needs a prop the route does not pass is a menu
-// item that does nothing.
+// conversation, delete — and the explorer's four (Versions, Rename, Move,
+// View details), so the rail and the table offer the same things. Rename and
+// Move are the gateway's `updateDocumentMeta`; each item appears only when the
+// route passes its callback, because a menu item that needs a prop the route
+// does not pass is a menu item that does nothing. Duplicate and change-status
+// are still absent for that reason.
 //
 // Selection is the bulk half. A checkbox per row plus a master in the header;
 // with anything selected a bar appears offering share, copy links and delete.
@@ -50,6 +52,7 @@ import {
   EmptyState,
   IconButton,
   Inline,
+  Input,
   LiveRegion,
   PageHeader,
   PresenceAvatars,
@@ -162,6 +165,13 @@ export interface DocumentListPageProps {
   onOpenHistory?: (documentId: string) => void;
   /** Hide the header row (title + new button) when controlled externally */
   hideHeader?: boolean;
+  /** Rename a document. Return false for one the viewer may not rename (no item is drawn). */
+  onRenameDocument?: (documentId: string, title: string) => void;
+  canRenameDocument?: (doc: DocumentInfo) => boolean;
+  /** Re-file a document under another type folder (the explorer's "Move to"). */
+  onMoveDocument?: (documentId: string, type: string) => void;
+  /** Open the document with the workbench on its Details tab. */
+  onViewDetails?: (documentId: string) => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -341,7 +351,23 @@ export default function DocumentListPage({
   onJumpToUser,
   onOpenHistory,
   hideHeader,
+  onRenameDocument,
+  canRenameDocument,
+  onMoveDocument,
+  onViewDetails,
 }: DocumentListPageProps) {
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const commitRename = () => {
+    const next = renameDraft.trim();
+    if (renaming && onRenameDocument && next && next !== renaming.title) onRenameDocument(renaming.id, next);
+    setRenaming(null);
+  };
+  // The folders a document can be moved to — the same type folders the rail draws.
+  const folderTypes = useMemo(
+    () => [...new Set(documents.map((d) => d.type?.trim() ?? ''))].sort((a, b) => (a === '' ? 1 : b === '' ? -1 : a.localeCompare(b))),
+    [documents],
+  );
   const [showModal, setShowModal] = useState(false);
   const [hoveredCard, setHoveredCard] = useState<string | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
@@ -1005,9 +1031,31 @@ export default function DocumentListPage({
                               {
                                 items: [
                                   { label: 'Open', onSelect: () => onOpenDocument(doc.id) },
-                                  ...(onOpenHistory ? [{ label: 'View revision history', onSelect: () => onOpenHistory(doc.id) }] : []),
                                   { label: 'Open in new tab', onSelect: () => openInNewTab(doc.id) },
                                   { label: 'Copy link', onSelect: () => copyLinks([doc]) },
+                                ],
+                              },
+                              {
+                                items: [
+                                  ...(onOpenHistory ? [{
+                                    label: 'Versions',
+                                    ...(deckSummaries?.[doc.id] ? { trailing: deckSummaries[doc.id]!.revisionLabel } : {}),
+                                    onSelect: () => onOpenHistory(doc.id),
+                                  }] : []),
+                                  ...(onRenameDocument && (canRenameDocument?.(doc) ?? true)
+                                    ? [{ label: 'Rename…', onSelect: () => { setRenaming({ id: doc.id, title: doc.title }); setRenameDraft(doc.title); } }]
+                                    : []),
+                                  ...(onMoveDocument && folderTypes.some((t) => t !== (doc.type?.trim() ?? ''))
+                                    ? [{
+                                        label: 'Move to',
+                                        submenu: [{
+                                          items: folderTypes
+                                            .filter((t) => t !== (doc.type?.trim() ?? ''))
+                                            .map((t) => ({ label: t || 'Untyped', onSelect: () => onMoveDocument(doc.id, t) })),
+                                        }],
+                                      }]
+                                    : []),
+                                  ...(onViewDetails ? [{ label: 'View details', onSelect: () => onViewDetails(doc.id) }] : []),
                                 ],
                               },
                               ...shareSection([doc]),
@@ -1080,6 +1128,24 @@ export default function DocumentListPage({
         {...(onSearchDocumentSources ? { onSearchDocuments: onSearchDocumentSources } : {})}
         {...(deckRecordings ? { recordings: deckRecordings } : {})}
       />
+
+      <ConfirmDialog
+        open={renaming !== null}
+        title="Rename"
+        confirmLabel="Rename"
+        confirmDisabled={!renameDraft.trim() || renameDraft.trim() === renaming?.title}
+        onConfirm={commitRename}
+        onCancel={() => setRenaming(null)}
+      >
+        <Input
+          autoFocus
+          aria-label="New name"
+          value={renameDraft}
+          onChange={(event) => setRenameDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commitRename(); } }}
+          data-testid="document-rename-input"
+        />
+      </ConfirmDialog>
 
       {/* See DocumentHeader for why none of these three asks is window.confirm. */}
       <ConfirmDialog

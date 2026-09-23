@@ -1,7 +1,7 @@
 import { WorkGraphWorkspaceProvider } from '../work-graph/workspace';
 import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
-import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
+import { useRef, useState, useCallback, useContext, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
 import { Stack, Breadcrumbs, Button, LoadingState, ErrorState, ToastProvider, useToast } from '@connorhoehn/ui-components';
 import { Routes, Route, Navigate, useLocation, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
@@ -32,7 +32,8 @@ import { carryDevIdentity, useCarryDevIdentity, useNavigateWithIdentity } from '
 import { useInboxItems } from '../hooks/useInboxItems';
 import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
-import { EditorShellBindingContext, useDocumentEditorShellBinding } from '../components/doc-editor/editorShellBinding';
+import { EditorShellBindingContext, WORKBENCH_PANEL_ID, WorkbenchStoreContext, useDocumentEditorShellBinding } from '../components/doc-editor/editorShellBinding';
+import { useDocumentAsideOptional } from '../components/doc-editor/explorer/documentAside';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { MediaEffectsProvider } from '../contexts/MediaEffectsContext';
@@ -626,6 +627,7 @@ function GatewayDemo({
                 <DocumentExplorerRoute
                   idToken={auth.idToken}
                   userId={clientId ?? 'anonymous'}
+                  personId={cognitoSub ?? 'anonymous'}
                   displayName={displayName}
                   activityEvents={activityBus.events}
                 />
@@ -896,6 +898,8 @@ function LegacyRecordingRedirect() {
 function DocumentExplorerRoute(props: {
   idToken: string | null;
   userId: string;
+  /** The stable identity (`cognitoSub`) — what `createdBy` holds. */
+  personId: string;
   displayName: string;
   activityEvents: import('../hooks/useActivityBus').ActivityEvent[];
 }) {
@@ -917,6 +921,8 @@ function DocumentExplorerRoute(props: {
       presence={presence}
       counts={{ inbox: inbox.counts.total, notices: inbox.counts.decisions + inbox.counts.mentions }}
       activityEvents={props.activityEvents}
+      idToken={props.idToken}
+      personId={props.personId}
     />
   );
 }
@@ -931,7 +937,9 @@ function DocumentListRoute(props: {
   const navigate = useNavigate();
   const location = useLocation();
   const { toast } = useToast();
-  const { documents, presence: docPresence, createDocument, deleteDocument } = useDocuments({
+  const workbenchStore = useContext(WorkbenchStoreContext);
+  const documentAside = useDocumentAsideOptional();
+  const { documents, presence: docPresence, createDocument, deleteDocument, updateDocumentMeta } = useDocuments({
     sendMessage: props.sendMessage,
     onMessage: props.onMessage,
     connectionState: props.connectionState,
@@ -978,7 +986,23 @@ function DocumentListRoute(props: {
         const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
         navigate(carryDevIdentity(`/documents/${id}${typeParam}`, location.search));
       }}
-      onOpenHistory={(id: string) => navigate(carryDevIdentity(`/documents/${id}?history=1`, location.search))}
+      onOpenHistory={(id: string) => {
+        const doc = documents.find(d => d.id === id);
+        // The shell's Versions tab; `history=1` keeps the page editor's drawer
+        // opening until that editor renders the tab (WS2).
+        const q = new URLSearchParams({ ...(doc?.type ? { type: doc.type } : {}), tab: 'versions', ...(doc?.type === 'presentation' ? {} : { history: '1' }) });
+        navigate(carryDevIdentity(`/documents/${id}?${q.toString()}`, location.search));
+      }}
+      onRenameDocument={(id: string, title: string) => updateDocumentMeta(id, { title })}
+      canRenameDocument={(doc) => doc.type !== 'presentation' || doc.createdBy === props.userId}
+      onMoveDocument={(id: string, type: string) => updateDocumentMeta(id, { type, parentId: null })}
+      onViewDetails={(id: string) => {
+        workbenchStore?.setTab('details');
+        documentAside?.open(WORKBENCH_PANEL_ID);
+        const doc = documents.find(d => d.id === id);
+        const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
+        navigate(carryDevIdentity(`/documents/${id}${typeParam}`, location.search));
+      }}
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(carryDevIdentity(`/documents/${docId}`, location.search))}

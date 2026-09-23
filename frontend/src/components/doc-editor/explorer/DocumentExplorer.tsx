@@ -89,12 +89,14 @@ import {
   type ConversationShelfItem,
   Banner,
   Chip,
-  DropdownMenu,
   ExplorerLayout,
   IconButton,
   PlusIcon,
   PresenceAvatars,
+  ConfirmDialog,
   ContextColumn,
+  FileKindMark,
+  Input,
   type ContextColumnState,
   type ContextColumnPanel,
   InlinePlaceholder,
@@ -103,7 +105,6 @@ import {
   TreeView,
   ViewportFillRegion,
   useToastOptional,
-  type ActivityFeedItem,
   type DropdownMenuSection,
   type TreeNode,
 } from '@connorhoehn/ui-components';
@@ -114,7 +115,10 @@ import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainPr
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
-import { WorkbenchStoreContext, createWorkbenchStore } from '../editorShellBinding';
+import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindOf } from '../editorShellBinding';
+import { useDeckRowSummaries } from '../deckApi';
+import { DocumentWorkbench } from './DocumentWorkbench';
+import { activityForDocument } from './activityForDocument';
 
 /** Ids the Views tree uses. Prefixed so a document id can never collide. */
 const VIEW_ALL = 'view:all';
@@ -139,6 +143,10 @@ export interface DocumentExplorerProps {
   presence: Readonly<Record<string, PresenceInfo[]>>;
   counts: DocumentExplorerCounts;
   activityEvents: readonly ActivityEvent[];
+  /** Platform bearer: the deck rows' `vN` and the workbench's reads. */
+  idToken?: string | null;
+  /** The viewer's stable id (`cognitoSub`) — what `createdBy` holds. Decides who may rename a deck. */
+  personId?: string;
 }
 
 /** `/documents/<id>` → the id; the list and the inbox have none. */
@@ -189,6 +197,8 @@ export function documentTreeNodes(
   status: Readonly<Record<string, 'pending' | 'moved'>> = {},
   currentUserId?: string,
   avatarUrls: Readonly<Record<string, string>> = {},
+  /** documentId → its newest revision label (`v4`), for decks whose revisions were read. */
+  revisionLabels: Readonly<Record<string, string>> = {},
 ): TreeNode[] {
   const byId = new Map(documents.map((d) => [d.id, d]));
   const children = new Map<string, DocumentInfo[]>();
@@ -222,10 +232,16 @@ export function documentTreeNodes(
     const others = [...new Map((presence[doc.id] ?? [])
       .filter((user) => user.userId && user.userId !== currentUserId)
       .map((user) => [user.userId, user])).values()];
+    // Quiet until the row is hovered or focused: the version when one is
+    // known (decks), else when it last changed.
+    const updated = relativeAgo(doc.updatedAt);
+    const hoverMeta = revisionLabels[doc.id] ?? (updated ? `updated ${updated}` : undefined);
     return {
       id: doc.id,
       parentId,
       title: doc.title || 'Untitled',
+      icon: <FileKindMark kind={fileKindOf(doc.type)} size="sm" />,
+      ...(hoverMeta ? { hoverMeta } : {}),
       ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
         id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? avatarUrls[user.userId],
       }))} /> } : {}),
@@ -244,11 +260,24 @@ export function documentTreeNodes(
       parentId: null,
       isDir: true,
       title: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
+      icon: <FileKindMark kind="folder" size="sm" />,
       badge: <Chip size="xs" mono tone="neutral">{countByFolder.get(folder) ?? 0}</Chip>,
     });
     for (const doc of (rootsByFolder.get(folder) ?? []).slice().sort(byPosition)) walk(doc, folder);
   }
   return nodes;
+}
+
+/** "3h ago" from an ISO time; empty when the time is unreadable or in the future. */
+function relativeAgo(iso: string): string {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const m = Math.floor(ms / 60_000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
 }
 
 /** What a drop writes. Exported so the arithmetic is testable without a tree. */
@@ -335,48 +364,10 @@ function viewNodes(counts: DocumentExplorerCounts, total: number): ConversationS
   ];
 }
 
-function relative(iso: string): string {
-  const ms = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 0) return '';
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
-}
+// Re-exported: tests and callers import it from here.
+export { activityForDocument } from './activityForDocument';
 
-/** Bus events as feed rows. `detail.documentId` is the join to a document. */
-export function activityForDocument(
-  events: readonly ActivityEvent[],
-  documentId: string | null,
-  titles: Readonly<Record<string, string>>,
-  limit = 12,
-): ActivityFeedItem[] {
-  return events
-    .filter((e) => {
-      const id = e.detail['documentId'];
-      return documentId ? id === documentId : typeof id === 'string';
-    })
-    .slice(0, limit)
-    .map((e) => {
-      const id = e.detail['documentId'];
-      const subject =
-        (typeof e.detail['title'] === 'string' && e.detail['title']) ||
-        (typeof id === 'string' && titles[id]) ||
-        'a document';
-      return {
-        id: e.id,
-        actor: e.displayName ?? 'Someone',
-        action: e.eventType.replace(/[:_.]/g, ' '),
-        subject,
-        timeLabel: relative(e.timestamp),
-        kind: e.eventType.includes('comment') ? 'comment' : e.eventType.includes('decision') ? 'decision' : 'status',
-      };
-    });
-}
-
-export function DocumentExplorer({ documents, presence, counts, activityEvents }: DocumentExplorerProps) {
+export function DocumentExplorer({ documents, presence, counts, activityEvents, idToken = null, personId }: DocumentExplorerProps) {
   const identity = useOptionalIdentity();
   const roster = usePresenceContextOptional();
   // The document service decides who is here. Global presence only enriches
@@ -401,6 +392,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   const [workbenchStore] = useState(() => createWorkbenchStore());
 
   const documentId = selectedDocumentId(location.pathname, params);
+  const typeFromUrl = new URLSearchParams(location.search).get('type') ?? undefined;
   // The Notices row IS the inbox on its notices lane, so the URL that lane
   // writes is what tells the two rows apart.
   const onNoticesLane = new URLSearchParams(location.search).get('lane') === 'notices';
@@ -497,9 +489,21 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     return out;
   }, [pending, landed]);
 
+  // `v4` per deck row — the same capped read the table's rows use, so the
+  // rail and the table show the same number.
+  const deckIds = useMemo(() => documents.filter((d) => d.type === 'presentation').map((d) => d.id), [documents]);
+  const deckSummaries = useDeckRowSummaries(deckIds, idToken);
+  const revisionLabels = useMemo(
+    () => Object.fromEntries(Object.entries(deckSummaries).map(([id, summary]) => [id, summary.revisionLabel])) as Record<string, string>,
+    [deckSummaries],
+  );
+
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterDocumentsForQuery(drawn, query), [drawn, query]);
-  const tree = useMemo(() => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls), [shown, presence, status, identity?.userId, avatarUrls]);
+  const tree = useMemo(
+    () => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls, revisionLabels),
+    [shown, presence, status, identity?.userId, avatarUrls, revisionLabels],
+  );
   // Under a query every folder and every kept parent is open: a match you
   // have to dig for is not a search result.
   const expandedForQuery = useMemo(
@@ -528,11 +532,12 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     [activityEvents, documentId, titles],
   );
 
-  const openDocument = (id: string) => {
+  const openDocument = (id: string, extra: Record<string, string> = {}) => {
     if (id.startsWith('type:')) return; // a folder: the tree toggles it
     const doc = documents.find((d) => d.id === id);
-    const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
-    navigate(withIdentity(`/documents/${id}${typeParam}`));
+    const params = new URLSearchParams({ ...(doc?.type ? { type: doc.type } : {}), ...extra });
+    const q = params.toString();
+    navigate(withIdentity(`/documents/${id}${q ? `?${q}` : ''}`));
   };
 
   const share = useDocumentShare();
@@ -555,35 +560,84 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
       toast?.('Could not copy the link', { type: 'error' });
     }
   };
-  const rowMenu = (node: TreeNode) => {
+  // ---- The row menu --------------------------------------------------------
+  // Version, Rename, Move, View details — each a real action on this record:
+  // the versions tab of the editor, the gateway's `updateDocumentMeta` (title
+  // for a rename, parent/position/type for a move — the same write a drag
+  // makes, through the same pending/confirm path), and the workbench's
+  // Details tab. Plus open / new tab / copy link / share, as before.
+  const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const canRename = (doc: DocumentInfo) =>
+    !!updateDocumentMeta && (doc.type !== 'presentation' || (!!personId && doc.createdBy === personId));
+  const commitRename = () => {
+    const next = renameDraft.trim();
+    if (renaming && updateDocumentMeta && next && next !== renaming.title) updateDocumentMeta(renaming.id, { title: next });
+    setRenaming(null);
+  };
+
+  const folders = useMemo(() => {
+    const seen = new Set<string>();
+    for (const d of documents) seen.add(folderOf(d));
+    return [...seen].sort((a, b) => (a === UNTYPED ? 1 : b === UNTYPED ? -1 : a.localeCompare(b)));
+  }, [documents]);
+  /** Lands a document at the END of a folder's roots, as a drop there would. */
+  const moveToFolder = (doc: DocumentInfo, folder: string) => {
+    const roots = documents.filter((d) => folderOf(d) === folder && !(d.parentId && documents.some((p) => p.id === d.parentId)) && d.id !== doc.id);
+    handleReorder(doc.id, folder, roots.length);
+  };
+  const moveSection = (doc: DocumentInfo) => {
+    if (!updateDocumentMeta) return [];
+    const parent = doc.parentId ? documents.find((d) => d.id === doc.parentId) : undefined;
+    const items = [
+      ...(parent ? [{ label: `Out of “${parent.title || 'Untitled'}”`, onSelect: () => moveToFolder(doc, folderOf(doc)) }] : []),
+      ...folders
+        .filter((folder) => folder !== folderOf(doc))
+        .map((folder) => ({
+          label: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
+          description: 'Re-types it, like dropping it on the folder',
+          onSelect: () => moveToFolder(doc, folder),
+        })),
+    ];
+    return items.length > 0 ? [{ label: 'Move to', submenu: [{ items }] }] : [];
+  };
+
+  const openDetails = (id: string) => {
+    workbenchStore.setTab('details');
+    if (id !== documentId) openDocument(id);
+    openColumn(WORKBENCH_PANEL_ID);
+  };
+
+  const rowMenu = (node: TreeNode): DropdownMenuSection[] | null => {
     const doc = documents.find((d) => d.id === node.id);
     if (!doc) return null; // a folder
-    return (
-      <span
-        data-testid={`explorer-row-actions-${doc.id}`}
-        className="opacity-0 group-hover:opacity-100 focus-within:opacity-100"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.stopPropagation()}
-      >
-        <DropdownMenu
-          trigger={<span aria-hidden="true">⋯</span>}
-          triggerLabel={`Actions for ${doc.title.trim() || 'Untitled document'}`}
-          triggerTitle="Row actions"
-          align="end"
-          data-testid="explorer-row-menu"
-          sections={[
-            {
-              items: [
-                { label: 'Open', onSelect: () => openDocument(doc.id) },
-                { label: 'Open in new tab', onSelect: () => window.open(documentShareUrl(doc.id), '_blank', 'noopener,noreferrer') },
-                { label: 'Copy link', onSelect: () => void copyLink(doc) },
-              ],
-            },
-            ...shareSection(doc),
-          ]}
-        />
-      </span>
-    );
+    const version = revisionLabels[doc.id];
+    return [
+      {
+        items: [
+          { label: 'Open', onSelect: () => openDocument(doc.id) },
+          { label: 'Open in new tab', onSelect: () => window.open(documentShareUrl(doc.id), '_blank', 'noopener,noreferrer') },
+          { label: 'Copy link', onSelect: () => void copyLink(doc) },
+        ],
+      },
+      {
+        items: [
+          {
+            label: 'Versions',
+            ...(version ? { trailing: version } : {}),
+            // `history=1` is the page editor's version drawer until it moves
+            // into the shell's Versions tab (WS2); harmless on a deck.
+            onSelect: () => openDocument(doc.id, doc.type === 'presentation' ? { tab: 'versions' } : { tab: 'versions', history: '1' }),
+          },
+          ...(canRename(doc)
+            ? [{ label: 'Rename…', onSelect: () => { setRenaming({ id: doc.id, title: doc.title }); setRenameDraft(doc.title); } }]
+            : []),
+          ...moveSection(doc),
+          { label: 'View details', onSelect: () => openDetails(doc.id) },
+        ],
+      },
+      ...shareSection(doc),
+    ];
   };
 
   const openView = (id: string) => {
@@ -626,7 +680,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
             onSelect={openDocument}
             expanded={expandedForQuery ?? expanded}
             onToggle={toggleExpanded}
-            renderTrailing={rowMenu}
+            rowMenu={rowMenu}
             {...(updateDocumentMeta ? { onReorder: handleReorder } : {})}
             data-testid="explorer-documents"
           />
@@ -649,9 +703,13 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // document is not the width they want beside the list — keyed by whether
   // a document is open.
   const columnPref = documentId ? COLUMN_PREF : COLUMN_PREF_LIST;
+  // With a file open the column holds the workbench, which the handoff makes
+  // STATIC: open unless the reader folded it (and that choice is remembered).
+  // Beside the list it holds only the feed, so it starts folded there.
   const readColumnState = (key: string): ContextColumnState => {
     const v = readPref(key);
-    return v === 'open' || v === 'wide' ? v : 'collapsed';
+    if (v === 'open' || v === 'wide' || v === 'collapsed') return v;
+    return key === COLUMN_PREF ? 'open' : 'collapsed';
   };
   const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readColumnState(columnPref));
   const columnPrefRef = useRef(columnPref);
@@ -712,7 +770,28 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // Every panel the page registered, each with a dock of its own, in the
   // order they were registered — the conversation first, its suggestions
   // after — then the explorer's own activity feed.
+  // With a file open the workbench comes first — the file, its task, its
+  // comments, activity and details — and carries the activity feed itself.
+  const workbenchPanel: ContextColumnPanel[] = documentId
+    ? [{
+        id: WORKBENCH_PANEL_ID,
+        label: 'Workbench',
+        icon: <FileKindMark kind={fileKindOf(documents.find((d) => d.id === documentId)?.type ?? typeFromUrl)} size="sm" />,
+        content: (
+          <DocumentWorkbench
+            documentId={documentId}
+            {...(typeFromUrl ? { documentType: typeFromUrl } : {})}
+            documents={documents}
+            activityEvents={activityEvents}
+            idToken={idToken}
+            store={workbenchStore}
+            onClose={() => setColumnState('collapsed')}
+          />
+        ),
+      }]
+    : [];
   const panels: ContextColumnPanel[] = [
+    ...workbenchPanel,
     ...pagePanels.map((panel) => ({
       id: panel.id,
       label: panel.label,
@@ -723,7 +802,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
       // "closed" state to explain and no second button to press.
       content: <div ref={dockRef(panel.id)} className="flex min-h-0 flex-1 flex-col" data-testid={`document-aside-dock-${panel.id}`} />,
     })),
-    ...(feed.length > 0
+    ...(!documentId && feed.length > 0
       ? [{
           id: 'activity',
           label: 'Activity',
@@ -807,6 +886,23 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
           </DocumentAsideContext.Provider>
         </WorkbenchStoreContext.Provider>
       </ExplorerLayout>
+      <ConfirmDialog
+        open={renaming !== null}
+        title="Rename"
+        confirmLabel="Rename"
+        confirmDisabled={!renameDraft.trim() || renameDraft.trim() === renaming?.title}
+        onConfirm={commitRename}
+        onCancel={() => setRenaming(null)}
+      >
+        <Input
+          autoFocus
+          aria-label="New name"
+          value={renameDraft}
+          onChange={(event) => setRenameDraft(event.target.value)}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commitRename(); } }}
+          data-testid="explorer-rename-input"
+        />
+      </ConfirmDialog>
     </ViewportFillRegion>
   );
 }
