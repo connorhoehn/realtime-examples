@@ -33,6 +33,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import { Button, IconButton, InlinePopover, Textarea } from '@connorhoehn/ui-components';
+import { useDocumentToolbarSize } from '@connorhoehn/ui-components/doc-editor';
 import {
   createAnchor,
   plainRangeFromPm,
@@ -78,6 +79,7 @@ export default function CanvasCommentComposer({
   // that spreads its rest props onto a `<button>`, and its prop type does not
   // carry `ref`. InlinePopover only needs an element to measure against, and
   // an inline-flex span is exactly the button's box.
+  const toolbarSize = useDocumentToolbarSize();
   const triggerRef = useRef<HTMLSpanElement | null>(null);
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
@@ -186,23 +188,44 @@ export default function CanvasCommentComposer({
   // reviewing the only mode you could not leave a remark in.
   if (!(canComment ?? editable)) return null;
 
+  // The precondition, said out loud: a disabled button with no explanation
+  // reads as broken rather than as "select something first".
+  const hint = hasSelection ? 'Comment on the selected text' : 'Select some text to comment on it';
+
   return (
     <>
       {showInlineTrigger && (
       <span ref={triggerRef} className="inline-flex">
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={start}
-          disabled={!hasSelection}
-          // The precondition, said out loud: a disabled button with no
-          // explanation reads as broken rather than as "select something
-          // first".
-          title={hasSelection ? 'Comment on the selected text' : 'Select some text to comment on it'}
-          data-testid="canvas-comment-selection"
-        >
-          Comment
-        </Button>
+        {/* The bar this sits in keeps one row at every width, and tells its
+            `actions` how much room there is. Labelled when the bar is wide;
+            an icon beside the presence avatars otherwise — the labelled
+            button was what pushed the toolbar onto a third row at 1280px. */}
+        {toolbarSize === 'wide' ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={start}
+            disabled={!hasSelection}
+            title={hint}
+            data-testid="canvas-comment-selection"
+          >
+            Comment
+          </Button>
+        ) : (
+          <IconButton
+            size="sm"
+            variant="ghost"
+            onClick={start}
+            disabled={!hasSelection}
+            title={hint}
+            aria-label="Comment"
+            data-testid="canvas-comment-selection"
+          >
+            <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+              <path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" strokeLinejoin="round" />
+            </svg>
+          </IconButton>
+        )}
       </span>
       )}
 

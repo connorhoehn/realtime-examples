@@ -276,17 +276,20 @@ function SortHeader({
   dir,
   testId,
   onSort,
+  className,
 }: {
   columnKey: SortKey;
   activeKey: SortKey;
   dir: SortDir;
   testId: string;
   onSort: (key: SortKey) => void;
+  /** Column width and padding — see the table's column plan. */
+  className?: string;
 }) {
   const active = activeKey === columnKey;
   return (
     <TableTh
-      className="py-2"
+      className={className ? `py-2 ${className}` : 'py-2'}
       sortable
       aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}
       data-testid={testId}
@@ -817,8 +820,24 @@ export default function DocumentListPage({
           onAction={() => setQuery('')}
         />
       ) : (
-        <Card className="overflow-x-auto">
-          <Table data-testid="document-table" aria-label="Documents">
+        // `@container`, and the table is `table-fixed`: the columns are sized
+        // from the CARD, not from the longest title. With auto layout a
+        // nowrap title plus its chips set the name column's minimum, the
+        // table grew to 1359px inside an 883px card, the card grew with it
+        // and the whole page scrolled sideways at 1280 and 1640 (measured:
+        // scrollWidth 1720). Fixed layout truncates the title instead (the
+        // full one is its tooltip), and the owner column keeps only the
+        // avatar below 64rem of card (the 1280px window), the name coming
+        // back above it (1640px).
+        //
+        // BOTH states are container variants, on purpose. The library's own
+        // stylesheet loads after ours and ships plain `w-16` / `px-2` /
+        // `hidden` in the same `utilities` layer, so a base class here would
+        // beat our `@5xl:` rule and the column would never widen — measured:
+        // `w-16 @2xl:w-44` stayed 64px in a 1244px card. `@max-5xl:` and
+        // `@5xl:` exist only in this sheet, so nothing later overrides them.
+        <Card className="@container min-w-0 overflow-x-auto">
+          <Table data-testid="document-table" aria-label="Documents" className="table-fixed">
             <TableHead>
               <TableRow>
                 <TableTh className="w-8 py-2">
@@ -843,6 +862,7 @@ export default function DocumentListPage({
                   dir={sortDir}
                   testId="document-sort-owner"
                   onSort={toggleSort}
+                  className="@max-5xl:w-20 @5xl:w-44"
                 />
                 <SortHeader
                   columnKey="updated"
@@ -850,8 +870,9 @@ export default function DocumentListPage({
                   dir={sortDir}
                   testId="document-sort-updated"
                   onSort={toggleSort}
+                  className="w-28"
                 />
-                <TableTh className="py-2 text-right">
+                <TableTh className="w-36 py-2 text-right">
                   <VisuallyHidden>Actions</VisuallyHidden>
                 </TableTh>
               </TableRow>
@@ -885,8 +906,8 @@ export default function DocumentListPage({
                       />
                     </TableTd>
 
-                    <TableTd className="py-2">
-                      <Inline gap="sm" align="center" wrap={false} className="min-w-0">
+                    <TableTd className="overflow-hidden py-2">
+                      <Inline gap="sm" align="center" wrap={false} className="min-w-0 overflow-hidden">
                         <span aria-hidden="true" className="shrink-0 text-base leading-none">
                           {doc.icon}
                         </span>
@@ -904,6 +925,8 @@ export default function DocumentListPage({
                           variant="ghost"
                           size="sm"
                           data-testid="document-card-title"
+                          // The whole title, for the one the column cuts.
+                          title={doc.title.trim() || 'Untitled document'}
                           className="min-w-0 truncate border-0 bg-transparent px-0 py-0 text-sm font-medium text-text-primary hover:bg-transparent hover:underline"
                           onClick={(e) => {
                             e.stopPropagation();
@@ -945,7 +968,7 @@ export default function DocumentListPage({
                       )}
                     </TableTd>
 
-                    <TableTd className="py-2">
+                    <TableTd className="overflow-hidden py-2">
                       {owner ? (
                         <UserChip
                           name={owner}
@@ -953,6 +976,10 @@ export default function DocumentListPage({
                           avatarColor={identityToColor(doc.createdBy)}
                           data-testid="document-card-owner"
                           className="max-w-full"
+                          // Avatar alone in a narrow card; the name is the
+                          // chip's tooltip either way. A variant, not `hidden`,
+                          // for the reason on the card above.
+                          labelClassName="@max-5xl:hidden truncate"
                         />
                       ) : (
                         <span data-testid="document-card-owner" className="text-text-tertiary">
@@ -961,7 +988,7 @@ export default function DocumentListPage({
                       )}
                     </TableTd>
 
-                    <TableTd className="py-2">
+                    <TableTd className="overflow-hidden py-2">
                       <span
                         data-testid="document-card-updated"
                         title={absoluteTime(doc.updatedAt)}
@@ -971,8 +998,8 @@ export default function DocumentListPage({
                       </span>
                     </TableTd>
 
-                    <TableTd className="py-2 text-right">
-                      <Inline gap="sm" align="center" justify="end" wrap={false}>
+                    <TableTd className="overflow-hidden py-2 text-right">
+                      <Inline gap="sm" align="center" justify="end" wrap={false} className="min-w-0">
                         {onOpenHistory && (
                           <Button
                             variant="ghost"
