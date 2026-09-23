@@ -5,6 +5,7 @@ import {
   UNFILED,
   canDropFolderNode,
   folderChainNodeIds,
+  isArchiveFolderName,
   folderMoveTargets,
   folderNodeId,
   folderTreeNodes,
@@ -101,5 +102,14 @@ describe('folderChainNodeIds (the ?folder=<id> link)', () => {
   it('is empty for a folder the viewer cannot see, and stops on a cycle', () => {
     expect(folderChainNodeIds(folders, 'hidden')).toEqual([]);
     expect(folderChainNodeIds(folders, 'loop-a')).toEqual([folderNodeId('loop-a'), folderNodeId('loop-b')]);
+  });
+});
+
+describe('isArchiveFolderName', () => {
+  it('folds Archive / Archived, not other folders', () => {
+    expect(isArchiveFolderName('Archive')).toBe(true);
+    expect(isArchiveFolderName(' archived ')).toBe(true);
+    expect(isArchiveFolderName('Archive notes')).toBe(false);
+    expect(isArchiveFolderName('Meetings')).toBe(false);
   });
 });

@@ -515,6 +515,8 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
 export interface UseRunDraftPanelInput {
   documentId: string | null | undefined;
   idToken: string | null;
+  /** Register the pane even with no draft (a work item in the Status view). */
+  always?: boolean;
 }
 
 /**
@@ -523,7 +525,7 @@ export interface UseRunDraftPanelInput {
  * strip's badge (an unsent draft, a dispatch in flight, a live run) is right
  * while the pane is not showing.
  */
-export function useRunDraftPanel({ documentId, idToken }: UseRunDraftPanelInput): ContextColumnPanel[] {
+export function useRunDraftPanel({ documentId, idToken, always = false }: UseRunDraftPanelInput): ContextColumnPanel[] {
   const transport = useTransport();
   const run = useRunDraft(documentId, { apiBaseUrl: PLATFORM_API_URL, idToken, transport, enabled: !!documentId });
   const runId = run.phase === 'dispatched' ? run.draft?.runId : undefined;
@@ -539,7 +541,10 @@ export function useRunDraftPanel({ documentId, idToken }: UseRunDraftPanelInput)
     return () => setRunDraftLive(documentId, null);
   }, [documentId, runLive, runId]);
 
-  if (!documentId) return [];
+  // Only where there is something to show: a draft or a run, or a work item
+  // (`always`, the Status view). A plain file gets the pane once Prepare run
+  // saves a draft — the composer's `aside.open` then finds it registered.
+  if (!documentId || (!always && run.phase === 'none')) return [];
   return [{
     ...runDraftEntry({ phase: run.phase, runLive }),
     id: RUN_DRAFT_PANEL_ID,

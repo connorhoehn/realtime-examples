@@ -134,6 +134,7 @@ import {
   folderMoveTargets,
   folderNodeId,
   folderChainNodeIds,
+  isArchiveFolderName,
   folderTreeNodes,
   isFolderNodeId,
   planFolderMove,
@@ -645,7 +646,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   useEffect(() => {
     if (seededFolders.current || folderStore.loading || folderStore.folders.length === 0) return;
     seededFolders.current = true;
-    setFolderExpanded(folderStore.folders.map((f) => folderNodeId(f.id)));
+    // …except an "Archive" folder: older copies are kept, not shown.
+    setFolderExpanded(folderStore.folders.filter((f) => !isArchiveFolderName(f.name)).map((f) => folderNodeId(f.id)));
   }, [folderStore.loading, folderStore.folders]);
   const toggleFolderExpanded = useCallback((id: string, open: boolean) => {
     setFolderExpanded((prev) => (open ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
@@ -1093,7 +1095,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // comments, activity and details — and carries the activity feed itself.
   const openKind = documentId ? fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds) : 'page';
   // The Run draft pane (WS-F), beside the workbench, for an open document.
-  const runDraftPanel = useRunDraftPanel({ documentId, idToken });
+  const runDraftPanel = useRunDraftPanel({ documentId, idToken, always: groupBy === 'status' });
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{
         id: WORKBENCH_PANEL_ID,

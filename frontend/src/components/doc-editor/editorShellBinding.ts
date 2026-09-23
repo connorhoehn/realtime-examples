@@ -562,7 +562,11 @@ export function useDocumentEditorShellBinding(
     || (listed?.createdBy ? directory.find((person) => person.userId === listed.createdBy)?.displayName?.trim() : undefined)
     || undefined;
 
-  const subtitle = listed?.description?.trim() || undefined;
+  // A work item's description is its subtitle (the Work mockup: "Service-by-
+  // service migration"). A plain file shows none (the Folders mockup: title
+  // row, then the save state) — a type's boilerplate description such as
+  // "Project documents" is not the document's subtitle.
+  const subtitle = tracked ? listed?.description?.trim() || undefined : undefined;
   const people = useMemo<WorkPerson[]>(() => directory.map((person) => ({
     id: person.userId,
     name: person.displayName,

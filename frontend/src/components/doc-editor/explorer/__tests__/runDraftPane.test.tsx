@@ -242,4 +242,10 @@ describe('the strip entry and the panel', () => {
     expect(result.current[0]!.id).toBe(RUN_DRAFT_PANEL_ID);
     expect(result.current[0]!.badge).toBe(1);
   });
+
+  it('useRunDraftPanel: a document with no draft gets no pane, unless the Status view asks for one', () => {
+    runDraftState.current = run();
+    expect(renderHook(() => useRunDraftPanel({ documentId: 'audit-doc', idToken: 'tok' })).result.current).toEqual([]);
+    expect(renderHook(() => useRunDraftPanel({ documentId: 'audit-doc', idToken: 'tok', always: true })).result.current).toHaveLength(1);
+  });
 });

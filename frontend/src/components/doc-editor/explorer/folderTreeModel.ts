@@ -18,6 +18,9 @@ export const folderNodeId = (folderId: string) => `folder:${folderId}`;
 export const isFolderNodeId = (id: string) => id.startsWith('folder:');
 export const folderIdOfNode = (id: string): string | null => (isFolderNodeId(id) ? id.slice('folder:'.length) : null);
 
+/** A folder that starts folded in the tree: kept, not current ("Archive", "Archived"). */
+export const isArchiveFolderName = (name: string) => /^archived?$/i.test(name.trim());
+
 /**
  * The tree node ids to expand so `folderId` shows: the folder itself and every
  * ancestor, nearest first. Empty for a folder the viewer cannot see. Stops on a

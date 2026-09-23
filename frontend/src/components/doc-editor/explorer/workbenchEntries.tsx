@@ -36,15 +36,14 @@ export function workbenchEntries({ kind, task, openComments, runDraftLive }: Wor
       ...(TASK_LIVE.has(task.status) || task.status === 'failed' ? { badge: 1 } : {}),
     });
   }
-  // The mockups' order: the file (details) then its comments. Comments take
+  // Comments. Comments take
   // the library's `CommentIcon` (a bubble with lines), not `ChatIcon` — the
   // page's conversation panel sits on the same rail with the plain bubble, and
   // two identical bubbles read as one thing. (`QuoteIcon` read as "55".)
-  entries.push({
-    id: 'details',
-    label: 'Details',
-    icon: <FileKindMark kind={kind} size="sm" /> as ReactNode,
-  });
+  // Details has no icon of its own on the folded strip: the editor head's (i)
+  // opens it (R3.3), and the Folders mockup's strip carries only the parts
+  // with something in them. `kind` stays in the input for callers.
+  void kind;
   entries.push({
     id: 'comments',
     label: 'Comments',
