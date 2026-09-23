@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import DeckRevisionOutputCard from '../DeckRevisionOutputCard';
+import { releaseHeldSlidePreviews } from '../../../doc-editor/presentationDocument';
 import { RunArtifactStepCard, hasRunArtifactCard } from '../RunArtifactStepCard';
 import { classifyStepOutput } from '../../utils/classifyStepOutput';
 import { asAgendaOutput, asDeckOutput, asDeckRevisionOutput } from '../../utils/agentLoopOutputs';
@@ -52,11 +53,13 @@ beforeEach(() => {
     if (String(url).endsWith('/revisions')) {
       return { ok: true, status: 200, json: async () => REVISIONS };
     }
-    return { ok: true, status: 200, blob: async () => new Blob(['<svg/>'], { type: 'image/svg+xml' }) };
+    // Every slide of the revision in one answer (NFR #6).
+    return { ok: true, status: 200, json: async () => ({ slides: [{ id: 'decisions-owners', svg: '<svg/>' }] }) };
   }) as unknown as typeof fetch;
 });
 
 afterEach(() => {
+  releaseHeldSlidePreviews();
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
 });
@@ -94,11 +97,11 @@ describe('DeckRevisionOutputCard', () => {
     expect(screen.getByTestId('deck-revision-output-card-view-title').textContent).toBe('audit-deck-2355');
   });
 
-  it('fetches previews only for the changed slides of the revision it wrote', async () => {
+  it('reads the revision it wrote in one request and shows its changed slides', async () => {
     render(<DeckRevisionOutputCard output={WRITE} state="completed" idToken="tok" />);
-    await waitFor(() => expect(fetchedUrls().some((u) => u.endsWith('.svg'))).toBe(true));
-    const svgs = fetchedUrls().filter((u) => u.endsWith('.svg'));
-    expect(svgs).toEqual([expect.stringContaining('/revisions/v6/slides/decisions-owners.svg')]);
+    await waitFor(() => expect(fetchedUrls().some((u) => u.endsWith('/slides'))).toBe(true));
+    const reads = fetchedUrls().filter((u) => u.includes('/slides'));
+    expect(reads).toEqual([expect.stringMatching(/\/revisions\/v6\/slides$/)]);
     expect(screen.getByTestId('deck-revision-output-card-view')).toBeTruthy();
   });
 

@@ -9,6 +9,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import DeckOutputCard from '../DeckOutputCard';
+import { releaseHeldSlidePreviews } from '../../../doc-editor/presentationDocument';
 import MeetingOutputCard from '../MeetingOutputCard';
 import AgendaOutputCard from '../AgendaOutputCard';
 import { classifyStepOutput } from '../../utils/classifyStepOutput';
@@ -96,6 +97,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  releaseHeldSlidePreviews();
   globalThis.fetch = originalFetch;
   vi.restoreAllMocks();
 });
@@ -104,7 +106,8 @@ function mockSlides(ok: boolean) {
   globalThis.fetch = vi.fn(async () => ({
     ok,
     status: ok ? 200 : 404,
-    blob: async () => new Blob(['<svg/>'], { type: 'image/svg+xml' }),
+    // Every slide of the revision in one answer (NFR #6).
+    json: async () => ({ slides: DECK.slides.map((slide) => ({ id: slide.id, svg: '<svg/>' })) }),
   })) as unknown as typeof fetch;
 }
 
@@ -131,12 +134,12 @@ describe('DeckOutputCard', () => {
     expect(screen.getByText('70 KB')).toBeTruthy();
   });
 
-  it('fetches one SVG per slide, with the bearer, at the revision route', async () => {
+  it('reads every slide in one request, with the bearer, at the revision route', async () => {
     mockSlides(true);
     render(<DeckOutputCard output={DECK} state="completed" idToken="tok" />);
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(4));
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalledTimes(1));
     const [url, init] = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
-    expect(String(url)).toContain('/revisions/v1/slides/title.svg');
+    expect(String(url)).toMatch(/\/revisions\/v1\/slides$/);
     expect((init as RequestInit).headers).toMatchObject({ authorization: 'Bearer tok' });
   });
 

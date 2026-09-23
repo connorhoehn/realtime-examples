@@ -2,13 +2,11 @@
 //
 // Reading a generated deck: its revisions, and one revision's slide previews.
 //
-// Both platform routes answer `private, no-store` behind a bearer —
-// `/revisions` lists what exists, `/revisions/:rev/slides/:id.svg` serves one
-// preview inert (its own CSP, `nosniff`, no framing) — so neither has an
-// address a browser could request on its own. Each is fetched with the same
-// bearer as every other platform call and held as an object URL for exactly as
-// long as it is on screen, the same treatment `work-graph/previews.tsx` gives
-// revision previews.
+// `/revisions` lists what exists; `/revisions/:rev/slides` answers every slide
+// of one revision in one response (NFR #6: one auth pass, not one per slide).
+// Both sit behind a bearer, so neither has an address a browser could request
+// on its own: the markup is turned into object URLs, held per revision in a
+// small shared cache (a revision never changes) and revoked on eviction.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
@@ -137,59 +135,122 @@ export function deckSourceOptions(
   return out;
 }
 
+/** One revision's slides as object URLs, shared by every view that shows it. */
+interface HeldRevision {
+  urls: Record<string, string>;
+  /** Views showing it now; an entry in use is never evicted. */
+  refs: number;
+  /** The one request in flight for it, so two views never ask twice. */
+  loading?: Promise<Record<string, string>>;
+}
+
+/**
+ * How many revisions stay held once nothing shows them. A revision is
+ * immutable, so going back to one (the editor after the deck card, v2 after
+ * v3) costs no request at all — NFR #6. Past this many, the least recently
+ * used unshown revision's object URLs are revoked.
+ */
+export const HELD_REVISIONS = 12;
+const heldRevisions = new Map<string, HeldRevision>();
+let heldFor: string | null = null;
+
+function evictUnshown(): void {
+  for (const [key, entry] of heldRevisions) {
+    if (heldRevisions.size <= HELD_REVISIONS) return;
+    if (entry.refs > 0 || entry.loading) continue;
+    for (const url of Object.values(entry.urls)) URL.revokeObjectURL(url);
+    heldRevisions.delete(key);
+  }
+}
+
+/** Whose token this is, so a second person on the same tab never reads the first one's slides. */
+function tokenSubject(idToken: string | null): string | undefined {
+  try {
+    const payload = idToken?.split('.')[1];
+    if (!payload) return undefined;
+    const sub = (JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/'))) as { sub?: unknown }).sub;
+    return typeof sub === 'string' ? sub : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Drops every held slide (sign-out, another person signing in, tests). */
+export function releaseHeldSlidePreviews(): void {
+  for (const entry of heldRevisions.values()) for (const url of Object.values(entry.urls)) URL.revokeObjectURL(url);
+  heldRevisions.clear();
+}
+
+async function loadRevisionSlides(documentId: string, revisionId: string, idToken: string): Promise<Record<string, string>> {
+  // Every slide in one answer: one auth pass on the platform, not one per slide.
+  const res = await fetch(
+    `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/slides`,
+    { headers: { authorization: `Bearer ${idToken}` } },
+  );
+  if (!res.ok) throw new Error(`slides ${res.status}`);
+  const body = await res.json() as { slides?: Array<{ id?: unknown; svg?: unknown; contentType?: unknown }> };
+  const urls: Record<string, string> = {};
+  for (const slide of body.slides ?? []) {
+    if (typeof slide.id !== 'string' || typeof slide.svg !== 'string') continue;
+    // Shown through <img>, which runs nothing inside an SVG.
+    urls[slide.id] = URL.createObjectURL(new Blob([slide.svg], { type: 'image/svg+xml' }));
+  }
+  return urls;
+}
+
 /**
  * Every slide of ONE revision, as object URLs.
  *
- * Scoped to the revision on screen: switching revisions revokes what the
- * previous one held, so a twelve-slide deck with four attempts never holds
- * forty-eight images.
+ * One request per revision (`GET …/revisions/:rev/slides`), held in a small
+ * module cache keyed by document and revision: the deck card, the editor and a
+ * revision switch back all reuse it without a request. Object URLs are revoked
+ * when the revision is evicted, or all at once when the signed-in person
+ * changes.
  */
 export function useSlidePreviews(
   documentId: string,
   revision: PresentationRevisionView | undefined,
   idToken: string | null,
 ): Record<string, string> {
-  const [urls, setUrls] = useState<Record<string, string>>({});
-  const held = useRef(new Map<string, string>());
+  const subject = tokenSubject(idToken);
   const revisionId = revision?.id;
-  const slideKey = (revision?.slides ?? []).map((slide) => slide.id).join(' ');
+  const key = documentId && revisionId ? `${documentId}\u0000${revisionId}` : '';
+  const [urls, setUrls] = useState<Record<string, string>>(() => (key ? heldRevisions.get(key)?.urls ?? {} : {}));
+  const slideKey = (revision?.slides ?? []).slice(0, MAX_SLIDE_PREVIEWS).map((slide) => slide.id).join(' ');
 
   useEffect(() => {
-    for (const url of held.current.values()) URL.revokeObjectURL(url);
-    held.current.clear();
-    setUrls({});
-    if (!revisionId || !idToken) return undefined;
-    const controller = new AbortController();
+    if (!idToken) { if (heldFor) releaseHeldSlidePreviews(); heldFor = null; }
+    else if (subject && heldFor && heldFor !== subject) releaseHeldSlidePreviews();
+    if (subject) heldFor = subject;
+    if (!key || !idToken || !revisionId) { setUrls({}); return undefined; }
+    let entry = heldRevisions.get(key);
+    if (!entry) { entry = { urls: {}, refs: 0 }; heldRevisions.set(key, entry); }
+    // Most recently used last, so eviction walks the oldest first.
+    heldRevisions.delete(key);
+    heldRevisions.set(key, entry);
+    entry.refs += 1;
+    const held = entry;
     let live = true;
-    const slides = (revision?.slides ?? []).slice(0, MAX_SLIDE_PREVIEWS);
-    void Promise.all(slides.map(async (slide) => {
-      try {
-        const res = await fetch(
-          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/slides/${encodeURIComponent(slide.id)}.svg`,
-          { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
-        );
-        if (!res.ok) return;
-        const blob = await res.blob();
-        if (!live) return;
-        const url = URL.createObjectURL(blob);
-        held.current.set(slide.id, url);
-        setUrls((current) => ({ ...current, [slide.id]: url }));
-      } catch {
-        // An unreadable slide stays unreadable; the view says so per slide.
-      }
-    }));
-    return () => { live = false; controller.abort(); };
+    if (Object.keys(held.urls).length > 0) {
+      setUrls(held.urls);
+    } else {
+      setUrls({});
+      held.loading ??= loadRevisionSlides(documentId, revisionId, idToken)
+        .then((loaded) => { held.urls = loaded; return loaded; })
+        .catch(() => ({} as Record<string, string>))
+        .finally(() => { held.loading = undefined; });
+      void held.loading.then((loaded) => { if (live) setUrls(loaded); });
+    }
+    return () => {
+      live = false;
+      held.refs -= 1;
+      // A failed load leaves nothing worth keeping; the next view retries.
+      if (held.refs <= 0 && !held.loading && Object.keys(held.urls).length === 0) heldRevisions.delete(key);
+      evictUnshown();
+    };
     // `revision.slides` is a fresh array each render; its ids are the identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [documentId, revisionId, slideKey, idToken]);
-
-  useEffect(() => {
-    const map = held.current;
-    return () => {
-      for (const url of map.values()) URL.revokeObjectURL(url);
-      map.clear();
-    };
-  }, []);
+  }, [key, slideKey, idToken, subject]);
 
   return urls;
 }
