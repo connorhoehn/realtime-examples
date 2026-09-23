@@ -6,16 +6,22 @@ import type { ComponentProps } from 'react';
 import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
 import { CHAT_UNAVAILABLE_REASON, TERMINAL_UNAVAILABLE_REASON } from '../../../chat/composerModes';
 import type { AgentRunStatus } from '../../../hooks/useAgentRunStatus';
-import { DIAGRAM_AGENT_UNAVAILABLE, DocumentComposerDock, pageAgentInstruction, pageTaskReport, taskStatusOfRun } from '../DocumentComposerDock';
+import { DIAGRAM_AGENT_UNAVAILABLE, DocumentComposerDock, documentDockCommands, pageAgentInstruction, pageTaskReport, taskStatusOfRun } from '../DocumentComposerDock';
 
 type ComposerProps = ComponentProps<typeof RichChatComposer>;
 const h = vi.hoisted(() => ({
   props: null as ComposerProps | null,
   status: undefined as AgentRunStatus | undefined,
   runs: [] as unknown[],
+  uploadAll: vi.fn(async (files: readonly File[]) => files.map((f) => ({ id: `t-${f.name}`, name: f.name, size: f.size, contentType: f.type, url: `/download/${f.name}` }))),
+  uploadChannel: null as string | null,
 }));
-vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   RichChatComposer: (p: ComposerProps) => { h.props = p; return <div data-testid={p['data-testid']}>{p.submitLead}</div>; },
+}));
+vi.mock('../../../hooks/useChatAttachmentUpload', () => ({
+  useChatAttachmentUpload: (channel: string | null) => { h.uploadChannel = channel; return { uploadAll: h.uploadAll, uploadOne: vi.fn() }; },
 }));
 vi.mock('../../../hooks/useAgentRunStatus', () => ({
   requestAgentEdit: vi.fn(),
@@ -24,7 +30,8 @@ vi.mock('../../../hooks/useAgentRunStatus', () => ({
 
 const message = (text: string) => ({ html: '', text, mentions: [], privacy: 'visible' as const, files: [] });
 
-beforeEach(() => { h.props = null; h.status = undefined; h.runs = []; });
+beforeEach(() => { h.props = null; h.status = undefined; h.runs = []; h.uploadAll.mockClear(); h.uploadChannel = null; });
+const file = (name: string) => new File(['x'], name, { type: 'text/plain' });
 afterEach(cleanup);
 
 describe('pure helpers', () => {
@@ -54,8 +61,23 @@ describe('pure helpers', () => {
     expect(report.phase).toMatch(/Suggested/);
   });
 
-  it('strips the /agent prefix the switchable composer adds', () => {
+  it('strips the /agent prefix the switchable composer adds, and a typed /doc, which is this agent', () => {
     expect(pageAgentInstruction({ text: '/agent  fix the dates ' })).toBe('fix the dates');
+    expect(pageAgentInstruction({ text: '/doc tighten the agenda' })).toBe('tighten the agenda');
+    expect(pageAgentInstruction({ text: '/document is a word' })).toBe('/document is a word');
+  });
+
+  it('lists the editor registry — /doc, in scope for this document — and nothing invented', () => {
+    const commands = documentDockCommands({ documentId: 'd1', displayName: 'Connor', idToken: 't', chatChannel: 'doc:d1', apiBaseUrl: 'http://api' });
+    expect(commands.map((c) => c.trigger)).toEqual(['/doc']);
+    expect(commands[0]).toMatchObject({ label: 'Edit this document with Haiku' });
+    expect(commands[0]?.disabled).toBeFalsy();
+    expect(commands[0]).not.toHaveProperty('run');
+  });
+
+  it('on a diagram /doc is listed off, with the diagram reason as its hint', () => {
+    const [doc] = documentDockCommands({ documentId: 'd1', displayName: 'Connor', idToken: 't', agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE });
+    expect(doc).toMatchObject({ trigger: '/doc', disabled: true, hint: DIAGRAM_AGENT_UNAVAILABLE });
   });
 });
 
@@ -82,7 +104,68 @@ describe('DocumentComposerDock', () => {
     let sent: unknown;
     await act(async () => { sent = await h.props!.onSend(message('  hello room ')); });
     expect(sent).toBe(true);
-    expect(onChatSend).toHaveBeenCalledWith('hello room');
+    expect(onChatSend).toHaveBeenCalledWith('hello room', undefined);
+  });
+
+  it('hands the composer the real commands, so the strip shows "/ commands" and the bar names /doc', () => {
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={vi.fn(async () => true)} chatChannel="doc:d1" />);
+    expect(h.props?.commands?.map((c) => c.trigger)).toEqual(['/doc']);
+    expect(h.props?.commands?.[0]?.disabled).toBeFalsy();
+  });
+
+  it('Chat mode with a conversation offers the paperclip; files upload on that channel and ride the message as attachments', async () => {
+    const onChatSend = vi.fn(async () => true);
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={onChatSend} chatChannel="doc:d1" />);
+    expect(h.props?.allowAttachments).toBe(true);
+    expect(h.uploadChannel).toBe('doc:d1');
+    let sent: unknown;
+    await act(async () => { sent = await h.props!.onSend({ ...message('see attached'), files: [file('notes.txt')] }); });
+    expect(sent).toBe(true);
+    expect(h.uploadAll).toHaveBeenCalledTimes(1);
+    expect(onChatSend).toHaveBeenCalledWith('see attached', [expect.objectContaining({ name: 'notes.txt', url: '/download/notes.txt' })]);
+  });
+
+  it('a failed upload keeps the draft and says why; nothing is posted', async () => {
+    const onChatSend = vi.fn(async () => true);
+    h.uploadAll.mockRejectedValueOnce(new Error('upload timed out: big.bin'));
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={onChatSend} chatChannel="doc:d1" />);
+    let sent: unknown;
+    await act(async () => { sent = await h.props!.onSend({ ...message('here'), files: [file('big.bin')] }); });
+    expect(sent).toBe(false);
+    expect(onChatSend).not.toHaveBeenCalled();
+    expect(screen.getByTestId('page-composer-error').textContent).toMatch(/timed out/);
+  });
+
+  it('a conversation the host cannot upload to (no channel) has no paperclip', () => {
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={vi.fn(async () => true)} />);
+    expect(h.props?.allowAttachments).toBe(false);
+  });
+
+  it('Agent mode has no paperclip — the agent-edit contract takes no files — and the ? menu says where files go', async () => {
+    const requestEdit = vi.fn();
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={vi.fn(async () => true)} chatChannel="doc:d1" requestEdit={requestEdit} />);
+    await act(async () => { h.props!.onModeChange?.('agent'); });
+    expect(h.props?.mode).toBe('agent');
+    expect(h.props?.allowAttachments).toBe(false);
+    expect(h.props?.modeHints?.agent).toEqual(expect.arrayContaining([expect.objectContaining({ key: '⌥1', label: expect.stringMatching(/attach/i) })]));
+    // A file that reached this mode anyway (staged in Chat, then switched) is refused with the reason, not silently dropped.
+    let sent: unknown;
+    await act(async () => { sent = await h.props!.onSend({ ...message('tighten it'), files: [file('a.txt')] }); });
+    expect(sent).toBe(false);
+    expect(requestEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('page-composer-error').textContent).toMatch(/cannot take files/);
+  });
+
+  it('Agent mode runs a typed /doc as the instruction — the same agent, no prefix sent', async () => {
+    const requestEdit = vi.fn(async () => ({ runId: 'r', pipelineId: 'p', documentId: 'd1', agent: { userId: 'a', displayName: 'Haiku' } }));
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
+    await act(async () => { await h.props!.onSend(message('/doc add a summary')); });
+    expect(requestEdit).toHaveBeenCalledWith('tok', expect.objectContaining({ instruction: 'add a summary' }));
+  });
+
+  it('without a conversation there are no mode hints about attaching', () => {
+    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" />);
+    expect(h.props?.modeHints?.agent?.some((hint) => /attach/i.test(hint.label))).toBe(false);
   });
 
   it('Agent mode starts the document agent and shows its phase in the strip', async () => {
@@ -138,8 +221,19 @@ describe('DocumentComposerDock on a diagram', () => {
     expect(p.modeUnavailableReasons?.agent).toBe(DIAGRAM_AGENT_UNAVAILABLE);
     expect(p.modePlaceholders?.chat).toMatch(/diagram/);
     await act(async () => { await p.onSend(message('looks good')); });
-    expect(onChatSend).toHaveBeenCalledWith('looks good');
+    expect(onChatSend).toHaveBeenCalledWith('looks good', undefined);
     expect(requestEdit).not.toHaveBeenCalled();
+  });
+
+  it('lists /doc off with the diagram reason, and refuses a typed /doc with it instead of routing it', async () => {
+    const onChatSend = vi.fn(async () => true);
+    render(<DocumentComposerDock surface="diagram" agentUnavailableReason={DIAGRAM_AGENT_UNAVAILABLE} documentId="d1" documentTitle="Board" idToken="tok" displayName="Connor" onChatSend={onChatSend} chatChannel="doc:d1" />);
+    expect(h.props?.commands?.[0]).toMatchObject({ trigger: '/doc', disabled: true, hint: DIAGRAM_AGENT_UNAVAILABLE });
+    let sent: unknown;
+    await act(async () => { sent = await h.props!.onSend(message('/doc add a box')); });
+    expect(sent).toBe(false);
+    expect(onChatSend).not.toHaveBeenCalled();
+    expect(screen.getByTestId('page-composer-error').textContent).toContain(DIAGRAM_AGENT_UNAVAILABLE);
   });
 
   it('with no conversation nothing is sendable: the placeholder and a refused send say why; no edit is started', async () => {

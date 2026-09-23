@@ -52,7 +52,7 @@ import type { ComponentProps } from 'react';
 /** The composer's own command shape; the subpath does not re-export the type. */
 type ComposerCommand = NonNullable<ComponentProps<typeof RichChatComposer>['commands']>[number];
 type ComposerArgumentItem = NonNullable<ComposedMessage['command']>['argument'];
-import { useFileUpload } from '@connorhoehn/realtime-modules/client';
+import { useChatAttachmentUpload, type ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
@@ -132,23 +132,7 @@ export interface RichChatSurfaceProps {
   'data-testid'?: string;
 }
 
-/** What one uploaded file looks like inside `metadata.attachments`. */
-export interface ChatAttachmentDescriptor {
-  id: string;
-  name: string;
-  size: number;
-  contentType: string;
-  url: string;
-  width?: number;
-  height?: number;
-  /**
-   * Only ever present on messages sent BEFORE previews were dropped from the
-   * wire — see the note in `onComplete`. Read it if it is there; do not start
-   * writing it again, it costs ~1.3KB of a 4096-byte metadata budget and
-   * `url` renders the same pixels.
-   */
-  preview?: string;
-}
+export type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 
 export function RichChatSurface({
   channel,
@@ -198,48 +182,11 @@ export function RichChatSurface({
     return () => controller.abort();
   }, [channel]);
 
-  // Completions arrive on EVERY participant's client. The sender's own are the
-  // only ones this surface may turn into a message, and `mine` is the hook's
-  // answer to which those are — see CompletedTransfer.mine.
-  const pending = useRef(new Map<string, { resolve: (a: ChatAttachmentDescriptor) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>());
-  useEffect(() => () => {
-    for (const waiter of pending.current.values()) { clearTimeout(waiter.timer); waiter.reject(new Error('Conversation changed; draft retained.')); }
-    pending.current.clear();
-  }, [channel]);
-
-  const { upload } = useFileUpload(channel, {
-    displayName: identity.displayName,
-    onComplete: (t) => {
-      if (!t.mine) return;
-      const waiter = pending.current.get(t.transferId);
-      if (!waiter) return;
-      pending.current.delete(t.transferId);
-      clearTimeout(waiter.timer);
-      waiter.resolve({
-        id: t.transferId,
-        name: t.filename,
-        size: t.size,
-        contentType: t.contentType,
-        url: t.downloadUrl,
-        ...(t.width ? { width: t.width } : {}),
-        ...(t.height ? { height: t.height } : {}),
-        // `preview` is deliberately NOT carried into the message.
-        //
-        // It is a base64 data URI — `canvas.toDataURL('image/jpeg', 0.5)` of a
-        // 32px thumbnail — which measures 1124-1376 characters for real
-        // images. Chat metadata has a 4096-byte budget, so three screenshots
-        // blew it on previews alone and the whole metadata envelope was
-        // discarded: attachments, @mentions and the reply, all gone, with the
-        // send still reporting success.
-        //
-        // Nothing renders it anyway. `attachmentSrc` below resolves
-        // `url ?? preview`, and `url` is always present on a completed
-        // transfer, so the preview was ~85% of the payload and 0% of the
-        // pixels. It stays where it is useful — in the composer, before the
-        // upload finishes.
-      });
-    },
-  });
+  // Uploads go through the shared hook (the page's docked composer uses the
+  // same one): it waits for the sender's own completion, keys by the server's
+  // transferId, times out rather than wedging, and drops `preview` from the
+  // wire — see useChatAttachmentUpload for why each of those matters.
+  const { uploadOne: uploadToChannel } = useChatAttachmentUpload(channel, identity.displayName);
 
   const searchPeople = useCallback(
     (query: string) => {
@@ -267,30 +214,15 @@ export function RichChatSurface({
     [documents],
   );
 
-  /** Uploads one file and resolves once the gateway confirms it landed. */
+  /** Uploads one file; a conversation change mid-upload keeps the draft instead of sending into the new one. */
   const uploadOne = useCallback(
     async (file: File): Promise<ChatAttachmentDescriptor> => {
       const signal = lifetime.current.signal;
-      const state = await upload(file);
+      const attachment = await uploadToChannel(file);
       signal.throwIfAborted();
-      // ONLY the server-minted id — never a fallback to `state.id`, the local
-      // correlation id. `onComplete` is keyed by `transferId`, so a pending
-      // map keyed by anything else never matches and the composer sat wedged
-      // for the full 60s timeout with the file already safely stored.
-      const { transferId } = state;
-      if (!transferId) {
-        throw new Error(`upload returned no transfer id: ${file.name}`);
-      }
-      return new Promise<ChatAttachmentDescriptor>((resolve, reject) => {
-        // A transfer that never completes must not wedge the composer with the
-        // user's text trapped inside it.
-        const timer = setTimeout(() => {
-          if (pending.current.delete(transferId)) reject(new Error(`upload timed out: ${file.name}`));
-        }, 60_000);
-        pending.current.set(transferId, { resolve, reject, timer });
-      });
+      return attachment;
     },
-    [upload],
+    [uploadToChannel],
   );
 
   const handleSend = useCallback(

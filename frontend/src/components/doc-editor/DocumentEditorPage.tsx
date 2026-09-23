@@ -74,6 +74,7 @@ import DocumentComposerDock, { DIAGRAM_AGENT_UNAVAILABLE } from './DocumentCompo
 import { useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
 import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
 import { runPagePath } from '../../chat/runPanel';
+import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
 import VideoCallPanel from './VideoCallPanel';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
@@ -2243,18 +2244,24 @@ function DocumentEditorPageBody({
   // conversation panel's thread (DocumentChatPanel `registerSend`) — one join,
   // one command router. With the panel closed, sending opens it and waits for
   // the join; the draft is kept if it never comes.
-  const conversationSendRef = useRef<((content: string) => void) | null>(null);
-  const conversationWaitersRef = useRef<Array<(send: ((content: string) => void) | null) => void>>([]);
-  const registerConversationSend = useCallback((send: ((content: string) => void) | null) => {
+  //
+  // Attachments ride along as `metadata.attachments`, already uploaded by the
+  // dock on the conversation's channel — the same shape the panel's own
+  // composer sends, so the thread renders them the same way.
+  type ConversationSend = (content: string, extra?: Record<string, unknown>) => void;
+  const conversationSendRef = useRef<ConversationSend | null>(null);
+  const conversationWaitersRef = useRef<Array<(send: ConversationSend | null) => void>>([]);
+  const registerConversationSend = useCallback((send: ConversationSend | null) => {
     conversationSendRef.current = send;
     if (send) conversationWaitersRef.current.splice(0).forEach((resolve) => resolve(send));
   }, []);
-  const sendToConversation = useCallback(async (text: string): Promise<boolean> => {
+  const sendToConversation = useCallback(async (text: string, attachments?: readonly ChatAttachmentDescriptor[]): Promise<boolean> => {
+    const extra = attachments && attachments.length > 0 ? { attachments } : undefined;
     const ready = conversationSendRef.current;
-    if (ready) { ready(text); return true; }
+    if (ready) { ready(text, extra); return true; }
     documentAside?.open('conversation');
     openPanel('chat');
-    const send = await new Promise<((content: string) => void) | null>((resolve) => {
+    const send = await new Promise<ConversationSend | null>((resolve) => {
       conversationWaitersRef.current.push(resolve);
       setTimeout(() => resolve(null), 8000);
     });
@@ -2262,7 +2269,7 @@ function DocumentEditorPageBody({
       toast?.('The conversation did not open in time, so nothing was sent. Your message is still in the composer.', { type: 'error' });
       return false;
     }
-    send(text);
+    send(text, extra);
     return true;
   }, [documentAside, openPanel, toast]);
 
@@ -2439,7 +2446,8 @@ function DocumentEditorPageBody({
               {...(isDiagramDoc ? { surface: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
               idToken={idToken}
               displayName={displayName}
-              {...(docRoomChannel ? { onChatSend: sendToConversation } : {})}
+              userId={userId}
+              {...(docRoomChannel ? { onChatSend: sendToConversation, chatChannel: docRoomChannel } : {})}
               {...(makeDeckFromPage ? { onMakeDeck: makeDeckFromPage } : {})}
               onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
               runHref={runPagePath}

@@ -22,6 +22,30 @@
 // `/run ` switches to Agent and `>` to Terminal (library `modeTriggers`,
 // refused with the reason while Terminal is off).
 //
+// ## Slash commands
+//
+// The strip's muted `/ commands` and the command bar come from the editor's
+// registry (`chat/commands/editorCommands.ts`) — `/doc`, the one command the
+// editor's send paths can route, and the same list the conversation panel
+// registers. In Chat mode `/doc …` goes through the panel's router and lands
+// in the thread as the run's card; in Agent mode `/doc` is the agent this
+// mode already is, so the prefix is dropped and the instruction runs. On a
+// diagram `/doc` is listed disabled with the diagram reason: nothing edits a
+// board. No `/open`, `/agent`, `/deck` here — a row the dock could not route
+// would be a promise.
+//
+// ## Attachments
+//
+// The paperclip shows in Chat mode when the page has a conversation: files
+// upload on that channel through `useChatAttachmentUpload` (the DM
+// composer's path) and travel as `metadata.attachments` on the message. In
+// Agent mode there is none, and the `?` menu says where files go: the
+// document agent's contract (`POST …/agent-edit`) is `instruction`,
+// `chatChannel`, `requestedByName` — the pipeline reads the page and the
+// instruction, nothing else — so a paperclip there would promise a file the
+// agent never sees. It is not a disabled paperclip either (see the library's
+// `allowAttachments` note): an affordance for what the product cannot do.
+//
 // ## Diagrams
 //
 // An Excalidraw document mounts the same dock (`surface="diagram"`). Chat is
@@ -46,10 +70,16 @@ import { Banner, DropdownMenu, TaskStrip, type AgentTaskStatus, type DropdownMen
 import { FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
 import {
   RichChatComposer,
+  matchComposerCommand,
   type ComposedMessage,
+  type ComposerCommand,
+  type ComposerHint,
   type ComposerMode,
 } from '@connorhoehn/ui-components/social/rich-composer';
-import type { AgentRunPhase } from '@connorhoehn/ui-components/social';
+import { chatCommandsToComposer, type AgentRunPhase, type ChatCommandScopeContext } from '@connorhoehn/ui-components/social';
+import { editorDocumentCommands } from '../../chat/commands/editorCommands';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { useChatAttachmentUpload, type ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import {
   EDITOR_SUBMIT_LABELS,
   editorModeAvailability,
@@ -118,9 +148,45 @@ export function pageTaskReport(
   };
 }
 
-/** The composer's text in Agent mode, without the `/agent` prefix the switchable composer adds for the chat router. */
+/**
+ * The composer's text in Agent mode, without the `/agent` prefix the
+ * switchable composer adds for the chat router — or a typed `/doc`, which in
+ * this mode names the agent that is about to run anyway.
+ */
 export function pageAgentInstruction(message: Pick<ComposedMessage, 'text'>): string {
-  return message.text.replace(/^\s*\/agent\b\s*/i, '').trim();
+  return message.text.replace(/^\s*\/(?:agent|doc)\b\s*/i, '').trim();
+}
+
+export interface DocumentDockCommandInput {
+  documentId: string;
+  displayName: string;
+  idToken: string | null;
+  userId?: string;
+  chatChannel?: string;
+  /** Set on a diagram: `/doc` is listed, disabled, with this as its hint. */
+  agentUnavailableReason?: string;
+  apiBaseUrl?: string;
+}
+
+/**
+ * The dock's slash commands: the editor registry, scoped to THIS document as
+ * the open one (`/doc`'s `document-open` scope), in the composer's shape. Pure,
+ * so a test can read the list without a socket.
+ */
+export function documentDockCommands({
+  documentId, displayName, idToken, userId = '', chatChannel = '', agentUnavailableReason, apiBaseUrl = PLATFORM_API_URL,
+}: DocumentDockCommandInput): ComposerCommand[] {
+  const ctx: ChatCommandScopeContext = {
+    channel: chatChannel,
+    user: { id: userId, displayName },
+    idToken,
+    sidePanel: { current: { kind: 'document', id: documentId }, open: () => {}, close: () => {} },
+  };
+  return chatCommandsToComposer(editorDocumentCommands(apiBaseUrl), ctx).map((command) => (
+    agentUnavailableReason && command.trigger === '/doc'
+      ? { ...command, disabled: true, hint: agentUnavailableReason }
+      : command
+  ));
 }
 
 export interface DocumentComposerDockProps {
@@ -128,12 +194,20 @@ export interface DocumentComposerDockProps {
   documentTitle: string;
   idToken: string | null;
   displayName: string;
+  /** The viewer, for the command registry's scope context. */
+  userId?: string;
   /**
    * Chat mode's destination — the page's conversation. Absent when the page
    * has none; Chat is then off and says why. Resolves `false` when the
-   * message could not be sent (the draft is kept).
+   * message could not be sent (the draft is kept). `attachments` are already
+   * uploaded on `chatChannel` and go on the message as `metadata.attachments`.
    */
-  onChatSend?: (text: string) => boolean | Promise<boolean>;
+  onChatSend?: (text: string, attachments?: readonly ChatAttachmentDescriptor[]) => boolean | Promise<boolean>;
+  /**
+   * The conversation's channel — where Chat mode's attachments upload. Absent
+   * (no conversation, or a host that cannot upload) means no paperclip.
+   */
+  chatChannel?: string;
   /** Drafts a deck from this page and opens it. Resolves the reason on failure. Absent: the action is not offered. */
   onMakeDeck?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Where "Open run" goes. */
@@ -153,6 +227,7 @@ export interface DocumentComposerDockProps {
   agentUnavailableReason?: string;
   /** Stubbable for tests. */
   requestEdit?: typeof requestAgentEdit;
+  apiBaseUrl?: string;
   className?: string;
 }
 
@@ -161,7 +236,9 @@ export function DocumentComposerDock({
   documentTitle,
   idToken,
   displayName,
+  userId,
   onChatSend,
+  chatChannel,
   onMakeDeck,
   onOpenRun,
   runHref,
@@ -169,6 +246,7 @@ export function DocumentComposerDock({
   surface = 'page',
   agentUnavailableReason,
   requestEdit = requestAgentEdit,
+  apiBaseUrl = PLATFORM_API_URL,
   className,
 }: DocumentComposerDockProps) {
   const noun = surface === 'diagram' ? 'diagram' : 'page';
@@ -212,7 +290,21 @@ export function DocumentComposerDock({
   // and a send is refused with the same sentence. Not `disabled`: a disabled
   // composer hides its placeholder, and then the reason is nowhere on screen.
   const nothingSendable = availability.disabledModes.includes(mode);
-  const modeHints = useMemo(() => editorModeHints(), []);
+
+  // ── commands and attachments ─────────────────────────────────────────────
+  const commands = useMemo(() => documentDockCommands({
+    documentId, displayName, idToken, ...(userId ? { userId } : {}), ...(chatChannel ? { chatChannel } : {}),
+    ...(agentUnavailableReason ? { agentUnavailableReason } : {}), apiBaseUrl,
+  }), [documentId, displayName, idToken, userId, chatChannel, agentUnavailableReason, apiBaseUrl]);
+  const filesGoToChat = !!chatChannel && !!onChatSend;
+  const allowAttachments = mode === 'chat' && filesGoToChat;
+  const { uploadAll } = useChatAttachmentUpload(chatChannel ?? null, displayName);
+  const modeHints = useMemo(() => {
+    const base = editorModeHints();
+    if (!filesGoToChat) return base;
+    const attach: ComposerHint = { key: '⌥1', label: 'attach files in Chat' };
+    return { ...base, agent: [...(base.agent ?? []), attach], terminal: [...(base.terminal ?? []), attach] };
+  }, [filesGoToChat]);
 
   const busy = task != null && report != null && (report.status === 'queued' || report.status === 'running');
 
@@ -225,10 +317,25 @@ export function DocumentComposerDock({
     }
     if (mode === 'chat') {
       const text = message.text.trim();
-      if (!onChatSend || !text) return false;
-      return onChatSend(text);
+      if (!onChatSend || (!text && message.files.length === 0)) return false;
+      // A listed-but-off command (`/doc` on a diagram) is refused here with
+      // its reason rather than routed to a pipeline that would not edit this.
+      const command = matchComposerCommand(text, commands);
+      if (command?.disabled) { setError(command.hint ?? `${command.trigger} is not available here.`); return false; }
+      if (message.files.length > 0 && !allowAttachments) { setError('Files go to the conversation in Chat mode.'); return false; }
+      try {
+        const attachments = message.files.length > 0 ? await uploadAll(message.files) : undefined;
+        return onChatSend(text, attachments);
+      } catch (err) {
+        setError(err instanceof Error && err.message ? err.message : 'The files could not be uploaded.');
+        return false;
+      }
     }
     if (mode !== 'agent' || agentUnavailableReason) return false;
+    if (message.files.length > 0) {
+      setError('The document agent reads the page and your instruction; it cannot take files. Switch to Chat (⌥1) to post them in the conversation.');
+      return false;
+    }
     const instruction = pageAgentInstruction(message);
     if (!instruction) return false;
     if (!idToken) { setError('Sign in to run the document agent.'); return false; }
@@ -240,7 +347,7 @@ export function DocumentComposerDock({
       setError(err instanceof Error && err.message ? err.message : 'The document agent could not be started.');
       return false;
     }
-  }, [mode, nothingSendable, availability, onChatSend, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
+  }, [mode, nothingSendable, availability, onChatSend, commands, allowAttachments, uploadAll, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
 
   const makeDeck = useCallback(() => {
     if (!onMakeDeck) return;
@@ -323,6 +430,8 @@ export function DocumentComposerDock({
             terminal: '$ a line for a running agent loop',
           }}
           submitLabel={EDITOR_SUBMIT_LABELS}
+          commands={commands}
+          allowAttachments={allowAttachments}
           {...(actionSections.length > 0 ? {
             submitLead: (
               <DropdownMenu

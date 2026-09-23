@@ -83,7 +83,7 @@ import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { AddToChatDialog } from '@connorhoehn/ui-components/social';
 import { useChatMembers } from '../../hooks/useChatMembers';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
-import { docCommand } from '../../chat/commands';
+import { editorDocumentCommands } from '../../chat/commands/editorCommands';
 import { conversationPath } from '../../chat/conversationPath';
 import { runPanelHref } from '../../chat/runPanel';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
@@ -107,19 +107,12 @@ const JOIN_HISTORY_LIMIT = 20;
 const HISTORY_PAGE = 50;
 
 /**
- * This panel's command layer. The same `/doc` the Messages page registers,
- * with one word changed: here the "open document" is the page this panel
- * sits inside, so the out-of-scope hint names the real reason. Merged over
- * whatever a provider above registered — an app-level `/search` stays
- * available in the editor's chat.
+ * This panel's command layer: the editor's list (`/doc`, relabelled for the
+ * page it sits inside — see chat/commands/editorCommands.ts), shared with the
+ * page's docked composer. Merged over whatever a provider above registered —
+ * an app-level `/search` stays available in the editor's chat.
  */
-const DOC_PANEL_COMMANDS: ChatCommand[] = [
-  {
-    ...docCommand({ apiBaseUrl: PLATFORM_API_URL }),
-    label: 'Edit this document with Haiku',
-    disabledHint: 'This conversation is not attached to a document',
-  },
-];
+const DOC_PANEL_COMMANDS: ChatCommand[] = editorDocumentCommands(PLATFORM_API_URL);
 
 /**
  * Open a document referenced in this thread.
@@ -193,7 +186,7 @@ export interface DocumentChatPanelProps {
    * when it can no longer send) — for the page editor's floating composer,
    * whose Chat mode posts into this same conversation.
    */
-  registerSend?: (send: ((content: string) => void) | null) => void;
+  registerSend?: (send: ((content: string, extra?: Record<string, unknown>) => void) | null) => void;
 }
 
 /**
@@ -774,7 +767,7 @@ function RoomChatThreadBody({
   handleSendRef.current = handleSend;
   useEffect(() => {
     if (!registerSend || joinState !== 'joined' || membership.removed || disconnected) return;
-    registerSend((content) => handleSendRef.current(content));
+    registerSend((content, extra) => handleSendRef.current(content, extra));
     return () => registerSend(null);
   }, [registerSend, joinState, membership.removed, disconnected]);
 
