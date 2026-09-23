@@ -1,8 +1,8 @@
 {
   "_meta": {
     "producer": "websocket-gateway",
-    "eventCatalogVersion": "0.3.59",
-    "count": 23
+    "eventCatalogVersion": "0.7.1",
+    "count": 26
   },
   "produced": [
     {
@@ -87,6 +87,33 @@
       "schemaFingerprint": "27a886bde4e0b9493c3c4afbac51b5ae170242cf5f253fde60e813b54418c67e"
     },
     {
+      "name": "crdt:persisted",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "21efe5e6d58f922269d5f56bdd78bdf27538e3b12bd8c061cbb78f7b92e76772"
+    },
+    {
+      "name": "crdt:persistence-error",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "28c113e34ebe49f208502176e5536d521bae3bcc93c89c279054dbe62753bd40"
+    },
+    {
+      "name": "crdt:seeded",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "aaf0a4b62fd6d85eb8c142458512b127a0941a4a1ae4780a6de6e63e58f96c0a"
+    },
+    {
       "name": "crdt:snapshot",
       "transport": "signal",
       "namespace": "ws",
@@ -165,7 +192,7 @@
       "producer": [
         "websocket-gateway"
       ],
-      "schemaFingerprint": "1f6a26d4862638c969b65384231297a5e7f88cbd4c48b6780fad7fe332108f87"
+      "schemaFingerprint": "265f96fcba97c79028574d8aba4b572b33f48dd2921af59d8789f5b293069a36"
     },
     {
       "name": "pipeline:history",
