@@ -28,6 +28,7 @@ import { Button, Card, Chip, Inline, SkeletonCard, Stack, Text } from '@connorho
 import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-components/doc-editor';
 import type { DeckRevisionStepOutput } from '../../../types/pipeline';
 import {
+  deckHeadingSubtitle,
   usePresentationDocument,
   useSlidePreviews,
   type PresentationRevisionView,
@@ -63,6 +64,8 @@ export function DeckRevisionOutputCard({
   });
 
   const title = output?.artifacts?.[0]?.title ?? doc.title;
+  // The deck's own heading, under the name, where it says something the name does not.
+  const subtitle = deckHeadingSubtitle(title, doc.revisions.find((rev) => rev.id === output?.revisionId)?.heading);
 
   // The revision this step wrote, narrowed to the slides it changed.
   const changed: PresentationRevisionView | undefined = useMemo(() => {
@@ -180,6 +183,7 @@ export function DeckRevisionOutputCard({
         {written && changed && changed.slides.length > 0 && (
           <PresentationView
             title={title}
+            {...(subtitle ? { subtitle } : {})}
             revisions={viewRevisions}
             revisionId={changed.id}
             onRevisionChange={() => {}}

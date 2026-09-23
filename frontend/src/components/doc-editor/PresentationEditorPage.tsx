@@ -75,7 +75,7 @@ import { PresentationComposerDock } from './PresentationComposerDock';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
-import type { PresentationRevisionView } from './presentationDocument';
+import { deckHeadingSubtitle, type PresentationRevisionView } from './presentationDocument';
 
 export interface PresentationEditorPageProps {
   documentId: string;
@@ -446,6 +446,7 @@ export function PresentationEditorPage({
             ...(onDownloadRevision && active && !dirty ? { onDownload: () => onDownloadRevision(active.id) } : {}),
           } : null}
           deckTitle={title || spec.title}
+          {...(deckHeadingSubtitle(title, spec.title) ? { subtitle: deckHeadingSubtitle(title, spec.title) } : {})}
           revisions={revisions}
           activeRevisionId={active?.id}
           onEditRevision={(id) => { selectRevision(id); binding.setActiveTab('editor'); }}
@@ -494,6 +495,7 @@ export function PresentationEditorPage({
           documentId={documentId}
           idToken={idToken}
           deckTitle={title || spec.title}
+          {...(deckHeadingSubtitle(title, spec.title) ? { subtitle: deckHeadingSubtitle(title, spec.title) } : {})}
           spec={spec}
           agent={agent}
           {...(ctx.selectedSlide ? { selectedSlideId: ctx.selectedSlide.id } : {})}
@@ -531,6 +533,8 @@ interface PresentationShellProps {
   saveState: DocumentSaveState | undefined;
   presenting: PresentingState | null;
   deckTitle: string;
+  /** The deck's own heading where it differs from its name — the byline says it, not a second title. */
+  subtitle?: string;
   revisions: readonly PresentationRevisionView[];
   activeRevisionId: string | undefined;
   onEditRevision: (revisionId: string) => void;
@@ -560,6 +564,7 @@ export function PresentationShell({
   saveState,
   presenting,
   deckTitle,
+  subtitle,
   revisions,
   activeRevisionId,
   onEditRevision,
@@ -571,6 +576,7 @@ export function PresentationShell({
   const shared = {
     ...binding.shell,
     title: binding.shell.title || fallbackTitle,
+    ...(subtitle ? { meta: binding.shell.meta ? <>{binding.shell.meta} · {subtitle}</> : subtitle } : {}),
     ...(presence ? {
       participants: presence.participants,
       onParticipantClick: presence.onParticipantClick,
@@ -594,6 +600,7 @@ export function PresentationShell({
       >
         <PresentationView
           title={deckTitle}
+          {...(subtitle ? { subtitle } : {})}
           revisions={presenting.revisions}
           revisionId={presenting.revisions[0]?.id ?? ''}
           onRevisionChange={() => undefined}

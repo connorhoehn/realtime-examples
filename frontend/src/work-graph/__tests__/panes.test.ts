@@ -138,6 +138,13 @@ describe('per-kind detail panes', () => {
     });
   });
 
+  it('banners a ready revision without repeating the deck name the header says', () => {
+    const banner = pane({ ...deck, status: 'completed' }, {
+      artifact: { mediaKind: 'presentation', revisions: [{ id: 'v4', label: 'v4', createdAt: '2026-09-21T13:00:00.000Z' }] },
+    }).banner!;
+    expect(banner).toEqual({ tone: 'success', title: 'v4 ready' });
+  });
+
   it('banners a failed revision as an error that still offers the available one', () => {
     const banner = pane(deck, {
       artifact: {

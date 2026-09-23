@@ -31,7 +31,7 @@ const REVISIONS = {
   title: 'audit-deck-2355',
   type: 'presentation',
   revisions: [{
-    id: 'v6', label: 'v6', createdAt: '2026-09-23T02:50:23.722Z', createdBy: 'dev-frank', slideCount: 6,
+    id: 'v6', label: 'v6', createdAt: '2026-09-23T02:50:23.722Z', createdBy: 'dev-frank', slideCount: 6, heading: 'Audit deck',
     slides: [
       { id: 'cover', index: 1, title: 'audit-deck-2355' },
       { id: 'transcript', index: 2, title: 'Transcript' },
@@ -89,6 +89,9 @@ describe('DeckRevisionOutputCard', () => {
       expect(screen.getByTestId('deck-revision-output-card-changed').textContent).toBe('1 slide changed of 6'));
     expect(screen.getByTestId('deck-revision-output-card-summary').textContent).toContain('Consolidated');
     expect(screen.getAllByTestId('deck-revision-output-card-warning')).toHaveLength(1);
+    // The deck's own heading is a subtitle under the name, not a second name.
+    await waitFor(() => expect(screen.getByTestId('deck-revision-output-card-view-subtitle').textContent).toBe('Titled “Audit deck”'));
+    expect(screen.getByTestId('deck-revision-output-card-view-title').textContent).toBe('audit-deck-2355');
   });
 
   it('fetches previews only for the changed slides of the revision it wrote', async () => {

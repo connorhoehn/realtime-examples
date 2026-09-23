@@ -32,7 +32,21 @@ export interface PresentationRevisionView {
   sources?: Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>;
   /** A composer edit's revision names the run that wrote it (platform `producedBy`). */
   producedBy?: { pipelineId: string; runId: string; requestId: string };
+  /** The deck's own title (its spec's), sent only where it differs from the document's. */
+  heading?: string;
   slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
+}
+
+/**
+ * "Titled “Audit E2E”" — the deck's own heading as a subtitle, when it says
+ * something the document's name does not. Never a second name: case, spacing
+ * and dashes are not a difference ("audit-e2e" is "Audit E2E").
+ */
+export function deckHeadingSubtitle(documentTitle: string | undefined, heading: string | undefined): string | undefined {
+  const text = heading?.trim();
+  if (!text) return undefined;
+  const fold = (value: string) => value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  return fold(text) === fold(documentTitle ?? '') ? undefined : `Titled “${text.slice(0, 120)}”`;
 }
 
 export interface PresentationDocumentResponse {

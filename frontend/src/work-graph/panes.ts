@@ -366,7 +366,9 @@ export function workActivityBanner(
     };
   }
   if (latestReady) {
-    return { tone: 'success', title: `${latestReady.label} ready`, description: node.title };
+    // Not the node's title under it: the pane's header already says it, and
+    // "v4 ready / audit-e2e-1790150600" under "audit-e2e-1790150600" read twice.
+    return { tone: 'success', title: `${latestReady.label} ready` };
   }
   // What the card itself says under the title ("Release plan · rev 6 ·
   // 09:08") is the one fact this pane has to add. The node's description is
