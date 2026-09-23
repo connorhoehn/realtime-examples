@@ -18,6 +18,7 @@ import {
   deckAgentErrorOf,
   deckRunHref,
   generateDeckInstruction,
+  undoableFromRevisions,
   useDeckAgent,
   type UseDeckAgentOptions,
 } from '../useDeckAgent';
@@ -299,6 +300,38 @@ describe('useDeckAgent — create a slide, draft a deck, undo', () => {
     expect(JSON.parse((save![1] as RequestInit).body as string)).toMatchObject({ spec: SPEC, baseRevisionId: 'v5' });
     expect(written).toEqual(['v5', 'v6']);
     expect(result.current.agent.canUndo).toBe(false);
+  });
+});
+
+describe('useDeckAgent — Undo derived from the revision history', () => {
+  const byRun = { pipelineId: 'deck-revise', runId: 'run-9', requestId: 'req-9' };
+  const HISTORY = [{ id: 'v4', label: 'v4' }, { id: 'v5', label: 'v5', producedBy: byRun }];
+
+  it('the head written by a deck-revise run is undoable back to the revision before it', () => {
+    expect(undoableFromRevisions(HISTORY, 'v5')).toEqual({ revisionId: 'v5', beforeRevisionId: 'v4', label: 'v5', beforeLabel: 'v4', runId: 'run-9' });
+    expect(undoableFromRevisions(HISTORY, 'v4')).toBeNull(); // not the one on screen
+    expect(undoableFromRevisions([...HISTORY, { id: 'v6', label: 'v6' }], 'v6')).toBeNull(); // a person's save on top
+    expect(undoableFromRevisions([{ id: 'v5', producedBy: byRun }], 'v5')).toBeNull(); // nothing before it
+    expect(undoableFromRevisions([{ id: 'v4' }, { id: 'v5', producedBy: { ...byRun, pipelineId: 'other' } }], 'v5')).toBeNull();
+  });
+
+  it('a fresh mount (no run in this tab) offers Undo and restores the base on top of the agent’s revision', async () => {
+    const written: string[] = [];
+    const socket = fakeSocket();
+    const { result } = renderHook(() => useDeckAgent({
+      documentId: 'doc-deck', idToken: 'token', spec: SPEC, baseRevisionId: 'v5',
+      onRevisionWritten: (id) => { written.push(id); },
+      status: { transport: socket.transport },
+      revisions: HISTORY,
+    }));
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.undoable).toMatchObject({ revisionId: 'v5', beforeRevisionId: 'v4' });
+    let undone = false;
+    await act(async () => { undone = await result.current.undo(); });
+    expect(undone).toBe(true);
+    const save = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/documents/doc-deck/revisions') && (init as RequestInit)?.method === 'POST');
+    expect(JSON.parse((save![1] as RequestInit).body as string)).toMatchObject({ spec: SPEC, baseRevisionId: 'v5' });
+    expect(written).toEqual(['v6']);
   });
 });
 

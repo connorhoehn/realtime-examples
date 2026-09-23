@@ -33,11 +33,19 @@
 //
 // ## Undo
 //
-// Restores the revision the editor showed before the run, as a NEW revision
-// on top of the one the run wrote (the conditional save, so a revision that
-// landed since is never buried). Offered only while the run's revision is
-// still the one on screen. There is no restore pipeline yet; this is the one
-// write the browser makes, and it writes back a revision, not model output.
+// Restores the revision before the agent's, as a NEW revision on top of the
+// one the run wrote (the conditional save, so a revision that landed since is
+// never buried). Offered only while the agent's revision is the head AND the
+// one on screen. There is no restore pipeline yet; this is the one write the
+// browser makes, and it writes back a revision, not model output.
+//
+// What to undo is DERIVED from the revision history when the host passes
+// `revisions`: the head names the run that wrote it (`producedBy`, pipeline
+// `deck-revise`) and its base is the revision before it — the run's write is
+// conditioned on the head, so the one before it is exactly what it was written
+// on top of (after a rebase too). No tab state is needed, so Undo survives a
+// remount, a reload, a platform pod swap or a second tab. Without `revisions`
+// (tests, embeds) the hook falls back to remembering its own last run.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DeckSpec } from '@connorhoehn/ui-components/doc-editor';
@@ -60,6 +68,45 @@ import {
   type DeckReviseSourceRef,
   type DeckReviseTarget,
 } from './deckApi';
+
+/** The part of a listed revision Undo reads. */
+export interface DeckAgentRevisionRef {
+  id: string;
+  label?: string;
+  producedBy?: { pipelineId: string; runId: string; requestId: string };
+}
+
+/** The agent's revision Undo would take back, and the one it restores. */
+export interface DeckAgentUndoable {
+  revisionId: string;
+  beforeRevisionId: string;
+  label?: string;
+  beforeLabel?: string;
+  runId?: string;
+}
+
+export const DECK_REVISE_PIPELINE_ID = 'deck-revise';
+
+/**
+ * The agent's edit Undo would take back: the head, when a `deck-revise` run
+ * wrote it, it is the revision on screen, and there is one before it.
+ */
+export function undoableFromRevisions(
+  revisions: readonly DeckAgentRevisionRef[],
+  onScreenRevisionId: string | null,
+): DeckAgentUndoable | null {
+  const head = revisions.at(-1);
+  const before = revisions.at(-2);
+  if (!head || !before || head.id !== onScreenRevisionId) return null;
+  if (head.producedBy?.pipelineId !== DECK_REVISE_PIPELINE_ID) return null;
+  return {
+    revisionId: head.id,
+    beforeRevisionId: before.id,
+    ...(head.label ? { label: head.label } : {}),
+    ...(before.label ? { beforeLabel: before.label } : {}),
+    runId: head.producedBy.runId,
+  };
+}
 
 /** What the agent is pointed at. */
 export type DeckAgentScope =
@@ -126,6 +173,11 @@ export interface UseDeckAgentOptions {
   onRevisionWritten: (revisionId: string) => void;
   /** The deck's sources, as the revise route names them. */
   sources?: readonly DeckReviseSourceRef[];
+  /**
+   * The document's revisions, oldest first, as `GET …/revisions` lists them.
+   * When given, Undo is derived from them (see "Undo" above).
+   */
+  revisions?: readonly DeckAgentRevisionRef[];
   /** How long to follow a run's events before reading it once to settle it. Default 120 s. */
   timeoutMs?: number;
   /** Passed through to `useDeckReviseStatus` (tests inject a fake socket). */
@@ -144,6 +196,8 @@ export interface UseDeckAgentResult {
   /** Restores the revision from before the last run, as a new revision. */
   undo: () => Promise<boolean>;
   canUndo: boolean;
+  /** What Undo would take back and restore; null when there is nothing to undo. */
+  undoable: DeckAgentUndoable | null;
   busy: boolean;
   pending: DeckAgentPending | null;
   /** The live events for this tab's run, once the first one arrives. */
@@ -400,24 +454,37 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     setPending(null);
   }, []);
 
-  const canUndo = !!undoState && undoState.before !== null && baseRevisionId === undoState.written && !pending;
+  const revisions = opts.revisions;
+  const undoable = useMemo<DeckAgentUndoable | null>(() => {
+    if (revisions) return undoableFromRevisions(revisions, baseRevisionId);
+    return undoState && undoState.before !== null && baseRevisionId === undoState.written
+      ? { revisionId: undoState.written, beforeRevisionId: undoState.before }
+      : null;
+  }, [revisions, baseRevisionId, undoState]);
+  const canUndo = !!undoable && !pending;
+  const undoing = useRef(false);
   const undo = useCallback(async () => {
-    if (!undoState || undoState.before === null || !idToken || baseRef.current !== undoState.written) return false;
+    if (!undoable || !idToken || baseRef.current !== undoable.revisionId || undoing.current) return false;
+    undoing.current = true;
     try {
-      const before = await fetchRevisionSpec(documentId, undoState.before, idToken);
+      const before = await fetchRevisionSpec(documentId, undoable.beforeRevisionId, idToken);
       if (!before) {
         setError({ kind: 'failed', message: 'The revision from before the agent’s edit cannot be reopened, so it was not restored.' });
         return false;
       }
-      const saved = await saveDeckRevision(documentId, before, undefined, idToken, undoState.written);
+      // Conditioned on the agent's revision: a second Undo (another tab, a
+      // double click) or a save that landed since gets a 409, not a stack.
+      const saved = await saveDeckRevision(documentId, before, undefined, idToken, undoable.revisionId);
       setUndoState(null);
       writtenRef.current(saved.id);
       return true;
     } catch (err) {
       setError(deckAgentErrorOf(err));
       return false;
+    } finally {
+      undoing.current = false;
     }
-  }, [undoState, idToken, documentId]);
+  }, [undoable, idToken, documentId]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -441,6 +508,7 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     cancel,
     undo,
     canUndo,
+    undoable,
     busy: !!pending,
     pending,
     ...(live ? { live } : {}),
@@ -450,7 +518,7 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     error,
     clearError,
     status,
-  }), [revise, createSlide, generateDeck, cancel, undo, canUndo, pending, live, phaseLabel, generatingSlideIds, lastResult, error, clearError, status]);
+  }), [revise, createSlide, generateDeck, cancel, undo, canUndo, undoable, pending, live, phaseLabel, generatingSlideIds, lastResult, error, clearError, status]);
 }
 
 export default useDeckAgent;

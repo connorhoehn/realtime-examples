@@ -133,6 +133,15 @@ describe('the reference chip and what Agent sends', () => {
     expect(agent.undo).toHaveBeenCalled();
   });
 
+  it('after a remount (no notice) the history still offers Undo of the agent’s revision', () => {
+    const agent = agentResult({ undoable: { revisionId: 'v9', beforeRevisionId: 'v8', label: 'v9', beforeLabel: 'v8', runId: 'run-9' } });
+    renderDock({ agent });
+    const offer = screen.getByTestId('presentation-composer-undo-offer');
+    expect(offer.textContent).toContain('v9 is the agent’s edit. Undo restores v8 as a new revision.');
+    fireEvent.click(screen.getByTestId('presentation-composer-undo'));
+    expect(agent.undo).toHaveBeenCalled();
+  });
+
   it('removing the chip points the agent at the whole deck', async () => {
     const { agent } = renderDock();
     act(() => { h.props!.onRemoveReference!('deck-reference'); });

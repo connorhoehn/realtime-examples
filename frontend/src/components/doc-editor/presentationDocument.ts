@@ -30,6 +30,8 @@ export interface PresentationRevisionView {
   hasSpec?: boolean;
   /** What the revision cited, as the generator recorded it. */
   sources?: Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>;
+  /** A composer edit's revision names the run that wrote it (platform `producedBy`). */
+  producedBy?: { pipelineId: string; runId: string; requestId: string };
   slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
 }
 

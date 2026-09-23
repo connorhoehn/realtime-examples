@@ -401,6 +401,7 @@ export function PresentationComposerDock({
     });
   }, [instructableRunId, apiBaseUrl, idToken]);
 
+  const [dismissedUndoId, setDismissedUndoId] = useState<string | null>(null);
   const undo = useCallback(() => {
     void agent.undo().then((done) => {
       if (done) setNotice({ tone: 'info', text: 'Restored the revision from before the agent’s edit, saved as a new revision.' });
@@ -435,6 +436,18 @@ export function PresentationComposerDock({
         {notice.undo && agent.canUndo && (
           <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
         )}
+      </Inline>
+    </Banner>
+  ) : agent.canUndo && agent.undoable && dismissedUndoId !== agent.undoable.revisionId ? (
+    // No notice in hand (a remount, a reload, another tab's run) but the head
+    // is still the agent's edit: the history says so, and Undo stays offered.
+    <Banner variant="info" onDismiss={() => setDismissedUndoId(agent.undoable?.revisionId ?? null)} data-testid="presentation-composer-undo-offer">
+      <Inline gap="sm" align="center" wrap>
+        <span className="min-w-0 flex-1">
+          {agent.undoable.label ? `${agent.undoable.label} is the agent’s edit.` : 'The open revision is the agent’s edit.'}
+          {agent.undoable.beforeLabel ? ` Undo restores ${agent.undoable.beforeLabel} as a new revision.` : ''}
+        </span>
+        <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
       </Inline>
     </Banner>
   ) : null;

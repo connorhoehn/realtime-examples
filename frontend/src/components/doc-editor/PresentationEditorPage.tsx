@@ -334,6 +334,8 @@ export function PresentationEditorPage({
     baseRevisionId: active?.id ?? null,
     onRevisionWritten: (written) => { reload(); setRevisionId(written); setSpecError(null); },
     sources: reviseSourceRefs(pickerSources),
+    // Undo is read from the history (the head's producedBy), so it survives a remount.
+    revisions,
   });
 
   if (!spec) {
