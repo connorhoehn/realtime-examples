@@ -3,7 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
 import { act } from 'react';
-import { carryDevIdentity, useCarryDevIdentity, useNavigateWithIdentity } from '../devIdentityLink';
+import { carryDevIdentity, devIdentityParam, normalizeDevIdentityParam, resolveDevIdentityOverride, useCarryDevIdentity, useNavigateWithIdentity } from '../devIdentityLink';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 import { asIdentitySuffix } from '../../components/pipelines/utils/agentLoopOutputs';
 
@@ -24,6 +24,14 @@ describe('carryDevIdentity', () => {
     expect(carryDevIdentity('/documents/abc', '')).toBe('/documents/abc');
     expect(carryDevIdentity('/documents/abc', null)).toBe('/documents/abc');
     expect(carryDevIdentity('/documents/abc?as=frank', '?as=connor')).toBe('/documents/abc?as=frank');
+  });
+
+  it('emits the one canonical spelling: the tab opened as ?as=dev-frank links as ?as=frank', () => {
+    expect(carryDevIdentity('/documents/abc', '?as=dev-frank')).toBe('/documents/abc?as=frank');
+    expect(carryDevIdentity('/documents/abc', '?as=Frank')).toBe('/documents/abc?as=frank');
+    expect(carryDevIdentity('/documents/abc', '?as=dev-e2e-frank-abc1')).toBe('/documents/abc?as=e2e-frank-abc1');
+    expect(carryDevIdentity('/documents/abc', '?as=')).toBe('/documents/abc');
+    expect(asIdentitySuffix('?as=dev-connor')).toBe('?as=connor');
   });
 
   it('backs the run cards\' suffix helper', () => {
@@ -83,5 +91,32 @@ describe('identity-carrying navigation hooks', () => {
     const { result } = renderHook(() => useNavigateWithIdentity(), { wrapper: router.wrapper });
     act(() => { void result.current('/documents/abc'); });
     expect(router.current()).toBe('/documents/abc');
+  });
+});
+
+describe('normalizeDevIdentityParam / devIdentityParam', () => {
+  it('accepts the first name and the dev- id alike, and means the same person', () => {
+    expect(normalizeDevIdentityParam('frank')).toBe('frank');
+    expect(normalizeDevIdentityParam('dev-frank')).toBe('frank');
+    expect(normalizeDevIdentityParam(' Dev-Frank ')).toBe('frank');
+    expect(normalizeDevIdentityParam('dev-')).toBeNull();
+    expect(normalizeDevIdentityParam('')).toBeNull();
+    expect(normalizeDevIdentityParam(null)).toBeNull();
+    expect(devIdentityParam('?x=1&as=dev-grace')).toBe('grace');
+    expect(devIdentityParam('?x=1')).toBeNull();
+  });
+});
+
+describe('resolveDevIdentityOverride', () => {
+  const names = ['Alice', 'Frank', 'Grace'];
+  it('names a person by first name or dev- id, an e2e subject, and never guesses', () => {
+    expect(resolveDevIdentityOverride('frank', names)).toEqual({ kind: 'named', first: 'Frank' });
+    expect(resolveDevIdentityOverride('dev-frank', names)).toEqual({ kind: 'named', first: 'Frank' });
+    expect(resolveDevIdentityOverride('e2e-grace-7f', names)).toEqual({ kind: 'e2e', sub: 'dev-e2e-grace-7f', base: 'Grace' });
+    expect(resolveDevIdentityOverride('dev-e2e-grace-7f', names)).toEqual({ kind: 'e2e', sub: 'dev-e2e-grace-7f', base: 'Grace' });
+    expect(resolveDevIdentityOverride('dev-frankk', names)).toEqual({ kind: 'unknown', requested: 'dev-frankk', normalized: 'frankk' });
+    expect(resolveDevIdentityOverride('nobody', names)).toEqual({ kind: 'unknown', requested: 'nobody', normalized: 'nobody' });
+    expect(resolveDevIdentityOverride(null, names)).toBeNull();
+    expect(resolveDevIdentityOverride('', names)).toBeNull();
   });
 });

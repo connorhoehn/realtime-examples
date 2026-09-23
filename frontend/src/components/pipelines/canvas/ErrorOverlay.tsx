@@ -45,6 +45,8 @@ const CATEGORY_TONE: Record<ErrorCategory, ChipTone> = {
   NetworkError: 'warning',
   ValidationError: 'caution',
   RegistryConflict: 'accent',
+  // A refusal is a decision, not a fault: the step said no to the request.
+  Refused: 'caution',
   UnknownError: 'neutral',
 };
 
@@ -55,6 +57,7 @@ function categoryLabel(cat: ErrorCategory): string {
     case 'NetworkError':     return 'Network Error';
     case 'ValidationError':  return 'Validation Error';
     case 'RegistryConflict': return 'Registry Conflict';
+    case 'Refused':          return 'Refused';
     case 'UnknownError':     return 'Unknown Error';
     default:                 return String(cat);
   }
@@ -177,7 +180,7 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
         <Button variant="secondary" size="sm" onClick={handleCopy} data-testid="error-copy-btn">
           {copied ? 'Copied!' : 'Copy error details'}
         </Button>
-        {onRetry && (
+        {onRetry && category !== 'Refused' && (
           <Button variant="primary" size="sm" onClick={handleRetry} data-testid="error-retry-btn">
             Retry from here
           </Button>

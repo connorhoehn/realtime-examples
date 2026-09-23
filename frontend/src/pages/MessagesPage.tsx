@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
-import { useNavigateWithIdentity } from '../utils/devIdentityLink';
+import { useNavigateWithIdentity, devIdentityParam } from '../utils/devIdentityLink';
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE, DeviceSettingsPanel } from '@connorhoehn/ui-components/video';
@@ -3294,7 +3294,7 @@ function MessagesPageBody() {
       navigate(workGraphDrilldownPath(
         destination.path,
         resolution.reference.target,
-        new URLSearchParams(location.search).get('as'),
+        devIdentityParam(location.search),
       ));
     } catch (error) {
       toastApi?.toast(error instanceof Error && error.message ? error.message : 'That could not be opened.', { type: 'error' });

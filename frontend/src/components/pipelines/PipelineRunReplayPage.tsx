@@ -18,6 +18,7 @@ import {
 } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
+import { refusalNotRetryableReason, runRefusal } from './utils/runRefusal';
 import {
   Banner,
   Button,
@@ -328,6 +329,11 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retryInFlight, setRetryInFlight] = useState(false);
   const failedNodeId = run?.status === 'failed' ? run.error?.nodeId : undefined;
+  // A refusal (constraint-not-met, forbidden, revision-conflict,
+  // invalid-request) decided on inputs the run already holds; retrying or
+  // resuming re-checks the same recorded proposal and refuses again. No
+  // retry, no resume — the message, verbatim, and "start a new run".
+  const refusal = runRefusal(run);
 
   const openRetryModal = useCallback((nodeId: string) => {
     if (!run) return;
@@ -542,8 +548,13 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
         <div className="flex-1" />
 
         {/* Hub#1288: Retry-from-failed-step. Only shown for failed runs that
-            have a known failing nodeId. */}
-        {failedNodeId && (
+            have a known failing nodeId — and never for a refused run. */}
+        {refusal && (
+          <Chip tone="neutral" title={refusalNotRetryableReason(refusal)} data-testid="refused-not-retryable">
+            Not retryable
+          </Chip>
+        )}
+        {failedNodeId && !refusal && (
           <Button
             onClick={() => openRetryModal(failedNodeId)}
             disabled={retryInFlight}
@@ -709,15 +720,20 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
           )}
 
           {run.error && (
-            <div className="mb-4">
-              <Banner title="Run failed:">
+            <div className="mb-4" data-testid={refusal ? 'refused-banner' : undefined}>
+              <Banner title={refusal ? `Refused (${refusal.code}):` : 'Run failed:'} layout={refusal ? 'stacked' : 'inline'}>
                 {run.error.message}
                 {run.error.nodeId && run.error.nodeId !== 'unknown' && (
                   <span className="ml-2 text-[11px] text-danger-fg">
                     at node {run.error.nodeId.slice(0, 8)}
                   </span>
                 )}
-                {run.status === 'failed' && run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                {refusal && (
+                  <span className="mt-2 block text-xs text-text-secondary" data-testid="refused-reason">
+                    {refusalNotRetryableReason(refusal)}
+                  </span>
+                )}
+                {run.status === 'failed' && !refusal && run.error.nodeId && run.error.nodeId !== 'unknown' && (
                   <div className="mt-2">
                     <Button
                       onClick={() => handleResumeFromHere(run.error!.nodeId)}
@@ -765,8 +781,8 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                 // include this deployment's registered agent-loop kinds.
                 nodeDataMap={nodeDataMap as unknown as Parameters<typeof StepTree>[0]['nodeDataMap']}
                 edges={definition?.edges}
-                onRetryFromStep={openRetryModal}
-                onResumeFromStep={run.status === 'failed' ? handleResumeFromHere : undefined}
+                onRetryFromStep={refusal ? undefined : openRetryModal}
+                onResumeFromStep={run.status === 'failed' && !refusal ? handleResumeFromHere : undefined}
                 /* What each step produced — the deck, meeting and agenda
                    cards, in the row of the step that made them.
                    `renderStepDetail` (2.353.0) puts them under the step's

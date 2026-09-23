@@ -1337,13 +1337,18 @@ export type ErrorCategory =
   | 'ValidationError'
   | 'LLMError'
   | 'RegistryConflict'
+  | 'Refused'
   | 'UnknownError';
+
+/** Whether the platform would retry this failure on its own; a `Refused` run is `terminal`. */
+export type ErrorRetryability = 'retryable' | 'terminal' | 'unknown';
 
 export interface PipelineRunError {
   nodeId: string;
   message: string;
   stack?: string;
   errorCategory?: ErrorCategory;
+  retryability?: ErrorRetryability;
 }
 
 export interface TokenUsageByModel {

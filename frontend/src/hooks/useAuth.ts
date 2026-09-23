@@ -5,6 +5,7 @@
 // Phase 13-01: adds proactive token refresh and multi-tab session sync.
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { resolveDevIdentityOverride } from '../utils/devIdentityLink';
 import {
   CognitoUserPool,
   CognitoUser,
@@ -132,16 +133,20 @@ function getDevIdentity(): { token: string; email: string } {
   // 1) URL ?as= override (use `/?as=hank`, `/?as=alice`, etc. when you
   //    want to spawn a new tab as a specific user — handy for opening
   //    two browser tabs as two different users in dev).
+  //    `?as=frank` and `?as=dev-frank` (the id the app shows) are the same
+  //    person (`resolveDevIdentityOverride`). A value that names nobody is
+  //    NOT silently someone else: the tab keeps its identity and the app
+  //    shows a notice naming the value and who the tab is
+  //    (`getDevIdentityOverrideIssue`, rendered by AppLayout).
   const params = new URLSearchParams(window.location.search);
-  const overrideFirst = params.get('as');
-  if (overrideFirst) {
-    const lower = overrideFirst.toLowerCase();
-    const match = DEV_NAMES.find((n) => n.first.toLowerCase() === lower);
-    if (match) {
-      const id = mintDevIdentity(match.first, match.last);
-      sessionStorage.setItem(KEY, JSON.stringify(id));
-      return id;
-    }
+  const override = resolveDevIdentityOverride(params.get('as'), DEV_NAMES.map((n) => n.first));
+  if (override?.kind === 'named') {
+    const match = DEV_NAMES.find((n) => n.first === override.first)!;
+    const id = mintDevIdentity(match.first, match.last);
+    sessionStorage.setItem(KEY, JSON.stringify(id));
+    return id;
+  }
+  if (override?.kind === 'e2e') {
     // e2e ISOLATED identities: `?as=e2e-<base>-<nonce>` mints a synthetic
     // per-run subject (`dev-e2e-<base>-<nonce>`) while keeping the BASE
     // persona's friendly display name — so multi-user specs still render
@@ -150,18 +155,12 @@ function getDevIdentity(): { token: string; email: string } {
     // identities a human uses in this browser. Test artifacts (e.g. call
     // recordings, which are participant-gated) therefore stay invisible
     // to real dev users. Dev-bypass-only code path, like everything here.
-    const e2e = /^e2e-([a-z]+)(?:-[a-z0-9]+)*$/.exec(lower);
-    if (e2e) {
-      const base = DEV_NAMES.find((n) => n.first.toLowerCase() === e2e[1]);
-      const id = mintDevIdentitySub(
-        `dev-${lower}`,
-        base?.first ?? 'E2E',
-        base?.last ?? 'Tester',
-      );
-      sessionStorage.setItem(KEY, JSON.stringify(id));
-      return id;
-    }
+    const base = DEV_NAMES.find((n) => n.first === override.base);
+    const id = mintDevIdentitySub(override.sub, base?.first ?? 'E2E', base?.last ?? 'Tester');
+    sessionStorage.setItem(KEY, JSON.stringify(id));
+    return id;
   }
+  if (override?.kind === 'unknown') unknownDevOverride = override.requested;
 
   // 2) Previously-stored identity for THIS tab (sessionStorage).
   const stored = sessionStorage.getItem(KEY);
@@ -179,6 +178,27 @@ function getDevIdentity(): { token: string; email: string } {
   const id = mintDevIdentity(first, last);
   sessionStorage.setItem(KEY, JSON.stringify(id));
   return id;
+}
+
+// The `?as=` value this tab was opened with that named nobody, if any.
+let unknownDevOverride: string | null = null;
+
+export interface DevIdentityOverrideIssue {
+  /** The `?as=` value as it was in the URL. */
+  requested: string;
+  /** Who the tab is instead. */
+  resolvedEmail: string;
+  /** The spellings that would have worked. */
+  knownNames: string[];
+}
+
+/**
+ * Non-null when the URL's `?as=` named nobody and the tab kept (or picked)
+ * another identity. Dev bypass only; null in every other mode.
+ */
+export function getDevIdentityOverrideIssue(): DevIdentityOverrideIssue | null {
+  if (!DEV_BYPASS || !DEV_IDENTITY || unknownDevOverride === null) return null;
+  return { requested: unknownDevOverride, resolvedEmail: DEV_IDENTITY.email, knownNames: DEV_NAMES.map((n) => n.first.toLowerCase()) };
 }
 
 function mintDevIdentity(first: string, last: string): { token: string; email: string } {

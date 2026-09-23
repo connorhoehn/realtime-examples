@@ -21,6 +21,7 @@ import { formatDuration } from './utils/formatTime';
 import { statusChipVariant, errorCategoryTone } from './utils/statusColors';
 import { countTotalRetries } from './runsUtils';
 import { forceFail } from '../../api/pipelineRetry';
+import { runRefusal } from './utils/runRefusal';
 
 /** `CheckboxModifiers` itself isn't part of the package's public barrel —
  * only `CheckboxProps` is — so it's recovered structurally from the
@@ -33,6 +34,7 @@ const ERROR_CATEGORY_SHORT: Record<ErrorCategory, string> = {
   NetworkError: 'Network',
   ValidationError: 'Validation',
   RegistryConflict: 'Conflict',
+  Refused: 'Refused',
   UnknownError: 'Unknown',
 };
 
@@ -310,8 +312,9 @@ export default function RunsTable({
                       ⚡ Force-fail
                     </Button>
                   )}
-                  {/* Hub#1288: Retry-from-failed-step affordance. */}
-                  {r.status === 'failed' && r.error?.nodeId && r.error.nodeId !== 'unknown' && (
+                  {/* Hub#1288: Retry-from-failed-step affordance — not for a
+                      refused run, which would refuse the same way. */}
+                  {r.status === 'failed' && r.error?.nodeId && r.error.nodeId !== 'unknown' && !runRefusal(r) && (
                     <Button
                       type="button"
                       variant="ghost"

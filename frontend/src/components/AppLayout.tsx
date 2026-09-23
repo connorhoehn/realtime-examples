@@ -27,7 +27,8 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, CallPresenceIndicator, NavTabs, Button, IconButton, useToast } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, Button, IconButton, useToast } from '@connorhoehn/ui-components';
+import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
@@ -885,6 +886,7 @@ function AppLayoutInner({
         }
       >
             <ApiDegradedBanner health={apiHealth} />
+            <DevIdentityNotice />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
                 <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents, openNewDocument } satisfies AppChromeContext} />
@@ -961,5 +963,23 @@ function AppLayoutInner({
           DOM placement matches the pre-C3 layout. */}
       <HangoutDomainOverlays />
     </>
+  );
+}
+
+/**
+ * `?as=<nobody>` never lands silently as someone else. The identity is
+ * decided once at module load (`useAuth`), so this reads the recorded issue;
+ * dev bypass only, nothing in every other mode.
+ */
+function DevIdentityNotice() {
+  const issue = getDevIdentityOverrideIssue();
+  if (!issue) return null;
+  return (
+    <div data-testid="dev-identity-notice">
+      <Banner variant="warning" title="Unknown dev identity:">
+        <code>?as={issue.requested}</code> names nobody, so this tab is <strong>{issue.resolvedEmail}</strong>.
+        {' '}Use a first name — one of {issue.knownNames.join(', ')} — or its <code>dev-</code> id.
+      </Banner>
+    </div>
   );
 }

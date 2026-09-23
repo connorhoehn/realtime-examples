@@ -2,6 +2,47 @@ import { useCallback, useContext } from 'react';
 import { UNSAFE_LocationContext, useNavigate, type NavigateFunction, type NavigateOptions, type To } from 'react-router';
 
 /**
+ * The one spelling of a `?as=` value the app emits: the first name, lower
+ * case (`frank`), or an e2e subject (`e2e-frank-abc1`). Both `?as=frank` and
+ * `?as=dev-frank` (the user id the run cards, bylines and grants show) are
+ * accepted on the way in and mean the same person; `dev-` is the id prefix
+ * `useAuth` adds, never part of the name. Empty and blank are no override.
+ */
+export function normalizeDevIdentityParam(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? '').trim().toLowerCase();
+  if (!trimmed) return null;
+  return trimmed.startsWith('dev-') ? trimmed.slice(4) || null : trimmed;
+}
+
+/** The tab's `?as=` override from a search string, in its canonical form (or null). */
+export function devIdentityParam(search: string | null | undefined): string | null {
+  return normalizeDevIdentityParam(new URLSearchParams(search ?? '').get('as'));
+}
+
+export type DevIdentityOverride =
+  | { kind: 'named'; first: string }
+  | { kind: 'e2e'; sub: string; base: string | null }
+  | { kind: 'unknown'; requested: string; normalized: string };
+
+/**
+ * What a `?as=` value asks for, against the dev roster's first names.
+ * `unknown` is a value that names nobody — the caller shows it, never
+ * silently lands the tab as someone else.
+ */
+export function resolveDevIdentityOverride(raw: string | null | undefined, firstNames: readonly string[]): DevIdentityOverride | null {
+  const normalized = normalizeDevIdentityParam(raw);
+  if (!normalized) return null;
+  const named = firstNames.find((n) => n.toLowerCase() === normalized);
+  if (named) return { kind: 'named', first: named };
+  const e2e = /^e2e-([a-z]+)(?:-[a-z0-9]+)*$/.exec(normalized);
+  if (e2e) {
+    const base = firstNames.find((n) => n.toLowerCase() === e2e[1]) ?? null;
+    return { kind: 'e2e', sub: `dev-${normalized}`, base };
+  }
+  return { kind: 'unknown', requested: (raw ?? '').trim(), normalized };
+}
+
+/**
  * Put the current tab's `?as=` dev-identity override onto an in-app path.
  *
  * Identity in dev is per-tab sessionStorage (`useAuth`'s `getDevIdentity`),
@@ -16,7 +57,7 @@ import { UNSAFE_LocationContext, useNavigate, type NavigateFunction, type Naviga
  * - Existing query parameters and a `#fragment` on `path` are kept.
  */
 export function carryDevIdentity(path: string, currentSearch: string | null | undefined): string {
-  const as = new URLSearchParams(currentSearch ?? '').get('as');
+  const as = devIdentityParam(currentSearch);
   if (!as) return path;
   const hashAt = path.indexOf('#');
   const hash = hashAt >= 0 ? path.slice(hashAt) : '';

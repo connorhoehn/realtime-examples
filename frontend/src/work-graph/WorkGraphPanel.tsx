@@ -47,6 +47,7 @@ import { useWorkGraphWorkspace } from './workspace';
 import { WorkGraphView } from './WorkGraphView';
 import { OwnerWorkGraphControls } from './OwnerWorkGraphControls';
 import { workGraphCacheIdentity } from './cacheIdentity';
+import { devIdentityParam } from '../utils/devIdentityLink';
 
 function scopeKey(personId: string, day: string, timezone: string): string {
   return `${personId}\u0000${day}\u0000${timezone}`;
@@ -316,7 +317,7 @@ function WorkGraphPanelBody({
     const destination = workGraphDrilldownDestination(action);
     if (!destination) return;
     if (destination.kind === 'route') requireDocumentRoute(capability, destination.path);
-    navigate(workGraphDrilldownPath(destination.path, selection, new URLSearchParams(location.search).get('as')));
+    navigate(workGraphDrilldownPath(destination.path, selection, devIdentityParam(location.search)));
   }, [edges, graphApi, navigate, nodes, location.search]);
 
   // A refused or failed open used to be an unhandled rejection: nothing moved,
