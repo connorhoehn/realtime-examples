@@ -520,7 +520,10 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
       writtenRef.current(saved.id);
       return true;
     } catch (err) {
-      setError(deckAgentErrorOf(err));
+      // An unreachable server during Undo restored nothing; the offer stays.
+      setError(err instanceof TypeError
+        ? { kind: 'failed', message: 'The server could not be reached, so nothing was restored. Undo is still offered — try again once the page reconnects.' }
+        : deckAgentErrorOf(err));
       return false;
     } finally {
       undoing.current = false;

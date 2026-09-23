@@ -354,6 +354,21 @@ describe('useDeckAgent — Undo derived from the revision history', () => {
     expect(JSON.parse((save![1] as RequestInit).body as string)).toMatchObject({ spec: SPEC, baseRevisionId: 'v5' });
     expect(written).toEqual(['v6']);
   });
+
+  it('an Undo that cannot reach the server says nothing was restored and keeps the offer', async () => {
+    const socket = fakeSocket();
+    const { result } = renderHook(() => useDeckAgent({
+      documentId: 'doc-deck', idToken: 'token', spec: SPEC, baseRevisionId: 'v5',
+      status: { transport: socket.transport },
+      revisions: HISTORY,
+    }));
+    fetchMock.mockImplementationOnce(async () => { throw new TypeError('Failed to fetch'); });
+    let undone = true;
+    await act(async () => { undone = await result.current.undo(); });
+    expect(undone).toBe(false);
+    expect(result.current.error?.message).toMatch(/nothing was restored\. Undo is still offered/);
+    expect(result.current.canUndo).toBe(true);
+  });
 });
 
 describe('useDeckAgent — other tabs', () => {
