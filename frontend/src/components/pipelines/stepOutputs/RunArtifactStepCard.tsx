@@ -28,8 +28,9 @@
 // deck step show a skeleton instead of nothing.
 
 import type { AgendaItem, StepExecution } from '../../../types/pipeline';
-import { asAgendaOutput, asDeckOutput, asMeetingOutput } from '../utils/agentLoopOutputs';
+import { asAgendaOutput, asDeckOutput, asDeckRevisionOutput, asMeetingOutput } from '../utils/agentLoopOutputs';
 import DeckOutputCard from './DeckOutputCard';
+import DeckRevisionOutputCard from './DeckRevisionOutputCard';
 import MeetingOutputCard from './MeetingOutputCard';
 import AgendaOutputCard from './AgendaOutputCard';
 
@@ -39,7 +40,9 @@ import AgendaOutputCard from './AgendaOutputCard';
  * — a retried or resumed run can carry a step whose node the definition fetch
  * did not return.
  */
-const CARD_KINDS = new Set(['deck', 'meeting:create', 'agenda:write']);
+// `deck:revise-write` is the `write` step of a `deck-revise` run (a composer
+// edit run as a pipeline); its card shows the slides that edit changed.
+const CARD_KINDS = new Set(['deck', 'deck:revise-write', 'meeting:create', 'agenda:write']);
 
 export interface RunArtifactStepCardProps {
   /** The step to render the output of. */
@@ -89,6 +92,7 @@ export function hasRunArtifactCard(
   const kind = nodeDataMap?.[step.nodeId]?.type ?? '';
   return CARD_KINDS.has(kind)
     || !!asDeckOutput(step.output)
+    || !!asDeckRevisionOutput(step.output)
     || !!asMeetingOutput(step.output)
     || !!asAgendaOutput(step.output);
 }
@@ -106,6 +110,7 @@ export function RunArtifactStepCard({
 }: RunArtifactStepCardProps) {
   const kind = nodeDataMap?.[step.nodeId]?.type ?? '';
   const deck = asDeckOutput(step.output);
+  const deckRevision = asDeckRevisionOutput(step.output);
   const meeting = asMeetingOutput(step.output);
   const agenda = asAgendaOutput(step.output);
 
@@ -123,6 +128,18 @@ export function RunArtifactStepCard({
         idToken={idToken}
         {...(onOpenDocument ? { onOpen: onOpenDocument } : {})}
         data-testid={`deck-output-card-${step.nodeId}`}
+      />
+    );
+  }
+  if (deckRevision || kind === 'deck:revise-write') {
+    return (
+      <DeckRevisionOutputCard
+        output={deckRevision}
+        state={state}
+        error={error}
+        idToken={idToken}
+        {...(onOpenDocument ? { onOpen: onOpenDocument } : {})}
+        data-testid={`deck-revision-output-card-${step.nodeId}`}
       />
     );
   }

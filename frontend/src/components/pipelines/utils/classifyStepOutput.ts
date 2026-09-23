@@ -9,7 +9,7 @@
 // zod / runtime validators isn't justified. If a new shape is added,
 // extend the union here and add a test below.
 
-import { asAgendaOutput, asDeckOutput, asMeetingOutput } from './agentLoopOutputs';
+import { asAgendaOutput, asDeckOutput, asDeckRevisionOutput, asMeetingOutput } from './agentLoopOutputs';
 
 export type StepOutputKind =
   | 'judgment'
@@ -19,6 +19,7 @@ export type StepOutputKind =
   // `./agentLoopOutputs.ts`, which are the single definition of each shape —
   // duplicating the field checks here would give two places to drift.
   | 'deck'
+  | 'deck-revision'
   | 'meeting'
   | 'agenda'
   | 'unknown';
@@ -34,6 +35,7 @@ export function classifyStepOutput(
   // carry documentId + title — which is why the deck is pinned on revisionId +
   // slides and the agenda on itemCount + written.
   if (asDeckOutput(output)) return 'deck';
+  if (asDeckRevisionOutput(output)) return 'deck-revision';
   if (asMeetingOutput(output)) return 'meeting';
   if (asAgendaOutput(output)) return 'agenda';
 

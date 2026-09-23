@@ -35,7 +35,7 @@ import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-com
 import type { DeckStepOutput } from '../../../types/pipeline';
 import type { PresentationRevisionView } from '../../doc-editor/presentationDocument';
 import { useSlidePreviews } from '../../doc-editor/presentationDocument';
-import { PLATFORM_API_URL } from '../../../utils/platformApi';
+import { downloadRevisionFile } from './downloadRevisionFile';
 
 export interface DeckOutputCardProps {
   /** The step's persisted output. Null while the step has not produced one. */
@@ -113,27 +113,8 @@ export function DeckOutputCard({
 
   const download = useCallback(() => {
     if (!output || !idToken) return;
-    void (async () => {
-      try {
-        const res = await fetch(
-          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(output.documentId)}/revisions/${encodeURIComponent(output.revisionId)}/file`,
-          { headers: { authorization: `Bearer ${idToken}` } },
-        );
-        if (!res.ok) throw new Error(`the file answered ${res.status}`);
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `${output.title.replace(/[^\w.-]+/g, '-')}-${output.revisionId}.pptx`;
-        link.rel = 'noopener';
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 0);
-      } catch {
-        // The button stays. Nothing is claimed to have downloaded.
-      }
-    })();
+    // The button stays whatever happens. Nothing is claimed to have downloaded.
+    void downloadRevisionFile(output.documentId, output.revisionId, output.title, idToken);
   }, [output, idToken]);
 
   if (state === 'failed') {

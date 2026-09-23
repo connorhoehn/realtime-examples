@@ -322,6 +322,28 @@ export interface DeckStepOutput {
   result: { kind: 'document'; documentId: string };
 }
 
+/**
+ * `step.output` for a `deck:revise-write` node — the `write` step of the
+ * `deck-revise` pipeline a composer edit runs as (REVIEW.md "Composer edits run
+ * as pipelines"). Unlike a `deck` step it carries no `slides[]`: the card reads
+ * the revision it wrote from `/api/documents/<id>/revisions`.
+ */
+export interface DeckRevisionStepOutput {
+  documentId: string;
+  /** False when the answer changed nothing — then no revision was written and `revisionId` is null. */
+  written: boolean;
+  revisionId: string | null;
+  /** The revision the edit started from (null = the deck had none). */
+  baseRevisionId: string | null;
+  changedSlideIds: string[];
+  summary?: string;
+  warnings?: string[];
+  /** Set when a slide/field-scoped edit was re-applied onto a revision saved meanwhile. */
+  rebasedOnto?: string;
+  artifacts?: Array<{ artifactId: string; kind: 'presentation'; revisionId: string; slideCount: number; title: string }>;
+  result?: { kind: 'document'; documentId: string };
+}
+
 export interface MeetingNodeData {
   type: 'meeting:create';
   /** The team to invite, when the planner already knows it. Else read from the title. */

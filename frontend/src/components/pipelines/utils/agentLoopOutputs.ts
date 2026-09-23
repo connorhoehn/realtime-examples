@@ -15,7 +15,7 @@
 // is discriminated on `revisionId` + `slides`, the agenda on `itemCount` +
 // `written`. Getting this wrong would render an agenda in a slide frame.
 
-import type { DeckStepOutput, MeetingStepOutput, AgendaStepOutput } from '../../../types/pipeline';
+import type { DeckStepOutput, DeckRevisionStepOutput, MeetingStepOutput, AgendaStepOutput } from '../../../types/pipeline';
 import { carryDevIdentity } from '../../../utils/devIdentityLink';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -36,6 +36,23 @@ export function asDeckOutput(output: unknown): DeckStepOutput | null {
   if (!Array.isArray(output.slides)) return null;
   if (typeof output.slideCount !== 'number') return null;
   return output as unknown as DeckStepOutput;
+}
+
+/**
+ * A `deck:revise-write` step's output (the `deck-revise` pipeline's `write`).
+ *
+ * Discriminated on a BOOLEAN `written` + `changedSlideIds[]` + the
+ * `baseRevisionId` key. The agenda's `written` is a string, and the deck step
+ * has `slides[]`, which this one never carries, so neither guard overlaps it.
+ */
+export function asDeckRevisionOutput(output: unknown): DeckRevisionStepOutput | null {
+  if (!isRecord(output)) return null;
+  if (typeof output.documentId !== 'string' || !output.documentId) return null;
+  if (typeof output.written !== 'boolean') return null;
+  if (!Array.isArray(output.changedSlideIds)) return null;
+  if (!('baseRevisionId' in output)) return null;
+  if (output.written && (typeof output.revisionId !== 'string' || !output.revisionId)) return null;
+  return output as unknown as DeckRevisionStepOutput;
 }
 
 /**
