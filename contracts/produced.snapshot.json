@@ -1,8 +1,8 @@
 {
   "_meta": {
     "producer": "websocket-gateway",
-    "eventCatalogVersion": "0.7.1",
-    "count": 27
+    "eventCatalogVersion": "0.8.0",
+    "count": 31
   },
   "produced": [
     {
@@ -141,6 +141,15 @@
       "schemaFingerprint": "441b8c3e6ab0da206ae92a94945cd1183271acf90f6ec406a843c6ece924a459"
     },
     {
+      "name": "doc-work",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "49fd6804ff940ed04d83d7fcfdf9ad75330b333da0a05ea3f84c0c979c0e1c3e"
+    },
+    {
       "name": "document-events",
       "transport": "signal",
       "namespace": "ws",
@@ -240,6 +249,15 @@
       "schemaFingerprint": "2ee1ca6b1263e1f022fada3bd3467baeb0da4fadf54e45590e1cf043edf4ceaa"
     },
     {
+      "name": "room",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "5b4e95faf9da68b07af8804a7292ef167014216106d48f9703bcc33db3674103"
+    },
+    {
       "name": "social",
       "transport": "signal",
       "namespace": "ws",
@@ -247,6 +265,24 @@
         "websocket-gateway"
       ],
       "schemaFingerprint": "8ab3a38e223744abfc6b32aa70ca3fc35d5191bcdf92cabd558c24960522c194"
+    },
+    {
+      "name": "subscribe",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "acc0d73f844893a766a332a33fb31e9614917f6b90ca61ab1ef4ce21309c6f17"
+    },
+    {
+      "name": "work-graph",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "f85951e26accc93ab4722014bbe20211227360d26e8412c359dc831b67cce0cc"
     }
   ]
 }

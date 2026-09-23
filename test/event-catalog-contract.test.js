@@ -114,7 +114,7 @@ describe('event-catalog consumer contract (task#68)', () => {
     }
   });
 
-  test('all 27 gateway-owned event names are present in the snapshot', () => {
+  test('all 31 gateway-owned event names are present in the snapshot', () => {
     // Pins the current known cardinality as a regression guard.
     // 24 → 25: call:reaction.recorded (durable in-call reaction capture).
     // 25 → 23: `ingest` and `ingest:event` went with the ingest scope removal;
@@ -122,6 +122,8 @@ describe('event-catalog consumer contract (task#68)', () => {
     // 23 → 26: realtime-modules' CRDTService declares crdt:persisted,
     // crdt:persistence-error and crdt:seeded (gateway-produced signals).
     // 26 → 27: document-folders (documents-folders R1).
-    expect(snapshot.produced.length).toBe(27);
+    // 27 → 31: the doc-work, room, subscribe and work-graph WS services
+    // (4197e944 declared them so the inbound validator stops warning).
+    expect(snapshot.produced.length).toBe(31);
   });
 });
