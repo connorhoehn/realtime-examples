@@ -253,6 +253,32 @@ export interface DeckGenerateSource {
 }
 
 /**
+ * What a whole deck can be drafted from, for the composer's "Draft a complete
+ * deck from" menu: the page documents the deck already cites or was offered,
+ * and the recordings whose transcripts are ready. A transcript cited by the
+ * deck is left to the recordings list, which names it by recording — the
+ * fixture route takes a `recordingId`, not a transcript id.
+ */
+export function deckGenerateSources(
+  options: ReadonlyArray<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>,
+  recordings: ReadonlyArray<{ id: string; title: string }>,
+): DeckGenerateSource[] {
+  const seen = new Set<string>();
+  const out: DeckGenerateSource[] = [];
+  for (const option of options) {
+    if ((option.kind ?? 'document') !== 'document' || seen.has(option.documentId)) continue;
+    seen.add(option.documentId);
+    out.push({ from: { documentId: option.documentId }, title: option.title });
+  }
+  for (const recording of recordings) {
+    if (seen.has(recording.id)) continue;
+    seen.add(recording.id);
+    out.push({ from: { recordingId: recording.id }, title: recording.title });
+  }
+  return out;
+}
+
+/**
  * A complete deck drafted from grounded material — the same
  * `POST /api/deck/fixture` path `/deck` and "New presentation → From a
  * transcript" use. Nothing is saved; the caller applies the spec and Save is

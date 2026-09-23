@@ -21,6 +21,7 @@ import {
   MAX_DECK_ROW_SUMMARIES,
   PREVIEW_DEBOUNCE_MS,
   DeckReviseError,
+  deckGenerateSources,
   generateDeck,
   reviseDeck,
 } from '../deckApi';
@@ -234,5 +235,21 @@ describe('generateDeck', () => {
     expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/api\/deck\/fixture$/);
     expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ from: { recordingId: 'rec-1' }, title: 'Q3 review' });
     expect(drafted.source).toBe('model');
+  });
+});
+
+describe('deckGenerateSources', () => {
+  it('offers page documents by documentId and recordings by recordingId, never a cited transcript id', () => {
+    expect(deckGenerateSources(
+      [
+        { documentId: 'plan', title: 'Release plan' },
+        { documentId: 'tx-1', title: 'Call transcript', kind: 'transcript' },
+        { documentId: 'plan', title: 'Release plan (dupe)', kind: 'document' },
+      ],
+      [{ id: 'rec-1', title: 'Planning sync' }],
+    )).toEqual([
+      { from: { documentId: 'plan' }, title: 'Release plan' },
+      { from: { recordingId: 'rec-1' }, title: 'Planning sync' },
+    ]);
   });
 });

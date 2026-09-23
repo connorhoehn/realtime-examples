@@ -47,7 +47,7 @@ import {
   sendLoopInstruction,
 } from '../../chat/composerModes';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import type { DeckGenerateSource, DeckReviseTarget } from './deckApi';
+import { deckGenerateSources, useDeckRecordings, type DeckGenerateSource, type DeckReviseTarget } from './deckApi';
 import type { DeckAgentScope, UseDeckAgentResult } from './useDeckAgent';
 import { documentTaskReportOf, targetLabel, useDocumentTask, type DocumentTask, type UseDocumentTaskResult } from './useDocumentTask';
 import { useEditorShellBinding } from './editorShellBinding';
@@ -68,8 +68,16 @@ export interface PresentationComposerDockProps {
   agent: UseDeckAgentResult;
   /** The slide on the stage. */
   selectedSlideId?: string;
-  /** Grounded files a whole deck can be drafted from. */
+  /**
+   * The deck's source options (the editor's picker list). Its page documents,
+   * plus the viewer's recordings with a ready transcript, are what "Draft a
+   * complete deck from" offers.
+   */
+  sourceOptions?: ReadonlyArray<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>;
+  /** Overrides the list above — tests, or a host with its own picker. */
   generateSources?: readonly DeckGenerateSource[];
+  /** The slides an agent answer changed — the editor's `markChanged`, so the filmstrip says "Edited by agent". */
+  onAgentChanged?: (slideIds: string[]) => void;
   /** An agent loop attached to this document (Terminal, Stop, Open run). */
   runId?: string | null;
   onOpenRun?: (runId: string) => void;
@@ -173,7 +181,9 @@ export function PresentationComposerDock({
   spec,
   agent,
   selectedSlideId,
-  generateSources = [],
+  sourceOptions,
+  generateSources: generateSourcesOverride,
+  onAgentChanged,
   runId = null,
   onOpenRun,
   onChatSend,
@@ -209,6 +219,13 @@ export function PresentationComposerDock({
   // The workbench outlives this editor (it sits in the explorer's column): a
   // closed editor must not leave its last task on the card.
   useEffect(() => () => { reportTask?.(null); }, [reportTask]);
+
+  // Recordings are read only when there is no override — one GET per open editor.
+  const recordings = useDeckRecordings(idToken, !generateSourcesOverride);
+  const generateSources = useMemo(
+    () => generateSourcesOverride ?? deckGenerateSources(sourceOptions ?? [], recordings),
+    [generateSourcesOverride, sourceOptions, recordings],
+  );
 
   // ── modes ────────────────────────────────────────────────────────────────
   const availability = useMemo(
@@ -306,7 +323,9 @@ export function PresentationComposerDock({
           onSelect: () => {
             setNotice(null);
             void agent.generateDeck(source).then((outcome) => {
-              if (outcome.ok) setNotice({ tone: 'success', text: outcome.result.summary, undo: true });
+              if (!outcome.ok) return;
+              onAgentChanged?.(outcome.result.changedSlideIds);
+              setNotice({ tone: 'success', text: outcome.result.summary, undo: true });
             });
           },
           'data-testid': `deck-action-generate-${index}`,
@@ -314,7 +333,7 @@ export function PresentationComposerDock({
       });
     }
     return sections;
-  }, [selectedSlide, selectedNumber, selectedSlideId, effectiveReference, generateSources, agent, removeReference]);
+  }, [selectedSlide, selectedNumber, selectedSlideId, effectiveReference, generateSources, agent, removeReference, onAgentChanged]);
 
   // ── send ─────────────────────────────────────────────────────────────────
   const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
@@ -330,7 +349,8 @@ export function PresentationComposerDock({
       ? await agent.createSlide(instruction, effectiveReference.afterSlideId)
       : await agent.revise(instruction, scopeOfReference(effectiveReference));
     if (!outcome.ok) return false; // keep the draft; the error banner says why
-    const { summary, warnings } = outcome.result;
+    const { summary, warnings, changedSlideIds } = outcome.result;
+    onAgentChanged?.(changedSlideIds);
     setNotice({ tone: warnings.length ? 'warning' : 'success', text: [summary, ...warnings].filter(Boolean).join(' '), undo: true });
     if (effectiveReference?.kind === 'new-slide') {
       // The new slide exists now; the next instruction is about it or the stage again.
@@ -338,7 +358,7 @@ export function PresentationComposerDock({
       setReference(selectedSlideId ? { kind: 'slide', slideId: selectedSlideId } : null);
     }
     return true;
-  }, [mode, onChatSend, effectiveReference, agent, selectedSlideId]);
+  }, [mode, onChatSend, effectiveReference, agent, selectedSlideId, onAgentChanged]);
 
   const onShellCommand = useCallback((command: string) => {
     if (!instructableRunId) return;

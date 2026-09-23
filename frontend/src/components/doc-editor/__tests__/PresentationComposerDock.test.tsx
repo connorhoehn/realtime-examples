@@ -74,6 +74,7 @@ function renderDock(props: Partial<ComponentProps<typeof PresentationComposerDoc
       agent={agent}
       selectedSlideId="decisions"
       documentTask={taskState()}
+      generateSources={[]}
       {...props}
     />,
   );
@@ -113,17 +114,19 @@ describe('modes', () => {
   it('falls back to Agent when the loop under a terminal prompt stops', () => {
     const { rerender, agent } = renderDock({ documentTask: taskState({ instructableRunId: 'loop-1' }) });
     act(() => { h.props!.onModeChange!('terminal'); });
-    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} />);
+    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} />);
     expect(h.props!.mode).toBe('agent');
   });
 });
 
 describe('the reference chip and what Agent sends', () => {
   it('follows the stage’s slide and sends a slide-scoped revise without the /agent prefix', async () => {
-    const { agent } = renderDock();
+    const onAgentChanged = vi.fn();
+    const { agent } = renderDock({ onAgentChanged });
     expect(h.props!.references).toEqual([{ id: 'deck-reference', label: 'audit-deck-2355 · Slide 2' }]);
     await send('/agent Tighten the bullets');
     expect(agent.revise).toHaveBeenCalledWith('Tighten the bullets', { kind: 'slide', slideId: 'decisions' });
+    expect(onAgentChanged).toHaveBeenCalledWith(['decisions']);
     expect(screen.getByTestId('presentation-composer-notice').textContent).toContain('Done it.');
     fireEvent.click(screen.getByTestId('presentation-composer-undo'));
     expect(agent.undo).toHaveBeenCalled();
@@ -200,9 +203,9 @@ describe('the task strip', () => {
     const onTaskChange = vi.fn();
     const task = { id: 'r', source: 'deck-request' as const, title: 'Adding a slide', status: 'queued' as const, slideIds: [], mine: true };
     const { rerender, agent } = renderDock({ onTaskChange, documentTask: taskState({ task }) });
-    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task } })} />);
+    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task } })} />);
     expect(onTaskChange).toHaveBeenCalledTimes(1);
-    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task, phase: 'Reading sources' } })} />);
+    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task, phase: 'Reading sources' } })} />);
     expect(onTaskChange).toHaveBeenCalledTimes(2);
   });
 });
