@@ -1579,6 +1579,39 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+82. Item 81's two open Active Now defects, 2026-09-23 ~15:20–15:50 UTC (targeted; Playwright's own chromium as
+    frank at 1640×960, `panel.max=0`, dark and light run *concurrently*; scripts and logs in `scratchpad/darkcards/`).
+    **(1) "10 of 29 cards left the DOM in dark, never in light" — not dark, not the library, not the host.** Counting
+    `.react-flow__node` every step while clicking every card, dark alone showed no loss (35/35, no console error, no
+    WebGL context loss, `useResolvedBackdropTone` steady at `night`). Re-running the loop's own `sweep.mjs` lost the
+    canvas after four clicks, and the instrumented run then crashed with "Execution context was destroyed — navigation":
+    the page had **reloaded**. Vite's log names it: `✨ new dependencies optimized: @tiptap/react, amazon-ivs-web-broadcast`
+    → `✨ optimized dependencies changed. reloading` (11:23, 11:26, 11:27, 11:28, 11:33 local — once per fresh page after
+    every deps-cache reset, and each ui-components re-pin restarts the server: 12 restarts today). Both packages reach
+    the browser only through ui-components' lazy chunks (RichChatComposer/TiptapEditor, useHangoutEmbed) and ui-components
+    is `optimizeDeps.exclude`d, so the cold scan never sees them; the first pane that imports the chunk makes the
+    optimizer add them mid-session and full-reload every open tab ~20–50 s later. With the pane sweep still clicking,
+    the reload window reads as 9–10 "vanished before click" cards, and the page that came back sometimes sat on the
+    import-analysis overlay (`darkcards/dark-first-loss.png`: "Failed to resolve import @tiptap/pm/transform" from the
+    half-rebuilt deps cache). It landed in the dark run twice because the light run before it was what first imported
+    the chunk; the optimizer finished ~50 s later, during dark. Reproduced today in dark **and light at the same
+    second** (`dark.log`/`light.log`: rf=0 cards=0 at 15:35:05/07 UTC). Fix (this commit, `frontend/vite.config.ts`):
+    every third-party package reached only through ui-components' dist is named in `optimizeDeps.include` (@tiptap/react,
+    @tiptap/core, @tiptap/extension-mention, @dnd-kit/*, @xterm/*, @xyflow/react, amazon-cognito-identity-js, clsx, cmdk,
+    react-router, tailwind-merge, ajv), and `amazon-ivs-web-broadcast` joins `exclude` — the optimizer keys on the
+    import name, and excluding only its alias target `@local-ivs/web-broadcast` left the alias name to be discovered.
+    Regression test `frontend/src/__tests__/viteOptimizeDeps.test.ts` scans ui-components' and realtime-modules'
+    dist for bare imports and fails on any the config does not name (it failed on HEAD's config, passes now). After:
+    both themes 35/35 clicks, 0 vanished, one LOAD per page, no "new dependencies" line in Vite's log
+    (`darkcards/dark-final.png`, `light-final.png`). A separate in-flight `PipelinesComposerDock.tsx` syntax error
+    from another agent made Vite skip its dependency scan entirely for ~2 min ("Failed to run dependency scan") — the
+    same reload class from a different door; waited out. **(2) audit-deck-2355's empty document pane** — an ACL cap,
+    not the reader: platform `ac80cf9` (NFR #117; a pipeline-written deck has no `channel`, so `authorizeRef` capped
+    frank at `summary` and the view only decorates `details` nodes). The pane now shows v15 ready, v1…v15, the slide
+    preview and sources (`scratchpad/deck2355/pane-audit-deck-2355-light.png`). Note: the row holds v1…v15; the
+    "Saved v22/v24" lines in item 81 are run-node text, not revisions. No ui-components change was needed; the
+    dark-cards worktree was removed unused.
+
 79. Activity/scale loop pass, 2026-09-23 ~13:15–13:50 UTC (hourly; Node probes through my own port-forwards
     :23001/:28080 — the supervised :13001 forward restarts itself when its health probe stalls under load, which
     showed as ECONNREFUSED to the probe mid-run; my own Chrome tab as frank for the list check). **(1) NFR #21/#101

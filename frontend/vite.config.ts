@@ -120,10 +120,46 @@ export default defineConfig(() => {
       'recharts',
       'es-toolkit',
       'es-toolkit/compat',
+      // Every other third-party package that the browser reaches ONLY through
+      // ui-components' lazy chunks. None of these is CJS-broken; the point is
+      // WHEN the optimizer learns about them. A package found after the cold
+      // scan is added to the deps cache mid-session and Vite answers with
+      //   ✨ new dependencies optimized: @tiptap/react, amazon-ivs-web-broadcast
+      //   ✨ optimized dependencies changed. reloading
+      // — a full page reload of every open tab, ~20–50 s after whichever
+      // pane first imported the chunk. In the Activity panel that read as
+      // "10 of 29 cards left the DOM mid-sweep" (agent-loops README item 81),
+      // because the sweep kept clicking while the page was reloading. It
+      // happens again after every deps-cache reset (each ui-components
+      // re-pin restarts the server), so name them here once.
+      // `src/__tests__/viteOptimizeDeps.test.ts` keeps this list complete.
+      '@dnd-kit/core',
+      '@dnd-kit/sortable',
+      '@dnd-kit/utilities',
+      '@tiptap/core',
+      '@tiptap/extension-mention',
+      '@tiptap/react',
+      '@xterm/addon-fit',
+      '@xterm/xterm',
+      '@xyflow/react',
+      'amazon-cognito-identity-js',
+      'clsx',
+      'cmdk',
+      'react-router',
+      'tailwind-merge',
+      // ajv is CommonJS and reached only through ui-components' services
+      // chunk; pre-bundling also gives it the CJS→ESM interop wrap.
+      'ajv',
     ],
     exclude: [
       '@connorhoehn/ui-components',
       '@local-ivs/web-broadcast',
+      // The optimizer sees the IMPORT name, not the alias target: ui-components'
+      // video chunk says `import 'amazon-ivs-web-broadcast'`, the alias below
+      // points that at @local-ivs, and excluding only the target left the
+      // alias name to be discovered — and pre-bundled — mid-session (see the
+      // reload note in `include`). The ESM copy is served as-is under both names.
+      'amazon-ivs-web-broadcast',
       // ProseMirror must exist exactly ONCE at runtime, and pre-bundling is
       // what breaks that. realtime-modules' tiptap adapter is CommonJS, so the
       // optimizer inlines its entire require graph — prosemirror-view included

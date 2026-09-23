@@ -372,6 +372,17 @@ authorization decision per `(viewer, scope, policyRevision)` for the life of a s
 already carries `policyRevision` and invalidates on change, `platformClient.ts:170-173`). **P0 · S** for
 the writes-on-read, **P1 · M** for the cache.
 
+**Document source ACL, 2026-09-23 (#117 new, fixed PA `ac80cf9`).** A document with no `channel` — every
+pipeline-written deck; seeded decks get `channel: general`, which is why they never showed it — capped every
+non-creator viewer at `summary` in `DynamoSourceAclAdapter.authorizeRef` (`runtime.ts:546-552`: direct access
+was creator-or-channel-member only), so frank's `details` grant on audit-deck-2355 rendered "Shared work
+context" + Open document with no revisions or preview, while `GET /api/documents/<id>/revisions` already served
+him all of them (200). The cap hid nothing and cost a pane. Now the graph person's own document takes the
+grant's disclosure (creator === scope person); `edit-document` stays creator-only; a stranger's unchanneled
+document is still denied. Tests: `sourceAclBatching` "lets a creator share their own unchanneled document",
+`activityReader` "25 revisions whose older lists moved off the row". Verified live: the pane shows v15 ready,
+v1…v15 chips, slide preview + pager, sources.
+
 ### 11. Observability
 
 **Today.** Platform's `http_handler_duration_seconds` groups these routes as `api_other`, and that
