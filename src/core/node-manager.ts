@@ -57,6 +57,14 @@ class NodeManager {
   channelNodesCache: Map<string, { nodes: string[]; expiry: number }>;
   CHANNEL_NODES_CACHE_TTL_MS: number;
   channelToClients: Map<string, Set<string>>;
+  /**
+   * NFR #88 (loop 13): what this node wrote to Redis, kept locally so the
+   * heartbeat can write it again when Redis has lost it (restart without
+   * persistence, flush). clientId -> metadata / userId.
+   */
+  private readonly localClients = new Map<string, Record<string, string>>();
+  private readonly localUserOf = new Map<string, string>();
+  private registeredOnce = false;
   // PR-W1.5: cluster substrate handles for the readiness probe gate. Wired
   // post-bootstrap via attachClusterManager(). Both null in single-node
   // legacy mode and in tests that bypass the cluster substrate; in that
@@ -193,6 +201,7 @@ class NodeManager {
 
       // Add node to the active nodes set
       await this.redis.sAdd(this.keys.nodes, this.nodeId);
+      this.registeredOnce = true;
 
       // Start heartbeat interval
       this.startHeartbeat();
@@ -554,6 +563,7 @@ class NodeManager {
       intervalMs: HEARTBEAT_INTERVAL_MS,
       fn: async () => {
         await this.updateHeartbeat();
+        await this.reassertRegistration();
         this._updateClusterMemberGauge();
       },
       onError: (err) => this.logger?.error('Heartbeat error', err),
@@ -655,6 +665,54 @@ class NodeManager {
     }
   }
 
+  /**
+   * NFR #88 (loop 13). The node registry, client→node map, channel→nodes
+   * sets and user→client index are written once, at registration/subscribe,
+   * with no TTL — only the heartbeat key was ever re-written. A Redis restart
+   * (no persistence) therefore left `websocket:nodes` empty and every
+   * `websocket:channel:*:nodes` set gone for good: peers could not see this
+   * node and cross-node routing fell back to "local only" (measured: after
+   * the 11:54:33Z restart the DB held 1 key — the heartbeat). Each heartbeat
+   * now re-adds this node to the set (idempotent); when that add reports the
+   * member was missing, Redis lost our state and everything this node holds
+   * locally is written back. Returns how many entries were re-created.
+   */
+  async reassertRegistration(): Promise<number> {
+    if (!this.redis || !this.registeredOnce) return 0;
+    const added = await this.redis.sAdd(this.keys.nodes, this.nodeId);
+    if (added !== 1) return 0;
+    let restored = 0;
+    const serializedNodeInfo: Record<string, string> = {};
+    for (const [key, value] of Object.entries(this.nodeInfo)) {
+      serializedNodeInfo[key] = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+    }
+    await this.redis.hSet(this.keys.nodeInfo(this.nodeId), serializedNodeInfo);
+    for (const [clientId, metadata] of this.localClients) {
+      await this.redis.set(this.keys.clientNode(clientId), this.nodeId);
+      await this.redis.sAdd(this.keys.nodeClients(this.nodeId), clientId);
+      if (Object.keys(metadata).length > 0) await this.redis.hSet(`websocket:client:${clientId}:metadata`, metadata);
+      restored += 1;
+    }
+    for (const [clientId, userId] of this.localUserOf) {
+      await this.redis.hSet(this.keys.userClients(userId), clientId, this.nodeId);
+    }
+    for (const [channel, clients] of this.channelToClients) {
+      if (clients.size === 0) continue;
+      await this.redis.sAdd(this.keys.channelNodes(channel), this.nodeId);
+      await this.redis.sAdd(this.keys.nodeChannels(this.nodeId), channel);
+      for (const clientId of clients) await this.redis.sAdd(`websocket:client:${clientId}:channels`, channel);
+      restored += 1;
+    }
+    this.channelNodesCache.clear();
+    this.logger.warn('Node registry re-created: Redis had lost it', {
+      nodeId: this.nodeId,
+      clients: this.localClients.size,
+      users: this.localUserOf.size,
+      channels: this.channelToClients.size,
+    });
+    return restored;
+  }
+
   async updateHeartbeat(): Promise<void> {
     if (!this.redis) return;
 
@@ -674,6 +732,11 @@ class NodeManager {
    */
   async registerClient(clientId: string, metadata: Record<string, any> = {}): Promise<void> {
     if (!this.redis) return;
+    const serializedLocal: Record<string, string> = {};
+    for (const [key, value] of Object.entries(metadata)) {
+      serializedLocal[key] = typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value);
+    }
+    this.localClients.set(clientId, serializedLocal);
 
     try {
       // Map client to this node
@@ -705,6 +768,8 @@ class NodeManager {
    * Unregister a client connection from this node
    */
   async unregisterClient(clientId: string): Promise<void> {
+    this.localClients.delete(clientId);
+    this.localUserOf.delete(clientId);
     if (!this.redis) return;
 
     try {
@@ -739,6 +804,7 @@ class NodeManager {
     if (!this.redis) return;
     if (typeof userId !== 'string' || userId.length === 0) return;
     if (typeof clientId !== 'string' || clientId.length === 0) return;
+    this.localUserOf.set(clientId, userId);
     try {
       await this.redis.hSet(this.keys.userClients(userId), clientId, this.nodeId);
       this.logger.debug('Added user→client mapping', { userId, clientId, nodeId: this.nodeId });
@@ -761,6 +827,7 @@ class NodeManager {
     if (!this.redis) return;
     if (typeof userId !== 'string' || userId.length === 0) return;
     if (typeof clientId !== 'string' || clientId.length === 0) return;
+    if (this.localUserOf.get(clientId) === userId) this.localUserOf.delete(clientId);
     try {
       await this.redis.hDel(this.keys.userClients(userId), clientId);
       this.logger.debug('Removed user→client mapping', { userId, clientId, nodeId: this.nodeId });
@@ -1085,6 +1152,7 @@ class NodeManager {
     this.logger.info('Shutting down node', { nodeId: this.nodeId });
 
     // Stop heartbeat
+    this.registeredOnce = false;
     await this.heartbeatSweep?.stop();
     this.heartbeatSweep = null;
 

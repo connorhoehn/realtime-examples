@@ -156,12 +156,12 @@ describe('/livez — source contracts (route wiring + no dependencies)', () => {
         expect(code).not.toMatch(/\bawait\b/);
     });
 
-    test('helm: gateway liveness probe points at /livez, readiness at /health', () => {
+    test('helm: gateway liveness probe points at /livez, readiness at /ready (NFR #89: no DynamoDB/Redis RPC in readiness)', () => {
         const DEPLOY_SRC = fs.readFileSync(
             path.resolve(__dirname,
                 '../../k8s/helm/realtime-examples/templates/deployment-gateway.yaml'),
             'utf8');
         expect(DEPLOY_SRC).toMatch(/"livenessPath"\s+"\/livez"/);
-        expect(DEPLOY_SRC).toMatch(/"readinessPath"\s+"\/health"/);
+        expect(DEPLOY_SRC).toMatch(/"readinessPath"\s+"\/ready"/);
     });
 });

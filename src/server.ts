@@ -2731,6 +2731,18 @@ class DistributedWebSocketServer {
             ws.on('pong', () => { ws.isAlive = true; });
             ws.on('message', () => { ws.isAlive = true; });
 
+            // Loop 13: the disconnect teardown below is attached only after
+            // several awaits (reconnect resolve, session create, subscription
+            // restore, per-service onClientConnect). A socket that closed in
+            // between never ran it: the connections entry, its local
+            // registry state and its Redis keys (client metadata/node/
+            // channels, no TTL) leaked, and the entry counted toward the
+            // saturation watermarks for good (measured: 100 probe sockets
+            // opened and dropped at once -> 100 "live" connections, 0 TCP).
+            // Remember an early close synchronously; the teardown runs it.
+            let closedDuringSetup: { code: number; reason: any } | null = null;
+            ws.once('close', (code: number, reason: any) => { closedDuringSetup = { code, reason }; });
+
             try {
                 const resolved = await resolveReconnection(
                     req,
@@ -2874,7 +2886,7 @@ class DistributedWebSocketServer {
                     return !conn || conn.ws === ws;
                 };
 
-                ws.on('close', (code: number, reason: any) => {
+                const onClose = (code: number, reason: any) => {
                     cleanupHeartbeat();
                     this.metricsCollector.recordConnection(-1);
                     promMetrics.recordConnection(-1);
@@ -2900,7 +2912,12 @@ class DistributedWebSocketServer {
                         'Client disconnected',
                     );
                     this.handleClientDisconnect(clientId, clientIP, ws);
-                });
+                };
+                ws.on('close', onClose);
+                if (closedDuringSetup) {
+                    const early = closedDuringSetup as { code: number; reason: any };
+                    onClose(early.code, early.reason);
+                }
 
                 ws.on('error', (error: any) => {
                     cleanupHeartbeat();
