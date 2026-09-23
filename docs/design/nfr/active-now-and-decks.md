@@ -60,6 +60,18 @@ i.e. up to ~2.5 s.
 `work-graph.projection.changed.v1` from its outbox drainer (`PA/services/work-graph-outbox-drainer.ts:113`),
 but the gateway does not listen to it.
 
+**Update 2026-09-22 (loop 2): shipped as backlog #5** (`a684dd0` platform-api, `8867ac5a` gateway). Platform
+publishes a content-free `{organizationId, actorId, day, revision}` signal on the distributed-core pub/sub
+topic `work-graph.projection.changed` (RedisPubSubManager wire format; the gateway's manager runs with
+`channelPrefix: ''`, so the Redis channel is the bare topic) straight after each projection commit, and again
+when the outbox drainer delivers the durable MQ event. Each gateway stream polls only on a signal for its
+person, plus a 30 s safety poll. **Two gateway replicas:** each replica holds one Redis subscription while it
+has at least one open stream (`PubSubProjectionChanges`, fanned out in memory); Redis delivers every signal to
+every replica, and each replays only its own matching streams. The MQ queue was deliberately not used for
+this: it is competing-consumer, so only one replica would hear each change, and it might not hold the
+viewer's stream. The MQ event is still the durable record. Measured save → gateway replay: 1.9–2.4 s, almost
+all of it the MQ hop into the projection (document lifecycle → social outbox → MQ → consumer).
+
 **Recommend.** Subscribe the gateway to the projection-changed signal (Redis via
 `RedisPubSubManager`, which the gateway already runs, `RE/src/server.ts:555`) keyed by person/day, and
 replay only when a signal for that scope arrives. Keep a slow safety poll (30 s) for missed signals.
@@ -283,16 +295,26 @@ CLAUDE.md. Primitives that fit the gaps above and are already exported:
 
 ## Ranked backlog
 
+Loop 2 (2026-09-22 22:00–22:30 local) shipped #2, #3 and #5 (evidence in their rows) and added #21–#27; the
+coordinator asked for #24–#26. **Next head, re-ranked:** #4 (row diet; it is the next P0 — with saves now safe to race, revisions pile up
+faster: this pass's 3-slide `audit-nfr-race-*` deck reached v15 in half an hour of testing), then #21, #27,
+#16, #22.
+
+Other gaps found this pass: a lost revision race leaves its uniquely keyed blobs behind (fold into #12's
+sweeper); graph latency did not move with #2 because the floor is the chat-members Scan and the uncached
+build (#16); restarting Tilt rebuilt platform-api and left `:13001` returning 000 for ~4 minutes until the
+new pod came up.
+
 Each iteration takes the top open row. "Done" means the check passes on the live stack and the row is
 struck through with the commit SHA.
 
 | # | Item | NFR | P / effort | Done-check |
 | --- | --- | --- | --- | --- |
 | 1 | ~~Admit `work-graph` frames in the gateway validator~~ — `560b5002` | §1 | P0 / S | Gateway logs show `work-graph` subscribe with no `UNKNOWN_SERVICE`; platform logs show `/internal/work-graph/authorize` and `/replay` after a panel opens. Verified 20:45. |
-| 2 | Stop writing principals on every read (`resolveViewer`: read first, write only when missing; or once per viewer per process) | §10 | P0 / S | Jest: a second `resolveViewer` for the same subject issues 0 Puts; graph p50 as frank drops measurably from 215–330 ms. |
-| 3 | Conditional revision append (`size(revisions) = :n`, retry with next id) | §6 | P0 / S | New Jest test: two concurrent `appendRevision` calls yield v5 and v6, both readable; no overwritten blob. |
+| 2 | ~~Stop writing principals on every read~~ — `77567cd` (platform-api) | §10 | P0 / S | **Done, half met.** Jest (`resolveViewerWrites.test.ts`): a second `resolveViewer` issues 0 Puts and 0 principal Gets (was 7 write attempts + 6 reads per request); a restarted process does 6 Gets and 1 identity Put. Live p50 did **not** move (v1 119–125 → 120–137 ms, v2 187–190 → 183–196 ms, `/people` ~100 → ~83 ms): the 13 ops already ran in parallel, one DDB-local round trip. The win is write capacity on real DynamoDB, not latency; the latency floor is #16. |
+| 3 | ~~Conditional revision append~~ — `0c32d20` (platform-api), `61e8a6dc` (editor) | §6 | P0 / S | **Done.** Jest (`revisionConcurrency.test.ts`, gated fake that makes both writers read before either writes): two appends → v5 + v6, each key reads back its own writer's bytes; two editors on base v4 → one v5, one `PresentationRevisionConflictError` naming v5. Blob keys now carry a per-write suffix, so a losing write cannot overwrite the winner's `.pptx`. Live on `audit-nfr-race-*`: 5 concurrent saves → v2..v6 (11 retries logged, none lost); two editors on base v6 → one 201 (v7), one 409 `revision-conflict` naming v7; in the browser the editor's save alert read "v8 was saved while you were editing… Your edits are still here", the v8 tab appeared, and the open edits stayed. |
 | 4 | Presentation row diet: slide SVGs in the blob store, inline only for the newest revision | §8 | P0 / M | Saving 20 revisions of the seeded deck succeeds; row stays < 150 KB; old revisions' slides still render. |
-| 5 | Push-driven live stream: gateway listens to `work-graph.projection.changed.v1` and replays on signal; safety poll 30 s | §1, §2 | P1 / M | Idle panel: authorize rate < 0.1/s (was 1.7/s); a seeded change appears in the panel in < 1 s. |
+| 5 | ~~Push-driven live stream~~ — `a684dd0` (platform-api), `8867ac5a` (gateway) | §1, §2 | P1 / M | **Done, partly met.** One idle panel: authorize 1.68/s (mean 366 ms, half of them with-view full builds) → ~1.0/s (only the 1 s `revalidateAll`, p50 103 ms, no view); idle replays → 0; platform pod 331m → 131m CPU. Save → replay 1.9–2.4 s (not < 1 s: the MQ hop into the projection dominates; commit → signal is immediate). The < 0.1/s target needs #21 (event-driven revalidation). |
 | 6 | Batch/signed preview reads + `immutable` caching + evict/revoke object URLs | §3 | P1 / M | Opening a 7-slide revision issues 1 authorization pass (platform logs), revisiting it issues 0 requests. |
 | 7 | Presence on presentation, loop and pane via `usePresence` + `PresenceAvatars` | §9 | P1 / S each | Two `?as=` tabs on the same presentation show each other's avatar within 2 s; the Save button warns when another editor is present. |
 | 8 | Route groups + un-freeze the `api_other` counter; drainer lag metric; declare `work-graph` in the event catalog | §11 | P1 / S | `/internal/metrics` shows `route_group="work_graph"` incrementing; no "Unknown inbound WS message type: work-graph" log lines. |
@@ -308,3 +330,10 @@ struck through with the commit SHA.
 | 18 | Outbox drainer: Query pending rows instead of Scan + `Limit` | §5 | P2 / M | Drainer lag metric stays < 5 s with 100k unrelated items in the table. |
 | 19 | Fixture spec validation tolerates unknown fields (`subtitle`) | §12 | P2 / S | Five fixture runs from the seeded material all answer `source:'model'`. |
 | 20 | `maxPayload` on the gateway WS server | §5 | P2 / S | A 9 MB frame is refused at the socket without parsing. |
+| 21 | Event-driven stream revalidation: grant and membership writers publish a policy-changed signal on the same pub/sub; `expiresAt` checked from a local timer; `revalidateAll` drops from 1 s to a 30 s safety pass | §2, §10 | P1 / M | Idle panel < 0.1 authorize/s; revoking a grant still closes the stream within 2 s (security trade-off: do not slow revalidation without the signal). |
+| 22 | Non-UTC local days replay as `reset` (platform will not delta-encode them), so every change on a New York day makes the browser refetch the whole snapshot (48 KB) | §1, §8 | P1 / M | A change on an America/New_York day reaches the panel as a `delta` frame, not a `reset` + snapshot GET. |
+| 23 | Coalesce per-scope signals in the gateway (`UpdateCoalescer`, `DC/gateway/backpressure`): the commit nudge and the drainer's catch-up copy each trigger an authorize, and a burst of commits triggers one poll each | §2 | P2 / S | A 10-event burst for one person costs ≤ 2 authorize+replay pairs per open stream. |
+| 24 | Deck-revise progress events ride the Redis pipeline relay only (no MQ path; a deployment without the relay gets no live progress), and `pipeline:run:deck-revise:<documentId>` has no per-document subscription check at the gateway (content-free by design, but ids, phases and requesters leak to anyone who knows a document id) | §4, §10 | P1 / S | Subscribing to another org's or an unshared document's revise channel is refused; progress still arrives with the relay off (MQ or pub/sub fan-out). |
+| 25 | Middleware compute registry under 2 replicas: compute capability sessions, explicit shares and the devbox fleet are process memory (`AC/lib/compute-capability-sessions.ts`, `AC/lib/devbox-fleet.ts`); a request on the other replica sees none of them. Move the registry to DDB/Redis or route by `boxId`/session with distributed-core `ResourceRouter` (#13 covers the tail stream) | §4 | P1 / L | With 2 middleware replicas, 20 of 20 compute-source reads and share checks answer the same as with 1. |
+| 26 | Platform boot sweep under 2 replicas: `failOrphanedLoops` (#11) and every other boot-time sweeper run on each replica; gate them on a distributed-core `LeaderElection`/`LeasedKVLock` and scope loop failure to loops whose owner heartbeat is stale | §4 | P1 / S | Two platform pods: a rolling restart fails no in-flight loop; each sweep runs once per interval cluster-wide. |
+| 27 | Outbox drainer latency is now the push path's catch-up: a paged Scan of 25 rows per 2 s over the whole work-graph table (2,025 items today = 82 pages ≈ 164 s to revisit a row). Promote #18 | §5 | P1 / M | Drainer delivers a new outbox row in < 5 s with 100k unrelated items. |
