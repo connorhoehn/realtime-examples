@@ -84,8 +84,11 @@ import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
-  ActivityIcon, AtIcon, DocumentIcon, FolderIcon, CodeIcon,
+  ActivityIcon, FolderIcon, CodeIcon, HistoryIcon, UsersIcon, MoreHorizontalIcon,
   ConversationShelf, RailSectionHeader, Stack,
+  DropdownMenu,
+  SegmentedControl,
+  formatCompactAge,
   type ConversationShelfItem,
   Banner,
   Chip,
@@ -122,6 +125,25 @@ import { shellStorage } from '../../sidebarPreference';
 import { useDeckRowSummaries } from '../deckApi';
 import { DocumentWorkbench } from './DocumentWorkbench';
 import { activityForDocument } from './activityForDocument';
+import { positionBetween, useDocumentFolders, type DocumentFolderNode } from '@connorhoehn/realtime-modules/client';
+import {
+  UNFILED,
+  canDragFolderNode,
+  canDropFolderNode,
+  folderIdOfNode,
+  folderMoveTargets,
+  folderNodeId,
+  folderTreeNodes,
+  isFolderNodeId,
+  planFolderMove,
+  recentDocuments,
+  sharedWithMe,
+  type FolderSort,
+} from './folderTreeModel';
+import { WorkListColumn, useWorkColumn } from './WorkListColumn';
+import { ScopeHeaderBinding } from './ScopeHeaderBinding';
+import { workScopeFor } from './workListModel';
+import { useRunDraftPanel } from './RunDraftPane';
 
 /** Ids the Views tree uses. Prefixed so a document id can never collide. */
 const VIEW_ALL = 'view:all';
@@ -154,6 +176,19 @@ export interface DocumentExplorerProps {
 
 /** `/documents/<id>` → the id; the list and the inbox have none. */
 const RAIL_PREF = 'documents:rail:collapsed';
+/** How the rail groups: real folders (default), the type groups, or work status. */
+export type RailGroupBy = 'folders' | 'types' | 'status';
+const GROUP_BY_PREF = 'documents:rail:groupBy';
+const WORK_SCOPE_PREF = 'documents:work:scope';
+function readGroupBy(): RailGroupBy {
+  const v = readPref(GROUP_BY_PREF);
+  return v === 'types' || v === 'status' ? v : 'folders';
+}
+const GROUP_BY_OPTIONS = [
+  { value: 'folders', label: 'Folders' },
+  { value: 'types', label: 'Types' },
+  { value: 'status', label: 'Status' },
+];
 // The column's own state keys live in `workbenchPreference.ts`.
 const ACTIVE_PANEL_PREF = 'documents:column:panel';
 function readPref(key: string): string | null {
@@ -181,6 +216,45 @@ function byPosition(a: DocumentInfo, b: DocumentInfo): number {
 function folderOf(doc: DocumentInfo): string {
   const key = doc.type?.trim() ?? '';
   return key ? typeId(key) : UNTYPED;
+}
+
+export interface DocumentLeafContext {
+  presence: Readonly<Record<string, PresenceInfo[]>>;
+  status?: Readonly<Record<string, 'pending' | 'moved'>>;
+  currentUserId?: string | undefined;
+  avatarUrls?: Readonly<Record<string, string>>;
+  revisionLabels?: Readonly<Record<string, string>>;
+  reportedKinds?: WorkbenchState['kinds'];
+  /**
+   * `always`: the compact age ("6h") sits at the row's right edge, as the
+   * Folders view draws it (documents-folders R2.3). Default `hover`: the
+   * version or "3h ago" shows only on hover or focus.
+   */
+  age?: 'hover' | 'always';
+}
+
+/** One document row: its kind mark, who else is in it, and when it changed. */
+export function documentLeafNode(doc: DocumentInfo, parentId: string | null, ctx: DocumentLeafContext): TreeNode {
+  const others = [...new Map((ctx.presence[doc.id] ?? [])
+    .filter((user) => user.userId && user.userId !== ctx.currentUserId)
+    .map((user) => [user.userId, user])).values()];
+  const status = ctx.status?.[doc.id];
+  const age = ctx.age === 'always' ? formatCompactAge(doc.updatedAt) : undefined;
+  // Quiet until the row is hovered or focused: the version when one is
+  // known (decks), else when it last changed.
+  const hoverMeta = ctx.age === 'always' ? ctx.revisionLabels?.[doc.id] : (ctx.revisionLabels?.[doc.id] ?? (relativeAgo(doc.updatedAt) || undefined));
+  return {
+    id: doc.id,
+    parentId,
+    title: doc.title || 'Untitled',
+    icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, ctx.reportedKinds ?? {})} size="sm" />,
+    ...(age ? { meta: age } : {}),
+    ...(hoverMeta ? { hoverMeta } : {}),
+    ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
+      id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? ctx.avatarUrls?.[user.userId],
+    }))} /> } : {}),
+    ...(status ? { status } : {}),
+  };
 }
 
 /**
@@ -232,26 +306,8 @@ export function documentTreeNodes(
 
   const nodes: TreeNode[] = [];
   const seen = new Set<string>();
-  const leaf = (doc: DocumentInfo, parentId: string): TreeNode => {
-    const others = [...new Map((presence[doc.id] ?? [])
-      .filter((user) => user.userId && user.userId !== currentUserId)
-      .map((user) => [user.userId, user])).values()];
-    // Quiet until the row is hovered or focused: the version when one is
-    // known (decks), else when it last changed.
-    const updated = relativeAgo(doc.updatedAt);
-    const hoverMeta = revisionLabels[doc.id] ?? (updated || undefined);
-    return {
-      id: doc.id,
-      parentId,
-      title: doc.title || 'Untitled',
-      icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, reportedKinds)} size="sm" />,
-      ...(hoverMeta ? { hoverMeta } : {}),
-      ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
-        id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? avatarUrls[user.userId],
-      }))} /> } : {}),
-      ...(status[doc.id] ? { status: status[doc.id] } : {}),
-    };
-  };
+  const leaf = (doc: DocumentInfo, parentId: string): TreeNode =>
+    documentLeafNode(doc, parentId, { presence, status, currentUserId, avatarUrls, revisionLabels, reportedKinds });
   const walk = (doc: DocumentInfo, parentId: string) => {
     if (seen.has(doc.id)) return;
     seen.add(doc.id);
@@ -358,14 +414,6 @@ export function filterDocumentsForQuery(
     }
   }
   return documents.filter((d) => keep.has(d.id));
-}
-
-function viewNodes(counts: DocumentExplorerCounts, total: number): ConversationShelfItem[] {
-  return [
-    { id: VIEW_ALL, label: 'All documents', icon: <DocumentIcon />, count: total },
-    { id: VIEW_INBOX, label: 'Inbox', icon: <ActivityIcon />, count: counts.inbox },
-    { id: VIEW_NOTICES, label: 'Notices', icon: <AtIcon />, count: counts.notices },
-  ];
 }
 
 // Re-exported: tests and callers import it from here.
@@ -528,7 +576,131 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     seededExpansion.current = true;
     setExpanded([tree[0]!.id]);
   }, [tree]);
-  const views = useMemo(() => viewNodes(counts, documents.length), [counts, documents.length]);
+
+  // ---- Group by: Folders · Types · Status ---------------------------------
+  // Folders are real records (documents-folders R1) and the default. Types is
+  // the old virtual grouping, kept as a view (R1.4). Status is the Work column
+  // (PLAN §1.4), with the scope header over all three panes.
+  const [groupBy, setGroupByRaw] = useState<RailGroupBy>(readGroupBy);
+  const setGroupBy = useCallback((next: RailGroupBy) => {
+    setGroupByRaw(next);
+    try { window.localStorage.setItem(GROUP_BY_PREF, next); } catch { /* remembered next time, or not */ }
+  }, []);
+  const viewerIds = useMemo(() => [identity?.userId ?? '', personId ?? ''].filter(Boolean), [identity?.userId, personId]);
+
+  // ---- Folders --------------------------------------------------------------
+  const folderStore = useDocumentFolders({ currentUserId: personId ?? identity?.userId ?? null });
+  const [folderSort, setFolderSort] = useState<FolderSort>('manual');
+  const [quickView, setQuickView] = useState<'recent' | 'shared' | null>(null);
+  const [folderFailure, setFolderFailure] = useState<string | null>(null);
+  const folderListed = !folderStore.loading;
+  const visibleIds = useMemo(
+    () => (folderListed ? new Set(Object.keys(folderStore.placements)) : null),
+    [folderListed, folderStore.placements],
+  );
+  // What the folder service placed for this viewer, plus anything created
+  // since its list (a new document is Unfiled until someone files it).
+  const folderDocuments = useMemo(
+    () => (visibleIds ? drawn.filter((d) => visibleIds.has(d.id) || viewerIds.includes(d.createdBy)) : drawn),
+    [drawn, visibleIds, viewerIds],
+  );
+  const folderStatus = useMemo(() => {
+    const out: Record<string, 'pending' | 'moved'> = { ...status };
+    for (const placement of Object.values(folderStore.placements)) if (placement.pending) out[placement.documentId] = 'pending';
+    return out;
+  }, [status, folderStore.placements]);
+  const leafContext = useMemo(() => ({
+    presence, status: folderStatus, currentUserId: identity?.userId, avatarUrls, revisionLabels, reportedKinds, age: 'always' as const,
+  }), [presence, folderStatus, identity?.userId, avatarUrls, revisionLabels, reportedKinds]);
+  const folderTree = useMemo(() => folderTreeNodes({
+    tree: folderStore.tree,
+    placements: folderStore.placements,
+    documents: folderDocuments,
+    unfiledCount: folderStore.unfiledCount,
+    query,
+    sort: folderSort,
+    leaf: (doc, parent) => documentLeafNode(doc, parent, leafContext),
+    folder: (node: DocumentFolderNode, parent) => ({
+      id: folderNodeId(node.id),
+      parentId: parent,
+      isDir: true,
+      title: node.name,
+      icon: <FileKindMark kind="folder" size="sm" />,
+      badge: <Chip size="xs" mono tone="neutral">{node.count}</Chip>,
+    }),
+    unfiled: (count) => ({
+      id: UNFILED,
+      parentId: null,
+      isDir: true,
+      title: 'Unfiled',
+      icon: <FileKindMark kind="page" size="sm" />,
+      badge: <Chip size="xs" mono tone="neutral">{count}</Chip>,
+    }),
+  }), [folderStore.tree, folderStore.placements, folderStore.unfiledCount, folderDocuments, query, folderSort, leafContext]);
+  // Every folder starts open (the mockup's tree), once, when the list lands;
+  // after that the reader's own opening and closing is kept.
+  const [folderExpanded, setFolderExpanded] = useState<string[]>([]);
+  const seededFolders = useRef(false);
+  useEffect(() => {
+    if (seededFolders.current || folderStore.loading || folderStore.folders.length === 0) return;
+    seededFolders.current = true;
+    setFolderExpanded(folderStore.folders.map((f) => folderNodeId(f.id)));
+  }, [folderStore.loading, folderStore.folders]);
+  const toggleFolderExpanded = useCallback((id: string, open: boolean) => {
+    setFolderExpanded((prev) => (open ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
+  }, []);
+  const folderExpandedForQuery = useMemo(
+    () => (query.trim() ? folderTree.filter((n) => n.isDir).map((n) => n.id) : null),
+    [query, folderTree],
+  );
+  const reportFolderResult = useCallback((what: string, result: { ok: boolean; code?: string; message?: string }) => {
+    if (result.ok) return;
+    setFolderFailure(`${what} failed — ${result.message ?? result.code ?? 'no answer from the server'}.`);
+  }, []);
+  const moveToRealFolder = useCallback((documentId: string, folderId: string | null, position?: number) => {
+    setFolderFailure(null);
+    if (folderId) toggleFolderExpanded(folderNodeId(folderId), true);
+    const title = documents.find((d) => d.id === documentId)?.title || 'Untitled document';
+    void folderStore.moveDocument(documentId, folderId, position).then((r) => reportFolderResult(`Moving “${title}”`, r));
+  }, [documents, folderStore, reportFolderResult, toggleFolderExpanded]);
+  const handleFolderReorder = useCallback((id: string, targetParentId: string | null, index: number) => {
+    const plan = planFolderMove(folderTree, folderStore.placements, id, targetParentId, index, positionBetween);
+    if (plan) moveToRealFolder(plan.documentId, plan.folderId, plan.position);
+  }, [folderTree, folderStore.placements, moveToRealFolder]);
+
+  const recent = useMemo(() => recentDocuments(documents, activityEvents, viewerIds), [documents, activityEvents, viewerIds]);
+  const shared = useMemo(() => sharedWithMe(documents, viewerIds, visibleIds), [documents, viewerIds, visibleIds]);
+  const quickTree = useMemo(() => {
+    if (!quickView) return [];
+    const q = query.trim().toLowerCase();
+    return (quickView === 'recent' ? recent : shared)
+      .filter((d) => !q || (d.title || 'Untitled').toLowerCase().includes(q))
+      .map((doc) => documentLeafNode(doc, null, leafContext));
+  }, [quickView, recent, shared, query, leafContext]);
+
+  // ---- Status (the Work column) --------------------------------------------
+  const people = useMemo(() => {
+    const out: Record<string, { name: string; avatarUrl?: string }> = {};
+    for (const d of documents) if (d.createdBy && d.createdByName) out[d.createdBy] = { name: d.createdByName };
+    for (const user of roster?.presenceUsers ?? []) {
+      const id = user.metadata?.userId;
+      const name = user.metadata?.displayName;
+      if (typeof id === 'string' && typeof name === 'string') {
+        const avatarUrl = typeof user.metadata?.avatarUrl === 'string' ? user.metadata.avatarUrl : undefined;
+        out[id] = { name, ...(avatarUrl ? { avatarUrl } : {}) };
+      }
+    }
+    if (identity?.displayName) for (const id of viewerIds) out[id] = { ...out[id], name: identity.displayName };
+    return out;
+  }, [documents, roster?.presenceUsers, identity?.displayName, viewerIds]);
+  const workScope = useMemo(
+    () => workScopeFor(documents, documentId, readPref(WORK_SCOPE_PREF)),
+    [documents, documentId],
+  );
+  useEffect(() => {
+    if (workScope) try { window.localStorage.setItem(WORK_SCOPE_PREF, workScope.scopeId); } catch { /* remembered next time, or not */ }
+  }, [workScope]);
+  const work = useWorkColumn({ enabled: groupBy === 'status', scope: workScope, documents, idToken, people });
   const titles = useMemo(
     () => Object.fromEntries(documents.map((d) => [d.id, d.title])) as Record<string, string>,
     [documents],
@@ -539,7 +711,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   );
 
   const openDocument = (id: string, extra: Record<string, string> = {}) => {
-    if (id.startsWith('type:')) return; // a folder: the tree toggles it
+    if (id.startsWith('type:') || isFolderNodeId(id) || id === UNFILED) return; // a folder: the tree toggles it
     const doc = documents.find((d) => d.id === id);
     const params = new URLSearchParams({ ...(doc?.type ? { type: doc.type } : {}), ...extra });
     const q = params.toString();
@@ -592,7 +764,20 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     const roots = documents.filter((d) => folderOf(d) === folder && !(d.parentId && documents.some((p) => p.id === d.parentId)) && d.id !== doc.id);
     handleReorder(doc.id, folder, roots.length);
   };
+  // In the Folders view "Move to" lists the real folders (R2.4) — the same
+  // conditional move a drag onto the folder makes.
+  const folderMoveSection = (doc: DocumentInfo): DropdownMenuSection['items'] => {
+    const current = folderStore.folderOf(doc.id);
+    const items = [
+      ...folderMoveTargets(folderStore.tree)
+        .filter((t) => t.folderId !== current)
+        .map((t) => ({ label: t.label, onSelect: () => moveToRealFolder(doc.id, t.folderId) })),
+      ...(current ? [{ label: 'Unfiled', description: 'Out of every folder', onSelect: () => moveToRealFolder(doc.id, null) }] : []),
+    ];
+    return items.length > 0 ? [{ label: 'Move to', submenu: [{ items, scroll: items.length > 10 }] }] : [];
+  };
   const moveSection = (doc: DocumentInfo) => {
+    if (groupBy === 'folders') return folderMoveSection(doc);
     if (!updateDocumentMeta) return [];
     const parent = doc.parentId ? documents.find((d) => d.id === doc.parentId) : undefined;
     const items = [
@@ -614,9 +799,41 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     openColumn(WORKBENCH_PANEL_ID);
   };
 
+  const [folderDialog, setFolderDialog] = useState<{ mode: 'new' | 'rename'; folderId?: string; parentFolderId?: string | null; name: string; initial?: string } | null>(null);
+  const commitFolderDialog = () => {
+    const dialog = folderDialog;
+    const name = dialog?.name.trim();
+    setFolderDialog(null);
+    if (!dialog || !name) return;
+    setFolderFailure(null);
+    if (dialog.mode === 'new') {
+      void folderStore.createFolder({ name, parentFolderId: dialog.parentFolderId ?? null }).then((r) => {
+        reportFolderResult(`Creating “${name}”`, r);
+        if (r.ok && dialog.parentFolderId) toggleFolderExpanded(folderNodeId(dialog.parentFolderId), true);
+      });
+    } else if (dialog.folderId && name !== dialog.initial) {
+      void folderStore.renameFolder(dialog.folderId, name).then((r) => reportFolderResult(`Renaming “${dialog.initial}”`, r));
+    }
+  };
+  const folderRowMenu = (folderId: string): DropdownMenuSection[] | null => {
+    const folder = folderStore.folders.find((f) => f.id === folderId);
+    if (!folder) return null;
+    return [{
+      items: [
+        { label: 'New folder inside…', onSelect: () => setFolderDialog({ mode: 'new', parentFolderId: folder.id, name: '' }) },
+        { label: 'Rename…', onSelect: () => setFolderDialog({ mode: 'rename', folderId: folder.id, name: folder.name, initial: folder.name }) },
+        ...(folder.count === 0 && !folderStore.folders.some((f) => f.parentFolderId === folder.id)
+          ? [{ label: 'Delete folder', danger: true, onSelect: () => void folderStore.deleteFolder(folder.id).then((r) => reportFolderResult(`Deleting “${folder.name}”`, r)) }]
+          : []),
+      ],
+    }];
+  };
+
   const rowMenu = (node: TreeNode): DropdownMenuSection[] | null => {
+    const folderId = folderIdOfNode(node.id);
+    if (folderId) return folderRowMenu(folderId);
     const doc = documents.find((d) => d.id === node.id);
-    if (!doc) return null; // a folder
+    if (!doc) return null; // a type folder, or Unfiled
     const version = revisionLabels[doc.id];
     return [
       {
@@ -654,46 +871,121 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     else navigate(withIdentity('/documents'));
   };
 
+  const QUICK_RECENT = 'quick:recent';
+  const QUICK_SHARED = 'quick:shared';
+  const quickItems: ConversationShelfItem[] = [
+    { id: QUICK_RECENT, label: 'Recent', icon: <HistoryIcon /> },
+    { id: QUICK_SHARED, label: 'Shared with me', icon: <UsersIcon /> },
+    { id: VIEW_INBOX, label: 'Inbox', icon: <ActivityIcon />, count: counts.inbox },
+  ];
+  const onQuick = (id: string) => {
+    if (id === QUICK_RECENT || id === QUICK_SHARED) {
+      const next = id === QUICK_RECENT ? 'recent' : 'shared';
+      setQuickView((v) => (v === next ? null : next));
+      return;
+    }
+    setQuickView(null);
+    openView(id);
+  };
+  const quickActive = quickView === 'recent' ? QUICK_RECENT : quickView === 'shared' ? QUICK_SHARED : activeView === VIEW_INBOX ? VIEW_INBOX : null;
+
+  const failures = [
+    share.failure ? { id: 'share', text: share.failure, clear: share.clearFailure } : null,
+    moveFailure ? { id: 'move', text: moveFailure, clear: () => setMoveFailure(null) } : null,
+    folderFailure ? { id: 'folder', text: folderFailure, clear: () => setFolderFailure(null) } : null,
+  ].filter((f): f is { id: string; text: string; clear: () => void } => f !== null);
+
+  const documentsTree = (nodes: TreeNode[], opts: { expanded: string[]; onToggle: (id: string, open: boolean) => void; testId: string; drag?: 'types' | 'folders' }) => (
+    <TreeView
+      nodes={nodes}
+      selectedId={documentId}
+      onSelect={openDocument}
+      expanded={opts.expanded}
+      onToggle={opts.onToggle}
+      rowMenu={rowMenu}
+      {...(opts.drag === 'types' && updateDocumentMeta ? { onReorder: handleReorder } : {})}
+      {...(opts.drag === 'folders' ? { onReorder: handleFolderReorder, canDragNode: canDragFolderNode, canDropNode: canDropFolderNode } : {})}
+      data-testid={opts.testId}
+    />
+  );
+
+  const folderBody = quickView ? (
+    <Stack gap="xs" className="px-2 pb-3">
+      <RailSectionHeader label={quickView === 'recent' ? 'Recent' : 'Shared with me'} presentational={false} />
+      {quickTree.length === 0 ? (
+        <InlinePlaceholder data-testid="explorer-quick-empty">
+          {quickView === 'recent' ? 'Nothing you opened or edited yet.' : 'Nobody has shared a document with you.'}
+        </InlinePlaceholder>
+      ) : documentsTree(quickTree, { expanded: [], onToggle: () => {}, testId: 'explorer-quick' })}
+    </Stack>
+  ) : groupBy === 'folders' ? (
+    <Stack gap="xs" className="px-2 pb-3">
+      <RailSectionHeader label="Folders" presentational={false} />
+      {folderStore.loading ? (
+        <InlinePlaceholder>Loading folders…</InlinePlaceholder>
+      ) : folderTree.length === 0 ? (
+        query.trim()
+          ? <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
+          : <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
+      ) : documentsTree(folderTree, { expanded: folderExpandedForQuery ?? folderExpanded, onToggle: toggleFolderExpanded, testId: 'explorer-folders', drag: 'folders' })}
+    </Stack>
+  ) : (
+    <Stack gap="xs" className="px-2 pb-3">
+      <RailSectionHeader label={`Types · ${documents.length}`} presentational={false} />
+      {documents.length === 0 ? (
+        <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
+      ) : tree.length === 0 ? (
+        <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
+      ) : documentsTree(tree, { expanded: expandedForQuery ?? expanded, onToggle: toggleExpanded, testId: 'explorer-documents', drag: 'types' })}
+    </Stack>
+  );
+
   const rail = (
     <>
-      {share.failure ? (
-        <div className="px-3.5 pt-3">
-          <Banner variant="error" data-testid="explorer-share-failure" onDismiss={share.clearFailure}>
-            {share.failure}
-          </Banner>
-        </div>
-      ) : null}
-      {moveFailure ? (
-        <div className="px-3.5 pt-3">
-          <Banner variant="error" data-testid="explorer-move-failure" onDismiss={() => setMoveFailure(null)}>
-            {moveFailure}
-          </Banner>
-        </div>
-      ) : null}
-      <Stack gap="none" className="px-3.5 pb-2">
-        <ConversationShelf compact items={views} activeId={activeView} onSelect={openView} data-testid="explorer-views" />
-      </Stack>
-      <Stack gap="xs" className="px-2 pb-3">
-        <RailSectionHeader label={`Documents · ${documents.length}`} presentational={false} />
-        {documents.length === 0 ? (
-          <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
-        ) : tree.length === 0 ? (
-          <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
-        ) : (
-          <TreeView
-            nodes={tree}
-            selectedId={documentId}
-            onSelect={openDocument}
-            expanded={expandedForQuery ?? expanded}
-            onToggle={toggleExpanded}
-            rowMenu={rowMenu}
-            {...(updateDocumentMeta ? { onReorder: handleReorder } : {})}
-            data-testid="explorer-documents"
-          />
-        )}
-      </Stack>
+      {failures.map((f) => (
+        <Stack key={f.id} gap="none" className="px-3.5 pt-3">
+          <Banner variant="error" data-testid={`explorer-${f.id}-failure`} onDismiss={f.clear}>{f.text}</Banner>
+        </Stack>
+      ))}
+      {groupBy === 'status' ? (
+        <WorkListColumn
+          work={work}
+          query={query}
+          onQueryChange={setQuery}
+          currentId={documentId}
+          onOpen={(id) => openDocument(id)}
+          canWrite={!!idToken}
+        />
+      ) : (
+        <>
+          <Stack gap="none" className="px-3.5 pb-2">
+            <ConversationShelf compact items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
+          </Stack>
+          {folderBody}
+        </>
+      )}
     </>
   );
+
+  // The rail header's ⋯: folders, order, and the views the shelf does not hold.
+  const railMenu: DropdownMenuSection[] = [
+    ...(groupBy === 'folders' ? [{ items: [{ label: 'New folder…', onSelect: () => setFolderDialog({ mode: 'new', parentFolderId: null, name: '' }) }] }] : []),
+    ...(groupBy === 'folders' ? [{
+      label: 'Sort',
+      items: ([['manual', 'Manual'], ['name', 'Name'], ['updated', 'Recently updated']] as const).map(([value, label]) => ({
+        label, checked: folderSort === value, onSelect: () => setFolderSort(value),
+      })),
+    }] : []),
+    {
+      items: [
+        { label: 'All documents', description: 'The table', trailing: String(documents.length), onSelect: () => openView(VIEW_ALL) },
+        { label: 'Notices', trailing: String(counts.notices), onSelect: () => openView(VIEW_NOTICES) },
+      ],
+    },
+  ];
+  const railCount = groupBy === 'status'
+    ? work.model.items.length
+    : folderListed ? folderStore.totalCount : documents.length;
 
   // The page inside can claim the column — see documentAside.ts. Claimed, the
   // column exists even with nothing in the feed, and whatever the page portals
@@ -784,6 +1076,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // With a file open the workbench comes first — the file, its task, its
   // comments, activity and details — and carries the activity feed itself.
   const openKind = documentId ? fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds) : 'page';
+  // The Run draft pane (WS-F), beside the workbench, for an open document.
+  const runDraftPanel = useRunDraftPanel({ documentId, idToken });
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{
         id: WORKBENCH_PANEL_ID,
@@ -808,6 +1102,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     : [];
   const panels: ContextColumnPanel[] = [
     ...workbenchPanel,
+    ...runDraftPanel,
     ...pagePanels.map((panel) => ({
       id: panel.id,
       label: panel.label,
@@ -865,7 +1160,35 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     <ViewportFillRegion data-testid="document-explorer">
       <ExplorerLayout
         rail={rail}
-        railHeader={<SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search documents" className="w-full" data-testid="explorer-search" />}
+        {...(groupBy === 'status' ? {
+          header: (
+            <ScopeHeaderBinding
+              work={work}
+              documents={documents}
+              idToken={idToken}
+              people={people}
+              onOpen={(id) => openDocument(id)}
+              menu={work.scope?.scopeDocId ? rowMenu({ id: work.scope.scopeDocId, title: '', parentId: null }) : null}
+            />
+          ),
+          railWidth: 'lg' as const,
+        } : {})}
+        railHeader={
+          <Stack gap="sm">
+            <SegmentedControl
+              options={GROUP_BY_OPTIONS}
+              value={groupBy}
+              onChange={(value) => { setQuickView(null); setGroupBy(value as RailGroupBy); }}
+              size="sm"
+              fullWidth
+              aria-label="Group documents by"
+              data-testid="explorer-group-by"
+            />
+            {groupBy === 'status' ? null : (
+              <SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search all files…" className="w-full" data-testid="explorer-search" />
+            )}
+          </Stack>
+        }
         railFooter={
           <Stack gap="xs">
             <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
@@ -883,11 +1206,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         railCollapsed={railCollapsed}
         onToggleRail={toggleRail}
         railLabel="the documents list"
-        railTitle="Documents"
+        railTitle={groupBy === 'status' ? 'Work' : 'Documents'}
+        railCount={railCount}
+        railHeading="prominent"
         railActions={
-          // "New" is the rail's own action — it makes another entry in the
-          // list beneath — so it sits in the rail's header beside the title,
-          // where the reader looks for it, and not in a band above the frame.
+          <>
           <IconButton
             aria-label="New document"
             title="New document"
@@ -897,6 +1220,15 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             onClick={chrome.openNewDocument}
             data-testid="new-document-btn"
           />
+          <DropdownMenu
+            trigger={<MoreHorizontalIcon />}
+            triggerLabel="More for the documents list"
+            triggerTitle="More"
+            triggerTestId="explorer-rail-menu"
+            align="end"
+            sections={railMenu}
+          />
+          </>
         }
         className="document-explorer"
         data-testid="document-explorer-frame"
@@ -907,6 +1239,23 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
           </DocumentAsideContext.Provider>
         </WorkbenchStoreContext.Provider>
       </ExplorerLayout>
+      <ConfirmDialog
+        open={folderDialog !== null}
+        title={folderDialog?.mode === 'rename' ? 'Rename folder' : 'New folder'}
+        confirmLabel={folderDialog?.mode === 'rename' ? 'Rename' : 'Create'}
+        confirmDisabled={!folderDialog?.name.trim() || folderDialog.name.trim() === folderDialog.initial}
+        onConfirm={commitFolderDialog}
+        onCancel={() => setFolderDialog(null)}
+      >
+        <Input
+          autoFocus
+          aria-label="Folder name"
+          value={folderDialog?.name ?? ''}
+          onChange={(event) => setFolderDialog((d) => (d ? { ...d, name: event.target.value } : d))}
+          onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); commitFolderDialog(); } }}
+          data-testid="explorer-folder-name-input"
+        />
+      </ConfirmDialog>
       <ConfirmDialog
         open={renaming !== null}
         title="Rename"

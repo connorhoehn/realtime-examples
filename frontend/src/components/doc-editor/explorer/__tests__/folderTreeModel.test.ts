@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { positionBetween, type DocumentFolderNode, type DocumentFolderPlacement } from '@connorhoehn/realtime-modules/client';
+import type { TreeNode } from '@connorhoehn/ui-components';
+import {
+  UNFILED,
+  canDropFolderNode,
+  folderMoveTargets,
+  folderNodeId,
+  folderTreeNodes,
+  planFolderMove,
+  recentDocuments,
+  sharedWithMe,
+} from '../folderTreeModel';
+import type { DocumentInfo } from '../../DocumentListPage';
+
+const doc = (id: string, extra: Partial<DocumentInfo> = {}): DocumentInfo => ({
+  id, title: id, type: 'page', status: 'draft', createdBy: 'dev-connor',
+  createdAt: '2026-09-01T00:00:00Z', updatedAt: '2026-09-20T00:00:00Z', icon: '', ...extra,
+});
+const folder = (id: string, name: string, children: DocumentFolderNode[] = [], extra: Partial<DocumentFolderNode> = {}): DocumentFolderNode => ({
+  id, name, parentFolderId: null, position: 1, createdBy: 'dev-connor', createdAt: '', updatedAt: '', version: 1,
+  count: 0, directCount: 0, depth: 0, children, documentIds: [], ...extra,
+});
+const place = (documentId: string, folderId: string | null, position: number): DocumentFolderPlacement => ({ documentId, folderId, position, version: 1 });
+
+const tree = [folder('sp', 'Sprint planning', [folder('mt', 'Meetings', [], { parentFolderId: 'sp', count: 2 })], { count: 3 }), folder('rs', 'Research', [], { count: 0 })];
+const placements = { a: place('a', 'mt', 2), b: place('b', 'mt', 1), c: place('c', 'sp', 1), d: place('d', null, 1) };
+const docs = [doc('a'), doc('b'), doc('c'), doc('d'), doc('e')];
+const build = (query = '') => folderTreeNodes({
+  tree, placements, documents: docs, unfiledCount: 2, query,
+  leaf: (d, parent) => ({ id: d.id, parentId: parent, title: d.title }),
+  folder: (f, parent) => ({ id: folderNodeId(f.id), parentId: parent, isDir: true, title: `${f.name} ${f.count}` }),
+  unfiled: (count) => ({ id: UNFILED, parentId: null, isDir: true, title: `Unfiled ${count}` }),
+});
+
+describe('folderTreeNodes', () => {
+  it('draws real folders with the platform counts, documents by position, then Unfiled', () => {
+    expect(build().map((n) => `${n.parentId ?? '-'}>${n.title}`)).toEqual([
+      '->Sprint planning 3', 'folder:sp>Meetings 2', 'folder:mt>b', 'folder:mt>a', 'folder:sp>c', '->Research 0', '->Unfiled 2', `${UNFILED}>d`, `${UNFILED}>e`,
+    ]);
+  });
+  it('under a query keeps matches and the folders on the way, and drops empty branches', () => {
+    expect(build('a').map((n) => n.title)).toEqual(['Sprint planning 3', 'Meetings 2', 'a']);
+  });
+});
+
+describe('planFolderMove', () => {
+  const nodes = build();
+  it('files a document into a folder, positioned between its new neighbours', () => {
+    const plan = planFolderMove(nodes, placements, 'd', folderNodeId('mt'), 1, positionBetween)!;
+    expect(plan.folderId).toBe('mt');
+    expect(plan.position).toBeGreaterThan(1);
+    expect(plan.position).toBeLessThan(2);
+  });
+  it('moves to Unfiled, and writes nothing for a drop that changes nothing or is not a place', () => {
+    expect(planFolderMove(nodes, placements, 'a', UNFILED, 0, positionBetween)?.folderId).toBeNull();
+    expect(planFolderMove(nodes, placements, 'b', folderNodeId('mt'), 0, positionBetween)).toBeNull();
+    expect(planFolderMove(nodes, placements, 'b', null, 0, positionBetween)).toBeNull();
+    expect(planFolderMove(nodes, placements, 'b', 'c', 0, positionBetween)).toBeNull();
+  });
+  it('drops only into folders or beside filed documents', () => {
+    const f: TreeNode = { id: 'folder:x', parentId: null, isDir: true, title: 'x' };
+    const d: TreeNode = { id: 'd', parentId: 'folder:x', title: 'd' };
+    expect(canDropFolderNode(d, f, 'into')).toBe(true);
+    expect(canDropFolderNode(d, d, 'into')).toBe(false);
+    expect(canDropFolderNode(d, f, 'before')).toBe(false);
+    expect(canDropFolderNode(f, f, 'into')).toBe(false);
+  });
+  it('lists every folder by path for "Move to"', () => {
+    expect(folderMoveTargets(tree).map((t) => t.label)).toEqual(['Sprint planning', 'Sprint planning / Meetings', 'Research']);
+  });
+});
+
+describe('quick views', () => {
+  const list = [doc('mine', { updatedAt: '2026-09-10T00:00:00Z' }), doc('theirs', { createdBy: 'dev-alice', updatedAt: '2026-09-21T00:00:00Z' }), doc('hidden', { createdBy: 'dev-bob' })];
+  it('Recent: the viewer’s own activity and documents, newest touch first, once each', () => {
+    const events = [
+      { eventType: 'doc:edit', detail: { documentId: 'theirs' }, timestamp: '2026-09-22T00:00:00Z', userId: 'dev-connor' },
+      { eventType: 'doc:edit', detail: { documentId: 'hidden' }, timestamp: '2026-09-23T00:00:00Z', userId: 'dev-alice' },
+    ];
+    expect(recentDocuments(list, events, ['dev-connor']).map((d) => d.id)).toEqual(['theirs', 'mine']);
+  });
+  it('Shared with me: other owners, limited to what the folder service says this viewer may read', () => {
+    expect(sharedWithMe(list, ['dev-connor']).map((d) => d.id)).toEqual(['theirs', 'hidden']);
+    expect(sharedWithMe(list, ['dev-connor'], new Set(['mine', 'theirs'])).map((d) => d.id)).toEqual(['theirs']);
+  });
+});

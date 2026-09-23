@@ -81,3 +81,37 @@ export function shellStorage(): Storage | null {
     return null;
   }
 }
+
+/**
+ * The Documents surface's expanded sidebar: this app's real sections as a
+ * grouped `NavRail` (documents-detail PLAN §1.2), in place of the Social
+ * workspace's conversation lists. Only routes that exist — the mockup's
+ * Initiatives, Designs, Promotions and so on have no page here and are not
+ * listed. Folded, the surface keeps the 56px icon strip (R7).
+ *
+ * `icon` names a ui-components icon; the shell maps it, so this file stays
+ * free of JSX and testable on its own.
+ */
+export interface SurfaceNavEntry {
+  label: string;
+  to: string;
+  group: string;
+  icon: 'document' | 'activity' | 'branch' | 'history' | 'chat' | 'phone' | 'people' | 'video' | 'eye' | 'users';
+  badge?: string;
+}
+
+export function documentsSurfaceNav(badges: { chat?: string; calls?: string; inbox?: string } = {}): SurfaceNavEntry[] {
+  return [
+    { group: 'Work', label: 'Documents', to: '/documents', icon: 'document' },
+    { group: 'Work', label: 'Inbox', to: '/documents/inbox', icon: 'activity', ...(badges.inbox ? { badge: badges.inbox } : {}) },
+    { group: 'Work', label: 'Pipelines', to: '/pipelines', icon: 'branch' },
+    { group: 'Work', label: 'Runs', to: '/pipelines/runs', icon: 'history' },
+    { group: 'Social', label: 'Chat', to: '/social/chat', icon: 'chat', ...(badges.chat ? { badge: badges.chat } : {}) },
+    { group: 'Social', label: 'Calls', to: '/social/calls', icon: 'phone', ...(badges.calls ? { badge: badges.calls } : {}) },
+    { group: 'Social', label: 'Contacts', to: '/social/contacts', icon: 'people' },
+    { group: 'Social', label: 'Recordings', to: '/social/recordings', icon: 'video' },
+    { group: 'Media', label: 'Media', to: '/media', icon: 'video' },
+    { group: 'Media', label: 'Previews', to: '/previews', icon: 'eye' },
+    { group: 'You', label: 'Profile', to: '/social/profile', icon: 'users' },
+  ];
+}

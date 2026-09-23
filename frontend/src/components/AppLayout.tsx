@@ -27,13 +27,13 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, Button, IconButton, useToast } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, ActivityIcon, BranchIcon, ChatIcon, DocumentIcon, EyeIcon, HistoryIcon, PeopleIcon, PhoneIcon, UsersIcon, VideoIcon, type NavRailItem } from '@connorhoehn/ui-components';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { CollapsedIconStrip } from './CollapsedIconStrip';
-import { readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface } from './sidebarPreference';
+import { documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface, type SurfaceNavEntry } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
@@ -516,6 +516,22 @@ function AppLayoutInner({
   // Video call docked to sidebar — persists across document navigation
   const [dockedVideoDocId, setDockedVideoDocId] = useState<string | null>(null);
 
+  // The Documents surface's grouped nav (expanded sidebar only).
+  const documentsNavItems = useMemo<NavRailItem[]>(() => {
+    const icons: Record<SurfaceNavEntry['icon'], React.ReactNode> = {
+      document: <DocumentIcon />, activity: <ActivityIcon />, branch: <BranchIcon />, history: <HistoryIcon />,
+      chat: <ChatIcon />, phone: <PhoneIcon />, people: <PeopleIcon />, video: <VideoIcon />, eye: <EyeIcon />, users: <UsersIcon />,
+    };
+    return documentsSurfaceNav({ chat: unreadBadge, calls: missedBadge }).map((entry) => ({
+      id: entry.to + entry.label,
+      label: entry.label,
+      to: entry.to,
+      group: entry.group,
+      icon: icons[entry.icon],
+      ...(entry.badge ? { badge: entry.badge } : {}),
+    }));
+  }, [unreadBadge, missedBadge]);
+
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
   // edge-to-edge with only an overlay hamburger as the entry point).
@@ -817,7 +833,31 @@ function AppLayoutInner({
         ) : undefined}
         sidebar={
           <>
-          {sidebarOpen ? (
+          {sidebarOpen && sidebarSurface === 'documents' ? (
+            // The Documents surface's expanded sidebar is the app's grouped
+            // navigation (PLAN §1.2), not the Social workspace's lists.
+            <NavRail
+              title="Workspace"
+              titleAction={
+                <IconButton
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSidebarOpen(false)}
+                  icon={'\u00AB'}
+                />
+              }
+              items={documentsNavItems}
+              activeHref={location.pathname}
+              match="prefix"
+              width="default"
+              storageKey="gw:shell:documents-nav"
+              renderLink={(item, props) => (item.to ? renderNavLink({ to: item.to }, props) : null)}
+              aria-label="Workspace"
+              data-testid="documents-surface-nav"
+            />
+          ) : sidebarOpen ? (
             <>
               {/* The column's header: what this column is, and the control
                   that folds it. The collapse used to be a lone ✕ at the top
