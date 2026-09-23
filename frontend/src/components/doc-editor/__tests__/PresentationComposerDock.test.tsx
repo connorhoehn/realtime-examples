@@ -22,6 +22,7 @@ import {
 import type { UseDeckAgentResult } from '../useDeckAgent';
 import type { UseDocumentTaskResult } from '../useDocumentTask';
 import { CHAT_UNAVAILABLE_REASON, TERMINAL_UNAVAILABLE_REASON } from '../../../chat/composerModes';
+import { EditorShellBindingContext, type EditorShellBinding } from '../editorShellBinding';
 
 type ComposerProps = ComponentProps<typeof RichChatComposer>;
 const h = vi.hoisted(() => ({ props: null as ComposerProps | null }));
@@ -228,6 +229,26 @@ describe('the task strip', () => {
     expect(onTaskChange).toHaveBeenCalledTimes(1);
     rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task, phase: 'Reading sources' } })} />);
     expect(onTaskChange).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('reporting to the workbench', () => {
+  it('reports once per visible change even when the route hands it a new binding every render (no null-then-task churn)', () => {
+    const reportTask = vi.fn();
+    const task = { id: 'r', source: 'deck-request' as const, title: 'Adding a slide', status: 'queued' as const, slideIds: [], mine: true };
+    const agent = agentResult();
+    const view = (n: number) => (
+      <EditorShellBindingContext.Provider value={{ reportTask: (t: unknown) => reportTask(n, t) } as unknown as EditorShellBinding}>
+        <PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState({ task: { ...task } })} />
+      </EditorShellBindingContext.Provider>
+    );
+    const { rerender, unmount } = render(view(1));
+    rerender(view(2));
+    rerender(view(3));
+    expect(reportTask).toHaveBeenCalledTimes(1);
+    expect(reportTask.mock.calls[0]![1]).toMatchObject({ title: 'Adding a slide', status: 'queued' });
+    unmount();
+    expect(reportTask).toHaveBeenLastCalledWith(3, null);
   });
 });
 

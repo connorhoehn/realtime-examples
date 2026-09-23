@@ -220,15 +220,23 @@ export function PresentationComposerDock({
   const taskKey = taskSignature(task);
   const taskRef = useRef(task);
   taskRef.current = task;
+  // Through a ref: the binding (and its `reportTask`) is rebuilt whenever the
+  // route re-renders, and the workbench store re-renders the route. Keyed on
+  // the function, the effects below reported null-then-task on every render —
+  // two store changes per render, an endless loop that hung the tab.
   const binding = useEditorShellBinding();
-  const reportTask = binding?.reportTask;
+  const reportRef = useRef(binding?.reportTask);
+  reportRef.current = binding?.reportTask;
+  const hasBinding = !!binding;
+  const runHrefRef = useRef(runHrefOf);
+  runHrefRef.current = runHrefOf;
   useEffect(() => {
     onTaskChange?.(taskRef.current);
-    reportTask?.(documentTaskReportOf(taskRef.current, runHrefOf));
-  }, [taskKey, onTaskChange, reportTask, runHrefOf]);
+    reportRef.current?.(documentTaskReportOf(taskRef.current, runHrefRef.current));
+  }, [taskKey, onTaskChange, hasBinding]);
   // The workbench outlives this editor (it sits in the explorer's column): a
   // closed editor must not leave its last task on the card.
-  useEffect(() => () => { reportTask?.(null); }, [reportTask]);
+  useEffect(() => () => { reportRef.current?.(null); }, [documentId]);
 
   // Recordings are read only when there is no override — one GET per open editor.
   const recordings = useDeckRecordings(idToken, !generateSourcesOverride);
