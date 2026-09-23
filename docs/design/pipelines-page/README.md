@@ -99,19 +99,18 @@ Still different (none are this page's):
 - The workspace sidebar: at the first run it was the expanded panel; by the final run `AppLayout` (another
   stream's in-flight `sidebarSurfaceFor` change, uncommitted at the time) showed the mockup's collapsed rail.
 - Row descriptions are the platform's full sentences, truncated; the mockup has one-liners.
-- The count chip is the API total (`count={catalog.entries.length}`, pinned by WS-D's e2e), which
-  counts a row no group shows: `active-now-presentation-agent` (the Active Now seed) has no `status`,
-  so "17" sits over 16 visible rows. Give that row a status, or count the rows shown.
-- **The Filter popover does not paint.** `PipelinesListView` renders it `position: absolute` inside a toolbar
-  row that has `overflow: auto`, so it is clipped to the 39px row: Playwright's `toBeVisible` passes (layout),
-  the screenshot shows nothing, and a hit-test at its centre lands on a list row (the spec records this as the
-  `filter-popover-painted` annotation). Library: portal the popover, or drop the row's overflow.
+- ~~The count chip is the API total~~ Fixed (host, 2026-09-23): the chip is the library's default — the rows
+  listed — so a status-less definition (`active-now-presentation-agent`, the Active Now seed) is neither
+  shown nor counted, and the group counts sum to it. WS-D's e2e pins the drafts + published count.
+- ~~The Filter popover does not paint.~~ Fixed (ui-components 2.384.0, pinned 2026-09-23): `FilterPopover` is
+  now a portalled `InlinePopover` (the ⋯ menu's machinery — collision-aware, focus-trapped, `role="dialog"`),
+  so the toolbar row's `overflow: auto` no longer clips it; `filter-popover-painted` reads `yes` at both viewports.
 - **The app header overflows at 1280 wide** by 7px (its right-hand cluster — Connected pill, address, Call,
   Transcribe, theme, Sign out, menu — ends at x=1287), so the document scrolls sideways at 1280×720 on
   every page. The shell's, not this page's: the spec asserts no sideways scroll inside `pipelines-page` and
   reports the document's as the `document-overflow-x` annotation.
-- The list has no card frame (the mockup draws a border + radius around toolbar and groups);
-  `PipelinesListView` has no prop for it.
+- The list has no card frame (the mockup draws a border + radius around toolbar and groups).
+  `PipelinesListView` has `frame="card"` since 2.384.0; the host does not pass it yet.
 - "View run" also appears on the orange "1 of 5 failed" row (the mockup has it only on the red one) —
   WS-D's choice: a warning pill has a `lastRunId` too.
 - The composer's strip still shows four formatting controls; the mockup shows attach and "+" only.

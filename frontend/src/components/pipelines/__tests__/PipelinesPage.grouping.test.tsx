@@ -152,6 +152,19 @@ describe('groups from catalog data', () => {
     expect(screen.getByTestId('pipelines-list-count').textContent).toBe('12');
   });
 
+  test('the count chip is the rows listed, not the API total: a status-less definition is neither shown nor counted', () => {
+    // The Active Now seed's row comes back from `?include=rollup` with no
+    // `status`; the default filter (drafts + published) hides it. The chip
+    // used to be `catalog.entries.length`, so it read one more than the rows.
+    const { status: _dropped, ...statusless } = CATALOG_ENTRIES[0];
+    catalogState.entries = [...CATALOG_ENTRIES, { ...statusless, id: 'active-now-presentation-agent', name: 'Active Now agent' } as PipelineCatalogEntry];
+    renderPage();
+    expect(screen.queryByTestId('pipelines-list-row-active-now-presentation-agent')).not.toBeInTheDocument();
+    const listed = screen.getAllByTestId(/^pipelines-list-groups-group-count-/).reduce((n, el) => n + Number(el.textContent), 0);
+    expect(listed).toBe(12);
+    expect(screen.getByTestId('pipelines-list-count').textContent).toBe('12');
+  });
+
   test('the pill reads the rollup: "1 of 5 failed · 29m ago", "Failed · 10h ago"', () => {
     renderPage();
     expect(pill('presentation-edit')).toBe('1 of 5 failed · 29m ago');

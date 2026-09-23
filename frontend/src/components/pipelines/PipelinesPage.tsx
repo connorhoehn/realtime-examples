@@ -664,7 +664,10 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
         filters={filters}
         activeFilterCount={activeFilterCount}
         onClearFilters={clearFilters}
-        count={catalog.entries.length}
+        // No `count`: the chip is the library's default — the rows actually
+        // listed. The API total counted a row no group shows (a definition
+        // with no `status` is outside the default drafts + published filter),
+        // so "17" sat over 16 rows; the group counts must sum to the chip.
         headerMenu={headerMenu}
         onTemplates={() => setTemplatesModalOpen(true)}
         onStartBlank={() => setNewModalOpen(true)}

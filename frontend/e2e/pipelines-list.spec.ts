@@ -96,10 +96,12 @@ test.describe('pipelines list', () => {
     expect(rollupReads).toHaveLength(1);
     expect(runProbes).toEqual([]);
 
-    // Counts: the header total and each work-type group.
+    // Counts: the header chip is the rows listed — the page's default filter
+    // is drafts + published, so an archived or status-less definition is
+    // neither shown nor counted — and each work-type group sums to it.
     const api = await listFromApi(request as never, identity);
-    const visible = api.filter((e) => e.status !== 'archived');
-    await expect(page.getByTestId('pipelines-list-count')).toHaveText(String(api.length));
+    const visible = api.filter((e) => e.status === 'draft' || e.status === 'published');
+    await expect(page.getByTestId('pipelines-list-count')).toHaveText(String(visible.length));
     const byWorkType = new Map<string, number>();
     for (const e of visible) byWorkType.set(e.workType ?? 'other', (byWorkType.get(e.workType ?? 'other') ?? 0) + 1);
     for (const [wt, n] of byWorkType) {
