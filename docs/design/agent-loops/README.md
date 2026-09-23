@@ -1280,6 +1280,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     07:14:09Z, request id `audit-nfr59-…` (the NFR agent's #59 audit) — my clicks there were on the status ×.
     **Open:** the reader's page header still shows the raw pipeline id for pre-existing seeded rows (no `definition`);
     the × on the deck's Undo offer did not visibly dismiss it in this pass (two clicks) — unconfirmed, re-check.
+67. Activity/scale loop pass, 2026-09-23 ~07:15–08:10 (hourly; as frank in my own Chrome tab; gateway 1 → 2 → 1
+    replicas for the presence measurement). **(1) NFR #22 — changes on a New York day arrive as deltas.** Three
+    causes: the local-day watermark was a sum of two UTC partitions' revisions (now packed; replay merges both logs —
+    platform `ba97074`); every new node moved the authorization revision, so the gateway invalidated on almost every
+    change, UTC days included (revision is now an additive set hash; a replay naming the stream's revision advances it
+    only when the created entities explain the whole difference — `ba97074`, gateway `cce4b54c`); a shared viewer reset
+    on every edit to a node it cannot see (skipped once the set is checked — `44c0343`). And realtime-modules' v2 hook
+    rejected every v2 delta frame and refetched (0.82.1 `afb9fc1d`, host pin `928f48f4`, full pin procedure: SHA
+    after install, `shasum` equal, vite restarted at 04:00:46, served chunk carries `parseDeltaV2`). Per change, node
+    WS client: connor's own day 161 B invalidate + 174–180 KB refetch → one 72 KB delta (1.7 KB graph + cursor, 70 KB
+    v2 view); frank on connor's day `reset` + 163 KB → one 52 KB delta. The view is the remaining weight (NFR #66).
+    **(2) Presence after a split** (`7c195291`): a pod that declared a peer DEAD now sends `update` for each entry it
+    dropped when the healed peer re-writes it. 2 pods, SIGSTOP of B's node process from the colima VM: 5 s freeze ×2 →
+    offline on A at 2.67/2.71 s, back online 100/99 ms after SIGCONT (was: not until the viewer moved); 2 s → no frames.
+    **(3) Pane sweep** (re-seeded; the rail was empty): Transcript, Generate presentation, Sprint review and Cloud
+    terminal panes all open with their content and actions; the card name reads `Sprint review, v3 generating`
+    (NFR #62 fix live). Found, not fixed (deck blob storage is the NFR agent's): Sprint review's v2 preview says
+    "This image is no longer stored" after the pod restarts. Browser confirmation of (1) is incomplete — platform-api
+    restarted about once a minute from another agent's live_update and frank's panel kept dropping to "Shared work is
+    unavailable" without retrying (NFR #68, #69). **(4) Metrics:** 23 `style=` outside tests (custom-property form +
+    comments), bare `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 (one comment hit) — unchanged. Also: the
+    colima node went into disk pressure at 03:17 (kubelet image GC freed 67 GB; taint cleared 03:22), which evicted
+    platform-api and held new pods Pending. Tests: platform routes/deck/repositories/work-graph 2297, gateway
+    work-graph 96 + cluster/presence 371, realtime-modules client 664; `npm run typecheck` clean. **Open:** #66 view
+    patch, #67 cursor check on subscribe, #68 panel retry, #69 browser confirmation.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
