@@ -1234,6 +1234,27 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `ReviewModeIdentity`; `npm run typecheck` clean. **Open:** NFR #61 — a ~428 KB `.pptx` (40 slides, long notes)
     exceeds the durable copy's 350 KB and fails 500 instead of 413; an Undo offer keeps the deck composer expanded
     (by design; × collapses it).
+65. Activity/scale loop pass, 2026-09-23 ~06:10–07:00 (hourly; as frank in my own Chrome tab; gateway scaled 1 → 2
+    for the measurements and restored to 1). **(1) NFR #58 — duplicated pipeline frames across replicas, measured then
+    fixed (`35751d6d`).** One client per pod on the deck-revise channel + `pipeline:all`, one revise on
+    `audit-deck-1790063881`: 20 frames per client, 10 distinct, every one twice. Every replica pattern-subscribes the
+    Redis relay, so once subscribed the bridge now delivers to its own sockets only; MQ's copy is still deduped by id
+    (#35); MQ-only keeps cluster delivery. After: 10 frames, 0 duplicated (two live runs). **(2) NFR #51/#52 — presence
+    liveness through distributed-core (`7001b6a9`).** `PubSubHeartbeatSource` → `FailureDetector` over a standalone
+    `MembershipTable` on the shared Redis (500 ms heartbeats, SUSPECT 1.5 s keeps entries, DEAD 2.5 s drops them and
+    tells each survivor's own sockets `offline`; a new or healed peer triggers a resync so entries converge); a closed
+    socket's registry entry is released at close. Live, 2 pods: close → gone from the other pod's snapshot 71–73 ms
+    (was 5.8 s); SIGKILL → 2.73 s (was 91 s); `kubectl delete --force` → 5.5 s from the command (~3 s is the kubelet's
+    `preStop` sleep while the pod still heartbeats); SIGSTOP 2 s → no flap; 5 s → dropped at 2.1 s, restored 0.2 s after
+    SIGCONT. **(3) Pane sweep** (2-activity day = All): WORK-144, Cloud terminal, Generate presentation, Sprint review —
+    content, related-node buttons, revision picker (v2 swaps the preview), slide pager, larger preview, Reference in
+    chat (chip, removed after), Open run (→ run-9, Running, agrees with the node) all work. **Defect fixed:** Open
+    presentation at v2 landed on v4 slide 1 — the document page ignored `?revision=&anchor=` (`c669739d`, 3 vitest;
+    verified live: v2 selected). Leftovers → NFR #62 (card `aria-label` says `completed` under "v5 generating"; the
+    reference chip is invisible until the one-row idle composer is focused — deck agent's area; lightbox "1 / 1"; seeded
+    run steps "unknown"). **(4) Metrics:** 23 `style=` outside tests (22 custom-property form + 1 comment), bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 — unchanged. Jest: gateway pipeline-bridge/service/work-graph
+    330, presence 113; frontend `npm run typecheck` clean.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
