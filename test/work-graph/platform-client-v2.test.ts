@@ -80,4 +80,28 @@ describe('PlatformWorkGraphClient schema version forwarding', () => {
     const harness = client(() => ({ status: 503, json: {} }));
     await expect(harness.instance.authorize(viewer, query, view)).rejects.not.toBeInstanceOf(WorkGraphSchemaUnsupportedError);
   });
+
+  it('reports an incomplete live replay as a reset, not a policy change', async () => {
+    // What platform-api answers for every change on a non-UTC local day: access
+    // unchanged, watermark moved, `complete: false`.
+    let watermark = 3;
+    const harness = client((path) => path === 'authorize'
+      ? { status: 200, json: { decision: 'allow', grantState: 'active', policyRevision: 'policy-1', watermark, schemaVersion: 2 } }
+      : { status: 200, json: { batches: [], complete: false, schemaVersion: 2 } });
+    const fast = new PlatformWorkGraphClient({
+      platformApiUrl: 'http://platform-api:3001',
+      serviceAuthSecret: 'test-only-service-auth-secret-32-bytes-long',
+      fetch: (harness.instance as unknown as { fetchImpl: typeof fetch }).fetchImpl,
+      pollIntervalMs: 5,
+    });
+    const events: unknown[] = [];
+    const received = new Promise<void>((resolve) => {
+      void fast.openLive(scope, 3, (event) => { events.push(event); resolve(); }, view).then((live) => {
+        watermark = 4;
+        return live;
+      });
+    });
+    await received;
+    expect(events).toEqual([{ kind: 'reset', reason: 'replay-unavailable' }]);
+  });
 });

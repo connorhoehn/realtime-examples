@@ -112,7 +112,14 @@ export class WorkGraphSchemaUnsupportedError extends Error {
 
 export type WorkGraphLiveEvent =
   | { kind: 'delta'; batch: StoredWorkGraphDeltaBatch }
-  | { kind: 'invalidate'; reason: WorkGraphInvalidationReason };
+  | { kind: 'invalidate'; reason: WorkGraphInvalidationReason }
+  /**
+   * The feed saw a change it cannot express as deltas (a non-UTC day spans two
+   * projection partitions, so the platform answers `complete: false`). The
+   * viewer's access is unchanged; the browser only has to fetch a fresh
+   * snapshot. Distinct from `invalidate`, which means access itself moved.
+   */
+  | { kind: 'reset'; reason: 'gap' | 'replay-unavailable' };
 
 export interface WorkGraphLiveSubscription {
   /** Mutations through this watermark are supplied by replay. Later ones are live. */
@@ -581,6 +588,10 @@ export class WorkGraphSubscriptionService {
     if (!this.isCurrent(state)) return;
     if (event.kind === 'invalidate') {
       await this.invalidateAndClose(state, event.reason);
+      return;
+    }
+    if (event.kind === 'reset') {
+      await this.resetAndClose(state, event.reason);
       return;
     }
     await this.deliverBatch(state, event.batch);

@@ -183,7 +183,11 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
           ...(view ? { view } : {}),
         });
         if (!replay.complete) {
-          onEvent({ kind: 'invalidate', reason: 'policy-changed' });
+          // Access was just re-checked above and has not moved: this is a
+          // change the platform will not delta-encode (every change on a
+          // non-UTC day), so the browser refetches. Calling it a policy change
+          // made clients treat each ordinary update as a revocation.
+          onEvent({ kind: 'reset', reason: 'replay-unavailable' });
           closed = true;
           return;
         }

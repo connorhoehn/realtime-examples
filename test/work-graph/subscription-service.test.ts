@@ -167,6 +167,22 @@ describe('WorkGraphSubscriptionService', () => {
     }]);
   });
 
+  it('turns a live feed reset into reset-required, not an access invalidation', async () => {
+    // A change the platform will not delta-encode (every change on a non-UTC
+    // day) must read to the browser as "refetch", never as "your access moved".
+    const harness = makeHarness();
+    await harness.service.subscribe('client-1', harness.frame);
+    harness.emit({ kind: 'reset', reason: 'replay-unavailable' });
+    await tick();
+    expect(streamPayloads(harness.frames)).toEqual([{
+      kind: 'reset-required',
+      subscriptionGeneration: 'client-generation',
+      reason: 'replay-unavailable',
+    }]);
+    expect(harness.getCloseCount()).toBe(1);
+    expect(harness.service.getStats().activeSubscriptions).toBe(0);
+  });
+
   it('rejects tampered cursors without opening a live source', async () => {
     const harness = makeHarness();
     harness.frame.cursor = `${harness.frame.cursor.slice(0, -1)}x`;
