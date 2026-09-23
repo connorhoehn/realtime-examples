@@ -301,11 +301,10 @@ export function usePendingApprovalsState(): PendingApprovalsState {
         // Keep the technical detail (status code + endpoint) in the console for
         // debugging — the user-facing banner shows a sanitized message instead
         // (see PendingApprovalsPage `approvals-error` banner).
+        // The fetch above is /api/pipelines/approvals — name the route that
+        // failed, not the dashboard one (which never carried the list).
         // eslint-disable-next-line no-console
-        console.error(
-          '[usePendingApprovals] /api/observability/dashboard?include=pendingApprovals failed:',
-          err,
-        );
+        console.error('[usePendingApprovals] /api/pipelines/approvals failed:', err);
         setError((err as Error).message ?? 'Failed to load pending approvals');
         setIsLoading(false);
       }
