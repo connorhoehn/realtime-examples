@@ -246,7 +246,7 @@ describe('WorkGraphSubscriptionService', () => {
       subscriptionGeneration: 'client-generation',
       reason: 'policy-changed',
     }]);
-    expect(harness.service.getStats()).toEqual({ activeSubscriptions: 0, enabled: false });
+    expect(harness.service.getStats()).toEqual({ activeSubscriptions: 0, awaitingAccess: 0, enabled: false });
   });
 
   it('fences a live generation when a source ACL invalidation is committed', async () => {

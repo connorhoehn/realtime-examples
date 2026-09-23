@@ -211,8 +211,17 @@ export interface WorkGraphSubscribeFrame {
   personId: string;
   day: string;
   timezone: string;
-  cursor: string;
+  /** Absent only with `awaitAccess: 1`. */
+  cursor?: string;
   subscriptionGeneration: string;
+  /**
+   * NFR #109: the reader's snapshot was refused and it is waiting for access.
+   * No cursor, no stream: the gateway keeps a content-free placeholder for
+   * this socket, re-authorizes it on the platform's access signal (and the
+   * slow safety pass), and on allow answers `reset-required` /
+   * `access-restored` so the reader fetches a fresh snapshot.
+   */
+  awaitAccess?: 1;
   /** Absent or 1 is the unchanged v1 frame. 2 additionally requires `view`. */
   schemaVersion?: 1 | 2;
   view?: WorkGraphSubscribeViewRequestV2;
@@ -292,6 +301,30 @@ interface ActiveSubscription {
   sentView?: { watermark: number; view: WorkGraphViewV2 };
 }
 
+/**
+ * NFR #109: a reader whose snapshot was refused, waiting on this socket for
+ * access. Content-free by construction — the subscription intent and the
+ * viewer, nothing the platform returned — so nothing here can leak: on allow
+ * the reader is told to fetch a snapshot, which is where data is authorized.
+ * It lives on the pod that holds the socket, like a stream, and goes with it.
+ */
+interface AwaitingAccess {
+  clientId: string;
+  generation: string;
+  viewer: AuthenticatedWorkGraphViewer;
+  query: Omit<WorkGraphQueryScope, 'organizationId' | 'viewerId' | 'policyRevision'>;
+  /** What an access signal matches on; `policyRevision` is a label a wait does not hold. */
+  scope: WorkGraphQueryScope;
+  /** The slow safety pass re-asks at this time; a signal asks at once. */
+  nextCheckAt: number;
+  dueNow?: boolean;
+  /** Dropped without a word past this: the reader keeps its "Try again". */
+  expiresAt: number;
+}
+
+/** The fields the safety pass and a signal decide on; streams and waits both have them. */
+type Revalidatable = Pick<ActiveSubscription, 'nextCheckAt' | 'dueNow'> & { accessExpiresAt?: number };
+
 function validString(value: unknown, maximum: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= maximum;
 }
@@ -299,12 +332,19 @@ function validString(value: unknown, maximum: number): value is string {
 function validSubscribeFrame(value: unknown): value is WorkGraphSubscribeFrame {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
   const frame = value as Record<string, unknown>;
-  const base = validString(frame.personId, MAX_IDENTIFIER_LENGTH)
+  const scoped = validString(frame.personId, MAX_IDENTIFIER_LENGTH)
     && validString(frame.day, 10)
     && /^\d{4}-\d{2}-\d{2}$/.test(frame.day)
     && validString(frame.timezone, MAX_TIMEZONE_LENGTH)
-    && validString(frame.cursor, 8 * 1_024)
     && validString(frame.subscriptionGeneration, MAX_IDENTIFIER_LENGTH);
+  if (!scoped) return false;
+  if (frame.awaitAccess !== undefined) {
+    // A wait names a scope and a generation, nothing else: no cursor to
+    // continue from, no view to stream.
+    return frame.awaitAccess === 1 && frame.cursor === undefined && frame.schemaVersion === undefined
+      && frame.view === undefined && frame.viewPatch === undefined && frame.baseViewHash === undefined;
+  }
+  const base = validString(frame.cursor, 8 * 1_024);
   if (!base) return false;
   if (frame.schemaVersion === undefined || frame.schemaVersion === 1) return frame.view === undefined;
   if (frame.schemaVersion !== 2) return false;
@@ -395,6 +435,8 @@ function isExpired(expiresAt: string | undefined, now: number): boolean {
  */
 const DEFAULT_SAFETY_INTERVAL_MS = 60_000;
 const DEFAULT_SAFETY_JITTER_MS = 15_000;
+/** NFR #109: how long a socket's wait for access is kept before it is dropped. */
+const AWAIT_ACCESS_MAX_AGE_MS = 30 * 60_000;
 
 /** The grant expiry the platform reported, as ms — the expiry re-check is scheduled from it (NFR #21). */
 function accessExpiry(decision: WorkGraphAccessDecision): number | undefined {
@@ -429,6 +471,8 @@ function sameScope(left: WorkGraphQueryScope, right: Partial<WorkGraphQueryScope
  */
 export class WorkGraphSubscriptionService {
   private readonly activeByClient = new Map<string, ActiveSubscription>();
+  /** NFR #109: at most one wait per socket, replaced by any later intent from it. */
+  private readonly awaitingByClient = new Map<string, AwaitingAccess>();
   private revalidating = false;
   private readonly now: () => number;
   private readonly safetyIntervalMs: number;
@@ -478,7 +522,14 @@ export class WorkGraphSubscriptionService {
       await this.sendError(clientId, 'WORK_GRAPH_UNAUTHENTICATED', 'Authentication required.');
       return;
     }
+    // Any explicit intent from the socket replaces its wait: a stream that
+    // opens is the wait's outcome, and one that is refused starts a new wait.
+    this.awaitingByClient.delete(clientId);
     const query = { personId: frame.personId, day: frame.day, timezone: frame.timezone };
+    if (frame.awaitAccess === 1) {
+      await this.awaitAccess(clientId, frame.subscriptionGeneration, viewer, query);
+      return;
+    }
     let access: WorkGraphAccessDecision;
     try {
       access = await this.options.authorization.authorize(viewer, query);
@@ -512,7 +563,7 @@ export class WorkGraphSubscriptionService {
     try {
       // Signature and expiry first; the revision is checked below, because a
       // cursor behind the current revision is a normal race (NFR #67).
-      claims = this.options.cursorCodec.verify(frame.cursor);
+      claims = this.options.cursorCodec.verify(frame.cursor ?? '');
       if (claims.organizationId !== scope.organizationId || claims.viewerId !== scope.viewerId
         || claims.personId !== scope.personId || claims.day !== scope.day || claims.timezone !== scope.timezone) {
         throw new WorkGraphCursorError('scope-mismatch');
@@ -642,12 +693,14 @@ export class WorkGraphSubscriptionService {
   }
 
   async unsubscribe(clientId: string, generation: string): Promise<void> {
+    if (this.awaitingByClient.get(clientId)?.generation === generation) this.awaitingByClient.delete(clientId);
     const state = this.activeByClient.get(clientId);
     if (!state || state.generation !== generation) return;
     await this.close(state);
   }
 
   async onClientDisconnect(clientId: string): Promise<void> {
+    this.awaitingByClient.delete(clientId);
     await this.closeClientSubscription(clientId);
   }
 
@@ -655,7 +708,61 @@ export class WorkGraphSubscriptionService {
   async setEnabled(enabled: boolean): Promise<void> {
     if (this.enabled === enabled) return;
     this.enabled = enabled;
-    if (!enabled) await this.invalidateMatching({}, 'policy-changed');
+    if (!enabled) {
+      this.awaitingByClient.clear();
+      await this.invalidateMatching({}, 'policy-changed');
+    }
+  }
+
+  /**
+   * NFR #109: the reader's snapshot was refused; it asks to be told when
+   * access is back. Decided once now — access may already have returned
+   * between the refusal and this frame — and then only when the platform's
+   * signal names this viewer or person, or the slow safety pass comes round.
+   * Nothing is streamed on a wait, and a wait outlives nothing: it goes with
+   * the socket, with any later intent from it, or after 30 minutes.
+   */
+  private async awaitAccess(
+    clientId: string,
+    generation: string,
+    viewer: AuthenticatedWorkGraphViewer,
+    query: AwaitingAccess['query'],
+  ): Promise<void> {
+    await this.closeClientSubscription(clientId);
+    const now = this.now();
+    const waiting: AwaitingAccess = {
+      clientId,
+      generation,
+      viewer,
+      query,
+      scope: { organizationId: viewer.organizationId, viewerId: viewer.viewerId, ...query, policyRevision: 'awaiting-access' },
+      nextCheckAt: this.nextSafetyCheck(now),
+      expiresAt: now + AWAIT_ACCESS_MAX_AGE_MS,
+    };
+    this.awaitingByClient.set(clientId, waiting);
+    let access: WorkGraphAccessDecision | null = null;
+    try {
+      access = await this.options.authorization.authorize(viewer, query);
+    } catch {
+      // The platform could not answer: the wait stands and the safety pass asks again.
+    }
+    if (access) await this.settleWait(waiting, access);
+  }
+
+  /** On allow the wait is over and the reader is told once; anything else keeps it. */
+  private async settleWait(waiting: AwaitingAccess, access: WorkGraphAccessDecision): Promise<void> {
+    if (this.awaitingByClient.get(waiting.clientId) !== waiting) return;
+    const now = this.now();
+    if (access.decision === 'allow' && access.grantState === 'active' && !isExpired(access.expiresAt, now)) {
+      this.awaitingByClient.delete(waiting.clientId);
+      await this.options.transport.send(waiting.clientId, {
+        type: 'work-graph',
+        action: 'stream',
+        payload: { kind: 'reset-required', subscriptionGeneration: waiting.generation, reason: 'access-restored' },
+      });
+      return;
+    }
+    if (!waiting.dueNow) waiting.nextCheckAt = this.nextSafetyCheck(now);
   }
 
   /**
@@ -700,7 +807,12 @@ export class WorkGraphSubscriptionService {
   async revalidateMatching(
     scope: Partial<Pick<WorkGraphQueryScope, 'organizationId' | 'viewerId' | 'personId'>>,
   ): Promise<number> {
-    const matches = [...this.activeByClient.values()].filter((state) => sameScope(state.scope, scope));
+    // NFR #109: a socket waiting for access is matched by the same signal as
+    // a stream — this replica's own waits, as with its streams.
+    const matches: Revalidatable[] = [
+      ...[...this.activeByClient.values()].filter((state) => sameScope(state.scope, scope)),
+      ...[...this.awaitingByClient.values()].filter((waiting) => sameScope(waiting.scope, scope)),
+    ];
     if (matches.length === 0) return 0;
     // Marked first: a pass already running (NFR #94: never doubled) would
     // otherwise swallow this signal; the mark survives that pass and the
@@ -710,7 +822,7 @@ export class WorkGraphSubscriptionService {
     return matches.length;
   }
 
-  private async revalidate(due: (state: ActiveSubscription) => boolean): Promise<void> {
+  private async revalidate(due: (state: Revalidatable) => boolean): Promise<void> {
     // NFR #94: a pass still running when the next one fires is not doubled —
     // under a slow platform the 1 s ticks used to stack, each adding one
     // authorize per stream.
@@ -727,12 +839,12 @@ export class WorkGraphSubscriptionService {
     return now + this.safetyIntervalMs + Math.floor(this.random() * this.safetyJitterMs);
   }
 
-  private async revalidateOnce(due: (state: ActiveSubscription) => boolean): Promise<void> {
+  private async revalidateOnce(due: (state: Revalidatable) => boolean): Promise<void> {
     // One decision per (viewer, query): `authorize` sees nothing else, so
     // streams that share both (several tabs, a team watching one person's
     // day) share the platform call instead of paying one each per second.
     const decisions = new Map<string, Promise<WorkGraphAccessDecision>>();
-    const decide = (state: ActiveSubscription): Promise<WorkGraphAccessDecision> => {
+    const decide = (state: Pick<ActiveSubscription, 'viewer' | 'query'>): Promise<WorkGraphAccessDecision> => {
       const key = revalidationKey(state);
       let pending = decisions.get(key);
       if (!pending) {
@@ -741,7 +853,25 @@ export class WorkGraphSubscriptionService {
       }
       return pending;
     };
-    await Promise.all([...this.activeByClient.values()].map(async (state) => {
+    const now = this.now();
+    const waits = [...this.awaitingByClient.values()].map(async (waiting) => {
+      if (this.awaitingByClient.get(waiting.clientId) !== waiting) return;
+      if (waiting.expiresAt <= now) {
+        this.awaitingByClient.delete(waiting.clientId);
+        return;
+      }
+      if (!due(waiting)) return;
+      waiting.dueNow = false;
+      let access: WorkGraphAccessDecision;
+      try {
+        access = await decide(waiting);
+      } catch {
+        if (!waiting.dueNow) waiting.nextCheckAt = this.nextSafetyCheck(this.now());
+        return;
+      }
+      await this.settleWait(waiting, access);
+    });
+    await Promise.all([...waits, ...[...this.activeByClient.values()].map(async (state) => {
       if (!this.isCurrent(state) || !due(state)) return;
       state.dueNow = false;
       let access: WorkGraphAccessDecision;
@@ -773,7 +903,7 @@ export class WorkGraphSubscriptionService {
         else delete state.accessExpiresAt;
         await this.expireLeases(state, now);
       }
-    }));
+    })]);
   }
 
   /**
@@ -815,8 +945,8 @@ export class WorkGraphSubscriptionService {
     await this.closeLive(state);
   }
 
-  getStats(): { activeSubscriptions: number; enabled: boolean } {
-    return { activeSubscriptions: this.activeByClient.size, enabled: this.enabled };
+  getStats(): { activeSubscriptions: number; awaitingAccess: number; enabled: boolean } {
+    return { activeSubscriptions: this.activeByClient.size, awaitingAccess: this.awaitingByClient.size, enabled: this.enabled };
   }
 
   private isCurrent(state: ActiveSubscription): boolean {
@@ -1039,7 +1169,7 @@ export class WorkGraphSubscriptionService {
 export const WORK_GRAPH_REPLAY_MAX_BATCHES = MAX_REPLAY_BATCHES;
 
 /** Everything `authorize` is asked with; streams with the same key get the same answer. */
-function revalidationKey(state: ActiveSubscription): string {
+function revalidationKey(state: Pick<ActiveSubscription, 'viewer' | 'query'>): string {
   const { viewer, query } = state;
   return JSON.stringify([viewer.organizationId, viewer.viewerId, [...viewer.conversationIds].sort(),
     Object.entries(query).sort(([a], [b]) => a.localeCompare(b))]);

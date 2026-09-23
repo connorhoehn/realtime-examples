@@ -53,7 +53,9 @@ export function createWorkGraphTransport(
           personId: request.scope.personId,
           day: request.scope.day,
           timezone: request.scope.timezone,
-          cursor: request.cursor,
+          // NFR #109: a refused snapshot waits without a cursor; the gateway
+          // answers `reset-required` / `access-restored` when access is back.
+          ...(request.awaitAccess === 1 ? { awaitAccess: 1 } : { cursor: request.cursor }),
           subscriptionGeneration: request.subscriptionGeneration,
           // The gateway validates that this window lies inside the person's
           // own local day, so it is sent exactly as the snapshot asked for it

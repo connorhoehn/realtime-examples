@@ -1663,6 +1663,16 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     agent's in-flight edit (`src/work-graph/subscriptionService.ts(761,88)`: `'access-restored'` is not in the
     `gap | replay-unavailable | source-unavailable | scope-changed` union), so `tilt trigger port-gateway` cannot
     help until that compiles; which is why the node-pane screenshot stops at the accessible list.
+    **(4) resolved, 2026-09-23 ~15:38 UTC (NFR #109):** the in-flight edit above was this fix, and the build
+    broke because the gateway image installs from `src/package.json`, not the root — re-pinned there by hand
+    (realtime-modules 0.89.0 `62d55029`, no `npm install` in `src/`), pod back 15:35Z. Design: the hook's refused
+    refetch now sends `subscribe { awaitAccess: 1 }` (no cursor) and keeps listening; the gateway holds a
+    content-free wait per socket on the pod that holds it, re-checks it on the same access signal (and the 60 s
+    safety pass), and on allow answers `reset-required` / `access-restored` once, so the hook fetches a fresh
+    snapshot. Same script, three runs (`activity/p3–p5/pause-*.png`): cut 353 / 310 / 383 ms; back with all 7
+    cards and the Cloud terminal pane 1,186 / 1,299 / 964 ms after the resume; "Try again" while paused stays
+    unavailable (`p4/pause-2b-try-again-while-paused.png`) and the panel still comes back on its own after the
+    resume (1,299 ms). Grants left active (revisions 12 / 26 / 12).
 80. Deck loop pass, 2026-09-23 ~13:50–14:35 UTC (hourly; my own Chrome tab as frank, the deck's owner, on
     `audit-e2e-1790150600` / `beeca980`; Playwright shots 1640×960 both themes). **(1) A refusal is terminal, not
     "UnknownError" with a Retry button** (open from item 78). Platform `9a1a491`: `classifyPipelineError` reads the

@@ -59,6 +59,42 @@ describe('work graph gateway transport', () => {
     expect(gateway.send).toHaveBeenCalledTimes(2);
   });
 
+  it('a refused reader waits without a cursor and is released by the same unsubscribe (NFR #109)', () => {
+    let inbound: ((message: unknown) => void) | null = null;
+    const gateway = {
+      send: vi.fn(),
+      onMessage: vi.fn((handler: (message: unknown) => void) => {
+        inbound = handler;
+        return vi.fn();
+      }),
+    };
+    const onMessage = vi.fn();
+    const transport = createWorkGraphTransport({ getGraph: vi.fn() }, gateway);
+    const socket = transport.openWebSocket({
+      scope,
+      awaitAccess: 1,
+      subscriptionGeneration: 'generation-2',
+      onMessage,
+      onClose: vi.fn(),
+      onError: vi.fn(),
+    });
+
+    expect(gateway.send).toHaveBeenCalledWith({
+      service: 'work-graph', action: 'subscribe', personId: 'owner',
+      day: '2026-09-19', timezone: 'America/New_York', awaitAccess: 1,
+      subscriptionGeneration: 'generation-2',
+    });
+    expect(gateway.send.mock.calls[0][0]).not.toHaveProperty('cursor');
+
+    inbound?.({ type: 'work-graph', action: 'stream', payload: { kind: 'reset-required', subscriptionGeneration: 'generation-2', reason: 'access-restored' } });
+    expect(onMessage).toHaveBeenCalledWith({ kind: 'reset-required', subscriptionGeneration: 'generation-2', reason: 'access-restored' });
+
+    socket.close();
+    expect(gateway.send).toHaveBeenLastCalledWith({
+      service: 'work-graph', action: 'unsubscribe', subscriptionGeneration: 'generation-2',
+    });
+  });
+
   it('delegates snapshots without forwarding viewer identity', async () => {
     const getGraph = vi.fn().mockResolvedValue({ cursor: 'signed' });
     const transport = createWorkGraphTransport(
