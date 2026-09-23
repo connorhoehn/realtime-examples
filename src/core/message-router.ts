@@ -104,6 +104,20 @@ const CHANNEL_SEQUENCES_SWEEP_INTERVAL_MS = 60 * 1000; // sweep every 60s
 const REDIS_SEQ_INCR_TIMEOUT_MS = 50;
 const REDIS_SEQ_TTL_SECONDS = 60 * 60; // 1h
 const REDIS_SEQ_KEY_PREFIX = 'channel:seq:';
+// NFR #110: when a node finds the Redis counter at or below its own
+// high-water mark (the key was lost), the heal must be ONE atomic step
+// cluster-wide: raise the key to the floor only if it is still below it,
+// then INCR. Two nodes healing at once each get a distinct number above the
+// floor; the plain `SET key floor+1` both would otherwise write handed
+// them the same sequence. EVAL, not EVALSHA: tolerant to SCRIPT FLUSH.
+const REDIS_SEQ_FLOOR_INCR_LUA = [
+  "local cur = tonumber(redis.call('GET', KEYS[1]) or '0')",
+  'local floor = tonumber(ARGV[1])',
+  "if cur < floor then redis.call('SET', KEYS[1], floor) end",
+  "local v = redis.call('INCR', KEYS[1])",
+  "redis.call('EXPIRE', KEYS[1], tonumber(ARGV[2]))",
+  'return v',
+].join('\n');
 
 // ---- Lane 2: cross-node clientId↔userId mirror topic ---------------------
 // Single dedicated Redis pub/sub channel for every node to learn about
@@ -934,6 +948,21 @@ class MessageRouter {
   }
 
   /**
+   * NFR #110: a sequence this node SAW on `channel` (a peer's fan-out) is
+   * part of its high-water mark, so a later heal of a lost Redis key
+   * starts above every number any node has handed out here — not only
+   * above this node's own publishes.
+   */
+  noteChannelSequence(channel: string, seq: unknown): void {
+    if (typeof seq !== 'number' || !Number.isFinite(seq) || seq < 1) return;
+    const local = this.channelSequences.get(channel) ?? 0;
+    if (seq > local) {
+      this.channelSequences.set(channel, seq);
+      this.channelSequenceLastTouch.set(channel, Date.now());
+    }
+  }
+
+  /**
    * Whether the cluster-wide Redis INCR path is currently active.
    *
    * Requires:
@@ -1014,11 +1043,32 @@ class MessageRouter {
       // messages lands here (documented residual).
       const local = this.channelSequences.get(channel) ?? 0;
       if (value <= local) {
-        const healed = local + 1;
-        await withOperationTimeout(
-          async () => { await this.redisPublisher.set(key, String(healed), { EX: REDIS_SEQ_TTL_SECONDS }); },
-          REDIS_SEQ_INCR_TIMEOUT_MS,
-        );
+        // NFR #110: the floor is raised and the next number taken in one
+        // Lua step, so two nodes healing the same lost key get distinct
+        // numbers (the second sees the first's floor and INCRs past it).
+        // The mark itself is cluster-wide as far as this node has seen
+        // the channel: peer fan-out stamps it too (`noteChannelSequence`),
+        // so a node that only ever RECEIVED the channel heals from the
+        // right place. A node that never saw the channel has no mark and
+        // takes whatever the key says (residual, documented).
+        const healed: number = typeof this.redisPublisher.eval === 'function'
+          ? Number(await withOperationTimeout(
+            async () => this.redisPublisher.eval(REDIS_SEQ_FLOOR_INCR_LUA, {
+              keys: [key],
+              arguments: [String(local), String(REDIS_SEQ_TTL_SECONDS)],
+            }),
+            REDIS_SEQ_INCR_TIMEOUT_MS,
+          ))
+          : await withOperationTimeout(
+            async () => {
+              await this.redisPublisher.set(key, String(local + 1), { EX: REDIS_SEQ_TTL_SECONDS });
+              return local + 1;
+            },
+            REDIS_SEQ_INCR_TIMEOUT_MS,
+          );
+        if (!Number.isFinite(healed) || healed <= local) {
+          throw new Error(`sequence heal returned ${String(healed)} for floor ${local}`);
+        }
         this.logger.warn && this.logger.warn('channelSequences Redis counter went backwards (key lost); healed from local high-water mark', { channel, redisValue: value, healed });
         value = healed;
       }
@@ -2503,6 +2553,7 @@ class MessageRouter {
         return;
       }
 
+      this.noteChannelSequence(channel, payload.seq);
       const inner = (payload.message !== undefined) ? payload.message : payload;
       const messageWithMeta = (typeof inner === 'object' && inner !== null)
         ? { ...inner, _meta: { seq: payload.seq, nodeId: fromNode, timestamp: payload.timestamp } }
@@ -2590,6 +2641,7 @@ class MessageRouter {
       return;
     }
 
+    if (data.fromNode !== this.nodeManager.nodeId) this.noteChannelSequence(data.channel, data.seq);
     // Attach _meta with ordering info for client-side gap detection
     const messageWithMeta = typeof data.message === 'object' && data.message !== null
       ? { ...data.message as object, _meta: { seq: data.seq, nodeId: data.fromNode, timestamp: data.timestamp } }

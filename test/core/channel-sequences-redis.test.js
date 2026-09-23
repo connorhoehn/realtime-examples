@@ -245,3 +245,69 @@ describe('channel sequence heal after a lost Redis key (NFR #97)', () => {
         expect(await router.getNextSequenceAsync('ch:lost')).toBe(8); // INCR from the healed key continues
     });
 });
+
+// NFR #110: the heal above was `SET key local+1` per node. With two gateways
+// that both served the channel and both find the key lost, both wrote the
+// SAME number and handed it out twice. The heal is now one Lua step
+// (floor the key to the node's mark if it is below it, then INCR), and a
+// node that only RECEIVED the channel from a peer keeps the mark too.
+describe('channel sequence heal is cluster-consistent (NFR #110)', () => {
+    /** The shared mock with EVAL of the floor+INCR script, atomic like Redis. */
+    function withEval(pub) {
+        pub.eval = jest.fn(async (_script, { keys: [key], arguments: [floor, _ttl] }) => {
+            const cur = pub._store.get(key) || 0;
+            if (cur < Number(floor)) pub._store.set(key, Number(floor));
+            const next = pub._store.get(key) + 1;
+            pub._store.set(key, next);
+            return next;
+        });
+        pub.set = jest.fn(async () => { throw new Error('SET must not be used when EVAL exists'); });
+        return pub;
+    }
+
+    test('two nodes healing the same lost key get distinct, ascending numbers', async () => {
+        const pub = withEval(makeSharedRedis());
+        const a = makeRouter({ nodeId: 'node-A', pub }).router;
+        const b = makeRouter({ nodeId: 'node-B', pub }).router;
+        for (let i = 0; i < 3; i++) await a.getNextSequenceAsync('ch:two');   // 1..3
+        for (let i = 0; i < 2; i++) await b.getNextSequenceAsync('ch:two');   // 4..5
+        // A's subscribers received B's two frames through the peer fan-out.
+        a._handlePeerChannelMessage('ch:two', { payload: { fromNode: 'node-B', seq: 5, message: { t: 1 } } });
+        pub._store.delete('channel:seq:ch:two');                              // Redis lost the key
+
+        // Interleave the two heals the way two pods would: each INCRs first
+        // (1 and 2, both "backwards"), then each runs the floor+INCR step.
+        const [fromA, fromB] = await Promise.all([
+            a.getNextSequenceAsync('ch:two'),
+            b.getNextSequenceAsync('ch:two'),
+        ]);
+        expect(new Set([fromA, fromB]).size).toBe(2);
+        expect(Math.min(fromA, fromB)).toBeGreaterThan(5);
+        expect(Math.max(fromA, fromB)).toBe(Math.min(fromA, fromB) + 1);
+        expect(pub.set).not.toHaveBeenCalled();
+        // and the cluster continues from the higher of the two
+        expect(await a.getNextSequenceAsync('ch:two')).toBe(Math.max(fromA, fromB) + 1);
+    });
+
+    test('a node that only received the channel from a peer heals from the peer\'s mark', async () => {
+        const pub = withEval(makeSharedRedis());
+        const a = makeRouter({ nodeId: 'node-A', pub }).router;
+        const b = makeRouter({ nodeId: 'node-B', pub }).router;
+        for (let i = 0; i < 9; i++) await a.getNextSequenceAsync('ch:recv');  // A published 1..9
+        // B never published; it saw A's messages through the peer fan-out.
+        b._handlePeerChannelMessage('ch:recv', { payload: { fromNode: 'node-A', seq: 9, message: { t: 1 } } });
+        expect(b.channelSequences.get('ch:recv')).toBe(9);
+        pub._store.delete('channel:seq:ch:recv');
+        expect(await b.getNextSequenceAsync('ch:recv')).toBe(10);
+        expect(await a.getNextSequenceAsync('ch:recv')).toBe(11);
+    });
+
+    test('a lower or malformed peer seq never lowers the mark', () => {
+        const { router } = makeRouter({ pub: withEval(makeSharedRedis()) });
+        router.noteChannelSequence('ch:m', 7);
+        router.noteChannelSequence('ch:m', 3);
+        router.noteChannelSequence('ch:m', 'x');
+        router.noteChannelSequence('ch:m', -1);
+        expect(router.channelSequences.get('ch:m')).toBe(7);
+    });
+});
