@@ -1411,6 +1411,28 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     not be loaded" after a platform restart does not retry by itself (Retry works); the first frame is still the whole
     view before compression (a snapshot-based base would make it a patch); `FeedViewCache` is per platform pod, so
     with 2+ replicas a call landing on another pod gets a whole view (correct, bigger).
+72. Deck loop pass, 2026-09-23 ~09:55–10:25 (hourly; my own Chrome tab as frank; the NFR agent restarted the local
+    DynamoDB twice, so code and tests came first). **(1) Active Now pane at 1280×577:** the canvas asked for 320 px
+    (`min-h-80`) and the owner's sharing controls took 40 % of the column, so the pane's body got 104 px and the page
+    scrolled by 74 px. ui-components 2.373.6 `40e0b3bc` gives the canvas a 160 px floor; host `ca27dbb2` folds the
+    controls into a "Sharing and requests" `CollapsibleSection` in the side panel and hides them while a node's pane
+    is open. Live: 1280×577 page 577 px (was 651), pane 396 px, body 299 px (was 104), preview and body scroll inside
+    the pane; 1600×900 (iframe at that viewport) page 900, pane 703 / body 606, canvas 518 ✅. **(2) Deck name:** the
+    deck step's produced event carried the spec title ("Audit E2E") and the graph kept it; platform `5869b29` names a
+    document node by its stored title and a deck step writing into an existing presentation reports that title;
+    `40c12d1` renames its "<name> · revision" nodes too; host `5db24c85` uses the document title in the editor, dock
+    chip and presenter. Live: 0 "Audit E2E · revision" after, the pane says `audit-e2e-1790150600` (the cover slide
+    still reads "Audit E2E" — that is its content). **(3)** Placeholder "change bullet 2" / "change the title".
+    **(4)** The deck dock's Open run used `window.location.assign` (no `?as=`); now `useNavigateOptional`. **(5)** Run
+    header and runs panel say the requester's display name (`runRequesterLabel`: a real `requestedByName`, else the
+    people directory, else the id); the revise run now sends `requestedByName`. **(6) NFR #86:** a failed preview
+    retries itself (2/5/15/30 s, bounded), at once when the graph stream is `ready`/`partial` again or the browser
+    goes `online`; a 404 stays final; Retry stays. **(7) Skill** updated (Open run, naming, pane). Pin procedure: SHA
+    edited in place, grep after install, `graph-CYnsebB0.js` shasum equal, `tilt trigger frontend-dev --port=11350`
+    (restarted 10:15Z), served chunk has `min-h-40`. Tests: lib graph 173; host doc-editor/pipelines/work-graph/pages
+    green except the known `ReviewModeIdentity` (fails at HEAD too); platform work-graph-v2 27, deck/work-graph 230;
+    `npm run typecheck` clean. **Open:** NFR #80 proper fix (the NFR agent's); a node's banner repeats the title
+    ("v4 ready · audit-e2e-…"); the spec title is not yet shown as a subtitle where it differs.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
