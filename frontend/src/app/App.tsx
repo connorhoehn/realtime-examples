@@ -1055,10 +1055,10 @@ function DocumentTypesRoute({ idToken }: { idToken: string | null }) {
             type: type.name,
             icon: type.icon,
             documentTypeId: type.id,
-            // A type's fields are materialised into sections, which is the
-            // sectioned shape — the same choice NewDocumentModal makes for a
-            // cookbook.
-            shape: 'sections',
+            // A page: the type's fields are laid out as field macros on the
+            // page body. The sectioned shape is deprecated (see
+            // docs/design/documents-editor-handoff/DEPRECATION-sectioned-documents.md).
+            shape: 'page',
           });
         }}
       />
@@ -1191,7 +1191,7 @@ function DocumentEditorRoute(props: {
 
   return (
     <EditorShellBindingContext.Provider value={shellBinding}>
-    <div className="min-h-0 flex-1">
+    <div className="flex min-h-0 flex-1 flex-col">
       <DocumentEditorPage
         documentId={documentId}
         documentType={documentType}

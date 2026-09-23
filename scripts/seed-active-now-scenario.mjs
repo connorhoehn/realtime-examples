@@ -45,7 +45,8 @@
  */
 import WebSocket from 'ws';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { gzippedPageSnapshot } from './seed/pageSnapshot.mjs';
 import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime';
 
 const API = process.env.API_URL || 'http://localhost:13001';
@@ -581,6 +582,40 @@ async function main() {
         ...preserved,
       },
     }));
+    // The Release plan is a PAGE. The sectioned format is deprecated, and a
+    // row with no Y.Doc opens in the legacy editor. Written only when the
+    // document has no snapshot yet — an existing one (sectioned or not) is
+    // someone's content and is never replaced here.
+    if (!isDeck) {
+      const channel = `doc:${documentId}`;
+      const existing = await ddb.send(new QueryCommand({
+        TableName: table('crdt-snapshots'),
+        KeyConditionExpression: 'documentId = :d',
+        ExpressionAttributeValues: { ':d': channel },
+        Limit: 1,
+      }));
+      if (!existing.Items?.length) {
+        const snapshot = gzippedPageSnapshot({
+          id: documentId, title, createdBy: OWNER, type, createdAt: T.meetingEnd,
+          blocks: [
+            { heading: 'Release plan', level: 1, text: 'Scope, readiness and rollback for the sprint release.' },
+            { heading: 'Readiness', text: 'Tests, docs, rollback plan and support readiness are tracked at the planning sync.' },
+            { heading: 'Open risks', text: 'Reconnect behaviour and document permissions need review before the release.' },
+            { heading: 'Rollback plan', text: 'Roll back the gateway deployment if error rates exceed the release threshold.' },
+          ],
+        });
+        await ddb.send(new PutCommand({
+          TableName: table('crdt-snapshots'),
+          Item: {
+            documentId: channel,
+            timestamp: Date.parse(T.releasePlan) || Date.now(),
+            snapshot,
+            versionType: 'auto',
+            sizeBytes: snapshot.length,
+          },
+        }));
+      }
+    }
   }
 
   // The agent's own name, read back by the card as "Presentation agent".

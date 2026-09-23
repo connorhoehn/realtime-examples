@@ -107,6 +107,13 @@ function sectionTypeLabel(section: Section): string {
 
 /* ---- component ---------------------------------------------------------- */
 
+/**
+ * @deprecated Part of the legacy SECTIONED document editor, deprecated
+ * 2026-09-22. New documents are pages (`CanvasDocumentPane` /
+ * `CanvasDocumentView`). Kept so existing sectioned documents still open until
+ * they are converted — see
+ * docs/design/documents-editor-handoff/DEPRECATION-sectioned-documents.md.
+ */
 export default function SectionBlock({
   section,
   fragment,

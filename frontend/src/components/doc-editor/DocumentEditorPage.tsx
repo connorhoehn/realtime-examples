@@ -83,7 +83,8 @@ import ReviewMode from './ReviewMode';
 import ReaderMode from './ReaderMode';
 import SectionList from './SectionList';
 import CanvasDocumentPane from './canvas/CanvasDocumentPane';
-import { legacyBodyOffer } from './legacyBodyOffer';
+import { legacyBodyOffer, startAsPage } from './legacyBodyOffer';
+import SectionedDocumentNotice from './SectionedDocumentNotice';
 import DiagramDocumentPane from './canvas/DiagramDocumentPane';
 import type { DiagramPresenceActions } from '@connorhoehn/ui-components/diagram';
 import { useIsCanvasDocument } from './canvas/useIsCanvasDocument';
@@ -723,6 +724,9 @@ function DocumentEditorPageBody({
   // a ref: the pane must RE-RENDER once the element exists, and a ref mutation
   // would leave it portaling into null forever.
   const [formatActionsEl, setFormatActionsEl] = useState<HTMLDivElement | null>(null);
+  // Sectioned-format deprecation: when the notice is up, Convert to page renders
+  // inside it instead of the toolbar slot (see SectionedDocumentNotice).
+  const [deprecationSlotEl, setDeprecationSlotEl] = useState<HTMLElement | null>(null);
   const [commentSidebarOpen, setCommentSidebarOpen] = useState(false);
   const [commentSectionId, setCommentSectionId] = useState<string | null>(null);
 
@@ -1062,7 +1066,7 @@ function DocumentEditorPageBody({
 
   // ------ Document actions (demo, clear, export) ----------------------------
 
-  const { demoLoaded, handleLoadDemo, handleClearDocument, handleExport } = useDocumentActions({
+  const { demoLoaded, handleClearDocument, handleExport } = useDocumentActions({
     documentId,
     userId,
     ws,
@@ -2596,13 +2600,15 @@ function DocumentEditorPageBody({
             </Banner>
           )}
 
-          {/* Show demo loader when document is empty */}
+          {/* Empty and sectionless. The sectioned format is deprecated, so this
+              offers to start the document as a page (it used to load a sectioned
+              demo). See `startAsPage` in legacyBodyOffer.ts. */}
           {isEmpty && (
             <EmptyState
               title="No document content yet."
-              body="Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes."
-              actionLabel="Load Demo Document"
-              onAction={handleLoadDemo}
+              body="Start it as a page — one continuous document. The sectioned format is deprecated."
+              actionLabel="Start as page"
+              onAction={() => { if (ydoc) startAsPage(ydoc, { id: documentId, title: meta?.title || 'Untitled', createdBy: userId }); }}
             />
           )}
 
@@ -2806,6 +2812,13 @@ function DocumentEditorPageBody({
             </div>
           )}
 
+          {/* Sectioned format is deprecated: every legacy document with sections
+              opens under this notice. It hosts the Convert to page button when the
+              viewer can convert. */}
+          {!isCanvas && !isEmpty && ydoc && (
+            <SectionedDocumentNotice onSlot={bodyOffer === 'convert' ? setDeprecationSlotEl : undefined} />
+          )}
+
           {/* The conversion offer for a document still on sections. The same
               component, in its other state: it renders the prompt and nothing
               else, and pressing it runs `migrateLegacyDocument` over this
@@ -2830,7 +2843,7 @@ function DocumentEditorPageBody({
                 onFollowUser={handleCanvasFollowUser}
                 followingUserId={followingUserId}
                 onConverted={handleCanvasConverted}
-                convertSlot={formatActionsEl}
+                convertSlot={deprecationSlotEl ?? formatActionsEl}
                 armed={canvasArmed}
                 onArm={setCanvasArmed}
               />

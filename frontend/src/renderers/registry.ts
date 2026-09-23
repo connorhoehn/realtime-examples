@@ -56,6 +56,12 @@ function registryKey(sectionType: string, viewMode: string): string {
   return `${sectionType}:${viewMode}`;
 }
 
+/**
+ * @deprecated The (sectionType × viewMode) renderer registry only serves the
+ * legacy SECTIONED editor (`SectionBlock`, `ReaderSectionCard`, `ReviewMode`),
+ * deprecated 2026-09-22. Pages render type fields as `macro:field` blocks. The
+ * field-type registry in this file is NOT deprecated.
+ */
 export function registerRenderer(
   sectionType: string,
   viewMode: ViewMode | '*',
@@ -64,6 +70,12 @@ export function registerRenderer(
   _renderers.set(registryKey(sectionType, viewMode), component);
 }
 
+/**
+ * @deprecated The (sectionType × viewMode) renderer registry only serves the
+ * legacy SECTIONED editor (`SectionBlock`, `ReaderSectionCard`, `ReviewMode`),
+ * deprecated 2026-09-22. Pages render type fields as `macro:field` blocks. The
+ * field-type registry in this file is NOT deprecated.
+ */
 export function getRenderer(
   sectionType: string | null | undefined,
   viewMode: ViewMode,
@@ -81,6 +93,12 @@ export function getRenderer(
   );
 }
 
+/**
+ * @deprecated The (sectionType × viewMode) renderer registry only serves the
+ * legacy SECTIONED editor (`SectionBlock`, `ReaderSectionCard`, `ReviewMode`),
+ * deprecated 2026-09-22. Pages render type fields as `macro:field` blocks. The
+ * field-type registry in this file is NOT deprecated.
+ */
 /** Returns all registered (sectionType, viewMode) pairs — useful for debug / config UIs. */
 export function listRegisteredRenderers(): Array<{ sectionType: string; viewMode: string; component: SectionRenderer }> {
   return Array.from(_renderers.entries()).map(([k, component]) => {

@@ -70,13 +70,26 @@ export type { DocumentShape };
  * metadata, it is an instruction about the document's CRDT, and it is carried
  * out on the client (see `canvasSeedQueue`).
  */
+/**
+ * The shape a create actually uses. The sectioned format is deprecated
+ * (docs/design/documents-editor-handoff/DEPRECATION-sectioned-documents.md):
+ * an omitted shape and an explicit `'sections'` both become a `page`.
+ */
+export function effectiveShape(shape: DocumentShape | undefined): Exclude<DocumentShape, 'sections'> {
+  return !shape || shape === 'sections' ? 'page' : shape;
+}
+
 export interface CreateDocumentMeta {
   title: string;
   type: string;
   description?: string;
   icon?: string;
   documentTypeId?: string;
-  /** Defaults to `sections` for callers that predate the choice. */
+  /**
+   * Defaults to `page`. It used to default to `sections` for callers that
+   * predate the choice; that format is deprecated and no caller may create it.
+   * An explicit `'sections'` is coerced to `page` for the same reason.
+   */
   shape?: DocumentShape;
   /** A ready-made body for a `page` — the transform flow's output. */
   seedModel?: DocModel;
@@ -352,14 +365,17 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   // ---- Actions --------------------------------------------------------------
 
   const createDocument = useCallback((meta: CreateDocumentMeta) => {
-    const { shape, seedModel: _seedModel, bodyless, onCreated, open = true, ...wire } = meta;
+    const { shape: requestedShape, seedModel: _seedModel, bodyless, onCreated, open = true, ...wire } = meta;
+    // The sectioned format is deprecated: nothing new is created in it.
+    const shape = effectiveShape(requestedShape);
     const title = wire.title.trim();
     if (onCreated) pendingCreatedCallbacksRef.current.push({ title, cb: onCreated });
     // Stripped rather than forwarded: the shape is not document metadata and
     // the server has no idea what to do with it. It is applied to the
     // document's CRDT once the server tells us which document it is.
     // Both are canvas documents; the shape only decides what the body starts
-    // with. `sections` needs no seeding — it is the server's default.
+    // with. (`sections` — the server's default when nothing is seeded — is
+    // deprecated and coerced to `page` above.)
     if (shape === 'page' || shape === 'diagram') {
       // The type id rides along too, and only for a `page`: it is what lets the
       // seeder lay the type's fields out as the page's opening body. A diagram

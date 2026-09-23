@@ -19,6 +19,7 @@
  */
 
 import WebSocket from 'ws';
+import { pageSnapshotBase64 } from './seed/pageSnapshot.mjs';
 
 // ── CLI args ──────────────────────────────────────────────────────────────────
 
@@ -193,6 +194,24 @@ async function run(ws, nextMsg) {
             docId: ackMsg.document?.id ?? ackMsg.document?.documentId ?? '(missing)',
         };
 
+        // The sectioned format is deprecated: make the new document a PAGE by
+        // seeding its (still empty) Y.Doc with schemaVersion 2 + a body.
+        if (result.docId !== '(missing)') {
+            send(ws, {
+                service: 'crdt', action: 'seedDocument', channel: `doc:${result.docId}`,
+                sourceRevision: 'seed-documents-via-ws:page:v1', title: meta.title, type: meta.type,
+                snapshot: pageSnapshotBase64({
+                    id: result.docId, title: meta.title, createdBy: USER_ID, type: meta.type,
+                    blocks: [{ heading: meta.title, level: 1, text: meta.description ?? '' }],
+                }),
+            });
+            await withTimeout(
+                waitForSeeded(nextMsg, `doc:${result.docId}`),
+                TIMEOUT_PER_DOC_MS,
+                `Timed out waiting for crdt:seeded for "${meta.title}"`,
+            );
+        }
+
         results.push(result);
         log(`  ✓ ${result.sent} → id=${result.docId}`);
         process.stdout.write(JSON.stringify(result) + '\n');
@@ -231,6 +250,15 @@ async function waitForDocumentList(nextMsg) {
  * Drain messages from nextMsg() until we see the documentCreated broadcast
  * matching the given title (or any documentCreated if title matching fails).
  */
+async function waitForSeeded(nextMsg, channel) {
+    while (true) {
+        const msg = await nextMsg();
+        if (msg.__closed) throw new Error('socket closed before crdt:seeded');
+        if (msg.type === 'error') throw new Error(`seedDocument failed: ${msg.message ?? JSON.stringify(msg)}`);
+        if (msg.type === 'crdt:seeded' && msg.channel === channel) return msg;
+    }
+}
+
 async function waitForDocCreated(nextMsg, targetTitle) {
     while (true) {
         const msg = await nextMsg();

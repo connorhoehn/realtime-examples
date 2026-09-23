@@ -34,6 +34,13 @@ export interface SectionListProps {
   onOpenComments?: (sectionId: string) => void;
 }
 
+/**
+ * @deprecated Part of the legacy SECTIONED document editor, deprecated
+ * 2026-09-22. New documents are pages (`CanvasDocumentPane` /
+ * `CanvasDocumentView`). Kept so existing sectioned documents still open until
+ * they are converted — see
+ * docs/design/documents-editor-handoff/DEPRECATION-sectioned-documents.md.
+ */
 export default function SectionList({
   sections,
   getSectionFragment,

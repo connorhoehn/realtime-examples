@@ -4,6 +4,7 @@
 // Run: node scripts/seed-active-work.mjs [--hold-seconds 7200]
 // Reuses its documents and today's event IDs. Never shares other user content.
 import WebSocket from 'ws';
+import { pageSnapshotBase64 } from './seed/pageSnapshot.mjs';
 import { createRequire } from 'node:module';
 import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime';
 
@@ -83,16 +84,19 @@ try {
         meta: { title: sample.title, type: 'custom', description: 'Local shared-activity demo', channel: 'general' },
       });
       doc = created.document;
+      // A page, not the deprecated sectioned format: seed the new (empty)
+      // Y.Doc with schemaVersion 2 and the sample as its body.
+      await waitFor((m) => m.type === 'crdt:seeded' && m.channel === `doc:${doc.id}`, {
+        service: 'crdt', action: 'seedDocument', channel: `doc:${doc.id}`,
+        sourceRevision: 'seed-active-work:page:v1', title: sample.title, type: 'custom',
+        snapshot: pageSnapshotBase64({
+          id: doc.id, title: sample.title, createdBy: owner, type: 'custom',
+          blocks: [{ heading: sample.title, level: 1, text: sample.text }],
+        }),
+      });
     }
     await page.goto(`${APP}/documents/${doc.id}?as=carol`, { waitUntil: 'domcontentloaded' });
     await page.getByTestId('document-editor-page').waitFor({ timeout: 20000 });
-    const loadDemo = page.getByRole('button', { name: 'Load Demo Document', exact: true });
-    // Reuse the editor's built-in sample content, only for empty demo docs.
-    if (await loadDemo.isVisible()) {
-      await loadDemo.click();
-      await loadDemo.waitFor({ state: 'hidden' });
-      await page.waitForTimeout(1500);
-    }
     const editor = page.locator('[contenteditable="true"]').first();
     if (await editor.isVisible() && !(await editor.innerText()).trim()) {
       await editor.fill(sample.text);

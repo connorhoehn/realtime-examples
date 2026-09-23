@@ -49,3 +49,49 @@ export function legacyBodyOffer({
   // It really does still use sections, and there is something to convert.
   return canConvert ? 'convert' : null;
 }
+
+// ---------------------------------------------------------------------------
+// The 'empty' offer, after the sectioned format was deprecated (2026-09-22)
+// ---------------------------------------------------------------------------
+//
+// The empty offer used to be "Load Demo Document", which filled the document
+// with SECTIONS — a way to make new sectioned content. That format is
+// deprecated, so an empty, sectionless document is offered to start as a page
+// instead: the same meta write the client seeder (`CanvasSeedHost`) and
+// platform-api's `ensureCanvasMeta` make, in one transaction, with
+// `schemaVersion` last. There is nothing to convert, so nothing is lost.
+
+/** Minimal Y.Doc surface, so this stays testable without the editor. */
+interface MetaDoc {
+  getMap(name: 'meta'): { get(key: string): unknown; set(key: string, value: unknown): unknown };
+  transact(fn: () => void): void;
+}
+
+export interface StartAsPageSeed {
+  id: string;
+  title: string;
+  createdBy: string;
+}
+
+/**
+ * Stamp an empty legacy document as a page. Returns false (and writes nothing)
+ * when it already has a schema version — a page, or one another tab just
+ * stamped.
+ */
+export function startAsPage(ydoc: MetaDoc, seed: StartAsPageSeed): boolean {
+  const meta = ydoc.getMap('meta');
+  if (meta.get('schemaVersion') !== undefined) return false;
+  ydoc.transact(() => {
+    if (typeof meta.get('id') !== 'string') meta.set('id', seed.id);
+    if (typeof meta.get('title') !== 'string' || !meta.get('title')) meta.set('title', seed.title);
+    meta.set('sourceType', 'notes');
+    meta.set('sourceId', '');
+    if (typeof meta.get('createdBy') !== 'string') meta.set('createdBy', seed.createdBy);
+    if (typeof meta.get('createdAt') !== 'string') meta.set('createdAt', new Date().toISOString());
+    meta.set('aiModel', '');
+    if (typeof meta.get('status') !== 'string') meta.set('status', 'draft');
+    meta.set('templateApplied', true);
+    meta.set('schemaVersion', 2);
+  });
+  return true;
+}
