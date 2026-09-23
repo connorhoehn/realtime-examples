@@ -142,3 +142,23 @@ export function parseFilterParams(params: URLSearchParams): {
     range: safeRange,
   };
 }
+
+const UUID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * What a run page calls its pipeline: the definition's own name when there
+ * is one, otherwise something readable made from the id. Rows seeded before
+ * the definition shape existed (and runs of a pipeline the viewer does not
+ * own) arrive with no definition, and the raw id — `active-now-presentation-
+ * agent`, or a uuid — is not a name. A slug reads as words
+ * ("Active now presentation agent"); a uuid as "Pipeline 1a2b3c4d".
+ */
+export function pipelineDisplayName(name: string | null | undefined, pipelineId: string): string {
+  const own = typeof name === 'string' ? name.trim() : '';
+  if (own) return own;
+  const id = pipelineId.trim();
+  if (!id) return 'Pipeline';
+  if (UUID_LIKE.test(id) || !/[a-z]/i.test(id)) return `Pipeline ${id.slice(0, 8)}`;
+  const words = id.replace(/[-_.]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}

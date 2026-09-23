@@ -25,6 +25,7 @@ import { formatDuration } from './utils/formatTime';
 import { statusChipVariant } from './utils/statusColors';
 import {
   filterRuns,
+  pipelineDisplayName,
   parseFilterParams,
   type StatusKey,
   type TriggerKindKey,
@@ -135,7 +136,7 @@ export default function AllRunsPage() {
       if (!run.pipelineId) continue;
       liveOnly.push({
         ...run,
-        pipelineName: pipelineNames.get(run.pipelineId) ?? `Pipeline ${run.pipelineId.slice(0, 8)}`,
+        pipelineName: pipelineDisplayName(pipelineNames.get(run.pipelineId), run.pipelineId),
       });
     }
     if (liveOnly.length === 0) return storedRuns;

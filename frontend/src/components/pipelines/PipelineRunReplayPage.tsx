@@ -57,6 +57,7 @@ import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
+import { pipelineDisplayName } from './runsUtils';
 // The run-detail step timeline lives in ui-components — this page composes it
 // rather than owning a copy. The local fork it replaced had drifted: it was
 // missing the library's ordering fix (a running step sorted to the Unix epoch
@@ -510,9 +511,9 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
         <div
           className="max-w-[220px] overflow-hidden text-ellipsis whitespace-nowrap text-[13px] font-bold text-text-primary"
-          title={definition?.name ?? pipelineId}
+          title={pipelineDisplayName(definition?.name, pipelineId)}
         >
-          {definition?.name ?? pipelineId}
+          {pipelineDisplayName(definition?.name, pipelineId)}
         </div>
 
         <span className="text-xs text-text-tertiary">·</span>

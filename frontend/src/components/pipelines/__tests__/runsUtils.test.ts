@@ -9,6 +9,7 @@ import {
   triggerTypeToKind,
   countTotalRetries,
   filterRuns,
+  pipelineDisplayName,
   parseFilterParams,
   type RunFilterCriteria,
 } from '../runsUtils';
@@ -291,5 +292,19 @@ describe('parseFilterParams', () => {
   it('falls back to 7d for unknown range', () => {
     const result = parseFilterParams(new URLSearchParams('range=99d'));
     expect(result.range).toBe('7d');
+  });
+});
+
+describe('pipelineDisplayName', () => {
+  it('prefers the definition name', () => {
+    expect(pipelineDisplayName('Presentation agent', 'active-now-presentation-agent')).toBe('Presentation agent');
+  });
+  it('reads a slug id as words when there is no definition (seeded rows)', () => {
+    expect(pipelineDisplayName(undefined, 'active-now-presentation-agent')).toBe('Active now presentation agent');
+    expect(pipelineDisplayName('  ', 'deck_revise')).toBe('Deck revise');
+    expect(pipelineDisplayName(null, 'deckRevise')).toBe('Deck revise');
+  });
+  it('shortens a uuid id instead of printing it whole', () => {
+    expect(pipelineDisplayName(undefined, '1a2b3c4d-0000-4000-8000-000000000000')).toBe('Pipeline 1a2b3c4d');
   });
 });
