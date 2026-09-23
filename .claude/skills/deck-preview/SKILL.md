@@ -179,5 +179,13 @@ agents must not do that. Without `--preview`, `/deck` needs `documentId`.
   said "one word fewer"). Still read `facts` on the write output / the fact chips on the cards, and treat a
   summary without `Measured:` on a countable instruction as a regression. Live evidence: run `dcc46dc5`
   (3 → 2 words, v7), `eaf73c9b` from the composer (2 → 1 word, v8, status line carries "Measured: …").
-- A dev identity in the URL is a FIRST NAME: `?as=frank` (not `dev-frank`; an unknown name silently lands
-  as the tab's default user, who sees the read-only view of Frank's deck).
+- A dev identity in the URL is the first name or its id: `?as=frank` and `?as=dev-frank` are the same person
+  (host `f4d3f54b`; links the app builds always emit `?as=frank`). A value that names nobody is never silent:
+  the tab keeps its identity and a warning Banner (`data-testid="dev-identity-notice"`) names the value, who the
+  tab is, and the spellings that work — if you see it, you are not the owner and the deck is read-only.
+- A run that failed with a REFUSAL — `deck-revise constraint-not-met: …`, `forbidden`, `revision-conflict`,
+  `invalid-request` — is terminal (platform `9a1a491`: `error.errorCategory: 'Refused'`,
+  `retryability: 'terminal'`). Do not retry or resume it: `POST …/resume` and `POST …/retry/<node>` answer 400
+  with the refusal verbatim and "start a new run"; the run page shows "Refused (<code>):" + the message
+  (`data-testid="refused-banner"`, "Not retryable" chip `refused-not-retryable`) and no Retry/Resume anywhere.
+  Change the instruction and start a new run. An outage (`… (model unavailable)`, timeouts) stays retryable.
