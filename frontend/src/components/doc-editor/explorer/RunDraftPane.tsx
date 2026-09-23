@@ -22,11 +22,14 @@
 //               `pipeline:run:<runId>` frames), Stop through the run-control
 //               cancel route that forwards to whichever replica holds the run.
 //
-// What the platform does NOT do yet, and so the pane does not pretend:
-//   - A run does not take a model from its trigger: every step names its own
-//     (`data.model`). The Model select shows the pipeline's and says so.
-//   - The token budget is enforced per agent step from the step's config; a
-//     pipeline without agent steps has nothing to budget.
+// Model and budget (platform-api 740d942 / 56ce600): a draft's `model` and
+// `contextBudgetTokens` become the run's `runOverrides`, which every AGENT
+// step honours (the budget only ever lowers a step's own cap). So:
+//   - With agent steps, the Model select is live: "Set by the pipeline" sends
+//     no override, Haiku/Sonnet/Opus send one, and the estimate is repriced
+//     at the chosen model.
+//   - Without agent steps nothing would read an override: the select stays
+//     disabled with that reason, as does the budget.
 //
 // The explorer mounts this through `useRunDraftPanel` (one entry in the side
 // column's `panels`); the composer's Prepare run opens it with
@@ -189,6 +192,8 @@ interface DraftForm {
   pipelineId: string;
   instruction: string;
   budget: number | null;
+  /** '' = no override; the steps' own models. */
+  model: PricedModel | '';
   hints: string;
 }
 
@@ -197,6 +202,7 @@ function formOf(draft: RunDraft | null): DraftForm {
     pipelineId: draft?.pipelineId ?? '',
     instruction: draft?.instruction ?? '',
     budget: draft?.contextBudgetTokens ?? null,
+    model: asPriced(draft?.model) ?? '',
     hints: (draft?.hints ?? []).join('\n'),
   };
 }
@@ -206,7 +212,7 @@ function hintsOf(text: string): string[] {
 }
 
 function sameForm(a: DraftForm, b: DraftForm): boolean {
-  return a.pipelineId === b.pipelineId && a.instruction.trim() === b.instruction.trim() && a.budget === b.budget
+  return a.pipelineId === b.pipelineId && a.instruction.trim() === b.instruction.trim() && a.budget === b.budget && a.model === b.model
     && hintsOf(a.hints).join('\n') === hintsOf(b.hints).join('\n');
 }
 
@@ -288,7 +294,9 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
   const published = useMemo(() => catalog.entries.filter((e) => e.status === 'published'), [catalog.entries]);
   const entry = catalog.entries.find((e) => e.id === form.pipelineId);
   const facts = pipelineModelFacts(entry);
-  const estimate = useRunEstimate(form.pipelineId || null, facts.model ?? null, { apiBaseUrl: PLATFORM_API_URL, idToken, transport });
+  const overridable = facts.agentSteps > 0;
+  const chosenModel = overridable && form.model ? form.model : undefined;
+  const estimate = useRunEstimate(form.pipelineId || null, chosenModel ?? facts.model ?? null, { apiBaseUrl: PLATFORM_API_URL, idToken, transport });
   const rows = estimateRows(estimate);
 
   const canWrite = useWritePolicy(documentId, idToken);
@@ -314,14 +322,15 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
       await run.save({
         pipelineId: form.pipelineId,
         instruction: form.instruction.trim(),
-        ...(form.budget != null && facts.agentSteps > 0 ? { contextBudgetTokens: form.budget } : {}),
+        ...(form.budget != null && overridable ? { contextBudgetTokens: form.budget } : {}),
+        ...(chosenModel ? { model: chosenModel } : {}),
         ...(hints.length ? { hints } : {}),
         ...(draft?.sources?.length ? { sources: draft.sources } : {}),
       });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     }
-  }, [run, form, facts.agentSteps, draft?.sources]);
+  }, [run, form, overridable, chosenModel, draft?.sources]);
 
   const dispatch = useCallback(async () => {
     setActionError(null);
@@ -444,7 +453,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
     </Stack>
   );
 
-  const priced = facts.model;
+  const priced = chosenModel ?? facts.model;
   return (
     <RunDraftPanel
       status={status}
@@ -468,16 +477,18 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
         {
           id: 'model',
           label: 'Model',
-          value: priced ?? '',
+          value: overridable ? form.model : (facts.model ?? ''),
           options: modelOptions,
-          onChange: () => { /* the run takes its steps' models */ },
-          disabledReason: !form.pipelineId ? 'Choose a workflow first.' : priced ? 'Set by this workflow’s steps.' : 'This workflow picks its own model.',
+          onChange: (value) => setForm((f) => ({ ...f, model: asPriced(value) ?? '' })),
+          ...(!form.pipelineId ? { disabledReason: 'Choose a workflow first.' }
+            : !overridable ? { disabledReason: facts.model ? 'Set by this workflow’s steps — it has no agent step to override.' : 'This workflow has no agent step, so it picks its own model.' }
+              : locked ? { disabledReason: !editable ? 'Dispatched — start a new draft to change it.' : 'Edit access required.' } : {}),
         },
       ]}
       {...(form.pipelineId ? { cost: rows.cost, duration: rows.duration, confidence: estimate.loading && !estimate.estimate ? null : { sampleSize: rows.sampleSize } } : {})}
       budget={form.pipelineId
         ? {
-            tokens: facts.agentSteps > 0 ? form.budget : null,
+            tokens: overridable ? form.budget : null,
             onChange: (tokens) => setForm((f) => ({ ...f, budget: tokens })),
             ...(priced ? { usdPerMillionTokens: INPUT_USD_PER_MTOK[priced], priceLabel: MODEL_LABEL[priced] } : {}),
             ...(facts.agentSteps === 0 ? { disabledReason: 'This workflow has no agent steps to budget.' } : locked ? { disabledReason: 'Edit access required.' } : {}),

@@ -4,6 +4,7 @@ import type { TreeNode } from '@connorhoehn/ui-components';
 import {
   UNFILED,
   canDropFolderNode,
+  folderChainNodeIds,
   folderMoveTargets,
   folderNodeId,
   folderTreeNodes,
@@ -83,5 +84,22 @@ describe('quick views', () => {
   it('Shared with me: other owners, limited to what the folder service says this viewer may read', () => {
     expect(sharedWithMe(list, ['dev-connor']).map((d) => d.id)).toEqual(['theirs', 'hidden']);
     expect(sharedWithMe(list, ['dev-connor'], new Set(['mine', 'theirs'])).map((d) => d.id)).toEqual(['theirs']);
+  });
+});
+
+describe('folderChainNodeIds (the ?folder=<id> link)', () => {
+  const folders = [
+    { id: 'sprint', parentFolderId: null },
+    { id: 'meetings', parentFolderId: 'sprint' },
+    { id: 'loop-a', parentFolderId: 'loop-b' },
+    { id: 'loop-b', parentFolderId: 'loop-a' },
+  ];
+  it('opens the folder and every ancestor, nearest first', () => {
+    expect(folderChainNodeIds(folders, 'meetings')).toEqual([folderNodeId('meetings'), folderNodeId('sprint')]);
+    expect(folderChainNodeIds(folders, 'sprint')).toEqual([folderNodeId('sprint')]);
+  });
+  it('is empty for a folder the viewer cannot see, and stops on a cycle', () => {
+    expect(folderChainNodeIds(folders, 'hidden')).toEqual([]);
+    expect(folderChainNodeIds(folders, 'loop-a')).toEqual([folderNodeId('loop-a'), folderNodeId('loop-b')]);
   });
 });

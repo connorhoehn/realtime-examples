@@ -105,6 +105,26 @@ describe('RunDraftPane states', () => {
     await waitFor(() => expect(r.save).toHaveBeenCalledWith({ pipelineId: 'audit-rollup-probe', instruction: 'Roll up again' }));
   });
 
+  it('model: disabled with its reason without agent steps; live with them, and Save sends the override', async () => {
+    const r0 = run({ draft: draft(), phase: 'draft' });
+    const first = renderPane(r0);
+    const probeModel = screen.getByTestId('run-draft-field-model').querySelector('select') as HTMLSelectElement;
+    expect(probeModel.disabled).toBe(true);
+    expect(screen.getByTestId('run-draft-field-model').textContent).toContain('no agent step');
+    first.unmount();
+
+    catalogState.entries = [{ ...PROBE, id: 'agent-flow', name: 'agent flow', nodes: [{ data: { type: 'agent', model: 'haiku' } }] }];
+    const r = run({ draft: draft({ pipelineId: 'agent-flow' }), phase: 'draft' });
+    renderPane(r);
+    const select = screen.getByTestId('run-draft-field-model').querySelector('select') as HTMLSelectElement;
+    expect(select.disabled).toBe(false);
+    expect(select.value).toBe('');
+    fireEvent.change(select, { target: { value: 'sonnet' } });
+    expect(screen.getByTestId('run-draft-status').textContent).toBe('Not saved');
+    fireEvent.click(screen.getByTestId('run-draft-save'));
+    await waitFor(() => expect(r.save).toHaveBeenCalledWith({ pipelineId: 'agent-flow', instruction: 'Roll up the probe', model: 'sonnet' }));
+  });
+
   it('dispatching: the header and button say so and the button is disabled', () => {
     renderPane(run({ draft: draft({ status: 'dispatching' }), phase: 'dispatching', busy: 'dispatch' }));
     expect(screen.getByTestId('run-draft-status').textContent).toBe('Dispatching');

@@ -133,6 +133,7 @@ import {
   folderIdOfNode,
   folderMoveTargets,
   folderNodeId,
+  folderChainNodeIds,
   folderTreeNodes,
   isFolderNodeId,
   planFolderMove,
@@ -649,6 +650,21 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const toggleFolderExpanded = useCallback((id: string, open: boolean) => {
     setFolderExpanded((prev) => (open ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));
   }, []);
+  // `/documents?folder=<id>` — the editor head's folder path links here (R3.1).
+  // The explorer switches to Folders, opens that folder and its ancestors, and
+  // selects it. Applied once per link, so the reader can fold it again.
+  const linkedFolderId = useMemo(() => new URLSearchParams(location.search).get('folder'), [location.search]);
+  const appliedFolderLink = useRef<string | null>(null);
+  useEffect(() => {
+    if (!linkedFolderId || appliedFolderLink.current === linkedFolderId || folderStore.loading) return;
+    const chain = folderChainNodeIds(folderStore.folders, linkedFolderId);
+    if (chain.length === 0) return;
+    appliedFolderLink.current = linkedFolderId;
+    setQuickView(null);
+    setGroupBy('folders');
+    setFolderExpanded((prev) => [...prev, ...chain.filter((id) => !prev.includes(id))]);
+  }, [linkedFolderId, folderStore.loading, folderStore.folders, setGroupBy]);
+  const linkedFolderNode = linkedFolderId && !documentId ? folderNodeId(linkedFolderId) : undefined;
   const folderExpandedForQuery = useMemo(
     () => (query.trim() ? folderTree.filter((n) => n.isDir).map((n) => n.id) : null),
     [query, folderTree],
@@ -898,7 +914,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const documentsTree = (nodes: TreeNode[], opts: { expanded: string[]; onToggle: (id: string, open: boolean) => void; testId: string; drag?: 'types' | 'folders' }) => (
     <TreeView
       nodes={nodes}
-      selectedId={documentId}
+      selectedId={documentId ?? (opts.testId === 'explorer-folders' ? linkedFolderNode ?? null : null)}
       onSelect={openDocument}
       expanded={opts.expanded}
       onToggle={opts.onToggle}

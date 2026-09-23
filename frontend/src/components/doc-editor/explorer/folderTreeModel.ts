@@ -18,6 +18,23 @@ export const folderNodeId = (folderId: string) => `folder:${folderId}`;
 export const isFolderNodeId = (id: string) => id.startsWith('folder:');
 export const folderIdOfNode = (id: string): string | null => (isFolderNodeId(id) ? id.slice('folder:'.length) : null);
 
+/**
+ * The tree node ids to expand so `folderId` shows: the folder itself and every
+ * ancestor, nearest first. Empty for a folder the viewer cannot see. Stops on a
+ * cycle rather than looping (the service refuses cycles; this is belt and braces).
+ */
+export function folderChainNodeIds(
+  folders: readonly { id: string; parentFolderId?: string | null }[],
+  folderId: string,
+): string[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const chain: string[] = [];
+  for (let id: string | null | undefined = folderId; id && byId.has(id) && !chain.includes(folderNodeId(id)); id = byId.get(id)?.parentFolderId) {
+    chain.push(folderNodeId(id));
+  }
+  return chain;
+}
+
 export type FolderSort = 'manual' | 'name' | 'updated';
 
 export interface FolderTreeInput {
