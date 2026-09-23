@@ -3,7 +3,6 @@ import type { ChatMessage } from '@connorhoehn/realtime-modules/chat';
 import type { AuthenticatedWorkEvent } from '@connorhoehn/realtime-modules/work-graph';
 import { mapConversation, type ConversationRelatedResource } from './sources/mapConversation';
 import { mapDocument } from './sources/mapDocument';
-import { mapPipeline, type PipelineRunLifecycle } from './sources/mapPipeline';
 import { GatewayPipelineRunLedger } from './pipelineRuns';
 import {
   GatewayWorkGraphSourcePublisher,
@@ -98,21 +97,8 @@ interface DocumentAttribution {
 /** The gateway-published revisions of a document, newest last. */
 const PUBLISHED_REVISION_HISTORY = 20;
 
-/** Maps the gateway's own pipeline wire events onto source lifecycle names. */
-const PIPELINE_LIFECYCLE: ReadonlyMap<string, PipelineRunLifecycle> = new Map([
-  ['pipeline.run.started', 'started'],
-  ['pipeline.run.waiting', 'waiting'],
-  ['pipeline.run.completed', 'completed'],
-  ['pipeline.run.failed', 'failed'],
-  ['pipeline.run.cancelled', 'cancelled'],
-]);
-
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => text(item)) : [];
-}
-
-function attemptNumber(value: unknown): number {
-  return Number.isSafeInteger(value) && Number(value) >= 0 ? Number(value) : 0;
 }
 
 export class GatewayWorkGraphSourceHooks {
@@ -294,49 +280,6 @@ export class GatewayWorkGraphSourceHooks {
     this.rememberRevision(attribution.documentId, attribution.revisionId);
   }
 
-  /**
-   * Publishes a run lifecycle transition. The actor comes from the ledger
-   * entry captured at the authenticated trigger, never from the event payload.
-   */
-  async onPipelineRunTransition(input: {
-    runId: string;
-    lifecycle: PipelineRunLifecycle;
-    occurredAt?: string;
-    attempt?: number;
-    artifactIds?: readonly string[];
-    safeLabel?: string;
-  }): Promise<void> {
-    const run = this.pipelineRuns.get(input.runId);
-    if (!run) {
-      // A run this gateway did not start has no authenticated actor here. It
-      // is the executing service's event to publish, not ours to invent.
-      this.fail({ transition: 'pipeline-run', reason: 'run-not-attributed', resourceId: input.runId });
-      return;
-    }
-    const attempt = input.attempt ?? run.attempt;
-    const artifactIds = [...new Set([...run.artifactIds, ...(input.artifactIds ?? [])])];
-    // Redeliveries of the same transition are dropped before they reach the
-    // outbox; the event id would dedupe downstream anyway.
-    if (!this.pipelineRuns.claimTransition(input.runId, `${attempt}:${input.lifecycle}`)) return;
-    const mapped = mapPipeline({
-      kind: 'run-lifecycle',
-      lifecycle: input.lifecycle,
-      pipelineId: run.pipelineId,
-      runId: run.runId,
-      attempt,
-      occurredAt: input.occurredAt ?? this.now().toISOString(),
-      attributedSubject: run.identity.sourceSubject,
-      attributedActorId: run.identity.actorId,
-      ...(artifactIds.length > 0 ? { artifactIds } : {}),
-      ...(text(input.safeLabel) ? { safeLabel: input.safeLabel } : {}),
-    }, this.context(run.identity));
-    if (!mapped.supported) {
-      this.fail({ transition: 'pipeline-run', reason: mapped.reason, resourceId: input.runId });
-      throw new WorkGraphSourceTransitionDeniedError(mapped.reason);
-    }
-    await this.publish(mapped.event as AuthenticatedWorkEvent, 'pipeline-run', input.runId);
-  }
-
   async onDocumentDeleted(input: { documentId: string; clientId: string; occurredAt?: string }): Promise<void> {
     const identity = await this.options.identities.resolveClient(input.clientId);
     if (!identity) {
@@ -465,9 +408,12 @@ export class GatewayWorkGraphSourceHooks {
   }
 
   /**
-   * Observes run lifecycle on the bridge's single observability fan-out
-   * (`pipeline:all`), so a run publishes one work event per transition no
-   * matter how many subscriber channels it also reaches.
+   * Observes the bridge's single observability fan-out (`pipeline:all`) for
+   * the documents a run declares, so a revision it produces can name the run
+   * (lineage). It publishes nothing: `pipeline` work events belong to
+   * platform-api, which executes and persists the run (`workGraphProducersFor`
+   * refuses them from any other producer). The gateway's copies were refused
+   * with a 403 on every transition (NFR #53, #64).
    */
   attachPipelineBridge(pipelineService: any): void {
     if (pipelineService.__workGraphPipelineBridgeAttached) return;
@@ -477,23 +423,10 @@ export class GatewayWorkGraphSourceHooks {
     const original = pipelineService.emitEvent.bind(pipelineService);
     pipelineService.emitEvent = async (channel: string, eventType: string, payload: any, envelope?: unknown, ...rest: unknown[]): Promise<unknown> => {
       const result = await original(channel, eventType, payload, envelope, ...rest);
-      if (channel !== 'pipeline:all') return result;
-      const lifecycle = PIPELINE_LIFECYCLE.get(eventType);
+      if (channel !== 'pipeline:all' || !eventType.startsWith('pipeline.run.')) return result;
       const runId = payload?.runId;
-      if (!lifecycle || !text(runId)) return result;
       const artifactIds = stringList(payload?.artifactIds);
-      if (artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
-      try {
-        await this.onPipelineRunTransition({
-          runId,
-          lifecycle,
-          attempt: attemptNumber(payload?.attempt),
-          ...(text(payload?.occurredAt) ? { occurredAt: payload.occurredAt } : {}),
-          ...(artifactIds.length > 0 ? { artifactIds } : {}),
-        });
-      } catch {
-        // The run itself is unaffected; the failure was already recorded.
-      }
+      if (text(runId) && artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
       return result;
     };
     pipelineService.__workGraphPipelineBridgeAttached = true;

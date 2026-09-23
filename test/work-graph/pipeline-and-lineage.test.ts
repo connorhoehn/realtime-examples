@@ -61,95 +61,47 @@ function makePipelineService(runIds: string[]) {
   return { service, emitted };
 }
 
-describe('pipeline run lifecycle publishing', () => {
-  it('attributes a run to the connection that triggered it, not to the event payload', async () => {
-    const { hooks, published } = makeHooks();
-    const { service } = makePipelineService(['run-1']);
+describe('pipeline run lifecycle (NFR #53, #64)', () => {
+  it('publishes no pipeline work event: platform-api is the only producer of that source', async () => {
+    const { hooks, published, failures } = makeHooks();
+    const { service, emitted } = makePipelineService(['run-1']);
     hooks.attachPipelineService(service);
     hooks.attachPipelineBridge(service);
 
     await service.handleTrigger('client-1', { pipelineId: 'pipeline-deck' });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 0, actorId: 'user-someone-else' });
+    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 0 });
+    await service.emitEvent('pipeline:all', 'pipeline.run.completed', { runId: 'run-1', attempt: 0 });
 
-    expect(published).toHaveLength(1);
-    expect(published[0]).toMatchObject({
-      source: 'pipeline',
-      actor: { actorId: 'user-connor', organizationId: 'org-1' },
-      payload: { kind: 'pipeline', lifecycle: 'started', pipelineId: 'pipeline-deck', runId: 'run-1', attempt: 0 },
-    });
+    expect(published).toHaveLength(0);
+    expect(failures).toHaveLength(0);
+    // The wrapped emit still reaches the bridge's own fan-out.
+    expect(emitted.map((event) => event.eventType)).toEqual(['pipeline.run.started', 'pipeline.run.completed']);
   });
 
-  it('keeps two concurrent triggers on their own actors', async () => {
-    const { hooks, published } = makeHooks({ identities: { 'client-1': identity, 'client-2': other } });
+  it('records nothing for a run another replica accepted (no run-not-attributed noise)', async () => {
+    const { hooks, published, failures } = makeHooks();
+    const { service } = makePipelineService([]);
+    hooks.attachPipelineBridge(service);
+
+    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-elsewhere', attempt: 0, artifactIds: ['doc-x'] });
+
+    expect(published).toHaveLength(0);
+    expect(failures).toHaveLength(0);
+    expect(hooks.pipelineRuns.runForArtifact('doc-x')).toBeUndefined();
+  });
+
+  it('keeps two concurrent triggers on their own actors in the lineage ledger', async () => {
+    const { hooks } = makeHooks({ identities: { 'client-1': identity, 'client-2': other } });
     const { service } = makePipelineService(['run-a', 'run-b']);
     hooks.attachPipelineService(service);
-    hooks.attachPipelineBridge(service);
 
     await Promise.all([
       service.handleTrigger('client-1', { pipelineId: 'pipeline-deck' }),
       service.handleTrigger('client-2', { pipelineId: 'pipeline-coverage' }),
     ]);
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-a', attempt: 0 });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-b', attempt: 0 });
 
-    const actors = published.map((event) => event.actor.actorId);
-    expect(new Set(actors).size).toBe(2);
-    expect(actors).toContain('user-connor');
-    expect(actors).toContain('user-frank');
-  });
-
-  it('publishes running through completed with the artifacts the run declared', async () => {
-    const { hooks, published } = makeHooks();
-    const { service } = makePipelineService(['run-1']);
-    hooks.attachPipelineService(service);
-    hooks.attachPipelineBridge(service);
-
-    await service.handleTrigger('client-1', { pipelineId: 'pipeline-deck' });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 0 });
-    await service.emitEvent('pipeline:all', 'pipeline.run.completed', {
-      runId: 'run-1', attempt: 0, artifactIds: ['doc-sprint-review'],
-    });
-
-    expect(published.map((event) => (event.payload as { lifecycle: string }).lifecycle)).toEqual(['started', 'completed']);
-    expect(published[1].payload).toMatchObject({ artifactIds: ['doc-sprint-review'] });
-  });
-
-  it('publishes a failed attempt', async () => {
-    const { hooks, published } = makeHooks();
-    const { service } = makePipelineService(['run-1']);
-    hooks.attachPipelineService(service);
-    hooks.attachPipelineBridge(service);
-
-    await service.handleTrigger('client-1', { pipelineId: 'pipeline-deck' });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 1 });
-    await service.emitEvent('pipeline:all', 'pipeline.run.failed', { runId: 'run-1', attempt: 1 });
-
-    expect(published[1].payload).toMatchObject({ lifecycle: 'failed', attempt: 1 });
-  });
-
-  it('is idempotent across a redelivered transition and silent on other fan-out channels', async () => {
-    const { hooks, published } = makeHooks();
-    const { service } = makePipelineService(['run-1']);
-    hooks.attachPipelineService(service);
-    hooks.attachPipelineBridge(service);
-
-    await service.handleTrigger('client-1', { pipelineId: 'pipeline-deck' });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 0 });
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-1', attempt: 0 });
-    await service.emitEvent('pipeline:run:run-1', 'pipeline.run.started', { runId: 'run-1', attempt: 0 });
-
-    expect(published).toHaveLength(1);
-  });
-
-  it('refuses to attribute a run this gateway did not start', async () => {
-    const { hooks, published, failures } = makeHooks();
-    const { service } = makePipelineService([]);
-    hooks.attachPipelineBridge(service);
-
-    await service.emitEvent('pipeline:all', 'pipeline.run.started', { runId: 'run-elsewhere', attempt: 0 });
-
-    expect(published).toHaveLength(0);
-    expect(failures).toEqual([{ transition: 'pipeline-run', reason: 'run-not-attributed' }]);
+    expect(hooks.pipelineRuns.get('run-a')?.identity.actorId).toBe('user-connor');
+    expect(hooks.pipelineRuns.get('run-b')?.identity.actorId).toBe('user-frank');
   });
 
   it('does not attribute a webhook trigger, which has no authenticated connection', async () => {
