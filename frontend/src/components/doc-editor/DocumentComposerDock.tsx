@@ -299,6 +299,7 @@ export function DocumentComposerDock({
         <RichChatComposer
           onSend={onSend}
           mode={mode}
+          working={busy}
           onModeChange={setMode}
           modeControl="compact"
           modeShortcuts

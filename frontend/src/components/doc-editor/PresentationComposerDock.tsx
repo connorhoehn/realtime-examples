@@ -478,6 +478,7 @@ export function PresentationComposerDock({
         <RichChatComposer
           onSend={onSend}
           mode={mode}
+          working={agent.busy}
           onModeChange={setMode}
           modeControl="compact"
           modeShortcuts
