@@ -109,6 +109,67 @@ export class PubSubProjectionChanges implements WorkGraphProjectionChanges {
   }
 }
 
+export const WORK_GRAPH_ACCESS_CHANGED_TOPIC = 'work-graph.access.changed';
+
+/**
+ * NFR #21: what the platform publishes when a sharing grant is committed
+ * (created, edited, paused, resumed, stopped) — the person whose grants
+ * changed — or a membership writer commits, the viewer whose memberships
+ * changed. Content-free: the gateway re-checks the matching streams with
+ * `/authorize`, which decides.
+ */
+export interface WorkGraphAccessChange {
+  organizationId: string;
+  personId?: string;
+  viewerId?: string;
+}
+
+export interface WorkGraphAccessChanges {
+  subscribe(listener: (change: WorkGraphAccessChange) => void): () => void;
+}
+
+/** The access-change signal over distributed-core pub/sub (same channel family as the projection signal). */
+export class PubSubAccessChanges implements WorkGraphAccessChanges {
+  private readonly listeners = new Set<(change: WorkGraphAccessChange) => void>();
+  private subscriptionId: string | null = null;
+
+  constructor(private readonly pubSub: {
+    subscribe(topic: string, handler: (topic: string, payload: unknown) => void): string;
+    unsubscribe(id: string): void;
+  }) {}
+
+  subscribe(listener: (change: WorkGraphAccessChange) => void): () => void {
+    this.listeners.add(listener);
+    if (!this.subscriptionId) {
+      this.subscriptionId = this.pubSub.subscribe(WORK_GRAPH_ACCESS_CHANGED_TOPIC, (_topic, payload) => {
+        const change = parseAccessChange(payload);
+        if (!change) return;
+        for (const each of [...this.listeners]) each(change);
+      });
+    }
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && this.subscriptionId) {
+        const id = this.subscriptionId;
+        this.subscriptionId = null;
+        try { this.pubSub.unsubscribe(id); } catch { /* already gone */ }
+      }
+    };
+  }
+}
+
+export function parseAccessChange(payload: unknown): WorkGraphAccessChange | null {
+  const change = payload as Partial<WorkGraphAccessChange> | null;
+  if (typeof change?.organizationId !== 'string') return null;
+  if (change.personId !== undefined && typeof change.personId !== 'string') return null;
+  if (change.viewerId !== undefined && typeof change.viewerId !== 'string') return null;
+  return {
+    organizationId: change.organizationId,
+    ...(change.personId ? { personId: change.personId } : {}),
+    ...(change.viewerId ? { viewerId: change.viewerId } : {}),
+  };
+}
+
 /** A platform call that has not answered in this long is treated as an outage. */
 const PLATFORM_TIMEOUT_MS = 10_000;
 

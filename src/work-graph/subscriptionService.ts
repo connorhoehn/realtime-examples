@@ -235,6 +235,14 @@ export interface WorkGraphSubscriptionServiceOptions {
   transport: WorkGraphSocketTransport;
   /** The shared store a snapshot publishes its view to (NFR #85). Absent: first frames are whole. */
   viewBases?: WorkGraphViewBaseSource;
+  /**
+   * NFR #21: access is re-checked when the platform signals a change
+   * (`revalidateMatching`), when the stream's grant expires, and otherwise on
+   * this slow safety pass (default 60 s, each stream at its own jittered time).
+   */
+  safetyIntervalMs?: number;
+  safetyJitterMs?: number;
+  random?: () => number;
   enabled?: boolean;
   now?: () => number;
   logger?: {
@@ -269,6 +277,12 @@ interface ActiveSubscription {
   leases: Map<string, number>;
   /** The client declared it applies view patches. */
   viewPatch: boolean;
+  /** When the safety pass next re-checks this stream (NFR #21). */
+  nextCheckAt: number;
+  /** An access signal named this stream; cleared when a check for it starts. */
+  dueNow?: boolean;
+  /** The platform's earliest grant expiry for this stream, as ms; the expiry re-check is scheduled from it. */
+  accessExpiresAt?: number;
   /**
    * The last view this subscription sent, as sent, and the watermark of that
    * frame: the base of the next patch. Per socket, so it lives on the pod that
@@ -379,6 +393,16 @@ function isExpired(expiresAt: string | undefined, now: number): boolean {
  * For a decision the platform made. `unavailable` (it could not decide) never
  * gets here: that is an outage, answered with `reset(source-unavailable)`.
  */
+const DEFAULT_SAFETY_INTERVAL_MS = 60_000;
+const DEFAULT_SAFETY_JITTER_MS = 15_000;
+
+/** The grant expiry the platform reported, as ms — the expiry re-check is scheduled from it (NFR #21). */
+function accessExpiry(decision: WorkGraphAccessDecision): number | undefined {
+  if (decision.expiresAt === undefined) return undefined;
+  const at = Date.parse(decision.expiresAt);
+  return Number.isFinite(at) ? at : undefined;
+}
+
 function denyReason(decision: WorkGraphAccessDecision, now: number): WorkGraphInvalidationReason {
   if (decision.grantState === 'paused') return 'sharing-paused';
   if (decision.grantState === 'stopped' || decision.grantState === 'missing') return 'sharing-stopped';
@@ -407,10 +431,16 @@ export class WorkGraphSubscriptionService {
   private readonly activeByClient = new Map<string, ActiveSubscription>();
   private revalidating = false;
   private readonly now: () => number;
+  private readonly safetyIntervalMs: number;
+  private readonly safetyJitterMs: number;
+  private readonly random: () => number;
   private enabled: boolean;
 
   constructor(private readonly options: WorkGraphSubscriptionServiceOptions) {
     this.now = options.now ?? Date.now;
+    this.safetyIntervalMs = options.safetyIntervalMs ?? DEFAULT_SAFETY_INTERVAL_MS;
+    this.safetyJitterMs = options.safetyJitterMs ?? DEFAULT_SAFETY_JITTER_MS;
+    this.random = options.random ?? Math.random;
     this.enabled = options.enabled ?? false;
   }
 
@@ -523,6 +553,8 @@ export class WorkGraphSubscriptionService {
       ...(viewQuery ? { viewQuery } : {}),
       leases: new Map(),
       viewPatch: viewQuery !== null && frame.viewPatch === 1,
+      nextCheckAt: this.nextSafetyCheck(now),
+      ...(accessExpiry(access) !== undefined ? { accessExpiresAt: accessExpiry(access) } : {}),
     };
     this.activeByClient.set(clientId, state);
 
@@ -640,24 +672,62 @@ export class WorkGraphSubscriptionService {
   }
 
   /**
-   * Periodic safety net for policy changes that do not coincide with a graph
-   * mutation. The platform remains the decision point; this only closes stale
-   * generations promptly when a grant, membership, or source ACL is revoked.
+   * Re-checks every stream this replica holds (kill switch, pub/sub
+   * reconnect — signals may have been missed — and tests). Each replica runs
+   * over its own streams only; the platform stays the decision point.
    */
   async revalidateAll(): Promise<void> {
-    // NFR #94: a tick still running when the next one fires is not doubled —
+    await this.revalidate(() => true);
+  }
+
+  /**
+   * The 1 s tick (NFR #21): only the streams whose safety time has come or
+   * whose grant expiry has passed are asked about. An idle stream costs one
+   * platform call per `safetyIntervalMs`, not one per second.
+   */
+  async revalidateDue(): Promise<void> {
+    const now = this.now();
+    await this.revalidate((state) => state.dueNow === true || state.nextCheckAt <= now
+      || (state.accessExpiresAt !== undefined && state.accessExpiresAt <= now));
+  }
+
+  /**
+   * The platform (or a membership writer) committed an access change: the
+   * streams it can touch are re-checked at once. A signal names the person
+   * whose grants changed and/or the viewer whose memberships changed; every
+   * replica receives it and acts only on the streams it holds.
+   */
+  async revalidateMatching(
+    scope: Partial<Pick<WorkGraphQueryScope, 'organizationId' | 'viewerId' | 'personId'>>,
+  ): Promise<number> {
+    const matches = [...this.activeByClient.values()].filter((state) => sameScope(state.scope, scope));
+    if (matches.length === 0) return 0;
+    // Marked first: a pass already running (NFR #94: never doubled) would
+    // otherwise swallow this signal; the mark survives that pass and the
+    // next tick picks the stream up.
+    for (const state of matches) state.dueNow = true;
+    await this.revalidate((state) => state.dueNow === true);
+    return matches.length;
+  }
+
+  private async revalidate(due: (state: ActiveSubscription) => boolean): Promise<void> {
+    // NFR #94: a pass still running when the next one fires is not doubled —
     // under a slow platform the 1 s ticks used to stack, each adding one
     // authorize per stream.
     if (this.revalidating) return;
     this.revalidating = true;
     try {
-      await this.revalidateOnce();
+      await this.revalidateOnce(due);
     } finally {
       this.revalidating = false;
     }
   }
 
-  private async revalidateOnce(): Promise<void> {
+  private nextSafetyCheck(now: number): number {
+    return now + this.safetyIntervalMs + Math.floor(this.random() * this.safetyJitterMs);
+  }
+
+  private async revalidateOnce(due: (state: ActiveSubscription) => boolean): Promise<void> {
     // One decision per (viewer, query): `authorize` sees nothing else, so
     // streams that share both (several tabs, a team watching one person's
     // day) share the platform call instead of paying one each per second.
@@ -672,7 +742,8 @@ export class WorkGraphSubscriptionService {
       return pending;
     };
     await Promise.all([...this.activeByClient.values()].map(async (state) => {
-      if (!this.isCurrent(state)) return;
+      if (!this.isCurrent(state) || !due(state)) return;
+      state.dueNow = false;
       let access: WorkGraphAccessDecision;
       try {
         access = await decide(state);
@@ -691,9 +762,15 @@ export class WorkGraphSubscriptionService {
         // The feed decides: new entities advance the stream as deltas, any
         // other difference invalidates it. Without a feed that can re-check,
         // a moved revision is treated as a permission change, as before.
+        if (!state.dueNow) state.nextCheckAt = this.nextSafetyCheck(now);
         if (state.live?.refresh) state.live.refresh();
         else await this.invalidateAndClose(state, 'policy-changed');
       } else {
+        // A signal that arrived during this check keeps the stream due.
+        if (!state.dueNow) state.nextCheckAt = this.nextSafetyCheck(now);
+        const expiresAt = accessExpiry(access);
+        if (expiresAt !== undefined) state.accessExpiresAt = expiresAt;
+        else delete state.accessExpiresAt;
         await this.expireLeases(state, now);
       }
     }));

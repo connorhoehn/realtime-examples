@@ -53,6 +53,10 @@ function makeHarness(options: {
   replayComplete?: boolean;
   duringReplay?: (emit: (event: WorkGraphLiveEvent) => void) => void;
   authorizeError?: Error;
+  now?: () => number;
+  random?: () => number;
+  safetyIntervalMs?: number;
+  safetyJitterMs?: number;
 } = {}) {
   let authorizeError = options.authorizeError;
   let authorizeCalls = 0;
@@ -73,7 +77,10 @@ function makeHarness(options: {
   });
   const service = new WorkGraphSubscriptionService({
     cursorCodec,
-    now: () => nowMs,
+    now: options.now ?? (() => nowMs),
+    ...(options.random ? { random: options.random } : {}),
+    ...(options.safetyIntervalMs !== undefined ? { safetyIntervalMs: options.safetyIntervalMs } : {}),
+    ...(options.safetyJitterMs !== undefined ? { safetyJitterMs: options.safetyJitterMs } : {}),
     enabled: true,
     resolveViewer: () => viewer,
     authorization: {
@@ -312,6 +319,92 @@ describe('WorkGraphSubscriptionService', () => {
       const overlapping = harness.service.revalidateAll();
       await Promise.all([first, overlapping]);
       expect(harness.authorizeCalls() - before).toBe(2);
+    });
+
+    it('the tick asks nothing while a stream is inside its safety window, and once past it (NFR #21)', async () => {
+      let clock = nowMs;
+      const harness = makeHarness({ now: () => clock, random: () => 0.5, safetyIntervalMs: 60_000, safetyJitterMs: 10_000 });
+      await harness.service.subscribe('client-1', harness.frame);
+      const before = harness.authorizeCalls();
+      for (let i = 0; i < 64; i += 1) {
+        clock += 1_000;
+        await harness.service.revalidateDue();
+      }
+      expect(harness.authorizeCalls() - before).toBe(0);
+      clock += 1_000; // 65 s = 60 s + 0.5 * 10 s jitter
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(1);
+      clock += 30_000;
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(1);
+    });
+
+    it('an access signal re-checks only the streams it names, at once (NFR #21)', async () => {
+      const harness = makeHarness();
+      await harness.service.subscribe('client-1', harness.frame);
+      const before = harness.authorizeCalls();
+      expect(await harness.service.revalidateMatching({ organizationId: 'org-1', personId: 'someone-else' })).toBe(0);
+      expect(await harness.service.revalidateMatching({ organizationId: 'org-2', personId: baseScope.personId })).toBe(0);
+      expect(await harness.service.revalidateMatching({ organizationId: 'org-1', viewerId: 'not-this-viewer' })).toBe(0);
+      expect(harness.authorizeCalls() - before).toBe(0);
+
+      harness.setAccess({ decision: 'deny', grantState: 'paused', policyRevision: 'policy-1' });
+      expect(await harness.service.revalidateMatching({ organizationId: 'org-1', personId: baseScope.personId })).toBe(1);
+      expect(harness.authorizeCalls() - before).toBe(1);
+      expect(streamPayloads(harness.frames)).toEqual([
+        { kind: 'invalidate', subscriptionGeneration: 'client-generation', reason: 'sharing-paused' },
+      ]);
+      expect(harness.getCloseCount()).toBe(1);
+    });
+
+    it('a signal during a running pass is not lost: the next tick re-checks the stream (NFR #21)', async () => {
+      let clock = nowMs;
+      const harness = makeHarness({ now: () => clock, random: () => 0, safetyIntervalMs: 60_000 });
+      await harness.service.subscribe('client-1', harness.frame);
+      clock += 60_000;
+      const before = harness.authorizeCalls();
+      const running = harness.service.revalidateDue(); // due by the safety pass; holds the lock
+      const signalled = harness.service.revalidateMatching({ organizationId: 'org-1', personId: baseScope.personId });
+      await Promise.all([running, signalled]);
+      expect(await signalled).toBe(1);
+      expect(harness.authorizeCalls() - before).toBe(1);
+      harness.setAccess({ decision: 'deny', grantState: 'stopped', policyRevision: 'policy-1' });
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(2);
+      expect(streamPayloads(harness.frames).at(-1)).toEqual(
+        { kind: 'invalidate', subscriptionGeneration: 'client-generation', reason: 'sharing-stopped' },
+      );
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(2);
+    });
+
+    it('a grant expiry is re-checked from expiresAt, without a signal (NFR #21)', async () => {
+      let clock = nowMs;
+      const harness = makeHarness({ now: () => clock, random: () => 0, safetyIntervalMs: 3_600_000 });
+      await harness.service.subscribe('client-1', harness.frame); // expiresAt = now + 1 h
+      const before = harness.authorizeCalls();
+      clock += 3_599_000;
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(0);
+      clock += 1_000;
+      await harness.service.revalidateDue();
+      expect(harness.authorizeCalls() - before).toBe(1);
+      expect(streamPayloads(harness.frames)).toEqual([
+        { kind: 'invalidate', subscriptionGeneration: 'client-generation', reason: 'sharing-expired' },
+      ]);
+    });
+
+    it('an extended grant moves the expiry re-check (NFR #21)', async () => {
+      let clock = nowMs;
+      const harness = makeHarness({ now: () => clock, random: () => 0, safetyIntervalMs: 10 * 3_600_000 });
+      await harness.service.subscribe('client-1', harness.frame);
+      harness.setAccess({ decision: 'allow', grantState: 'active', policyRevision: 'policy-1', expiresAt: new Date(nowMs + 3 * 3_600_000).toISOString() });
+      await harness.service.revalidateMatching({ organizationId: 'org-1', personId: baseScope.personId });
+      const before = harness.authorizeCalls();
+      clock += 3_600_000 + 1_000;
+      await harness.service.revalidateDue(); // the old expiry has passed; the new one and the safety window have not
+      expect(harness.authorizeCalls() - before).toBe(0);
+      expect(streamPayloads(harness.frames)).toEqual([]);
     });
 
     it('a platform call that timed out during subscribe is a transient reset (NFR #95)', async () => {

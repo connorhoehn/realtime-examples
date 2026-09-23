@@ -202,6 +202,7 @@ import { CapabilityService } from './realtime-fanout/capability-service';
 import {
     PlatformWorkGraphClient,
     PubSubProjectionChanges,
+    PubSubAccessChanges,
     WorkGraphCursorCodec,
     WorkGraphSubscriptionService,
 } from './work-graph';
@@ -1921,11 +1922,24 @@ class DistributedWebSocketServer {
                     error: (message, fields) => this.logger.error(message, fields),
                 },
             });
-            const revalidation = setInterval(() => { void workGraph.revalidateAll(); }, 1_000);
+            // NFR #21: the 1 s tick re-checks only streams whose safety time
+            // (60 s + jitter) or grant expiry has come; a platform access
+            // signal re-checks the streams it names at once; a pub/sub
+            // reconnect re-checks everything, since signals may have been lost.
+            const revalidation = setInterval(() => { void workGraph.revalidateDue(); }, 1_000);
             revalidation.unref?.();
+            const unsubscribeAccess = this.pubSub
+                ? new PubSubAccessChanges(this.pubSub).subscribe((change) => { void workGraph.revalidateMatching(change); })
+                : null;
+            const onPubSubReady = ({ role }: { role: string }) => {
+                if (role === 'subscriber') void workGraph.revalidateAll();
+            };
+            this.pubSub?.on('client-ready', onPubSubReady);
             const service = Object.assign(workGraph, {
                 shutdown: async () => {
                     clearInterval(revalidation);
+                    unsubscribeAccess?.();
+                    this.pubSub?.off('client-ready', onPubSubReady);
                     await workGraph.setEnabled(false);
                     try { await viewBaseCache?.quit(); } catch (_e) { /* already closed */ }
                 },
