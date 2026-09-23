@@ -14,8 +14,8 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 |---|---|---|
 | 1. Draft | `POST /api/deck/fixture {from:{recordingId?,documentId?,personId?},title?}` → `{spec, source, reason?, warnings, material}` | no |
 | 2. Preview | `POST /api/deck/preview {spec}` → `{title, slideCount, slides:[{id,title,svg}], warnings}` | no |
-| 2b. Revise | `POST /api/deck/revise {spec, instruction, slideId?, sources?:[{kind:'document'\|'transcript'\|'recording', id}]}` → `{spec, summary, changedSlideIds, warnings, source:'model'}` | no |
 | 3. Save | `POST /api/documents/<id>/revisions {spec, label?, transcriptIds?}` → 201 `{revision:{id:'vN', slideCount, sizeBytes, slides}}` | yes |
+| 3b. Edit a saved deck | `POST /api/deck/revise-run {documentId, instruction, requestId, slideId?, target?, sources?, baseRevisionId?}` → 202 `{runId, channels}`; follow the run; read the revision it wrote (below) | yes — the run writes |
 | 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides/<slideId>.svg` | no |
 
 ## Auth (local dev)
@@ -47,19 +47,37 @@ the local day, e.g. for 2026-09-22:
   transcript is cited by its participants ("Call with Connor Hoehn & Frank
   Davis"), never the wire lobby id.
 
-## Revising with an instruction (the editor's agent box)
+## Editing a saved deck — the pipeline route (optimized agentic path)
 
-`/api/deck/revise` applies one instruction to one slide (`slideId`) or the whole
-deck, grounded in the text of the deck's cited sources plus any in `sources`.
-It keeps slide ids, validates the result like any spec, and never falls back:
-503 (model unavailable; `reason` says why — stale credentials →
-`tilt trigger claude-creds-extract --port=11350`) or 502 (the edit broke a rule
-or cited something it was not given), each with no spec. `warnings` may name an added bullet that only repeats a
-line the deck kept — the prompt asks for new information, so treat that as a thin edit, not a success. Decks
-drafted before platform `f100e61` cite the transcript as `dm:…`; the spec read and revise rename it, and the next
-save stores the human title. Nothing is saved;
-the editor applies the spec and Save writes the revision. In the UI this is the
-composer under the slide stage (This slide / Whole deck).
+Every edit that changes a document is a real `deck-revise` pipeline run, and the
+run — not the caller — writes the revision (contract: `docs/design/documents-editor-handoff/REVIEW.md`
+"Composer edits run as pipelines"). An agent never applies a model answer and saves it itself.
+
+1. **Start:** `POST /api/deck/revise-run {documentId, instruction, requestId, slideId?, target?, sources?, baseRevisionId?}`
+   → 202 `{runId, pipelineId:'deck-revise', requestId, replay, channels}`. Always send a fresh `requestId`
+   (idempotency key, 24 h, per user+document): a retried POST with the same one answers the same `runId`
+   with `replay:true` and starts nothing. Send `baseRevisionId` = the head you read.
+2. **Follow:** poll `GET /api/pipelines/deck-revise/runs/<runId>` until `status` is `completed` or `failed`
+   (steps `load → propose → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
+   `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only).
+3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, rebasedOnto?}`;
+   `written:false` / `revisionId:null` means the answer changed nothing and nothing was saved. Then
+   `GET /api/documents/<id>/revisions` → the new head, and step 4 below for its slides / .pptx.
+4. **Failures:** `load` fails with `revision-conflict` when the base is stale (deck-scoped edits never rebase;
+   slide/field-scoped ones rebase up to 3 times if the edited slide is unchanged) — re-read the head and ask
+   again. `propose` fails `model-failed` / 502 / 503 with the reason (stale credentials →
+   `tilt trigger claude-creds-extract --port=11350`). Nothing is written on any failure.
+5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `write` row carries the revision card
+   (`data-testid="deck-revision-output-card-write"`: "vN written", "from vBase", "n slides changed of N",
+   the summary, the changed slides only, Download .pptx, Open presentation).
+
+Grounding is the same as before: the deck's cited sources plus any in `sources`; every slide cites a
+source; `warnings` naming an added bullet that only repeats a kept line means a thin edit, not a success.
+Decks drafted before platform `f100e61` cite the transcript as `dm:…`; the spec read and the edit rename it.
+
+`POST /api/deck/revise {spec, instruction, …}` still exists but is **internal/deprecated**
+(`Deprecation: true`, `Link: </api/deck/revise-run>`): a no-save preview of an edit to an unsaved spec.
+Use it only between steps 2 and 3 on a draft that has no document yet; never to edit a saved deck.
 
 ## Saving as an editable presentation
 
@@ -69,7 +87,8 @@ composer under the slide stage (This slide / Whole deck).
   audit/test decks with the `audit-` prefix and report the id.
 - REST only: step 3 on a document id the gateway already created. On an id it
   did not, the revision is stored but the row is not in the Documents list.
-- Edits: open `/documents/<id>`, ask the agent box (or open "Edit slide details"), "Save as vN" (201), then
+- Edits: open `/documents/<id>` and ask the composer (it starts a `deck-revise` run; the run saves the
+  revision), or by REST use the pipeline route above. Then
   "Download .pptx" and "Open in presentation view" (←/→ pages).
 
 ## `/deck` in chat
@@ -88,3 +107,6 @@ agents must not do that. Without `--preview`, `/deck` needs `documentId`.
 - frontend: `npx vitest run src/components/doc-editor src/chat`
 - The run-view deck card: `/pipelines/chat-agent-loop/runs/<runId>` → the
   `deck` step row (`data-testid="deck-output-card-<stepId>"`).
+- The edit run card: `/pipelines/deck-revise/runs/<runId>` → the `write` row
+  (`data-testid="deck-revision-output-card-write"`); frontend test
+  `npx vitest run src/components/pipelines/stepOutputs`.

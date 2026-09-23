@@ -1043,6 +1043,29 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     within 4000ms" (a real run; its three stopped steps are named correctly). The three old uuid "Pipeline run" rows
     (item 50). NFR row 5 (push-driven stream) is in flight in the working tree by the NFR loop. With it, the
     reset-required path above is what each pushed change will ride.
+59. Deck card + edit-run audit, 2026-09-22 ~23:00–23:20 (hourly loop, narrow scope while others edit the deck editor;
+    as frank). (1) **chat-agent-loop deck card — pass:** run `4ff03bd4` replay, `deck:s4` row: `v1`, 4 slides, pager
+    `Slide 1 of 4` → `2 of 4`, slide img loaded, Open presentation, Download .pptx via fetch 200
+    (`application/vnd.openxmlformats…`, anchor intercepted, nothing saved). **Composer-edit runs had no card — fixed
+    (`2bf15218`):** `/pipelines/deck-revise/runs/<id>` showed only JSON for the `write` step; it now renders
+    `DeckRevisionOutputCard` through the existing `renderStepDetail` → `RunArtifactStepCard` path: "v7 written",
+    "from v6", "1 slide changed of 6", the model summary + warnings, only the changed slides (PresentationView +
+    useSlidePreviews), Download .pptx (v7 file 200, 112,183 B) and Open presentation (→ `/documents/6cdfcbaf…?as=frank`).
+    Found live and fixed before commit: the changed subset read "Slide 5 of 1" (PresentationView pages by `index`
+    against the count) — now renumbered 1..n with the deck position in the title. Checked on runs `5a68f791` and
+    `ee808930`; 12 new tests. (2) **Sprint review pane — partial:** content and chips agree (v1–v4, "v5 · Generating",
+    "Generating v5 / v4 is available…", 8-slide outline, Transcript + Release plan sources, Open presentation); the
+    slide preview stayed blank — the SVG blob arrives valid (927 B, decodes at 1280 px) but the lazy `<img>` never
+    loads; handed to owners (F3). No deck-revise node on Connor's graph (the revise runs are on frank's deck).
+    (3) **Skill:** `deck-preview/SKILL.md` now routes edits through `POST /api/deck/revise-run` → follow the run →
+    read the `write` output / new head, with idempotency, conflict/rebase and failure rules; `/api/deck/revise` is
+    documented as internal (draft-only preview). Round trip: fixture from the planning recording 200 in 23.3 s
+    (`source:'model'`), preview 200 in 108 ms (3 slides). (4) **Data layer:** audit-deck-2355's row is 141.7 KB of
+    400 KB at v7, ~20.7 KB per revision (SVG stored twice); the SVG-only 300 KB guard trips only when the item is
+    ≈405 KB, so revision ~19 fails with DynamoDB's raw size error (NFR §8 re-measure; F1 for the
+    `presentationDocuments.ts` owners). Environment: platform :13001 restarted several times during the pass
+    (other agents' `live_update`), and a Vite dep re-optimize blanked open tabs until a hard reload.
+
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

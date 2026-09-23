@@ -205,6 +205,18 @@ each v2 activity frame replaces the whole activity layer (`RM/work-graph/reduceS
 kept for the newest revision only; gzip JSON responses on `/api/work-graph` (5.8× on the measured
 snapshot); delta-encode the activity layer. **P0 · M** for the row, **P2 · S** for gzip.
 
+**Re-measured 2026-09-22 23:05 (after composer edits became `deck-revise` runs).** `audit-deck-2355`
+(`6cdfcbaf-…`, 6 slides, v1–v7, v6/v7 written by runs `5a68f791`/`ee808930`), DDB-local `get-item`,
+attribute sizes summed the way DynamoDB counts them: **145,104 B (141.7 KB) of 400 KB**. Per revision
+≈ 20.7 KB = 15.1 KB inline SVG (both copies) + 5.7 KB spec/cover preview/asset keys/`producedBy`.
+The guard (`inlineSlideBytes`) now sees both copies, but it counts SVG only: it trips at ~20
+revisions, when the whole item is ≈ 405 KB — so **revision ~19 of a 6-slide deck fails with DynamoDB's
+raw item-size error, not the guard's message**. Pipeline edits make that reachable in one sitting (each
+composer ask that changes something is a revision). Still #4; handed to the `presentationDocuments.ts`
+owners with the numbers. Preview cost, same hour: `POST /api/deck/preview` of a 3-slide spec (783 B in,
+3.6 KB of SVG out) answered in **108 ms**; `POST /api/deck/fixture` from the planning recording
+(model draft, `source:'model'`) took **23.3 s** — the model, not rendering, is the cost of the preview path.
+
 ### 9. Presence accuracy and where presence is missing
 
 **Today.** Presence reaches these features only indirectly: the Active Now rail and the "Working now"
