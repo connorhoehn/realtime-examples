@@ -549,3 +549,15 @@ documents-editor handoff work is closed (REVIEW.md "WS4 as built"), but check `g
     follow-up.
 
 ## 5. Findings (WS-G fills this in)
+
+## Addendum 2026-09-23 — the Folders view (second mockup)
+
+A second mockup defines the Folders side of the Folders/Status switch and the editor chrome both views share:
+`docs/design/documents-folders/REQUIREMENTS.md` (R1–R7). Ownership changes for the host streams:
+- **WS-D** also owns R2 (explorer: Documents count header, "⋯" menu, Recent, Shared with me, real nested folders
+  with counts and relative times, drag-to-folder) on top of the folder data model (R1, built by a separate stream
+  into the document-meta store + `useDocumentFolders()` in realtime-modules), and R7's "In call" top-bar state.
+- **WS-E** also owns R3 (editor header: status pill, inline folder path, save state, Share/info/⋯, tabs), R4
+  (toolbar one row), R5 (tables, checklists, "Sources:" references in the page renderer) and R6 (composer:
+  context chip, inline `/workflow <pipeline>` chip, "Workflow ▾", "Send →" starting the pipeline for this document).
+- **WS-G** adds a "documents-folders" visual-audit surface and runs both mockups.
