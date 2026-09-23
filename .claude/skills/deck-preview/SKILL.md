@@ -78,7 +78,7 @@ run — not the caller — writes the revision (contract: `docs/design/documents
 2. **Follow:** poll `GET /api/pipelines/deck-revise/runs/<runId>` until `status` is `completed` or `failed`
    — or `paused_at_breakpoint` / `awaiting_approval` when you passed `breakpoints:[stepId]` (the run then waits for
    `POST /api/pipelines/deck-revise/runs/<runId>/breakpoint/<stepId>/resolve {action:'continue'}` → 204; stop it with
-   `POST /api/pipelines/<runId>/cancel`; both reach the replica that holds the run, and the Active Now node reads "Waiting" meanwhile)
+   `POST /api/pipelines/<runId>/cancel`; both reach the replica that holds the run; meanwhile the Active Now card and pane say why it waits — "Paused at <stepId>" for a breakpoint, "Needs approval" for an approval gate (the run row's `pause`, realtime-modules ≥ 0.92.0 `detail.pause`) — and "Running" again once resolved)
    (steps `load → propose → check → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
    `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only).
 3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, facts?, retried?, rebasedOnto?}`;

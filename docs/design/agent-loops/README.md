@@ -1579,6 +1579,32 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+88. Pause-reason loop pass, 2026-09-23 ~17:55–20:15 UTC (hourly; library + platform + host; Playwright's own chromium;
+    checkpoint `scratchpad/state/deck-loop.md`). **(1) NFR #126 done — a waiting run says why.** Contract: realtime-modules
+    0.92.0 `988ee39b` (tag `realtime-modules-v0.92.0`) — optional `ViewerWorkActivityDetail.pause`
+    (`{reason: 'awaiting_approval' | 'paused_at_breakpoint', step?}`), validated only on a `waiting` run/agent node.
+    Platform `e34e90f`: the pause transition writes `pause: {reason, stepId}` on the run row in the same conditional put
+    as the status and clears it on resume; `activityReader` carries it on `PipelineRunFacts` (dropped when it disagrees
+    with the row status); the activity detail sends it while record and node both say waiting. Library 2.385.2
+    `703d054b` `workPauseLabel` + card chip / status line, 2.385.5 `d228fd1c` `WorkEntityList statusLabelOf` (the
+    Activity list at the narrow panel width). Host `999df5a0` (pane subtitle + banner + card through `workPauseLabel`),
+    `a463a490` (pin 2.385.5; since superseded by 2.385.6 `cc4147a4`, which contains it). Order mattered: the host was
+    re-pinned before the platform push, because `useWorkGraph` rejects a whole snapshot that has a key its realtime-modules
+    does not know. **Live** (run `34ac1fdc`, connor's `audit-deck-2355` = `audit-nfr4-1790136724`, `breakpoints:['write']`):
+    frank's API detail `pause {paused_at_breakpoint, write}`; list "run · Paused at write"; pane "Edit audit-deck-2355 ·
+    Paused at write", banner "… paused at write", Stop run; owner's resolve 204 → completed +2.9 s, "Wrote v28 of
+    audit-deck-2355", **Open presentation at v28**. Shots read: `scratchpad/loop22/01-frank-paused-light.png`,
+    `04-frank-final-light.png`, `05-frank-final-dark.png`. **(2) Host cleanup:** the run page and RunsTable import
+    `runRefusal` / `refusalNotRetryableReason` from `@connorhoehn/ui-components/pipelines`; the host copy + its test are
+    gone (the deletion was swept into WS-D's `1c40bb78` from the shared index; the import switch is `999df5a0`). The
+    library's tests cover every host case (each code, wrapped prefix, `403 Forbidden` mid-sentence, category-only,
+    unknown nodeId, outage/non-failed/absent run, the reason text) plus retryability `terminal` and `stepRefusal`.
+    Typecheck clean; pipelines + work-graph vitest 125 files / 1496 tests. **(3) Skill:** `deck-preview/SKILL.md` step 2
+    said the node reads "Waiting" while paused — now "Paused at <stepId>" / "Needs approval", "Running" after resolve.
+    **Open:** the pane may show "Waiting" for ~1 s between the resolve and the write step's start (the pause clears
+    before the next step projects `running`); loop 21's run "Presentation edit · audit-125-mued3z9u" still reads
+    waiting in connor's graph (never resolved or cancelled); the pod's Claude credentials went stale mid-pass
+    (`model-failed: claude is not authenticated`) and recovered on their own at 20:07.
 87. Pipeline hot lane loop pass, 2026-09-23 ~18:10–18:40 UTC (hourly; event-catalog + platform + gateway; Playwright's
     own chromium; checkpoint `scratchpad/state/activity.md`). **NFR #130 — MQ-only mode no longer darkens checkpoints,
     heartbeats, context patches and LLM token streams.** One lane list, in event-catalog 0.8.0 (`fe5efd6b`, tag
