@@ -1579,6 +1579,32 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+85. Activity node-pane loop pass, 2026-09-23 ~17:10–17:30 UTC (hourly; library + host only, gateway and platform-api
+    untouched; Playwright's own chromium; checkpoint `scratchpad/state/activity.md`). **(1) NFR #127 — the Active Now
+    split no longer scrolls the page** (ui-components `8ea6a3a8` 2.384.3, host pin in this commit). Cause, measured with
+    a probe that lists every box below `innerHeight` that no clipping ancestor contains: exactly one element, the read
+    receipts' visually-hidden reader list (" by Connor Hoehn", `VISUALLY_HIDDEN_STYLE` = `position: absolute`, 1 px
+    tall). The transcript scroller `chat-panel-messages` was not positioned, so the span's containing block was the
+    `relative` wrapper OUTSIDE the scroller: it escaped the scroller's clip and sat at its unscrolled static position —
+    y=967 at 1640×960 (the 8 px spill) and y=999 at 1280×720 (the "1,000 px floor"). No min-height floor, no margin, and
+    not the DM rail (it clips its own overflow; item 84's reading was wrong). Fix at the layer that owns the scroll:
+    the scroller is `relative`, the containing block for everything absolutely positioned in the transcript; one
+    ChatPanel test pins that the hidden span's nearest positioned ancestor is the scroller (fails without the class;
+    212 ChatPanel tests pass). Pin procedure: newest library SHA = mine, `grep` after install = `8ea6a3a8`, shasum of
+    `dist/ConversationSurface-DtEVbQ-F.js` installed = worktree (`77783474…`), `tilt trigger frontend-dev` (deployed
+    17:18:27Z), served chunk contains `relative scrollbar-none overflow-y-auto` (1). Before → after, `scrollHeight` vs
+    `innerHeight`: 1640×960 968 → **960**, 1280×720 1000 → **720**, light and dark. **(2) Visual audit**
+    (`visual-audit.mjs --surfaces active-now-split,social-activity --run activity-127`, `4f64…/scratchpad/visual-audit/
+    activity-127/`, contact sheet and the 1280×720 split READ): **0 FAIL**, page-scroll 8/8 PASS; the chat column and
+    the panel scroll internally, composer on the bottom edge, node pane and "Reference in chat" inside the viewport at
+    1280×720. **(3) No hand-rolling re-measure** (frontend/src `.tsx`, tests and comment lines excluded, multi-line tags
+    counted this time): bare `<button>`/`<select>`/`<textarea>`/`<style>` **0/0/0/0**, `<input>` **1** — the hidden
+    `type="file"` import trigger on the Pipelines directory (`PipelinesPage.tsx:704`, since `acdaecb0`, outside the
+    Active Now scope; item 84's regex missed it because the tag opens on its own line — candidate for the library's
+    `FileUploadDrop` `inputProps` or a small `FilePickerTrigger`, owned by the Pipelines stream); `style=` **23**, all
+    custom-property vars (cursor, selection, presence, board/percent/position vars) or a named vars object. Active Now
+    scope: 0 new files, 0 hand-rolled.
+
 84. Activity node-pane loop pass, 2026-09-23 ~16:20–16:55 UTC (hourly; platform + host; Playwright's own chromium;
     checkpoint `scratchpad/state/activity.md`). **(1) NFR #124 — run controls reach the replica that holds the run
     from any replica** (platform `aac8dd9`; its message and code comments say #120, a number the strip-badge row took first). Before: `POST /:runId/cancel` and `…/breakpoint/:stepId/resolve` on the
