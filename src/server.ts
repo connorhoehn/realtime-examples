@@ -260,6 +260,7 @@ class DistributedWebSocketServer {
     dynamoClient: any;
     pipelineEventSource: any;
     pipelineBridge: any;
+    _pipelineRunMetaKv: any = null;
     _pipelineRelayStop: any;
     _captionRelayStop: any;
     _pipelineEventBusSubscriber: any;
@@ -817,6 +818,51 @@ class DistributedWebSocketServer {
                 return false;
             }
         }
+    }
+
+    /**
+     * NFR #141/#142/#140: the run → owner map goes to the cache Redis
+     * (REDIS_CACHE_URL, else the main Redis) so every replica — one that
+     * booted mid-run included — routes a run's viewer and approval copies,
+     * and `pipeline:run:<id>` subscribes are authorized (owner, a reader of
+     * the run's document via platform-api, an observer).
+     */
+    _wirePipelineRunAccess(pipelineService: any, bridge: any): void {
+        // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+        const { RunMetaStore, RunChannelAuthorizer, setRunChannelAuthorizer } = require('./pipeline-bridge/run-access') as typeof import('./pipeline-bridge/run-access');
+        const url = (process.env.REDIS_CACHE_URL || process.env.REDIS_URL || '').trim();
+        let kv: any = null;
+        if (url && process.env.PIPELINE_RUN_META_REDIS !== 'false') {
+            try {
+                kv = redis.createClient({
+                    url,
+                    socket: { reconnectStrategy: (retries: number) => Math.min(250 * 2 ** retries, 10_000) },
+                });
+                let lastWarn = 0;
+                kv.on('error', (err: Error) => {
+                    if (Date.now() - lastWarn < 30_000) return;
+                    lastWarn = Date.now();
+                    this.logger.warn('[pipeline] run-meta cache Redis error; owners read as local-only', { error: err.message });
+                });
+                kv.connect().catch((err: Error) => {
+                    this.logger.warn('[pipeline] run-meta cache Redis connect failed', { error: err.message });
+                });
+                this._pipelineRunMetaKv = kv;
+            } catch (err: any) {
+                this.logger.warn('[pipeline] run-meta cache Redis unavailable', { error: err?.message });
+                kv = null;
+            }
+        }
+        const store = new RunMetaStore(kv);
+        bridge.runMeta = store;
+        const module = pipelineService.pipelineModule;
+        const platform = module && typeof module.authorizeRunAccess === 'function'
+            ? { authorize: (body: any) => module.authorizeRunAccess(body) }
+            : null;
+        const authorizer = new RunChannelAuthorizer(store, platform, kv);
+        pipelineService.runAccess = authorizer;
+        setRunChannelAuthorizer(authorizer);
+        this.logger.info(`✅ Pipeline run access wired (owner map: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
     }
 
     async initializeServices(): Promise<void> {
@@ -2212,6 +2258,7 @@ class DistributedWebSocketServer {
             logger: this.logger,
         });
         this.pipelineBridge.start();
+        this._wirePipelineRunAccess(pipelineService, this.pipelineBridge);
         // NFR #63: with the fan-out every replica hears every MQ event.
         if (mqFanout) this.pipelineBridge.setDeliveryScope('local');
 
@@ -4757,6 +4804,9 @@ class DistributedWebSocketServer {
             } catch (err: any) {
                 this.logger.warn('Error stopping pipeline bridge:', err.message);
             }
+        }
+        if (this._pipelineRunMetaKv) {
+            try { await this._pipelineRunMetaKv.quit(); } catch (_e) { /* already closed */ }
         }
 
         for (const [, { ws }] of this.connections) {

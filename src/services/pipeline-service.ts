@@ -33,6 +33,14 @@ import { withSpan, injectTraceparent } from 'distributed-core';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
 import { PIPELINE_ALL_CHANNEL, mayObservePipelineFirehose, pipelineViewerChannel } from '../pipeline-bridge/pipeline-scope';
+import {
+  PIPELINE_APPROVALS_CHANNEL,
+  RUN_CHANNEL_PREFIX,
+  approvalsRoleChannel,
+  approvalsViewerChannel,
+  type RunChannelAuthorizer,
+} from '../pipeline-bridge/run-access';
+import { ErrorCodes } from '../utils/error-codes';
 
 // Phase 50 — real Prometheus counters per pipeline operation (replaces the
 // previous "synthetic / pre-registered but never incremented" state). Loaded
@@ -98,6 +106,10 @@ class PipelineService {
   cancelHandler: any;
   resolveApprovalHandler: any;
   pipelineModule: any;
+  /** NFR #142: subscribe-time check for `pipeline:run:<id>`; null keeps the old open behaviour (unit harnesses). */
+  runAccess: RunChannelAuthorizer | null = null;
+  /** NFR #142: run subscribes waiting for a run nobody knows yet to start: runId → clientId → request. */
+  _heldRunSubs: Map<string, Map<string, { data: { channel: string }; exp: number }>> = new Map();
   // Phase 52 — append-only audit log for trigger / approval / cancel.
   auditLog: AuditLog | null;
   // Phase 52 — pluggable predicate that authorizes approval resolutions.
@@ -306,10 +318,110 @@ class PipelineService {
    * directly continue to work.
    */
   async handleSubscribe(clientId: string, data: { channel: string }): Promise<void> {
-    if (data?.channel === PIPELINE_ALL_CHANNEL && !this._mayObserveAll(clientId)) {
+    const channel = data?.channel;
+    if (channel === PIPELINE_ALL_CHANNEL && !this._mayObserveAll(clientId)) {
       return this._subscribeViewerScope(clientId);
     }
+    if (channel === PIPELINE_APPROVALS_CHANNEL && !this._mayObserveAll(clientId)) {
+      return this._subscribeApprovalsScope(clientId);
+    }
+    if (typeof channel === 'string' && channel.startsWith(RUN_CHANNEL_PREFIX) && this.runAccess) {
+      const decision = await this.runAccess.authorize(this._userContext(clientId), channel);
+      if (decision.decision === 'deny') return this._refuseChannel(clientId, channel, decision.reason);
+      if (decision.decision === 'pending') return this._holdRunSubscription(decision.runId, clientId, data);
+    }
     return this.router.handleSubscribe(clientId, data);
+  }
+
+  _userContext(clientId: string): any {
+    try {
+      return this.messageRouter?.getClientData?.(clientId)?.userContext ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** NFR #142: the gateway's authz refusal frame (AUTHZ_CHANNEL_DENIED), naming the channel. */
+  _refuseChannel(clientId: string, channel: string, reason: string): void {
+    this.logger.warn?.('[pipeline] subscribe refused', { clientId, channel, reason });
+    if (this.metricsCollector?.recordMetric) this.metricsCollector.recordMetric('AuthorizationDenials', 1);
+    this.sendToClient(clientId, {
+      type: 'error',
+      service: 'pipeline',
+      code: ErrorCodes.AUTHZ_CHANNEL_DENIED,
+      message: reason,
+      channel,
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * NFR #142: a run no replica or the platform knows yet — the client
+   * subscribed before the run's start reached us, or holds an id that never
+   * runs. Nothing is delivered for it; the subscribe is decided when the
+   * run's start names its owner (the bridge calls `releaseHeldRunSubscriptions`),
+   * or dropped after ten minutes.
+   */
+  _holdRunSubscription(runId: string, clientId: string, data: { channel: string }): void {
+    const now = Date.now();
+    if (this._heldRunSubs.size > 5_000) {
+      for (const [id, held] of this._heldRunSubs) {
+        for (const [c, h] of held) if (h.exp <= now) held.delete(c);
+        if (held.size === 0) this._heldRunSubs.delete(id);
+      }
+      if (this._heldRunSubs.size > 5_000) return this._refuseChannel(clientId, data.channel, 'too many pipeline subscriptions waiting');
+    }
+    const held = this._heldRunSubs.get(runId) ?? new Map();
+    held.set(clientId, { data, exp: now + 10 * 60_000 });
+    this._heldRunSubs.set(runId, held);
+  }
+
+  hasHeldRunSubscriptions(runId: string): boolean {
+    return this._heldRunSubs.has(runId);
+  }
+
+  async releaseHeldRunSubscriptions(runId: string): Promise<void> {
+    const held = this._heldRunSubs.get(runId);
+    if (!held) return;
+    this._heldRunSubs.delete(runId);
+    const now = Date.now();
+    for (const [clientId, { data, exp }] of held) {
+      if (exp <= now) continue;
+      try {
+        await this.handleSubscribe(clientId, data);
+      } catch (err: any) {
+        this.logger.warn?.('[pipeline] held run subscribe failed', { clientId, runId, error: err?.message });
+      }
+    }
+  }
+
+  /** NFR #140: the approval channels an ordinary client gets for `pipeline:approvals`: its own, and its roles'. */
+  _approvalScopeChannels(clientId: string): string[] {
+    const ctx = this._userContext(clientId);
+    const userId = typeof ctx?.userId === 'string' && ctx.userId ? ctx.userId : null;
+    if (!userId) return [];
+    const roles = Array.isArray(ctx?.roles) ? ctx.roles.filter((r: unknown) => typeof r === 'string' && r) : [];
+    return [approvalsViewerChannel(userId), ...roles.map((r: string) => approvalsRoleChannel(r))];
+  }
+
+  async _subscribeApprovalsScope(clientId: string): Promise<void> {
+    const channels = this._approvalScopeChannels(clientId);
+    if (channels.length === 0) {
+      this.sendError(clientId, 'pipeline:approvals needs a signed-in user');
+      return;
+    }
+    for (const channel of channels) {
+      const ok = await this.messageRouter.subscribeToChannel(clientId, channel);
+      if (ok === false) continue;
+      this.router.clientChannels.addSubscription(clientId, channel);
+    }
+    this.sendToClient(clientId, {
+      type: 'pipeline',
+      action: 'subscribed',
+      channel: PIPELINE_APPROVALS_CHANNEL,
+      scope: 'viewer',
+      timestamp: new Date().toISOString(),
+    });
   }
 
   /**
@@ -356,6 +468,28 @@ class PipelineService {
    * Thin pass-through to the composed router.
    */
   async handleUnsubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    if (typeof data?.channel === 'string' && data.channel.startsWith(RUN_CHANNEL_PREFIX)) {
+      const runId = data.channel.slice(RUN_CHANNEL_PREFIX.length);
+      const held = this._heldRunSubs.get(runId);
+      if (held?.delete(clientId) && held.size === 0) this._heldRunSubs.delete(runId);
+    }
+    if (data?.channel === PIPELINE_APPROVALS_CHANNEL) {
+      const mine = this._approvalScopeChannels(clientId).filter((c) => this.router.clientChannels.get?.(clientId)?.has?.(c));
+      if (mine.length > 0) {
+        for (const channel of mine) {
+          await this.messageRouter.unsubscribeFromChannel(clientId, channel);
+          this.router.clientChannels.removeSubscription(clientId, channel);
+        }
+        this.sendToClient(clientId, {
+          type: 'pipeline',
+          action: 'unsubscribed',
+          channel: PIPELINE_APPROVALS_CHANNEL,
+          scope: 'viewer',
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+    }
     if (data?.channel === PIPELINE_ALL_CHANNEL) {
       const userId = this._resolveUserId(clientId);
       const viewer = userId ? pipelineViewerChannel(userId) : null;
@@ -1067,6 +1201,9 @@ class PipelineService {
    * Thin pass-through to the composed PipelineWsRouter.
    */
   async handleDisconnect(clientId: string): Promise<void> {
+    for (const [runId, held] of this._heldRunSubs) {
+      if (held.delete(clientId) && held.size === 0) this._heldRunSubs.delete(runId);
+    }
     return this.router.handleDisconnect(clientId);
   }
 

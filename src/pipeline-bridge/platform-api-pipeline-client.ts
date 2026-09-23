@@ -196,6 +196,40 @@ export class PlatformApiPipelineClient {
   }
 
   // --------------------------------------------------------------------------
+  // authorizeRunAccess — POST /internal/pipeline-access/authorize (NFR #142)
+  // --------------------------------------------------------------------------
+
+  /**
+   * May this user subscribe to a run's channel? The run's owner, or a reader
+   * of its document under platform's `document:read` policy. Service-signed;
+   * a timeout or an error is thrown, and the caller refuses.
+   */
+  async authorizeRunAccess(body: {
+    organizationId: string;
+    userId: string;
+    runId?: string;
+    documentId?: string;
+  }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string }> {
+    const resp = await this.fetchImpl(`${this.baseUrl}/internal/pipeline-access/authorize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(body) },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!resp.ok) {
+      const errBody = await resp.text().catch(() => '');
+      throw new Error(`[platform-api-pipeline-client] authorizeRunAccess failed HTTP ${resp.status}: ${errBody}`);
+    }
+    const out = (await resp.json()) as any;
+    return {
+      allow: out?.allow === true,
+      ...(typeof out?.ownerId === 'string' && out.ownerId ? { ownerId: out.ownerId } : {}),
+      ...(typeof out?.documentId === 'string' && out.documentId ? { documentId: out.documentId } : {}),
+      ...(typeof out?.reason === 'string' ? { reason: out.reason } : {}),
+    };
+  }
+
+  // --------------------------------------------------------------------------
   // getRun — GET /api/pipelines/_/runs/:runId
   // --------------------------------------------------------------------------
 

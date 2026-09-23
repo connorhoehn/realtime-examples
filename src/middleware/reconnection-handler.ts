@@ -4,6 +4,7 @@ import * as crypto from 'crypto';
 import * as promMetrics from '../observability/metrics';
 import * as http from 'http';
 import { enforceChannelPermission } from '../realtime-fanout/authz-interceptor';
+import { preauthorizePipelineChannel } from '../pipeline-bridge/run-access';
 import { ErrorCodes } from '../utils/error-codes';
 
 interface ReconnectionResult {
@@ -139,6 +140,14 @@ async function restoreSubscriptions(
             // Closes the "revoked access survives a reconnect" gap: restore
             // used to skip authz entirely and just replay whatever the
             // session had recorded.
+            // NFR #142: a run channel's decision is asynchronous (owner from
+            // the shared run map, a document reader from the platform); make
+            // it first so the synchronous check below sees it.
+            if (channel.startsWith('pipeline:run:')) {
+                let ctx: any = null;
+                try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+                await preauthorizePipelineChannel(ctx, channel);
+            }
             if (!enforceChannelPermission(authzService, clientId, channel)) {
                 deniedChannels.push(channel);
                 logger.warn('Refusing to restore channel on reconnect — permission denied', {

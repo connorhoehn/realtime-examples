@@ -18,8 +18,8 @@
  * event (Redis relay / MQ cluster fan-out) and sends the viewer copy through
  * the same MessageRouter channel path as `pipeline:all` did.
  *
- * Run channels (`pipeline:run:<id>`) are not touched: a page that shows
- * someone else's run subscribes to that run by id.
+ * Run channels (`pipeline:run:<id>`) are authorized on subscribe, and the
+ * owner map is shared through the cache Redis: see run-access.ts (#141/#142).
  */
 
 export const PIPELINE_ALL_CHANNEL = 'pipeline:all';

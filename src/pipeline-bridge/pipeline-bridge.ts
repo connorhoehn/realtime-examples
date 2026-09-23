@@ -3,7 +3,8 @@ import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from 
 import { trace, context, SpanStatusCode } from '@opentelemetry/api';
 import { RecentEventIds } from './event-dedupe';
 import { PIPELINE_LOCAL_DELIVERY } from '../pipeline-relay';
-import { RunOwnerIndex, pipelineViewerChannel, PIPELINE_ALL_CHANNEL } from './pipeline-scope';
+import { pipelineViewerChannel, PIPELINE_ALL_CHANNEL } from './pipeline-scope';
+import { RunMetaStore, ownerOfEvent, approvalAudience, approvalsViewerChannel, approvalsRoleChannel, PIPELINE_APPROVALS_CHANNEL, type RunMeta } from './run-access';
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -220,8 +221,15 @@ class PipelineBridge {
   _boundHandler: (evt: any) => void;
   _lastEventAt: number | null;
   _recentEventIds: RecentEventIds;
-  /** NFR #138: run id → who started it, for the viewer copy of each event. */
-  runOwners: RunOwnerIndex = new RunOwnerIndex();
+  /**
+   * NFR #138/#141: run id → who started it (and its document and approvers),
+   * for the viewer and approval copies of each event. Local-only until the
+   * server hands it the cache Redis (`setRunMetaStore`), after which a replica
+   * that missed a run's start reads its owner back from there.
+   */
+  runMeta: RunMetaStore = new RunMetaStore();
+  /** Per-run ordered delivery while an owner lookup or a held subscribe is in flight. */
+  _runChains: Map<string, Promise<void>> = new Map();
   duplicatesDropped: number;
   /**
    * NFR #58: where this replica delivers a frame. 'cluster' (default) sends
@@ -427,6 +435,33 @@ class PipelineBridge {
 
     const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt, ...(evt.eventId ? { eventId: evt.eventId } : {}) };
 
+    const learned = runId ? this.runMeta.observe(eventType, safePayload) : null;
+    const service = this.pipelineService as any;
+    const releasesHeld = !!learned?.ownerId && typeof service?.hasHeldRunSubscriptions === 'function' && service.hasHeldRunSubscriptions(runId);
+    const needsLookup = !!runId && this.runMeta.shared && !this.runMeta.getLocal(runId) && !ownerOfEvent(null, safePayload);
+    if (runId && (this._runChains.has(runId) || releasesHeld || needsLookup)) {
+      // NFR #141/#142: keep this run's frames in order behind a shared-owner
+      // read or the release of subscribes that waited for the run to start.
+      this._chainRun(runId, async () => {
+        const meta = await this.runMeta.get(runId);
+        if (releasesHeld) await service.releaseHeldRunSubscriptions(runId);
+        this._fanOut(runId, eventType, safePayload, envelope, scope, meta);
+      });
+      return;
+    }
+    this._fanOut(runId, eventType, safePayload, envelope, scope, runId ? this.runMeta.getLocal(runId) ?? null : null);
+  }
+
+  _chainRun(runId: string, work: () => Promise<void>): void {
+    const prev = this._runChains.get(runId) ?? Promise.resolve();
+    const next = prev.then(work).catch((err: any) => {
+      this.logger.warn?.('[pipeline-bridge] ordered run delivery failed', { runId, error: err?.message || String(err) });
+    });
+    this._runChains.set(runId, next);
+    next.then(() => { if (this._runChains.get(runId) === next) this._runChains.delete(runId); });
+  }
+
+  _fanOut(runId: string | undefined, eventType: string, safePayload: any, envelope: any, scope: 'cluster' | 'local', meta: RunMeta | null): void {
     if (runId) {
       this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope, scope);
     }
@@ -434,14 +469,22 @@ class PipelineBridge {
     // Observers only (NFR #138); ordinary clients get the viewer copy below.
     this._emit(PIPELINE_ALL_CHANNEL, eventType, safePayload, envelope, scope);
 
-    this.runOwners.observe(eventType, safePayload);
-    const owner = this.runOwners.ownerOf(safePayload);
+    const owner = ownerOfEvent(meta, safePayload);
     if (owner) {
       this._emit(pipelineViewerChannel(owner), eventType, safePayload, envelope, scope, PIPELINE_ALL_CHANNEL);
     }
 
     if (eventType.startsWith('pipeline.approval.')) {
-      this._emit('pipeline:approvals', eventType, safePayload, envelope, scope);
+      // Observers only (NFR #140); the approvers and the run's owner get a
+      // viewer copy, role approvers one on their role's channel.
+      this._emit(PIPELINE_APPROVALS_CHANNEL, eventType, safePayload, envelope, scope);
+      const audience = approvalAudience(meta, safePayload);
+      for (const user of audience.users) {
+        this._emit(approvalsViewerChannel(user), eventType, safePayload, envelope, scope, PIPELINE_APPROVALS_CHANNEL);
+      }
+      for (const role of audience.roles) {
+        this._emit(approvalsRoleChannel(role), eventType, safePayload, envelope, scope, PIPELINE_APPROVALS_CHANNEL);
+      }
     }
   }
 
