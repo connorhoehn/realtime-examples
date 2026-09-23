@@ -22,6 +22,12 @@ import {
   useState,
 } from 'react';
 import { Navigate, useParams } from 'react-router';
+import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
+import {
+  EMPTY_PIPELINE_PRESENCE,
+  PipelinePresenceSource,
+  type PipelineEditorViewer,
+} from './hooks/usePipelinePresence';
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
@@ -34,6 +40,7 @@ import {
   Inline,
   Input,
   Modal,
+  PresenceAvatars,
   SectionLabel,
   Stack,
   StatusPill,
@@ -388,6 +395,10 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
   const { toast } = useToast();
+  // Who else has this pipeline open (gateway presence on `pipeline:<id>`,
+  // `hooks/usePipelinePresence.ts`); mounted only where a gateway exists.
+  const gateway = useGatewayOptional();
+  const [editors, setEditors] = useState<PipelineEditorViewer[]>(EMPTY_PIPELINE_PRESENCE);
 
   const {
     definition,
@@ -1356,6 +1367,13 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
             </InlineMenu>
           ) : null}
         </div>
+
+        {gateway ? <PipelinePresenceSource pipelineId={pipelineId} onChange={setEditors} /> : null}
+        {editors.length > 0 && (
+          <span data-testid="pipeline-editor-presence" title={editors.map((e) => e.name).join(', ')}>
+            <PresenceAvatars users={editors} maxVisible={4} size={24} />
+          </span>
+        )}
 
         {/* ── Run status indicator ──────────────────────────── */}
         {toolbarRunStatus.variant !== 'none' && (

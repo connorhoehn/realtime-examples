@@ -7,7 +7,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, within, act } from '@testing-library/react';
 import { MemoryRouter, Routes, Route, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
-import type { PipelineCatalogEntry } from '@connorhoehn/realtime-modules/client';
+import type { PipelineCatalogEntry, PresenceEntry } from '@connorhoehn/realtime-modules/client';
 
 // ─── Mocks (before the imports that use them) ────────────────────────────────
 
@@ -39,10 +39,17 @@ const catalogState: { entries: PipelineCatalogEntry[]; loading: boolean; error?:
   entries: [],
   loading: false,
 };
+// Presence: no gateway by default (the page mounts no presence source); a test
+// sets a gateway and a hub roster to show who has a row open in the editor.
+const presenceState: { gateway: { clientId: string } | null; roster: PresenceEntry[] } = { gateway: null, roster: [] };
+
 vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@connorhoehn/realtime-modules/client')>();
   return {
     ...actual,
+    useGatewayOptional: () => presenceState.gateway,
+    useGateway: () => presenceState.gateway,
+    usePresence: () => ({ roster: presenceState.roster, setStatus: () => undefined, updateMetadata: () => undefined }),
     usePipelineCatalog: () => ({
       entries: catalogState.entries,
       summaries: catalogState.entries.map(actual.summarize),
@@ -98,6 +105,8 @@ beforeEach(() => {
   catalogState.entries = CATALOG_ENTRIES;
   catalogState.loading = false;
   catalogState.error = undefined;
+  presenceState.gateway = null;
+  presenceState.roster = [];
   navigateSpy.mockClear();
   triggerRunSpy.mockClear();
   refreshSpy.mockClear();
@@ -332,5 +341,30 @@ describe('URL state', () => {
     expect(location()).toBe('/pipelines?status=');
     fireEvent.click(screen.getByTestId('pipelines-filter-status-archived'));
     expect(location()).toBe('/pipelines');
+  });
+});
+
+// ─── Presence (who has a row open in the editor) ────────────────────────────
+
+describe('presence', () => {
+  const frankOn = (pipelineId: string): PresenceEntry => ({
+    clientId: 'f-1', status: 'online', nodeId: 'n2', channels: ['pipelines'],
+    timestamp: '2026-09-23T00:00:00Z', lastSeen: '2026-09-23T00:00:00Z', lastHeartbeat: 0,
+    metadata: { userId: 'u-frank', displayName: 'Frank Davis', pipelineEditing: { pipelineId } },
+  });
+
+  test('without a gateway no row shows presence', () => {
+    presenceState.roster = [frankOn(CATALOG_ENTRIES[0].id)];
+    renderPage();
+    expect(screen.queryByTestId(`pipelines-list-presence-${CATALOG_ENTRIES[0].id}`)).toBeNull();
+  });
+
+  test('with a gateway, the row Frank has open in the editor carries his avatar and no other row does', () => {
+    presenceState.gateway = { clientId: 'me-1' };
+    presenceState.roster = [frankOn(CATALOG_ENTRIES[0].id)];
+    renderPage();
+    const stack = screen.getByTestId(`pipelines-list-presence-${CATALOG_ENTRIES[0].id}`);
+    expect(within(stack).getAllByTitle(/Frank Davis/).length).toBeGreaterThan(0);
+    expect(screen.queryByTestId(`pipelines-list-presence-${CATALOG_ENTRIES[1].id}`)).toBeNull();
   });
 });

@@ -32,10 +32,11 @@ import {
   type PipelinesGroupBy,
   type PipelinesListEntry,
 } from '@connorhoehn/ui-components/pipelines';
-import { FilterChip, SectionLabel, Modal, Button, Stack, Inline } from '@connorhoehn/ui-components/shared';
+import { FilterChip, SectionLabel, Modal, Button, Stack, Inline, PresenceAvatars } from '@connorhoehn/ui-components/shared';
 import { useToast, type DropdownMenuSection } from '@connorhoehn/ui-components';
 import {
   usePipelineCatalog,
+  useGatewayOptional,
   KIND_LABEL,
   PIPELINE_KIND_ORDER,
   ORIGIN_KINDS,
@@ -49,6 +50,11 @@ import {
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useWebSocketContextOptional } from '../../contexts/WebSocketContext';
+import {
+  EMPTY_DIRECTORY_PRESENCE,
+  PipelinesDirectoryPresenceSource,
+  type PipelinesDirectoryPresence,
+} from './hooks/usePipelinePresence';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { isRateLimited } from '../../api/rateLimitGate';
 import type { PipelineDefinition } from '../../types/pipeline';
@@ -299,6 +305,18 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
     });
   }, [catalog.entries, statusFilter, kindFilter, originFilter, failuresOnly]);
   const listEntries = useMemo(() => entries.map(toListEntry), [entries]);
+  // Who has a row open in the editor: one hub subscription (`pipelines`), grouped
+  // by pipeline (`hooks/usePipelinePresence.ts`), only where a gateway exists.
+  const gateway = useGatewayOptional();
+  const [rowPresence, setRowPresence] = useState<PipelinesDirectoryPresence>(EMPTY_DIRECTORY_PRESENCE);
+  const rowTrailing = useCallback((entry: PipelinesListEntry) => {
+    const editors = rowPresence[entry.id];
+    return editors && editors.length > 0 ? (
+      <span data-testid={`pipelines-list-presence-${entry.id}`}>
+        <PresenceAvatars users={editors} maxVisible={3} size={22} />
+      </span>
+    ) : null;
+  }, [rowPresence]);
   const byId = useMemo(() => new Map(catalog.entries.map((e) => [e.id, e])), [catalog.entries]);
 
   // ── Modals ───────────────────────────────────────────────────────────────
@@ -676,9 +694,11 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
         onRun={handleRun}
         onViewRun={handleViewRun}
         rowMenu={rowMenu}
+        rowTrailing={rowTrailing}
         storageKey="pipelines-list"
         footer={composer}
       />
+      {gateway ? <PipelinesDirectoryPresenceSource onChange={setRowPresence} /> : null}
 
       {/* Import JSON — the header menu's item clicks this. */}
       <input
