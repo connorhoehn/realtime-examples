@@ -71,8 +71,9 @@ backlog priorities.
 
 ## Dependencies (pinned)
 
-- **`distributed-core`** — `#edcf6912…` = **v0.41.0**, the convergence
-  release all consumers pin (2026-08-16 sweep). Sibling checkout at
+- **`distributed-core`** — `#52d1bb77…` = **v0.45.5** (root package.json;
+  checked 2026-09-22 — the 2026-08-16 sweep pinned v0.41.0 `#edcf6912…`, since
+  moved; the sibling checkout is ahead at v0.46.1). Sibling checkout at
   `../distributed-core` for source inspection only — not used as a
   file pin. Prefer SHA pins over tag-pins (see memory:
   npm-tag-resolution-bug + feedback_avoid_tag_pins_when_tag_not_cut).
