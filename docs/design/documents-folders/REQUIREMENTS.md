@@ -88,3 +88,84 @@ honest empty state.
 - Seed: `scripts/seed-documents-folders.mjs` creates the mockup's folders (Sprint planning › Meetings, Release
   assets; Auth migration; Audit Renderers; Research) and files the existing seeded documents into them, idempotent,
   touching only `audit-`/seed documents.
+
+## R1 as built (2026-09-23)
+
+Gateway `2acce49a`, realtime-modules 0.91.0 `5131cf4b` (the frontend is not re-pinned yet).
+
+**Store.** New table `crdt-document-folders` (pk `orgId` S, sk `itemId` S; no GSI), owned by the document
+metadata store: `DdbMetadataStore.folders` (`src/realtime-fanout/crdt/adapters/DdbDocumentFolders.ts`), same DynamoDB
+client as `crdt-documents`. Items: `folder#<id>` = the folder record (`folderId, name, parentFolderId?, position,
+createdBy, createdAt, updatedAt, version, lastRequestId`); `doc#<documentId>` = the document's placement
+(`folderId?` — absent means Unfiled, `position, version, updatedAt, updatedBy, lastRequestId`). One Query on the org
+partition returns the tree and every placement. Deviation from R1.1's wording, on purpose: `folderId` is not an
+attribute on the `crdt-documents` row, because realtime-modules' `handleUpdateDocumentMeta` rewrites that row whole
+(PutItem) on every rename/retype/tree move — a `folderId` there would be erased by the next rename — and platform-api
+scans that table. `parentId` (page-under-page) is unchanged. In the manifest (`infra/dynamodb-schemas.json`) and both
+`init-dynamodb.sh` copies; Tilt's `dynamodb-setup` creates it. Backfill (R1.4): no placement = Unfiled; nothing migrated.
+
+**Writes (R1.2).** Every write is conditional on `version` (moves: the placement version the caller saw, 0 = never
+filed). A stale write returns `conflict` with the current record. A retry of a write that landed hits the same
+condition, finds its own `lastRequestId` and is answered as a replay — on any replica; the service also keeps a 10-min
+in-memory reply cache per `org|user|requestId`. Folder ids are `fld_` + sha256(org|user|requestId), so a retried create
+lands on the same item. Delete is empty-folders-only (no child folders, no existing documents).
+
+**Socket API** — service `document-folders` (`src/realtime-fanout/document-folders/DocumentFolderService.ts`):
+
+| action | body | answer |
+|---|---|---|
+| `subscribe` | `requestId?` | joins `doc-folders:<orgId>`, then `document-folders:list` |
+| `list` | `requestId?` | `{type:'document-folders:list', requestId, orgId, channel, folders:[{id,name,parentFolderId,position,createdBy,createdAt,updatedAt,version,count,directCount}], documents:[{documentId,folderId,position,version}], unfiledCount, totalCount}` |
+| `createFolder` | `requestId, name, parentFolderId?, position?` | `document-folders:result {ok, folder}` |
+| `renameFolder` | `requestId, folderId, name, expectedVersion` | `{ok, folder}` |
+| `moveFolder` | `requestId, folderId, parentFolderId, position?, expectedVersion` | `{ok, folder}` (cycle → `invalid`) |
+| `deleteFolder` | `requestId, folderId, expectedVersion` | `{ok, folderId}` (`not_empty`) |
+| `moveDocuments` | `requestId, moves:[{documentId, folderId\|null, position?, expectedVersion?}]` (≤100) | `{ok, placements, results:[{documentId, ok, placement \| code, current}]}` |
+
+Failure: `{ok:false, code: conflict\|forbidden\|not_found\|not_empty\|invalid\|unauthenticated\|unavailable\|internal, message,
+current?}`. Reorder = `moveDocuments` / `moveFolder` with a new `position` (fractional between neighbours).
+
+**Access (R1.5).** Documents: the document policy's `read` on `doc:<id>` (`authorizeDocumentOperation`) decides
+visibility; moving needs `update` (edit rights). Folders: visible when a visible document is in it or under it, or the
+viewer created it (ancestors of a visible folder are shown); rename/move/delete need the folder visible. Org =
+`userContext.orgId` (`default` when absent). Document-grant (single-document) sessions cannot reach the service (the
+gateway refuses non-crdt services for them). Known gap: hub events go to every org subscriber, so a folder's name in a
+`folderUpserted` event can reach an org member who cannot see it; the hook hides it (not listed, not theirs, no
+visible documents), and the authoritative `list` never includes it.
+
+**Counts (R1.3).** Derived server-side on every list from the store, per viewer, including sub-folders (`count` =
+subtree, `directCount` = own). Between lists the hook re-derives them from placements kept current by events.
+
+**Events (R1.5).** On `doc-folders:<orgId>` (not owner-routed; router Redis fan-out), `type:'document-folders:event'`,
+`{channel, orgId, requestId, actorId, at, kind}` with `kind: folderUpserted {folder}` / `folderDeleted {folderId}` /
+`documentsMoved {moves:[{documentId, folderId, fromFolderId, position, version}]}`. The existing `crdt documentCreated /
+documentDeleted` broadcasts cover new/removed documents (new = Unfiled).
+
+**Two replicas (live, 2026-09-23).** Gateway scaled 1 → 2 → restored to 1; mover on pod `…-9g9fs`, watcher on pod
+`…-r5zrv` (separate port-forwards, distinct node ids): a move and its restore, three runs — cross-replica
+`documentsMoved` delivery 26.2 / 25.0, 31.4 / 33.1, 28.1 / 28.6 ms (ack 25–33 ms); all < 1 s. Concurrent move of the
+same document from both pods at the same version: pod A won, pod B got `conflict` with A's placement (version 8);
+restored. Harness: `scripts/dev/folders-two-replica-check.mjs`.
+
+**Hook** — `useDocumentFolders(opts?)` from `@connorhoehn/realtime-modules/client` (`src/client/documents/folders.ts`).
+Options `{transport?, sessionEpoch?, enabled?, currentUserId?, timeoutMs?}`. Returns `{folders, tree (nodes carry depth,
+children, documentIds), placements, folderOf(docId), pathOf(folderId), unfiled, unfiledCount, totalCount, loading,
+error, createFolder({name, parentFolderId?, position?}), renameFolder(id, name), moveFolder(id, parentId, position?),
+deleteFolder(id), moveDocuments(moves), moveDocument(docId, folderId, position?), refresh()}`; every mutation resolves
+to `{ok, requestId, code?, …}`. Subscribes once per session epoch, merges events by version, no polling; moves are
+optimistic (`pending`) and settle on the answer (a conflict shows the server's placement). Also exported:
+`positionBetween`, `deriveDocumentFolders`, `mergeDocumentFolderEvent`.
+
+**Seed.** `node scripts/seed-documents-folders.mjs [--owner dev-connor] [--dry-run]` — through the service, idempotent
+(re-run: 6 folders reused, 22 already filed). Live result as dev-connor: Sprint planning 6 (Meetings 3 = Sprint review
+×3; Release assets 3 = Release plan ×3), Auth migration 4 (audit-nfr* decks), Audit Renderers 10, Research 2
+(audit-legacy-*), Unfiled 27, Documents 49. There is no "Planning sync transcript" document in the store today; the
+seed files one into Meetings when it exists.
+
+**Tests.** Gateway: `test/document-folder-service.test.ts` (nested counts, visibility, edit rights, concurrent move
+conflict, cross-replica replay, cycle/not-empty, 2-replica hub fan-out), `test/integration/ddb-document-folders.localstack.test.ts`
+(conditions against real DynamoDB Local: create replay/conflict, concurrent move — exactly one wins, versions, delete).
+realtime-modules: `test/client/documentFolders.test.tsx`.
+
+**Not done here (R2+):** the explorer still groups by type; wiring `useDocumentFolders` into `DocumentExplorer` needs the
+frontend pin bump and the ui-components tree work.
