@@ -18,7 +18,20 @@ const h = vi.hoisted(() => ({
 }));
 vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  RichChatComposer: (p: ComposerProps) => { h.props = p; return <div data-testid={p['data-testid']}>{p.submitLead}</div>; },
+  // The ⋯ "Page actions" menu (moreActions) as the library draws it: the
+  // trigger, then each item, pressable.
+  RichChatComposer: (p: ComposerProps) => {
+    h.props = p;
+    return (
+      <div data-testid={p['data-testid']}>
+        {p.submitLead}
+        {p.moreActions?.length ? <button type="button" data-testid={`${p['data-testid']}-more-actions-trigger`}>{p.moreActionsLabel}</button> : null}
+        {p.moreActions?.flatMap((section) => section.items).map((item) => (
+          <button key={item.label} type="button" data-testid={(item as { 'data-testid'?: string })['data-testid']} onClick={() => item.onSelect?.()}>{item.label}</button>
+        ))}
+      </div>
+    );
+  },
 }));
 vi.mock('../../../hooks/useChatAttachmentUpload', () => ({
   useChatAttachmentUpload: (channel: string | null) => { h.uploadChannel = channel; return { uploadAll: h.uploadAll, uploadOne: vi.fn() }; },
@@ -200,7 +213,7 @@ describe('DocumentComposerDock', () => {
     let finish: (v: { ok: true } | { ok: false; reason: string }) => void = () => {};
     const onMakeDeck = vi.fn(() => new Promise<{ ok: true } | { ok: false; reason: string }>((r) => { finish = r; }));
     render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" onMakeDeck={onMakeDeck} />);
-    fireEvent.click(screen.getByTestId('page-composer-actions'));
+    fireEvent.click(screen.getByTestId('page-composer-more-actions-trigger'));
     fireEvent.click(await screen.findByTestId('page-action-make-deck'));
     expect(onMakeDeck).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId('page-task-strip-phase').textContent).toBe('Drafting slides');

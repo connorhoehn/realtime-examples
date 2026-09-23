@@ -515,9 +515,10 @@ export function DocumentComposerDock({
           // the document it edits as a chip at the row's end, and the plain
           // themed surface — the console sky only while a run is in progress.
           modeControl="menu"
-          // The strip is the mockup's set (ui-components 2.382.0): B, I,
-          // link, bulleted list, `/ commands`; the rest under `?`.
-          toolbar="compact"
+          // The strip is the Folders mockup's set (ui-components 2.385.7):
+          // B, I, code, link, list, quote, attach, then Workflow ▾ and
+          // `/ commands`; the rest under `?`.
+          toolbar="editor"
           backdropTone={busy ? 'auto' : 'none'}
           references={contextChip ? [{ id: documentId, label: referenceLabel || documentTitle || `Untitled ${noun}` }] : []}
           {...(workflows ? {
@@ -545,20 +546,12 @@ export function DocumentComposerDock({
               ?? `Tell the agent what to change in “${clip(documentTitle || `this ${noun}`, 32)}”…`,
             terminal: '$ a line for a running agent loop',
           }}
-          submitLabel={workflowInDraft ? 'Prepare run' : EDITOR_SUBMIT_LABELS}
+          submitLabel={workflowInDraft ? 'Prepare run' : { ...EDITOR_SUBMIT_LABELS, agent: 'Send' }}
           commands={commands}
           allowAttachments={allowAttachments}
-          {...(actionSections.length > 0 ? {
-            submitLead: (
-              <DropdownMenu
-                trigger={<span className="text-xs font-medium">Page actions ▾</span>}
-                triggerLabel="Page actions"
-                triggerTestId="page-composer-actions"
-                align="end"
-                sections={actionSections}
-              />
-            ),
-          } : {})}
+          // Page actions stay one press away, in the ⋯ before Send (the
+          // mockup's strip ends in Send alone).
+          {...(actionSections.length > 0 ? { moreActions: actionSections, moreActionsLabel: 'Page actions' } : {})}
           data-testid="page-composer"
         />
       )}

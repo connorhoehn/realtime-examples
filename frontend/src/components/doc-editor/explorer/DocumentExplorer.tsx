@@ -145,6 +145,7 @@ import {
 import { WorkListColumn, useWorkColumn } from './WorkListColumn';
 import { ScopeHeaderBinding } from './ScopeHeaderBinding';
 import { workScopeFor } from './workListModel';
+import { usePeopleDirectory } from '../../../hooks/usePeopleDirectory';
 import { useRunDraftPanel } from './RunDraftPane';
 
 /** Ids the Views tree uses. Prefixed so a document id can never collide. */
@@ -697,8 +698,13 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   }, [quickView, recent, shared, query, leafContext]);
 
   // ---- Status (the Work column) --------------------------------------------
+  // Owners who are offline still have names: the people directory (the dev
+  // roster plus presence) is the base; the document list and live presence
+  // refine it.
+  const directory = usePeopleDirectory({ includeSelf: true });
   const people = useMemo(() => {
     const out: Record<string, { name: string; avatarUrl?: string }> = {};
+    for (const person of directory) out[person.userId] = { name: person.displayName, ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}) };
     for (const d of documents) if (d.createdBy && d.createdByName) out[d.createdBy] = { name: d.createdByName };
     for (const user of roster?.presenceUsers ?? []) {
       const id = user.metadata?.userId;
@@ -710,7 +716,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     }
     if (identity?.displayName) for (const id of viewerIds) out[id] = { ...out[id], name: identity.displayName };
     return out;
-  }, [documents, roster?.presenceUsers, identity?.displayName, viewerIds]);
+  }, [directory, documents, roster?.presenceUsers, identity?.displayName, viewerIds]);
   const workScope = useMemo(
     () => workScopeFor(documents, documentId, readPref(WORK_SCOPE_PREF)),
     [documents, documentId],
