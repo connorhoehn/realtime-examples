@@ -96,26 +96,48 @@ describe('DocWorkService', () => {
         expect(cluster.sent.map((s) => s.message.code)).toEqual(['AUTHZ_FORBIDDEN']);
     });
 
-    it('a parent scope checks the parent document; a type scope gets the org gate; bad targets are refused', async () => {
+    it('a parent scope checks the parent document; a type scope joins the connection org\'s channel; bad targets are refused', async () => {
         const cluster = makeCluster();
-        // The SKIP_AUTH dev identity (isAdmin) passes the org gate; a plain token without the channel does not.
-        const router = cluster.makeRouter('gw-a', { c1: { userContext: { userId: 'u1', channels: [], isAdmin: true } }, c2: { userContext: { userId: 'u2', channels: [], isAdmin: false } } });
+        const router = cluster.makeRouter('gw-a', {
+            c1: { userContext: { userId: 'u1', channels: [], isAdmin: false, orgId: 'org-a' } },
+            c2: { userContext: { userId: 'u2', channels: [], isAdmin: false, orgId: 'org-b' } },
+            c3: { userContext: { userId: 'u3', channels: [], isAdmin: true, orgId: null } },
+            c4: { userContext: { userId: 'u4', channels: [], isAdmin: false, orgId: 'bad:org' } },
+        });
         const svc = new DocWorkService({ messageRouter: router, logger, authorizeRead: allowAll });
         await svc.handleAction('c1', 'subscribe', { scopeId: DOC });
         expect(allowAll).toHaveBeenCalledWith('c1', DOC, expect.anything(), undefined);
-        await svc.handleAction('c1', 'subscribe', { scopeId: 'type:page' });
-        expect(allowAll).toHaveBeenCalledTimes(1);
-        expect([...router.members.keys()]).toEqual([`doc-work-scope:${DOC}`, 'doc-work-scope:type:page']);
-        cluster.sent.length = 0;
+        // The org comes from the connection, never the frame: a smuggled org is ignored.
+        await svc.handleAction('c1', 'subscribe', { scopeId: 'type:page', orgId: 'org-b', organizationId: 'org-b' });
         await svc.handleAction('c2', 'subscribe', { scopeId: 'type:page' });
-        expect(router.members.get('doc-work-scope:type:page')).toEqual(new Set(['c1']));
-        expect(cluster.sent.map((s) => s.message.code)).toEqual(['AUTHZ_CHANNEL_DENIED']);
+        expect(allowAll).toHaveBeenCalledTimes(1);
+        expect([...router.members.keys()]).toEqual([`doc-work-scope:${DOC}`, 'doc-work-scope:org-a:type:page', 'doc-work-scope:org-b:type:page']);
+        expect(cluster.sent.filter((s) => s.message.action === 'subscribed').map((s) => [s.clientId, s.message.channel, s.message.scopeId]))
+            .toEqual([['c1', `doc-work-scope:${DOC}`, DOC], ['c1', 'doc-work-scope:org-a:type:page', 'type:page'], ['c2', 'doc-work-scope:org-b:type:page', 'type:page']]);
+
+        // platform-api's org-scoped publish reaches only that org's subscriber.
+        cluster.sent.length = 0;
+        cluster.publish('doc-work-scope:org-a:type:page', 'doc:work_updated', { documentId: DOC, revision: 2 });
+        cluster.publish('doc-work-scope:type:page', 'doc:work_updated', { documentId: DOC, revision: 2 });
+        expect(cluster.sent.map((s) => [s.clientId, s.message.channel])).toEqual([['c1', 'doc-work-scope:org-a:type:page']]);
+
+        // An org-less connection (even an admin) or an org unusable in a channel name joins nothing.
+        cluster.sent.length = 0;
+        await svc.handleAction('c3', 'subscribe', { scopeId: 'type:page' });
+        await svc.handleAction('c4', 'subscribe', { scopeId: 'type:page' });
+        expect(cluster.sent.map((s) => s.message.code)).toEqual(['AUTHZ_CHANNEL_DENIED', 'AUTHZ_CHANNEL_DENIED']);
+        expect(router.members.size).toBe(3);
+
+        // Unsubscribe resolves the same org-qualified name.
+        await svc.handleAction('c1', 'unsubscribe', { scopeId: 'type:page' });
+        expect(router.members.get('doc-work-scope:org-a:type:page')?.size).toBe(0);
 
         cluster.sent.length = 0;
-        for (const bad of [{}, { documentId: 'a b' }, { scopeId: 'type:' }, { documentId: DOC, scopeId: DOC }, { documentId: 'x'.repeat(129) }]) {
+        for (const bad of [{}, { documentId: 'a b' }, { scopeId: 'type:' }, { documentId: DOC, scopeId: DOC }, { documentId: 'x'.repeat(129) },
+            { scopeId: 'org-b:type:page' }, { scopeId: 'a:b' }]) {
             await svc.handleAction('c1', 'subscribe', bad);
         }
-        expect(cluster.sent.map((s) => s.message.code)).toEqual(Array(5).fill('INVALID_CHANNEL_NAME'));
+        expect(cluster.sent.map((s) => s.message.code)).toEqual(Array(7).fill('INVALID_CHANNEL_NAME'));
         await svc.handleAction('c1', 'publish', { documentId: DOC });
         expect(cluster.sent.at(-1)?.message.message).toMatch(/Unknown doc-work action/);
     });
@@ -168,8 +190,9 @@ describe('the other doors', () => {
         const svc = new SubscribeService({ messageRouter: router, logger });
         await svc.handleAction('c1', 'subscribe', { channel: `doc-work:${DOC.slice(0, 30)}` });
         await svc.handleAction('c1', 'subscribe', { channel: 'doc-work-scope:type:page' });
+        await svc.handleAction('c1', 'subscribe', { channel: 'doc-work-scope:other-org:type:page' });
         expect(router.subscribeToChannel).not.toHaveBeenCalled();
-        expect(sent.map((m) => m.code)).toEqual(['AUTHZ_CHANNEL_DENIED', 'AUTHZ_CHANNEL_DENIED']);
+        expect(sent.map((m) => m.code)).toEqual(Array(3).fill('AUTHZ_CHANNEL_DENIED'));
     });
 
     it('the validator admits service doc-work', () => {
