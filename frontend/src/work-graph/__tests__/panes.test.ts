@@ -64,6 +64,15 @@ const pane = (target: ViewerWorkNode, extra: Partial<Parameters<typeof workActiv
   workActivityPaneDetail({ node: target, nodesById, edges, timezone: ZONE, ownedByViewer: false, ...extra });
 
 describe('per-kind detail panes', () => {
+  it('adds the deck\'s own heading to the subtitle when the server sends one (NFR #93)', () => {
+    const artifact = { mediaKind: 'presentation' as const, heading: 'Audit E2E', revisions: [] };
+    expect(pane(deck, { artifact: { revisions: [], mediaKind: 'presentation' }, authorized: { nodeId: 'deck', artifact } }).subtitle)
+      .toBe('Presentation · Titled “Audit E2E” · Shared with you');
+    // A heading that only restates the title (the server should not send it) still says nothing.
+    expect(pane(deck, { authorized: { nodeId: 'deck', artifact: { ...artifact, heading: 'sprint-review' } } }).subtitle)
+      .toBe('Document · Shared with you');
+  });
+
   it('names the kind and the sharing state in the subtitle, and Running for a live process', () => {
     expect(pane(deck).subtitle).toBe('Document · Shared with you');
     expect(pane(deck, { artifact: { revisions: [], mediaKind: 'presentation' } }).subtitle)

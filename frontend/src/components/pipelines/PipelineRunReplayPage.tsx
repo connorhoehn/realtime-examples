@@ -57,7 +57,7 @@ import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
-import { pipelineDisplayName, runRequesterLabel } from './runsUtils';
+import { mergeRunLevel, pipelineDisplayName, runRequesterLabel } from './runsUtils';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 // The run-detail step timeline lives in ui-components — this page composes it
 // rather than owning a copy. The local fork it replaced had drifted: it was
@@ -238,15 +238,11 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
       // survives because absent keys don't clobber.
       steps[sid] = merged;
     }
-    return {
-      ...fetched,
-      status: live.status,
-      currentStepIds: live.currentStepIds,
-      ...(live.completedAt ? { completedAt: live.completedAt } : {}),
-      ...(live.durationMs != null ? { durationMs: live.durationMs } : {}),
-      ...(live.error ? { error: live.error } : {}),
-      steps,
-    };
+    // Run-level status is monotonic too: the live side is seeded from the
+    // runs LIST on a reload, and a list row can still say "running" after the
+    // run record says completed — that stale row used to win, so the header
+    // read Running after every reload of a finished run.
+    return { ...fetched, ...mergeRunLevel(fetched, live), steps };
   }, [runs.runs, runId, fetchedRun]);
 
   usePipelineRunChannelSubscription(runId);

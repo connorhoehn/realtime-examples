@@ -184,3 +184,40 @@ export function runRequesterLabel(
   }
   return trigger.triggerType || 'manual';
 }
+
+const TERMINAL_RUN_STATUSES: ReadonlySet<string> = new Set(['completed', 'rejected', 'failed', 'cancelled']);
+
+/** A run that has finished: it never goes back to running on its own. */
+export function isTerminalRunStatus(status: string | undefined): boolean {
+  return status !== undefined && TERMINAL_RUN_STATUSES.has(status);
+}
+
+type RunLevel = Pick<PipelineRun, 'status' | 'currentStepIds' | 'completedAt' | 'durationMs' | 'error'>;
+
+/**
+ * The run-level fields of the run page, from its two sources: `fetched` (the
+ * server's run record) and `live` (the event-folded runs context, which on a
+ * reload is seeded from the runs LIST and can be stale). Finished wins: a
+ * stale "running" from either side never un-finishes a run. The one way back
+ * is a resume that happened after the recorded finish (resume-from-step).
+ */
+export function mergeRunLevel(fetched: PipelineRun, live: PipelineRun): RunLevel {
+  const fromLive: RunLevel = {
+    status: live.status,
+    currentStepIds: live.currentStepIds,
+    ...(live.completedAt ? { completedAt: live.completedAt } : fetched.completedAt ? { completedAt: fetched.completedAt } : {}),
+    ...(live.durationMs != null ? { durationMs: live.durationMs } : fetched.durationMs != null ? { durationMs: fetched.durationMs } : {}),
+    ...(live.error ? { error: live.error } : fetched.error ? { error: fetched.error } : {}),
+  };
+  if (!isTerminalRunStatus(fetched.status) || isTerminalRunStatus(live.status)) return fromLive;
+  const finishedAt = fetched.completedAt ?? '';
+  const resumedAfter = (live.resumeHistory ?? []).some((entry) => entry.at > finishedAt);
+  if (resumedAfter) return fromLive;
+  return {
+    status: fetched.status,
+    currentStepIds: [],
+    ...(fetched.completedAt ? { completedAt: fetched.completedAt } : {}),
+    ...(fetched.durationMs != null ? { durationMs: fetched.durationMs } : {}),
+    ...(fetched.error ? { error: fetched.error } : {}),
+  };
+}

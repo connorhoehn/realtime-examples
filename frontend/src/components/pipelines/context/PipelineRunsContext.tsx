@@ -27,6 +27,7 @@ import {
 import { retryFromNode } from '../../../api/pipelineRetry';
 import { appendRun, listRuns } from '../persistence/runHistory';
 import { listPipelineRuns } from '../../../api/pipelineRuns';
+import { isTerminalRunStatus } from '../runsUtils';
 import { PipelineEditorContext } from './PipelineEditorContext';
 import { useTriggerRun } from '../hooks/useTriggerRun';
 import { usePipelineWsCommands } from './WebSocketEventAdapter';
@@ -567,6 +568,13 @@ export function reduceEvent(
   switch (type) {
     case 'pipeline.run.started': {
       const ev = payload as PipelineEventMap['pipeline.run.started'];
+      // A started event replayed after the run finished (a channel replay on
+      // subscribe, an at-least-once redelivery) must not wipe a finished run
+      // back to an empty running one. A later start (resume) still applies.
+      const existing = state[ev.runId];
+      if (existing && isTerminalRunStatus(existing.status) && existing.completedAt && ev.at <= existing.completedAt) {
+        return state;
+      }
       const run: PipelineRun = {
         id: ev.runId,
         pipelineId: ev.pipelineId,

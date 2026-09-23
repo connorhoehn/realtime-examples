@@ -33,6 +33,7 @@ import type {
 } from '@connorhoehn/ui-components/graph';
 import type { ViewerWorkActivityDetail } from '@connorhoehn/realtime-modules/work-graph';
 import type { ViewerWorkEdge, ViewerWorkNode } from './contracts';
+import { deckHeadingSubtitle } from '../components/doc-editor/presentationDocument';
 
 export type {
   WorkActivityAsk,
@@ -755,6 +756,9 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     // A run is named by its agent; everything else by what kind of thing it is.
     subtitle: [
       agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind),
+      // "Titled “Audit E2E”": the deck's own heading, which the server sends
+      // only when it differs from the document title (NFR #93).
+      deckHeadingSubtitle(node.title, authorized?.artifact?.heading),
       isProcess && isLive(node) ? 'Running'
         : node.status === 'error' ? 'Failed'
           : node.status === 'stopped' ? 'Stopped'
