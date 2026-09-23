@@ -34,6 +34,7 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { LabEvent, LabStatus, LabStep } from '@connorhoehn/ui-components';
+import { useRunChannelSignal } from '../work-graph/runChannelSignal';
 
 /** The summary, exactly as `src/routes/agentLoops.ts::viewOf` shapes it. */
 export interface AgentLoopStepView {
@@ -90,7 +91,14 @@ export interface TailFrame extends Record<string, unknown> {
   mock?: boolean;
 }
 
-export const POLL_INTERVAL_MS = 2_000;
+/**
+ * The summary's safety-net re-read while the run is live. The run's own
+ * `pipeline:run:<runId>` frames re-read it the moment a step moves (NFR #10);
+ * this catches a frame lost across a reconnect. It was a blind 2 s poll.
+ */
+export const POLL_INTERVAL_MS = 5_000;
+/** A burst of frames (step started + tool calls) collapses into one re-read. */
+const NUDGE_DEBOUNCE_MS = 250;
 
 /** Run statuses after which nothing else will happen, so polling stops. */
 const TERMINAL_RUN_STATUS = new Set(['completed', 'complete', 'succeeded', 'success', 'failed', 'error', 'cancelled', 'canceled', 'stopped']);
@@ -376,14 +384,29 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
     setShellUrl(undefined);
   }, [runId]);
 
-  // The summary, every 2s until the run is terminal.
+  // The summary: re-read on every frame of the run's channel, and every 5 s as
+  // a safety net, until the run is terminal. Paused while the tab is hidden.
+  const nudgeRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!runId || !idToken) return undefined;
     let cancelled = false;
     let timer: number | undefined;
+    let nudgeTimer: number | undefined;
+    let inflight = false;
+    let again = false;
+    let terminal = false;
     setLoading(true);
 
+    const schedule = (): void => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = undefined;
+      if (cancelled || terminal || document.visibilityState === 'hidden') return;
+      timer = window.setTimeout(() => { void tick(); }, POLL_INTERVAL_MS);
+    };
     const tick = async (): Promise<void> => {
+      if (inflight) { again = true; return; }
+      inflight = true;
+      again = false;
       try {
         const view = await readJson<AgentLoopView>(
           await fetch(`${apiBaseUrl}/api/agent-loops/${encodeURIComponent(runId)}`, { headers: headers() }),
@@ -392,22 +415,41 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
         setLoop(view);
         setError(null);
         dispatch({ kind: 'iterations', iterations: view.iterations });
-        if (isTerminalRunStatus(view.status)) return;
+        if (isTerminalRunStatus(view.status)) terminal = true;
       } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'The loop could not be read');
+        if (!cancelled) setError(err instanceof Error ? err.message : 'The loop could not be read');
       } finally {
+        inflight = false;
         if (!cancelled) setLoading(false);
       }
-      if (!cancelled) timer = window.setTimeout(() => { void tick(); }, POLL_INTERVAL_MS);
+      if (cancelled || terminal) return;
+      if (again) { void tick(); return; }
+      schedule();
     };
+    nudgeRef.current = () => {
+      if (cancelled || terminal || nudgeTimer !== undefined) return;
+      nudgeTimer = window.setTimeout(() => {
+        nudgeTimer = undefined;
+        if (document.visibilityState !== 'hidden') void tick();
+      }, NUDGE_DEBOUNCE_MS);
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') schedule();
+      else void tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
 
     void tick();
     return () => {
       cancelled = true;
+      nudgeRef.current = () => {};
+      document.removeEventListener('visibilitychange', onVisibility);
       if (timer !== undefined) window.clearTimeout(timer);
+      if (nudgeTimer !== undefined) window.clearTimeout(nudgeTimer);
     };
   }, [apiBaseUrl, runId, idToken, headers]);
+  const live = !!runId && !!idToken && !(loop && isTerminalRunStatus(loop.status));
+  useRunChannelSignal(live && runId ? [runId] : [], () => nudgeRef.current());
 
   // The tail. Opened once a box exists, torn down when the run is terminal or
   // the lab is closed. A tail that will not open is REPORTED, not retried into

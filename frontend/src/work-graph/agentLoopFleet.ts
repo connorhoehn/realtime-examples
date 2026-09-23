@@ -25,6 +25,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ComputeClient, Computer, ComputeStatus } from '@connorhoehn/ui-components/compute';
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { useRunChannelSignal } from './runChannelSignal';
 
 /** One row of `GET /api/agent-loops`, exactly as `summaryOf` shapes it. */
 export interface AgentLoopSummary {
@@ -177,51 +178,162 @@ export interface AgentLoopFleet {
   refresh: () => void;
 }
 
-/** How often the lab re-reads the person's loops while it is open. */
-export const FLEET_POLL_MS = 5_000;
+/**
+ * The safety-net re-read. Loop state arrives as nudges on each running loop's
+ * `pipeline:run:<id>` channel (`useRunChannelSignal`); this poll only catches
+ * what no channel can announce — a loop started from another tab or window —
+ * and a frame lost across a reconnect. NFR #10: an idle Active Now tab makes
+ * at most one `/api/agent-loops` request per 30 s (it made 12 per 30 s from
+ * three 5 s pollers).
+ */
+export const FLEET_POLL_MS = 30_000;
+/** A burst of step frames collapses into one re-read. */
+export const FLEET_NUDGE_DEBOUNCE_MS = 400;
+
+interface FleetSnapshot { loops: AgentLoopSummary[]; loading: boolean; error: string | null }
+interface FleetEntry {
+  url: string;
+  idToken: string;
+  snapshot: FleetSnapshot;
+  listeners: Set<() => void>;
+  timer?: ReturnType<typeof setTimeout>;
+  nudgeTimer?: ReturnType<typeof setTimeout>;
+  inflight: boolean;
+  /** A nudge landed while a read was in flight: read once more after it. */
+  again: boolean;
+  lastReadAt: number;
+}
+
+/**
+ * ONE poller per (person, day, timezone, viewer), however many components ask.
+ * The Activity panel's header clause, the chat composer's process list and the
+ * lab's rail all read the same listing; before this each ran its own 5 s loop.
+ */
+const fleets = new Map<string, FleetEntry>();
+
+function hidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+function emit(entry: FleetEntry, patch: Partial<FleetSnapshot>): void {
+  entry.snapshot = { ...entry.snapshot, ...patch };
+  for (const listener of entry.listeners) listener();
+}
+
+function schedule(entry: FleetEntry, delay: number): void {
+  if (entry.timer !== undefined) clearTimeout(entry.timer);
+  entry.timer = undefined;
+  // Nothing is scheduled while the tab is hidden; `visibilitychange` re-reads.
+  if (entry.listeners.size === 0 || hidden()) return;
+  entry.timer = setTimeout(() => { void read(entry); }, delay);
+}
+
+async function read(entry: FleetEntry): Promise<void> {
+  if (entry.listeners.size === 0) return;
+  if (entry.inflight) { entry.again = true; return; }
+  entry.inflight = true;
+  entry.again = false;
+  if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+  try {
+    const res = await fetch(entry.url, { headers: { authorization: `Bearer ${entry.idToken}` } });
+    if (!res.ok) throw new Error(`the loops could not be read (${res.status})`);
+    const body = await res.json() as AgentLoopListResponse;
+    emit(entry, { loops: Array.isArray(body.loops) ? body.loops : [], error: null, loading: false });
+  } catch (err) {
+    emit(entry, { error: err instanceof Error ? err.message : 'The loops could not be read', loading: false });
+  } finally {
+    entry.inflight = false;
+    entry.lastReadAt = Date.now();
+  }
+  if (entry.again) { void read(entry); return; }
+  schedule(entry, FLEET_POLL_MS);
+}
+
+function nudge(entry: FleetEntry): void {
+  if (entry.nudgeTimer !== undefined) return;
+  entry.nudgeTimer = setTimeout(() => {
+    entry.nudgeTimer = undefined;
+    if (!hidden()) void read(entry);
+  }, FLEET_NUDGE_DEBOUNCE_MS);
+}
+
+function onVisibility(): void {
+  if (hidden()) {
+    for (const entry of fleets.values()) {
+      if (entry.timer !== undefined) { clearTimeout(entry.timer); entry.timer = undefined; }
+    }
+    return;
+  }
+  // Back on screen: re-read whatever is older than a debounce, then resume.
+  for (const entry of fleets.values()) {
+    if (Date.now() - entry.lastReadAt > FLEET_NUDGE_DEBOUNCE_MS) void read(entry);
+    else schedule(entry, FLEET_POLL_MS);
+  }
+}
+if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility);
+
+/** Re-read every open fleet now — after this tab started a loop, say. */
+export function refreshAgentLoopFleets(): void {
+  for (const entry of fleets.values()) nudge(entry);
+}
+
+const EMPTY: FleetSnapshot = { loops: [], loading: false, error: null };
 
 export function useAgentLoopFleet({
   idToken, personId, day, timezone, enabled,
 }: UseAgentLoopFleetOptions): AgentLoopFleet {
-  const [loops, setLoops] = useState<AgentLoopSummary[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [generation, setGeneration] = useState(0);
-  const refresh = useCallback(() => setGeneration((n) => n + 1), []);
+  const query = new URLSearchParams({ person: personId, day, timezone }).toString();
+  const key = enabled && idToken ? `${idToken}\n${query}` : null;
+  const [snapshot, setSnapshot] = useState<FleetSnapshot>(() => (key ? fleets.get(key)?.snapshot : undefined) ?? EMPTY);
 
   useEffect(() => {
-    if (!enabled || !idToken) { setLoops([]); return undefined; }
-    let cancelled = false;
-    let timer: number | undefined;
-    setLoading(true);
-
-    const tick = async (): Promise<void> => {
-      try {
-        const query = new URLSearchParams({ person: personId, day, timezone });
-        const res = await fetch(`${PLATFORM_API_URL}/api/agent-loops?${query.toString()}`, {
-          headers: { authorization: `Bearer ${idToken}` },
-        });
-        if (!res.ok) throw new Error(`the loops could not be read (${res.status})`);
-        const body = await res.json() as AgentLoopListResponse;
-        if (cancelled) return;
-        setLoops(Array.isArray(body.loops) ? body.loops : []);
-        setError(null);
-      } catch (err) {
-        if (cancelled) return;
-        setError(err instanceof Error ? err.message : 'The loops could not be read');
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-      if (!cancelled) timer = window.setTimeout(() => { void tick(); }, FLEET_POLL_MS);
-    };
-
-    void tick();
+    if (!key || !idToken) { setSnapshot(EMPTY); return undefined; }
+    let entry = fleets.get(key);
+    const fresh = !entry;
+    if (!entry) {
+      entry = {
+        url: `${PLATFORM_API_URL}/api/agent-loops?${query}`,
+        idToken,
+        snapshot: { loops: [], loading: true, error: null },
+        listeners: new Set(),
+        inflight: false,
+        again: false,
+        lastReadAt: 0,
+      };
+      fleets.set(key, entry);
+    }
+    const current = entry;
+    const listener = () => setSnapshot(current.snapshot);
+    current.listeners.add(listener);
+    setSnapshot(current.snapshot);
+    if (fresh) void read(current);
     return () => {
-      cancelled = true;
-      if (timer !== undefined) window.clearTimeout(timer);
+      current.listeners.delete(listener);
+      if (current.listeners.size === 0) {
+        if (current.timer !== undefined) clearTimeout(current.timer);
+        if (current.nudgeTimer !== undefined) clearTimeout(current.nudgeTimer);
+        fleets.delete(key);
+      }
     };
-  }, [enabled, idToken, personId, day, timezone, generation]);
+  }, [key, idToken, query]);
 
-  const computers = useMemo(() => loops.map(computerOfLoop), [loops]);
-  return { loops, computers, loading, error, refresh };
+  const refresh = useCallback(() => {
+    const entry = key ? fleets.get(key) : undefined;
+    if (entry) void read(entry);
+  }, [key]);
+
+  // Loop state rides the run's own channel: any frame about a loop still in
+  // flight re-reads the listing (debounced), so the header clause and the chat
+  // processes move with the run instead of with the 30 s safety poll.
+  const running = useMemo(
+    () => snapshot.loops.filter((loop) => IN_FLIGHT.has(loop.status)).map((loop) => loop.runId),
+    [snapshot.loops],
+  );
+  useRunChannelSignal(key ? running : [], () => {
+    const entry = key ? fleets.get(key) : undefined;
+    if (entry) nudge(entry);
+  });
+
+  const computers = useMemo(() => snapshot.loops.map(computerOfLoop), [snapshot.loops]);
+  return { loops: snapshot.loops, computers, loading: snapshot.loading, error: snapshot.error, refresh };
 }

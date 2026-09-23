@@ -73,7 +73,7 @@ import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useAgentLoop } from '../hooks/useAgentLoop';
-import { useAgentLoopFleet } from '../work-graph/agentLoopFleet';
+import { refreshAgentLoopFleets, useAgentLoopFleet } from '../work-graph/agentLoopFleet';
 import { composerProcessesOf, composerSendOptionsFor, conversationIsWorking, instructableLoop } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
 import { ChatColumnSurface } from '../components/social/ChatColumnSurface';
@@ -1381,6 +1381,9 @@ function MessagesPageBody() {
   const openLab = useCallback((runId: string, channel?: string | null) => {
     const where = channel === undefined ? activeChannel : channel;
     if (where) setOpenLoops((prev) => (prev[where] === runId ? prev : { ...prev, [where]: runId }));
+    // A loop this tab just started: the shared fleet re-reads now rather than
+    // on its 30 s safety poll (NFR #10), so the composer's process shows up.
+    refreshAgentLoopFleets();
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.set('lab', runId);
