@@ -2,7 +2,14 @@
   overflow-y: auto;
 }
 
+/* A flex column that is at least the frame body's height, so the activity
+   canvas below gets the page's remaining height rather than its 160 px floor.
+   As a plain block the content sat at its own height and the canvas — the
+   thing the page exists to show — was a short strip with empty page under it. */
 .work-graph-page-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
   width: min(100%, 1440px);
   margin-inline: auto;
   padding: clamp(12px, 2vw, 24px);
@@ -10,10 +17,17 @@
 
 .work-graph-page-view {
   width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
-.work-graph-page-view [data-testid='work-graph-canvas'] {
-  height: clamp(280px, 38vh, 420px);
+/* The canvas keeps a floor of its own for when the frame is short (a small
+   window, the accessible list open under it) — the ripple grid has to have
+   a box worth drawing. `work-activity-canvas` is the library's test id; the
+   old `work-graph-canvas` selector matched nothing, which is how the canvas
+   fell to 160 px in the first place. */
+.work-graph-page-view [data-testid='work-activity-canvas'] {
+  min-height: clamp(280px, 38vh, 420px);
 }
 
 .work-graph-page-content [data-testid='work-graph-owner-controls'] {
@@ -22,7 +36,7 @@
 }
 
 @media (max-width: 640px) {
-  .work-graph-page-view [data-testid='work-graph-canvas'] {
-    height: 280px;
+  .work-graph-page-view [data-testid='work-activity-canvas'] {
+    min-height: 280px;
   }
 }

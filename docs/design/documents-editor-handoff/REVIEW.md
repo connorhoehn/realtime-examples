@@ -1112,6 +1112,33 @@ dock 20, useDeckPresence 3, presence 25, doc-editor suite green except the known
 - A reader's slide index counts the revision's slides (6 with the Sources slide) while the editor's
   filmstrip has 5; follow maps by slide id, so it lands correctly, but the numbers differ.
 
+### Backdrop fills its section (ui-components 2.377.0, 2026-09-23)
+
+Report: "the activity page has that background effect but its not scaled across the whole
+width and height of the section. its in the middle and looks off." The surface is the Active
+Now panel's **Activity** tab (`WorkActivityCanvas` → `RippleGridBackground`, `ACTIVITY_RIPPLE_GRID`).
+Measured live before the fix: the canvas rect already equalled its section (852×509 at
+x877,y295; backing store 1704×1018 at DPR 2), so the box, ResizeObserver and DPR scaling were
+all fine. What was centred was the *drawing*: the ReactBits shader measures its fade and
+vignette on the short axis (radius 1 = the corners of a square, an oval two-thirds of the way
+across a 3:2 panel), so the grid ended before the box did. Fixed in the library, not the host:
+both are now measured against the section (0 centre, 1 corners, any aspect) and a new
+`edgeFade` prop (default 1) scales the fade; the activity preset sets 0.35 so the grid reaches
+every side. Pin `d9854439…`.
+
+The full page (`/social/work-graph/:personId`) had a second, host-side cause: `.work-graph-page-content`
+was a plain block, so the frame body's height never reached the canvas, and the CSS floor meant to
+size it targeted a stale test id (`work-graph-canvas`; the canvas is `work-activity-canvas`) — the
+canvas fell to its 160 px `min-h-40` floor, a strip across the middle of an otherwise empty page.
+`workGraphFullPage.css` now makes the content a flex column at `min-height: 100%` of the frame body,
+the view `flex: 1`, and the floor selector correct (`min-height: clamp(280px, 38vh, 420px)`).
+
+Verified with Playwright (light + dark, 1640×960 and 1280×720, plus a resize each way) and read
+back: panel canvas 585×594 / 371×340 == section; full-page canvas 1267×365 / 907×280 == section
+(was 1267×160 / 907×160); grid visible to every edge, no centred box. Computer Lab and the chat
+column in agent mode drew no canvas during the pass (no loop running today), so they are
+untouched and unverified here. Shots: `scratchpad/backdrop-fill-*.png` in the 4f64… session.
+
 ### Deck stage at 720 px (2026-09-23)
 
 The pinned dock carried a banner (Undo / notice / error), a scope row and a chips row on top of the
