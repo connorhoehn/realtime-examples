@@ -57,6 +57,13 @@ describe('pipelineEditorsOf / directoryPresenceOf', () => {
     expect(pipelineEditorsOf(roster, 'me-1', 'p-zzz').map((v) => v.id)).toEqual(['u-reader']);
   });
 
+  it('a subscribe-only directory tab (no own entry) still drops my editor tabs when told my user id', () => {
+    const others = roster.filter((e) => e.clientId !== 'me-1');
+    expect(Object.keys(directoryPresenceOf(others, 'dir-tab')).sort()).toEqual(['p-a', 'p-b']);
+    expect(directoryPresenceOf(others, 'dir-tab')['p-b'].map((v) => v.name)).toEqual(['Ann', 'Connor']);
+    expect(directoryPresenceOf(others, 'dir-tab', 'u-connor')['p-b'].map((v) => v.name)).toEqual(['Ann']);
+  });
+
   it('the directory groups by the pipeline each person has open; a plain reader is on no row', () => {
     const byPipeline = directoryPresenceOf(roster, 'me-1');
     expect(Object.keys(byPipeline).sort()).toEqual(['p-a', 'p-b']);

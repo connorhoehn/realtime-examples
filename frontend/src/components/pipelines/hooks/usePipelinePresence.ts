@@ -67,20 +67,23 @@ function pipelineIdOf(entry: PresenceEntry): string | undefined {
  * The roster as viewers: others only, one per person, newest entry wins.
  * With `pipelineId` set, only the people whose entry names that pipeline
  * (the editor byline reads its own channel, where every entry does).
+ * `ownUserId` is who I am when my own socket has no entry in this roster —
+ * the directory only subscribes, so my editor tab would otherwise be "someone".
  */
 export function pipelineEditorsOf(
   roster: readonly PresenceEntry[],
   ownClientId: string | null,
   pipelineId?: string,
+  ownUserId: string | null = null,
 ): PipelineEditorViewer[] {
   const own = roster.find((entry) => entry.clientId === ownClientId);
-  const ownUserId = typeof own?.metadata?.userId === 'string' ? own.metadata.userId : null;
+  const ownUser = (typeof own?.metadata?.userId === 'string' && own.metadata.userId) || ownUserId || null;
   const byPerson = new Map<string, { entry: PresenceEntry; viewer: PipelineEditorViewer }>();
   for (const entry of roster) {
     if (entry.clientId === ownClientId || entry.status === 'offline') continue;
     const meta = entry.metadata ?? {};
     const userId = typeof meta.userId === 'string' && meta.userId ? meta.userId : null;
-    if (userId && userId === ownUserId) continue; // my other tab
+    if (userId && userId === ownUser) continue; // my other tab
     const onPipeline = pipelineIdOf(entry);
     if (pipelineId && onPipeline !== undefined && onPipeline !== pipelineId) continue;
     const id = userId ?? entry.clientId;
@@ -102,16 +105,20 @@ export function pipelineEditorsOf(
 }
 
 /** The hub roster grouped by the pipeline each person has open. */
-export function directoryPresenceOf(roster: readonly PresenceEntry[], ownClientId: string | null): PipelinesDirectoryPresence {
+export function directoryPresenceOf(
+  roster: readonly PresenceEntry[],
+  ownClientId: string | null,
+  ownUserId: string | null = null,
+): PipelinesDirectoryPresence {
   const out: PipelinesDirectoryPresence = {};
-  for (const viewer of pipelineEditorsOf(roster, ownClientId)) {
+  for (const viewer of pipelineEditorsOf(roster, ownClientId, undefined, ownUserId)) {
     if (viewer.pipelineId) (out[viewer.pipelineId] ??= []).push(viewer);
   }
   return out;
 }
 
 /** In the editor: be present on the pipeline and on the hub; read the byline. */
-export function usePipelinePresence(pipelineId: string): PipelineEditorViewer[] {
+export function usePipelinePresence(pipelineId: string, ownUserId: string | null = null): PipelineEditorViewer[] {
   const { clientId } = useGateway();
   const { roster } = usePresence(pipelinePresenceChannel(pipelineId), { join: true });
   const hub = usePresence(PIPELINES_PRESENCE_HUB, { join: true });
@@ -123,14 +130,14 @@ export function usePipelinePresence(pipelineId: string): PipelineEditorViewer[] 
   }, [pipelineId, updateMetadata]);
   useEffect(() => () => updateMetadata({ [PIPELINE_EDITING_KEY]: null }), [updateMetadata]);
 
-  return useMemo(() => pipelineEditorsOf(roster, clientId ?? null, pipelineId), [roster, clientId, pipelineId]);
+  return useMemo(() => pipelineEditorsOf(roster, clientId ?? null, pipelineId, ownUserId), [roster, clientId, pipelineId, ownUserId]);
 }
 
 /** In the directory: subscribe to the hub (not present); editors by pipeline. */
-export function usePipelinesDirectoryPresence(): PipelinesDirectoryPresence {
+export function usePipelinesDirectoryPresence(ownUserId: string | null = null): PipelinesDirectoryPresence {
   const { clientId } = useGateway();
   const { roster } = usePresence(PIPELINES_PRESENCE_HUB);
-  return useMemo(() => directoryPresenceOf(roster, clientId ?? null), [roster, clientId]);
+  return useMemo(() => directoryPresenceOf(roster, clientId ?? null, ownUserId), [roster, clientId, ownUserId]);
 }
 
 /**
@@ -139,9 +146,11 @@ export function usePipelinesDirectoryPresence(): PipelinesDirectoryPresence {
  */
 export function PipelinePresenceSource(props: {
   pipelineId: string;
+  /** My user id, so my own other tabs are never "someone else". */
+  ownUserId?: string | null;
   onChange: (viewers: PipelineEditorViewer[]) => void;
 }): null {
-  const viewers = usePipelinePresence(props.pipelineId);
+  const viewers = usePipelinePresence(props.pipelineId, props.ownUserId ?? null);
   const { onChange } = props;
   useEffect(() => { onChange(viewers); }, [viewers, onChange]);
   useEffect(() => () => onChange(EMPTY_PIPELINE_PRESENCE), [onChange]);
@@ -150,9 +159,11 @@ export function PipelinePresenceSource(props: {
 
 /** `usePipelinesDirectoryPresence` as a render-nothing component, same reason. */
 export function PipelinesDirectoryPresenceSource(props: {
+  /** My user id: the directory is not present in the hub, so the roster cannot say who I am. */
+  ownUserId?: string | null;
   onChange: (presence: PipelinesDirectoryPresence) => void;
 }): null {
-  const presence = usePipelinesDirectoryPresence();
+  const presence = usePipelinesDirectoryPresence(props.ownUserId ?? null);
   const { onChange } = props;
   useEffect(() => { onChange(presence); }, [presence, onChange]);
   useEffect(() => () => onChange(EMPTY_DIRECTORY_PRESENCE), [onChange]);

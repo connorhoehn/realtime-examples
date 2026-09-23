@@ -29,6 +29,7 @@ import {
   type PipelineEditorViewer,
 } from './hooks/usePipelinePresence';
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
+import { useIdentityContext } from '../../contexts/IdentityContext';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -398,6 +399,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // Who else has this pipeline open (gateway presence on `pipeline:<id>`,
   // `hooks/usePipelinePresence.ts`); mounted only where a gateway exists.
   const gateway = useGatewayOptional();
+  const { userId: identityUserId } = useIdentityContext();
   const [editors, setEditors] = useState<PipelineEditorViewer[]>(EMPTY_PIPELINE_PRESENCE);
 
   const {
@@ -1368,7 +1370,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
           ) : null}
         </div>
 
-        {gateway ? <PipelinePresenceSource pipelineId={pipelineId} onChange={setEditors} /> : null}
+        {gateway ? <PipelinePresenceSource pipelineId={pipelineId} ownUserId={identityUserId} onChange={setEditors} /> : null}
         {editors.length > 0 && (
           <span data-testid="pipeline-editor-presence" title={editors.map((e) => e.name).join(', ')}>
             <PresenceAvatars users={editors} maxVisible={4} size={24} />

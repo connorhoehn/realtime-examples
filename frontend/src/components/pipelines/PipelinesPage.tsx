@@ -698,7 +698,7 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
         storageKey="pipelines-list"
         footer={composer}
       />
-      {gateway ? <PipelinesDirectoryPresenceSource onChange={setRowPresence} /> : null}
+      {gateway ? <PipelinesDirectoryPresenceSource ownUserId={userId} onChange={setRowPresence} /> : null}
 
       {/* Import JSON — the header menu's item clicks this. */}
       <input
