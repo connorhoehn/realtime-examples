@@ -26,6 +26,15 @@
 // treatment `work-graph/previews.tsx` gives revision previews, for the same
 // reason.
 //
+// ## Inside the Documents shell
+//
+// Under the Documents route both surfaces sit in the library `EditorShell`
+// (the route's crumbs, title and tabs from `useEditorShellBinding()`): the
+// editor frames itself (see `PresentationEditorPage`), and the reading view
+// is the shell's surface with no tab row — a reader has one thing to look at.
+// `?present=1` opens the reading view directly, for a link to the deck as it
+// is presented.
+//
 // ## What it will not do
 //
 // If a slide's SVG cannot be read, that slide renders as absent. It does not
@@ -33,11 +42,13 @@
 // indistinguishable from a slide the generator produced empty.
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import { Button, ImageLightbox } from '@connorhoehn/ui-components';
-import { PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
+import { EditorShell, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
+import { useEditorShellBinding } from './editorShellBinding';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { PresentationEditorPage } from './PresentationEditorPage';
-import { usePresentationDocument, useSlidePreviews } from './presentationDocument';
+import { deckSourceOptions, usePresentationDocument, useSlidePreviews } from './presentationDocument';
 
 export interface PresentationDocumentPageProps {
   documentId: string;
@@ -52,9 +63,16 @@ export interface PresentationDocumentPageProps {
 export function PresentationDocumentPage({ documentId, idToken, canEdit = false, onSearchSources, className }: PresentationDocumentPageProps) {
   const presentation = usePresentationDocument({ documentId, idToken });
   const [revisionId, setRevisionId] = useState<string | null>(null);
-  // An editor who asked for the reading surface. Local, not a URL state: it is
-  // a way of looking at the deck, not a different thing to link to.
-  const [reading, setReading] = useState(false);
+  const binding = useEditorShellBinding();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // An editor who asked for the reading surface — or a `?present=1` link.
+  const [reading, setReadingState] = useState(() => searchParams.get('present') === '1');
+  const setReading = useCallback((next: boolean) => {
+    setReadingState(next);
+    if (!next && searchParams.get('present')) {
+      setSearchParams((prev) => { const out = new URLSearchParams(prev); out.delete('present'); return out; }, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
   const [slideIndex, setSlideIndex] = useState(1);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
 
@@ -124,6 +142,8 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
     setLightbox({ src, alt: slide.title, caption: `${presentation.title} · ${revision?.label} · Slide ${slide.index}` });
   }, [previews, revision, presentation.title]);
 
+  const deckSources = useMemo(() => deckSourceOptions(presentation.revisions), [presentation.revisions]);
+
   const unreadable = revision
     ? revision.slides.filter((slide) => !previews[slide.id]).length
     : 0;
@@ -157,7 +177,9 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
         title={presentation.title}
         revisions={presentation.revisions}
         reload={presentation.reload}
-        sources={[]}
+        // What any revision of this deck cited, so the picker offers a source
+        // an older revision used even after the current spec dropped it.
+        sources={deckSources}
         {...(onSearchSources ? { onSearchSources } : {})}
         onDownloadRevision={downloadRevision}
         onOpenPresentationView={() => setReading(true)}
@@ -166,7 +188,7 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
     );
   }
 
-  return (
+  const view = (
     <>
       <PresentationView
         title={presentation.title}
@@ -181,7 +203,7 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
         {...(presentation.error ? { errorMessage: presentation.error } : {})}
         onRetry={presentation.reload}
         {...(notice ? { notice } : {})}
-        className={className}
+        className={binding ? 'min-h-0 flex-1 p-4' : className}
         data-testid="presentation-document"
       />
       {/* The app's own viewer: these bytes are a `no-store` object URL only
@@ -192,6 +214,14 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
         onClose={() => setLightbox(null)}
       />
     </>
+  );
+
+  if (!binding) return view;
+  const { tabs: _tabs, activeTab: _tab, onTabChange: _onTab, ...shell } = binding.shell;
+  return (
+    <EditorShell {...shell} title={shell.title || presentation.title} surface="plain" className={className}>
+      {view}
+    </EditorShell>
   );
 }
 

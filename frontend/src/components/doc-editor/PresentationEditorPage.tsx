@@ -27,6 +27,22 @@
 // `.pptx`. Nothing is drawn locally, because a locally drawn preview is a
 // second opinion about the spec and the point of a preview is that it is not.
 //
+// ## Inside the Documents shell (WS3)
+//
+// Under the Documents route the editor hands its parts to the library
+// `EditorShell` through `renderFrame`: the slides toolbar goes in the shell's
+// toolbar row, the revision tabs / Save / Download in its head, the filmstrip
+// + 16:9 stage + speaker notes as the surface, and the agent box (or, once WS4
+// mounts it, the host's composer dock via `footer`) floats at the bottom. The
+// route's half — crumbs, title and rename, tabs — comes from
+// `useEditorShellBinding()`. Outside the route (tests, an embed) the binding
+// is null and the editor stacks its own chrome as before.
+//
+// Present, in the shell, shows the deck being edited in `PresentationView`
+// from the SVGs this page already holds (the last `/api/deck/preview`), so it
+// costs no request and shows unsaved edits; the editor stays mounted
+// underneath, so Back to editing loses nothing.
+//
 // ## A revision without a spec
 //
 // Revisions written before specs were kept answer 404 on `/spec`. That is not
@@ -35,17 +51,26 @@
 // revision's pictures, which would be a different deck wearing the same label.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banner } from '@connorhoehn/ui-components';
+import { Banner, Button, Card, CardHeader, EmptyState } from '@connorhoehn/ui-components';
 import {
+  EditorShell,
   PresentationEditor,
+  PresentationView,
   nextRevisionLabel,
+  svgDataUri,
+  type DocumentSaveState,
+  type PresentationEditorFrame,
+  type PresentationPreview,
+  type PresentationRevision,
   type DeckSpec,
   type PresentationEditorRevision,
   type PresentationInstructContext,
   type PresentationInstructResult,
   type PresentationSourceOption,
 } from '@connorhoehn/ui-components/doc-editor';
+import { useDeckReviseStatus } from '@connorhoehn/realtime-modules/client';
 import { DeckRevisionConflictError, fetchRevisionSpec, reviseDeck, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
+import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
 import type { PresentationRevisionView } from './presentationDocument';
 
@@ -61,6 +86,7 @@ export interface PresentationEditorPageProps {
   onSearchSources?: (query: string) => PresentationSourceOption[] | Promise<PresentationSourceOption[]>;
   /** The `.pptx` for ONE revision — the one being edited, not the newest. */
   onDownloadRevision?: (revisionId: string) => void;
+  /** Present outside the Documents shell (the page's reading view). Inside it, Present is in-page. */
   onOpenPresentationView?: () => void;
   className?: string;
 }
@@ -109,6 +135,57 @@ export function specSourceOptions(spec: DeckSpec | null): PresentationSourceOpti
   return options;
 }
 
+/**
+ * What the deck renders from, without the speaker notes' words.
+ *
+ * Notes go into the .pptx notes pane, never onto a slide, so typing them must
+ * not cost a `/api/deck/preview` render per pause. Whether a slide HAS notes
+ * stays in the key: the preview's "has no speaker notes" warning depends on it.
+ */
+export function deckRenderKey(spec: DeckSpec): string {
+  return JSON.stringify({
+    ...spec,
+    slides: spec.slides.map(({ notes, ...slide }) => ({ ...slide, hasNotes: !!notes?.trim() })),
+  });
+}
+
+/** A request id for `/api/deck/revise`, so this tab's live events name its own request. */
+function newRequestId(): string {
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+    : Math.random().toString(36).slice(2, 14);
+  return `deck-${random}`;
+}
+
+/**
+ * The deck being edited as `PresentationView` reads it — the current spec's
+ * rendered SVGs, not a saved revision's, so Present shows unsaved edits and
+ * fetches nothing.
+ */
+export function presentingRevisions(
+  spec: DeckSpec,
+  preview: PresentationPreview,
+  label: string,
+): PresentationRevision[] {
+  const svgs = typeof preview === 'object' && 'slides' in preview
+    ? new Map(preview.slides.map((slide) => [slide.id, slide.svg]))
+    : new Map<string, string>();
+  return [{
+    id: 'editing',
+    label,
+    slides: spec.slides.map((slide, index) => {
+      const uri = svgDataUri(svgs.get(slide.id));
+      const title = slide.title || `Slide ${index + 1}`;
+      return {
+        id: slide.id,
+        index: index + 1,
+        title,
+        ...(uri ? { preview: <img src={uri} alt={title} className="max-h-[70vh] w-full object-contain" /> } : {}),
+      };
+    }),
+  }];
+}
+
 export function PresentationEditorPage({
   documentId,
   idToken,
@@ -127,6 +204,15 @@ export function PresentationEditorPage({
   const [warnings, setWarnings] = useState<string[]>([]);
   // The spec from before the agent's last edit — one step of Undo.
   const [undoSpec, setUndoSpec] = useState<DeckSpec | null>(null);
+  // The spec as last read or saved, for the shell's save state.
+  const [savedSpec, setSavedSpec] = useState<DeckSpec | null>(null);
+  const binding = useEditorShellBinding();
+  // Present inside the shell: the index to start at, or null when editing.
+  const [presentingAt, setPresentingAt] = useState<number | null>(null);
+  // Every revise on this deck, from any tab or person — the filmstrip's
+  // `Generating…`. One subscription per page; the host counts pipeline
+  // subscribes per socket, so the workbench's own does not collide with it.
+  const reviseStatus = useDeckReviseStatus(documentId);
   const specRef = useRef<DeckSpec | null>(spec);
   specRef.current = spec;
   // A spec the person has typed into must not be thrown away by the fetch that
@@ -159,6 +245,7 @@ export function PresentationEditorPage({
         if (!live) return;
         loadedFor.current = key;
         setSpec(loaded);
+        setSavedSpec(loaded);
         setSpecError(loaded ? null : `${active.label} was rendered before specs were kept, so it cannot be reopened for editing.`);
       } catch (err) {
         if (!live || controller.signal.aborted) return;
@@ -170,6 +257,18 @@ export function PresentationEditorPage({
 
   const onWarnings = useCallback((next: string[]) => setWarnings(next), []);
   const { preview, request } = useDeckPreview(idToken, onWarnings);
+  // One render per change to what the slides SHOW (see `deckRenderKey`). A
+  // failed render is always retried: the Retry button re-asks with the same spec.
+  const renderedKey = useRef<string | null>(null);
+  const previewRef = useRef(preview);
+  previewRef.current = preview;
+  const requestRender = useCallback((next: DeckSpec) => {
+    const key = deckRenderKey(next);
+    const failed = typeof previewRef.current === 'object' && 'error' in previewRef.current;
+    if (key === renderedKey.current && !failed) return;
+    renderedKey.current = key;
+    request(next);
+  }, [request]);
 
   const editorRevisions = useMemo<PresentationEditorRevision[]>(
     () => revisions.map((candidate) => ({
@@ -198,6 +297,7 @@ export function PresentationEditorPage({
     // The saved revision is what is on screen: adopt it without re-fetching
     // the spec that was just posted.
     loadedFor.current = `${documentId} ${saved.id}`;
+    setSavedSpec(next);
     setRevisionId(saved.id);
     setSpecError(null);
     reload();
@@ -252,12 +352,16 @@ export function PresentationEditorPage({
     const result = await reviseDeck(current, instruction, {
       ...(ctx.slideId ? { slideId: ctx.slideId } : {}),
       sources: reviseSourceRefs(pickerSources),
+      // Turns on the live revise events, so another tab (or another person)
+      // on this deck sees the slide say `Generating…` too.
+      documentId,
+      requestId: newRequestId(),
     }, idToken);
     setUndoSpec(current);
     setSpec(result.spec);
     const said = result.warnings.length ? `${result.summary} ${result.warnings.join(' ')}` : result.summary;
     return { summary: said, changedSlideIds: result.changedSlideIds };
-  }, [idToken, pickerSources]);
+  }, [idToken, pickerSources, documentId]);
 
   const undoInstruct = useCallback(() => {
     if (!undoSpec) return;
@@ -266,18 +370,58 @@ export function PresentationEditorPage({
   }, [undoSpec]);
 
   if (!spec) {
-    return (
+    const unavailable = (
       <Banner
         variant={specError ? 'warning' : 'info'}
         layout="stacked"
         title={specError ? 'This revision cannot be edited' : 'Opening the deck…'}
-        className={className}
+        className={binding ? 'm-4' : className}
         data-testid="presentation-editor-unavailable"
       >
         {specError ?? 'Reading the slides this revision was rendered from.'}
       </Banner>
     );
+    if (!binding) return unavailable;
+    return (
+      <EditorShell {...binding.shell} title={binding.shell.title || title} surface="plain" className={className}>
+        {unavailable}
+      </EditorShell>
+    );
   }
+
+  const nextLabel = nextRevisionLabel(revisions);
+  const dirty = savedSpec !== spec;
+  const saveState: DocumentSaveState | undefined = !savedSpec
+    ? { status: 'pending', detail: `Not saved yet — Save as ${nextLabel} to keep it` }
+    : dirty
+      ? { status: 'pending', detail: `Unsaved changes — Save as ${nextLabel} to keep them` }
+      : active
+        ? { status: 'saved', detail: `Saved as ${active.label}` }
+        : undefined;
+
+  const frame = binding
+    ? (parts: PresentationEditorFrame) => (
+        <PresentationShell
+          binding={binding}
+          fallbackTitle={title}
+          parts={parts}
+          saveState={saveState}
+          presenting={presentingAt !== null ? {
+            index: presentingAt,
+            onIndexChange: setPresentingAt,
+            revisions: presentingRevisions(spec, preview, dirty || !active ? 'Current edits' : active.label),
+            onBack: () => setPresentingAt(null),
+            ...(onDownloadRevision && active && !dirty ? { onDownload: () => onDownloadRevision(active.id) } : {}),
+          } : null}
+          deckTitle={spec.title}
+          revisions={revisions}
+          activeRevisionId={active?.id}
+          onEditRevision={(id) => { selectRevision(id); binding.setActiveTab('editor'); }}
+          {...(onDownloadRevision ? { onDownloadRevision } : {})}
+          className={className}
+        />
+      )
+    : undefined;
 
   return (
     <PresentationEditor
@@ -286,8 +430,9 @@ export function PresentationEditorPage({
       preview={preview}
       // The editor calls this on every spec change and again when someone
       // presses Retry on a failed render; the 400ms debounce is inside
-      // `useDeckPreview`, which is the only caller of the render route.
-      onRequestPreview={request}
+      // `useDeckPreview`, which is the only caller of the render route, and
+      // `requestRender` drops a change that only touched speaker notes.
+      onRequestPreview={requestRender}
       onSaveRevision={save}
       revisions={editorRevisions}
       activeRevisionId={active?.id ?? ''}
@@ -295,15 +440,161 @@ export function PresentationEditorPage({
       sources={pickerSources}
       {...(onSearchSources ? { onSearchSources } : {})}
       {...(onDownloadRevision && active ? { onDownload: () => onDownloadRevision(active.id) } : {})}
-      {...(onOpenPresentationView ? { onOpenPresentationView } : {})}
+      {...(binding
+        ? { onOpenPresentationView: (at?: { slideIndex: number }) => setPresentingAt(at?.slideIndex ?? 1) }
+        : onOpenPresentationView ? { onOpenPresentationView: () => onOpenPresentationView() } : {})}
       onInstruct={instruct}
       instructHints={DECK_INSTRUCT_HINTS}
       {...(undoSpec ? { onUndoInstruct: undoInstruct } : {})}
-      className={className}
+      generatingSlideIds={reviseStatus.generatingSlideIds}
+      {...(frame ? { renderFrame: frame } : {})}
+      className={binding ? undefined : className}
       data-testid="presentation-editor"
       aria-label={`Editing ${title}`}
       {...(warnings.length > 0 ? { 'data-warnings': String(warnings.length) } : {})}
     />
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The shell around the editor
+// ---------------------------------------------------------------------------
+
+interface PresentingState {
+  /** 1-based slide to show. */
+  index: number;
+  onIndexChange: (index: number) => void;
+  revisions: PresentationRevision[];
+  onBack: () => void;
+  onDownload?: () => void;
+}
+
+interface PresentationShellProps {
+  binding: EditorShellBinding;
+  fallbackTitle: string;
+  parts: PresentationEditorFrame;
+  saveState: DocumentSaveState | undefined;
+  presenting: PresentingState | null;
+  deckTitle: string;
+  revisions: readonly PresentationRevisionView[];
+  activeRevisionId: string | undefined;
+  onEditRevision: (revisionId: string) => void;
+  onDownloadRevision?: (revisionId: string) => void;
+  className?: string;
+}
+
+/**
+ * `EditorShell` for a deck: the route's crumbs/title/tabs, the editor's parts
+ * on the Editor tab, and the deck's answers for the other three tabs.
+ */
+export function PresentationShell({
+  binding,
+  fallbackTitle,
+  parts,
+  saveState,
+  presenting,
+  deckTitle,
+  revisions,
+  activeRevisionId,
+  onEditRevision,
+  onDownloadRevision,
+  className,
+}: PresentationShellProps) {
+  const tab = binding.activeTab;
+  const shared = { ...binding.shell, title: binding.shell.title || fallbackTitle };
+
+  if (presenting) {
+    return (
+      <EditorShell
+        {...shared}
+        {...(saveState ? { saveState } : {})}
+        headActions={(
+          <Button variant="primary" size="sm" onClick={presenting.onBack} data-testid="presentation-back-to-editing">
+            Back to editing
+          </Button>
+        )}
+        surface="plain"
+        className={className}
+      >
+        <PresentationView
+          title={deckTitle}
+          revisions={presenting.revisions}
+          revisionId={presenting.revisions[0]?.id ?? ''}
+          onRevisionChange={() => undefined}
+          slideIndex={presenting.index}
+          onSlideChange={presenting.onIndexChange}
+          {...(presenting.onDownload ? { onDownload: presenting.onDownload } : {})}
+          notice="Presenting the deck as it is in the editor, unsaved edits included."
+          className="min-h-0 flex-1 p-4"
+          data-testid="presentation-presenting"
+        />
+      </EditorShell>
+    );
+  }
+
+  const onEditorTab = tab === 'editor';
+  return (
+    <EditorShell
+      {...shared}
+      {...(saveState ? { saveState } : {})}
+      headActions={parts.actions}
+      surface={onEditorTab ? 'workspace' : 'plain'}
+      {...(onEditorTab ? { toolbar: parts.toolbar } : {})}
+      {...(onEditorTab && parts.footer ? { footer: parts.footer } : {})}
+      className={className}
+    >
+      {onEditorTab ? parts.surface : tab === 'versions' ? (
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4" data-testid="presentation-versions-tab">
+          {revisions.length === 0 ? (
+            <EmptyState
+              title="No saved versions yet"
+              body="Each Save writes the next version (v1, v2, …) with its .pptx. Nothing has been saved for this deck."
+              actionLabel="Back to the deck"
+              onAction={() => binding.setActiveTab('editor')}
+            />
+          ) : [...revisions].reverse().map((revision) => (
+            <Card key={revision.id} data-testid="presentation-version-row">
+              <CardHeader
+                title={`${revision.label}${revision.id === activeRevisionId ? ' · open in the editor' : ''}`}
+                meta={`${revision.slideCount} slide${revision.slideCount === 1 ? '' : 's'} · ${new Date(revision.createdAt).toLocaleString()}${revision.hasSpec === false ? ' · cannot be reopened for editing' : ''}`}
+                action={(
+                  <>
+                    {revision.hasSpec !== false && revision.id !== activeRevisionId && (
+                      <Button variant="secondary" size="sm" onClick={() => onEditRevision(revision.id)} data-testid={`presentation-version-edit-${revision.id}`}>
+                        Open in the editor
+                      </Button>
+                    )}
+                    {onDownloadRevision && (
+                      <Button variant="ghost" size="sm" onClick={() => onDownloadRevision(revision.id)}>
+                        Download .pptx
+                      </Button>
+                    )}
+                  </>
+                )}
+              />
+            </Card>
+          ))}
+        </div>
+      ) : tab === 'comments' ? (
+        <div className="p-4" data-testid="presentation-comments-tab">
+          <EmptyState
+            title="Comments on decks are not available yet"
+            body="A deck has versions and sources but no comment threads. Comment on the page or recording it was built from, or ask the agent to change a slide."
+            actionLabel="Back to the deck"
+            onAction={() => binding.setActiveTab('editor')}
+          />
+        </div>
+      ) : (
+        <div className="p-4" data-testid="presentation-history-tab">
+          <EmptyState
+            title="What happened to this deck"
+            body="Saves and agent edits are listed in the workbench's Activity tab; every saved version is on the Versions tab."
+            actionLabel="Open activity"
+            onAction={() => binding.openWorkbench('activity')}
+          />
+        </div>
+      )}
+    </EditorShell>
   );
 }
 

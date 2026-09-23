@@ -102,6 +102,26 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
 }
 
 /**
+ * Every source any revision of the deck cited, once each, newest revision
+ * first — the editor's picker options before anything is typed. The editor
+ * puts the open spec's own citations ahead of these.
+ */
+export function deckSourceOptions(
+  revisions: readonly PresentationRevisionView[],
+): Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }> {
+  const seen = new Set<string>();
+  const out: Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }> = [];
+  for (const revision of [...revisions].reverse()) {
+    for (const source of revision.sources ?? []) {
+      if (seen.has(source.documentId)) continue;
+      seen.add(source.documentId);
+      out.push({ documentId: source.documentId, title: source.title, ...(source.kind ? { kind: source.kind } : {}) });
+    }
+  }
+  return out;
+}
+
+/**
  * Every slide of ONE revision, as object URLs.
  *
  * Scoped to the revision on screen: switching revisions revokes what the
