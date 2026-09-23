@@ -1579,6 +1579,36 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+86. Shared-viewer disclosure + paused-run loop pass, 2026-09-23 ~17:00–17:30 UTC (hourly; platform only; Playwright's
+    own chromium; checkpoint `scratchpad/state/deck-loop.md`). **(1) NFR #125 — a run on a shared deck reaches the
+    grant's audience** (platform-api `091bc0b`). Cause: `authorizeWorkGraph` → `selectedTargets` matched the grant's
+    listed node ids only, and ids are minted when work happens, so a deck-revise run started after the seed's grant
+    (which already held its 250-node cap) could never be in any grant. Fix in the projection's disclosure, not the
+    client: `derivedNodeIds` — a grant that names a document covers the revisions `edited` into it, the run that
+    `produced` it (from the run or one of its steps) and that run's other steps (`derived-from` the run), at the
+    grant's disclosure and still through every source ACL; a grant on a run/conversation derives nothing; the chat a
+    run read, its workspace and other decks stay out. Second cause: before its write step a paused run had no edge to
+    the deck at all, so the run now declares the deck from its first announcement (`RunWorkGraphPlan.produces` from
+    `POST /api/deck/revise-run` → `producesRefs` → `produced` edge). Jest 4 new cases. **Live:** owner starts run
+    `6a6e6644` (`breakpoints:['write']`) on connor's seeded Sprint review deck; frank's `GET …/people/dev-connor/graph`
+    = connor's for it (run `waiting`/`details`, 4 steps, `produced` → deck); frank's pane (`panel.selectionId=<run
+    node>`): "Edit Sprint review · Waiting", work item Sprint review, Inspect / Open run / Stop run; `dev-zed` →
+    `WORK_GRAPH_UNAVAILABLE`. Shots read: `scratchpad/loop21/02-frank-pane-paused-light.png`, `04-frank-pane-done-light.png`.
+    **(2) NFR #126 — a paused run reads as waiting**: run persistence projects breakpoint / approval-requested →
+    `waiting`, approval-recorded (approve) / run-resumed / next step start → `started`, writes the run row; the
+    activity reader folds `paused_at_breakpoint` / `awaiting_approval` into `waiting` (was `stopped`). Library
+    vocabulary untouched ("Waiting", ⏸ already exists). Live: paused → "Waiting"; owner's
+    `POST …/breakpoint/write/resolve` 204 → pane "Running" +9.1 s (the write step's start), run completed +9.8 s, pane
+    "Wrote v1 of Sprint review", work item "Sprint review · v1", **Open presentation at v1** — the ppt detail card as the
+    owner sees it. Open: a distinct "Paused at write" / "Needs approval" chip needs the reason on the run facts (exact-keyed
+    contract in realtime-modules) — recorded on #126. **(3) NFR #129 (new, done)**: the snapshot's 250-node cut was by
+    id (a hash); connor's day has ~330 authorized nodes, so even connor's graph lacked the new run by chance; now newest
+    `updatedAt` first. **(4) Skill route regression** (read-only, frank): fixture 200 / 5.2 s, preview 200 / 38 ms, 1 + Sources
+    = 2 slides; drift fixed in `deck-preview/SKILL.md` step 2 (a run with `breakpoints` sits at `paused_at_breakpoint` /
+    `awaiting_approval`; the resolve and cancel routes). Rules: one replica; platform process restarts per `src/` save
+    (three groups — the single-batch rule was missed for the first, noted late); own :23113 forward for long POSTs
+    (the Tilt :13001 forward closed two 8 s fixture POSTs), killed after; no library or host code touched; runs
+    `6b95c397` (model failed at propose: empty subtitle) and `10b1181c` (paused, left) are mine.
 85. Activity node-pane loop pass, 2026-09-23 ~17:10–17:30 UTC (hourly; library + host only, gateway and platform-api
     untouched; Playwright's own chromium; checkpoint `scratchpad/state/activity.md`). **(1) NFR #127 — the Active Now
     split no longer scrolls the page** (ui-components `8ea6a3a8` 2.384.3, host pin in this commit). Cause, measured with
