@@ -138,6 +138,21 @@ describe('runPanelDataFromSnapshot', () => {
       { op: 'insertBlock', index: 1, kind: 'paragraph', text: 'Book the rooms.' },
     ]);
   });
+
+  it('names a deck-revise run\'s presentation and the revision it wrote, with what was measured', () => {
+    const write = (output: Record<string, unknown>) => runPanelDataFromSnapshot('deck-revise', 'r-4', {
+      status: 'completed',
+      trigger: { documentId: 'deck-1', instruction: 'Remove one bullet' },
+      steps: { write: { stepId: 'write', status: 'completed', output } },
+    });
+    const written = write({
+      documentId: 'deck-1', written: true, revisionId: 'v2', baseRevisionId: 'v1', facts: ['Bullets: 3 → 2 bullets'],
+      artifacts: [{ artifactId: 'deck-1', kind: 'presentation', revisionId: 'v2', slideCount: 5, title: 'audit-l25-release-plan' }],
+    });
+    expect(written.document).toEqual({ id: 'deck-1', title: 'audit-l25-release-plan', snippet: 'v2 written from v1 · 5 slides · Bullets: 3 → 2 bullets' });
+    const unchanged = write({ documentId: 'deck-1', written: false, revisionId: null, baseRevisionId: 'v2' });
+    expect(unchanged.document?.snippet).toBe('Nothing changed from v2');
+  });
 });
 
 describe('loadRunPanel', () => {

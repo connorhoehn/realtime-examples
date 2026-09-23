@@ -5,6 +5,32 @@ description: Turn mock project or transcript data (the seeded Release plan docum
 
 # Deck preview: material → preview → presentation document
 
+## Fast path — one command (loop 25)
+
+```sh
+node scripts/deck-preview.mjs                                    # today's Release plan → draft → preview (writes nothing)
+node scripts/deck-preview.mjs --from recording                   # today's planning call instead
+node scripts/deck-preview.mjs --from doc --save audit-<name>     # …and save it as an editable presentation (v1)
+node scripts/deck-preview.mjs --deck <documentId> --revise "Remove one bullet" --slide <slideId>   # a deck-revise run, followed to the end
+```
+
+It builds the dev token, derives today's seeded ids, calls fixture → preview, writes every slide's SVG plus an
+`index.html` contact sheet to `--out` (default a temp dir; open it with Read to look), and prints one JSON object:
+`source`/`reason`, title, `slideCount`, slide titles, warnings, `material`, `contactSheet`, per-call ms. `--save`
+creates the row **through the gateway** (WebSocket `crdt createDocument`, the call the New document dialog makes)
+as the owner, then saves v1 — so the deck is in the Documents list, opens in the editor and accepts `revise-run`.
+`--revise` sends a fresh `requestId` with `baseRevisionId` = the head and prints the `write` step's output
+(`revisionId`, `facts`, `summary`) or the refusal. Measured 2026-09-23: preview **5.3 s / 1 call** (fixture 5.0 s —
+the model — preview 7 ms); `--save` adds 0.1–0.4 s; `--revise` 6–10 s. Before the script the same path took
+8–10 tool calls and a Playwright session for the save. Identity is `--as frank` (default; `dev-frank`, byline
+"Frank Davis"). The fixture route is rate-limited to 6/min per user. If the fixture answers 400, seed:
+`node scripts/seed-active-now-scenario.mjs --no-chat` (the default seed also posts DM lines as seeded people).
+
+Everything below is the route-level detail the script wraps — read it when a step fails or you need a route
+the script does not call.
+
+## Routes
+
 The whole path already exists on platform-api (`:13001`). Do not hand-build
 slides, SVGs or `.pptx` files; call these routes in order and stop at the
 step you need. Routes: `platform-api/src/routes/deck.ts`,
@@ -16,7 +42,7 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 | 2. Preview | `POST /api/deck/preview {spec}` → `{title, slideCount, slides:[{id,title,svg}], warnings}` | no |
 | 3. Save | `POST /api/documents/<id>/revisions {spec, label?, transcriptIds?}` → 201 `{revision:{id:'vN', slideCount, sizeBytes, slides}}` | yes |
 | 3b. Edit a saved deck | `POST /api/deck/revise-run {documentId, instruction, requestId, slideId?, target?, sources?, baseRevisionId?}` → 202 `{runId, channels}`; follow the run; read the revision it wrote (below) | yes — the run writes |
-| 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides/<slideId>.svg` | no |
+| 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides` (every slide's SVG in one response, NFR #6; the per-slide `…/slides/<slideId>.svg` still exists). All need `document:read` (#135) | no |
 
 Storage (platform `ebb24ef`, `2564f12`): only the head revision keeps its spec and slide list on the
 row; older ones are `specRef` / `slidesRef` blobs (`deck-spec-*.json`, `deck-slides-*.json`) that the
@@ -37,21 +63,30 @@ what can be authored.
 
 ## Auth (local dev)
 
-The platform runs with `SKIP_AUTH=true` and reads `sub` from an unsigned JWT:
+The platform runs with `SKIP_AUTH=true` and reads `sub` from an unsigned JWT, sent as `Authorization: Bearer $T`
+on every call (a request with no bearer is 401 even under SKIP_AUTH):
 
 ```sh
 b64(){ printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
-T="$(b64 '{"alg":"none","typ":"JWT"}').$(b64 '{"sub":"dev-frank","email":"frank@local","custom:orgId":"dev-org"}').x"
+T="$(b64 '{"alg":"none","typ":"JWT"}').$(b64 '{"sub":"dev-frank","email":"frank.davis@local.dev","given_name":"Frank","family_name":"Davis","custom:orgId":"dev-org"}').x"
 ```
+
+The gateway WebSocket (`ws://localhost:18080`) reads the same token from the **subprotocol**
+(`new WebSocket(url, ['bearer-token-v1', T])`), as the app does. `?token=` is not read there: the socket gets a
+random `dev-user-xxxxxx`, and a document it creates belongs to nobody you can sign in as (loop 25 left one such
+`audit-l25-release-plan`, `72a800aa…`). Revision reads need `document:read` (owner, editor, named viewer or a
+member of the row's channel; platform `c934af6`, NFR #135): read as the identity that saved, or you get 404.
 
 ## Mock material
 
 Seed it with `node scripts/seed-active-now-scenario.mjs` (idempotent). Ids use
 the local day, e.g. for 2026-09-22:
 
-- transcript: `active-now-2026-09-22-planning-recording` (Connor + Frank call;
-  `GET /api/recordings?limit=50` as `dev-frank` lists it)
-- project doc: `active-now-2026-09-22-release-plan` ("Release plan")
+- recording: `active-now-2026-09-22-planning-recording` (Connor + Frank call;
+  `GET /api/recordings?limit=50` as `dev-frank` lists it) — pass it as `from.recordingId`; the draft cites the
+  transcript `…-planning-transcript` and names it in `transcriptIds` (send those on the save)
+- project doc: `active-now-2026-09-22-release-plan` ("Release plan"). platform-api has no
+  `GET /api/documents/<id>` (404 for every id) — the fixture's `material.document.characters` is the check that it read it.
 
 ## Honest labelling (check it, never strip it)
 
@@ -99,6 +134,9 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    second answer still misses what was counted, with the measurements in the error ("Title has 3 words; before
    it had 3. Make it 2. Measured: Title: 3 → 3 words. Nothing was saved.") — an impossible ask ("make the title
    0 words") ends here honestly (live 2026-09-23: run `1e84ef96`, head stayed v7). Nothing is written on any failure.
+   Two runs racing on one deck (loop 25, 2 platform replicas): a deck-scoped loser fails `revision-conflict`; a
+   slide-scoped edit of a DIFFERENT slide rebases onto the winner (`rebasedOnto`) since platform loop-25's
+   key-order fix — before it, every scoped rebase was refused as "changed the same part".
    Only the deck's owner or an editor may start a run (platform `0ad794d`, NFR #41): anyone else gets
    **403** and nothing starts — seed decks as the identity that will edit them.
 5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `check` row carries the measurement card
@@ -155,7 +193,9 @@ Use it only between steps 2 and 3 on a draft that has no document yet; never to 
 
 ## Saving as an editable presentation
 
-- Preferred (listed in the explorer, opens in `PresentationEditor`): the UI's
+- Fastest (listed in the explorer, opens in `PresentationEditor`, `revise-run` works): `node scripts/deck-preview.mjs --save audit-<name>`
+  — the gateway create the dialog uses, then step 3 as `v1`, in one command, no browser.
+- In the UI (listed in the explorer, opens in `PresentationEditor`): the UI's
   New document → Shape: Presentation → From a transcript / From a project document.
   It runs steps 1 → create row → 3 as `v1` (`useCreatePresentation.ts`). Name
   audit/test decks with the `audit-` prefix and report the id. Test ids (ui-components
@@ -181,9 +221,15 @@ posts nothing (`/deck` is `postCard:false`; a preview never starts a run).
 Sending it from the composer DOES post a visible message as that person;
 agents must not do that. Without `--preview`, `/deck` needs `documentId`.
 
-## Known rough edges (loop 23, 2026-09-23)
+## Known rough edges (loop 25, 2026-09-23)
 
-- The `title` passed to the fixture route lands as the eyebrow; the model picks its own deck title ("Release Risk Audit"). Rename on save if the name matters.
+- The `title` passed to the fixture route is a hint the model may ignore: from the Release plan it titled the deck
+  "Release plan"; from the recording it used the hint verbatim. The saved deck's NAME is the document title
+  (`--save <title>`), so rely on that, not on the fixture's `title`.
+- The countable-instruction parser scopes "the title of slide 2 one word shorter" to the slide's word count, not the
+  title (run `9eaee2c0`: "Slide: 15 → 13 words … Make it 14", refused). Use a field-scoped edit (`target`) or say
+  "make the title one word shorter" with `--slide`.
+- The idempotency key is the body's `requestId` (there is no `Idempotency-Key` header).
 - A section slide can render as a bare title with its content in the notes.
 - The transcript id the draft cites is `…-planning-transcript`; the recording is `…-planning-recording`. Pass the recording to `from.recordingId`, expect the transcript in `material`.
 - Slide previews of a saved revision come from one `GET …/revisions/:rev/slides` (NFR #6); check that, not per-slide `.svg` URLs.

@@ -148,6 +148,43 @@ export function runPanelStepTables(pipelineId: string, definition?: RunPanelDefi
   };
 }
 
+/**
+ * A presentation the run wrote a revision of, from the step output that says so
+ * (the deck-revise `write` step, a `/deck` step): `artifacts[]` of kind
+ * `presentation` name the deck, its revision and slide count, and the step's
+ * `facts` say what was measured. The run snapshot's own `document` carries only
+ * the id, so without this the Activity pane reads "Document" with no version.
+ */
+export function presentationRevisionFromSnapshot(
+  snap: PipelineRunSnapshot,
+  documentId: string,
+): { title?: string; snippet: string } | null {
+  const steps = Array.isArray(snap.steps) ? snap.steps : Object.values(snap.steps ?? {});
+  for (const step of [...steps].reverse()) {
+    const out = step?.output as Record<string, unknown> | undefined;
+    if (!out || typeof out !== 'object') continue;
+    const artifacts = Array.isArray(out.artifacts) ? (out.artifacts as Array<Record<string, unknown>>) : [];
+    const deck = artifacts.find((a) => a?.kind === 'presentation' && a.artifactId === documentId);
+    const base = str(out.baseRevisionId);
+    if (deck) {
+      const facts = Array.isArray(out.facts) ? (out.facts as unknown[]).filter((f): f is string => typeof f === 'string') : [];
+      const count = typeof deck.slideCount === 'number' ? `${deck.slideCount} slides` : undefined;
+      const head = [str(deck.revisionId) ? `${str(deck.revisionId)} written${base ? ` from ${base}` : ''}` : undefined, count].filter(Boolean).join(' · ');
+      return { ...(str(deck.title) ? { title: str(deck.title) } : {}), snippet: [head, ...facts].filter(Boolean).join(' · ') };
+    }
+    if (out.written === false && str(out.documentId) === documentId) {
+      return { snippet: `Nothing changed${base ? ` from ${base}` : ''}` };
+    }
+  }
+  return null;
+}
+
+function withPresentationRevision(document: NonNullable<RunPanelData['document']>, snap: PipelineRunSnapshot): NonNullable<RunPanelData['document']> {
+  const deck = presentationRevisionFromSnapshot(snap, document.id);
+  if (!deck) return document;
+  return { ...document, ...(document.title ? {} : deck.title ? { title: deck.title } : {}), ...(deck.snippet ? { snippet: deck.snippet } : {}) };
+}
+
 /** The panel's data from the run snapshot and the pipeline definition. */
 export function runPanelDataFromSnapshot(
   pipelineId: string,
@@ -175,7 +212,7 @@ export function runPanelDataFromSnapshot(
     ...(error ? { error } : {}),
     steps: details.steps ?? [],
     ...(details.ops ? { ops: details.ops } : {}),
-    ...(details.document ? { document: details.document } : {}),
+    ...(details.document ? { document: withPresentationRevision(details.document, snap) } : {}),
     ...(result ? { result } : {}),
     ...(channelFromRunSnapshot(snap) ? { channel: channelFromRunSnapshot(snap) } : {}),
   };
