@@ -1579,6 +1579,52 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+84. Activity node-pane loop pass, 2026-09-23 ~16:20–16:55 UTC (hourly; platform + host; Playwright's own chromium;
+    checkpoint `scratchpad/state/activity.md`). **(1) NFR #124 — run controls reach the replica that holds the run
+    from any replica** (platform `aac8dd9`; its message and code comments say #120, a number the strip-badge row took first). Before: `POST /:runId/cancel` and `…/breakpoint/:stepId/resolve` on the
+    replica whose executor did not hold the run were silent no-ops (`PipelineModule.cancelRun` / `resolveBreakpoint`
+    ignore an unknown runId) answered as 404 "run not found" / 204, and `…/resume?fromNodeId` threw
+    `EntityNotFoundError` for a run another replica ran. Now the approval forwarder's sibling
+    (`src/pipeline/run-control-forwarder.ts`, topic `pipeline.controls`, `controls` on the rollup row keyed (runId,
+    controlId), the same CAS put; the route half in `src/routes/runControlForwarding.ts`): recorded, published,
+    applied once by the holder, **acknowledged on the same topic** and released from the row; the route waits a
+    bounded time for the acknowledgement so its 202 says `applied: true/false` (never a silent no-op): 202 applied /
+    202 recorded (owner dead — the replica whose `resumeInterruptedRuns` re-enters the run applies a recorded cancel on
+    its `pipeline:run:resumed`, a recorded breakpoint resolve when the run pauses at that step) / 404
+    `run-not-found` / 409 `run-already-ended`, `run-control-refused` (the holder's own error), `run-not-resumable`
+    (no replica ran the failed run any more — the control is released, the answer says to trigger a new run) / 503
+    `run-control-forwarding-unavailable`. The local path is unchanged. Jest (`run-control-forwarder.test.ts`, two
+    replicas over one pubsub + one table; `pipelineTriggers.test.ts` routes): 1,480 platform tests pass. **Live, two
+    platform pods** (A `jbxsd` held `audit-approval-probe` run `f8f59b10` at its gate, B `fc5qv`; own port-forwards
+    :23111/:23112): cancel via B → **202 in 45 ms**, `appliedBy` A, `appliedInMs` **1** (Redis pubsub, pod to pod),
+    both pods read `cancelled` **182 ms** after the POST; the same Idempotency-Key again → the replayed 202; a fresh
+    cancel on A after the end → 409 `run-already-ended`; an unknown run → 404; resume-from-step of failed
+    `3f229a30` via B (its executor died with a restart hours ago) → 409 `run-not-resumable` after the 5 s
+    acknowledgement window; breakpoint resolve on the ended run → 409. Replicas restored to 1. **(2) The pane offers
+    Stop run** (host `5a26dac8`): a live run node's pane (`WorkActivityPaneAction`, library-rendered) gets
+    `Stop run` next to `Open run`, gated on `view-run`; the host resolves the run through the same `exchangeAction`
+    as Open run (node ids stay opaque), reads the run id off the route the server names
+    (`workGraphRunIdOfRoute`), and posts `/api/pipelines/:runId/cancel` with a stable key (`graphApi.cancelRun`);
+    the pane shows the stop when the stream reports it. `/api/deck/revise-run` now takes `breakpoints` so a
+    deck-revise run can be paused for this. Live (`activity/stoprun.mjs`, connor's own panel, deep-linked
+    `panel.selectionKind=node&panel.selectionId=…`, run `d15fb88c` paused at `write` on pod B): pane
+    "Running · updates delayed" → **"Stopped" 4,235 ms** after the click, no reload (one LOAD), the list item
+    re-sorted to the top as `run · stopped`, all three API endpoints `cancelled`
+    (`scratchpad/activity/stoprun/stoprun-before-light.png`, `-after-`). The cancel landed on the holder, so it was
+    the local path (200 in 14 ms); the forwarded path is the curl case above. **Found, open:** the new run on the
+    seeded Sprint review deck reached connor's graph but **not frank's** (his grant discloses the seeded activities,
+    not a run started today on the same deck — NFR #125), so the browser check ran as connor; the graph showed the
+    paused run as `running` (with "updates delayed") — the projection has no `paused_at_breakpoint` step (NFR #126).
+    **Pane sweep** (`visual-audit.mjs --surfaces active-now-split,social-activity`, both themes, 1640×960 +
+    1280×720, `4f64…/scratchpad/visual-audit/activity-1648/`, contact sheet read): the panel, canvas, transcript
+    pane, accessible list and chips render as before in both themes; the only FAILs are `page-scroll` on the split
+    (4/4): at 1640×960 an 8 px spill from the chat column's read-receipts line (`chat-read-receipts` at y=967),
+    at 1280×720 a 1,000 px page floor while the DM rail (`dm-rail-scroll`) overflows its own box — the chat shell
+    around the panel, a library layout, not the panel (NFR #127, not fixed here). **(3) No hand-rolling
+    re-measure** (frontend/src, tests excluded, comment lines excluded): bare `<button>`/`<input>`/`<select>`/
+    `<textarea>`/`<style>` **0/0/0/0/0**; `style=` **9**, all the sanctioned custom-property form (cursor/selection
+    vars, comment border vars). No new files in the Active Now scope since item 81; this pass added none.
+
 83. Deck loop pass, 2026-09-23 ~15:55–16:40 UTC (hourly; library + host only, platform untouched; headless
     Playwright as frank at 1640×960 both themes — shots and `report.json` in the session scratchpad `deck83/`,
     every shot named below was read back). **(1) One slide-count rule.** The renderer appends a Sources slide
