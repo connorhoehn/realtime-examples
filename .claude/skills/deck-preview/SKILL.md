@@ -181,6 +181,13 @@ posts nothing (`/deck` is `postCard:false`; a preview never starts a run).
 Sending it from the composer DOES post a visible message as that person;
 agents must not do that. Without `--preview`, `/deck` needs `documentId`.
 
+## Known rough edges (loop 23, 2026-09-23)
+
+- The `title` passed to the fixture route lands as the eyebrow; the model picks its own deck title ("Release Risk Audit"). Rename on save if the name matters.
+- A section slide can render as a bare title with its content in the notes.
+- The transcript id the draft cites is `…-planning-transcript`; the recording is `…-planning-recording`. Pass the recording to `from.recordingId`, expect the transcript in `material`.
+- Slide previews of a saved revision come from one `GET …/revisions/:rev/slides` (NFR #6); check that, not per-slide `.svg` URLs.
+
 ## Verify
 
 - platform: `npx jest src/chat/__tests__/deckChatCommand.test.ts src/routes/__tests__/deck.test.ts src/deck/__tests__/deckFixture.test.ts src/deck/__tests__/deckRevise.test.ts`
