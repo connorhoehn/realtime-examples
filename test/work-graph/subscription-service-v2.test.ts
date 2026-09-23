@@ -9,6 +9,7 @@ import {
   type WorkGraphOutboundFrame,
   type WorkGraphViewV2,
 } from '../../src/work-graph/subscriptionService';
+import { hashViewBase, viewBaseRedisKey, type WorkGraphViewBaseSource } from '../../src/work-graph/viewBase';
 
 const secret = 'test-only-work-graph-cursor-secret-32-bytes-long';
 const nowMs = Date.parse('2026-09-19T16:00:00.000Z');
@@ -90,6 +91,7 @@ function makeHarness(options: {
   replay?: StoredWorkGraphDeltaBatch[];
   openLiveError?: Error;
   now?: () => number;
+  viewBases?: WorkGraphViewBaseSource;
 } = {}) {
   const frames: WorkGraphOutboundFrame[] = [];
   const seen: { view?: WorkGraphQueryV2; replayView?: WorkGraphQueryV2 } = {};
@@ -124,6 +126,7 @@ function makeHarness(options: {
       },
     },
     transport: { send: async (_clientId, frame) => { frames.push(frame); } },
+    ...(options.viewBases ? { viewBases: options.viewBases } : {}),
   });
   return {
     service,
@@ -364,5 +367,80 @@ describe('WorkGraphSubscriptionService view window (NFR #69)', () => {
     await harness.service.handleAction('client-1', 'subscribe', harness.v2Frame);
     await tick();
     expect(streamPayloads(harness.frames)[0]).toMatchObject({ kind: 'reset-required' });
+  });
+});
+
+describe('WorkGraphSubscriptionService first frame against the snapshot view (NFR #85)', () => {
+  const details = Array.from({ length: 40 }, (_, i) => ({ nodeId: `node-${i}`, summary: `Detail ${i} `.repeat(30) }));
+  const snapshotView = view({ details });
+  const next = view({ details: details.map((d, i) => (i === 7 ? { ...d, summary: 'edited' } : d)) });
+  const streamScope = {
+    organizationId: baseScope.organizationId, viewerId: baseScope.viewerId, personId: baseScope.personId,
+    day: baseScope.day, timezone: baseScope.timezone, watermark: 0,
+  };
+  const serialized = JSON.stringify(snapshotView);
+  const hash = hashViewBase(streamScope, serialized);
+  const store = (entries: Record<string, string>): WorkGraphViewBaseSource & { reads: string[] } => {
+    const reads: string[] = [];
+    return { reads, get: async (key) => { reads.push(key); return entries[key] ?? null; } };
+  };
+  const firstBatch = async (viewBases: WorkGraphViewBaseSource | undefined, extra: Record<string, unknown>) => {
+    const harness = makeHarness({ replay: [delta(0, 1, next)], ...(viewBases ? { viewBases } : {}) });
+    await harness.service.handleAction('client-1', 'subscribe', { ...harness.v2Frame, viewPatch: 1, ...extra });
+    await tick();
+    return { harness, batch: streamPayloads(harness.frames).map((p) => (p as { batch: Record<string, unknown> }).batch)[0] };
+  };
+
+  it('patches the first frame against the snapshot view the shared store proves', async () => {
+    const source = store({ [viewBaseRedisKey(hash)]: serialized });
+    const { batch } = await firstBatch(source, { baseViewHash: hash });
+    expect(source.reads).toEqual([viewBaseRedisKey(hash)]);
+    expect(batch).not.toHaveProperty('view');
+    expect(batch!.viewPatch).toMatchObject({ baseWatermark: 0, details: { upsert: [{ nodeId: 'node-7', summary: 'edited' }], remove: [] } });
+    expect(JSON.stringify(batch).length).toBeLessThan(serialized.length / 10);
+  });
+
+  it('sends the whole view when the stored bytes do not hash to the declared base', async () => {
+    const tampered = JSON.stringify(view({ details: details.slice(1) }));
+    const { batch } = await firstBatch(store({ [viewBaseRedisKey(hash)]: tampered }), { baseViewHash: hash });
+    expect(batch!.view).toEqual(next);
+  });
+
+  it('never accepts another viewer\'s or another snapshot\'s base', async () => {
+    const otherViewer = hashViewBase({ ...streamScope, viewerId: 'someone-else' }, serialized);
+    const olderSnapshot = hashViewBase({ ...streamScope, watermark: 5 }, serialized);
+    for (const foreign of [otherViewer, olderSnapshot]) {
+      const { batch } = await firstBatch(store({ [viewBaseRedisKey(foreign)]: serialized }), { baseViewHash: foreign });
+      expect(batch!.view).toEqual(next);
+    }
+  });
+
+  it('falls back to the whole view on a miss, a failing store, or no store', async () => {
+    expect((await firstBatch(store({}), { baseViewHash: hash })).batch!.view).toEqual(next);
+    const failing: WorkGraphViewBaseSource = { get: async () => { throw new Error('redis down'); } };
+    expect((await firstBatch(failing, { baseViewHash: hash })).batch!.view).toEqual(next);
+    expect((await firstBatch(undefined, { baseViewHash: hash })).batch!.view).toEqual(next);
+  });
+
+  it('reads no base for a subscription it refuses', async () => {
+    const source = store({ [viewBaseRedisKey(hash)]: serialized });
+    const harness = makeHarness({ replay: [delta(0, 1, next)], viewBases: source });
+    await harness.service.handleAction('client-1', 'subscribe', { ...harness.v2Frame, viewPatch: 1, baseViewHash: hash, day: '2026-09-18' });
+    await tick();
+    expect(source.reads).toEqual([]);
+    expect(streamPayloads(harness.frames)).toEqual([]);
+  });
+
+  it('rejects a malformed base hash, or one without viewPatch', async () => {
+    const source = store({ [viewBaseRedisKey(hash)]: serialized });
+    for (const extra of [{ baseViewHash: 'short' }, { baseViewHash: 42 }]) {
+      const { harness } = await firstBatch(source, extra);
+      expect(harness.frames.some((frame) => frame.type === 'error')).toBe(true);
+    }
+    const harness = makeHarness({ replay: [delta(0, 1, next)], viewBases: source });
+    await harness.service.handleAction('client-1', 'subscribe', { ...harness.v2Frame, baseViewHash: hash });
+    await tick();
+    expect(harness.frames.some((frame) => frame.type === 'error')).toBe(true);
+    expect(source.reads).toEqual([]);
   });
 });

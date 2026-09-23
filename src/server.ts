@@ -1877,6 +1877,13 @@ class DistributedWebSocketServer {
                         : null;
                 },
                 transport: { send: (clientId, frame) => this.sendToClient(clientId, frame) },
+                // NFR #85: the snapshot's view, published by any platform
+                // replica, read by whichever gateway replica holds the socket.
+                viewBases: {
+                    get: (key) => (this.redisConnected && this.redisPublisher
+                        ? this.redisPublisher.get(key)
+                        : Promise.resolve(null)),
+                },
                 logger: {
                     warn: (message, fields) => this.logger.warn(message, fields),
                     error: (message, fields) => this.logger.error(message, fields),

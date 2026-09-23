@@ -21,6 +21,7 @@ import {
   WorkGraphCursorCodec,
   WorkGraphCursorError,
 } from './signedCursor';
+import { resolveViewBase, VIEW_BASE_HASH, type WorkGraphViewBaseSource } from './viewBase';
 
 const MAX_REPLAY_BATCHES = 1_000;
 const MAX_DELTA_OPERATIONS = 200;
@@ -217,6 +218,13 @@ export interface WorkGraphSubscribeFrame {
   view?: WorkGraphSubscribeViewRequestV2;
   /** The reader applies `viewPatch` frames (realtime-modules >= 0.83). Ignored below v2. */
   viewPatch?: 1;
+  /**
+   * NFR #85: the `viewHash` of the snapshot the reader holds (it asked with
+   * `viewBase=1`). When the gateway can prove that view from the shared store
+   * the first frame is a patch against it; otherwise it is whole. Only with
+   * `viewPatch: 1`.
+   */
+  baseViewHash?: string;
 }
 
 export interface WorkGraphSubscriptionServiceOptions {
@@ -225,6 +233,8 @@ export interface WorkGraphSubscriptionServiceOptions {
   authorization: WorkGraphAuthorization;
   source: WorkGraphReplaySource;
   transport: WorkGraphSocketTransport;
+  /** The shared store a snapshot publishes its view to (NFR #85). Absent: first frames are whole. */
+  viewBases?: WorkGraphViewBaseSource;
   enabled?: boolean;
   now?: () => number;
   logger?: {
@@ -284,6 +294,10 @@ function validSubscribeFrame(value: unknown): value is WorkGraphSubscribeFrame {
   if (!base) return false;
   if (frame.schemaVersion === undefined || frame.schemaVersion === 1) return frame.view === undefined;
   if (frame.schemaVersion !== 2) return false;
+  if (frame.baseViewHash !== undefined
+    && (frame.viewPatch !== 1 || typeof frame.baseViewHash !== 'string' || !VIEW_BASE_HASH.test(frame.baseViewHash))) {
+    return false;
+  }
   // The v2 window is validated by the shared contract, which also bounds it to
   // the person's local day. A window the client widened is rejected here, not
   // silently clamped downstream.
@@ -510,6 +524,23 @@ export class WorkGraphSubscriptionService {
       viewPatch: viewQuery !== null && frame.viewPatch === 1,
     };
     this.activeByClient.set(clientId, state);
+
+    // NFR #85: the reader holds the snapshot's view; when the shared store
+    // proves it (hash over this stream's scope + cursor watermark + the bytes)
+    // it is the base of the first patch. Access was decided above; the base
+    // itself never goes back to the reader, only what changed since.
+    if (state.viewPatch && frame.baseViewHash) {
+      const baseView = await resolveViewBase(this.options.viewBases, {
+        organizationId: scope.organizationId,
+        viewerId: scope.viewerId,
+        personId: scope.personId,
+        day: scope.day,
+        timezone: scope.timezone,
+        watermark: claims.watermark,
+      }, frame.baseViewHash);
+      if (!this.isCurrent(state)) return;
+      if (baseView) state.sentView = { watermark: claims.watermark, view: baseView };
+    }
 
     try {
       const live = await this.options.source.openLive(scope, claims.watermark, (event) => {
