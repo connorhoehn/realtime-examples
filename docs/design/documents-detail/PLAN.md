@@ -1,0 +1,551 @@
+# Documents detail view redesign — plan (2026-09-23)
+
+Goal (user, 2026-09-23): "execute this style of redesign for the docs when it goes into the four pane detail
+view. maintain your ui component usage". Mockup:
+`~/.codex/generated_images/01a0bcc7-6b6b-7843-9c8f-28fa8a5eba68/exec-6c77c428-8528-4b58-8d78-4dc7ca85d294.png`
+(an "Org / Work / Run draft" screen at ~1670×940).
+
+Abbreviations: **UI** = ui-components, **RM** = realtime-modules, **PA** = platform-api, **RE** = this repo
+(`frontend/` unless noted), **EC** = event-catalog. `file:line` refers to `main` at the time of writing. The
+UI checkout is 12 commits behind `origin/main` (2.384.2); UI line numbers below are from `origin/main`.
+
+Rules this plan is held to: every pixel comes from UI composites (add the primitive to UI first, then use
+it); every live read goes through an RM hook; state lives in the data layer (PA/DDB + the relay), not in a
+tab; any number on screen is real or says why it is missing. No `style={{…}}`.
+
+---
+
+## 0. What the four-pane view is today
+
+`/documents/:documentId` (`app/App.tsx:667`) renders inside `DocumentExplorer`
+(`components/doc-editor/explorer/DocumentExplorer.tsx`), which is UI `ExplorerLayout` with four panes:
+
+1. **App sidebar.** `AppShell` `sidebar` (`AppLayout.tsx:818`). On documents it folds to `CollapsedIconStrip`
+   (`useAppChrome` `collapseSidebar`, `AppLayout.tsx:154-186`). Primary nav is the top `NavTabs`
+   (`AppLayout.tsx:414-431`, `:686`): Previews, Social, Documents, Pipelines and Media.
+2. **Explorer rail.** A views shelf plus a `TreeView` of documents, grouped by type folder and nested by
+   `parentId` (`DocumentExplorer.tsx:657-700`). Search sits in `railHeader` and New in `railActions`
+   (`:866-899`).
+3. **Pane.** `DocumentEditorPage` → UI `EditorShell` (`DocumentEditorPage.tsx:2408-2476`), with breadcrumbs,
+   title, the lifecycle `statusPill`, participants and a byline, plus tabs Editor / Comments / Versions / History
+   (`editorShellBinding.ts:487`, UI `EditorShell.tsx:52`). The pinned `DocumentComposerDock` is the footer on page
+   and diagram documents (`:2451-2466`).
+4. **Context column.** UI `ContextColumn` (`DocumentExplorer.tsx:853`) holds the `DocumentWorkbench` panel
+   (task card, Comments, Activity, Details; `DocumentWorkbench.tsx`) and page-registered panels. It starts
+   folded to an icon rail (`workbenchPreference.ts:23`, `workbenchEntries.tsx:22`).
+
+The mockup keeps the same four panes and changes what each one says.
+
+---
+
+## 1. Mapping: mockup element → Documents concept
+
+"Exists" names what is already there. "Data" says whether the number or state is real today, becomes real
+through a workstream here, or has no backend and is therefore not shown (§4).
+
+### 1.1 Top bar
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| "Org · Mock workspace" brand | The app brand, unchanged | `AppLayout.tsx:660-720` | real |
+| `⌘K Search` | A search trigger that opens UI `CommandPalette` over documents, pipelines and people | `CommandPalette` exists in UI but no host wires it; no trigger primitive exists | real (the lists already loaded) |
+| `demo-macbook · 1` health pill | The existing `ConnectionPill`, left as is | `AppLayout.tsx:734` | real. A compute-device pill is not added, because no RM hook reports devices |
+| `Demo User · SME` | The existing account menu | AppLayout | real. The **role label is dropped**: there is no role model |
+
+### 1.2 Global nav (pane 1)
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| Grouped nav (PLAN / DESIGN / BUILD / RELEASE / ORG) with icons and collapsible heads | UI `NavRail` with `group` headings (`NavRail.tsx:45,59`) in the `AppShell` sidebar on `/documents/*`, listing **this app's real sections** grouped (for example Work: Documents · Pipelines · Active Now; Social: Chat · Calls · Recordings; Media; You: Profile) | `NavRail` groups exist; the sidebar today holds conversations (`CollapsibleSidebar.tsx`) | real routes only. The mockup's Initiatives, Designs, Promotions, Distillation, Session config and so on do **not** exist here and are not invented |
+
+This is the only app-wide change. It is scoped to the documents surface through `sidebarPreference.ts`'s
+`SidebarSurface`, so Social and Pipelines keep their sidebar. It is a decision for the user (§4, risk 9).
+
+### 1.3 Scope header (spans panes 2–4)
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| Breadcrumb `Plan › Initiatives › Observability` | The explorer scope: the type folder › parent document(s) › scope document | Tree data in `DocumentExplorer`; UI `Breadcrumbs` | real |
+| Title "Observability Platform" | The **scope** document (the `parentId` the open item belongs to), or the type folder when it has no parent | `DocumentInfo.parentId` | real |
+| `In progress` pill | The scope document's work status, as a `StatusPill` | new field (§2.1) | real after WS-B |
+| "18 / 52 points delivered" | Σ `points` of the scope's children with status `done`, out of Σ over all children | new fields | real after WS-B. Hidden while no child has points |
+| "$1.46 spent" | Σ cost of the runs dispatched from run drafts of the scope's children (`costOfRun`, `agentLoops.ts:231`) | new (§2.3) | real after WS-B. Hidden when there are no linked runs |
+| "$95 project allocation" | **Not shown** | none | no backend (§4) |
+| OWNER avatars | Scope document owner (the lifecycle `ownerId`, `DocumentLifecycleRepository.ts:38`) as `PresenceAvatars` | yes | real |
+| SMES avatars | **Not shown** | none | no role model (§4) |
+| Repo link `connorhoehnsalom/orgiq-observability` | **Not shown** | none | no repo link on documents (§4) |
+| `⋯` | The explorer's existing row menu for the scope document (rename, share, move) | `DocumentExplorer` row menu | real |
+| Tabs Work · Decisions 2 · Agents 2 · Budget | **Work**: the list. **Decisions**: children linked as `decided-by` (§2.1). **Agents**: run drafts and dispatched runs in scope (§2.2). **Budget**: omitted | new | Work, Decisions and Agents are real after WS-B. Budget has no backend |
+
+### 1.4 Work list (pane 2 — replaces the tree when grouped by status)
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| "Work 11", `+` and collapse `‹` | `ExplorerLayout` `railTitle` with the count, `railActions` (New document), `onToggleRail` | `DocumentExplorer.tsx:866-899` | real |
+| "Search work…" | The existing explorer `SearchInput` | `:868` | real |
+| "Priority ↓" sort select and filter button | UI `Select` (sort: Priority · Status · Updated · Title) and UI `FilterPopover` (`FilterPopover.tsx:75`: type, owner, priority) | `FilterPopover` exists (2.384.0) | real |
+| Groups "Next up 4 / In progress 2 / In review 1 / Done 4", collapsible with counts | UI `GroupedList` groups (`GroupedList.tsx:67`) keyed by work status. The rail gets a **Group by: Folders \| Status** switch, and Folders keeps today's `TreeView` | `GroupedList` exists; no leading or drag slot | real after WS-B. Untracked documents group under **"Not planned"**, never as a default "Next up" |
+| Row: checkbox, title, owner avatar, "5 pts · Layla Hassan" | A `GroupedList` row with a new `leading` slot (UI `Checkbox`: toggles `done`) and a subline built from `Avatar`, points and owner name | `GroupedListRow` has `icon/title/pill/subline/trailing` (`:80-101`) | points and owner are real after WS-B. Owner falls back to the lifecycle owner |
+| `Bug` chip | UI `Chip` from the document's **type** (`DocumentInfo.type`) | yes | real |
+| "Agent running" (blue dot) | `StatusDot` plus the label, when a run dispatched from this document's run draft is live (§2.2 `activeRun`) | UI `StatusDot.tsx:30` | real for run-draft runs. Composer-started deck or page runs show only in the detail task strip until they record the same link (§4, risk 6) |
+| "Awaiting review" (hollow dot) | The lifecycle status `in_review` / `changes_requested` (`lib/document-lifecycle.ts:140`) | yes | real |
+| Drag handle | A new `GroupedList` reorder: dragging within a group writes `rank`, and dragging across groups writes `status` too | none (GroupedList says "nothing moves") | real after WS-B |
+| Selected row | `current` row | `GroupedListRow.current` | real |
+
+### 1.5 Detail column (pane 3 — `EditorShell`)
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| `› OpenTelemetry everywhere / Story wi-obs-e1-s4` | `EditorShell.breadcrumbs` (parent), a type `Chip` and the document id in mono | `editorShellBinding.ts:433` | real. The id is the document id; there is no separate work-item key |
+| Title and subtitle "Service-by-service migration" | `EditorShell.title` plus a **new `subtitle`** from `DocumentInfo.description` | `description` is on the list row | real |
+| `⋯` | `headActions` (Share and the existing header actions) | `DocumentEditorPage.tsx:2446-2451` | real |
+| `Open ▾ · 5 points · (LH) Layla Hassan · Priority: High ▾` | A new UI **`WorkItemMetaBar`** in a new `EditorShell.metaBar` slot: status `Select`, points, owner (person picker over `usePeopleDirectory`) and priority `Select` with a toned `Chip` | none | real after WS-B. Empty values read "No status", "— pts", "Unassigned" and "No priority", and each one is editable |
+| Tabs Brief · Discussion 3 · Activity | `EditorShell.tabs`: **Brief** (new; the default for tracked documents), then **Page / Slides / Diagram** (the existing `editor` tab, labelled by kind), **Discussion** (the existing `comments`, with the open-thread count, `:2432`), **Activity** (the existing `history`) and Versions | `DEFAULT_EDITOR_SHELL_TABS` | real |
+| **Outcome** | A new UI `OutcomeSection` (a `DetailSection` with editable text) holding `work.outcome` | `DetailSection.tsx:19` | real after WS-B |
+| **Acceptance criteria** checkboxes | A new UI `ChecklistSection` over `work.criteria`, a **typed, server-readable** list, so a pipeline can read it (the server cannot read the Y.Doc; `workItems.ts:19-24`) | none | real after WS-B |
+| **Dependencies & decisions** with Completed / Approved chips | A new UI `LinkedItemsSection` over `work.links` (`depends-on` / `decided-by`). The chip is the **linked** document's lifecycle status (Approved) or work status (Completed), read at request time | none | real after WS-B |
+| **Planning notes** (avatar, name · role · time, text) | A new UI `CommentList` (compact, read-only) showing the newest unresolved threads from `useDocumentComments`; "View all" goes to Discussion | `hooks/useDocumentComments.ts` | real. The **role** shows only if the profile has a title, otherwise it is left out |
+| Docked composer: `✦ Agent ▾ ⌥2`, "This work item" chip | The existing `DocumentComposerDock` (`RichChatComposer modeControl="menu"`), mounted as the footer on the **Brief** tab too, with `references=[{id, label:'This work item'}]` (`DocumentComposerDock.tsx:420`) | yes | real |
+| `/workflow ⟡ migration-plan` chip | A new `/workflow <pipeline>` command. Its argument menu lists `usePipelineCatalog` entries of kind `agent` and the `document-edit` pipelines that fit this document's kind. The chosen one is the draft's pipeline | `commands` (`RichChatComposer.tsx:295`); the catalog hook (RM `usePipelineCatalog.ts:188`) | real |
+| `**Goal:** …` markdown body | The composer draft, which becomes the run draft's instruction | yes | real |
+| `Workflow ▾` in the strip | `toolbarExtras`: the same picker as `/workflow` | yes | real |
+| `/ commands` | The library hint for `commands` | yes | real |
+| `Prepare run →` | `submitLabel={{agent:'Prepare run'}}` (`RichChatComposer.tsx:455`). Send **upserts the run draft** (§2.2) and opens the Run draft panel. It never starts a run | new route | real after WS-B |
+
+### 1.6 Run draft (pane 4 — a `ContextColumn` panel)
+
+| Mockup | Becomes | Exists | Data |
+|---|---|---|---|
+| "Run draft · Not started" with collapse `^` | A new UI **`RunDraftPanel`**, registered as a `ContextColumn` panel beside the Workbench. The state label is the draft's `status` (No draft / Draft saved / Dispatching / Running / Completed / Failed) | `ContextColumnPanel` (`ContextColumn.tsx:41`) | real after WS-B |
+| "Migration plan · For this work item" | The draft's pipeline name (`PipelineKindMark` plus the catalog name) and the target document | catalog | real |
+| Agent `Implementation agent ▾` | UI `Select` over the same catalog subset as `/workflow` | catalog | real |
+| Model `Haiku ▾` | UI `Select` over the priced model aliases (`llm-pricing.ts:41-43`: haiku, sonnet, opus). **Disabled with a reason** for pipelines that set their own model | none | real |
+| Estimated cost `$0.03 – $0.30` | The minimum–maximum of `costOfRun` over the pipeline's recent completed runs (the rollup `recent`, ≤ 5), **repriced at the chosen model** from those runs' token use (`computeCost`) | rollup (`run-rollup.ts:57,112`), `pipelineCost.ts` | real after WS-B. **"No prior runs"** when the pipeline has none |
+| Duration `1 – 6 min` | The minimum–maximum of `completedAt − startedAt` over the same runs | rollup `recent` | real after WS-B |
+| "ⓘ Low confidence · No prior runs" | Confidence from the sample size n: none (0), low (1–2), medium (3–5); the note says n ("Based on 3 runs") | none | real |
+| Run budget `$ 0.30` ✎ | **A token budget** (`contextBudgetTokens`, enforced: a stop with reason `budget`, `agentLoops.ts:462,503`), with a derived "≈ $x at Haiku prices" line. A dollar cap is **not** offered until PA enforces one (§4, risk 3) | `/generate` and the trigger accept `contextBudgetTokens` | real (tokens) |
+| `› Advanced settings` | UI `Disclosure` holding the hints, approval gate (the pipeline's approver = the requester, as `documentAgentEdit.ts:31` does) and sources | yes | real |
+| "Sprint access required · Link your profile to verify your grant · Link profile →" | A new UI **`AccessNotice`**. It is driven by `GET /api/documents/:id/write-policy` (`documentLifecycle.ts:53`: `canWrite` ∧ grant `edit`/`manage`). Wording: "Edit access required — you can view this item but not dispatch work on it", with the action **Request access** (the document share and request flow) or none. It is hidden when `canWrite` | write-policy exists | real. "Sprint access" and "Link profile" have no backend and are not copied |
+| `Save draft` | Upserts the draft (idempotent `PUT`, §2.2) | new | real after WS-B |
+| `Dispatch agent` (disabled) | `POST …/run-drafts/:draftId/dispatch`, enabled only when the draft is saved, `canWrite` holds, the pipeline is published (or will be published by `/generate` `mode:'run'`) and the estimate is loaded or explicitly acknowledged as "No prior runs". The disabled state carries its reason | trigger route (`pipelineTriggers.ts:215` idempotency) | real after WS-B |
+| "ⓘ Nothing runs until you authorize it." | A static footnote, and **true**: Prepare run and Save draft never trigger anything | — | real |
+| (After dispatch) | The panel becomes the live run: UI `AgentTaskCard` fed by `useAgentLoopRun` (agent loops) or the `pipeline:run:<runId>` frames, with **Stop** through the existing cancel route (`pipelineTriggers.ts:641`, forwarded across replicas by `runControlForwarding.ts`) and **Open run** | RM `useAgentLoopRun.ts:153` | real |
+
+---
+
+## 2. Data model changes (PA owns them; RM mirrors the types)
+
+### 2.1 Work fields on a document — table `document-work` (PK `documentId`)
+
+```ts
+interface DocumentWork {
+  documentId: string;
+  organizationId: string;
+  status?: 'next' | 'in_progress' | 'in_review' | 'done';   // absent = "Not planned"
+  points?: number;                  // 0..100, integer
+  ownerId?: string;                 // absent → the lifecycle ownerId on read
+  priority?: 'low' | 'medium' | 'high' | 'urgent';
+  rank?: string;                    // fractional index within its status group (drag order)
+  outcome?: string;                 // ≤ 2000 chars, plain text
+  criteria: Record<string, { text: string; done: boolean; rank: string; doneBy?: string; doneAt?: string }>;
+  links: Record<string, { documentId: string; relation: 'depends-on' | 'decided-by' }>;
+  fieldRevisions: Partial<Record<'status'|'points'|'ownerId'|'priority'|'rank'|'outcome', number>>;
+  revision: number;                 // CAS version, +1 per applied write
+  updatedAt: string; updatedBy: string;
+}
+```
+
+- **Why its own table and not the lifecycle row.** Lifecycle transitions are compare-and-swap operations on
+  `status` with their own history (`DocumentLifecycleRepository.ts:128-199`). Mixing work edits into that row
+  would bump the lifecycle `version` or contend with its CAS. A separate row keeps both simple. Ownership is
+  *read* from lifecycle and only stored here once someone reassigns it.
+- **Why not the gateway metadata store.** The gateway `DocumentMetadataService` (RM
+  `src/server/DocumentMetadataService.ts`) is a list cache with an open `[extra]` bag and no CAS. A pipeline
+  must be able to read the acceptance criteria, and PA has no server Y.Doc, so the typed data belongs in PA.
+- **Routes** (new `PA src/routes/documentWork.ts`, mounted under `/api/documents/:documentId/work`, behind the
+  document grant middleware):
+  - `GET` returns the row, **backfilled on read** when absent: `ownerId` from lifecycle, `status` from lifecycle
+    (`in_review`/`changes_requested` → `in_review`, `approved` → `done`, anything else → absent),
+    `revision: 0`, `tracked: false`. Nothing is written on read.
+  - `PATCH {expectedRevision, set?: {...scalars}, criteria?: Op[], links?: Op[]}` does a read-modify-write with
+    `ConditionExpression revision = :seen` (or `attribute_not_exists` at revision 0), retried up to 3 times. It
+    returns **409 only when a field this PATCH changes has a `fieldRevisions` entry newer than `expectedRevision`**,
+    so two people editing different fields never conflict. Criteria and link operations
+    (`add{id,text}`, `check{id,done}`, `edit`, `remove`, `move`) are keyed by client-made ids, so a retried op
+    is a no-op. A PATCH needs grant `edit`/`manage` (the same check as write-policy).
+  - `GET /api/document-work?scope=<parentId|type:<type>>` returns the list rows for the Work column: one Query
+    on GSI `scope-index` (`scopeId`, `rank`) plus a BatchGet of lifecycle rows for the backfill, with
+    `activeRun` (§2.2) and the header rollup `{pointsDone, pointsTotal, spentUsd?, decisions, agents}`.
+    `scopeId` is written from the gateway parent at first PATCH. A move in the explorer calls
+    `PATCH …/work {set:{scopeId}}`. That call rides the existing optimistic move (`DocumentExplorer.tsx`
+    header comment) and is not a new UI.
+  - Link chips are resolved at read time: BatchGet the linked documents' work and lifecycle rows. The status is
+    never copied into the link.
+- **Events.** After each applied write, `publishSignal('doc-work:<documentId>', 'doc:work_updated',
+  {documentId, revision, fields})` and `publishSignal('doc-work-scope:<scopeId>', 'doc:work_updated', {documentId,
+  revision, status, rank})`, the same path as `doc:comment_*` (`documentComments.ts:146`: event-catalog envelope,
+  target nodes from `websocket:channel:<id>:nodes`, cross-node). Payloads carry ids and enums only, never
+  text, because gateway channels have no per-document authorization. Clients re-read over REST, which checks
+  the grant. A durable `document.work.updated` also goes to the outbox → MQ, so the work graph can later
+  project a `task` node (`WorkNodeKind` already has `task`, `WorkGraphRepository.ts:27`). **The projection
+  itself is deferred** (the deck agent owns `work-graph/**`).
+- **Two PA replicas.** No leader and no cache: every write is a conditional put, and reads are strongly
+  consistent. Signals go through Redis, so either replica's write reaches every gateway node. A lost signal
+  costs one stale row until the next event or a focus refetch (the hook refetches on reconnect epoch, as
+  `usePipelineCatalog` does).
+
+### 2.2 Run drafts — table `document-run-drafts` (PK `documentId`, SK `draftId`; GSI `runId-index`)
+
+```ts
+interface RunDraft {
+  documentId: string; draftId: string;          // draftId = the client requestId (≤ 64, [A-Za-z0-9_-])
+  organizationId: string; createdBy: string;
+  pipelineId: string;                           // chosen workflow, or the one /generate created
+  instruction: string;                          // ≤ 4000
+  model?: 'haiku' | 'sonnet' | 'opus';
+  contextBudgetTokens?: number;
+  hints?: string[]; sources?: Array<{ kind: 'document'|'transcript'|'recording'; id: string }>;
+  status: 'draft' | 'dispatching' | 'dispatched' | 'cancelled';
+  runId?: string; dispatchedAt?: string; dispatchedBy?: string;
+  revision: number; updatedAt: string;
+}
+```
+
+- `PUT /api/documents/:id/run-drafts/:draftId` is an **idempotent upsert** keyed by `draftId`: the same body
+  replays, and a changed body needs `expectedRevision` (409 otherwise). It is refused once `status !==
+  'draft'`. Prepare run and Save draft both use it. With `pipelineId: null` and `generate: true` it first calls
+  the existing planner (`generateDraftDefinition`, the `/generate` path at `pipelineDefinitions.ts:260`) with
+  `mode:'draft'` and `requestId = draftId`, so the generated pipeline is idempotent under the same key (the
+  NFR #97 claim).
+- `POST …/run-drafts/:draftId/dispatch`:
+  1. CAS `status = 'draft'` → `'dispatching'`.
+  2. Trigger through the same code as `POST /api/pipelines/:pipelineId/runs` with `Idempotency-Key:
+     run-draft:<draftId>` (scope `pipeline-trigger`, `pipelineTriggers.ts:215`) and `triggerPayload
+     {documentId, instruction, requestedBy, requestId: draftId, model?, contextBudgetTokens?}`.
+  3. CAS `'dispatching'` → `'dispatched'` with the `runId`.
+
+  **Two replicas or a crash between steps 2 and 3:** any replica's retry finds `dispatching`, re-runs step 2
+  (the idempotency claim replays the first `runId` or answers 409 in progress) and finishes step 3. A draft
+  stuck in `dispatching` for more than 60 s reads as "Dispatch not confirmed — Retry" on GET (backfill on read,
+  no sweeper). **Verify the NFR #97 claim's lease on a dead holder before relying on this. If a dead holder
+  keeps the claim forever, the retry must wait for its TTL.**
+- `activeRun` for list rows: the latest `dispatched` draft per document joined to its pipeline's rollup
+  `recent` entry for `runId` (`run-rollup.ts:57`, one BatchGet on `pipeline-run-rollups`). Live updates reach
+  the client from `pipeline:all` run frames, which `usePipelineCatalog` already consumes. No new fan-out.
+- Signals: `doc-work:<documentId>` gets `doc:run_draft_updated {documentId, draftId, status, revision,
+  runId?}`.
+- The "Agents 2" count is the number of dispatched and draft run drafts in scope. It comes from the same list
+  read.
+
+### 2.3 Estimates — `GET /api/pipelines/:pipelineId/estimate?model=`
+
+A read-only endpoint in a new `PA src/routes/pipelineEstimate.ts`. It reads the rollup row, takes its
+`completed` `recent` runs (≤ 5), BatchGets those run rows, and computes, per run, `costOfRun`
+(`agentLoops.ts:231`), repriced with `computeCost(model, tokensIn, tokensOut)` when `model` is given, and
+`completedAt − startedAt`. It answers:
+
+```ts
+{ pipelineId, basis: { runs: number, model?: string, repriced: boolean },
+  costUsd: { low, high } | null, durationMs: { low, high } | null,
+  confidence: 'none' | 'low' | 'medium' }
+```
+
+`null` when there are no runs. The UI then says **"No prior runs"** and shows no number. There are no writes,
+so two replicas are trivially safe. It costs ≤ 6 reads and is cached per client by the RM hook until a
+`pipeline.run.completed` frame for that pipeline arrives.
+
+It does **not** touch `run-rollup.ts`, `runPersistence.ts` or the rollup subscriber. The rollup's `recent`
+already has the run ids and times, and costs stay on the run rows. The header's "$ spent" uses the same
+per-run function over `activeRun`/dispatched `runId`s.
+
+### 2.4 Event declarations (EC)
+
+Declare `doc:work_updated` and `doc:run_draft_updated` on the `doc-work:*` and `doc-work-scope:*` channels,
+and `document.work.updated` as a durable event, in event-catalog. Until PA's EC pin moves, `publishSignal`
+warns on undeclared events and continues (`lib/event-catalog.ts:738-756`), so this does not block. **The
+gateway must allow client subscription to `doc-work:*` and `doc-work-scope:*`.** Check how `doc-comments:*`
+is allowed and mirror it (a small gateway change in RE `src/`, listed in WS-C).
+
+---
+
+## 3. Workstreams
+
+Seven workstreams. WS-A and WS-B start at once. WS-C starts once §2's field names are fixed (they are, in this
+document). Each file has exactly one owner.
+
+### WS-A — Library foundation (UI) · no dependencies
+
+**Goal:** every primitive the three columns need exists in UI with tests, a story and a published SHA.
+
+**First step:** `git pull` (the checkout is 12 behind `origin/main`).
+
+**Add or extend, reusing what fits:**
+
+- `src/components/shared/GroupedList.tsx` (additive only):
+  - `GroupedListRow.leading?: ReactNode`, rendered as a sibling of the row `<button>` inside the `<li>`, so a
+    checkbox is not nested in a button.
+  - `GroupedListRow.meta?: ReactNode`, a subline slot for the avatar and "5 pts · name".
+  - `GroupedListProps.onReorder?(rowId, toGroupId, index)`, which draws a drag handle and supports keyboard
+    reorder (Alt+↑/↓, and Alt+←/→ to move across groups).
+  - Default behavior is unchanged when these are absent.
+  - Do **not** fork a second list.
+- `src/components/work/WorkListView.tsx` (new): the column chrome from `PipelinesListView` (title and count,
+  `+`, collapse, `SearchInput`, sort `Select`, `FilterPopover` with an active count) around `GroupedList`.
+  Group by status, with empty-group labels.
+  - If the header chrome can be lifted out of `PipelinesListView` without changing its output, extract a
+    shared `ListColumnHeader`. Otherwise compose the same primitives.
+  - Do not edit `PipelinesListView` while the presence agent is active.
+- `src/components/layout/ExplorerLayout.tsx`: a `header?: ReactNode` slot spanning rail, pane and aside, and
+  `railWidth: 'lg'` (~368 px).
+- `src/components/work/ScopeHeader.tsx` (new): `Breadcrumbs`, title, `StatusPill`, a `MetaLine` of stats
+  (each stat optional, with no placeholder text), labelled `PresenceAvatars` groups (`[{label:'Owner', people}]`),
+  an optional link, a `⋯` `DropdownMenu`, and `Tabs` with counts.
+- `src/components/doc-editor/EditorShell.tsx`: `subtitle?` and `metaBar?` slots (below the title and above
+  the tabs).
+- `src/components/work/WorkItemMetaBar.tsx` (new):
+  - The fields: status (`Select` + `StatusDot`), points (a small numeric stepper; add `NumberInput` to
+    `forms/` if none exists), owner (`Avatar` + a name picker taking `onSearchPeople`), and priority (`Select` +
+    toned `Chip`).
+  - Each field can be `readOnly` with a reason and has a `pending` state. The empty states are "No status",
+    "— pts", "Unassigned" and "No priority".
+- Section primitives (new, `src/components/work/`), each built on `DetailSection`:
+  - `OutcomeSection`: editable text.
+  - `ChecklistSection`: `Checkbox` rows, add, edit, remove, move, and per-item pending.
+  - `LinkedItemsSection`: kind mark, link title and `StatusPill`, plus an "Add link" picker that takes
+    `onSearchDocuments`.
+  - `CommentList`: compact, read-only; avatar, name, optional role, relative time and text; "View all".
+- `src/components/work/RunDraftPanel.tsx` (new):
+  - **Structure:** a header with a state label and collapse; a target card; label/value rows (`Select`s); an
+    **`EstimateRow`** that takes `{kind:'range', low, high, format} | {kind:'none', reason}` and a
+    confidence note; a token-budget input with a derived-dollars line; a `Disclosure` for Advanced; the
+    **`AccessNotice`** (tone, title, body, optional action); and footer buttons with disabled reasons plus a
+    footnote.
+  - **After dispatch:** the panel shows a live slot that takes an `AgentTaskCard`.
+  - **Rule:** `RunDraftPanel` has **no free-text money prop**. Estimates must come in typed, so a hard-coded
+    "$0.03" cannot be passed as a string.
+- `RichChatComposer`: check that a `command` with an argument renders as the `/workflow ⟡ name` chip in the
+  menu-mode card. If it does not, add that rendering (a 2.378+ card change; no API change).
+- `src/components/shared/SearchTrigger.tsx` (new, only if missing): the `⌘K Search` button that opens
+  `CommandPalette`.
+
+**Acceptance:**
+- Unit tests and stories for each new or changed component, including keyboard reorder and a checkbox that
+  does not open the row.
+- The existing `GroupedList` and `PipelinesListView` tests pass unchanged.
+- `npm run build` with `dist/` committed. The version is bumped and noted in the CHANGELOG.
+- Light and dark stories at 1640 px width.
+
+**Owned files:** the UI files above (`src/components/work/**` new; additive edits to `GroupedList.tsx`,
+`ExplorerLayout.tsx`, `EditorShell.tsx`, `forms/NumberInput.tsx`, `shared/SearchTrigger.tsx`, and the
+`index.ts` exports).
+
+**Conflicts:**
+- The presence-on-pipelines agent may be in `GroupedList`, `PresenceAvatars` or `pipelines/list/**`. Keep
+  the `GroupedList` edit additive, rebase before the release, and touch nothing in `pipelines/**`.
+- The docked-composer work (2.376–2.378) is done; check `RichChatComposer` for uncommitted work before
+  editing it.
+
+### WS-B — Platform data model (PA + EC) · no dependencies
+
+**Goal:** §2.1–§2.4 exist, tested for two replicas, and verified live.
+
+**Files:**
+- New `src/repositories/DocumentWorkRepository.ts`, `src/repositories/RunDraftRepository.ts` (create-if-missing
+  tables, as `PipelineRunRollupRepository` does).
+- New `src/routes/documentWork.ts`, `src/routes/runDrafts.ts`, `src/routes/pipelineEstimate.ts` and
+  `src/documents/workBackfill.ts` (pure).
+- Mounts in `src/routes/index.ts`.
+- Tests beside each.
+- EC: event declarations (§2.4), in their own commit.
+
+**Acceptance:**
+- **Jest:**
+  - Two repositories over one fake table: concurrent PATCHes on different fields both land, while the same
+    field gives 409.
+  - Criteria op replay is a no-op.
+  - Dispatch from replica A crashes after the trigger; the retry on B yields one run and one `runId`.
+  - Backfill on read writes nothing.
+  - Estimates:
+    - No runs gives `null` and `none`.
+    - Three runs give a range with `low` confidence.
+    - Repricing uses `computeCost`.
+- **Live curl (Tilt, as dev-connor):**
+  - PATCH status and criteria.
+  - PUT draft ×2 returns the same revision.
+  - Dispatch ×2 returns one `runId`.
+  - A signal frame is seen on a raw gateway socket.
+
+**Must not touch:** `src/pipeline/runPersistence.ts`, `src/work-graph/**` (deck agent, uncommitted edits
+right now), `run-rollup*.ts`, `routes/agentLoops.ts` (import `costOfRun` only).
+
+**Conflicts:** none, if the rules above hold. Avoid saving `platform-api/src` while another agent has a live
+run in flight: `live_update` restarts the pod (see the memory note on the Tilt forward wedge).
+
+### WS-C — Shared types and hooks (RM, plus a gateway channel allow in RE `src/`) · starts with WS-B
+
+**Goal:** the host reads everything through hooks.
+
+**Files:** RM `src/client/documents/{work.ts, useDocumentWork.ts, useWorkList.ts, useRunDraft.ts,
+useRunEstimate.ts, index.ts}`, with exports from `src/client/index.ts`.
+- **Pure REST helpers** (usable from scripts): `fetchDocumentWork`, `patchDocumentWork`, `fetchWorkList`,
+  `putRunDraft`, `dispatchRunDraft` and `fetchRunEstimate`.
+- **Hooks:**
+  - `useDocumentWork(documentId)`:
+    - Returns `{work, tracked, update(ops), pending, conflict}`.
+    - Updates are optimistic, with rollback when a 409 comes back.
+    - It re-reads on `doc:work_updated` and on reconnect epoch.
+  - `useWorkList(scope)` returns rows, the header rollup and live `activeRun` status (from `pipeline:all`,
+    sharing the catalog hook's subscription refcount).
+  - `useRunDraft(documentId)` returns `{draft, save, dispatch, stop}`, with the `requestId`/`draftId` minted
+    once per draft and kept across a resend.
+  - `useRunEstimate(pipelineId, model)`.
+- The transport seam is the same `{send, onMessage}` that `usePipelineCatalog` uses.
+- Gateway (RE `src/`): allow `doc-work:*` and `doc-work-scope:*` subscriptions, the way `doc-comments:*` is
+  allowed.
+
+**Acceptance:** jest for each hook (optimistic apply and rollback, 409, reconnect refetch, frame-driven
+re-read, estimate `none`). Tag a release with `dist/` committed. Record the SHA.
+
+**Dependencies:** WS-B's route shapes (fixed in §2). Live verification waits for WS-B to deploy.
+
+**Conflicts:** none in RM. In the gateway, the presence agent is active; the channel allow-list is one small
+edit, so rebase first.
+
+### WS-D — Host: nav, scope header and Work column (RE) · depends on WS-A release and WS-C release
+
+**Goal:** panes 1 and 2 and the scope header match the mockup, with real data.
+
+**Files:**
+- `components/AppLayout.tsx` (the documents-surface `NavRail` in the sidebar, the `SearchTrigger` and
+  `CommandPalette` in the header). Only those regions.
+- `components/sidebarPreference.ts`.
+- `components/doc-editor/explorer/DocumentExplorer.tsx`:
+  - Group by Folders | Status.
+  - `ExplorerLayout.header` = `ScopeHeader`.
+  - The rail becomes `WorkListView` when grouped by status.
+  - Mount the `RunDraftPanel` panel exported by WS-F (a one-line insert into `panels`).
+- New `components/doc-editor/explorer/{WorkListColumn.tsx, ScopeHeaderBinding.tsx, workListModel.ts}`.
+
+**Acceptance:**
+- Grouping and counts match `GET /api/document-work` for a seeded scope.
+- A checkbox tick moves the row to Done in a second tab within about 1 s.
+- Drag within a group persists after reload.
+- Untracked documents sit under "Not planned".
+- Nothing on the header renders without data.
+- The Folders mode is unchanged: the existing explorer tests pass.
+- `npm run typecheck` is clean. Never use `tsc --noEmit`.
+
+**Pin:** follow the four-step UI pin rule in `CLAUDE.md` (commit `dist/`, re-pin and re-grep, `shasum`
+the bytes, restart the dev server).
+
+**Conflicts:** the presence agent may edit `AppLayout.tsx` or `PipelinesPage.tsx`. WS-D edits only the
+sidebar and header regions of `AppLayout`, so check `git status` before starting.
+
+### WS-E — Host: detail column and composer (RE) · depends on WS-A and WS-C
+
+**Goal:** pane 3. The Brief tab, the meta bar, the sections and the composer's `/workflow` and Prepare run.
+
+**Files:**
+- `components/doc-editor/editorShellBinding.ts` (tabs: `brief`, kind-labelled `editor`, `comments` →
+  Discussion, `history` → Activity; add `'brief'` to the tab parser).
+- `components/doc-editor/DocumentEditorPage.tsx`: `renderShell` only (`:2408-2476`), which passes
+  `subtitle`, `metaBar` and the Brief tab content, and mounts the footer composer on Brief as well as on
+  canvas.
+- New `components/doc-editor/brief/{BriefTab.tsx, useBriefSections.ts}`.
+- `components/doc-editor/DocumentComposerDock.tsx`: `/workflow` command, `Workflow ▾` extra, reference
+  "This work item", `submitLabel` "Prepare run" on Brief, and send → `useRunDraft.save` → open the Run draft
+  panel through `DocumentAsideContext.open`.
+- New `chat/commands/workflowCommand.ts`.
+- Tests.
+
+**Acceptance:**
+- The meta bar edits persist and show in a second tab.
+- Criteria toggles survive reload.
+- Link chips show the linked document's real status.
+- Planning notes equal the newest unresolved threads.
+- Prepare run makes exactly **one** `PUT` and **zero** trigger calls (a network assertion).
+- `/workflow` lists only catalog entries.
+- The deck editor (`PresentationComposerDock`) is untouched.
+
+**Conflicts:** `DocumentEditorPage.tsx` is large and shared; confine the edit to `renderShell`. The
+documents-editor handoff work is closed (REVIEW.md "WS4 as built"), but check `git log -3` on these files first.
+
+### WS-F — Host: Run draft pane (RE) · depends on WS-A, WS-B (live) and WS-C
+
+**Goal:** pane 4, from "No draft" through a live run, with Stop.
+
+**Files:**
+- New `components/doc-editor/explorer/RunDraftPane.tsx` (exports `runDraftPanel(documentId)` returning a
+  `ContextColumnPanel`).
+- `explorer/workbenchEntries.tsx` (a "Run draft" entry badged while the draft is unsent or the run is live).
+- `explorer/workbenchPreference.ts` (open by default beside a tracked item at ≥ 1440 px wide? **only if the
+  user agrees**; the current rule is folded, `workbenchPreference.ts:8-15`).
+- `explorer/DocumentWorkbench.tsx` (the task card defers to the run pane when a draft run is live, so there is
+  one task card, not two).
+
+**Acceptance:**
+- The estimate reads "No prior runs" for a fresh pipeline and shows a range after three seeded runs.
+- The access notice appears for a viewer-only grant (`?as=frank` on connor's document) and Dispatch is
+  disabled with its reason.
+- Dispatch ×2 (double-click) makes one run.
+- Stop cancels through the forwarded route while the run is held on the other replica.
+- A reload mid-run restores the live state from the draft row.
+
+### WS-G — Visual verification and seed (RE) · depends on D, E and F
+
+**Goal:** proof against the mockup.
+
+**Files:**
+- New `scripts/seed-work-scope.mjs`: a scope document with 11 child documents across statuses, points,
+  owners, criteria, links, two dispatched drafts and three completed runs of one pipeline, through the
+  public routes only (idempotent by fixed ids).
+- `scripts/dev/visual-audit.mjs`: add a `documents-detail` surface. **Wait until the in-flight uncommitted edit
+  to this file and `.claude/commands/visual-audit.md` is committed by its owner.**
+
+**Acceptance:**
+- Playwright at 1640×960, light and dark, beside the mockup.
+- Measured checks:
+  - No horizontal scroll.
+  - Column widths are about 210, 370, 670 and 390 px.
+  - The composer is pinned at the column bottom.
+  - Zero console errors.
+- LOOK at the contact sheet, and write findings into §5 of this file.
+
+---
+
+## 4. Risks, and what must not be faked
+
+1. **"$95 project allocation", SMEs, the repo link, "Sprint access", "Link profile" and the "SME" role.** No
+   backend. They are **left out** rather than shown with placeholder values. If the user wants any of them,
+   each needs its own model: an allocation on the scope row, roles on sharing grants, a repo link field. List
+   them to the user as follow-ups.
+2. **Cost and duration estimates.** Only from the pipeline's own completed runs, repriced by the pricing
+   table. The pricing table is flagged in PA itself as unverified list prices (`llm-pricing.ts:35-38`), so the
+   UI says "estimate". Never extrapolate from other pipelines, and never show a range with n = 0.
+3. **Run budget in dollars.** Nothing enforces a dollar cap. Offer the enforced **token** budget with a
+   derived dollar line. A dollar cap is a follow-up PA feature (stop when `estimatedCostUsd ≥ cap`, which
+   lives in `runPersistence.ts`, deck agent's file today).
+4. **"Agent running" in the list** only covers runs dispatched from run drafts. Composer deck revisions
+   (`deck-revise-run`) and `/doc` agent edits do not record a document↔run link in `document-run-drafts`.
+   Either write that link from those routes later, or leave the row honest. Never infer "running" from
+   presence or a timer.
+5. **Status versus lifecycle.** The work status and the lifecycle status are separate after the first write.
+   The lifecycle mapping is used for the backfill only. The header shows the work status, and the editor keeps
+   the lifecycle pill. If the user wants one status, "In review" must drive the lifecycle transition, which is
+   a follow-up (it touches the document-review flow).
+6. **Channel authorization.** `doc-work:*` frames carry ids and enums only. Anything textual comes from REST
+   behind the document grant.
+7. **The access notice** is derived from the write-policy and the grant. The trigger route's own 403 is still
+   the ground truth, and a 403 on dispatch is shown verbatim.
+8. **Idempotency lease (NFR #97).** If a dead holder keeps the dispatch claim until its TTL, a retry after a
+   crash waits that long. Measure it in WS-B and put the number in the Retry copy.
+9. **Global nav change.** A grouped `NavRail` on the documents surface diverges from the top `NavTabs` used
+   elsewhere. It is scoped by `SidebarSurface`. Ask before extending it app-wide.
+10. **Work-graph projection** of work items (task nodes and edges) is deferred to after the deck agent
+    releases `work-graph/**`. The durable `document.work.updated` event is emitted now, so the projection can
+    replay it.
+11. **Scale.** `GET /api/document-work?scope=` is one Query plus BatchGets (≤ 100 per chunk). For a scope with
+    more than about 200 children, paginate by `rank` and cap the header rollup to a counter row. That is a
+    follow-up.
+
+## 5. Findings (WS-G fills this in)
