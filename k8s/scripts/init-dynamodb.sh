@@ -402,8 +402,18 @@ create_table pipeline-runs \
         {"AttributeName":"startedAt","KeyType":"RANGE"}
       ],
       "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"runId-index",
+      "KeySchema":[
+        {"AttributeName":"runId","KeyType":"HASH"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
     }
   ]'
+# The work graph names a run by id alone (platform-api runRowLocator.ts);
+# without this index every lookup is a filtered Scan. Added to live tables.
+add_gsi pipeline-runs runId runId-index
 
 create_table pipeline-audit \
   --attribute-definitions \

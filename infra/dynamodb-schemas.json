@@ -627,6 +627,14 @@
             "type": "S"
           },
           "projection": "ALL"
+        },
+        {
+          "indexName": "runId-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "projection": "ALL"
         }
       ]
     },
