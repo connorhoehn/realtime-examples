@@ -14,6 +14,7 @@ import {
   publishPipelineRemote,
 } from '../persistence/pipelineStorageRemote';
 import type { PipelineDefinition } from '../../../types/pipeline';
+import { getPlatformIdToken, setPlatformIdToken } from '../../../api/platformAuth';
 
 // ---------------------------------------------------------------------------
 // Fixture helpers
@@ -366,5 +367,53 @@ describe('publishPipeline — validation gate', () => {
       (c) => (c[1] as RequestInit | undefined)?.method === 'POST',
     );
     expect(postCalls).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Auth — every definition request carries the signed-in user's bearer.
+// Without it platform-api's SKIP_AUTH fallback ran the editor as `dev-user`:
+// the user's own pipelines 404'd and saves were attributed to dev-user.
+// ---------------------------------------------------------------------------
+
+describe('definition requests send the signed-in bearer', () => {
+  afterEach(() => setPlatformIdToken(null));
+
+  test('list, load, save, delete and publish all carry Authorization', async () => {
+    setPlatformIdToken('tok-connor');
+    const def = makeDef();
+    fetchSpy.mockImplementation(async () => mockFetchResponse({ pipelines: [def], ...def }));
+    await listPipelinesRemote();
+    await loadPipelineRemote('pl-1');
+    await savePipelineRemote(def);
+    await deletePipelineRemote('pl-1');
+    await publishPipelineRemote('pl-1');
+    const calls = fetchSpy.mock.calls as unknown as [string, RequestInit | undefined][];
+    expect(calls).toHaveLength(5);
+    for (const [, init] of calls) {
+      expect((init?.headers as Record<string, string>).Authorization).toBe('Bearer tok-connor');
+    }
+    // The save keeps its JSON content type alongside the bearer.
+    expect((calls[2][1]?.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  test('signed out: no Authorization header is invented', async () => {
+    fetchSpy.mockResolvedValueOnce(mockFetchResponse(makeDef()));
+    await loadPipelineRemote('pl-1');
+    const [, init] = lastCallArgs(fetchSpy);
+    expect((init?.headers as Record<string, string>).Authorization).toBeUndefined();
+  });
+
+  test('IdentityProvider publishes the token before children mount', async () => {
+    const { render } = await import('@testing-library/react');
+    const { IdentityProvider } = await import('../../../contexts/IdentityContext');
+    const seen: (string | null)[] = [];
+    function Probe() { seen.push(getPlatformIdToken()); return null; }
+    render(
+      <IdentityProvider value={{ userId: 'dev-connor', displayName: 'Connor', userEmail: null, idToken: 'tok-render', onSignOut: () => {} }}>
+        <Probe />
+      </IdentityProvider>,
+    );
+    expect(seen[0]).toBe('tok-render');
   });
 });

@@ -14,6 +14,7 @@
 // server restarts.
 
 import { useEffect, useState } from 'react';
+import { platformAuthHeaders } from '../../../api/platformAuth';
 
 export interface StepKindInfo {
   kind: string;
@@ -59,7 +60,7 @@ function stepKindsUrl(): string {
 }
 
 async function fetchStepKinds(): Promise<Map<string, StepKindInfo>> {
-  const res = await fetch(stepKindsUrl(), { credentials: 'include' });
+  const res = await fetch(stepKindsUrl(), { headers: platformAuthHeaders(), credentials: 'include' });
   if (!res.ok) throw new Error(`step-kinds failed (${res.status})`);
   const body = (await res.json()) as StepKindsResponse;
   return new Map((body.kinds ?? []).map((k) => [k.kind, k]));

@@ -31,6 +31,7 @@ import { isTerminalRunStatus } from '../runsUtils';
 import { PipelineEditorContext } from './PipelineEditorContext';
 import { useTriggerRun } from '../hooks/useTriggerRun';
 import { usePipelineWsCommands } from './WebSocketEventAdapter';
+import { platformAuthHeaders } from '../../../api/platformAuth';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -388,7 +389,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
           `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/resolve`,
           {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify({ action }),
           },
         );
@@ -421,7 +422,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch`;
       const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ patch, ...(appliedBy ? { appliedBy } : {}) }),
       });
       // 422 carries the executor's PatchResult under `result` (validator
@@ -454,7 +455,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       const run = runsRef.current[runId];
       const pipelineId = run?.pipelineId ?? 'unknown';
       const url = `${baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/breakpoint/${encodeURIComponent(stepId)}/patch/${encodeURIComponent(patchId)}`;
-      const res = await fetch(url, { method: 'DELETE' });
+      const res = await fetch(url, { method: 'DELETE', headers: platformAuthHeaders() });
       if (res.status !== 204) {
         const text = await res.text().catch(() => '');
         throw new Error(`revertContextPatch HTTP ${res.status}: ${text}`);

@@ -295,7 +295,7 @@ export default function LiveOutputPanel({ runId, visible }: LiveOutputPanelProps
                       <CodeBlock
                         code={step.text}
                         language="text"
-                        theme="dark"
+                        theme="console"
                         copyButton={false}
                         data-testid={`live-output-step-text-${step.stepId}`}
                       />

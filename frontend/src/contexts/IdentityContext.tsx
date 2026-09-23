@@ -4,6 +4,7 @@
 
 import { createContext, useContext } from 'react';
 import type { ReactNode } from 'react';
+import { setPlatformIdToken } from '../api/platformAuth';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,6 +35,10 @@ export function IdentityProvider({
   value: IdentityContextValue;
   children: ReactNode;
 }) {
+  // Published during render (not in an effect) so a child's first mount
+  // effect — the pipeline editor's definition load — already sees the token.
+  // Children's effects run before this provider's, so an effect would race.
+  setPlatformIdToken(value.idToken);
   return (
     <IdentityContext.Provider value={value}>
       {children}

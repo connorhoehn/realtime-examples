@@ -8,8 +8,10 @@
 //   platform-api/src/routes/pipelineDefinitions.ts
 //   mounted at `/api/pipelines/defs`
 //
-// With SKIP_AUTH=true the backend sets req.user = { sub: 'dev-user' }
-// automatically — no Authorization header needed for local dev.
+// Every call carries the signed-in user's bearer (`platformAuthHeaders`).
+// Without it platform-api's SKIP_AUTH fallback runs the request as
+// `dev-user`, which owns none of the user's pipelines (404 in the editor) and
+// takes the attribution of every save.
 
 import { normaliseDefinition, normaliseDefinitions } from './normaliseDefinition';
 import type { PipelineCatalogListEntry, PipelineDefinition, ValidationIssue } from '../../../types/pipeline';
@@ -26,6 +28,7 @@ import {
   checkResponseForRateLimit,
   throwIfRateLimited,
 } from '../../../api/rateLimitGate';
+import { platformAuthHeaders } from '../../../api/platformAuth';
 
 // ---------------------------------------------------------------------------
 // Base URL
@@ -36,10 +39,9 @@ function defsUrl(path = ''): string {
   return `${base}/api/pipelines/defs${path}`;
 }
 
-const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 // ---------------------------------------------------------------------------
-// Core API calls (no auth token needed with SKIP_AUTH=true)
+// Core API calls (all authenticated — see platformAuth)
 // ---------------------------------------------------------------------------
 
 /**
@@ -63,7 +65,10 @@ export async function listPipelinesFullRemote(
   options: ListPipelinesOptions = {},
 ): Promise<PipelineCatalogListEntry[]> {
   throwIfRateLimited();
-  const res = await fetch(defsUrl(options.includeRollup ? '/?include=rollup' : '/'), { credentials: 'include' });
+  const res = await fetch(defsUrl(options.includeRollup ? '/?include=rollup' : '/'), {
+    headers: platformAuthHeaders(),
+    credentials: 'include',
+  });
   checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`listPipelinesRemote failed (${res.status})`);
   const body = (await res.json()) as { pipelines: PipelineCatalogListEntry[] };
@@ -92,6 +97,7 @@ export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
 export async function loadPipelineRemote(id: string): Promise<PipelineDefinition | null> {
   throwIfRateLimited();
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}`), {
+    headers: platformAuthHeaders(),
     credentials: 'include',
   });
   if (res.status === 404) return null;
@@ -117,7 +123,7 @@ export class VersionConflictError extends Error {
 export async function savePipelineRemote(def: PipelineDefinition): Promise<PipelineDefinition> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(def.id)}`), {
     method: 'PUT',
-    headers: JSON_HEADERS,
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify(def),
   });
@@ -132,6 +138,7 @@ export async function savePipelineRemote(def: PipelineDefinition): Promise<Pipel
 export async function deletePipelineRemote(id: string): Promise<void> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}`), {
     method: 'DELETE',
+    headers: platformAuthHeaders(),
     credentials: 'include',
   });
   if (!res.ok && res.status !== 404) {
@@ -142,6 +149,7 @@ export async function deletePipelineRemote(id: string): Promise<void> {
 export async function publishPipelineRemote(id: string): Promise<PipelineDefinition | null> {
   const res = await fetch(defsUrl(`/${encodeURIComponent(id)}/publish`), {
     method: 'POST',
+    headers: platformAuthHeaders(),
     credentials: 'include',
   });
   if (res.status === 404) return null;
