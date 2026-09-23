@@ -382,13 +382,14 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const withIdentity = useCarryDevIdentity();
   const params = useParams<{ documentId?: string }>();
   // The explorer IS the navigation for this surface, so the shell's sidebar —
-  // with its own Documents list — comes down while it is mounted, and the frame
-  // goes full-bleed (the shell's default padding put a 24px scroll on every
-  // document route; measured). `useFullBleedRoute` restores whatever the user
-  // had on the way out and leaves the icon strip's expand control in reach.
-  // The context it returns is forwarded to the Outlet verbatim, or the editor's
-  // dock controls would read `undefined` through the new nesting.
-  const chrome = useFullBleedRoute();
+  // with its own Documents list — starts folded here; that is the Documents
+  // surface's DEFAULT (`sidebarPreference.ts`), not a claim made on mount, so
+  // a user who expands it finds it expanded next time. This claims only the
+  // frame (the shell's default padding put a 24px scroll on every document
+  // route; measured) and puts the padding back on the way out. The context it
+  // returns is forwarded to the Outlet verbatim, or the editor's dock controls
+  // would read `undefined` through the new nesting.
+  const chrome = useFullBleedRoute(true, { collapseSidebar: false });
   // The workbench's tab and the agent task a page reports — an external store
   // so a page reporting on every render never re-renders the route above it.
   const [workbenchStore] = useState(() => createWorkbenchStore());

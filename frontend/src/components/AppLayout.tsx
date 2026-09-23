@@ -33,6 +33,7 @@ import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { CollapsedIconStrip } from './CollapsedIconStrip';
+import { readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
@@ -84,13 +85,20 @@ export interface DockVideoContext {
 export interface AppChromeContext extends DockVideoContext {
   sidebarOpen: boolean;
   /**
-   * Collapse or expand the left sidebar.
+   * Collapse or expand the left sidebar, as the USER's choice: it is
+   * remembered for the current surface (see `sidebarPreference.ts`).
    *
    * Collapsing does NOT hide it — the 56px `CollapsedIconStrip` stays on
    * screen with its expand control, which is what makes a page-driven collapse
    * something the user can undo without leaving the page.
    */
   setSidebarOpen: (open: boolean) => void;
+  /**
+   * The same, for a ROUTE's claim on the frame: changes the live sidebar and
+   * remembers nothing. A diagram folding the rail for its canvas is not the
+   * user saying they want it folded, and must not overwrite what they said.
+   */
+  setSidebarOpenForRoute: (open: boolean) => void;
   fullBleed: boolean;
   /** Drops the route container's 2rem side padding and its 1rem stack gap. */
   setFullBleed: (on: boolean) => void;
@@ -108,6 +116,16 @@ export interface AppChromeContext extends DockVideoContext {
    * band of chrome above the frame.
    */
   openNewDocument: () => void;
+}
+
+export interface FullBleedRouteOptions {
+  /**
+   * `false` keeps the sidebar where the user (or the surface's default) has
+   * it and claims only the padding. The document explorer passes this: the
+   * Documents surface already starts folded, and a claim on top of that would
+   * undo a user who expanded it every time the explorer mounted.
+   */
+  collapseSidebar?: boolean;
 }
 
 /**
@@ -131,9 +149,10 @@ export interface AppChromeContext extends DockVideoContext {
  * expand control — and that is deliberate: a page-driven layout change the user
  * cannot undo without navigating away is a trap, not a feature.
  */
-export function useFullBleedRoute(enabled: boolean = true): AppChromeContext {
+export function useFullBleedRoute(enabled: boolean = true, options: FullBleedRouteOptions = {}): AppChromeContext {
   const chrome = useOutletContext<AppChromeContext>();
-  const { setSidebarOpen, setFullBleed } = chrome;
+  const { setSidebarOpenForRoute: setSidebarOpen, setFullBleed } = chrome;
+  const collapseSidebar = options.collapseSidebar ?? true;
   // Captured once, in a ref: reading `sidebarOpen` in the cleanup would close
   // over whatever it was on the last render — including a value this hook
   // itself set — so the restore would put back the collapsed state, not the
@@ -153,18 +172,18 @@ export function useFullBleedRoute(enabled: boolean = true): AppChromeContext {
     // the frame from its own data (a diagram document does, an ordinary page in
     // the same component does not), and hooks cannot be called conditionally.
     if (!enabled) return;
-    setSidebarOpen(false);
+    if (collapseSidebar) setSidebarOpen(false);
     setFullBleed(true);
     const restore = restoreSidebarTo.current;
     const restoreBleed = restoreFullBleedTo.current;
     return () => {
-      setSidebarOpen(restore);
+      if (collapseSidebar) setSidebarOpen(restore);
       setFullBleed(restoreBleed);
     };
     // Setters only: re-running this when `sidebarOpen` changes would fight the
     // user every time they expanded it from the icon strip.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setSidebarOpen, setFullBleed]);
+  }, [enabled, collapseSidebar, setSidebarOpen, setFullBleed]);
 
   return chrome;
 }
@@ -222,9 +241,6 @@ export function AppLayout(props: AppLayoutProps) {
     </PipelinesDomainProvider>
   );
 }
-
-/** Where the collapsed/open choice is remembered between loads. */
-const SIDEBAR_STORAGE_KEY = 'gw:shell:sidebar';
 
 function AppLayoutInner({
   currentChannel,
@@ -509,26 +525,28 @@ function AppLayoutInner({
   // reload and every full-bleed route, so collapsing the sidebar was
   // something you did again and again and it never stayed done.
   //
-  // Reads are guarded: localStorage throws outright in some contexts (a
-  // private window with site data blocked, a screenshot/thumbnail renderer),
-  // and the shell must still mount there. An unreadable preference is simply
-  // the default.
-  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) !== 'collapsed';
-    } catch {
-      return true;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(SIDEBAR_STORAGE_KEY, sidebarOpen ? 'open' : 'collapsed');
-    } catch {
-      // Nothing to do: the sidebar still works, it just will not be
-      // remembered. Failing the render over a storage quota would be worse.
-    }
-  }, [sidebarOpen]);
+  // Per SURFACE (`sidebarPreference.ts`): Pipelines and Documents start folded
+  // to the icon rail because the page is its own navigation; Social starts
+  // open. The live value is derived from the route rather than reset by an
+  // effect, so crossing surfaces lands on the right width in the first paint
+  // instead of a frame later. Anything set in-session — the user's toggle, a
+  // route's claim — sits in `sidebarBySurface` on top of what storage says.
+  const sidebarSurface = sidebarSurfaceFor(location.pathname);
+  const [sidebarBySurface, setSidebarBySurface] = useState<Partial<Record<SidebarSurface, boolean>>>({});
+  const storedSidebarOpen = useMemo(
+    () => readSidebarOpen(shellStorage(), sidebarSurface),
+    [sidebarSurface],
+  );
+  const sidebarOpen = sidebarBySurface[sidebarSurface] ?? storedSidebarOpen;
+  /** A route's claim: live only. */
+  const setSidebarOpenForRoute = useCallback((open: boolean) => {
+    setSidebarBySurface((prev) => ({ ...prev, [sidebarSurface]: open }));
+  }, [sidebarSurface]);
+  /** The user's choice: live, and remembered for this surface. */
+  const setSidebarOpen = useCallback((open: boolean) => {
+    writeSidebarOpen(shellStorage(), sidebarSurface, open);
+    setSidebarBySurface((prev) => ({ ...prev, [sidebarSurface]: open }));
+  }, [sidebarSurface]);
   /**
    * A route has asked for the whole frame (see `AppChromeContext`).
    *
@@ -889,7 +907,7 @@ function AppLayoutInner({
             <DevIdentityNotice />
             <ErrorBoundary name="RouteContent">
               <Suspense fallback={<div>Loading...</div>}>
-                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, fullBleed, setFullBleed, activityEvents, openNewDocument } satisfies AppChromeContext} />
+                <Outlet context={{ dockedVideoDocId, setDockedVideoDocId, sidebarOpen, setSidebarOpen, setSidebarOpenForRoute, fullBleed, setFullBleed, activityEvents, openNewDocument } satisfies AppChromeContext} />
               </Suspense>
             </ErrorBoundary>
 
