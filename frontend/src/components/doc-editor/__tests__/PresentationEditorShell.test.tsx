@@ -104,6 +104,11 @@ describe('PresentationEditorPage inside the Documents shell', () => {
     fireEvent.click(screen.getByTestId('presentation-editor-toolbar-present'));
     expect(await screen.findByTestId('presentation-presenting')).toBeInTheDocument();
     expect(screen.getByTestId('presentation-presenting-position')).toHaveTextContent('Slide 2 of 2');
+    // Focused on entry, so ← pages without a click first (live 2026-09-23).
+    expect(document.activeElement).toBe(screen.getByTestId('presentation-presenting'));
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
+    expect(screen.getByTestId('presentation-presenting-position')).toHaveTextContent('Slide 1 of 2');
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
     expect(fetchMock.mock.calls.length).toBe(before);
     fireEvent.click(screen.getByTestId('presentation-back-to-editing'));
     expect(await screen.findByTestId('presentation-editor-stage')).toBeInTheDocument();

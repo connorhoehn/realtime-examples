@@ -578,6 +578,7 @@ export function PresentationShell({
           onSlideChange={presenting.onIndexChange}
           {...(presenting.onDownload ? { onDownload: presenting.onDownload } : {})}
           notice="Presenting the deck as it is in the editor, unsaved edits included."
+          autoFocus
           className="min-h-0 flex-1 p-4"
           data-testid="presentation-presenting"
         />
