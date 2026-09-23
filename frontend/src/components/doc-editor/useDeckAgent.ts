@@ -99,6 +99,8 @@ export interface DeckAgentResult {
   requestId: string;
   runId: string;
   kind: DeckAgentRequestKind;
+  /** What the run was pointed at — the task card says "Revised slide 2 · bullet 2". */
+  scope: DeckAgentScope;
   /** The revision the run wrote; null when the edit changed nothing. */
   revisionId: string | null;
   /** The edit was re-applied on top of this newer revision. */
@@ -347,6 +349,7 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
       requestId,
       runId,
       kind: meta.kind,
+      scope: meta.scope,
       revisionId: revisionId ?? null,
       ...(a?.rebasedOnto ?? settled.read?.rebasedOnto ? { rebasedOnto: (a?.rebasedOnto ?? settled.read?.rebasedOnto)! } : {}),
       summary: settled.read?.summary ?? (revisionId ? 'The agent saved its edit as a new revision.' : 'The agent found nothing to change, so nothing was saved.'),

@@ -337,7 +337,7 @@ export function PresentationComposerDock({
         label: 'Draft a complete deck from',
         items: generateSources.map((source, index) => ({
           label: source.title,
-          description: 'Replaces the slides on screen; nothing is saved until you Save',
+          description: 'A run redrafts the deck from this file and saves it as the next revision',
           onSelect: () => {
             setNotice(null);
             void agent.generateDeck(source).then((outcome) => {

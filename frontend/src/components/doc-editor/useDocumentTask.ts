@@ -230,7 +230,9 @@ export function taskOfDeckAgent(
     return {
       id: r.requestId,
       source: 'deck-request',
-      title: r.kind === 'create-slide' ? 'Added a slide' : r.kind === 'generate-deck' ? 'Drafted a deck' : 'Revised the deck',
+      title: r.kind === 'create-slide' ? 'Added a slide'
+        : r.kind === 'generate-deck' ? 'Drafted a deck'
+          : scopeTitle(r.scope, slideNumberOf).replace(/^Revising/, 'Revised'),
       status: 'done',
       phase: r.revisionId ? (r.summary || 'Done') : 'Nothing to change',
       slideIds: r.changedSlideIds,
