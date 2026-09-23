@@ -934,6 +934,30 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     Transcript pane reads "Transcript ready · Transcript · 08:30–09:00" above 08:42/08:47/08:53; no "from 09:02" on
     the Generate-presentation pane; no console errors. No platform change needed. `npx tsc -b --force` clean;
     3,640 frontend tests green; nothing created (no new ids). **Left open:** none from this pass.
+56. User, 2026-09-22 ~20:45: "add the agent chat text box input things for the power point editor … it should not be
+    a huge form" — shipped ~21:05. **Platform** `d23a520`: `POST /api/deck/revise {spec, instruction, slideId?,
+    sources?:[{kind,id}]}` → `{spec, summary, changedSlideIds, warnings, source:'model'}` (`src/deck/deckRevise.ts`).
+    Same light-model path as the fixture (`askModel`), grounded in the real text of the deck's cited sources plus any
+    named (a transcript saved as a `document` source — every pre-kind revision — is resolved to its recording by a
+    `transcriptId` scan), output held to `validateDeckSpec` and to citing only what it was given; a slide-scoped edit
+    keeps the slide id. No offline fallback: model down/timeout → 503, unusable edit → 502, both with `reason` and
+    no spec. The input spec may be uncited (a blank deck), nothing else. +16 jest cases. **Library** 2.361.0
+    `66723d6d` + 2.361.1 `6c52b764`: `PresentationEditor` `onInstruct`/`instructHints`/`onUndoInstruct`. With it,
+    the chat's `RichChatComposer` (new `fixedMode="agent"`: console backdrop, no mode tabs, no `/agent` prefix) sits
+    under the stage with a This slide / Whole deck scope, suggestion chips, an "Agent is editing slide N…" process
+    line and Send off while busy, the summary on one line with Undo, and "Edited by agent" on the changed rail rows;
+    the 462-line `SlideForm` folds into a collapsed "Edit slide details" `Disclosure`; sources stay out of the fold as
+    a compact chip row with "+ Add source"; title/subtitle/theme are one line (new `InlineEditableText`, pill
+    `Select`). The composer is `React.lazy` (mention peers stay optional; packaging test updated). Found and fixed on
+    the way: `RichChatComposer` crashed ("reading 'nodes'") whenever it was revealed from a Suspense boundary. Without
+    `onInstruct` the editor is unchanged. +22 library tests, full suite green. **Host** `041af07e`: page wires
+    `onInstruct` → revise, applies via `setSpec`, one-step Undo (dropped by any hand edit); +7 vitest cases; pin
+    verified by shasum, Vite restarted via Tilt and the served chunk curled. **Live** as connor on `audit-deck-2355`:
+    slide 2 "make this slide's title shorter and add one bullet about release risks" → title "Transcript", new bullet
+    "Release risks must be identified before noon.", rail marked; deck-wide "remove the [deck-fixture] prefix…" →
+    deck + cover title changed, stage jumped to the cover; details disclosure closed by default and opens; saved as v3
+    (read back via `…/revisions/v3/spec`); no console errors. **Left open:** the model's new bullet paraphrases
+    Connor's line rather than adding new information (grounded, but thin); Undo is page state only (lost on reload).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

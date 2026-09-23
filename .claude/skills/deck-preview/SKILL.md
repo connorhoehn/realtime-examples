@@ -14,6 +14,7 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 |---|---|---|
 | 1. Draft | `POST /api/deck/fixture {from:{recordingId?,documentId?,personId?},title?}` → `{spec, source, reason?, warnings, material}` | no |
 | 2. Preview | `POST /api/deck/preview {spec}` → `{title, slideCount, slides:[{id,title,svg}], warnings}` | no |
+| 2b. Revise | `POST /api/deck/revise {spec, instruction, slideId?, sources?:[{kind:'document'\|'transcript'\|'recording', id}]}` → `{spec, summary, changedSlideIds, warnings, source:'model'}` | no |
 | 3. Save | `POST /api/documents/<id>/revisions {spec, label?, transcriptIds?}` → 201 `{revision:{id:'vN', slideCount, sizeBytes, slides}}` | yes |
 | 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides/<slideId>.svg` | no |
 
@@ -46,6 +47,17 @@ the local day, e.g. for 2026-09-22:
   transcript is cited by its participants ("Call with Connor Hoehn & Frank
   Davis"), never the wire lobby id.
 
+## Revising with an instruction (the editor's agent box)
+
+`/api/deck/revise` applies one instruction to one slide (`slideId`) or the whole
+deck, grounded in the text of the deck's cited sources plus any in `sources`.
+It keeps slide ids, validates the result like any spec, and never falls back:
+503 (model unavailable; `reason` says why — stale credentials →
+`tilt trigger claude-creds-extract --port=11350`) or 502 (the edit broke a rule
+or cited something it was not given), each with no spec. Nothing is saved;
+the editor applies the spec and Save writes the revision. In the UI this is the
+composer under the slide stage (This slide / Whole deck).
+
 ## Saving as an editable presentation
 
 - Preferred (listed in the explorer, opens in `PresentationEditor`): the UI's
@@ -54,7 +66,7 @@ the local day, e.g. for 2026-09-22:
   audit/test decks with the `audit-` prefix and report the id.
 - REST only: step 3 on a document id the gateway already created. On an id it
   did not, the revision is stored but the row is not in the Documents list.
-- Edits: open `/documents/<id>`, change fields, "Save as vN" (201), then
+- Edits: open `/documents/<id>`, ask the agent box (or open "Edit slide details"), "Save as vN" (201), then
   "Download .pptx" and "Open in presentation view" (←/→ pages).
 
 ## `/deck` in chat
@@ -69,7 +81,7 @@ agents must not do that. Without `--preview`, `/deck` needs `documentId`.
 
 ## Verify
 
-- platform: `npx jest src/chat/__tests__/deckChatCommand.test.ts src/routes/__tests__/deck.test.ts src/deck/__tests__/deckFixture.test.ts`
+- platform: `npx jest src/chat/__tests__/deckChatCommand.test.ts src/routes/__tests__/deck.test.ts src/deck/__tests__/deckFixture.test.ts src/deck/__tests__/deckRevise.test.ts`
 - frontend: `npx vitest run src/components/doc-editor src/chat`
 - The run-view deck card: `/pipelines/chat-agent-loop/runs/<runId>` → the
   `deck` step row (`data-testid="deck-output-card-<stepId>"`).
