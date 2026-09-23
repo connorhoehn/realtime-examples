@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useArtifactPreviews } from '../previews';
+import { MAX_CACHED_PREVIEWS, useArtifactPreviews } from '../previews';
 import { WorkGraphApiError } from '../api';
 
 const created: string[] = [];
@@ -61,6 +61,15 @@ describe('resolving authorized revision previews', () => {
     const image = screen.getByRole('img');
     expect(image).toHaveAttribute('loading', 'eager');
     expect(image).toHaveAttribute('src', expect.stringContaining('blob:'));
+  });
+
+  it('caps in the caller’s priority order, so what is on screen is never the handle cut', async () => {
+    const api = blobApi();
+    // 70 older handles that sort BEFORE the one on screen; the caller lists it first.
+    const older = Array.from({ length: 70 }, (_, index) => `a-deck-${String(index).padStart(2, '0')}.v1`);
+    render(<Harness handles={['z-deck.v2', ...older]} scope={scope} api={api} />);
+    await waitFor(() => expect(api.fetchPreview).toHaveBeenCalledWith('z-deck.v2', scope, expect.any(AbortSignal)));
+    await waitFor(() => expect(api.fetchPreview).toHaveBeenCalledTimes(MAX_CACHED_PREVIEWS));
   });
 
   it('revokes every object URL when the card leaves', async () => {

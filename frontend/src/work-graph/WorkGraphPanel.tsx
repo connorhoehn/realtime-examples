@@ -169,28 +169,32 @@ function WorkGraphPanelBody({
   // bare "Preview unavailable" while thirty of those were for revisions nobody
   // was looking at.
   const openRevisionId = stored.selection?.kind === 'node' ? stored.selection.revisionId : undefined;
-  const previewHandles = useMemo(
-    () => (graph.graph.activity?.details ?? []).flatMap((detail) => {
+  // In priority order, because the preview cache is capped: what a card or
+  // the open pane SHOWS first (each deck's open revision and its slides),
+  // then the older revisions a reader might flip to.
+  const previewHandles = useMemo(() => {
+    const shown: string[] = [];
+    const older: string[] = [];
+    for (const detail of graph.graph.activity?.details ?? []) {
       const revisions = detail.artifact?.revisions ?? [];
-      return revisions.flatMap((revision, index) => {
-        if (!revision.previewHandle) return [];
+      revisions.forEach((revision, index) => {
+        if (!revision.previewHandle) return;
         // Per artifact, not across all of them: absent a pick, each deck opens
         // on its own newest revision.
         const isOpen = openRevisionId
           ? revision.id === openRevisionId
           : index === revisions.length - 1;
-        return [
-          revision.previewHandle,
-          ...(isOpen
-            ? (revision.anchors ?? [])
-              .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
-              .map((anchor) => `${revision.previewHandle}.${anchor.id}`)
-            : []),
-        ];
+        // A card draws its deck's newest revision whatever the pane has open.
+        const onCard = index === revisions.length - 1;
+        if (!isOpen && !onCard) { older.push(revision.previewHandle); return; }
+        if (!isOpen) { shown.push(revision.previewHandle); return; }
+        shown.push(revision.previewHandle, ...(revision.anchors ?? [])
+          .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
+          .map((anchor) => `${revision.previewHandle}.${anchor.id}`));
       });
-    }),
-    [graph.graph.activity, openRevisionId],
-  );
+    }
+    return [...shown, ...older];
+  }, [graph.graph.activity, openRevisionId]);
   const previewScope = useMemo(
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],

@@ -91,10 +91,14 @@ export function useArtifactPreviews(
   { api, scope, enabled = true }: UseArtifactPreviewsOptions,
 ): ArtifactPreviews {
   const scopeKey = `${scope.personId}\u0000${scope.day}\u0000${scope.timezone}`;
-  // Sorted and de-duplicated so an unchanged set does not restart the fetches
-  // just because the snapshot re-ordered its revisions.
+  // Capped in the CALLER's order — the caller lists what is on screen first —
+  // and only then sorted, so an unchanged set does not restart the fetches
+  // just because the snapshot re-ordered its revisions. Sorting before the
+  // cap dropped whichever handles sorted last: on a day with many decks the
+  // newest revision of a deck (the one its card shows) was cut, and the card
+  // sat on a loading skeleton for a preview that was never requested.
   const wanted = useMemo(
-    () => [...new Set(handles)].filter(Boolean).sort().slice(0, MAX_CACHED_PREVIEWS),
+    () => [...new Set(handles)].filter(Boolean).slice(0, MAX_CACHED_PREVIEWS).sort(),
     [handles],
   );
   const wantedKey = wanted.join('\u0000');
