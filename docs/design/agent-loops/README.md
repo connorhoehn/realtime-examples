@@ -58,7 +58,7 @@ handlers — draft agenda → a real page document, `meeting:create` → a real 
 and roster (a `meeting` node in the requester's graph), draft slides → a real `.pptx` in a fresh
 presentation row (verified 08:40, all five nodes completed, agenda and deck distinct documents); the
 graph serves ~130 nodes in under a second; `.pptx` bytes survive pod replacements (DDB mirror).
-Pins as of 2026-09-22 11:55: ui-components **2.358.0** (`0e7452d5…`, dist/index.js `004f1d61cf8b9280043dc793d74a16eb5b3f7f16`, dist/graph.js `a93c6a8a…`),
+Pins as of 2026-09-22 20:15: ui-components **2.359.0** (`995fe5c1…`, dist/index.js `b027ef52ac2bb0bf55ad5c6de650fb2678fd4188`, dist/hooks.js `63f90c3d…`),
 realtime-modules 0.79.0 (`ae1caca4…`) — `frontend/package.json` is the truth. Bare-control sweep re-confirmed after the
 `UserPicker` deletion: `<button` 0, `<input` 0, `<select` 0, `<textarea` 0 outside tests (comment lines excluded).
 Since 09:30 (overnight loops): the inline-style campaign moved 1,155 → 357 across 28 migrated files with every
@@ -845,6 +845,43 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     sources picker lists the deck itself as a candidate source; `?as=` drops from the URL after create (identity
     held by the session); the preview card cache is keyed by requester, so two concurrent previews by one person
     could swap cards. `npm run typecheck` clean; 1,088 frontend tests green.
+52. Pane loop pass, 2026-09-22 ~19:50–20:15 (as frank, own tab). **Found first:** the panel read "Shared work is
+    unavailable": `GET …/people/dev-connor/graph` 404 `WORK_GRAPH_UNAVAILABLE` because the seed's sharing grant expires
+    after 8 h (`seed-active-now-scenario.mjs` ~739). Data, not code; re-running the seed restores it. Every loop pass more
+    than 8 h after the last seed will hit this. **Clicked every card** in the two default efforts (7) and then All
+    (14 across 9 efforts): every one opens a pane. Real defects, fixed:
+    - Revisions read `v3 v4 v1 v2 v5 · Generating`, "v2 is available" with v4 on the row, and "First draft · 04:23"
+      (v3's time). Cause: the artifact merge in platform `work-graph/activity.ts` dated v1/v2 by the projected change
+      nodes (the seed's 09:27/09:31 events) while the document row wrote them at 01:07 and v3/v4 at 04:23. Sorting by
+      version number was ruled out because the v2 contract (`validationV2.ts:80`) requires non-decreasing `createdAt`.
+      The row's own `createdAt` now wins when both records hold a revision — platform `a774cb0` (+1 route test). Now
+      `v1 v2 v3 v4 v5 · Generating`, "v4 is available", "Inspect available v4", "First draft · 01:07".
+    - Panes whose body disagreed with the card (host `panes.ts`, `924ad1f0`, +8 tests): stopped loop steps said
+      "Shared work context" / "Shared with you"; they now say "<step> stopped · Not run — Read the conversation failed
+      first" (the failure no other failure depends on, so the loop run that failed *because of* the step isn't
+      blamed), subtitle "Stopped", Inspect run. Project documents showed only a placeholder; it now banners
+      "Release plan · rev 6 · 09:08" and offers **Open document**. WORK-144 printed its description twice. `#general`
+      gains **Open conversation** (join-conversation). All verified live.
+    Actions checked: Open larger preview (v4 slide, 1280 px), Reference in chat (chip added, then removed, nothing
+    sent), Open presentation → `/documents/<deck>?revision=v4&anchor=title-slide`, Download .pptx endpoint as frank 200
+    127,926 bytes (checked in memory, no file saved), Open document → `/documents/active-now-…-release-plan`, Open
+    conversation → `/social/chat/c/general`. `active-now-live-check.mjs`: `PROBLEMS []`; tab console: no errors.
+    **Library slice:** of the ten `useIdentityContext()` hooks none backs a component the host renders, so none was
+    converted. The two `VITE_*` hooks the host does use were full host copies (`hooks/useRooms.ts`,
+    `hooks/useApiHealth.ts`) because the library ones never fetched. ui-components **2.359.0** (`995fe5c1`) gives both a
+    `baseUrl` option, else `getApiBaseUrl()`, and absorbs the host copies' fixes (room:<slug> channelId, create calls
+    returning the room, optional toast, empty-id join guard, v2 `/health` shape, poll on return). Host `e0df7f49`
+    re-pins and turns both files into thin wrappers passing `PLATFORM_API_URL`. Verified live on `/dashboard`
+    (`/health` 200, six rooms). **Metrics:** 22 real `style=` outside tests, all the `--custom-prop` form; bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0; `components/shared/` holds no hand-rolled UI (an
+    IconPicker re-export + data, this app's ShortcutsHelp bindings, two text helpers). **Left open:** (a) the Release
+    plan's CRDT holds the "Load Demo Document" sample ("Q2 Sprint Planning", owner uuid), so Open document lands on the
+    right id with the wrong body. Someone loaded the demo into the seeded doc earlier; overwriting it is destructive,
+    so it waits for the user's call. (b) Three "Pipeline run" cards still carry their stored uuid-prefixed errors (old
+    rows, item 50). (c) The transcript card reads "Transcript · from 09:02" above lines stamped 08:42–08:53 (ready
+    time vs. spoken time; wording only). (d) In a background tab, React Flow never measures its nodes, so they stay
+    `visibility: hidden` and real clicks fall through to the pane. Drive clicks through the handlers or keep the tab
+    focused; this is not a product bug.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

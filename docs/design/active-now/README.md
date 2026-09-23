@@ -19,7 +19,8 @@ Open it: `http://localhost:15174/social/chat/c/general?as=frank`, click **Connor
 The canvas draws only the **newest two** parallel efforts by default — everything at once fits at a zoom
 the renderer itself calls too small to read. The header's "Show N of M activities" picker rides the panel
 URL as `panel.max=<n>` (`0` = all, absent = the default of two; `max=<n>` unprefixed on the standalone
-route), host wiring in `frontend/src/work-graph/WorkGraphPanel.tsx` on ui-components 2.358.0.
+route), host wiring in `frontend/src/work-graph/WorkGraphPanel.tsx` (pin now ui-components 2.359.0). The seed's sharing grant
+lasts 8 h: a panel reading "Shared work is unavailable" (graph 404) means re-run the seed.
 
 Seeds (idempotent, both variants; `--variant failed` for Target B):
 `node scripts/seed-active-now-scenario.mjs` (registers the compute boxes too; `scripts/seed-active-now-compute.mjs` remains standalone).
