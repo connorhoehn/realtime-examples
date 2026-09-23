@@ -149,6 +149,25 @@ class PipelineService {
    * gone, or no userContext is attached (e.g. SKIP_AUTH dev mode where
    * the userContext is still synthesized).
    */
+  /**
+   * The verified person behind a socket — user id and organization from the
+   * session token the auth middleware checked at connect — or null. This is
+   * what a WebSocket trigger forwards to platform-api (NFR #72); the client's
+   * own `triggeredBy` field is a claim and is never forwarded as identity.
+   */
+  _resolveActor(clientId: string): { userId: string; orgId: string | null } | null {
+    if (!this.messageRouter || typeof this.messageRouter.getClientData !== 'function') return null;
+    try {
+      const ctx = this.messageRouter.getClientData(clientId)?.userContext;
+      const userId = ctx?.userId;
+      if (typeof userId !== 'string' || userId.length === 0) return null;
+      const orgId = typeof ctx.orgId === 'string' && ctx.orgId.length > 0 ? ctx.orgId : null;
+      return { userId, orgId };
+    } catch {
+      return null;
+    }
+  }
+
   _resolveUserId(clientId: string): string | null {
     if (!this.messageRouter || typeof this.messageRouter.getClientData !== 'function') {
       return null;
@@ -311,7 +330,11 @@ class PipelineService {
     if (!pipelineId) {
       return this.sendError(clientId, 'trigger requires pipelineId', correlationId);
     }
-    const actorUserId = this._resolveUserId(clientId);
+    const actor = this._resolveActor(clientId);
+    const actorUserId = actor?.userId ?? null;
+    if (!actor) {
+      this.logger.warn('[pipeline] WS trigger from a socket with no verified user; platform-api will apply its own auth', { clientId, pipelineId });
+    }
     await withSpan(
       'pipeline.trigger',
       {
@@ -326,6 +349,7 @@ class PipelineService {
             definition,
             triggerPayload,
             triggeredBy,
+            ...(actor ? { onBehalfOf: actor } : {}),
           });
           if (runId) span.setAttribute('pipeline.run_id', runId);
           _recordPipeline('trigger');
@@ -424,11 +448,14 @@ class PipelineService {
     definition,
     triggerPayload,
     triggeredBy,
+    onBehalfOf,
   }: {
     pipelineId: string;
     definition?: any;
     triggerPayload?: any;
     triggeredBy?: any;
+    /** The verified socket identity (WS triggers only; NFR #72). */
+    onBehalfOf?: { userId: string; orgId: string | null };
   }): Promise<{ runId: string | undefined }> {
     let runId: string | undefined;
     if (this.pipelineModule && typeof this.pipelineModule.trigger === 'function') {
@@ -437,6 +464,7 @@ class PipelineService {
         definition,
         triggerPayload,
         triggeredBy,
+        ...(onBehalfOf ? [{ onBehalfOf }] : []),
       );
       runId = result?.runId || result?.id;
     } else if (this.pipelineModule && typeof this.pipelineModule.createResource === 'function') {

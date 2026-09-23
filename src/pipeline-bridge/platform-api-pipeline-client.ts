@@ -49,10 +49,10 @@ const SERVICE_AUTH_SECRET: string | undefined =
 const SERVICE_AUTH_SERVICE_ID: string =
   (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'realtime-examples';
 
-function buildAuthHeaders(bodyStr: string): Record<string, string> {
+function buildAuthHeaders(body: string | object): Record<string, string> {
   if (!SERVICE_AUTH_SECRET) return {};
   return {
-    [SERVICE_AUTH_HEADER]: signEnvelope(bodyStr, {
+    [SERVICE_AUTH_HEADER]: signEnvelope(body, {
       secret: SERVICE_AUTH_SECRET,
       serviceId: SERVICE_AUTH_SERVICE_ID,
     }),
@@ -148,10 +148,20 @@ export class PlatformApiPipelineClient {
     definition?: any,
     triggerPayload?: any,
     triggeredBy?: any,
+    opts: { onBehalfOf?: { userId: string; orgId: string | null } } = {},
   ): Promise<{ runId: string }> {
+    // `onBehalfOf` is the person on the WebSocket that asked for the run, from
+    // the connection's VERIFIED session (never the client's own `triggeredBy`).
+    // It travels inside the signed body: platform-api checks the signature and
+    // runs the trigger as that person and organization (NFR #72). Without it
+    // the run was credited to `dev-user` with no organization and never got a
+    // work-graph node. The body OBJECT is signed — service-auth canonicalises
+    // objects to sorted-key JSON, which is what the receiver re-derives from
+    // its parsed body; a signed string would only match by key-order luck.
     const body = {
       ...(definition ? { definition } : {}),
       ...(triggerPayload ? { triggerPayload } : {}),
+      ...(opts.onBehalfOf ? { onBehalfOf: opts.onBehalfOf } : {}),
     };
     const bodyStr = JSON.stringify(body);
     const url = `${this.baseUrl}/api/pipelines/${encodeURIComponent(pipelineId)}/runs`;
@@ -160,7 +170,7 @@ export class PlatformApiPipelineClient {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        ...buildAuthHeaders(bodyStr),
+        ...buildAuthHeaders(body),
       },
       body: bodyStr,
     });
