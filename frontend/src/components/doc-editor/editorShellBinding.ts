@@ -64,6 +64,7 @@ import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useCarryDevIdentity } from '../../utils/devIdentityLink';
 import { useDocumentAsideOptional } from './explorer/documentAside';
 import type { DocumentInfo } from './DocumentListPage';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 
 // ---------------------------------------------------------------------------
 // Tabs
@@ -415,8 +416,15 @@ export function useDocumentEditorShellBinding(
   }, [canRename, documentId, updateDocumentMeta, listed?.title]);
 
   // `createdByName` rides the same `documentList` frame but is not on the
-  // domain's type (it is a per-process wire sidecar, null after a restart).
-  const owner = (listed as { createdByName?: string | null } | undefined)?.createdByName?.trim();
+  // domain's type (it is a per-process wire sidecar, null after a gateway
+  // restart and on every replica but the one that created the document). So
+  // the byline falls back to the people directory for `createdBy` — the
+  // explorer's owner column does the same — rather than vanishing (live
+  // 2026-09-23: "Owned by Frank Davis" disappeared after a gateway rollout).
+  const directory = usePeopleDirectory({ includeSelf: true });
+  const owner = (listed as { createdByName?: string | null } | undefined)?.createdByName?.trim()
+    || (listed?.createdBy ? directory.find((person) => person.userId === listed.createdBy)?.displayName?.trim() : undefined)
+    || undefined;
 
   return useMemo<EditorShellBinding | null>(() => {
     if (!documentId) return null;
