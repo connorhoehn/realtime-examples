@@ -219,6 +219,8 @@ export function workActivityBanner(
   artifact: ArtifactState | undefined,
   timezone: string,
   authorized?: AuthorizedPaneDetail,
+  /** The failed step a stopped one was waiting on, named by its title. */
+  stoppedBy?: string,
 ): WorkActivityBanner {
   const latestReady = artifact?.revisions[artifact.revisions.length - 1];
   const pending = artifact?.pending;
@@ -263,6 +265,18 @@ export function workActivityBanner(
       };
     }
   }
+  // A step the run never reached: the card says "stopped", so the pane has
+  // to as well — and why, when the graph shows it: the step it was waiting on
+  // failed. Live, three such steps opened on "Shared work context".
+  if (node.status === 'stopped') {
+    const blocker = stoppedBy;
+    return {
+      tone: 'info',
+      title: `${node.title} stopped`,
+      description: authorized?.summary
+        ?? (blocker ? `Not run — ${blocker} failed first` : 'Stopped before it finished'),
+    };
+  }
   if (node.status === 'error') {
     return {
       tone: 'error',
@@ -297,10 +311,17 @@ export function workActivityBanner(
   if (latestReady) {
     return { tone: 'success', title: `${latestReady.label} ready`, description: node.title };
   }
+  // What the card itself says under the title ("Release plan · rev 6 ·
+  // 09:08") is the one fact this pane has to add. The node's description is
+  // NOT repeated here: the pane prints it as its own paragraph right below,
+  // and a work item read "Gateway · Coverage checks" twice.
+  const said = authorized?.lines?.find((line) => !!line && line !== node.description);
   return {
     tone: 'info',
     title: node.title,
-    description: node.description ?? 'Shared work context',
+    ...(said
+      ? { description: said }
+      : node.description ? {} : { description: 'Shared work context' }),
   };
 }
 
@@ -508,6 +529,62 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     }
   }
 
+  // A plain document — one with no artifact inspector, which carries its own
+  // "Open presentation" — is opened through the same authorized exchange as
+  // every other drilldown, so a refused open is the server's answer.
+  if (node.kind === 'document' && !input.artifact && input.onOpenNode
+    && node.capabilities.includes('view-document')) {
+    const openDocument = input.onOpenNode;
+    const target = node.id;
+    actions.push({ id: 'open-document', label: 'Open document', onSelect: () => openDocument(target) });
+  }
+
+  // What a stopped step was waiting on: walk its inputs — the server's list,
+  // else the drawn edges — through any other stopped steps to the one that
+  // failed. A chain of three stopped steps all name the same failure.
+  let stoppedBy: string | undefined;
+  if (node.status === 'stopped') {
+    const upstreamOf = (id: string): string[] => {
+      const listed = (id === node.id ? authorized : input.detailOf?.(id))?.inputs?.map((link) => link.nodeId);
+      return listed ?? edges
+        .map((edge) => (reversed.has(edge.id) ? [edge.toId, edge.fromId] : [edge.fromId, edge.toId]))
+        .filter(([, to]) => to === id)
+        .map(([from]) => from);
+    };
+    // Everything upstream, through failed and stopped nodes alike, so the
+    // failures can be told apart: a loop's own run is an input of every step
+    // AND failed, but only because one of its steps did. The failure to name
+    // is the one no other failure depends on — the most downstream one.
+    const closure = (from: string): Set<string> => {
+      const seen = new Set<string>();
+      const queue = upstreamOf(from);
+      while (queue.length > 0 && seen.size < 64) {
+        const id = queue.shift()!;
+        if (seen.has(id) || id === node.id) continue;
+        seen.add(id);
+        const status = nodesById.get(id)?.status;
+        if (status === 'error' || status === 'stopped') queue.push(...upstreamOf(id));
+      }
+      return seen;
+    };
+    const failures = [...closure(node.id)].filter((id) => nodesById.get(id)?.status === 'error');
+    const causes = failures.filter((id) => !failures.some((other) => other !== id && closure(other).has(id)));
+    const cause = causes[0] ?? failures[0];
+    if (cause) stoppedBy = nodesById.get(cause)?.title;
+    if (node.capabilities.includes('view-run') && input.onOpenNode && isRunNode(node)) {
+      const open = input.onOpenNode;
+      actions.push({ id: 'inspect-run', label: 'Inspect run', onSelect: () => open(node.id) });
+    }
+  }
+
+  // A conversation opens through the same exchange: the server answers with
+  // the route, or refuses.
+  if (node.kind === 'conversation' && input.onOpenNode && node.capabilities.includes('join-conversation')) {
+    const openConversation = input.onOpenNode;
+    const target = node.id;
+    actions.push({ id: 'open-conversation', label: 'Open conversation', onSelect: () => openConversation(target) });
+  }
+
   const isProcess = isRunNode(node) || node.kind === 'terminal';
   const agentName = isRunNode(node) ? workActivityAgentName(node, authorized) : undefined;
   /**
@@ -596,11 +673,14 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       }
       : {}),
     ...(footer ? { footer } : {}),
-    banner: workActivityBanner(node, input.artifact, timezone, authorized),
+    banner: workActivityBanner(node, input.artifact, timezone, authorized, stoppedBy),
     // A run is named by its agent; everything else by what kind of thing it is.
     subtitle: [
       agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind),
-      isProcess && isLive(node) ? 'Running' : node.status === 'error' ? 'Failed' : sharingClause(node, input.ownedByViewer),
+      isProcess && isLive(node) ? 'Running'
+        : node.status === 'error' ? 'Failed'
+          : node.status === 'stopped' ? 'Stopped'
+            : sharingClause(node, input.ownedByViewer),
     ].filter((part): part is string => !!part).join(' · '),
     ...(Object.keys(sections).length > 0 ? { sections } : {}),
     ...(actions.length > 0 ? { actions } : {}),

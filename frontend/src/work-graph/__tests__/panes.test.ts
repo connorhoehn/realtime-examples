@@ -517,6 +517,114 @@ describe('reaching the recording a transcript came from', () => {
   });
 });
 
+describe('a plain document and a work item pane', () => {
+  const plainDoc = node({ id: 'docs', kind: 'document', title: 'Project documents', capabilities: ['view-document'] });
+  const byId = new Map([...nodesById, [plainDoc.id, plainDoc]]);
+
+  it('banners the line its card shows instead of a placeholder', () => {
+    // Live: the card read "Release plan · rev 6 · 09:08" and the pane said
+    // only "Project documents / Shared work context".
+    const detail = workActivityPaneDetail({
+      node: plainDoc, nodesById: byId, edges, timezone: ZONE,
+      authorized: { nodeId: 'docs', lines: ['Release plan · rev 6 · 09:08'] },
+    });
+    expect(detail.banner).toEqual({ tone: 'info', title: 'Project documents', description: 'Release plan · rev 6 · 09:08' });
+    // With nothing authorized to say, the honest placeholder stays.
+    expect(pane(plainDoc).banner?.description).toBe('Shared work context');
+  });
+
+  it('does not repeat a work item description the pane already prints', () => {
+    const detail = pane(workItem);
+    expect(detail.sections?.description).toBe('Gateway · Coverage checks');
+    expect(detail.banner).toEqual({ tone: 'info', title: 'WORK-144' });
+  });
+
+  it('offers Open document through the authorized exchange, only with the capability', () => {
+    const onOpenNode = vi.fn();
+    const detail = workActivityPaneDetail({ node: plainDoc, nodesById: byId, edges, timezone: ZONE, onOpenNode });
+    const action = detail.actions?.find((candidate) => candidate.id === 'open-document');
+    expect(action?.label).toBe('Open document');
+    action?.onSelect?.();
+    expect(onOpenNode).toHaveBeenCalledWith('docs');
+
+    const without = workActivityPaneDetail({ node: { ...plainDoc, capabilities: [] }, nodesById: byId, edges, timezone: ZONE, onOpenNode });
+    expect(without.actions?.map((a) => a.id) ?? []).not.toContain('open-document');
+    // A presentation opens from its artifact inspector, not from here.
+    const deckPane = workActivityPaneDetail({
+      node: { ...plainDoc, id: 'deck2' }, nodesById: byId, edges, timezone: ZONE, onOpenNode,
+      artifact: { revisions: [], mediaKind: 'presentation' },
+    });
+    expect(deckPane.actions?.map((a) => a.id) ?? []).not.toContain('open-document');
+  });
+});
+
+describe('a stopped step and a conversation pane', () => {
+  // The live loop: "Read the conversation" failed, and the three steps after
+  // it are `stopped`. Their panes opened on "Shared work context".
+  const failedStep = node({ id: 'read-chat', kind: 'run', title: 'Read the conversation', status: 'error', capabilities: ['view-run'] });
+  const readDocs = node({ id: 'read-docs', kind: 'run', title: 'Read the source documents', status: 'stopped', capabilities: ['view-run'] });
+  const render = node({ id: 'render', kind: 'run', title: 'Render the deck (.pptx)', status: 'stopped', capabilities: ['view-run'] });
+  const general = node({ id: 'general', kind: 'conversation', title: '#general', status: 'completed', capabilities: ['message', 'join-conversation'] });
+  const byId = new Map([failedStep, readDocs, render, general].map((item) => [item.id, item]));
+  const details: Record<string, { nodeId: string; inputs: Array<{ nodeId: string; label: string }> }> = {
+    'read-docs': { nodeId: 'read-docs', inputs: [{ nodeId: 'read-chat', label: 'Read the conversation' }] },
+    render: { nodeId: 'render', inputs: [{ nodeId: 'read-docs', label: 'Read the source documents' }] },
+  };
+  const stepPane = (target: ViewerWorkNode, onOpenNode = vi.fn()) => workActivityPaneDetail({
+    node: target, nodesById: byId, edges: [], timezone: ZONE, ownedByViewer: false,
+    authorized: details[target.id], detailOf: (id) => details[id], onOpenNode,
+  });
+
+  it('says stopped, and names the failed step it was waiting on — through other stopped steps', () => {
+    expect(stepPane(readDocs).banner).toEqual({
+      tone: 'info', title: 'Read the source documents stopped', description: 'Not run — Read the conversation failed first',
+    });
+    expect(stepPane(render).banner?.description).toBe('Not run — Read the conversation failed first');
+    expect(stepPane(render).subtitle).toBe('Render the deck (.pptx) · Stopped');
+  });
+
+  it('names the failed step, not the loop run that failed because of it', () => {
+    // Live: every step also lists the loop's own run as an input, and that run
+    // is `error` too. "Presentation from documents failed first" was the pane
+    // blaming the run for its own step's failure.
+    const loopRun = node({ id: 'loop', kind: 'run', title: 'Presentation from documents', status: 'error' });
+    const draft = node({ id: 'draft', kind: 'run', title: 'Draft the slides', status: 'stopped' });
+    const graph = new Map([loopRun, failedStep, readDocs, draft].map((item) => [item.id, item]));
+    const withRun: Record<string, { nodeId: string; inputs: Array<{ nodeId: string; label: string }> }> = {
+      'read-chat': { nodeId: 'read-chat', inputs: [{ nodeId: 'loop', label: 'Presentation from documents' }] },
+      'read-docs': { nodeId: 'read-docs', inputs: [{ nodeId: 'read-chat', label: 'Read the conversation' }, { nodeId: 'loop', label: 'Presentation from documents' }] },
+      draft: { nodeId: 'draft', inputs: [{ nodeId: 'loop', label: 'Presentation from documents' }, { nodeId: 'read-docs', label: 'Read the source documents' }] },
+    };
+    const detail = workActivityPaneDetail({
+      node: draft, nodesById: graph, edges: [], timezone: ZONE, authorized: withRun.draft, detailOf: (id) => withRun[id],
+    });
+    expect(detail.banner?.description).toBe('Not run — Read the conversation failed first');
+  });
+
+  it('offers Inspect run on a stopped step the viewer may open', () => {
+    const onOpenNode = vi.fn();
+    const action = stepPane(render, onOpenNode).actions?.find((candidate) => candidate.id === 'inspect-run');
+    action?.onSelect?.();
+    expect(onOpenNode).toHaveBeenCalledWith('render');
+    expect(stepPane({ ...render, capabilities: [] }).actions?.map((a) => a.id) ?? []).not.toContain('inspect-run');
+  });
+
+  it('falls back to a plain stopped line when nothing upstream failed', () => {
+    const lone = { ...readDocs, id: 'lone' };
+    const detail = workActivityPaneDetail({ node: lone, nodesById: new Map([[lone.id, lone]]), edges: [], timezone: ZONE });
+    expect(detail.banner?.description).toBe('Stopped before it finished');
+  });
+
+  it('offers Open conversation only with join-conversation', () => {
+    const onOpenNode = vi.fn();
+    const action = stepPane(general, onOpenNode).actions?.find((candidate) => candidate.id === 'open-conversation');
+    expect(action?.label).toBe('Open conversation');
+    action?.onSelect?.();
+    expect(onOpenNode).toHaveBeenCalledWith('general');
+    expect(stepPane({ ...general, capabilities: ['message'] }).actions?.map((a) => a.id) ?? []).not.toContain('open-conversation');
+  });
+});
+
 describe('the question a transcript Ask starts from', () => {
   it('is made of the transcript’s own speakers and opening line', () => {
     expect(draftTranscriptQuestion({
