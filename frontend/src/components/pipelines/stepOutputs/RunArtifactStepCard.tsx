@@ -28,8 +28,9 @@
 // deck step show a skeleton instead of nothing.
 
 import type { AgendaItem, StepExecution } from '../../../types/pipeline';
-import { asAgendaOutput, asDeckOutput, asDeckRevisionOutput, asMeetingOutput } from '../utils/agentLoopOutputs';
+import { asAgendaOutput, asDeckCheckOutput, asDeckOutput, asDeckRevisionOutput, asMeetingOutput } from '../utils/agentLoopOutputs';
 import DeckOutputCard from './DeckOutputCard';
+import DeckCheckOutputCard from './DeckCheckOutputCard';
 import DeckRevisionOutputCard from './DeckRevisionOutputCard';
 import MeetingOutputCard from './MeetingOutputCard';
 import AgendaOutputCard from './AgendaOutputCard';
@@ -42,7 +43,9 @@ import AgendaOutputCard from './AgendaOutputCard';
  */
 // `deck:revise-write` is the `write` step of a `deck-revise` run (a composer
 // edit run as a pipeline); its card shows the slides that edit changed.
-const CARD_KINDS = new Set(['deck', 'deck:revise-write', 'meeting:create', 'agenda:write']);
+// `deck:revise-check` is that run's `check` step: what the instruction counted,
+// measured before and after.
+const CARD_KINDS = new Set(['deck', 'deck:revise-check', 'deck:revise-write', 'meeting:create', 'agenda:write']);
 
 export interface RunArtifactStepCardProps {
   /** The step to render the output of. */
@@ -93,6 +96,7 @@ export function hasRunArtifactCard(
   return CARD_KINDS.has(kind)
     || !!asDeckOutput(step.output)
     || !!asDeckRevisionOutput(step.output)
+    || !!asDeckCheckOutput(step.output)
     || !!asMeetingOutput(step.output)
     || !!asAgendaOutput(step.output);
 }
@@ -111,6 +115,7 @@ export function RunArtifactStepCard({
   const kind = nodeDataMap?.[step.nodeId]?.type ?? '';
   const deck = asDeckOutput(step.output);
   const deckRevision = asDeckRevisionOutput(step.output);
+  const deckCheck = asDeckCheckOutput(step.output);
   const meeting = asMeetingOutput(step.output);
   const agenda = asAgendaOutput(step.output);
 
@@ -140,6 +145,16 @@ export function RunArtifactStepCard({
         idToken={idToken}
         {...(onOpenDocument ? { onOpen: onOpenDocument } : {})}
         data-testid={`deck-revision-output-card-${step.nodeId}`}
+      />
+    );
+  }
+  if (deckCheck || kind === 'deck:revise-check') {
+    return (
+      <DeckCheckOutputCard
+        output={deckCheck}
+        state={state}
+        error={error}
+        data-testid={`deck-check-output-card-${step.nodeId}`}
       />
     );
   }

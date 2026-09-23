@@ -102,6 +102,18 @@ describe('DeckRevisionOutputCard', () => {
     expect(screen.getByTestId('deck-revision-output-card-view')).toBeTruthy();
   });
 
+  it('shows the check step’s measured facts as chips, and that the model was asked again', () => {
+    render(<DeckRevisionOutputCard output={{ ...WRITE, facts: ['Title: 3 → 2 words'], retried: true, summary: 'Shortened the title. Measured: Title: 3 → 2 words.' }} state="completed" idToken="tok" />);
+    expect(screen.getAllByTestId('deck-revision-output-card-fact').map((el) => el.textContent)).toEqual(['Title: 3 → 2 words']);
+    expect(screen.getByTestId('deck-revision-output-card-retried').textContent).toBe('Asked the model again');
+    expect(screen.getByTestId('deck-revision-output-card-summary').textContent).toContain('Measured: Title: 3 → 2 words');
+  });
+
+  it('draws no facts row for a write without measurements', () => {
+    render(<DeckRevisionOutputCard output={WRITE} state="completed" idToken="tok" />);
+    expect(screen.queryByTestId('deck-revision-output-card-facts')).toBeNull();
+  });
+
   it('says nothing changed, fetches nothing, and draws no slides for a no-op write', () => {
     render(
       <DeckRevisionOutputCard

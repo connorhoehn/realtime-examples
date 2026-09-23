@@ -282,6 +282,16 @@ describe('revise-run', () => {
     expect(deckReviseRunOutcomeOf({ run: { status: 'completed', steps: [{ nodeId: 'load', output: {} }, { nodeId: 'write', output: { revisionId: 'v5', summary: 'ok', warnings: ['w'], changedSlideIds: ['s1'], rebasedOnto: 'v4' } }] } }))
       .toEqual({ status: 'completed', revisionId: 'v5', summary: 'ok', warnings: ['w'], changedSlideIds: ['s1'], rebasedOnto: 'v4' });
     expect(deckReviseRunOutcomeOf({ status: 'failed', error: { message: 'boom' }, steps: [] })).toMatchObject({ status: 'failed', error: 'boom', warnings: [] });
+    // The write step's summary (the check's measured facts) wins over propose's (the model's claim), whichever is listed first.
+    expect(deckReviseRunOutcomeOf({ run: { status: 'completed', steps: [
+      { nodeId: 'propose', output: { summary: 'Made it one word shorter.', changedSlideIds: ['s1'] } },
+      { nodeId: 'check', output: { summary: 'Made it one word shorter. Measured: Title: 3 → 2 words.', facts: ['Title: 3 → 2 words'] } },
+      { nodeId: 'write', output: { revisionId: 'v5', summary: 'Made it one word shorter. Measured: Title: 3 → 2 words.', warnings: [], changedSlideIds: ['s1'] } },
+    ] } })).toMatchObject({ revisionId: 'v5', summary: 'Made it one word shorter. Measured: Title: 3 → 2 words.' });
+    expect(deckReviseRunOutcomeOf({ status: 'completed', steps: {
+      propose: { output: { summary: 'claim' } },
+      write: { output: { revisionId: 'v2', summary: 'measured', changedSlideIds: [] } },
+    } })).toMatchObject({ revisionId: 'v2', summary: 'measured' });
     expect(generateSourceRef({ from: { documentId: 'plan' }, title: 'P' })).toEqual({ kind: 'document', id: 'plan' });
   });
 });

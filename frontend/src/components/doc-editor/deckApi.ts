@@ -348,6 +348,8 @@ export async function fetchDeckReviseRun(
   return deckReviseRunOutcomeOf(body);
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
+
 /** Pulls the contract's fields out of a run read, wherever the engine nests them. Pure. */
 export function deckReviseRunOutcomeOf(body: Record<string, unknown>): DeckReviseRunOutcome {
   const run = (body.run && typeof body.run === 'object' ? body.run : body) as Record<string, unknown>;
@@ -362,7 +364,15 @@ export function deckReviseRunOutcomeOf(body: Record<string, unknown>): DeckRevis
     }
     for (const value of Object.values(obj)) walk(value, depth + 1);
   };
-  walk(run.steps ?? run.outputs ?? run, 0);
+  // The write step's output first (its summary carries the check's measured
+  // facts; propose's is the model's own claim), then whatever else is there.
+  const steps = run.steps ?? run.outputs ?? run;
+  const stepList = Array.isArray(steps) ? steps : isRecord(steps) ? Object.entries(steps).map(([nodeId, value]) => (isRecord(value) ? { nodeId, ...value } : value)) : [];
+  for (const wanted of ['write', 'check']) {
+    const own = stepList.find((entry) => isRecord(entry) && (entry.nodeId === wanted || entry.stepId === wanted || entry.id === wanted));
+    if (own) walk(own, 0);
+  }
+  walk(steps, 0);
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
   const error = typeof run.error === 'string' ? run.error
     : run.error && typeof (run.error as { message?: unknown }).message === 'string' ? (run.error as { message: string }).message : undefined;

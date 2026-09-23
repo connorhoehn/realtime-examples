@@ -340,8 +340,33 @@ export interface DeckRevisionStepOutput {
   warnings?: string[];
   /** Set when a slide/field-scoped edit was re-applied onto a revision saved meanwhile. */
   rebasedOnto?: string;
+  /** The check step's measurements, before the edit → after it: "Title: 3 → 2 words". */
+  facts?: string[];
+  /** True when the model was asked a second time to meet what the instruction counted. */
+  retried?: boolean;
   artifacts?: Array<{ artifactId: string; kind: 'presentation'; revisionId: string; slideCount: number; title: string }>;
   result?: { kind: 'document'; documentId: string };
+}
+
+/**
+ * `step.output` for a `deck:revise-check` node — the `check` step of the
+ * `deck-revise` pipeline. It measured the proposal against the countable parts
+ * of the instruction ("one word shorter", "three bullets"); a miss got the
+ * model one more try, and a second miss failed the run with the numbers
+ * (`constraint-not-met`) — then there is no output, only the step's error.
+ */
+export interface DeckCheckStepOutput {
+  documentId: string;
+  /** "Title: 3 → 2 words" — before the edit → after it. */
+  facts: string[];
+  /** What the instruction asked in countable terms, as parsed. */
+  constraints: Array<{ kind: string; subject: string; metric: string; n?: number; phrase: string }>;
+  retried: boolean;
+  /** The model's claim reconciled with the measurements. */
+  summary?: string;
+  changedSlideIds?: string[];
+  warnings?: string[];
+  changed?: boolean;
 }
 
 export interface MeetingNodeData {

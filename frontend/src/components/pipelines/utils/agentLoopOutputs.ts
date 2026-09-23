@@ -15,7 +15,7 @@
 // is discriminated on `revisionId` + `slides`, the agenda on `itemCount` +
 // `written`. Getting this wrong would render an agenda in a slide frame.
 
-import type { DeckStepOutput, DeckRevisionStepOutput, MeetingStepOutput, AgendaStepOutput } from '../../../types/pipeline';
+import type { DeckStepOutput, DeckCheckStepOutput, DeckRevisionStepOutput, MeetingStepOutput, AgendaStepOutput } from '../../../types/pipeline';
 import { carryDevIdentity } from '../../../utils/devIdentityLink';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -53,6 +53,21 @@ export function asDeckRevisionOutput(output: unknown): DeckRevisionStepOutput | 
   if (!('baseRevisionId' in output)) return null;
   if (output.written && (typeof output.revisionId !== 'string' || !output.revisionId)) return null;
   return output as unknown as DeckRevisionStepOutput;
+}
+
+/**
+ * A `deck:revise-check` step's output (the `deck-revise` pipeline's `check`).
+ *
+ * Discriminated on `facts[]` + `constraints[]` + a BOOLEAN `retried`, with no
+ * `written` key (that is the write step's).
+ */
+export function asDeckCheckOutput(output: unknown): DeckCheckStepOutput | null {
+  if (!isRecord(output)) return null;
+  if (typeof output.documentId !== 'string' || !output.documentId) return null;
+  if (!Array.isArray(output.facts) || !Array.isArray(output.constraints)) return null;
+  if (typeof output.retried !== 'boolean') return null;
+  if ('written' in output) return null;
+  return output as unknown as DeckCheckStepOutput;
 }
 
 /**

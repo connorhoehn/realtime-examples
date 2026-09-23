@@ -20,6 +20,11 @@
 // pending/running   → skeleton ("Saving the revision…").
 // failed            → the step's error, verbatim.
 // written: false    → "Nothing changed", the model's summary, no slides.
+//
+// The summary is the check step's: the model's own claim with any sentence
+// the measurements contradict dropped, then "Measured: Title: 3 → 2 words".
+// The same facts are chips under it (`facts[]`), with "Asked the model again"
+// when the first proposal missed what the instruction counted.
 // revision missing  → the ids from the output, and a line saying the revision
 //                     list does not have it (never a guessed slide).
 
@@ -178,6 +183,16 @@ export function DeckRevisionOutputCard({
           <Text className="text-[13px] leading-[1.5] text-text-primary" data-testid={`${testId}-summary`}>
             {output.summary}
           </Text>
+        )}
+        {((output.facts?.length ?? 0) > 0 || output.retried) && (
+          <Inline align="center" gap="xs" wrap data-testid={`${testId}-facts`}>
+            {(output.facts ?? []).map((fact) => (
+              <Chip key={fact} tone="neutral" size="sm" data-testid={`${testId}-fact`}>{fact}</Chip>
+            ))}
+            {output.retried && (
+              <Chip tone="warning" size="sm" data-testid={`${testId}-retried`}>Asked the model again</Chip>
+            )}
+          </Inline>
         )}
 
         {written && changed && changed.slides.length > 0 && (
