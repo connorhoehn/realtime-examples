@@ -106,7 +106,7 @@ const send = (text: string) => act(async () => { await h.props!.onSend({ html: '
 describe('modes', () => {
   it('is compact with shortcuts and triggers; without a conversation Chat is off and Agent is the mode', () => {
     renderDock();
-    expect(h.props).toMatchObject({ modeControl: 'compact', modeShortcuts: true, modeTriggers: true, mode: 'agent', submitLabel: { chat: 'Send', agent: 'Run agent', terminal: 'Run' } });
+    expect(h.props).toMatchObject({ modeControl: 'menu', modeShortcuts: true, modeTriggers: true, mode: 'agent', submitLabel: { chat: 'Send', agent: 'Run agent', terminal: 'Run' } });
     expect(h.props!.disabledModes).toEqual(['chat', 'terminal']);
     expect(h.props!.modeUnavailableReasons).toEqual({ chat: CHAT_UNAVAILABLE_REASON, terminal: TERMINAL_UNAVAILABLE_REASON });
     expect(h.props!.onShellCommand).toBeUndefined();

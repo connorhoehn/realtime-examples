@@ -62,7 +62,7 @@ describe('pure helpers', () => {
 describe('DocumentComposerDock', () => {
   it('uses the compact modes with shortcuts and prefix triggers', () => {
     render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" />);
-    expect(h.props?.modeControl).toBe('compact');
+    expect(h.props?.modeControl).toBe('menu');
     expect(h.props?.modeShortcuts).toBe(true);
     expect(h.props?.modeTriggers).toBe(true);
   });

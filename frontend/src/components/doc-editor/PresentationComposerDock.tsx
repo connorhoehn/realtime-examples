@@ -495,7 +495,6 @@ export function PresentationComposerDock({
         <RichChatComposer
           onSend={onSend}
           density="compact"
-          collapseWhenIdle
           status={status}
           {...(scopeControl ? { modeRowEnd: scopeControl } : {})}
           suggestions={offeredSuggestions}
@@ -503,7 +502,11 @@ export function PresentationComposerDock({
           mode={mode}
           working={agent.busy}
           onModeChange={setMode}
-          modeControl="compact"
+          // The docked card (ui-components 2.377.0): `Agent ▾` as one menu,
+          // the slide chip and scope at the row's end, the plain themed
+          // surface — the console sky only while a run is in progress.
+          modeControl="menu"
+          backdropTone={agent.busy ? 'auto' : 'none'}
           modeShortcuts
           modeTriggers
           disabledModes={availability.disabledModes}

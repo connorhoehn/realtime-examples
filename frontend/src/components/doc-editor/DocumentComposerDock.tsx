@@ -289,20 +289,25 @@ export function DocumentComposerDock({
       label={surface === 'diagram' ? 'Diagram composer' : 'Page composer'}
       strip={strip}
       above={above}
-      // The page ends ABOVE the dock (the canvas fills its parent and the
-      // shell pads by --dock-height), so there is nothing under the dock for
-      // the fade to fade: its 32px top padding would only be a grey band
-      // between the status bar and the composer.
-      className={['pt-2', className].filter(Boolean).join(' ')}
+      // Pinned by the shell (ui-components 2.376.0): the dock spans the column
+      // inside the same 1rem gutter the canvas view is wrapped in (`p-4`,
+      // DocumentEditorPage), so its edges are the toolbar's and the status
+      // bar's, and its bottom edge is the column's. No padding of its own —
+      // the gutter above it is the wrapper's, and there is nothing below.
+      {...(className ? { className } : {})}
       data-testid="page-composer-dock"
       composer={(
         <RichChatComposer
           onSend={onSend}
-          collapseWhenIdle
           mode={mode}
           working={busy}
           onModeChange={setMode}
-          modeControl="compact"
+          // The docked card (ui-components 2.377.0): `Agent ▾` as one menu,
+          // the document it edits as a chip at the row's end, and the plain
+          // themed surface — the console sky only while a run is in progress.
+          modeControl="menu"
+          backdropTone={busy ? 'auto' : 'none'}
+          references={[{ id: documentId, label: documentTitle || `Untitled ${noun}` }]}
           modeShortcuts
           modeTriggers
           disabledModes={availability.disabledModes}

@@ -1133,11 +1133,18 @@ canvas fell to its 160 px `min-h-40` floor, a strip across the middle of an othe
 `workGraphFullPage.css` now makes the content a flex column at `min-height: 100%` of the frame body,
 the view `flex: 1`, and the floor selector correct (`min-height: clamp(280px, 38vh, 420px)`).
 
+Dark theme had a third defect the screenshots surfaced: the activity preset is `lightMode`, and
+that shader branch paints an opaque white ground, so under `data-theme="dark"` the canvas was a
+white rectangle on a dark page. ui-components 2.379.0 (`e17333dd…`, the pin now) adds
+`ACTIVITY_RIPPLE_GRID_DARK` and `WorkActivityCanvas` picks it from the resolved backdrop tone
+(`data-theme` up the tree), reporting `data-backdrop-ink="light" | "dark"`.
+
 Verified with Playwright (light + dark, 1640×960 and 1280×720, plus a resize each way) and read
 back: panel canvas 585×594 / 371×340 == section; full-page canvas 1267×365 / 907×280 == section
-(was 1267×160 / 907×160); grid visible to every edge, no centred box. Computer Lab and the chat
-column in agent mode drew no canvas during the pass (no loop running today), so they are
-untouched and unverified here. Shots: `scratchpad/backdrop-fill-*.png` in the 4f64… session.
+(was 1267×160 / 907×160); grid visible to every edge in both themes, no centred box, no white
+box. Computer Lab and the chat column in agent mode drew no canvas during the pass (no loop
+running today), so they are untouched and unverified here. Shots:
+`scratchpad/backdrop-fill-final-*.png` in the 4f64… session.
 
 ### Deck stage at 720 px (2026-09-23)
 
@@ -1181,3 +1188,56 @@ focused the window, the chips appeared under the pointer and the click ran "Tigh
 connor on slide 1 (`deck-revise` run `683bd4d7…`, 05:31Z). The agent answered "Nothing to change" and
 wrote no revision (head still v15). Fixed in 2.372.3 by putting the row above the input (a bottom-pinned
 dock grows upward, so the input stays under the pointer).
+
+### Docked composer card (ui-components 2.376.0 → 2.378.0, host pin `e17333dd`, 2026-09-23)
+
+Report: the agent prompt box at the foot of the page editor "needs to naturally expand to the width
+of the pane … it looks like an iframe drop-in". Measured before: `FloatingComposerDock` pinned
+in the shell capped its keep-out at `max-w-3xl` and centred it, so in a 1333 px column the
+composer was a 768 px pill (639..1407) on a drop shadow with 16 + 8 px of grey under it, while
+the toolbar and status bar ran 372..1673; the idle row was the graphite console (Agent mode) and
+its type mixed 12 px (pill, Send, status bar) with 14 px (placeholder).
+
+**Rule (library, `FloatingComposerDock` pinned).** The dock spans the editor column's content
+width inside the same gutter the host wraps its toolbar and status bar in — `--dock-inset`,
+default `1rem` = the `p-4` around `CanvasDocumentView` — sideways and below, no cap, no centring.
+The composer is a flat card on the surface: hairline `border-border`, its own
+`--composer-radius` on all four corners, `--composer-shadow` zeroed. The alternative (align to the
+white page canvas) was rejected: the page moves with zoom and the outline column, the chrome does
+not. `maxWidth` now applies to the overlay placement only.
+
+**The card (library `RichChatComposer modeControl="menu"`, per the user's light/dark mockups).**
+Row 1: `✦ Agent ▾` (one dropdown; the other modes, their `⌥n` and any reason they are off inside)
+with the current `⌥n` chip; the draft's references at the row's end (page/diagram: the document;
+deck: `deck · Slide n` and the scope switch). Row 2: the input, placeholder at the input's size.
+Row 3: the format toolbar, `/ commands` (muted, only when the host passes `commands`), `Page
+actions ▾` / `Deck actions ▾`, `Run agent →`. Label, lead, Send and chip at the editor's type
+(14 px / 12 px chip, the status bar is 12 px). Hints live in the `?` menu. The card is the themed
+surface in both themes; the graphite/night console arrives only while a run is in progress
+(`backdropTone={busy ? 'auto' : 'none'}` in `DocumentComposerDock` and `PresentationComposerDock`;
+`collapseWhenIdle` dropped there, kept on the chat/DM surface). No `pt-2` on the host dock any more.
+
+**Console ink (library).** `.uic-chat-console` now sets `color` / `caret-color` from its own
+`--color-text-primary` and a selection is the console wash: typed text (`.chat-composer
+.ProseMirror` inherits its colour), caret and any bare span used to take the PAGE's ink — on a light
+app `rgb(15,23,42)` on the graphite sky. Graphite tertiary/disabled lifted (`#c4c6cb` / `#9ea0a7`);
+`consoleContrast.test.ts` holds every console text token ≥ 4.5:1 (disabled ≥ 3:1) on both ends of
+each sky, bare and under the inset glass.
+
+**Measured (Playwright, `scratchpad/dock-native-*.png` in the 4f64… session, read back).**
+Page / diagram, light and dark, 1640×960 and 1280×720: composer 372..1304 (1640) / 372..944 (1280)
+== toolbar == status bar; dock 356..1320 == column; bottom 944 with 16 px to the window (704/720);
+card 113 px idle and typing; `scrollWidth == clientWidth`; type 14 px label/placeholder/input/lead/
+Send, 12 px chip; ink 17.9:1 light, 13.4:1 dark; placeholder 4.8:1 / 5.7:1. Deck (as frank, status
+line + chip + scope): composer 372..1304, 140 px, no clipping at 720. DM (chat column): composer
+572..1628 == column, 42 px idle / 138 px focused, bottom 948. DM in Agent mode, typed "abc dock"
+(`dock-native-dm-agent-{light,dark}-1640-typed.png`): text `#ededef` on graphite 10.5:1, `#cdd6f4`
+on night 12.8:1, caret the same; tabs, kbd, hints, `/ commands` all ≥ 6.5:1.
+
+**Open.** (1) Under ~1250 px the app's top bar (nav + identity + Call/Transcribe/Sign out,
+`shrink-0`) is what overflows the window — the only horizontal scrollbar found; not the dock.
+(2) `bg-primary` + white on Send is 4.1:1 light / 2.8:1 dark — an app token, unchanged.
+(3) The page's paper stays white in dark mode (host `.ProseMirror` paint), unlike the mockup.
+(4) Clicking into the DM composer opened the reactions picker in both my live tab and headless —
+pre-existing, not touched. (5) The red "server could not be reached" banner showed on the page doc
+in headless runs only (transient platform restart), never in the live tab.
