@@ -2466,20 +2466,21 @@ function DocumentEditorPageBody({
           if (person) handleFollowUser(person);
         }}
         followingParticipantId={followedShellId}
-        {...(docLifecycle.lifecycle ? { statusPill: <DocumentLifecyclePill status={docLifecycle.status} /> } : {})}
+        {...(docLifecycle.lifecycle ? { statusPill: <DocumentLifecyclePill status={docLifecycle.status} variant="tag" /> } : {})}
         headActions={(
           <>
-            <UIButton size="sm" variant="secondary" onClick={() => setShareOpen(true)} data-testid="page-share">
-              <Inline as="span" gap="xs" wrap={false}><PeopleIcon size={14} aria-hidden="true" />Share</Inline>
+            {/* The head row is three 40px bordered controls: Share, (i), ⋯. */}
+            <UIButton size="md" variant="ghost" className="h-10 bg-surface font-medium" onClick={() => setShareOpen(true)} data-testid="page-share">
+              <Inline as="span" gap="sm" wrap={false}><PeopleIcon size={18} aria-hidden="true" />Share</Inline>
             </UIButton>
             {documentAside && (
               <IconButton
                 aria-label={shell.workbenchOpen ? 'Hide details' : 'Show details'}
                 aria-pressed={shell.workbenchOpen}
                 title={shell.workbenchOpen ? 'Hide details' : 'Show details'}
-                variant="ghost"
-                size="sm"
-                icon={<InfoIcon size={16} />}
+                variant="outline"
+                size="lg"
+                icon={<InfoIcon size={18} />}
                 onClick={shell.toggleWorkbench}
                 data-testid="page-info"
               />
@@ -2694,7 +2695,9 @@ function DocumentEditorPageBody({
           // A floor, so a squeezed pane (the workbench stacked under it below
           // 2xl) scrolls the page under the dock instead of crushing the sheet
           // to a sliver the composer then covers.
-          className={shell ? 'flex h-full min-h-[14rem] flex-col p-4' : 'flex-1 overflow-auto p-4'}
+          // A canvas page in the shell runs edge to edge: its toolbar card and
+          // sheet keep their own gutters on the workspace grey (WS-H).
+          className={shell ? `flex h-full min-h-[14rem] flex-col ${isCanvas && !isDiagramDoc ? 'p-0' : 'p-4'}` : 'flex-1 overflow-auto p-4'}
           onBlurCapture={(e) => {
             const next = e.relatedTarget as Node | null;
             if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();

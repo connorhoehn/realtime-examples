@@ -26,6 +26,7 @@
 import WebSocket from 'ws';
 
 const WS = process.env.WS_URL || 'ws://localhost:18080';
+const API = process.env.PLATFORM_API_URL || 'http://localhost:13001';
 const ORG = process.env.WORK_GRAPH_ORG || 'dev-org';
 const flag = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : fallback; };
 const OWNER = flag('owner', 'dev-connor');
@@ -139,6 +140,31 @@ async function main() {
     });
     if (r.ok) summary.moved.push(`${doc.title} → ${target.name}`);
     else summary.refused.push(`${doc.title}: ${r.results?.[0]?.code ?? r.code}`);
+  }
+
+  // The editor's Comments tab counts open threads, and the mockup shows three
+  // on the Release plan: seed three document-level comments, once.
+  const plan = documents.filter((d) => /^active-now-.*-release-plan$/.test(d.id)).sort((a, b) => (a.id < b.id ? 1 : -1))[0];
+  if (plan) {
+    const COMMENTS = [
+      ['dev-frank', 'Can we confirm the staging migration window before Thursday?'],
+      ['dev-carol', 'Rollback procedure needs an owner — I can take it if nobody has.'],
+      [OWNER, 'Telemetry gap: the dashboard coverage check should land before launch.'],
+    ];
+    const listed = await fetch(`${API}/api/documents/${plan.id}/comments`, { headers: { Authorization: `Bearer ${token(OWNER)}` } })
+      .then((r) => (r.ok ? r.json() : { comments: [] })).catch(() => ({ comments: [] }));
+    const have = new Set((listed.comments ?? []).map((c) => c.text));
+    summary.comments = [];
+    for (const [author, text] of COMMENTS) {
+      if (have.has(text)) { summary.comments.push(`already: ${text.slice(0, 30)}…`); continue; }
+      if (DRY) { summary.comments.push(`would post: ${text.slice(0, 30)}…`); continue; }
+      const r = await fetch(`${API}/api/documents/${plan.id}/comments`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token(author)}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, scope: 'document' }),
+      });
+      summary.comments.push(`${r.ok ? 'posted' : `refused ${r.status}`} (${author}): ${text.slice(0, 30)}…`);
+    }
   }
 
   view = await call(gw, 'list', { requestId: `seed-folders-list-after-${Date.now()}` });

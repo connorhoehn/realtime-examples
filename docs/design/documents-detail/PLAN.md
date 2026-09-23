@@ -1163,6 +1163,35 @@ B = 3, 4, 5 (header, tabs, toolbar). C = 6 (page, zoom bar, table, fold). D = 7 
     comments icon (ContextColumn `entries: []` = nothing on the strip); Run draft is always offered for an
     open file and sits after the conversation; its icon is the bare branch glyph.
 
+### Lane B — header, tabs, toolbar (deltas 3–5)
+
+*As built (ui-components 2.386.5 `5669c54b`, 2.386.7 `7c32ba0a`, 2.386.8 `52bcac5e`, 2.386.9 `13e613fe`).*
+- **Header.** `EditorShell` draws the kind mark as a 40px outline glyph (`FileKindMark variant="outline"
+  size="2xl"`, no tinted box) beside a column of title (20px bold) + save line (13px), so both share
+  one left edge. The pill is `DocumentLifecyclePill variant="tag"` (soft rounded label, no dot); the
+  folder path is 13px after a 1px divider. Share is a 40px bordered button with the people icon, (i)
+  is `IconButton variant="outline" size="lg"`, and the header's ⋯ (menu layout) is a 40px bordered
+  square. Measured at 1672×941: header 53→153 (mockup 51→151), title row y 67, save line y 95.
+- **Tabs.** 15px, primary underline, 30px row; Comments carries the open-thread count. The seed
+  (`seed-documents-folders.mjs`) now posts three document comments on today's Release plan once, so
+  the badge reads 3 as in the mockup.
+- **Toolbar.** `CanvasDocumentView toolbarStyle="card"` (set by `CanvasDocumentPane`) draws one white
+  rounded card 8px under the tabs; it passes `DocumentToolbar extras="overflow"`: undo/redo ·
+  Heading · Default · Size · B I U S code · link image · bullet ▾ numbered ▾ list-style ▾ checklist ·
+  A ▾ · highlight · ⋯, 32px controls on a 34px pitch with drawn 18px glyphs. The carets open real
+  menus (`CanvasListStyle`, registered by `TiptapEditor`: disc/circle/square, 1./a./A./i./I., and
+  two multilevel presets). Alignment, spacing, indent, rule, table, clear formatting, the plain
+  highlight toggle, the comments-margin switch and **Zoom** (lane C's `zoomControl`: Fit width +
+  steps) live in ⋯. At 1280 the row folds (Style ▾, colour/image/extras into ⋯) and still fits.
+- **Host.** The shell body around a canvas page has no 16px padding any more (the card and sheet
+  keep their own gutters).
+- **Left / decisions.** The seeded comments open the comment margin for a reader whose margin
+  preference is the default (on); the mockup is a reader with it off (⋯ → Comments … hidden). At
+  1280 the margin squeezes the sheet. Either the compare/audit reader sets
+  `doc-editor:canvas:gutter-visible=0`, or document-level comments move to the Comments tab only
+  (a product call — `useCanvasGutterItems` stacks them deliberately today). The ⋯ panel is a
+  wrapped strip of icon groups, not a labelled menu.
+
 ### Lane C — page (delta 6)
 
 **Zoom interface (for lane B's ⋯ overflow).** The page still owns zoom (remembered per reader, fit

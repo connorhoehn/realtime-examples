@@ -1123,6 +1123,8 @@ export default function CanvasDocumentPane({
       // the toolbar's ⋯ overflow via `zoomControl`, which the view hands the
       // toolbar whenever the bar is off.
       showStatusBar={false}
+      // The toolbar as the Folders mockup's white card (ui-components 2.386.5).
+      toolbarStyle="card"
       pageMargin={compact ? 'normal' : 'narrow'}
       zoomMode={compact ? 'fit' : 'remembered'}
       fitHeight={fitHeight}
