@@ -1386,6 +1386,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the page by 74 px (the page scrolls); the same deck is named "Audit E2E" (spec title) on some nodes and
     "audit-e2e-1790150600" (document title) on others; the placeholder reads "change the bullet 2"; "Open run" drops
     `?as=`; the run header says "by dev-frank" and the trigger's `requestedByName` is the id; NFR #80 proper fix.
+71. Activity/scale loop pass, 2026-09-23 ~09:15–09:45 (hourly; frank in my own Chrome tab, Node probes as connor and
+    frank, 1 platform + 1 gateway replica). **(1) Outage ≠ revocation.** The gateway now sends `invalidate` only for a
+    decision the platform made (deny, a grant state, a revision it refused to advance). A 5xx, a timeout (platform
+    calls now abort at 10 s), a refused connection or an `unavailable` decision — at subscribe, before a delivery, on
+    revalidation, or in the feed — sends `reset-required(source-unavailable)` (gateway `802aa41c`). realtime-modules
+    0.84.0 (`b51fe6fe`) adds the reason and keeps the graph through it, through a dropped socket and through 5xx/timeout
+    snapshots until `outageGraceMs` (20 s), then clears with the error; refusals and `invalidate` still clear at once
+    (host pin `edb49d0d`). Tests: realtime-modules 811 (3 new), gateway work-graph 118 (14 new), platform work-graph +
+    route 208 (4 new). Live: gateway process killed in place (`kill 1`, pod kept) with frank's panel open — the canvas
+    never dropped below its 6 nodes, never showed Loading/unavailable, and came back live. **(2) Internal hop
+    incremental + NFR #75.** `replay` with `feed: 1` (platform `5076f52`) runs through the current watermark, answers
+    with the access decision it was produced under, builds no view when nothing moved, and sends the view once — as a
+    keyed patch against `baseViewId` (per-pod `FeedViewCache`, scope-bound, 256 × 10 min) using the same
+    `diffWorkGraphViewV2`/`applyWorkGraphViewPatchV2` as the browser hop. The gateway feed makes ONE call per change
+    (was authorize + replay + a pre-delivery authorize) and falls back to the two-call path on a 400. Per change,
+    internal hop: **frank 153 KB → 2.0 KB, connor 229 KB → 3.1 KB** (first call per feed whole: 52/74 KB); call time
+    1.09–1.2 s → 0.47–0.87 s. Five editor-style edits (`updateId`) on one subscription: **platform CPU 10.0 s → 5.1 s**
+    (idle 0.7 s per 27 s), **edit→frame 2.1–2.5 s → 0.87–1.29 s**. **(3) First frame:** permessage-deflate on the
+    gateway (≥ 1 KB frames, level 1, no context takeover): connor's first delta **74.7 KB → 15.1 KB on the socket**
+    (level 6 would be 13.7 KB; not worth the CPU). **(4) Sweep:** Sprint review pane opens (v3 failed / v2 available,
+    revision tabs, preview renders, Reference in chat). Work-graph frontend files: 0 `style={`, bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0; no UI added. **Open:** the node card's "Preview could
+    not be loaded" after a platform restart does not retry by itself (Retry works); the first frame is still the whole
+    view before compression (a snapshot-based base would make it a patch); `FeedViewCache` is per platform pod, so
+    with 2+ replicas a call landing on another pod gets a whole view (correct, bigger).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
