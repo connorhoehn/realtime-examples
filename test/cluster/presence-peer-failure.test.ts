@@ -1,7 +1,7 @@
 // NFR #51: a dead gateway pod's presence entries leave the survivors' registry
 // within the dc FailureDetector's DEAD timeout; a shorter blip only SUSPECTs.
 import { EntityRegistryFactory } from 'distributed-core';
-import { startPresenceRegistrySync, PRESENCE_OWNER_FAILED_EVENT, PRESENCE_HEARTBEAT_TOPIC } from '../../src/cluster/presence-registry-sync';
+import { startPresenceRegistrySync, PRESENCE_OWNER_FAILED_EVENT, PRESENCE_OWNER_RESTORED_EVENT, PRESENCE_HEARTBEAT_TOPIC } from '../../src/cluster/presence-registry-sync';
 
 /** In-memory Redis; `mute(pred)` drops matching messages (a network blip). */
 function fakeRedisBus() {
@@ -96,6 +96,73 @@ describe('presence: dead peer detection over Redis heartbeats (NFR #51)', () => 
         await sleep(400);
         expect(ids(c.registry)).toEqual(['presence:c-connor']);
         await a.sync.stop(); await b.sync.stop(); await c.sync.stop();
+    });
+});
+
+describe('presence: a healed peer\'s viewers are announced again (split heal)', () => {
+    it('one owner-restored event per dropped entry, none for a blip or for ordinary writes', async () => {
+        const bus = fakeRedisBus();
+        const a = await pod(bus, 'pod-a');
+        const b = await pod(bus, 'pod-b');
+        await b.registry.proposeEntity('presence:c-connor', presence('c-connor'));
+        await b.registry.proposeEntity('presence:c-dana', presence('c-dana'));
+        await sleep(150);
+        const restored: any[] = [];
+        a.registry.on(PRESENCE_OWNER_RESTORED_EVENT, (e: any) => restored.push(e));
+
+        // A blip below the DEAD timeout drops nothing and so restores nothing.
+        bus.setMute((channel, message) => channel.includes(PRESENCE_HEARTBEAT_TOPIC) && message.includes('pod-b'));
+        await sleep(170);
+        bus.setMute(null);
+        await sleep(250);
+        expect(restored).toHaveLength(0);
+
+        // A real split: dropped, then c-dana leaves while B is cut off.
+        bus.setMute((channel, message) => channel.includes(PRESENCE_HEARTBEAT_TOPIC) && message.includes('pod-b'));
+        await sleep(450);
+        expect(ids(a.registry)).toEqual([]);
+        await b.registry.releaseEntity('presence:c-dana');
+        bus.setMute(null);
+        await sleep(400);
+        expect(ids(a.registry)).toEqual(['presence:c-connor']);
+        expect(restored.map((e) => [e.nodeId, e.records.map((r: any) => r.entityId)])).toEqual([
+            ['pod-b', ['presence:c-connor']],
+        ]);
+
+        // A later ordinary write of a restored entry is not announced again.
+        await b.registry.updateEntity('presence:c-connor', presence('c-connor'));
+        await sleep(150);
+        expect(restored).toHaveLength(1);
+        await a.sync.stop(); await b.sync.stop();
+    });
+
+    it('the service sends one local `update` per channel with the full entry', () => {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const PresenceService = require('../../src/realtime-fanout/presence-service');
+        const local: Array<{ channel: string; message: any }> = [];
+        const cluster: any[] = [];
+        const router = {
+            broadcastToLocalChannel: (channel: string, message: any) => { local.push({ channel, message }); return 1; },
+            sendToChannel: async (...args: any[]) => { cluster.push(args); },
+            subscribeToChannel: async () => {}, unsubscribeFromChannel: async () => {}, sendToClient() {},
+        };
+        const { EventEmitter } = require('events');
+        const registry = Object.assign(new EventEmitter(), { getEntitiesByPrefix: () => [] });
+        const logger = { debug() {}, info() {}, warn() {}, error() {} };
+        const svc = new PresenceService(router, { nodeId: 'pod-a' }, logger, null, { presenceRegistry: registry });
+        registry.emit(PRESENCE_OWNER_RESTORED_EVENT, {
+            nodeId: 'pod-b',
+            records: [{ entityId: 'presence:c-connor', metadata: { presence: { clientId: 'c-connor', status: 'away', channels: ['general', 'doc:d1'], metadata: { userId: 'u1' } } } }],
+        });
+        expect(local.map((f) => f.channel)).toEqual(['presence:general', 'presence:doc:d1']);
+        expect(local[0]!.message).toMatchObject({
+            type: 'presence', action: 'update',
+            presence: { clientId: 'c-connor', status: 'away', channels: ['general', 'doc:d1'], metadata: { userId: 'u1' } },
+        });
+        expect(cluster).toHaveLength(0);
+        svc.setPresenceRegistry(null);
+        registry.emit(PRESENCE_OWNER_RESTORED_EVENT, { nodeId: 'pod-b', records: [{ entityId: 'presence:x', metadata: { presence: { channels: ['general'] } } }] });
+        expect(local).toHaveLength(2); // detached: no more frames
     });
 });
 

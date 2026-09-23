@@ -48,7 +48,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
-import { PRESENCE_OWNER_FAILED_EVENT } from '../cluster/presence-registry-sync';
+import { PRESENCE_OWNER_FAILED_EVENT, PRESENCE_OWNER_RESTORED_EVENT } from '../cluster/presence-registry-sync';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import {
     recordPresenceShadow,
@@ -996,12 +996,48 @@ class PresenceService extends LibraryPresenceService {
     setPresenceRegistry(registry: any): void {
         if (this.presenceRegistry && this._onOwnerFailed && typeof this.presenceRegistry.off === 'function') {
             this.presenceRegistry.off(PRESENCE_OWNER_FAILED_EVENT, this._onOwnerFailed);
+            if (this._onOwnerRestored) this.presenceRegistry.off(PRESENCE_OWNER_RESTORED_EVENT, this._onOwnerRestored);
         }
         this.presenceRegistry = registry;
         if (registry && typeof registry.on === 'function') {
             this._onOwnerFailed = (event: any) => this._announceOwnerFailed(event);
+            this._onOwnerRestored = (event: any) => this._announceOwnerRestored(event);
             registry.on(PRESENCE_OWNER_FAILED_EVENT, this._onOwnerFailed);
+            registry.on(PRESENCE_OWNER_RESTORED_EVENT, this._onOwnerRestored);
         }
+    }
+
+    _onOwnerRestored: ((event: any) => void) | null = null;
+
+    /**
+     * The counterpart of `_announceOwnerFailed`: a peer this pod declared dead
+     * came back and re-wrote an entry this pod had dropped, so this pod's own
+     * subscribers get the viewer back as an `update` (the frame the client
+     * hooks already apply). Only entries this pod dropped are announced, each
+     * once, and — like the offline — to local sockets only: every pod heard
+     * the same restore through the registry.
+     */
+    _announceOwnerRestored(event: { nodeId?: string; records?: any[] }): void {
+        const records = Array.isArray(event?.records) ? event.records : [];
+        const router: any = this.messageRouter;
+        if (!router || typeof router.broadcastToLocalChannel !== 'function') return;
+        let frames = 0;
+        for (const record of records) {
+            const clientId = String(record?.entityId ?? '').replace(/^presence:/, '');
+            const meta = record?.metadata ?? {};
+            const entry = meta?.presence && typeof meta.presence === 'object' ? meta.presence : null;
+            const channels: string[] = Array.isArray(entry?.channels)
+                ? entry.channels
+                : (typeof meta.roomId === 'string' ? [meta.roomId] : []);
+            if (!clientId || !entry || entry.status === 'offline') continue;
+            const presence = { ...entry, clientId, channels, status: entry.status ?? 'online' };
+            const updateMsg = { type: 'presence', action: 'update', presence, timestamp: new Date().toISOString() };
+            for (const channel of channels) {
+                router.broadcastToLocalChannel(`presence:${channel}`, updateMsg);
+                frames++;
+            }
+        }
+        this.logger.info(`presence: owner ${event?.nodeId} is back; announced ${records.length} viewers again (${frames} channel frames)`);
     }
 
     _onOwnerFailed: ((event: any) => void) | null = null;

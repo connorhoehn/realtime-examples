@@ -36,6 +36,22 @@ export const PRESENCE_RESYNC_TOPIC = 'wsg-presence-resync';
  * presence service turns it into `offline` frames for its own sockets.
  */
 export const PRESENCE_OWNER_FAILED_EVENT = 'presence:owner-failed';
+/**
+ * Emitted on the local registry when an entry dropped for a DEAD peer comes
+ * back because that peer turned out to be alive (a healed split or a frozen
+ * process that resumed): `{ nodeId, records }`. The presence service turns it
+ * into `update` frames for its own sockets, so live rosters get the viewer
+ * back without waiting for the viewer's next move.
+ */
+export const PRESENCE_OWNER_RESTORED_EVENT = 'presence:owner-restored';
+/**
+ * How long after a recovery a re-created entry still counts as a restore. The
+ * peer's resync re-writes everything within ~150 ms; a genuine rejoin inside
+ * the window is announced once more, which the client applies idempotently.
+ */
+const RESTORE_WINDOW_MS = 5_000;
+/** A peer that never comes back (a pod that really died) is forgotten after this. */
+const DEAD_PEER_MEMORY_MS = 10 * 60_000;
 
 export interface PeerFailureTiming {
     /** How often this pod announces itself. */
@@ -125,8 +141,41 @@ export function watchPeerFailures(input: {
         Promise.resolve(pubsub.publish(PRESENCE_RESYNC_TOPIC, { nodeId })).catch(() => { /* next heartbeat retries nothing; entries move on the next write */ });
     };
 
+    // Entries dropped for each DEAD peer. Only these are announced again when
+    // they come back, and only once each, so a viewer never gets an `online`
+    // for an entry this pod never took away (no flapping on ordinary writes).
+    const droppedByPeer = new Map<string, Set<string>>();
+    const restoreExpiry = new Map<string, NodeJS.Timeout>();
+    const forgetDropped = (peer: string) => {
+        droppedByPeer.delete(peer);
+        const timer = restoreExpiry.get(peer);
+        if (timer) clearTimeout(timer);
+        restoreExpiry.delete(peer);
+    };
+    const expireDropped = (peer: string, ms: number) => {
+        const previous = restoreExpiry.get(peer);
+        if (previous) clearTimeout(previous);
+        const timer = setTimeout(() => forgetDropped(peer), ms);
+        timer.unref?.();
+        restoreExpiry.set(peer, timer);
+    };
+    const onRecreated = (record: any) => {
+        const entityId = String(record?.entityId ?? '');
+        const peer = String(record?.ownerNodeId ?? '');
+        const dropped = droppedByPeer.get(peer);
+        if (!dropped || !dropped.delete(entityId)) return;
+        if (dropped.size === 0) forgetDropped(peer);
+        registry.emit?.(PRESENCE_OWNER_RESTORED_EVENT, { nodeId: peer, records: [record] });
+    };
+    registry.on?.('entity:created', onRecreated);
+
     const onFailed = (peer: string) => {
         const records = (registry.getEntitiesByNode?.(peer) ?? []).filter((r: any) => String(r?.entityId ?? '').startsWith('presence:'));
+        forgetDropped(peer);
+        if (records.length > 0) {
+            droppedByPeer.set(peer, new Set(records.map((r: any) => String(r.entityId))));
+            expireDropped(peer, DEAD_PEER_MEMORY_MS);
+        }
         const dropped: any[] = [];
         for (const record of records) {
             // Same version + author as the entry: the delete applies here, and
@@ -147,6 +196,10 @@ export function watchPeerFailures(input: {
     detector.on('node-suspected', (peer: string) => logger?.info?.('presence: peer suspected (entries kept)', { peer }));
     detector.on('node-recovered', (peer: string) => {
         logger?.info?.('presence: peer recovered; re-announcing entries', { peer });
+        // The peer re-writes what it still owns right after this; anything it
+        // no longer has (a socket that closed during the split) never returns,
+        // so the remembered set is forgotten after a bounded window.
+        if (droppedByPeer.has(peer)) expireDropped(peer, RESTORE_WINDOW_MS);
         requestResync();
     });
 
@@ -176,6 +229,8 @@ export function watchPeerFailures(input: {
         detector,
         async stop() {
             if (touchTimer) clearTimeout(touchTimer);
+            for (const peer of [...droppedByPeer.keys()]) forgetDropped(peer);
+            registry.off?.('entity:created', onRecreated);
             try { pubsub.unsubscribe(resyncSub); } catch { /* gone */ }
             try { await heartbeat.stop(); } catch { /* best effort */ }
             try { await detector.stop(); } catch { /* best effort */ }
