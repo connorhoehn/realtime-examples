@@ -550,6 +550,8 @@ documents-editor handoff work is closed (REVIEW.md "WS4 as built"), but check `g
 
 ## 5. Findings (WS-G fills this in)
 
+See "WS-G as built" at the end of this file and the mismatch list in [`README.md`](README.md).
+
 ## Addendum 2026-09-23 — the Folders view (second mockup)
 
 A second mockup defines the Folders side of the Folders/Status switch and the editor chrome both views share:
@@ -1055,3 +1057,78 @@ under ⋯. It is not the mockup's full set.
    beside the title, as in the mockup.
 5. The toolbar item set is narrower than the mockup's (item 4 above). That set belongs to `DocumentToolbar`.
 6. Planning-note authors show the comment's stored `displayName`, which for older threads is an email.
+
+## WS-G as built (2026-09-23)
+
+**Commits.**
+- RE `a602c669`: `?folder=` and the Model select.
+- RE `94e56a58`: the pin to ui-components 2.385.4 and realtime-modules 0.93.0.
+- RE `3538c9d1`: no subtitle on a plain file, Archive starts folded, the side strip carries only parts with
+  content.
+- RE `d1222ef9`: the seed and the audit surfaces.
+- RE `45efea66`: the pin to 2.385.7, the dock strip, and owner names.
+- RE `b3b72956`: the workflow chip.
+- A final commit pins 2.385.8 and adds this doc.
+- ui-components releases:
+  - 2.385.4 `cf396b8d`: "Draft" in sentence case, the `/workflow` command text hidden behind its chip, the pill
+    beside the title.
+  - 2.385.7 `e5528e8d`: page typography on a 4 px grid with a muted byline under the opening H1, a measured
+    toolbar, `toolbar="editor"` with `moreActions`, and the 32 px `FileKindMark size="xl"`.
+  - 2.385.8 `06100e3c`: the mark and the title share one row that does not wrap.
+- realtime-modules stays at 0.93.0 `4e2c3681` (`useRunDraft.startNew`).
+
+**The WS-D and WS-E leftovers.**
+- **`/documents?folder=<id>`** switches the rail to Folders, opens the folder and its parents
+  (`folderChainNodeIds`), and selects it. Checked live: a start from Status landed on the Folders view with
+  "Release assets" selected (`aria-selected=true`).
+- **Model select.** It is enabled for workflows that have agent steps. "Set by the pipeline" sends no
+  override; Haiku, Sonnet and Opus send `model`. The estimate is repriced at the chosen model. Without agent
+  steps it stays disabled, with its reason. Covered by one new pane test.
+- **Status pill and folder path.** The pill sits after the title with or without a path. The path links
+  above land on the folder.
+- **Composer.**
+  - The page dock has the mockup's strip, with Send as the primary. Page actions are under ⋯.
+  - "Workflow ▾" writes the command on its own line. The library hides that line and the caret returns to the
+    instruction line, so only the chip shows. Send then reads "Prepare run".
+- **`visual-audit.mjs`.**
+  - `documents-list` is ready when any rail view is. `findDoc` pins the Types view for its lookup.
+  - New `documents-folders` surface: today's Release plan.
+  - New `documents-work` surface: the StatsD item in Status, with the Run draft pane open. `--work-doc`
+    overrides the item.
+  - Committed without another stream's uncommitted hunks in the same file.
+
+**Seed.** `scripts/seed-work-scope.mjs`; see README "Seed". Live result:
+- Scope `21f738b0-…` ("Observability Platform"): Next up 4, In progress 2, In review 1, Done 4. Rollup
+  18 / 52 points, 2 decisions, 1 agent (the saved StatsD draft).
+- The span-metrics draft was dispatched once as run `72a57b2c-…` to `audit-rollup-probe`, which completed.
+- The folders: Meetings and Release assets show one current copy each, and 4 older copies are in
+  Sprint planning › Archive.
+- A second run changed nothing: 0 created, 0 PATCHes, 18 already filed.
+- `seed-documents-folders.mjs` now leaves archived copies alone.
+
+**Also fixed.** Work-list owners fell back to raw ids ("dev-carol") when the owner was offline. The list now
+starts from `usePeopleDirectory`.
+
+**Verification.**
+- `visual-audit.mjs` ran at 1672×941, 1640×960 and 1280×720, in light and dark: 13 surfaces and 132 shots
+  (run `final3`) with **0 FAIL**. That covers no horizontal overflow, no page scroll, the Connected pill,
+  and 0 console errors.
+- The documents surfaces were compared with both mockups shot by shot. What still differs is in README
+  "Known gaps":
+  - The second table row and "Sources:" sit about 45 px below the fold at 1672×941, because of the status
+    bar and the table cell size.
+  - The chip sits on a row above the instruction, not inline before it.
+  - The list buttons have no dropdowns.
+  - No seeded row stays "Agent running": the probe finishes in under a second.
+- Tests: the frontend runs 3921 of 3922. The one failure is `ReviewModeIdentity`, which also fails on HEAD
+  without these changes. The explorer suite is 69/69 and `npm run typecheck` is clean.
+
+**Open.**
+1. The status bar costs about 32 px on the page. Whether to fold word count and zoom into the toolbar is a
+   decision for the user.
+2. An inline chip placement in `RichChatComposer` (library).
+3. Dropdown menus on the toolbar's list buttons (library).
+4. A durable "Agent running" demo needs a pipeline that runs longer than the probe. The only pipeline this
+   stream may run is the probe.
+5. From earlier streams: `⌘K` trigger, the work filter, dragging folders, type-scope "Not planned", and
+   `generate: true` drafts.
