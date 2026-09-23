@@ -41,7 +41,7 @@
 // fall back to a placeholder, because a placeholder in a deck is
 // indistinguishable from a slide the generator produced empty.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button, ImageLightbox } from '@connorhoehn/ui-components';
 import { EditorShell, FollowModeBar, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
@@ -64,9 +64,12 @@ export interface PresentationDocumentPageProps {
 
 export function PresentationDocumentPage({ documentId, idToken, canEdit = false, onSearchSources, className }: PresentationDocumentPageProps) {
   const presentation = usePresentationDocument({ documentId, idToken });
-  const [revisionId, setRevisionId] = useState<string | null>(null);
   const binding = useEditorShellBinding();
   const [searchParams, setSearchParams] = useSearchParams();
+  // A deep link (the activity pane's "Open presentation", a reference card)
+  // names the revision and slide the reader had open: `?revision=&anchor=`.
+  const [revisionId, setRevisionId] = useState<string | null>(() => searchParams.get('revision'));
+  const pendingAnchor = useRef<string | null>(searchParams.get('anchor'));
   // An editor who asked for the reading surface — or a `?present=1` link.
   const [reading, setReadingState] = useState(() => searchParams.get('present') === '1');
   const setReading = useCallback((next: boolean) => {
@@ -88,9 +91,16 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
     ?? presentation.revisions[presentation.revisions.length - 1];
   const previews = useSlidePreviews(documentId, revision, idToken);
 
-  useEffect(() => { setSlideIndex(1); }, [revision?.id]);
-
   const revisionSlides = revision?.slides;
+  useEffect(() => {
+    const anchor = pendingAnchor.current;
+    const anchored = anchor ? (revisionSlides?.findIndex((slide) => slide.id === anchor) ?? -1) : -1;
+    if (anchored !== -1) pendingAnchor.current = null;
+    setSlideIndex(anchored === -1 ? 1 : anchored + 1);
+    // Only a change of revision moves the stage (its slides arrive with it).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision?.id]);
+
   const viewedSlideId = revisionSlides?.[slideIndex - 1]?.id ?? null;
   const slideTitleOf = useCallback((slideId: string) => {
     const index = revisionSlides?.findIndex((slide) => slide.id === slideId) ?? -1;
