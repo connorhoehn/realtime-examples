@@ -5,6 +5,7 @@
 //
 //   node scripts/dev/visual-audit.mjs --out <dir> [--run <name>] [--surfaces a,b]
 //        [--themes light,dark] [--viewports 1640x960,1280x720] [--base http://localhost:15174]
+//        [--work-doc <documentId>]   (the tracked item documents-work opens)
 //
 // Writes  <out>/visual-audit/<run>/<surface>-<theme>-<w>x<h>[-focused].png,
 //         contact-sheet.png (every shot tiled + labelled), report.json, report.md.
@@ -278,10 +279,56 @@ const PIPELINES_HOOKS = {
   dock: '[data-testid="pipelines-composer-dock"]', composer: '[data-testid="pipelines-composer"]', input: '[data-testid="pipelines-composer-input"]',
   modeLabel: '[data-testid="pipelines-composer-modes"] [role="tab"][aria-selected="true"], [data-testid="pipelines-composer-mode-pill"]', send: '[data-testid="pipelines-composer-send"]', toolbar: null, status: null,
 };
+const EXPLORER_READY = '[data-testid="explorer-folders"], [data-testid="explorer-documents"], [data-testid="explorer-work-list"]';
+// The tracked work item the documents-work surface opens: an id, or else the
+// seeded item found by title in the Folders tree (seed-work-scope.mjs files
+// it under "Observability"; the gateway mints document ids, so none is fixed).
+const WORK_DOC = args['work-doc'] ?? process.env.VISUAL_AUDIT_WORK_DOC ?? null;
+const WORK_DOC_TITLE = 'Decommission legacy StatsD bridge';
+/** An init script pinning the explorer rail's group-by before the app reads it. */
+function railGroupBy(view) {
+  return { script: (v) => { try { localStorage.setItem('documents:rail:groupBy', v); } catch { /* the default then */ } }, arg: view };
+}
 function surfaces(ctx) {
   const today = new Date().toISOString().slice(0, 10);
   return [
-    { id: 'documents-list', url: '/documents?as=connor', ready: '[data-testid="explorer-documents"]', hooks: {}, editor: false },
+    // The rail groups by Folders (the default), Types or Status
+    // (`documents:rail:groupBy`); each view renders its own tree.
+    { id: 'documents-list', url: '/documents?as=connor', ready: EXPLORER_READY, hooks: {}, editor: false },
+    // The Folders mockup (docs/design/documents-folders): today's seeded
+    // Release plan open in the page editor, the explorer on Folders.
+    {
+      id: 'documents-folders', editor: true, hooks: PAGE_HOOKS, focus: PAGE_HOOKS.input,
+      url: `/documents/active-now-${today}-release-plan?as=connor`,
+      ready: '[data-testid="explorer-folders"]',
+      init: railGroupBy('folders'),
+      prepare: async (page) => { await page.waitForSelector(PAGE_HOOKS.status, { timeout: 15000 }); },
+    },
+    // The Work mockup (docs/design/documents-detail): the explorer grouped by
+    // Status with the scope header, a tracked item on its Brief tab, and the
+    // Run draft pane open. `scripts/seed-work-scope.mjs` seeds the scope.
+    {
+      id: 'documents-work', editor: false, hooks: {},
+      url: async (page) => {
+        if (WORK_DOC) return `/documents/${WORK_DOC}?as=connor`;
+        await gotoReady(page, '/documents?as=connor', '[data-testid="explorer-folders"]');
+        await page.waitForTimeout(800);
+        const id = await page.evaluate((title) => {
+          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"]')]
+            .find((el) => (el.textContent || '').trim().startsWith(title));
+          return hit ? hit.getAttribute('data-testid').replace('explorer-folders-row-', '') : null;
+        }, WORK_DOC_TITLE);
+        if (!id) throw new Error(`no "${WORK_DOC_TITLE}" in the Folders tree — run scripts/seed-work-scope.mjs`);
+        return `/documents/${id}?as=connor`;
+      },
+      ready: '[data-testid="explorer-work-list"]',
+      init: railGroupBy('status'),
+      prepare: async (page) => {
+        await page.locator('[data-testid="document-context-column-panel-run-draft"]').first().click({ timeout: 8000 });
+        await page.waitForSelector('[data-testid="run-draft-status"]', { timeout: 10000 });
+        return { runDraft: await page.locator('[data-testid="run-draft-status"]').first().textContent() };
+      },
+    },
     {
       id: 'page-editor', editor: true, hooks: PAGE_HOOKS, ready: PAGE_HOOKS.status, focus: PAGE_HOOKS.input,
       url: async (page) => `/documents/${await ctx.findDoc(page, { title: 'Audit Renderers', kind: 'page' })}?as=connor`,
@@ -359,7 +406,11 @@ async function main() {
     async findDoc(page, want) {
       const key = JSON.stringify(want);
       if (docCache.has(key)) return docCache.get(key);
+      // Kind groups live in the Types view; pin it for this lookup only.
+      await gotoReady(page, '/documents?as=connor', EXPLORER_READY);
+      await page.evaluate(() => { try { localStorage.setItem('documents:rail:groupBy', 'types'); } catch { /* fine */ } });
       await gotoReady(page, '/documents?as=connor', '[data-testid="explorer-documents"]');
+      await page.evaluate(() => { try { localStorage.removeItem('documents:rail:groupBy'); } catch { /* fine */ } });
       await page.waitForTimeout(600);
       const id = await page.evaluate(({ title, kind }) => {
         const rows = () => [...document.querySelectorAll('[data-testid^="explorer-documents-row-"]')];
@@ -475,6 +526,7 @@ async function auditSurface(browser, s, report) {
   try {
     const url = typeof s.url === 'function' ? await s.url(page, out) : s.url;
     out.url = url;
+    if (s.init) await page.addInitScript(s.init.script, s.init.arg);
     await gotoReady(page, url, s.ready);
     await page.waitForTimeout(800);
     if (s.prepare) out.prepared = await s.prepare(page);

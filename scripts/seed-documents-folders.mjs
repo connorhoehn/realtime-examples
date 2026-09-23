@@ -116,11 +116,16 @@ async function main() {
   }
 
   const placements = new Map(view.documents.map((p) => [p.documentId, p]));
+  // Older dated copies that seed-work-scope.mjs moved into an "Archive"
+  // folder stay there: re-filing them would put three identical titles back
+  // into Meetings / Release assets.
+  const archiveIds = new Set(view.folders.filter((f) => f.name === 'Archive').map((f) => f.id));
   const moves = [];
   for (const doc of documents.filter(isSeeded)) {
     const target = targets.find((t) => t.match(doc));
     if (!target) continue;
     const current = placements.get(doc.id);
+    if (current?.folderId && archiveIds.has(current.folderId)) { summary.alreadyFiled.push(`${doc.title} → Archive (kept)`); continue; }
     if (current?.folderId === target.id) { summary.alreadyFiled.push(`${doc.title} → ${target.name}`); continue; }
     moves.push({ doc, target, current });
   }
