@@ -1132,3 +1132,21 @@ starts from `usePeopleDirectory`.
    stream may run is the probe.
 5. From earlier streams: `⌘K` trigger, the work filter, dragging folders, type-scope "Not planned", and
    `generate: true` drafts.
+
+## WS-H (mockup match) — in progress (2026-09-23)
+
+Goal: the Folders detail view matches the mockup
+(`~/.codex/generated_images/01a0bcc7-…/exec-b10409b0-….png`, 1672×941) pixel-closely.
+
+**Compare tool.** `node scripts/dev/mockup-compare.mjs --mockup <png> [--url …] [--viewport 1672x941]
+[--theme light|dark] [--out <dir>] [--name <label>]` — a sibling script, not a mode of `visual-audit.mjs`.
+It shoots the live page (default: today's seeded Release plan, explorer on Folders) and writes
+`<name>-<theme>-<WxH>.png`, `…-compare.png` (mockup | live, side by side) and `…-overlay.png` (50 % blend
+on top, pixel difference below). Output defaults to the mockup's folder; pass `--out` to keep it in a
+scratchpad. Read the compare image — the script scores nothing.
+
+**Lanes.** A = deltas 1, 2, 8 (left panel, tree, rails) + the compare tool + the final pass.
+B = 3, 4, 5 (header, tabs, toolbar). C = 6 (page, zoom bar, table, fold). D = 7 (composer card).
+
+**Progress.**
+- A: compare tool committed.
