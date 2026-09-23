@@ -152,6 +152,29 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
     this.safetyPollMs = options.safetyPollMs ?? 30_000;
   }
 
+  /**
+   * NFR #94/#95: one change signal made every open stream of that person ask
+   * the platform for the same replay at the same moment — 25 streams, 25 full
+   * graph + view builds, and under that burst most of them timed out. Streams
+   * that ask the identical question (viewer, scope, window, watermark, the
+   * base view they hold) now share one call. `since` is a 30-minute age guard
+   * computed per call, so it is left out of the key. Each stream gets its own
+   * copy: they go on to patch their held views independently.
+   */
+  private async postFeedShared(body: Record<string, unknown>): Promise<FeedReplayResponse> {
+    const { since: _since, ...identity } = body;
+    const key = JSON.stringify(identity);
+    let pending = this.feedInFlight.get(key);
+    if (!pending) {
+      pending = this.post<FeedReplayResponse>('replay', body)
+        .finally(() => { this.feedInFlight.delete(key); });
+      this.feedInFlight.set(key, pending);
+    }
+    return structuredClone(await pending);
+  }
+
+  private readonly feedInFlight = new Map<string, Promise<FeedReplayResponse>>();
+
   private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
     const response = await this.fetchImpl(`${this.url}/internal/work-graph/${path}`, {
       method: 'POST',
@@ -274,7 +297,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       let replay: FeedReplayResponse;
       try {
         // Plain post: a 400 here means "no feed support", not an unsupported schema.
-        replay = await this.post<FeedReplayResponse>('replay', {
+        replay = await this.postFeedShared({
           organizationId: scope.organizationId,
           viewerId: scope.viewerId,
           query,

@@ -103,6 +103,28 @@ describe('live feed: one call per change, view as a patch', () => {
     f.live.close();
   });
 
+  it('streams asking the identical question at once share one call, each with its own copy (NFR #94)', async () => {
+    const whole = view(['a']);
+    const p = platform([
+      { json: { ...allow, watermark: 10, schemaVersion: 2 } }, // the second stream's barrier
+      { json: { complete: true, batches: [batch(10, 11)], access: { ...allow, watermark: 11 }, viewId: 'v1', view: whole } },
+    ]);
+    const a: WorkGraphLiveEvent[] = [];
+    const b: WorkGraphLiveEvent[] = [];
+    const liveA = await p.client.openLive(scope, 10, (event) => a.push(event), query);
+    const liveB = await p.client.openLive(scope, 10, (event) => b.push(event), query);
+    liveA.refresh!();
+    liveB.refresh!();
+    await flush();
+    expect(p.bodies.filter((x) => x.path === 'replay')).toHaveLength(1);
+    const viewOf = (events: WorkGraphLiveEvent[]) => (events[0] as Extract<WorkGraphLiveEvent, { kind: 'delta' }>).batch.view;
+    expect(viewOf(a)).toEqual(whole);
+    expect(viewOf(b)).toEqual(whole);
+    expect(viewOf(a)).not.toBe(viewOf(b));
+    liveA.close();
+    liveB.close();
+  });
+
   it('nothing moved: no events', async () => {
     const f = await open([{ json: { complete: true, batches: [], access: { ...allow, watermark: 10 } } }]);
     f.live.refresh!();
