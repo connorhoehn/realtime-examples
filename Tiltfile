@@ -406,6 +406,13 @@ docker_build(
             'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
             '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
             'Fix the syntax error or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
+            # NFR #65: record the source this dist/ now reflects. A pod that is
+            # REPLACED boots the last built image, not this container; at boot
+            # it compares that image's fingerprint with the host checkout
+            # (mounted at /host-src below) and holds its cluster leases (sweep
+            # leader, outbox drainer) until the replay of this update restarts
+            # it on current code. Written only when tsc succeeded.
+            'node dist/lib/buildFreshness.js src /app/.build-src-fingerprint || true; ' +
             # Restart the PROCESS, not the container — see the supervisor
             # CMD in ../platform-api/Dockerfile for why `kill 1` looped.
             'kill -TERM "$(cat /tmp/platform-api.pid)" || true',
@@ -517,7 +524,8 @@ k8s_resource('mq-message-queue',
 # constants) so the transcription-worker Deployment block can reference it.
 
 # --- Deploy Helm chart ---
-HELM_VALUES = []
+# values-tilt-dev.yaml: mounts that only exist under Tilt (see host-src below).
+HELM_VALUES = ['k8s/helm/realtime-examples/values-tilt-dev.yaml']
 if SHARED_MODE:
     HELM_VALUES.append('k8s/helm/realtime-examples/values-shared-local.yaml')
 if BEDROCK_MODE:
@@ -542,6 +550,14 @@ k8s_yaml(helm(
         'platformApi.extraVolumes[2].name=pipeline-images',
         'platformApi.extraVolumes[2].hostPath.path=' + PIPELINE_IMAGES_DIR,
         'platformApi.extraVolumes[2].hostPath.type=DirectoryOrCreate',
+        # NFR #65: the host's platform-api source, read-only, so a replaced
+        # pod can tell it booted a stale image (lib/buildFreshness.ts). The
+        # mount itself lives in values-tilt-dev.yaml: helm --set on a list
+        # index replaces the chart's default mounts with nulls.
+        'platformApi.extraVolumes[3].name=host-src',
+        'platformApi.extraVolumes[3].hostPath.path=' + os.path.abspath('../platform-api/src'),
+        'platformApi.extraVolumes[3].hostPath.type=Directory',
+        'platformApi.env.PLATFORM_HOST_SRC_DIR=/host-src',
         'gateway.extraVolumes[0].name=aws-creds',
         'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',

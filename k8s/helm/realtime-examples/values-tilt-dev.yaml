@@ -1,0 +1,22 @@
+# Tilt-only overlay (always applied by the Tiltfile, never by a real deploy).
+#
+# Lists replace, they do not merge, so this repeats the chart's default
+# platform-api mounts and adds the ones whose volumes only Tilt declares.
+platformApi:
+  extraVolumeMounts:
+    - name: claude-creds
+      mountPath: /root/.claude
+      readOnly: false
+    - name: claude-creds
+      mountPath: /root/.claude.json
+      subPath: .claude.json
+      readOnly: false
+    - name: aws-creds
+      mountPath: /root/.aws
+      readOnly: true
+    # NFR #65: host checkout of ../platform-api/src (volume set in the
+    # Tiltfile). A replaced pod compares it with the source its image was
+    # built from and holds cluster leases while it is running stale code.
+    - name: host-src
+      mountPath: /host-src
+      readOnly: true
