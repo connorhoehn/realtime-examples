@@ -107,6 +107,14 @@ run — not the caller — writes the revision (contract: `docs/design/documents
 8. **Links:** `/documents/<id>?revision=vN&anchor=<slideId>` opens that revision on that slide for the owner's editor
    too (host `10d593d4`; Active Now's "Open presentation" uses it). The owner gets the editor only when the deck is in
    the gateway's document list — if an owner sees the read-only view, check the list (NFR #79).
+   "Open run" on the task strip keeps the tab's `?as=` (host `5db24c85`); the run page says "by <display name>"
+   (the revise run sends `requestedByName`; older runs resolve the id through the people directory).
+9. **Naming:** a deck is called by its document title everywhere (editor, dock chip, presenter, Active Now node and its
+   "<name> · revision" nodes — platform `5869b29`/`40c12d1`); the spec's title is only the cover slide's text. An
+   existing presentation keeps its name when a deck step writes into it.
+10. **Active Now pane:** in the chat column the node pane gets the column's full height (the owner's "Sharing and
+   requests" fold steps aside while a node is open); a card's "Preview could not be loaded" retries itself
+   (2/5/15/30 s, and at once when the graph stream is healthy again) — Retry stays for a manual try.
 
 Grounding is the same as before: the deck's cited sources plus any in `sources`; every slide cites a
 source; `warnings` naming an added bullet that only repeats a kept line means a thin edit, not a success.

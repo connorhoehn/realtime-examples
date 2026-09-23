@@ -6,7 +6,7 @@ import {
   WorkNodePane,
   WORK_ACTIVITY_DEFAULT_MAX_EFFORTS,
 } from '@connorhoehn/ui-components/graph';
-import { ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
+import { CollapsibleSection, ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
 import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
@@ -718,12 +718,24 @@ function WorkGraphPanelBody({
           the pane rendered its chrome over an empty column and the Computer
           Lab body did not appear at all. Bounded and scrollable, they keep
           their own space and take none of the body's. */}
+      {/* In the side panel they start folded to one row and step aside while
+          a node's pane is open: at a 1280×577 viewport the open controls took
+          195 of the panel's 488 px, the pane's body got 104 px and the page
+          scrolled (loop 2026-09-23). The full page scrolls, so there they
+          stay open. */}
       {parsed.personId === identity.userId && (
         <div
-          className="max-h-[40%] shrink-0 overflow-y-auto border-t border-border"
+          className={`max-h-[40%] shrink-0 overflow-y-auto border-t border-border${!fullPage && nodePane ? ' hidden' : ''}`}
           data-testid="work-graph-owner-controls-region"
+          data-folded-for-pane={!fullPage && nodePane ? 'true' : undefined}
         >
-          <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
+          {fullPage ? (
+            <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
+          ) : (
+            <CollapsibleSection title="Sharing and requests" defaultOpen={false} storageKey="work-graph-owner-controls">
+              <OwnerWorkGraphControls api={graphApi} nodes={nodes} edges={edges} />
+            </CollapsibleSection>
+          )}
         </div>
       )}
     </div>

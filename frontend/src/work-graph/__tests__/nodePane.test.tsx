@@ -116,6 +116,18 @@ describe('the detail pane as the fourth column', () => {
     }
   });
 
+  it('on your own panel, the sharing controls start folded and step aside while a pane is open', async () => {
+    const own = (selection?: { kind: 'node'; id: string }): ChatSidePanelRef => ({ ...panel(selection), id: 'dev-frank' });
+    const view = renderPanel(own());
+    const region = await screen.findByTestId('work-graph-owner-controls-region');
+    expect(region).not.toHaveClass('hidden');
+    expect(screen.getByText('Sharing and requests')).toBeInTheDocument();
+    view.unmount();
+    renderPanel(own({ kind: 'node', id: 'deck' }));
+    await screen.findByTestId('work-node-pane');
+    expect(screen.getByTestId('work-graph-owner-controls-region')).toHaveClass('hidden');
+  });
+
   it('renders no pane when nothing is selected', async () => {
     renderPanel(panel());
     await waitFor(() => expect(screen.getByTestId('active-work-graph-panel')).toBeInTheDocument());
