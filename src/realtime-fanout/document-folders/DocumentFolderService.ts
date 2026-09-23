@@ -20,11 +20,22 @@
  * Each mutation is answered with `document-folders:result`
  *   `{ requestId, action, ok: true, folder?, placements?, replay? }`
  *   `{ requestId, action, ok: false, code, message, current?, results? }`
- * and, when something changed, published on the org hub channel
- * `doc-folders:<orgId>` as `document-folders:event` — `folderUpserted`,
- * `folderDeleted` or `documentsMoved` — so every open explorer on every
- * replica merges it (R1.5). The channel is not owner-routed; the router's
- * Redis fan-out carries it across pods.
+ * and, when something changed, signalled on the org hub channel
+ * `doc-folders:<orgId>` as `document-folders:event` — `folderUpserted
+ * {folderId, version}`, `folderDeleted {folderId}` or `documentsMoved
+ * {documentIds, versions}` — so every open explorer on every replica hears it
+ * (R1.5). The channel is not owner-routed; the router's Redis fan-out carries
+ * it across pods.
+ *
+ * The signal carries ids and versions only — never a folder name or a
+ * placement — because every org member is subscribed, including people who
+ * may not see the folder. Each client answers a signal by re-reading the
+ * named ids through its own socket:
+ *   read { folderIds?, documentIds? }  (≤200 each)
+ * answered with `document-folders:read` `{ requestId, folders, hiddenFolderIds,
+ * documents }`, computed per viewer exactly like `list` (same visibility
+ * rule, same counts), on whichever pod holds the socket. The store reads are
+ * consistent, so a re-read after a signal from another replica sees the write.
  *
  * ## Access (R1.5)
  *
@@ -92,6 +103,7 @@ export interface PlacementWire {
 
 const NAME_MAX = 120;
 const MAX_MOVES = 100;
+const MAX_READ_IDS = 200;
 const IDEMPOTENCY_MAX = 2000;
 const IDEMPOTENCY_TTL_MS = 10 * 60_000;
 
@@ -175,6 +187,9 @@ export class DocumentFolderService {
             }
             case 'list':
                 await this.sendList(actor, requestId);
+                return;
+            case 'read':
+                await this.sendRead(actor, requestId, data);
                 return;
             case 'createFolder': case 'renameFolder': case 'moveFolder': case 'deleteFolder': case 'moveDocuments':
                 break;
@@ -296,6 +311,38 @@ export class DocumentFolderService {
         }
     }
 
+    /**
+     * Re-read of the ids a signal named, per viewer: the named folders (and
+     * the folders the named visible documents now sit in, plus every visible
+     * ancestor) that this viewer may see, with counts; the named folders it
+     * may not see (or that are gone) as bare ids in `hiddenFolderIds`; and the
+     * placements of the named documents it can read. Nothing about a folder
+     * the viewer cannot see leaves the pod.
+     */
+    private async sendRead(actor: Actor, requestId: string | undefined, data: any): Promise<void> {
+        const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x).slice(0, MAX_READ_IDS) : []);
+        const folderIds = [...new Set(ids(data?.folderIds))];
+        const documentIds = [...new Set(ids(data?.documentIds))];
+        const store = this.metadataStore.folders!;
+        try {
+            const view = await this.buildView(actor, store);
+            const documents = documentIds.map((id) => view.placements.get(id)).filter((p): p is PlacementWire => !!p);
+            const affected = new Set<string>(folderIds);
+            for (const p of documents) if (p.folderId) affected.add(p.folderId);
+            const shown = new Set<string>();
+            const hiddenFolderIds: string[] = [];
+            for (const id of affected) {
+                if (!view.visibleFolders.has(id)) { hiddenFolderIds.push(id); continue; }
+                for (const a of ancestry(view.folders, id)) shown.add(a);
+            }
+            const folders: FolderListWire[] = [...shown].map((id) => ({ ...toFolderWire(view.folders.get(id)!), count: view.count.get(id) ?? 0, directCount: view.directCount.get(id) ?? 0 }));
+            this.reply(actor.clientId, { type: 'document-folders:read', requestId, orgId: actor.orgId, folders, hiddenFolderIds, documents });
+        } catch (err: any) {
+            this.logger.error?.(`document-folders read failed: ${err?.message ?? err}`);
+            this.reply(actor.clientId, { type: 'document-folders:result', requestId, action: 'read', ok: false, code: 'internal', message: 'Folders could not be read' });
+        }
+    }
+
     private async mutate(actor: Actor, store: DdbDocumentFolders, action: string, requestId: string, data: any): Promise<any> {
         const base = { type: 'document-folders:result', requestId, action };
         switch (action) {
@@ -311,7 +358,7 @@ export class DocumentFolderService {
                 const id = 'fld_' + createHash('sha256').update(`${actor.orgId}|${actor.userId}|${requestId}`).digest('hex').slice(0, 24);
                 const out = await store.createFolder({ id, orgId: actor.orgId, name, parentFolderId, position, createdBy: actor.userId, createdAt: now, updatedAt: now }, requestId);
                 if (!out.ok) throw new FolderError('conflict', 'A folder with this id already exists', out.current ? toFolderWire(out.current) : undefined);
-                await this.publish(actor, requestId, { kind: 'folderUpserted', folder: toFolderWire(out.value) });
+                await this.publish(actor, requestId, { kind: 'folderUpserted', folderId: out.value.id, version: out.value.version });
                 return { ...base, ok: true, folder: toFolderWire(out.value), ...(out.replay ? { replay: true } : {}) };
             }
             case 'renameFolder':
@@ -334,7 +381,7 @@ export class DocumentFolderService {
                 }
                 const out = await store.updateFolder(actor.orgId, folderId, patch, expectedVersion, requestId);
                 if (!out.ok) throw new FolderError(out.code, out.code === 'not_found' ? 'Folder not found' : 'The folder changed since you saw it', out.current ? toFolderWire(out.current) : undefined);
-                await this.publish(actor, requestId, { kind: 'folderUpserted', folder: toFolderWire(out.value) });
+                await this.publish(actor, requestId, { kind: 'folderUpserted', folderId: out.value.id, version: out.value.version });
                 return { ...base, ok: true, folder: toFolderWire(out.value), ...(out.replay ? { replay: true } : {}) };
             }
             case 'deleteFolder': {
@@ -376,13 +423,14 @@ export class DocumentFolderService {
                         if (!out.ok) throw new FolderError('conflict', 'The document was moved by someone else', out.current ? toPlacementWire(out.current) : { documentId, folderId: null, position: 0, version: 0 });
                         const placement = toPlacementWire(out.value);
                         results.push({ documentId, ok: true, placement, ...(out.replay ? { replay: true } : {}) });
-                        moved.push({ ...placement, fromFolderId: before?.folderId ?? null });
+                        moved.push({ documentId, version: placement.version });
                     } catch (err: any) {
                         if (!(err instanceof FolderError)) throw err;
                         results.push({ documentId, ok: false, code: err.code, message: err.message, ...(err.current !== undefined ? { current: err.current } : {}) });
                     }
                 }
-                if (moved.length) await this.publish(actor, requestId, { kind: 'documentsMoved', moves: moved });
+                // Ids and versions only: which folder a document went to is read back per viewer.
+                if (moved.length) await this.publish(actor, requestId, { kind: 'documentsMoved', documentIds: moved.map((m) => m.documentId), versions: moved.map((m) => m.version) });
                 const ok = results.every((r) => r.ok);
                 return ok
                     ? { ...base, ok: true, placements: results.map((r) => r.placement), results }

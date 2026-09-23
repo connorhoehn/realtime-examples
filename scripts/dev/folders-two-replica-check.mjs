@@ -7,7 +7,10 @@
 // Connects the mover to WS_A and the watcher to WS_B (port-forward each pod
 // separately so the two sockets really land on different replicas), moves a
 // seeded document to another seeded folder and back — the tree ends as it
-// started — and prints the delivery latency of each `documentsMoved` event on B.
+// started — and prints the delivery latency of each `documentsMoved` signal on B
+// and of B's per-viewer re-read (`read {documentIds}`, answered by B's own pod)
+// that turns the id-only signal into the new placement. It also checks the
+// signal carries ids and versions only — no folder name, no placement.
 //
 //   WS_A=ws://localhost:18081 WS_B=ws://localhost:18082 \
 //     node scripts/dev/folders-two-replica-check.mjs [--doc audit-ws1-diagram-id] [--to Research]
@@ -75,12 +78,22 @@ async function main() {
     const [{ frame: result, at: tResult }, { frame: event, at: tEvent }] = await Promise.all([answered, seen]);
     if (!result.ok) throw new Error(`move ${step} refused: ${JSON.stringify(result.results ?? result)}`);
     version = result.placements[0].version;
-    results.push({ step, folderId, ackMs: +(tResult - t0).toFixed(1), crossReplicaEventMs: +(tEvent - t0).toFixed(1), eventVersion: event.moves[0].version, eventFrom: event.moves[0].fromFolderId });
+    const raw = JSON.stringify(event);
+    const idOnly = !('moves' in event) && !('folder' in event) && !raw.includes(JSON.stringify(TO)) && Array.isArray(event.documentIds);
+    if (!idOnly) throw new Error(`signal is not id-only: ${raw}`);
+    // B's client re-reads what the signal named, through its own socket/pod.
+    const readId = rid(`read-${step}`);
+    const reread = b.wait((f) => f.type === 'document-folders:read' && f.requestId === readId);
+    b.send({ service: 'document-folders', action: 'read', requestId: readId, documentIds: event.documentIds });
+    const { frame: view, at: tRead } = await reread;
+    const placed = view.documents.find((p) => p.documentId === DOC);
+    if (!placed || (placed.folderId ?? null) !== (folderId ?? null)) throw new Error(`re-read on B did not show the move: ${JSON.stringify(view)}`);
+    results.push({ step, folderId, ackMs: +(tResult - t0).toFixed(1), crossReplicaEventMs: +(tEvent - t0).toFixed(1), rereadMs: +(tRead - t0).toFixed(1), namedInReread: view.folders.some((f) => f.id === (folderId ?? '') && typeof f.name === 'string'), eventVersion: event.versions[0], idOnly });
   }
   a.close(); b.close();
   console.table(results);
-  const worst = Math.max(...results.map((r) => r.crossReplicaEventMs));
-  console.log(worst < 1000 ? `PASS: worst cross-replica delivery ${worst} ms (< 1000 ms)` : `FAIL: ${worst} ms`);
+  const worst = Math.max(...results.map((r) => r.rereadMs));
+  console.log(worst < 1000 ? `PASS: worst cross-replica signal + re-read ${worst} ms (< 1000 ms)` : `FAIL: ${worst} ms`);
   process.exit(worst < 1000 ? 0 : 1);
 }
 

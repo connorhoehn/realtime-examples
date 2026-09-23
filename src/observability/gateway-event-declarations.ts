@@ -202,7 +202,7 @@ const WS_FRAME_DECLARATIONS: any[] = [
         schema: baseFrameSchema('document-folders'),
         transport: 'signal',
         producer: PRODUCER,
-        description: 'Document folders service (documents-folders R1). Its frames are document-folders:list / :result / :event (hub doc-folders:<orgId>).',
+        description: 'Document folders service (documents-folders R1). Its frames are document-folders:list / :read / :result / :event (hub doc-folders:<orgId>; events are id-only signals — folderUpserted {folderId, version}, folderDeleted {folderId}, documentsMoved {documentIds, versions} — and each client re-reads the named ids per viewer with the read action).',
         tags: ['service:document-folders'],
     },
     {

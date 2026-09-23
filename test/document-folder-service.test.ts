@@ -211,21 +211,65 @@ describe('DocumentFolderService', () => {
         expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, folderId: c.id });
     });
 
-    it('a move on replica A reaches a subscriber on replica B as a documentsMoved event (R1.5)', async () => {
+    it('a move on replica A reaches a subscriber on replica B as an id-only documentsMoved signal (R1.5)', async () => {
         const { svcA, svcB, a, b, last } = setup();
         await svcB.handleAction('bob2', 'subscribe', { requestId: 's' });
         expect(last(b.node, 'bob2', 'document-folders:list')).toBeTruthy();
         await mk(svcA, 'alice', 'Shared');
         const f = last(a.node, 'alice', 'document-folders:result').folder;
         const created = last(b.node, 'bob2', 'document-folders:event');
-        expect(created).toMatchObject({ kind: 'folderUpserted', folder: { id: f.id, name: 'Shared' }, channel: 'doc-folders:org1' });
+        expect(created).toMatchObject({ kind: 'folderUpserted', folderId: f.id, version: 1, channel: 'doc-folders:org1' });
+        expect(created.folder).toBeUndefined();
         await svcA.handleAction('alice', 'moveDocuments', { requestId: 'mv', moves: [{ documentId: 'd2', folderId: f.id }] });
         const moved = last(b.node, 'bob2', 'document-folders:event');
-        expect(moved).toMatchObject({ kind: 'documentsMoved', requestId: 'mv', actorId: 'alice', moves: [{ documentId: 'd2', folderId: f.id, fromFolderId: null, version: 1 }] });
+        expect(moved).toMatchObject({ kind: 'documentsMoved', requestId: 'mv', actorId: 'alice', documentIds: ['d2'], versions: [1] });
+        expect(moved.moves).toBeUndefined();
+        // bob2 re-reads the named document on its own replica and gets the folder with its name.
+        await svcB.handleAction('bob2', 'read', { requestId: 'r1', documentIds: moved.documentIds });
+        const read = last(b.node, 'bob2', 'document-folders:read');
+        expect(read).toMatchObject({ requestId: 'r1', documents: [{ documentId: 'd2', folderId: f.id, version: 1 }], folders: [{ id: f.id, name: 'Shared', count: 1, directCount: 1 }], hiddenFolderIds: [] });
         // Another org's subscriber hears nothing.
         await svcB.handleAction('eve', 'subscribe', {});
         await svcA.handleAction('alice', 'renameFolder', { requestId: 'rn', folderId: f.id, name: 'Shared 2', expectedVersion: 1 });
         expect(last(b.node, 'eve', 'document-folders:event')).toBeUndefined();
+    });
+
+    it('a folder name never reaches an org member who cannot see the folder — not in the signal, not in the re-read (R1.5)', async () => {
+        const { svcA, svcB, a, b, last } = setup();
+        await svcB.handleAction('alice', 'subscribe', { requestId: 's' });
+        const aliceInbox = () => JSON.stringify(b.node.inbox.get('alice') ?? []);
+        // bob files the one document alice cannot read into a new folder, then renames it.
+        await mk(svcA, 'bob', 'Bob secret docs', null, 'c1');
+        const fid = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await svcA.handleAction('bob', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'secret', folderId: fid }] });
+        await svcA.handleAction('bob', 'renameFolder', { requestId: 'rn', folderId: fid, name: 'Bob layoffs', expectedVersion: 1 });
+        const signals = (b.node.inbox.get('alice') ?? []).filter((m: Rec) => m.type === 'document-folders:event');
+        expect(signals.map((m: Rec) => m.kind)).toEqual(['folderUpserted', 'documentsMoved', 'folderUpserted']);
+        // alice's client re-reads everything the signals named.
+        await svcB.handleAction('alice', 'read', { requestId: 'r', folderIds: [fid], documentIds: ['secret'] });
+        expect(last(b.node, 'alice', 'document-folders:read')).toMatchObject({ folders: [], documents: [], hiddenFolderIds: [fid] });
+        expect(aliceInbox()).not.toContain('Bob secret docs');
+        expect(aliceInbox()).not.toContain('Bob layoffs');
+        // bob (who can see it) re-reads the same ids and gets the name.
+        await svcA.handleAction('bob', 'read', { requestId: 'rb', folderIds: [fid] });
+        expect(last(a.node, 'bob', 'document-folders:read').folders).toMatchObject([{ id: fid, name: 'Bob layoffs', count: 1 }]);
+    });
+
+    it('re-reading a moved folder returns its new visible ancestors and hides an old parent the viewer no longer has a reason to see', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'bob', 'Old parent');
+        const oldP = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await mk(svcA, 'bob', 'New parent', null, 'np');
+        const newP = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await mk(svcA, 'bob', 'Child', oldP, 'ch');
+        const child = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await svcA.handleAction('bob', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'd1', folderId: child }] });
+        await svcA.handleAction('bob', 'moveFolder', { requestId: 'mf', folderId: child, parentFolderId: newP, expectedVersion: 1 });
+        // alice sees Child only through d1; her client names Child and the parent chain it knew.
+        await svcA.handleAction('alice', 'read', { requestId: 'r', folderIds: [child, oldP] });
+        const read = last(a.node, 'alice', 'document-folders:read');
+        expect(read.folders.map((f: Rec) => f.name).sort()).toEqual(['Child', 'New parent']);
+        expect(read.hiddenFolderIds).toEqual([oldP]);
     });
 
     it('requires a verified user and a request id on mutations', async () => {

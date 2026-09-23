@@ -129,16 +129,15 @@ current?}`. Reorder = `moveDocuments` / `moveFolder` with a new `position` (frac
 visibility; moving needs `update` (edit rights). Folders: visible when a visible document is in it or under it, or the
 viewer created it (ancestors of a visible folder are shown); rename/move/delete need the folder visible. Org =
 `userContext.orgId` (`default` when absent). Document-grant (single-document) sessions cannot reach the service (the
-gateway refuses non-crdt services for them). Known gap: hub events go to every org subscriber, so a folder's name in a
-`folderUpserted` event can reach an org member who cannot see it; the hook hides it (not listed, not theirs, no
-visible documents), and the authoritative `list` never includes it.
+gateway refuses non-crdt services for them). (Former gap — a folder's name in a `folderUpserted` hub event reached org
+members who could not see it — closed; see "Privacy fix: id-only folder signals" below.)
 
 **Counts (R1.3).** Derived server-side on every list from the store, per viewer, including sub-folders (`count` =
 subtree, `directCount` = own). Between lists the hook re-derives them from placements kept current by events.
 
 **Events (R1.5).** On `doc-folders:<orgId>` (not owner-routed; router Redis fan-out), `type:'document-folders:event'`,
-`{channel, orgId, requestId, actorId, at, kind}` with `kind: folderUpserted {folder}` / `folderDeleted {folderId}` /
-`documentsMoved {moves:[{documentId, folderId, fromFolderId, position, version}]}`. The existing `crdt documentCreated /
+`{channel, orgId, requestId, actorId, at, kind}` with `kind: folderUpserted {folderId, version}` / `folderDeleted {folderId}` /
+`documentsMoved {documentIds, versions}` — ids only since the privacy fix below; clients re-read with `read`. The existing `crdt documentCreated /
 documentDeleted` broadcasts cover new/removed documents (new = Unfiled).
 
 **Two replicas (live, 2026-09-23).** Gateway scaled 1 → 2 → restored to 1; mover on pod `…-9g9fs`, watcher on pod
@@ -166,6 +165,30 @@ seed files one into Meetings when it exists.
 conflict, cross-replica replay, cycle/not-empty, 2-replica hub fan-out), `test/integration/ddb-document-folders.localstack.test.ts`
 (conditions against real DynamoDB Local: create replay/conflict, concurrent move — exactly one wins, versions, delete).
 realtime-modules: `test/client/documentFolders.test.tsx`.
+
+**Privacy fix: id-only folder signals (2026-09-23).** R1.5 held for `list` but not for the hub: `folderUpserted`
+carried the folder record (name) and `documentsMoved` carried every placement to the whole `doc-folders:<orgId>`
+channel. Now the channel carries ids and versions only — `folderUpserted {folderId, version}`, `folderDeleted
+{folderId}` (unchanged), `documentsMoved {documentIds, versions}` — and a new socket action `read {folderIds?,
+documentIds?}` (≤200 each) answers `document-folders:read {requestId, orgId, folders, hiddenFolderIds, documents}`
+from the same per-viewer view as `list` (`buildView`): the named folders plus the folders the named visible documents
+now sit in, with every visible ancestor and counts; the named folders this viewer may not see as bare ids; the
+placements of the named documents it can read. Chosen over per-pod filtered delivery because the hub fan-out stays
+exactly as it was (one Redis publish, no per-socket work on the publishing pod) and the re-read runs on the pod that
+holds the viewer's socket against consistent DynamoDB reads, so it sees a write made on the other replica; no
+polling. Hook: realtime-modules 0.91.2 `c706f1bb` — on a signal newer than what it holds, `useDocumentFolders`
+sends one coalesced `read` (with the local parent chain of what moved, so an old parent it no longer has a reason to
+see comes back hidden) and merges the answer (`documentFolderSignalReads`, `mergeDocumentFolderRead`). Legacy
+full events still merge. Frontend not re-pinned. Evidence, live, gateway scaled 1 → 2 → restored to 1, mover on pod
+`…-fv4vn`, watcher on pod `…-j7hgw`: a new folder by `dev-privacy-probe` on A reached `dev-alice` on B as
+`{kind:'folderUpserted', folderId, version:1}` in 35.5 ms; her re-read answered `folders: [], hiddenFolderIds:
+[that id]`; 0 of her 6 frames contained the name (the empty probe folder stays, visible only to its creator).
+`scripts/dev/folders-two-replica-check.mjs` (now asserts the signal is id-only and times B's re-read): warm runs,
+signal 24–51 ms, re-read showing the new placement and the named folder 43–74 ms (8 moves); the first run on
+cold pods took 1007.7 ms to the re-read (ack itself 590 ms), the next 908 ms, then warm. Tests:
+`test/document-folder-service.test.ts` 10/10 (a viewer with no visible document gets no name in signal or re-read;
+a viewer with one gets it from the re-read; moved folder hides its old parent); realtime-modules
+`test/client/documentFolders.test.tsx` 11/11, client suite 740/740.
 
 **Not done here (R2+):** the explorer still groups by type; wiring `useDocumentFolders` into `DocumentExplorer` needs the
 frontend pin bump and the ui-components tree work.
