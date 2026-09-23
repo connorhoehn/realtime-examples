@@ -248,6 +248,8 @@ export function PresentationEditorPage({
   // A spec the person has typed into must not be thrown away by the fetch that
   // follows a save — the saved revision IS what is on screen.
   const loadedFor = useRef<string | null>(null);
+  // Each revision's spec as read, by `${documentId} ${revisionId}` (immutable).
+  const specsRead = useRef<Map<string, DeckSpec | null>>(new Map());
 
   const active = revisions.find((candidate) => candidate.id === revisionId)
     ?? newestEditableRevision(revisions);
@@ -267,12 +269,22 @@ export function PresentationEditorPage({
     if (!active || !idToken) return undefined;
     const key = `${documentId} ${active.id}`;
     if (loadedFor.current === key) return undefined;
+    // Revisions are immutable: a tab visited before opens from memory.
+    const known = specsRead.current.get(key);
+    if (known !== undefined) {
+      loadedFor.current = key;
+      setSpec(known);
+      setSavedSpec(known);
+      setSpecError(known ? null : `${active.label} was rendered before specs were kept, so it cannot be reopened for editing.`);
+      return undefined;
+    }
     const controller = new AbortController();
     let live = true;
     void (async () => {
       try {
         const loaded = await fetchRevisionSpec(documentId, active.id, idToken, controller.signal);
         if (!live) return;
+        specsRead.current.set(key, loaded);
         loadedFor.current = key;
         setSpec(loaded);
         setSavedSpec(loaded);
@@ -305,7 +317,8 @@ export function PresentationEditorPage({
     const failed = typeof previewRef.current === 'object' && 'error' in previewRef.current;
     if (key === renderedKey.current && !failed) return;
     renderedKey.current = key;
-    request(next);
+    // A failed render is asked again, not served from the cache.
+    request(next, failed ? undefined : key);
   }, [request]);
 
   const editorRevisions = useMemo<PresentationEditorRevision[]>(
@@ -392,6 +405,15 @@ export function PresentationEditorPage({
     // Undo is read from the history (the head's producedBy), so it survives a remount.
     revisions,
   });
+
+  // Following the newest revision while typing: pin the one being edited, so
+  // a revision someone else writes meanwhile (NFR #15 — it now arrives live)
+  // joins the tabs without replacing the edits on screen.
+  const editing = !!spec && savedSpec !== spec;
+  const activeId = active?.id;
+  useEffect(() => {
+    if (editing && revisionId === null && activeId) setRevisionId(activeId);
+  }, [editing, revisionId, activeId]);
 
   if (!spec) {
     const unavailable = (

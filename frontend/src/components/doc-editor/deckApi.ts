@@ -73,6 +73,8 @@ export interface SavedDeckRevision {
 
 /** How long the editor sits still before asking the server to draw again. */
 export const PREVIEW_DEBOUNCE_MS = 400;
+/** Renders `useDeckPreview` keeps for a revisit (a revision tab, an undone edit). */
+export const PREVIEW_CACHE_LIMIT = 12;
 
 function authorized(idToken: string): HeadersInit {
   return { authorization: `Bearer ${idToken}`, 'content-type': 'application/json' };
@@ -565,8 +567,12 @@ export function previewSlidesOf(result: Pick<DeckPreviewResult, 'slides'>, spec:
 export function useDeckPreview(
   idToken: string | null,
   warn?: (warnings: string[]) => void,
-): { preview: PresentationPreview; request: (spec: DeckSpec) => void } {
+): { preview: PresentationPreview; request: (spec: DeckSpec, cacheKey?: string) => void } {
   const [preview, setPreview] = useState<PresentationPreview>('loading');
+  // Renders by `cacheKey` (the caller's key for what the slides SHOW): the
+  // same content draws the same SVGs, so a revision tab visited again shows
+  // its slides at once and asks the renderer nothing. Bounded, per mount.
+  const drawn = useRef<Map<string, { slides: PresentationPreviewSlide[]; warnings: string[] }>>(new Map());
   const warnRef = useRef(warn);
   warnRef.current = warn;
   const tokenRef = useRef(idToken);
@@ -580,8 +586,16 @@ export function useDeckPreview(
     inFlight.current?.abort();
   }, []);
 
-  const request = useCallback((spec: DeckSpec) => {
+  const request = useCallback((spec: DeckSpec, cacheKey?: string) => {
     if (timer.current !== null) window.clearTimeout(timer.current);
+    const hit = cacheKey !== undefined ? drawn.current.get(cacheKey) : undefined;
+    if (hit) {
+      inFlight.current?.abort();
+      drew.current = true;
+      setPreview({ slides: hit.slides });
+      warnRef.current?.(hit.warnings);
+      return;
+    }
     timer.current = window.setTimeout(() => {
       const token = tokenRef.current;
       if (!token) return;
@@ -596,8 +610,14 @@ export function useDeckPreview(
           const result = await previewDeck(spec, token, controller.signal);
           if (controller.signal.aborted) return;
           drew.current = true;
-          setPreview({ slides: previewSlidesOf(result, spec) });
+          const slides = previewSlidesOf(result, spec);
+          setPreview({ slides });
           warnRef.current?.(result.warnings ?? []);
+          if (cacheKey !== undefined) {
+            drawn.current.delete(cacheKey);
+            drawn.current.set(cacheKey, { slides, warnings: result.warnings ?? [] });
+            if (drawn.current.size > PREVIEW_CACHE_LIMIT) drawn.current.delete(drawn.current.keys().next().value as string);
+          }
         } catch (err) {
           if (controller.signal.aborted) return;
           setPreview({ error: err instanceof Error ? err.message : 'The preview could not be rendered' });

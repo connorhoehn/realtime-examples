@@ -9,6 +9,7 @@
 // small shared cache (a revision never changes) and revoked on eviction.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useDeckReviseStatus } from '@connorhoehn/realtime-modules/client';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 
 /** One revision, as `GET /api/documents/:id/revisions` shapes it. */
@@ -102,6 +103,19 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
     })();
     return () => { live = false; controller.abort(); };
   }, [documentId, idToken, generation]);
+
+  // NFR #15: a revision written while the page is open — a `/deck` run, a
+  // revise, another tab's save — arrives on `pipeline:run:deck-revise:<id>`
+  // (Redis relay and MQ, one frame per socket whichever gateway replica holds
+  // it) and re-reads the list once. A revision already listed does nothing.
+  const { lastWritten } = useDeckReviseStatus(documentId);
+  const writtenId = lastWritten?.revisionId;
+  const listed = !!writtenId && !!data?.revisions.some((revision) => revision.id === writtenId);
+  useEffect(() => {
+    if (writtenId && !listed) reload();
+    // Only a newly named revision re-reads; the list it brings settles `listed`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [writtenId]);
 
   const revisions = data?.revisions ?? [];
   return {

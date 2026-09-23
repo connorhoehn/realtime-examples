@@ -181,6 +181,25 @@ describe('useDeckRowSummaries — one request per row, capped, newest revision w
 describe('useDeckPreview — debounced, and the stage never blanks once it has drawn', () => {
   beforeEach(() => vi.useFakeTimers());
 
+  it('a revisited render key draws from memory: no second request (a revision tab switched back to)', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ title: 'x', slideCount: 1, slides: [{ id: 's1', index: 1, title: 'x', svg: '<svg/>' }], warnings: ['w'] }));
+    const warn = vi.fn();
+    const { result } = renderHook(() => useDeckPreview('tok', warn));
+    act(() => result.current.request(SPEC, 'rev-1'));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    act(() => result.current.request(SPEC, 'rev-1'));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.preview).toMatchObject({ slides: [{ id: 's1' }] });
+    expect(warn).toHaveBeenLastCalledWith(['w']);
+    // No key (a Retry): always asks.
+    act(() => result.current.request(SPEC));
+    await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('waits the full debounce before rendering', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ title: 'x', slideCount: 1, slides: [{ id: 's1', index: 1, title: 'x', svg: '<svg/>' }], warnings: [] }));
     const { result } = renderHook(() => useDeckPreview('tok'));
