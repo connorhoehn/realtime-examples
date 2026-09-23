@@ -227,3 +227,40 @@ export interface PipelineErrorBody {
   /** Logical action attempted ("trigger", "cancel", "resolveApproval", ...). */
   action: string;
 }
+
+// ---------------------------------------------------------------------------
+// Definitions list + generate (pipelines page rebuild, PLAN §2.2 / §2.4)
+// ---------------------------------------------------------------------------
+
+/**
+ * `GET /api/pipelines/defs?include=rollup`. Each entry is the stored
+ * definition decorated with `workType` / `kind` / `route` (inferred when the
+ * row predates them), `readOnly` for a platform-owned pipeline with no stored
+ * override, and `rollup` — the derived last-run read model, `null` until the
+ * platform has produced one. Without `include=rollup` the field is absent.
+ */
+export interface PipelineDefinitionsListResponse {
+  pipelines: import('./pipeline').PipelineCatalogListEntry[];
+}
+
+/**
+ * `POST /api/pipelines/defs/generate` — the `/agent` planner on the page.
+ * `mode: 'draft'` stores a draft the caller owns; `mode: 'run'` also
+ * publishes it and triggers the first run. `requestId` is the idempotency
+ * key (`newPipelineDraftRequestId()` from realtime-modules).
+ */
+export interface PipelineGenerateRequest {
+  instruction: string;
+  mode: 'draft' | 'run';
+  requestId: string;
+  hints?: string[];
+  model?: string;
+  contextBudgetTokens?: number;
+  context?: { scope: 'all-pipelines' | 'pipeline'; pipelineId?: string };
+}
+
+export interface PipelineGenerateResponse {
+  pipeline: import('./pipeline').PipelineDefinition;
+  runId?: string;
+  planner: { source: 'model' | 'fallback'; steps: number };
+}

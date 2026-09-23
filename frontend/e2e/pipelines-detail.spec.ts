@@ -29,7 +29,7 @@ test.describe('Pipelines sub-routes', () => {
     await page.goto('/pipelines');
     await expect(page).toHaveURL(/\/pipelines$/);
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
-    await expect(page.getByTestId('new-pipeline-btn')).toBeVisible();
+    await expect(page.getByTestId('pipelines-list-start-blank')).toBeVisible();
   });
 
   test('/pipelines/approvals mounts the pending-approvals page', async ({ page }) => {

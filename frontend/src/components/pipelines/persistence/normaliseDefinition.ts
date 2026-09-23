@@ -21,7 +21,9 @@
 // repeat for every new one. Repairing the value once, where it enters, is the
 // fix that matches what the type already promises.
 
-import type { PipelineDefinition, PipelineNode, NodeData } from '../../../types/pipeline';
+import type { PipelineDefinition, PipelineNode, NodeData, PipelineKind } from '../../../types/pipeline';
+import { KIND_WORK_TYPE, isPipelineKind, isWorkType } from '@connorhoehn/realtime-modules/client';
+import { topologicalNodeOrder } from '../canvas/topologicalNodeOrder';
 
 /**
  * Give a node the `data` its type claims it has.
@@ -64,7 +66,92 @@ export function normaliseDefinition(def: PipelineDefinition | null): PipelineDef
     if (next !== node) changed = true;
     return next;
   });
-  return changed ? { ...def, nodes } : def;
+  const meta = inferDirectoryMetadata(changed ? { ...def, nodes } : def);
+  if (meta) changed = true;
+  return changed ? { ...def, nodes, ...meta } : def;
+}
+
+// ---------------------------------------------------------------------------
+// Directory metadata fallback (PLAN §2.3) — the client half.
+//
+// platform-api decorates every listed definition with `workType`, `kind` and
+// `route` (`decorateDefinition`). A definition that arrived from the local
+// cache, an import, or a platform that predates the fields has none, and the
+// pipelines page would then file it under "Other" with a generic mark. The
+// same inference here — explicit field wins, else by node types, else
+// `workflow` — keeps an offline list grouped the way the live one is.
+// ---------------------------------------------------------------------------
+
+/** `kind` by node types, the rules platform-api uses; `workflow` when nothing matches. */
+export function inferPipelineKind(def: Pick<PipelineDefinition, 'nodes' | 'kind'>): PipelineKind {
+  if (isPipelineKind(def.kind)) return def.kind;
+  const types = new Set<string>();
+  for (const node of def.nodes ?? []) {
+    const data = node.data as { type?: unknown; kind?: unknown } | undefined;
+    if (typeof node.type === 'string') types.add(node.type);
+    if (data && typeof data.type === 'string') types.add(data.type);
+    if (data && typeof data.kind === 'string') types.add(data.kind);
+  }
+  const has = (re: RegExp) => [...types].some((t) => re.test(t));
+  if (has(/^deck[.:]|presentation/i)) return 'presentation';
+  if (has(/diagram/i)) return 'diagram';
+  if (has(/^document[.:]|^doc[.:]|document-/i)) return 'document';
+  if (has(/^agent$|devbox|agent[.:-]/i)) return 'agent';
+  if (has(/recording|transcribe|captions/i)) return 'recording';
+  if (has(/^call[.:]|^call$/i)) return 'call';
+  if (has(/chat:read-history|summari[sz]e/i)) return 'conversation';
+  if (has(/^media[.:]|^image[.:]|^media$|^image$/i)) return 'media';
+  return 'workflow';
+}
+
+/**
+ * Short step labels in topological order from the trigger: the node's
+ * `shortLabel`, else `label`, else its type; a trigger shortens to its command
+ * form; approval nodes read "Approval"; capped at six with "… +N".
+ */
+export function inferPipelineRoute(def: PipelineDefinition): string[] {
+  const byId = new Map(def.nodes.map((n) => [n.id, n]));
+  let order: string[];
+  try {
+    order = topologicalNodeOrder(def);
+  } catch {
+    order = def.nodes.map((n) => n.id);
+  }
+  const labels: string[] = [];
+  for (const id of order) {
+    const node = byId.get(id);
+    if (!node) continue;
+    const data = node.data as { type?: string; shortLabel?: string; label?: string; command?: string; triggerType?: string } | undefined;
+    const type = data?.type ?? node.type;
+    let label: string | undefined = data?.shortLabel || data?.label;
+    if (type === 'trigger') {
+      const command = data?.command ?? (label && label.startsWith('/') ? label.split(/\s+/)[0] : undefined);
+      label = command ?? (data?.triggerType ? data.triggerType[0].toUpperCase() + data.triggerType.slice(1) : 'Trigger');
+    } else if (type === 'approval') {
+      label = 'Approval';
+    } else if (!label) {
+      label = String(type ?? 'Step').replace(/[._:-]+/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+    }
+    labels.push(label);
+  }
+  const MAX = 6;
+  return labels.length > MAX ? [...labels.slice(0, MAX), `… +${labels.length - MAX}`] : labels;
+}
+
+/** The fields to add, or `null` when the definition already carries all three. */
+function inferDirectoryMetadata(
+  def: PipelineDefinition,
+): Pick<PipelineDefinition, 'workType' | 'kind' | 'route'> | null {
+  const needsKind = !isPipelineKind(def.kind);
+  const needsWorkType = !isWorkType(def.workType);
+  const needsRoute = !Array.isArray(def.route);
+  if (!needsKind && !needsWorkType && !needsRoute) return null;
+  const kind = inferPipelineKind(def);
+  return {
+    kind,
+    workType: needsWorkType ? KIND_WORK_TYPE[kind] : def.workType,
+    route: needsRoute ? inferPipelineRoute(def) : def.route,
+  };
 }
 
 /** The same, for a list. */

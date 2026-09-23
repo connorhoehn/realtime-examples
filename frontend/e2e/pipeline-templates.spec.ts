@@ -22,7 +22,7 @@ import {
 // assertion the old spec made; only the selectors and the click path moved.
 //
 // Stable selectors (data-testid):
-//   templates-btn, templates-grid, template-card-<id>, template-meta-<id>,
+//   pipelines-list-templates, templates-grid, template-card-<id>, template-meta-<id>,
 //   template-use-<id>, pipeline-editor, config-panel
 //
 // REQUIRES the Tilt stack: frontend at PLAYWRIGHT_BASE_URL, platform-api at
@@ -63,7 +63,7 @@ test.describe('Pipeline Templates', () => {
     await page.goto('/pipelines');
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
 
-    await page.getByTestId('templates-btn').click();
+    await page.getByTestId('pipelines-list-templates').click();
     await expect(page.getByTestId('templates-grid')).toBeVisible({ timeout: 10_000 });
 
     // The card advertises its node count; assert the canvas against what the
@@ -113,7 +113,7 @@ test.describe('Pipeline Templates', () => {
     test.setTimeout(45_000);
 
     await page.goto('/pipelines');
-    await page.getByTestId('templates-btn').click();
+    await page.getByTestId('pipelines-list-templates').click();
     await expect(page.getByTestId('templates-grid')).toBeVisible({ timeout: 10_000 });
     await page.getByTestId(`template-use-${MULTI_NODE_TEMPLATE}`).click();
 

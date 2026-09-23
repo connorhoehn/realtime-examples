@@ -41,8 +41,20 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
     clientId: 'test-user',
     sessionToken: 'test-session',
   }),
+  // The pipelines page reads the socket optionally (`null` = no live frames).
+  useWebSocketContextOptional: () => null,
   WebSocketProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+
+// The pipelines page reads the platform through `usePipelineCatalog`; an
+// empty catalog is the empty state.
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@connorhoehn/realtime-modules/client')>();
+  return {
+    ...actual,
+    usePipelineCatalog: () => ({ entries: [], summaries: [], groups: () => [], loading: false, refresh: () => {} }),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Dynamic imports so module-top mocks are applied.

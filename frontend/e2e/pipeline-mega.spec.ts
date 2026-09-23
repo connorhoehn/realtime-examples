@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import {
+  clickRowMenuItem,
   connectNodes,
   createPipeline,
   expectNodeState,
@@ -7,6 +8,7 @@ import {
   findNodeIdByType,
   insertNode,
   pipelineCards,
+  pipelineRow,
   publishPipeline,
   runPipeline,
   scopeListTo,
@@ -159,22 +161,21 @@ test.describe('Pipeline Mega E2E', () => {
     // ── 10. Back on the list, the pipeline we built is there and findable ─
     await page.goto('/pipelines');
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
-    await expect(pipelineCards(page)).toHaveCount(1);
-    await expect(page.getByTestId(`pipeline-card-${pipelineId}`)).toContainText(name);
+    // The list also holds the platform's built-in pipelines; look for ours.
+    await expect(pipelineRow(page, pipelineId)).toContainText(name);
 
     // Seed two more so search has something to exclude, then search.
     const other = await seedPipelineViaApi(request, sub, 'E2E Mega Decoy One');
     await seedPipelineViaApi(request, sub, 'E2E Mega Decoy Two');
     await page.reload();
-    await expect(pipelineCards(page)).toHaveCount(3);
+    await expect(pipelineRow(page, other.id)).toBeVisible();
 
     await scopeListTo(page, 'Decoy One');
     await expect(pipelineCards(page)).toHaveCount(1);
-    await expect(page.getByTestId(`pipeline-card-${other.id}`)).toBeVisible();
+    await expect(pipelineRow(page, other.id)).toBeVisible();
 
-    // ── 11. Bulk-select the searched-for card and archive it ─────────────
-    await page.getByTestId('pipeline-select-all').check();
-    await page.getByTestId('bulk-archive').click();
+    // ── 11. Archive the searched-for row from its menu ───────────────────
+    await clickRowMenuItem(page, other.id, /^Archive$/);
     // Archived pipelines drop out of the default view.
     await expect(pipelineCards(page)).toHaveCount(0);
 

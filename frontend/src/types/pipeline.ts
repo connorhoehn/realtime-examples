@@ -10,6 +10,13 @@
 // Type-only import, erased at build time — used solely by the run-status
 // compatibility guard further down.
 import type { PipelineRunSummary } from './pipeline-contracts';
+import type {
+  WorkType as PipelineWorkType,
+  PipelineKind,
+  PipelineOrigin,
+  InferredField as PipelineInferredField,
+  PipelineRunRollup,
+} from '@connorhoehn/realtime-modules/client';
 
 // ---------------------------------------------------------------------------
 // Node types and per-type config (discriminated union keyed on `type`)
@@ -1089,6 +1096,21 @@ export interface TriggerBinding {
 
 export type PipelineStatus = 'draft' | 'published' | 'archived';
 
+// The directory's vocabulary — work type, kind, origin and the last-run
+// rollup — has ONE home, `@connorhoehn/realtime-modules/client` (plan
+// docs/design/pipelines-page/PLAN.md §2.5). platform-api mirrors the enum
+// with a contract test; this file only re-exports so the host never grows a
+// second copy that can drift.
+export type {
+  WorkType as PipelineWorkType,
+  PipelineKind,
+  PipelineOrigin,
+  InferredField as PipelineInferredField,
+  PipelineRunRollup,
+  PipelineRunRollupItem,
+  RunItemStatus as PipelineRollupRunStatus,
+} from '@connorhoehn/realtime-modules/client';
+
 export interface PipelineDefinition {
   id: string;
   name: string;
@@ -1115,6 +1137,33 @@ export interface PipelineDefinition {
   createdAt: string;
   updatedAt: string;
   createdBy: string;
+  // ── Directory metadata (PLAN §2.1) ────────────────────────────────────────
+  // Stored on the definition JSON; platform-api infers the first three for a
+  // legacy definition on read (`decorateDefinition`) and the client does the
+  // same for a definition that arrived from the local cache or an import
+  // (`persistence/normaliseDefinition.ts`), so an offline list still groups.
+  /** Group on the pipelines page; inferred from `kind` when absent. */
+  workType?: PipelineWorkType;
+  /** Row mark; inferred from the node types when absent. */
+  kind?: PipelineKind;
+  /** Short step labels in order: `['/doc', 'Read', 'Plan', 'Approval', 'Suggestions']`. */
+  route?: string[];
+  /** Where the definition came from — a system builder, a template, the /agent planner, blank, or an import. */
+  origin?: PipelineOrigin;
+  /** Which of `workType` / `kind` / `route` the platform inferred rather than read. Never stored. */
+  inferred?: PipelineInferredField[];
+}
+
+/**
+ * A definition as `GET /api/pipelines/defs?include=rollup` lists it: the
+ * stored definition plus the derived last-run rollup (its own row, PLAN §2.2)
+ * and whether it is a platform-owned pipeline with no stored override.
+ */
+export interface PipelineCatalogListEntry extends PipelineDefinition {
+  /** `null` until the platform has produced a rollup; absent from a platform that predates the field. */
+  rollup?: PipelineRunRollup | null;
+  /** A system pipeline the reader cannot edit. */
+  readOnly?: boolean;
 }
 
 // ---------------------------------------------------------------------------

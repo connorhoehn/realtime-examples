@@ -640,3 +640,106 @@ New: `src/pipeline/definition-metadata.ts`, `run-rollup.ts`, `run-rollup-subscri
   specific edits']`.
 - Replay of the same completed event twice → row unchanged: covered in Jest
   (`run-rollup-subscriber.test.ts`), not reproducible live without a bus handle.
+
+## 6. WS-D as built (`RE frontend/`, 2026-09-23)
+
+Pins: `@connorhoehn/realtime-modules` `966570434baed95ccd8c44d5337a5761ce3cec04` (0.88.0);
+`@connorhoehn/ui-components` `f9da9fbb1997af4b8f00be28b17ac3d3bb124484` (2.382.0 — the doc-editor agent moved
+the pin past 2.380.0 `91d7f281` while this stream was open; 2.380.0 is an ancestor, `dist/pipelines.js` at
+2.380.0 was `62a54557…`, at the shipped pin `c7445602…`; the served chunk carrying `data-grouped-list-menu` is
+`FilterPopover-_uA0LKR-.js`, confirmed through Vite's `/@fs` path after `tilt trigger frontend-dev`).
+
+### 6.1 The page (`src/components/pipelines/PipelinesPage.tsx`, 1596 → ~640 lines)
+
+- `PipelinesListView` fed by `usePipelineCatalog({ apiBaseUrl: PLATFORM_API_URL, idToken, transport })`, the
+  transport being the host's `useWebSocketContextOptional()` handle (`null` when the app has no socket — never
+  `undefined`, which would make the library look for its own provider). One `GET /defs?include=rollup` per
+  visit; rollups flip on `pipeline:event` frames from `pipeline:all`, no timer, no refetch.
+- Honest without WS-B: an entry with `rollup` absent/`null`/sentinel (`lastRunId: ''`) shows the definition
+  status ("Published" / "Draft") with no meta; the first rollup to arrive replaces it.
+- URL is the state: `?q`, `?group` (`worktype` default, unwritten), `?status` (csv; missing → drafts +
+  published, `""` → every status), `?kind`, `?origin`, `?health=failed` ("Has failures"; `attention` still
+  parses as the same thing), `?current=<id>` (highlighted row — also set after Duplicate / Import).
+  `parseStatusParam` / `parseHealthParam` / `HEALTH_KEYS` / `STATUS_KEYS` kept as exports; `parseGroupParam`,
+  `originOf`, `hasFailures`, `toListEntry` added.
+- Header: count chip = total entries; "⋯" → Metrics, Dead letters, All runs, Import JSON (hidden labelled
+  file input → `importPipelineJSON` → `savePipeline` with `origin.kind: 'import'`); Templates →
+  `TemplatesModal` (`origin: { kind: 'template', templateId }`); Start from blank → `NewPipelineModal`
+  (`origin.kind: 'blank'`).
+- Rows: hover "▶ Open" (▶ only on a published row) → `triggerRun(id, {})` → `/pipelines/:id/runs/:runId`;
+  Open → editor; "View run" (a warning/danger pill with a `lastRunId`) → `/pipelines/:id/runs/:lastRunId`.
+  "⋯" menu: Open, Run ("Publish first" as the description on a draft), Rename…, Duplicate, Export JSON, then
+  Publish (draft only), Archive/Unarchive, Delete (confirm modal). The last group is omitted on a
+  `readOnly` (platform-owned) row — there is no stored row to rename, publish, archive or delete.
+  Duplicate/Export warm the local cache with `loadPipeline` first, since the catalog read no longer does.
+- Filter popover: Status chips (default two active), Kind (`PIPELINE_KIND_ORDER`), Origin
+  (`ORIGIN_KINDS`), Runs → "Has failures". `activeFilterCount` counts non-default groups; "Clear" resets all.
+- **Composer**: WS-E's `PipelinesComposerDock` (committed `e51d2d31`) is the list's `footer`, built
+  inside the page with its `idToken`, the `?current` row as `currentPipeline`, `navigate` for Open / View
+  run, `onCreated` → `catalog.refresh()` + `?current=<new id>`, and the Templates / Start-from-blank modals
+  for `/template` and `/blank`. `PipelinesPage({ pipelinesComposerSlot })` still overrides it (tests, other
+  hosts). The interim card that only looked the part is gone.
+- Gone: the table, checkboxes, bulk bar, `hooks/usePipelineHealth.ts`, `PipelineCard.tsx`, their four test
+  files (the deletions were staged here and rode into `e51d2d31` when WS-E committed from the shared index;
+  same outcome), and the `PipelineCard.tsx` line in `scripts/check-forks.files.allowlist.txt`.
+
+### 6.2 Data plumbing
+
+- `src/types/pipeline.ts`: `workType` / `kind` / `route` / `origin` / `inferred` on `PipelineDefinition`
+  (types re-exported from `RM`: `PipelineWorkType`, `PipelineKind`, `PipelineOrigin`, `PipelineRunRollup`…),
+  plus `PipelineCatalogListEntry` (= definition + `rollup?` + `readOnly?`).
+- `src/types/pipeline-contracts.ts`: `PipelineDefinitionsListResponse`, `PipelineGenerateRequest`
+  (`mode: 'draft' | 'run'`, `requestId`), `PipelineGenerateResponse`.
+- `persistence/pipelineStorageRemote.ts`: `listPipelinesFullRemote({ includeRollup })` /
+  `listPipelinesFull({ includeRollup })` pass `?include=rollup`; the localStorage write-through strips
+  `rollup`/`readOnly` (a rollup in the cache would go stale) so a cached list is served with `rollup` absent.
+- `persistence/normaliseDefinition.ts`: client half of §2.3 — `inferPipelineKind` (by node types, the
+  platform's rules), `workType = KIND_WORK_TYPE[kind]`, `inferPipelineRoute` (topological order via
+  `canvas/topologicalNodeOrder.ts`, trigger → command form, approval → "Approval", cap 6 with "… +N").
+  Only fills what is missing, so a platform-decorated definition is untouched; an import or cached
+  definition still groups offline. `pipelineStorageRemote.test.ts`'s two deep-equality asserts became
+  `toMatchObject` for this reason.
+- `NewPipelineModal.tsx` (own file) doubles as the Rename modal (`title`, `submitLabel`, `initialName`,
+  `testIdPrefix`).
+
+### 6.3 Tests
+
+- `__tests__/PipelinesPage.grouping.test.tsx` (21) + `__tests__/fixtures/pipelineCatalog.ts` (the mockup's
+  twelve rows with real rollups, `NOW` fixed): parsers; 5/2/5 groups in order and the header "12"; pills
+  "1 of 5 failed · 29m ago" / "Failed · 10h ago" / "Published" / "Draft"; a rollup arriving later flips a
+  pill; error banner → Retry → `refresh()`; Open / ▶ Run / View run routes; menu differs for a `readOnly`
+  row; Start from blank / Templates open their modals; `?group`, `?q`, `?status`, `?health`, `?current`,
+  and the Filter popover writing `?status=`.
+- `routesSmoke` / `a11y` updated (socket mock gains `useWebSocketContextOptional`, catalog hook mocked;
+  the a11y "seeded" case audits the fixture list — hidden file input needed an `aria-label`).
+- `e2e/pipelines-list.spec.ts` (6, all green against Tilt at 1640×960): groups/counts equal the API's
+  `?include=rollup` answer, exactly one rollup read and **zero** `/runs` probes on load; a failed last run
+  reads "Failed · <rel>" and its View run lands on `/runs/<lastRunId>`; a `pipeline:run:started` +
+  `pipeline:run:failed` pair injected through `page.routeWebSocket` flips Published → Running → Failed with
+  no `/api/pipelines` request; Group select and Filter write the URL; Rename and Delete reach the server
+  (404 after delete); light + dark screenshots (page, row hovered, "⋯" open).
+- e2e helpers moved to the new ids: `pipelineCards()` = `pipelines-list-groups-row-*`, new `pipelineRow()`
+  and `clickRowMenuItem()`; `new-pipeline-btn` → `pipelines-list-start-blank`, `templates-btn` →
+  `pipelines-list-templates`, `pipeline-search` → `pipelines-list-search` across the pipeline specs; the two
+  bulk tests in `pipelines.spec.ts` and the mega spec's step 11 now use the row menu.
+
+### 6.4 Screenshots (session scratchpad, not committed)
+
+`/private/tmp/claude-501/-Users-dev-Projects-realtime-examples/6c3b3602-2307-4efd-8427-2169063c15ca/scratchpad/shots/pipelines-list/`
+`page.{light,dark}.png`, `row-hover.{light,dark}.png`, `row-menu.{light,dark}.png`. Against the mockup:
+group order and counts 5/2/5 match; pills match per state (orange "1 of 5 failed · 35m ago", red
+"Failed · 10h ago", green "Published", gray "Draft"); the hovered/current row shows the route line
+("/doc → Read → Plan → Approval → Suggestions"); the docked composer card is the page's last row. Differences
+that are not this page's: the workspace sidebar is expanded (the mockup shows the collapsed rail — AppLayout);
+the seeds' descriptions are longer than the mockup's one-liners (platform copy).
+
+### 6.5 Open
+
+- The app shell's sidebar "Pipelines" panel still issues its own `GET /defs/` (`providers/PipelinesDomainProvider.tsx:97`)
+  on every page — two list reads per visit to `/pipelines`. Folding it onto the catalog hook is a
+  provider change, not this page's.
+- The typecheck is clean for every file here; `tsc -b` still reports the doc-editor agent's in-flight
+  `DocumentComposerDock.tsx` / `PresentationComposerDock.tsx` / `DocumentListPage.tsx` (their uncommitted
+  work against a newer ui-components than the pin).
+- `?health` accepts the old `running|ok|never` values but the popover no longer offers them; a shared link
+  with one of those is read as "no run filter".

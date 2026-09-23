@@ -48,8 +48,28 @@ vi.mock('../../../contexts/WebSocketContext', () => ({
     clientId: 'test-user',
     sessionToken: 'test-session',
   }),
+  // The pipelines page reads the socket optionally (`null` = no live frames).
+  useWebSocketContextOptional: () => null,
   WebSocketProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));
+
+// The pipelines page reads the platform through `usePipelineCatalog`; the
+// fixture is the mockup's twelve rows, so the audit sees groups, pills,
+// hover actions and menus.
+const catalogEntries: { current: import('@connorhoehn/realtime-modules/client').PipelineCatalogEntry[] } = { current: [] };
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@connorhoehn/realtime-modules/client')>();
+  return {
+    ...actual,
+    usePipelineCatalog: () => ({
+      entries: catalogEntries.current,
+      summaries: catalogEntries.current.map(actual.summarize),
+      groups: () => [],
+      loading: false,
+      refresh: () => {},
+    }),
+  };
+});
 
 // ---------------------------------------------------------------------------
 // Imports (after mocks are registered)
@@ -59,6 +79,7 @@ import { EventStreamProvider } from '../context/EventStreamContext';
 import { PipelineRunsProvider } from '../context/PipelineRunsContext';
 import { ToastProvider } from '@connorhoehn/ui-components';
 import PipelinesPage from '../PipelinesPage';
+import { CATALOG_ENTRIES } from './fixtures/pipelineCatalog';
 import PendingApprovalsPage from '../PendingApprovalsPage';
 import { createPipeline, publishPipeline } from '../persistence/pipelineStorage';
 
@@ -160,6 +181,7 @@ describe('Accessibility audit', () => {
   });
 
   test('PipelinesPage (empty state) has no critical violations', async () => {
+    catalogEntries.current = [];
     const { container } = render(
       <MemoryRouter>
         <Providers>
@@ -172,6 +194,7 @@ describe('Accessibility audit', () => {
 
   test('PipelinesPage (with seeded data) has no critical violations', async () => {
     seedPipelines();
+    catalogEntries.current = CATALOG_ENTRIES;
     const { container } = render(
       <MemoryRouter>
         <Providers>

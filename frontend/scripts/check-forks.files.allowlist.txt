@@ -36,7 +36,6 @@ DEBT components/pipelines/DLQInspector.tsx  # pipeline editor fork, diverged vs 
 DEBT components/pipelines/EditorModals.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/EditorModals.tsx
 DEBT components/pipelines/LiveOutputPanel.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/LiveOutputPanel.tsx
 DEBT components/pipelines/PendingApprovalsPage.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/PendingApprovalsPage.tsx
-DEBT components/pipelines/PipelineCard.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/PipelineCard.tsx
 DEBT components/pipelines/PipelineEditorPage.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/PipelineEditorPage.tsx
 DEBT components/pipelines/PipelineMetrics.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/PipelineMetrics.tsx
 DEBT components/pipelines/PipelineRunComparePage.tsx  # pipeline editor fork, diverged vs ui-components/src/components/pipelines/PipelineRunComparePage.tsx

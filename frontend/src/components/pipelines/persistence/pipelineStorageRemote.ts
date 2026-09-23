@@ -12,7 +12,7 @@
 // automatically — no Authorization header needed for local dev.
 
 import { normaliseDefinition, normaliseDefinitions } from './normaliseDefinition';
-import type { PipelineDefinition, ValidationIssue } from '../../../types/pipeline';
+import type { PipelineCatalogListEntry, PipelineDefinition, ValidationIssue } from '../../../types/pipeline';
 import {
   cachePipelineLocally,
   deletePipeline as deletePipelineLocal,
@@ -48,15 +48,33 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' };
  * pipelines list page's node counts) should use this instead of issuing a
  * per-id `loadPipeline` fan-out that burns the read budget (429 storm).
  */
-export async function listPipelinesFullRemote(): Promise<PipelineDefinition[]> {
+export interface ListPipelinesOptions {
+  /**
+   * Ask the platform for `?include=rollup`: each definition then carries its
+   * last-run rollup (`rollup: PipelineRunRollup | null`) and `readOnly`. A
+   * platform that predates the field ignores the query and the entries come
+   * back without `rollup` — callers render honestly in that case (no pill
+   * meta) rather than inventing one.
+   */
+  includeRollup?: boolean;
+}
+
+export async function listPipelinesFullRemote(
+  options: ListPipelinesOptions = {},
+): Promise<PipelineCatalogListEntry[]> {
   throwIfRateLimited();
-  const res = await fetch(defsUrl('/'), { credentials: 'include' });
+  const res = await fetch(defsUrl(options.includeRollup ? '/?include=rollup' : '/'), { credentials: 'include' });
   checkResponseForRateLimit(res);
   if (!res.ok) throw new Error(`listPipelinesRemote failed (${res.status})`);
-  const body = (await res.json()) as { pipelines: PipelineDefinition[] };
+  const body = (await res.json()) as { pipelines: PipelineCatalogListEntry[] };
   // Repaired on the way in — see normaliseDefinition. The stats and cost pages
-  // read `node.data.type` off these straight away.
-  return normaliseDefinitions(body.pipelines ?? []);
+  // read `node.data.type` off these straight away. The spread keeps `rollup`
+  // and `readOnly`, which the definition-only normaliser does not know about.
+  const raw = body.pipelines ?? [];
+  const normalised = normaliseDefinitions(raw);
+  return normalised === raw
+    ? raw
+    : normalised.map((def, i) => ({ ...def, rollup: raw[i]?.rollup, readOnly: raw[i]?.readOnly }));
 }
 
 export async function listPipelinesRemote(): Promise<PipelineIndexEntry[]> {
@@ -187,14 +205,19 @@ export async function listPipelines(): Promise<PipelineIndexEntry[]> {
  * Also write-through caches each definition so subsequent `loadPipeline`
  * calls are warm.
  */
-export async function listPipelinesFull(): Promise<PipelineDefinition[]> {
+export async function listPipelinesFull(
+  options: ListPipelinesOptions = {},
+): Promise<PipelineCatalogListEntry[]> {
   try {
-    const defs = await listPipelinesFullRemote();
-    for (const def of defs) cachePipelineLocally(def);
+    const defs = await listPipelinesFullRemote(options);
+    // The local cache holds definitions, not rollups: a rollup is derived from
+    // runs and would go stale in localStorage, so it is dropped here and the
+    // cached copy is served with `rollup` absent — the honest "unknown".
+    for (const { rollup: _rollup, readOnly: _readOnly, ...def } of defs) cachePipelineLocally(def);
     return defs;
   } catch (err) {
     if (!isNetworkError(err)) throw err;
-    const out: PipelineDefinition[] = [];
+    const out: PipelineCatalogListEntry[] = [];
     for (const entry of listPipelinesLocal()) {
       const def = loadPipelineLocal(entry.id);
       if (def) out.push(def);

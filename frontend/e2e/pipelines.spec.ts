@@ -2,11 +2,13 @@ import { test, expect, type Page } from '@playwright/test';
 import {
   authHeaders,
   clearPipelineCache,
+  clickRowMenuItem,
   connectNodes,
   createPipeline,
   fetchStoredDefinition,
   getDefinition,
   insertNode,
+  pipelineRow,
   publishPipeline,
   seedPipelineViaApi,
   tolerateBackendErrors,
@@ -132,7 +134,7 @@ test.describe('Pipelines E2E', () => {
     await expect(page.locator('[data-testid^="pipeline-card-"]')).toHaveCount(0);
     await expect(page.getByTestId('empty-state-demo')).toBeVisible();
 
-    const newBtn = page.getByTestId('new-pipeline-btn');
+    const newBtn = page.getByTestId('pipelines-list-start-blank');
     await expect(newBtn).toBeVisible();
     await newBtn.click();
 
@@ -401,50 +403,32 @@ test.describe('Pipelines E2E', () => {
   // Bulk publish consumes validation errors (2026-08 audit).
   //
   // The editor's Publish button always gated on validatePipeline, but the
-  // list page's bulk-publish called the API directly — an empty-prompt
-  // pipeline could go live without ever passing validation. The storage
-  // layer now enforces the same gate (PublishBlockedError,
-  // pipelineStorageRemote.ts), and bulk publish reports blocked pipelines.
+  // list page's publish called the API directly — an empty-prompt pipeline
+  // could go live without ever passing validation. The storage layer now
+  // enforces the same gate (PublishBlockedError, pipelineStorageRemote.ts),
+  // and the row menu's Publish reports the block and opens the editor.
   // --------------------------------------------------------------------------
-  test('bulk publish: pipeline with validation errors is blocked, stays draft', async ({ page, request }) => {
+  test('row menu Publish: a pipeline with validation errors is blocked, stays draft', async ({ page, request }) => {
     // Seed an INVALID pipeline via the API: trigger → llm with empty prompts.
-    const name = uniquePipelineName('E2E Bulk Blocked');
+    const name = uniquePipelineName('E2E Publish Blocked');
     const seeded = await seedPipelineViaApi(request, identity, name, {
-      status: 'draft', // the helper defaults to 'published'
+      status: 'draft',
       nodes: [
-        {
-          id: 'trg',
-          type: 'trigger',
-          position: { x: 40, y: 120 },
-          data: { type: 'trigger', triggerType: 'manual' },
-        },
-        {
-          id: 'llm1',
-          type: 'llm',
-          position: { x: 340, y: 120 },
-          data: {
-            type: 'llm',
-            provider: 'bedrock',
-            model: 'claude-sonnet-4-6',
-            systemPrompt: '',
-            userPromptTemplate: '',
-          },
-        },
+        { id: 'trig', type: 'trigger', position: { x: 40, y: 120 }, data: { type: 'trigger', triggerType: 'manual' } },
+        { id: 'llm', type: 'llm', position: { x: 300, y: 120 }, data: { type: 'llm', model: 'gpt-4', systemPrompt: '', userPrompt: '' } },
       ],
-      edges: [{ id: 'e1', source: 'trg', sourceHandle: 'out', target: 'llm1', targetHandle: 'in' }],
+      edges: [{ id: 'e1', source: 'trig', target: 'llm' }],
     });
 
     await page.goto('/pipelines');
-    await expect(page.getByTestId(`pipeline-card-${seeded.id}`)).toBeVisible();
+    await expect(pipelineRow(page, seeded.id)).toBeVisible();
 
-    // Select it and bulk-publish.
-    await page.getByTestId(`pipeline-card-${seeded.id}`).hover();
-    await page.getByTestId(`pipeline-select-${seeded.id}`).click();
-    await expect(page.getByTestId('bulk-action-bar')).toBeVisible();
-    await page.getByTestId('bulk-publish').click();
+    // The row menu's Publish goes through the same validation gate.
+    await clickRowMenuItem(page, seeded.id, /^Publish$/);
 
-    // The toast reports the block, and the SERVER still holds a draft.
-    await expect(page.getByText(/blocked 1 with validation errors/i)).toBeVisible({ timeout: 10_000 });
+    // The toast names the pipeline and opens the editor, where the errors
+    // are shown; the SERVER still holds a draft.
+    await expect(page.getByText(/has validation errors and cannot be published/i)).toBeVisible({ timeout: 10_000 });
     const stored = await fetchStoredDefinition(
       { get: (url: string) => request.get(url, { headers: authHeaders(identity) }) },
       seeded.id,
@@ -571,46 +555,30 @@ test.describe('Pipelines E2E', () => {
   // --------------------------------------------------------------------------
   // Bulk actions
   //
-  // Selecting two cards and clicking bulk-archive flips their status to
-  // 'archived' through platform-api (PipelinesPage.tsx:860-878). Archived
-  // pipelines are hidden from the default list view, so the visible card count
-  // drops.
+  // Archive from a row's "⋯" menu flips its status to 'archived' through
+  // platform-api. Archived pipelines are hidden from the default list view,
+  // so the visible row count drops.
   //
-  // The seeding here used to be `window.__pipelineDemo.seed()`, which writes
-  // localStorage only and is invisible to the server-backed list — the spec
-  // counted zero cards. Seed through the API as this spec's own user instead:
-  // the list then holds exactly these three pipelines and nothing else, in any
-  // run order.
+  // Seed through the API as this spec's own user: the list then holds exactly
+  // these three pipelines and nothing else, in any run order.
   // --------------------------------------------------------------------------
-  test('bulk actions: select two cards and archive removes them from default view', async ({ page, request }) => {
+  test('row menu Archive removes the row from the default view and lands on the server', async ({ page, request }) => {
     const seeded = [];
     for (const n of ['Alpha', 'Bravo', 'Charlie']) {
-      seeded.push(await seedPipelineViaApi(request, identity, uniquePipelineName(`E2E Bulk ${n}`)));
+      seeded.push(await seedPipelineViaApi(request, identity, uniquePipelineName(`E2E Archive ${n}`)));
     }
 
     await page.goto('/pipelines');
     await expect(page.getByTestId('pipelines-page')).toBeVisible();
-    const cards = page.locator('[data-testid^="pipeline-card-"]');
-    await expect(cards).toHaveCount(3);
+    // The list also holds the platform's built-in pipelines; count this user's rows.
+    const mine = () => page.locator(seeded.map((s) => `[data-testid="pipelines-list-groups-row-${s.id}"]`).join(', '));
+    await expect(mine()).toHaveCount(3);
 
-    // Select the first two pipelines via their checkboxes. The checkbox is
-    // only rendered when the card is hovered, selected, or any other card is
-    // selected (PipelinesPage.tsx:251 — checkboxVisible). Hover first.
-    const [a, b] = seeded;
-    await page.getByTestId(`pipeline-card-${a.id}`).hover();
-    await page.getByTestId(`pipeline-select-${a.id}`).click();
-    await page.getByTestId(`pipeline-card-${b.id}`).hover();
-    await page.getByTestId(`pipeline-select-${b.id}`).click();
-
-    // Bulk action bar appears with count = 2.
-    await expect(page.getByTestId('bulk-action-bar')).toBeVisible();
-    await expect(page.getByTestId('bulk-count')).toContainText('2');
-
-    // Archive selected. Archived pipelines are hidden by default → only the
-    // untouched third pipeline remains visible.
-    await page.getByTestId('bulk-archive').click();
-    await expect(cards).toHaveCount(1);
-    await expect(page.getByTestId(`pipeline-card-${seeded[2].id}`)).toBeVisible();
+    const [a] = seeded;
+    await clickRowMenuItem(page, a.id, /^Archive$/);
+    await expect(page.getByText(/Archived "/)).toBeVisible({ timeout: 10_000 });
+    await expect(mine()).toHaveCount(2);
+    await expect(pipelineRow(page, seeded[2].id)).toBeVisible();
 
     // And the archive landed on the SERVER, not just in the browser.
     const stored = await fetchStoredDefinition(

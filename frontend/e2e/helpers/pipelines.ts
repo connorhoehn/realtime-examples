@@ -324,7 +324,7 @@ export async function createPipeline(
   const name = uniquePipelineName(namePrefix);
   await page.goto('/pipelines');
   await expect(page.getByTestId('pipelines-page')).toBeVisible();
-  await page.getByTestId('new-pipeline-btn').click();
+  await page.getByTestId('pipelines-list-start-blank').click();
   await page.getByTestId('new-pipeline-name').fill(name);
   await page.getByTestId('new-pipeline-confirm').click();
   await expect(page.getByTestId('pipeline-editor')).toBeVisible();
@@ -569,17 +569,33 @@ export async function runPipeline(
  */
 export async function scopeListTo(page: Page, nameOrToken: string): Promise<void> {
   await expect(page.getByTestId('pipelines-page')).toBeVisible();
-  await page.getByTestId('pipeline-search').fill(nameOrToken);
-  // Debounce/render settle — the grid re-filters on the controlled input.
+  await page.getByTestId('pipelines-list-search').fill(nameOrToken);
+  // Render settle — the list re-filters on the controlled input.
   await expect(async () => {
     const n = await pipelineCards(page).count();
     expect(n).toBeLessThan(50);
   }).toPass({ timeout: 5_000 });
 }
 
-/** All pipeline cards currently rendered in the grid. */
+/** All pipeline rows currently rendered in the grouped list (`GroupedList` rows). */
 export function pipelineCards(page: Page) {
-  return page.locator('[data-testid^="pipeline-card-"]');
+  return page.locator('[data-testid^="pipelines-list-groups-row-"]');
+}
+
+/** One pipeline's row in the grouped list. */
+export function pipelineRow(page: Page, id: string) {
+  return page.getByTestId(`pipelines-list-groups-row-${id}`);
+}
+
+/**
+ * Open a row's "⋯" menu and click one of its items by label. The trigger is
+ * revealed on hover; the menu is the library's `DropdownMenu`.
+ */
+export async function clickRowMenuItem(page: Page, id: string, label: string | RegExp): Promise<void> {
+  const row = pipelineRow(page, id);
+  await row.hover();
+  await row.locator('[data-grouped-list-menu] button[aria-haspopup="menu"]').click();
+  await page.getByRole('menuitem', { name: label }).click();
 }
 
 // ---------------------------------------------------------------------------

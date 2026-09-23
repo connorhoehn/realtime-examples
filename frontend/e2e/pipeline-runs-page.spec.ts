@@ -104,7 +104,7 @@ async function updateNodeDataViaBridge(
 
 async function createAndPublishPipeline(page: Page, name: string): Promise<string> {
   await page.goto('/pipelines');
-  await page.getByTestId('new-pipeline-btn').click();
+  await page.getByTestId('pipelines-list-start-blank').click();
   await page.getByTestId('new-pipeline-name').fill(name);
   await page.getByTestId('new-pipeline-confirm').click();
   await expect(page.getByTestId('pipeline-editor')).toBeVisible();

@@ -187,7 +187,7 @@ test.describe('Pipeline Stats E2E', () => {
   test('stats page shows empty state for pipeline with no runs', async ({ page }) => {
     // Create a fresh pipeline (no runs) and navigate to its stats page.
     await page.goto('/pipelines');
-    await page.getByTestId('new-pipeline-btn').click();
+    await page.getByTestId('pipelines-list-start-blank').click();
     await page.getByTestId('new-pipeline-name').fill('E2E Empty Stats Pipeline');
     await page.getByTestId('new-pipeline-confirm').click();
     await expect(page.getByTestId('pipeline-editor')).toBeVisible();

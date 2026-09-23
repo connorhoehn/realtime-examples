@@ -138,7 +138,9 @@ describe('loadPipelineRemote', () => {
     expect(url).toContain('/api/pipelines/defs/p-77');
     expect(init?.method).toBeUndefined(); // GET is default
     expect(init?.credentials).toBe('include');
-    expect(result).toEqual(def);
+    // `toMatchObject`: the normaliser adds the directory metadata a legacy
+    // definition lacks (`workType`/`kind`/`route`, PLAN §2.3) on the way in.
+    expect(result).toMatchObject(def);
   });
 
   test('URL-encodes the id', async () => {
@@ -237,7 +239,9 @@ describe('publishPipelineRemote', () => {
     expect(url).toContain('/api/pipelines/defs/to-publish/publish');
     expect(init?.method).toBe('POST');
     expect(init?.credentials).toBe('include');
-    expect(result).toEqual(def);
+    // `toMatchObject`: the normaliser adds the directory metadata a legacy
+    // definition lacks (`workType`/`kind`/`route`, PLAN §2.3) on the way in.
+    expect(result).toMatchObject(def);
   });
 
   test('returns null on 404', async () => {

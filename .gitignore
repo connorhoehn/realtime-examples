@@ -185,3 +185,6 @@ scripts/create-scenario.js
 # Populated by scripts/fetch-media-effects-assets.mjs (frontend predev);
 # binaries stay out of git.
 frontend/public/media-effects/
+
+# Playwright screenshots written by e2e/pipelines-list.spec.ts (session artifacts)
+frontend/e2e/__screenshots__/

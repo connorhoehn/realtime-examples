@@ -1,111 +1,75 @@
 // frontend/src/components/pipelines/PipelinesPage.tsx
 //
-// List view for pipelines (route `/pipelines`).
+// `/pipelines` — the directory. One list call (`usePipelineCatalog`, which
+// asks platform-api for `?include=rollup` and keeps the rollups fresh from
+// `pipeline:all` run events over the gateway socket), rendered by the
+// library's `PipelinesListView`: header with count, "⋯" menu, Templates and
+// Start from blank; search, a Filter popover and a "Group:" select; rows
+// grouped by work type with a status pill that reads the last-run rollup
+// ("1 of 5 failed · 29m ago") when the platform has one and the definition
+// status ("Published" / "Draft") when it does not; and a docked composer as
+// the page's last row.
 //
-// WHAT CHANGED AND WHY.
+// What this page no longer does (docs/design/pipelines-page/PLAN.md §3 WS-D):
+// the flat table, checkboxes and bulk bar, and the client-side health probe
+// (`hooks/usePipelineHealth.ts` fanned out up to 20 run-list GETs per visit —
+// the rollup is one read model row per pipeline, produced by the platform).
 //
-//  1. IT IS A TABLE. The list was an auto-fill card grid with a 50px gutter,
-//     and each card carried status, trigger and node count — three facts about
-//     the *definition*. The row shape holds the same facts in less space and
-//     leaves room for the one that was missing entirely:
+// URL is the state: `?q` (search), `?group` (worktype|status|kind|none),
+// `?status` (csv; missing → drafts + published, "" → all), `?kind` (csv),
+// `?origin` (csv), `?health=failed` ("has failures"), `?current=<id>` (the
+// highlighted row — also set for the row this page just created).
 //
-//  2. LAST RUN. The old header comment said it plainly: "Phase 1: no real run
-//     data yet, so runs-today is always 'never run'." Runs have been real for a
-//     long time; the list never caught up, so the only way to learn that a
-//     pipeline was failing was to open it. `usePipelineHealth` now folds the
-//     recent runs of each visible pipeline into one verdict per row, and the
-//     list can be filtered down to just the broken ones. The probe is
-//     budget-capped (see that hook) — the column distinguishes "never run"
-//     from "not measured" rather than pretending the cap does not exist.
-//
-//  3. PUBLISH IS A ROW ACTION. Run is disabled on a draft, which is correct,
-//     but the only thing that said so was a `title=` tooltip and the only
-//     route to publishing was selection mode → bulk publish. Each draft row
-//     now carries Publish beside the disabled Run.
-//
-//  4. THE DEAD-LETTER QUEUE IS REACHABLE. `/pipelines/dlq` is a registered
-//     route with a fully-wired inspector behind it and, until now, no link
-//     anywhere in the app (`DLQInspector`'s own header claims the editor
-//     toolbar has a button; the editor toolbar does not).
-//
-// Multi-select / bulk actions:
-//   Every row carries a checkbox (it used to appear on hover, which put it out
-//   of reach of the keyboard). The toolbar has a select-all-visible master
-//   checkbox with indeterminate state; shift-clicking a row checkbox extends
-//   the range from the last click. With at least one row selected a bulk bar
-//   appears: Clear, Export selected as JSON, Publish, Archive (toggle), Add
-//   tag, Remove tag, Delete. Keyboard: Escape clears selection, Cmd/Ctrl+A
-//   selects all filtered rows, Delete/Backspace opens the bulk delete confirm.
-//
-// URL-bound state (mirrors `<PipelineRunsPage/>`):
-//   ?status=draft,published,archived   multi-select status chips
-//                                       empty/missing = draft + published
-//                                       (archived hidden by default)
-//   ?health=failed,attention,…         multi-select last-run chips
+// The composer at the bottom is WS-E's `PipelinesComposerDock` (the `/agent`
+// planner → `POST /defs/generate`), mounted as the list's footer with this
+// page's identity, current row and navigation. `pipelinesComposerSlot`
+// overrides it — tests and hosts that want a different last row.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
+import {
+  PipelinesListView,
+  type PipelinesGroupBy,
+  type PipelinesListEntry,
+} from '@connorhoehn/ui-components/pipelines';
+import { FilterChip, SectionLabel, Modal, Button, Stack, Inline } from '@connorhoehn/ui-components/shared';
+import { useToast, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import {
+  usePipelineCatalog,
+  KIND_LABEL,
+  PIPELINE_KIND_ORDER,
+  ORIGIN_KINDS,
+  isFailedRunStatus,
+  type PipelineCatalogEntry,
+  type PipelineKind,
+  type PipelineRunTransport,
+  type OriginKind,
+} from '@connorhoehn/realtime-modules/client';
+
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
-import PipelineCard from './PipelineCard';
+import { useIdentityContext } from '../../contexts/IdentityContext';
+import { useWebSocketContextOptional } from '../../contexts/WebSocketContext';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { isRateLimited } from '../../api/rateLimitGate';
+import type { PipelineDefinition } from '../../types/pipeline';
+import { duplicatePipeline, exportPipelineJSON, importPipelineJSON } from './persistence/pipelineStorage';
 import {
-  createDemoPipeline,
-  duplicatePipeline,
-  exportPipelineJSON,
-  type PipelineIndexEntry,
-} from './persistence/pipelineStorage';
-import {
-  listPipelinesFull,
-  loadPipeline,
   createPipeline,
   deletePipeline,
+  loadPipeline,
   publishPipeline,
   PublishBlockedError,
   savePipeline,
 } from './persistence/pipelineStorageRemote';
 import TemplatesModal from './TemplatesModal';
+import NewPipelineModal from './NewPipelineModal';
+import { PipelinesComposerDock } from './PipelinesComposerDock';
 import { useTriggerRun } from './hooks/useTriggerRun';
 import type { PipelineTemplate } from './templates';
-import type {
-  PipelineDefinition,
-  TriggerBinding,
-  TriggerType,
-} from '../../types/pipeline';
-import {
-  Banner,
-  Button,
-  DropdownMenu,
-  EmptyState,
-  FilterChip,
-  Inline,
-  Input,
-  Modal,
-  PageHeader,
-  SearchInput,
-  SectionLabel,
-  Table,
-  TableBody,
-  TableHead,
-  TableRow,
-  TableTh,
-  toneVar,
-  VisuallyHidden,
-} from '@connorhoehn/ui-components/shared';
-// Checkbox lives in the ROOT barrel, not in /shared — which is why a previous
-// pass concluded the library had no checkbox primitive and hand-rolled one.
-import { Checkbox, useToast } from '@connorhoehn/ui-components';
-
-import { isRateLimited } from '../../api/rateLimitGate';
-import { useIdentityContext } from '../../contexts/IdentityContext';
 import { downloadJSON } from './utils/fileUtils';
-import {
-  usePipelineHealth,
-  healthRank,
-  MAX_PROBED,
-  type HealthState,
-} from './hooks/usePipelineHealth';
 
 // ---------------------------------------------------------------------------
-// Types / filters
+// URL params — kept as exports: the runs pages import the parsers.
 // ---------------------------------------------------------------------------
 
 export type StatusKey = 'draft' | 'published' | 'archived';
@@ -117,61 +81,19 @@ const STATUS_LABEL: Record<StatusKey, string> = {
   archived: 'Archived',
 };
 
-// When the URL has no `status` param at all, default the filter to hide
-// archived pipelines (so the list isn't cluttered after an archive). The user
-// can still see them by toggling the Archived chip.
+// No `?status=` at all hides archived pipelines, so the list is not cluttered
+// after an archive; the Archived chip brings them back. `?status=` (empty)
+// means every status.
 const DEFAULT_STATUS_KEYS: readonly StatusKey[] = ['draft', 'published'] as const;
 
-type TriggerFilter = 'all' | 'manual' | 'document' | 'schedule' | 'webhook';
-type SortKey = 'updated' | 'name' | 'created' | 'status' | 'lastRun';
-type SortDir = 'asc' | 'desc';
-
-const TRIGGER_LABEL: Record<TriggerFilter, string> = {
-  all: 'All triggers',
-  manual: 'Manual',
-  document: 'Document event',
-  schedule: 'Schedule',
-  webhook: 'Webhook',
-};
-
-const SORT_LABEL: Record<SortKey, string> = {
-  updated: 'Recently updated',
-  created: 'Recently created',
-  name: 'Name',
-  status: 'Status',
-  lastRun: 'Last run',
-};
-
-/** The natural first direction for each column. Names read A→Z; times read newest-first. */
-const NATURAL_DIR: Record<SortKey, SortDir> = {
-  updated: 'desc',
-  created: 'desc',
-  name: 'asc',
-  status: 'asc',
-  lastRun: 'asc',
-};
-
-// ---------------------------------------------------------------------------
-// Health filter
-// ---------------------------------------------------------------------------
-
 /**
- * The subset of `HealthState` worth offering as a filter. `unknown` is
- * deliberately absent: it is a statement about the probe budget, not about the
- * pipeline, so filtering by it would be filtering by our own ignorance.
+ * `?health=` keeps its old vocabulary so a shared link still parses, but the
+ * page only offers "has failures" (`failed`) now — the rollup answers it
+ * without a probe. `attention` is read as `failed` too: both meant "something
+ * in the recent runs went wrong".
  */
 export type HealthKey = 'failed' | 'attention' | 'running' | 'ok' | 'never';
-export const HEALTH_KEYS: readonly HealthKey[] = [
-  'failed', 'attention', 'running', 'ok', 'never',
-] as const;
-
-const HEALTH_LABEL: Record<HealthKey, string> = {
-  failed: 'Failing',
-  attention: 'Flaky',
-  running: 'Running',
-  ok: 'Passing',
-  never: 'Never run',
-};
+export const HEALTH_KEYS: readonly HealthKey[] = ['failed', 'attention', 'running', 'ok', 'never'] as const;
 
 /** Missing/empty `?health=` → null, meaning "no health filter at all". */
 export function parseHealthParam(raw: string | null): Set<HealthKey> | null {
@@ -184,821 +106,384 @@ export function parseHealthParam(raw: string | null): Set<HealthKey> | null {
 }
 
 /**
- * Parse the `?status=` param into a Set. Unknown values are dropped silently.
- * Empty or missing param → `null`, signaling the caller should fall back to
- * `DEFAULT_STATUS_KEYS`.
+ * Parse `?status=` into a Set. Unknown values are dropped silently. Missing
+ * param → `null` (caller falls back to `DEFAULT_STATUS_KEYS`); empty string →
+ * an empty Set, which means "all".
  */
 export function parseStatusParam(raw: string | null): Set<StatusKey> | null {
   if (raw == null) return null;
   if (raw.trim() === '') return new Set<StatusKey>();
   const allowed = new Set<string>(STATUS_KEYS);
-  const out = new Set<StatusKey>(
-    raw
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => allowed.has(s)) as StatusKey[],
+  return new Set<StatusKey>(
+    raw.split(',').map((s) => s.trim()).filter((s) => allowed.has(s)) as StatusKey[],
   );
-  return out;
 }
 
-export interface PipelineRow extends PipelineIndexEntry {
-  version: number;
-  publishedVersion?: number;
-  nodeCount: number;
-  triggerBinding?: TriggerBinding;
-  createdAt: string;
-  icon: string;
-  tags: string[];
+const GROUP_KEYS: readonly PipelinesGroupBy[] = ['worktype', 'status', 'kind', 'none'] as const;
+
+/** `?group=` → a group key; anything else is the mockup's default, work type. */
+export function parseGroupParam(raw: string | null): PipelinesGroupBy {
+  return raw && (GROUP_KEYS as readonly string[]).includes(raw) ? (raw as PipelinesGroupBy) : 'worktype';
 }
 
+function parseCsvParam<T extends string>(raw: string | null, allowed: readonly T[]): Set<T> {
+  if (!raw) return new Set<T>();
+  const ok = new Set<string>(allowed);
+  return new Set<T>(raw.split(',').map((s) => s.trim()).filter((s) => ok.has(s)) as T[]);
+}
+
+const ORIGIN_LABEL: Record<OriginKind, string> = {
+  system: 'Built in',
+  template: 'From a template',
+  agent: 'Drafted by the agent',
+  blank: 'From blank',
+  import: 'Imported',
+};
+
 // ---------------------------------------------------------------------------
-// Helpers
+// Catalog → list entries
 // ---------------------------------------------------------------------------
 
-function toRow(def: PipelineDefinition, fallbackIcon?: string): PipelineRow {
+/** Where a definition came from: the stored origin, else "system" for a platform-owned row. */
+export function originOf(entry: Pick<PipelineCatalogEntry, 'origin' | 'readOnly'>): OriginKind | undefined {
+  return entry.origin?.kind ?? (entry.readOnly ? 'system' : undefined);
+}
+
+/** True when the rollup shows a failure among the recent runs, or a failed last run. */
+export function hasFailures(entry: Pick<PipelineCatalogEntry, 'rollup'>): boolean {
+  const r = entry.rollup;
+  if (!r || !r.lastRunId) return false;
+  return r.failedOfRecent > 0 || isFailedRunStatus(r.lastRunStatus);
+}
+
+/**
+ * The library's row shape is the catalog entry minus the graph. The rollup's
+ * run-status vocabulary is the platform's (it includes `pending` /
+ * `paused_at_breakpoint` for a run the list has heard of but not seen
+ * start); the view's pill falls back to the definition status for any value
+ * it does not name, so the wider type is passed through unchanged.
+ */
+export function toListEntry(entry: PipelineCatalogEntry): PipelinesListEntry {
   return {
-    id: def.id,
-    name: def.name,
-    status: def.status || 'draft',
-    updatedAt: def.updatedAt,
-    version: def.version,
-    publishedVersion: def.publishedVersion,
-    nodeCount: (def.nodes ?? []).length,
-    triggerBinding: def.triggerBinding,
-    createdAt: def.createdAt,
-    icon: def.icon ?? fallbackIcon ?? '🔀',
-    tags: def.tags ?? [],
+    id: entry.id,
+    name: entry.name,
+    description: entry.description,
+    route: entry.route,
+    kind: entry.kind,
+    workType: entry.workType,
+    status: entry.status,
+    readOnly: entry.readOnly,
+    rollup: (entry.rollup ?? null) as PipelinesListEntry['rollup'],
+    updatedAt: entry.updatedAt,
+    tags: entry.tags,
   };
 }
-
-function triggerCategory(binding?: TriggerBinding): TriggerFilter {
-  const ev: TriggerType | undefined = binding?.event;
-  if (!ev || ev === 'manual') return 'manual';
-  if (ev === 'schedule') return 'schedule';
-  if (ev === 'webhook') return 'webhook';
-  return 'document';
-}
-
 
 function slugify(name: string): string {
-  return name
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    || 'pipeline';
-}
-
-function todayStamp(): string {
-  const d = new Date();
-  const yyyy = d.getFullYear();
-  const mm = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${yyyy}-${mm}-${dd}`;
-}
-
-
-// ---------------------------------------------------------------------------
-// New-pipeline modal
-// ---------------------------------------------------------------------------
-
-function NewPipelineModal({
-  open,
-  onClose,
-  onCreate,
-}: {
-  open: boolean;
-  onClose: () => void;
-  onCreate: (name: string) => void;
-}) {
-  const [name, setName] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (open) {
-      setName('');
-      setTimeout(() => inputRef.current?.focus(), 50);
-    }
-  }, [open]);
-
-  const canSubmit = name.trim().length > 0;
-  const handleSubmit = () => { if (canSubmit) onCreate(name.trim()); };
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Create new pipeline"
-      maxWidth={440}
-      footer={
-        <>
-          <Button data-testid="new-pipeline-cancel" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            data-testid="new-pipeline-confirm"
-            variant="primary"
-            disabled={!canSubmit}
-            onClick={handleSubmit}
-          >
-            Create pipeline
-          </Button>
-        </>
-      }
-    >
-      <label
-        htmlFor="new-pipeline-name-input"
-        className="mb-1.5 block text-sm font-semibold text-text-secondary"
-      >
-        Name
-      </label>
-      <Input
-        ref={inputRef}
-        id="new-pipeline-name-input"
-        data-testid="new-pipeline-name"
-        type="text"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => { if (e.key === 'Enter') handleSubmit(); }}
-        placeholder="e.g. Invoice summarizer"
-        className="w-full"
-      />
-    </Modal>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Bulk action bar — sticky, shown only when selected.size > 0
-// ---------------------------------------------------------------------------
-
-interface BulkActionBarProps {
-  count: number;
-  onClear: () => void;
-  onExport: () => void;
-  onExportAsJSON: () => void;
-  onPublish: () => void;
-  onArchive: () => void;
-  onAddTag: () => void;
-  onRemoveTag: () => void;
-  onDelete: () => void;
-  onDeleteWithConfirm: () => void;
-  addTagOpen: boolean;
-  removeTagOpen: boolean;
-  onSubmitAddTag: (tag: string) => void;
-  onSubmitRemoveTag: (tag: string) => void;
-  onCloseAddTag: () => void;
-  onCloseRemoveTag: () => void;
-  unionTags: string[];
-}
-
-function BulkActionBar({
-  count, onClear, onExport, onExportAsJSON, onPublish, onArchive,
-  onAddTag, onRemoveTag, onDelete, onDeleteWithConfirm,
-  addTagOpen, removeTagOpen, onSubmitAddTag, onSubmitRemoveTag,
-  onCloseAddTag, onCloseRemoveTag, unionTags,
-}: BulkActionBarProps) {
-  const [addTagText, setAddTagText] = useState('');
-  const addTagInputRef = useRef<HTMLInputElement>(null);
-  const addTagPopoverRef = useRef<HTMLDivElement>(null);
-  const removeTagPopoverRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (addTagOpen) {
-      setAddTagText('');
-      setTimeout(() => addTagInputRef.current?.focus(), 30);
-    }
-  }, [addTagOpen]);
-
-  // Click-outside to dismiss the add-tag popover.
-  useEffect(() => {
-    if (!addTagOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (!addTagPopoverRef.current?.contains(e.target as Node)) onCloseAddTag();
-    };
-    // Next tick to avoid the opener click immediately closing us.
-    const id = window.setTimeout(() => {
-      document.addEventListener('mousedown', handler);
-    }, 0);
-    return () => {
-      window.clearTimeout(id);
-      document.removeEventListener('mousedown', handler);
-    };
-  }, [addTagOpen, onCloseAddTag]);
-
-  // Click-outside to dismiss the remove-tag popover.
-  useEffect(() => {
-    if (!removeTagOpen) return;
-    const handler = (e: MouseEvent) => {
-      if (!removeTagPopoverRef.current?.contains(e.target as Node)) onCloseRemoveTag();
-    };
-    const id = window.setTimeout(() => {
-      document.addEventListener('mousedown', handler);
-    }, 0);
-    return () => {
-      window.clearTimeout(id);
-      document.removeEventListener('mousedown', handler);
-    };
-  }, [removeTagOpen, onCloseRemoveTag]);
-
-  const handleAddTagSubmit = () => {
-    const v = addTagText.trim();
-    if (v.length === 0) return;
-    onSubmitAddTag(v);
-    setAddTagText('');
-  };
-
-  return (
-    <div
-      data-testid="bulk-action-bar"
-      className="sticky top-0 z-10 mb-3 flex min-h-10 shrink-0 flex-wrap items-center gap-2 rounded-lg border border-accent-border bg-accent-bg px-3 py-2"
-    >
-      <SectionLabel data-testid="bulk-count">{count} selected</SectionLabel>
-      <Button data-testid="bulk-clear" size="sm" variant="ghost" onClick={onClear}>
-        Clear
-      </Button>
-      <Button data-testid="bulk-publish" size="sm" variant="secondary" onClick={onPublish}>
-        Publish
-      </Button>
-      <Button data-testid="bulk-archive" size="sm" variant="secondary" onClick={onArchive}>
-        Archive
-      </Button>
-      <Button data-testid="bulk-export-json" size="sm" variant="secondary" onClick={onExportAsJSON}>
-        Export as JSON
-      </Button>
-      <Button data-testid="bulk-export" size="sm" variant="secondary" onClick={onExport}>
-        Export one file each
-      </Button>
-
-      {/* Add tag button + popover */}
-      <div className="relative">
-        <Button data-testid="bulk-add-tag-btn" size="sm" variant="secondary" onClick={onAddTag}>
-          Add tag…
-        </Button>
-        {addTagOpen && (
-          <div
-            ref={addTagPopoverRef}
-            data-testid="bulk-add-tag-popover"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute left-0 top-full z-20 mt-1.5 flex min-w-[220px] flex-col gap-2 rounded-lg border border-border bg-surface p-2.5 shadow-lg"
-          >
-            <Input
-              ref={addTagInputRef}
-              type="text"
-              data-testid="bulk-add-tag-input"
-              aria-label="Tag name"
-              placeholder="Tag name"
-              value={addTagText}
-              onChange={(e) => setAddTagText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  handleAddTagSubmit();
-                } else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  onCloseAddTag();
-                }
-              }}
-              className="w-full"
-            />
-            <Button
-              data-testid="bulk-add-tag-submit"
-              size="sm"
-              variant="primary"
-              disabled={addTagText.trim().length === 0}
-              onClick={handleAddTagSubmit}
-            >
-              Add
-            </Button>
-          </div>
-        )}
-      </div>
-
-      {/* Remove tag button + popover */}
-      <div className="relative">
-        <Button
-          data-testid="bulk-remove-tag-btn"
-          size="sm"
-          variant="secondary"
-          onClick={onRemoveTag}
-          disabled={unionTags.length === 0}
-          title={unionTags.length === 0 ? 'None of the selected pipelines has a tag' : 'Remove a tag from every selected pipeline'}
-        >
-          Remove tag…
-        </Button>
-        {removeTagOpen && (
-          <div
-            ref={removeTagPopoverRef}
-            data-testid="bulk-remove-tag-popover"
-            onClick={(e) => e.stopPropagation()}
-            className="absolute left-0 top-full z-20 mt-1.5 flex min-w-[220px] max-w-[320px] flex-col gap-2 rounded-lg border border-border bg-surface p-2.5 shadow-lg"
-          >
-            <SectionLabel as="div">Click a tag to remove it from all selected</SectionLabel>
-            <Inline gap="xs" align="center">
-              {unionTags.length === 0 ? (
-                <span className="text-xs text-text-tertiary">No tags to remove.</span>
-              ) : (
-                unionTags.map(tag => (
-                  <Button
-                    key={tag}
-                    data-testid={`bulk-remove-tag-chip-${tag}`}
-                    size="sm"
-                    variant="danger"
-                    onClick={() => onSubmitRemoveTag(tag)}
-                  >
-                    {tag} ✕
-                  </Button>
-                ))
-              )}
-            </Inline>
-          </div>
-        )}
-      </div>
-
-      <div className="ml-auto">
-        <Button data-testid="bulk-delete" size="sm" variant="danger-solid" onClick={onDelete}>
-          Delete {count}
-        </Button>
-      </div>
-
-      {/*
-        LEGACY ALIAS. There used to be two Delete buttons in this bar —
-        "Delete selected" and a red "Delete" — that opened the same confirm
-        dialog, and two specs each picked a different one. One visible delete
-        control is the honest number; this keeps the other testid addressable
-        without putting a second, identical button in front of anybody.
-      */}
-      <VisuallyHidden>
-        <Button
-          type="button"
-          variant="ghost"
-          tabIndex={-1}
-          aria-hidden
-          data-testid="bulk-delete-confirm-prompt"
-          onClick={onDeleteWithConfirm}
-        >
-          Delete selected
-        </Button>
-      </VisuallyHidden>
-    </div>
-  );
+  return name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'pipeline';
 }
 
 // ---------------------------------------------------------------------------
 // Page
 // ---------------------------------------------------------------------------
 
-export default function PipelinesPage() {
+export interface PipelinesPageProps {
+  /**
+   * The docked composer rendered as the list's last row. Default: WS-E's
+   * `PipelinesComposerDock`, wired to this page (see the `footer` below).
+   */
+  pipelinesComposerSlot?: ReactNode;
+}
+
+export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPageProps = {}) {
   const navigate = useNavigateWithIdentity();
-  const { userId } = useIdentityContext();
   const { toast } = useToast();
+  const { userId, idToken } = useIdentityContext();
   const { triggerRun, isTriggering } = useTriggerRun();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [rows, setRows] = useState<PipelineRow[]>([]);
-  const [search, setSearch] = useState('');
-  const [triggerFilter, setTriggerFilter] = useState<TriggerFilter>('all');
-  const [sortKey, setSortKey] = useState<SortKey>('updated');
-  const [sortDir, setSortDir] = useState<SortDir>('desc');
-
-  // Status filter is URL-bound (multi-select) for shareable links + back-button
-  // restore. Missing param → DEFAULT_STATUS_KEYS (drafts + published, no
-  // archived). Empty string → empty Set, which by convention means "all" so
-  // links built by the toolbar's clear-all action don't trip the default.
-  const statusFilterParsed = useMemo(
-    () => parseStatusParam(searchParams.get('status')),
-    [searchParams],
+  // ── Data: one list read, rollups kept fresh by run events ────────────────
+  const socket = useWebSocketContextOptional();
+  // `null`, not `undefined`, when the app has no socket: `undefined` would make
+  // the library reach for its own GatewaySocketProvider, which this app does
+  // not mount.
+  const transport = useMemo<PipelineRunTransport | null>(
+    () => (socket ? { send: socket.sendMessage as PipelineRunTransport['send'], onMessage: socket.onMessage as PipelineRunTransport['onMessage'] } : null),
+    [socket],
   );
-  const statusFilter: Set<StatusKey> = useMemo(() => {
-    if (statusFilterParsed == null) return new Set<StatusKey>(DEFAULT_STATUS_KEYS);
-    return statusFilterParsed;
-  }, [statusFilterParsed]);
-  // Was the URL explicit (vs. default)? Tracks the difference so the user can
-  // reach "show every status including archived" by clicking the Archived chip.
-  const statusExplicit = statusFilterParsed != null;
+  const catalog = usePipelineCatalog({ apiBaseUrl: PLATFORM_API_URL, idToken, transport });
+  const loadError = catalog.error
+    ? catalog.error
+    : isRateLimited()
+      ? 'API rate limit hit — the list may be stale. Retry in a minute.'
+      : null;
 
-  const updateStatusParam = (next: Set<StatusKey>) => {
-    const params = new URLSearchParams(searchParams);
-    // Build the canonical csv (sorted to keep URLs deterministic).
-    if (next.size === 0) {
-      // Empty Set → encode as empty string so the URL is explicit (and
-      // semantically distinct from the missing-param default).
-      params.set('status', '');
-    } else {
-      const csv = STATUS_KEYS.filter(k => next.has(k)).join(',');
-      params.set('status', csv);
-    }
-    setSearchParams(params, { replace: true });
-  };
+  // ── URL state ────────────────────────────────────────────────────────────
+  const query = searchParams.get('q') ?? '';
+  const groupBy = parseGroupParam(searchParams.get('group'));
+  const statusParam = searchParams.get('status');
+  const statusFilter = useMemo(() => parseStatusParam(statusParam) ?? new Set(DEFAULT_STATUS_KEYS), [statusParam]);
+  const kindParam = searchParams.get('kind');
+  const kindFilter = useMemo(() => parseCsvParam<PipelineKind>(kindParam, PIPELINE_KIND_ORDER), [kindParam]);
+  const originParam = searchParams.get('origin');
+  const originFilter = useMemo(() => parseCsvParam<OriginKind>(originParam, ORIGIN_KINDS), [originParam]);
+  const healthParam = searchParams.get('health');
+  const failuresOnly = useMemo(() => {
+    const h = parseHealthParam(healthParam);
+    return !!h && (h.has('failed') || h.has('attention'));
+  }, [healthParam]);
+  const currentId = searchParams.get('current');
 
-  const toggleStatusKey = (k: StatusKey) => {
-    const base: Set<StatusKey> = statusExplicit
-      ? new Set(statusFilter)
-      : new Set(DEFAULT_STATUS_KEYS);
-    if (base.has(k)) base.delete(k);
-    else base.add(k);
-    updateStatusParam(base);
-  };
-
-  // Health filter — same URL-bound shape as status, but with no default set:
-  // absent means "no health filter", not "some subset".
-  const healthFilter = useMemo(
-    () => parseHealthParam(searchParams.get('health')),
-    [searchParams],
-  );
-
-  const toggleHealthKey = (k: HealthKey) => {
-    const base = new Set<HealthKey>(healthFilter ?? []);
-    if (base.has(k)) base.delete(k);
-    else base.add(k);
-    const params = new URLSearchParams(searchParams);
-    if (base.size === 0) params.delete('health');
-    else params.set('health', HEALTH_KEYS.filter(x => base.has(x)).join(','));
-    setSearchParams(params, { replace: true });
-  };
-
-  const clearAllFilters = () => {
-    setSearch('');
-    setTriggerFilter('all');
-    const params = new URLSearchParams(searchParams);
-    params.delete('status');
-    params.delete('health');
-    setSearchParams(params, { replace: true });
-  };
-
-  const [newModalOpen, setNewModalOpen] = useState(false);
-  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
-  const [deleteId, setDeleteId] = useState<string | null>(null);
-
-  // ─── Bulk selection state ─────────────────────────────────────────────────
-  //
-  // Mini state machine:
-  //   idle               ── click [Select] ──▶ selectionMode=true
-  //   selectionMode      ── click card       ──▶ selected += id
-  //   selected.size > 0  ── bulk action bar shows
-  //                      ── Clear / Escape    ──▶ selected = ∅
-  //                      ── Cmd/Ctrl+A        ──▶ selected = allFiltered
-  //                      ── Delete/Backspace  ──▶ bulkDeleteOpen = true
-  //                      ── Add tag           ──▶ addTagPopoverOpen = true
-  //                      ── Remove tag        ──▶ removeTagPopoverOpen = true
-  //                      ── Export all        ──▶ staggered downloadJSON loop
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
-  const [addTagOpen, setAddTagOpen] = useState(false);
-  const [removeTagOpen, setRemoveTagOpen] = useState(false);
-  // Most recently clicked row index (in the visible/filtered list). Used to
-  // anchor the shift-click range select.
-  const lastClickedIdxRef = useRef<number | null>(null);
-
-  // Load / refresh from storage.
-  //
-  // ONE request: the defs list route returns full definitions, so the old
-  // per-id `loadPipeline` loop here was a 1+N fan-out (~95 extra GETs per
-  // visit) that helped exhaust the read budget. And a failure must become a
-  // rendered, retryable state — an unhandled rejection out of this effect
-  // used to be a PAGEERROR (`loadPipelineRemote failed (429)`).
-  const refresh = useCallback(async () => {
-    try {
-      const defs = await listPipelinesFull();
-      setRows(defs.map((def) => toRow(def)));
-      // `listPipelinesFull` silently serves the localStorage cache while the
-      // rate-limit cool-down is open — say so instead of looking empty/stale.
-      setLoadError(
-        isRateLimited()
-          ? 'API rate limit hit — showing cached pipelines. Retry in a minute.'
-          : null,
+  const setParam = useCallback(
+    (key: string, value: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          // `''` is a real value (`?status=` means every status); `null` removes.
+          if (value == null) next.delete(key);
+          else next.set(key, value);
+          return next;
+        },
+        { replace: true },
       );
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : String(err));
-    }
-  }, []);
+    },
+    [setSearchParams],
+  );
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  const toggleInCsv = (key: string, current: Set<string>, value: string) => {
+    const next = new Set(current);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    setParam(key, next.size ? [...next].join(',') : null);
+  };
 
-  // ─── Filter + sort pipeline (client-side) ─────────────────────────────────
+  // `?status=` has a "missing = drafts + published" convention: the defaults
+  // are written as no param, every status (or none — same list) as `""`.
+  const toggleStatus = (k: StatusKey) => {
+    const next = new Set<StatusKey>(statusFilter.size === 0 ? STATUS_KEYS : statusFilter);
+    if (next.has(k)) next.delete(k);
+    else next.add(k);
+    const isDefault = next.size === DEFAULT_STATUS_KEYS.length && DEFAULT_STATUS_KEYS.every((d) => next.has(d));
+    if (isDefault) return setParam('status', null);
+    if (next.size === 0 || next.size === STATUS_KEYS.length) return setParam('status', '');
+    setParam('status', [...next].join(','));
+  };
 
-  // PASS 1 — everything the definition alone can decide, newest-edited first.
-  //
-  // Split from pass 2 on purpose: this is what feeds the run-history probe, so
-  // it must NOT depend on health. If it did, turning on the "Failing" chip
-  // would change the probe set, which would change which rows have health,
-  // which would change the filter — a list that reshuffles under its own
-  // feedback.
-  const matchedRows = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    const filtered = rows.filter(r => {
-      if (q) {
-        // Match name OR any tag substring — tag filtering chip stays hidden by
-        // default, but free-text search should still find tagged pipelines.
-        const nameHit = (r.name ?? '').toLowerCase().includes(q);
-        const tagHit = r.tags.some(t => t.toLowerCase().includes(q));
-        if (!nameHit && !tagHit) return false;
+  const statusIsDefault =
+    statusFilter.size === DEFAULT_STATUS_KEYS.length && DEFAULT_STATUS_KEYS.every((k) => statusFilter.has(k));
+  const activeFilterCount =
+    (statusIsDefault ? 0 : 1) + (kindFilter.size ? 1 : 0) + (originFilter.size ? 1 : 0) + (failuresOnly ? 1 : 0);
+
+  const clearFilters = () => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const k of ['status', 'kind', 'origin', 'health']) next.delete(k);
+        return next;
+      },
+      { replace: true },
+    );
+  };
+
+  // ── Filter (search is the view's) ────────────────────────────────────────
+  const entries = useMemo(() => {
+    return catalog.entries.filter((e) => {
+      if (statusFilter.size > 0 && !statusFilter.has(e.status)) return false;
+      if (kindFilter.size > 0 && !(e.kind && kindFilter.has(e.kind))) return false;
+      if (originFilter.size > 0) {
+        const o = originOf(e);
+        if (!o || !originFilter.has(o)) return false;
       }
-      // Empty Set with `statusExplicit=true` means "match all" (the user has
-      // expressed intent to see everything). The default (no URL param) uses
-      // DEFAULT_STATUS_KEYS, which excludes 'archived'.
-      if (!(statusExplicit && statusFilter.size === 0)) {
-        if (!statusFilter.has(r.status as StatusKey)) return false;
-      }
-      if (triggerFilter !== 'all' && triggerCategory(r.triggerBinding) !== triggerFilter) return false;
+      if (failuresOnly && !hasFailures(e)) return false;
       return true;
     });
-    return [...filtered].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
-  }, [rows, search, statusFilter, statusExplicit, triggerFilter]);
+  }, [catalog.entries, statusFilter, kindFilter, originFilter, failuresOnly]);
+  const listEntries = useMemo(() => entries.map(toListEntry), [entries]);
+  const byId = useMemo(() => new Map(catalog.entries.map((e) => [e.id, e])), [catalog.entries]);
 
-  // The probe order IS the on-screen order, so the rows a person is actually
-  // looking at are the ones that get a real answer within the budget.
-  const probeIds = useMemo(() => matchedRows.map(r => r.id), [matchedRows]);
-  const { health, probedIds, degraded: healthDegraded, loading: healthLoading } =
-    usePipelineHealth(probeIds);
+  // ── Modals ───────────────────────────────────────────────────────────────
+  const [newModalOpen, setNewModalOpen] = useState(false);
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
 
-  const probedSet = useMemo(() => new Set(probedIds), [probedIds]);
-  /** True when there are more matches than the probe could cover. */
-  const healthTruncated = matchedRows.length > MAX_PROBED;
-
-  // PASS 2 — health filter, then the user's chosen sort.
-  const visibleRows = useMemo(() => {
-    const filtered = healthFilter
-      ? matchedRows.filter(r => {
-          const state: HealthState = health[r.id]?.state ?? 'unknown';
-          return (HEALTH_KEYS as readonly string[]).includes(state)
-            && healthFilter.has(state as HealthKey);
-        })
-      : matchedRows;
-
-    // Null-safe comparisons throughout: a single malformed/legacy index entry
-    // (e.g. a pipeline created out-of-band without name/createdAt) must not
-    // crash the entire list with "Cannot read properties of undefined".
-    const dir = sortDir === 'asc' ? 1 : -1;
-    const sorted = [...filtered];
-    sorted.sort((a, b) => {
-      switch (sortKey) {
-        case 'name':
-          return dir * (a.name ?? '').localeCompare(b.name ?? '', undefined, { sensitivity: 'base' });
-        case 'created':
-          return dir * (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
-        case 'status':
-          return dir * (STATUS_KEYS.indexOf(a.status as StatusKey) - STATUS_KEYS.indexOf(b.status as StatusKey));
-        case 'lastRun': {
-          const ra = healthRank(health[a.id]?.state ?? 'unknown');
-          const rb = healthRank(health[b.id]?.state ?? 'unknown');
-          if (ra !== rb) return dir * (ra - rb);
-          // Same verdict — newest run first, regardless of direction. Sorting
-          // ties by run time backwards is never what anybody wanted.
-          const ta = health[a.id]?.lastRun?.startedAt ?? '';
-          const tb = health[b.id]?.lastRun?.startedAt ?? '';
-          return tb.localeCompare(ta);
-        }
-        default:
-          return dir * (a.updatedAt ?? '').localeCompare(b.updatedAt ?? '');
-      }
-    });
-    return sorted;
-  }, [matchedRows, healthFilter, health, sortKey, sortDir]);
-
-  const toggleSort = useCallback((key: SortKey) => {
-    setSortKey((prevKey) => {
-      setSortDir((prevDir) => (prevKey === key ? (prevDir === 'asc' ? 'desc' : 'asc') : NATURAL_DIR[key]));
-      return key;
-    });
-  }, []);
-
-  // Union of tags across the selected rows (for the "Remove tag…" popover).
-  const selectedUnionTags = useMemo(() => {
-    const tagSet = new Set<string>();
-    for (const r of rows) {
-      if (!selected.has(r.id)) continue;
-      for (const t of r.tags) tagSet.add(t);
-    }
-    return Array.from(tagSet).sort((a, b) => a.localeCompare(b));
-  }, [rows, selected]);
-
-  const filteredIds = useMemo(() => visibleRows.map(r => r.id), [visibleRows]);
-
-  // ─── Handlers ────────────────────────────────────────────────────────────
-
-  const clearSelection = useCallback(() => {
-    setSelected(new Set());
-    setAddTagOpen(false);
-    setRemoveTagOpen(false);
-  }, []);
-
-  const handleToggleSelect = (id: string, shiftKey = false) => {
-    const visible = visibleRows;
-    const idx = visible.findIndex(r => r.id === id);
-    // Snapshot the anchor BEFORE we update the ref below — the setSelected
-    // updater runs during commit, by which time `lastClickedIdxRef.current`
-    // would already hold the new idx and the range collapses to a single row.
-    const anchorIdx = lastClickedIdxRef.current;
-    if (idx !== -1) lastClickedIdxRef.current = idx;
-    setSelected(prev => {
-      const next = new Set(prev);
-      const turnOn = !next.has(id);
-      // Shift-click range: extend from anchorIdx → idx.
-      if (shiftKey && anchorIdx != null && idx !== -1) {
-        const lo = Math.min(anchorIdx, idx);
-        const hi = Math.max(anchorIdx, idx);
-        for (let i = lo; i <= hi; i++) {
-          const r = visible[i];
-          if (!r) continue;
-          if (turnOn) next.add(r.id);
-          else next.delete(r.id);
-        }
-      } else if (turnOn) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      return next;
-    });
-  };
-
-  const handleSelectAllFiltered = useCallback(() => {
-    setSelected(new Set(filteredIds));
-  }, [filteredIds]);
-
-  // Header "select-all-visible" checkbox — toggles all visible rows. If every
-  // visible row is already selected, this acts as "deselect all visible".
-  const allVisibleSelected =
-    visibleRows.length > 0 && visibleRows.every(r => selected.has(r.id));
-  const someVisibleSelected =
-    !allVisibleSelected && visibleRows.some(r => selected.has(r.id));
-
-  const handleHeaderToggleAll = () => {
-    setSelected(prev => {
-      const next = new Set(prev);
-      if (allVisibleSelected) {
-        for (const r of visibleRows) next.delete(r.id);
-      } else {
-        for (const r of visibleRows) next.add(r.id);
-      }
-      return next;
-    });
-    // Selecting via header re-arms `selectionMode` so the checkboxes stay
-    // visible on every card.
-    if (!selectionMode) setSelectionMode(true);
-  };
-
+  // ── Create flows ─────────────────────────────────────────────────────────
   const handleCreate = async (name: string) => {
-    const def = await createPipeline({ name, createdBy: userId });
     setNewModalOpen(false);
-    navigate(`/pipelines/${def.id}`);
-  };
-
-  // "Try the demo pipeline" is a CREATE, and it carried the SAME optimistic-lock
-  // bug `handleSelectTemplate` was fixed for below — plus two more.
-  //
-  //   1. `createDemoPipeline` calls the LOCAL `savePipeline` on its way out
-  //      (persistence/pipelineStorage.ts:455), and that mutates `def.version`
-  //      0 -> 1. The remote save then forwards `expectedVersion: 1` for a row
-  //      the server has never seen (version 0) and is correctly refused with a
-  //      409. So the demo pipeline was NEVER persisted for anyone.
-  //   2. The rejection was unhandled — `void savePipeline(def).then(...)` with
-  //      no `.catch` — so it surfaced as an uncaught "pipeline modified by
-  //      another writer (current version 0)" page error.
-  //   3. It navigated to the editor regardless, which is exactly the "a failed
-  //      create renders as ✓ Saved" behaviour the template path already fixed.
-  //
-  // Verified in the browser from an empty workspace: 409 on the PUT, uncaught
-  // page error, editor opened anyway, and the pipeline gone after a reload.
-  const handleSpawnDemo = async () => {
-    const def: PipelineDefinition = { ...createDemoPipeline(userId), version: 0 };
     try {
-      await savePipeline(def);
+      const def = await createPipeline({ name, createdBy: userId, origin: { kind: 'blank' } });
+      catalog.refresh();
+      navigate(`/pipelines/${def.id}`);
     } catch (err) {
-      toast(`Could not create the demo pipeline: ${(err as Error).message}`, { type: 'error' });
-      return;
+      toast(`Could not create "${name}": ${(err as Error).message}`, { type: 'error' });
     }
-    void refresh();
-    navigate(`/pipelines/${def.id}`);
   };
 
   const handleSelectTemplate = async (template: PipelineTemplate) => {
-    // Spawning from a template is a CREATE, not an update. `savePipeline`
-    // forwards `def.version` as the `expectedVersion` optimistic lock, and the
-    // server reports a not-yet-stored pipeline as version 0 — so the create
-    // must declare version 0 ("no stored row yet"). Templates ship version 1
-    // as *template* metadata; carrying that onto a brand-new pipeline asserts
-    // a stored row that does not exist and the server correctly 409s.
-    // `createPipeline` and `duplicatePipeline` already use 0 for the same
-    // reason; this was the one spawn site that didn't.
-    const def: PipelineDefinition = { ...template.build(userId), version: 0 };
+    // A create, not an update: `savePipeline` forwards `def.version` as the
+    // optimistic lock and the server reports a not-yet-stored pipeline as
+    // version 0, so the create must say 0. Templates ship version 1 as
+    // template metadata.
+    const def: PipelineDefinition = {
+      ...template.build(userId),
+      version: 0,
+      origin: { kind: 'template', templateId: template.id },
+    };
     setTemplatesModalOpen(false);
     try {
       await savePipeline(def);
     } catch (err) {
-      // Never navigate to an editor for a pipeline the server refused — that
-      // is what made a failed create render as "✓ Saved".
+      // Never open an editor for a pipeline the server refused.
       toast(`Could not create "${def.name}": ${(err as Error).message}`, { type: 'error' });
       return;
     }
-    void refresh();
+    catalog.refresh();
     navigate(`/pipelines/${def.id}`);
   };
 
-  const handleOpen = (id: string) => navigate(`/pipelines/${id}`);
-
-  const handleRun = async (row: PipelineRow) => {
-    if (row.status !== 'published') {
-      toast('Run requires published state', { type: 'warning' });
-      return;
-    }
-    if (isTriggering) return;
-    // Dispatch a manual trigger with empty payload via Agent 1's hook, then
-    // route to the editor so the user sees the live execution. On failure we
-    // still navigate so they can inspect/retry from the editor surface.
+  const handleImportFile = async (file: File | undefined) => {
+    if (!file) return;
     try {
-      const runId = await triggerRun(row.id, {});
-      if (runId) {
-        toast(`Run started for "${row.name}"`, { type: 'success' });
-      } else {
-        toast('Could not start run', { type: 'error' });
-      }
+      const def: PipelineDefinition = { ...importPipelineJSON(await file.text()), version: 0, origin: { kind: 'import' } };
+      await savePipeline(def);
+      catalog.refresh();
+      setParam('current', def.id);
+      toast(`Imported "${def.name}"`, { type: 'success' });
     } catch (err) {
-      toast(`Run failed: ${(err as Error).message}`, { type: 'error' });
+      toast(`Import failed: ${(err as Error).message}`, { type: 'error' });
     } finally {
-      navigate(`/pipelines/${row.id}`);
+      if (importInputRef.current) importInputRef.current.value = '';
     }
   };
 
-  /**
-   * Publish one pipeline from its row.
-   *
-   * The failure this exists to make legible: `publishPipeline` refuses a
-   * definition that does not validate, and until now the only publish path
-   * from this page was the bulk bar, which reported that as a bare count
-   * ("blocked 1 with validation errors") with no way to see which rule broke.
-   * A single-row publish can name the pipeline and point at the editor, which
-   * is the only place the errors are actually shown.
-   */
-  const handlePublishOne = async (row: PipelineRow) => {
+  // ── Row actions ──────────────────────────────────────────────────────────
+  const handleOpen = useCallback((entry: PipelinesListEntry) => navigate(`/pipelines/${entry.id}`), [navigate]);
+
+  const handleRun = useCallback(
+    async (entry: PipelinesListEntry) => {
+      if (entry.status !== 'published') {
+        toast('Run requires published state', { type: 'warning' });
+        return;
+      }
+      if (isTriggering) return;
+      try {
+        const runId = await triggerRun(entry.id, {});
+        if (runId) {
+          toast(`Run started for "${entry.name}"`, { type: 'success' });
+          navigate(`/pipelines/${entry.id}/runs/${runId}`);
+        } else {
+          toast('Could not start run', { type: 'error' });
+        }
+      } catch (err) {
+        toast(`Run failed: ${(err as Error).message}`, { type: 'error' });
+      }
+    },
+    [isTriggering, navigate, toast, triggerRun],
+  );
+
+  const handleViewRun = useCallback(
+    (entry: PipelinesListEntry, runId: string) => navigate(`/pipelines/${entry.id}/runs/${runId}`),
+    [navigate],
+  );
+
+  const handlePublish = async (entry: PipelinesListEntry) => {
     try {
-      const res = await publishPipeline(row.id);
+      const res = await publishPipeline(entry.id);
       if (res) {
-        void refresh();
-        toast(`Published "${row.name}" — it can run now`, { type: 'success' });
+        catalog.refresh();
+        toast(`Published "${entry.name}" — it can run now`, { type: 'success' });
       } else {
-        toast(`Could not publish "${row.name}"`, { type: 'error' });
+        toast(`Could not publish "${entry.name}"`, { type: 'error' });
       }
     } catch (err) {
       if (err instanceof PublishBlockedError) {
-        toast(
-          `"${row.name}" has validation errors and cannot be published. Opening the editor…`,
-          { type: 'warning' },
-        );
-        navigate(`/pipelines/${row.id}`);
+        // The editor is the only place the validation errors are shown.
+        toast(`"${entry.name}" has validation errors and cannot be published. Opening the editor…`, { type: 'warning' });
+        navigate(`/pipelines/${entry.id}`);
         return;
       }
-      toast(
-        `Publish failed: ${err instanceof Error ? err.message : String(err)}`,
-        { type: 'error' },
-      );
+      toast(`Publish failed: ${err instanceof Error ? err.message : String(err)}`, { type: 'error' });
     }
   };
 
-  /** Archive/unarchive a single row — the toggle the bulk bar already had. */
-  const handleArchiveOne = async (row: PipelineRow) => {
-    const def = await loadPipeline(row.id);
+  const handleArchiveToggle = async (entry: PipelinesListEntry) => {
+    const def = await loadPipeline(entry.id);
     if (!def) {
-      toast(`Could not load "${row.name}"`, { type: 'error' });
+      toast(`Could not load "${entry.name}"`, { type: 'error' });
       return;
     }
     const wasArchived = def.status === 'archived';
     def.status = wasArchived ? 'draft' : 'archived';
-    await savePipeline(def);
-    void refresh();
-    toast(
-      wasArchived ? `Unarchived "${row.name}"` : `Archived "${row.name}"`,
-      { type: 'success' },
-    );
-  };
-
-  const handleDuplicate = (id: string) => {
-    const clone = duplicatePipeline(id);
-    if (clone) {
-      void savePipeline(clone).then(() => refresh());
-      toast(`Duplicated as "${clone.name}"`, { type: 'success' });
+    try {
+      await savePipeline(def);
+      catalog.refresh();
+      toast(wasArchived ? `Unarchived "${entry.name}"` : `Archived "${entry.name}"`, { type: 'success' });
+    } catch (err) {
+      toast(`Could not ${wasArchived ? 'unarchive' : 'archive'} "${entry.name}": ${(err as Error).message}`, { type: 'error' });
     }
   };
 
-  const handleExport = (row: PipelineRow) => {
-    const json = exportPipelineJSON(row.id);
+  const handleDuplicate = async (entry: PipelinesListEntry) => {
+    // `duplicatePipeline` reads the local cache; `loadPipeline` warms it from
+    // the server first, so a row that only ever came through the catalog
+    // read can still be cloned.
+    if (!(await loadPipeline(entry.id))) {
+      toast(`Could not load "${entry.name}"`, { type: 'error' });
+      return;
+    }
+    const clone = duplicatePipeline(entry.id);
+    if (!clone) {
+      toast(`Could not duplicate "${entry.name}"`, { type: 'error' });
+      return;
+    }
+    try {
+      await savePipeline(clone);
+      catalog.refresh();
+      setParam('current', clone.id);
+      toast(`Duplicated as "${clone.name}"`, { type: 'success' });
+    } catch (err) {
+      toast(`Could not duplicate "${entry.name}": ${(err as Error).message}`, { type: 'error' });
+    }
+  };
+
+  const handleRename = async (name: string) => {
+    const id = renameId;
+    setRenameId(null);
+    if (!id) return;
+    const def = await loadPipeline(id);
+    if (!def) {
+      toast('Could not load the pipeline', { type: 'error' });
+      return;
+    }
+    const previous = def.name;
+    def.name = name;
+    try {
+      await savePipeline(def);
+      catalog.refresh();
+      toast(`Renamed "${previous}" to "${name}"`, { type: 'success' });
+    } catch (err) {
+      toast(`Could not rename "${previous}": ${(err as Error).message}`, { type: 'error' });
+    }
+  };
+
+  const handleExport = async (entry: PipelinesListEntry) => {
+    if (!(await loadPipeline(entry.id))) {
+      toast('Export failed', { type: 'error' });
+      return;
+    }
+    const json = exportPipelineJSON(entry.id);
     if (!json) {
       toast('Export failed', { type: 'error' });
       return;
     }
-    downloadJSON(`${slugify(row.name)}.pipeline.json`, json);
+    downloadJSON(`${slugify(entry.name)}.pipeline.json`, json);
   };
 
   const handleDeleteConfirm = async () => {
     if (!deleteId) return;
-    // `deletePipeline` removes the local copy FIRST and then calls the server.
-    // Without this catch a server failure was an unhandled rejection: the modal
-    // stayed open, nothing was said, and the pipeline was gone from this
-    // browser while still alive on the server — so it reappeared at the next
-    // refresh with no explanation. Refreshing on the way out is what makes the
-    // list tell the truth either way.
+    // `deletePipeline` removes the local copy first and then calls the
+    // server; refreshing either way keeps the list honest.
     try {
       await deletePipeline(deleteId);
       toast('Pipeline deleted', { type: 'success' });
@@ -1006,589 +491,242 @@ export default function PipelinesPage() {
       toast(`Could not delete the pipeline: ${(err as Error).message}`, { type: 'error' });
     } finally {
       setDeleteId(null);
-      void refresh();
+      catalog.refresh();
     }
   };
 
-  const deleteRow = deleteId ? rows.find(r => r.id === deleteId) : null;
-
-  // ─── Bulk action handlers ────────────────────────────────────────────────
-
-  const handleBulkExport = () => {
-    // N staggered downloads (100ms apart) to dodge browser download throttling.
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    ids.forEach((id, i) => {
-      window.setTimeout(() => {
-        const row = rows.find(r => r.id === id);
-        const json = exportPipelineJSON(id);
-        if (!row || !json) return;
-        downloadJSON(
-          `${slugify(row.name)}-${todayStamp()}.pipeline.json`,
-          json,
-        );
-      }, i * 100);
-    });
-    toast(`Exported ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
-  };
-
-  const handleBulkAddTagSubmit = async (tag: string) => {
-    const ids = Array.from(selected);
-    for (const id of ids) {
-      const def = await loadPipeline(id);
-      if (!def) continue;
-      const current = def.tags ?? [];
-      if (current.includes(tag)) continue;
-      def.tags = [...current, tag];
-      await savePipeline(def);
-    }
-    setAddTagOpen(false);
-    void refresh();
-    toast(`Added tag "${tag}" to ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
-  };
-
-  const handleBulkRemoveTagSubmit = async (tag: string) => {
-    const ids = Array.from(selected);
-    for (const id of ids) {
-      const def = await loadPipeline(id);
-      if (!def) continue;
-      const current = def.tags ?? [];
-      if (!current.includes(tag)) continue;
-      def.tags = current.filter(t => t !== tag);
-      await savePipeline(def);
-    }
-    void refresh();
-    toast(`Removed tag "${tag}" from ${ids.length} pipeline${ids.length === 1 ? '' : 's'}`, { type: 'success' });
-  };
-
-  const handleBulkDeleteConfirm = async () => {
-    const ids = Array.from(selected);
-    // One failure used to abort the loop, leaving some deleted and some not,
-    // with no toast at all. Each is attempted and the count reported is the one
-    // that actually happened.
-    const failed: string[] = [];
-    for (const id of ids) {
-      try {
-        await deletePipeline(id);
-      } catch {
-        failed.push(id);
-      }
-    }
-    setBulkDeleteOpen(false);
-    clearSelection();
-    void refresh();
-    const deleted = ids.length - failed.length;
-    if (failed.length === 0) {
-      toast(`Deleted ${deleted} pipeline${deleted === 1 ? '' : 's'}`, { type: 'success' });
-    } else if (deleted === 0) {
-      toast(`Could not delete ${failed.length} pipeline${failed.length === 1 ? '' : 's'}`, { type: 'error' });
-    } else {
-      toast(`Deleted ${deleted} of ${ids.length}; ${failed.length} could not be deleted`, { type: 'error' });
-    }
-  };
-
-  // ─── New bulk actions: publish / archive / export-as-JSON / delete ─────────
-  //
-  // publish/archive are optimistic (easy to undo). delete opens a modal.
-
-  const handleBulkPublish = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    let publishedCount = 0;
-    let skippedCount = 0;
-    let blockedCount = 0;
-    for (const id of ids) {
-      const def = await loadPipeline(id);
-      if (!def) continue;
-      if (def.status === 'published') {
-        skippedCount += 1;
-        continue;
-      }
-      try {
-        const res = await publishPipeline(id);
-        if (res) publishedCount += 1;
-      } catch (err) {
-        // Validation errors block publish here exactly as they do in the
-        // editor — an empty-prompt pipeline must not go live via bulk publish.
-        if (err instanceof PublishBlockedError) {
-          blockedCount += 1;
-          continue;
-        }
-        throw err;
-      }
-    }
-    void refresh();
-    const parts = [`Published ${publishedCount}`];
-    if (skippedCount > 0) parts.push(`skipped ${skippedCount} already published`);
-    if (blockedCount > 0) {
-      parts.push(`blocked ${blockedCount} with validation errors`);
-    }
-    toast(parts.join('; '), { type: blockedCount > 0 ? 'warning' : 'success' });
-  };
-
-  const handleBulkArchive = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    let archivedCount = 0;
-    let unarchivedCount = 0;
-    for (const id of ids) {
-      const def = await loadPipeline(id);
-      if (!def) continue;
-      const wasArchived = def.status === 'archived';
-      if (wasArchived) {
-        def.status = 'draft';
-        unarchivedCount += 1;
-      } else {
-        def.status = 'archived';
-        archivedCount += 1;
-      }
-      await savePipeline(def);
-    }
-    void refresh();
-    const parts: string[] = [];
-    if (archivedCount > 0) parts.push(`Archived ${archivedCount}`);
-    if (unarchivedCount > 0) parts.push(`Unarchived ${unarchivedCount}`);
-    toast(parts.join(' · ') || 'No pipelines changed', { type: 'success' });
-  };
-
-  const handleBulkExportAsJSON = async () => {
-    const ids = Array.from(selected);
-    if (ids.length === 0) return;
-    const defs: PipelineDefinition[] = [];
-    for (const id of ids) {
-      const def = await loadPipeline(id);
-      if (def) defs.push(def);
-    }
-    if (defs.length === 0) {
-      toast('Export failed', { type: 'error' });
-      return;
-    }
-    const ts = new Date().toISOString().replace(/[:.]/g, '-');
-    downloadJSON(`pipelines-${ts}.json`, JSON.stringify(defs, null, 2));
-    toast(
-      `Exported ${defs.length} pipeline${defs.length === 1 ? '' : 's'}`,
-      { type: 'success' },
-    );
-  };
-
-  // ─── Keyboard shortcuts ──────────────────────────────────────────────────
-  //
-  // Escape         → clear selection + exit selection mode (if no popovers/modals open)
-  // Cmd/Ctrl+A     → select all filtered rows (only when selectionMode is on)
-  // Delete/Backspace → open bulk delete modal (when selected.size > 0)
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // Don't hijack keys while typing in inputs / textareas / contenteditable.
-      const target = e.target as HTMLElement | null;
-      if (target) {
-        const tag = target.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
-          return;
-        }
-      }
-
-      if (e.key === 'Escape') {
-        // Escape clears selection. Let any open modal handle its own Escape
-        // first; if we got here the card isn't focused inside a modal.
-        if (selected.size > 0 || selectionMode || addTagOpen || removeTagOpen) {
-          setAddTagOpen(false);
-          setRemoveTagOpen(false);
-          clearSelection();
-          setSelectionMode(false);
-        }
-        return;
-      }
-
-      const isMod = e.metaKey || e.ctrlKey;
-      if (isMod && (e.key === 'a' || e.key === 'A')) {
-        if (selectionMode) {
-          e.preventDefault();
-          handleSelectAllFiltered();
-        }
-        return;
-      }
-
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selected.size > 0) {
-        // Avoid stealing Backspace while a modal is open (the modal owns it).
-        if (!bulkDeleteOpen && !deleteId && !newModalOpen && !templatesModalOpen) {
-          e.preventDefault();
-          setBulkDeleteOpen(true);
-        }
-      }
-    };
-
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [
-    selected, selectionMode, addTagOpen, removeTagOpen,
-    bulkDeleteOpen, deleteId, newModalOpen, templatesModalOpen,
-    clearSelection, handleSelectAllFiltered,
-  ]);
-
-  // ─── Render ──────────────────────────────────────────────────────────────
-
-  const hasAnyPipelines = rows.length > 0;
-  const anySelected = selected.size > 0;
-  const filtersActive =
-    search.trim() !== '' || triggerFilter !== 'all' || healthFilter != null || statusExplicit;
-
-  const sortProps = (key: SortKey, testId: string) => ({
-    sortable: true,
-    sortDirection: sortKey === key ? sortDir : null,
-    'aria-sort': (sortKey === key
-      ? sortDir === 'asc' ? 'ascending' : 'descending'
-      : 'none') as 'ascending' | 'descending' | 'none',
-    'data-testid': testId,
-    tabIndex: 0,
-    onClick: () => toggleSort(key),
-    onKeyDown: (e: React.KeyboardEvent<HTMLTableCellElement>) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        toggleSort(key);
-      }
+  // ── Menus ────────────────────────────────────────────────────────────────
+  const headerMenu: DropdownMenuSection[] = [
+    {
+      items: [
+        { label: 'Metrics', onSelect: () => navigate('/pipelines/metrics') },
+        { label: 'Dead letters', onSelect: () => navigate('/pipelines/dlq') },
+        { label: 'All runs', onSelect: () => navigate('/pipelines/runs') },
+      ],
     },
-  });
+    { items: [{ label: 'Import JSON', onSelect: () => importInputRef.current?.click() }] },
+  ];
 
-  return (
-    <div data-testid="pipelines-page" className="flex h-full flex-col overflow-hidden">
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8">
-        <PageHeader
-          title="Pipelines"
-          description="Every pipeline in this workspace, and how its last run went."
-          className="mb-4"
-          actions={
-            <Inline gap="sm" align="center">
-              <Button data-testid="metrics-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/metrics')}>
-                Metrics
-              </Button>
-              {/*
-                `/pipelines/dlq` is a real route with a fully-wired inspector
-                behind it, and this is the only link to it anywhere in the app.
-                Without it the dead-letter queue is reachable by typing a URL.
-              */}
-              <Button data-testid="dlq-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/dlq')}>
-                Dead letters
-              </Button>
-              <Button data-testid="all-runs-btn" variant="secondary" size="sm" onClick={() => navigate('/pipelines/runs')}>
-                All runs
-              </Button>
-              <Button data-testid="templates-btn" variant="secondary" size="sm" onClick={() => setTemplatesModalOpen(true)}>
-                Templates
-              </Button>
-              <Button data-testid="new-pipeline-btn" variant="primary" size="sm" onClick={() => setNewModalOpen(true)}>
-                <span className="text-base leading-none">+</span>
-                New Pipeline
-              </Button>
-            </Inline>
-          }
-        />
+  const rowMenu = useCallback(
+    (entry: PipelinesListEntry): DropdownMenuSection[] => {
+      const source = byId.get(entry.id);
+      const readOnly = !!source?.readOnly;
+      const isDraft = entry.status === 'draft';
+      const sections: DropdownMenuSection[] = [
+        {
+          items: [
+            { label: 'Open', onSelect: () => handleOpen(entry) },
+            {
+              label: 'Run',
+              // The menu has no disabled state; an unpublished row's Run says
+              // why here and `handleRun` refuses with the same reason.
+              description: entry.status !== 'published' ? 'Publish first' : undefined,
+              onSelect: () => void handleRun(entry),
+            },
+          ],
+        },
+        {
+          items: [
+            { label: 'Duplicate', onSelect: () => void handleDuplicate(entry) },
+            { label: 'Export JSON', onSelect: () => void handleExport(entry) },
+          ],
+        },
+      ];
+      // A platform-owned pipeline has no stored row to rename, publish,
+      // archive or delete — the server answers 404/403 — so those are not
+      // offered rather than offered and refused.
+      if (!readOnly) {
+        sections[1].items.unshift({ label: 'Rename…', onSelect: () => setRenameId(entry.id) });
+        const lifecycle: DropdownMenuSection = { items: [] };
+        if (isDraft) lifecycle.items.push({ label: 'Publish', onSelect: () => void handlePublish(entry) });
+        lifecycle.items.push({
+          label: entry.status === 'archived' ? 'Unarchive' : 'Archive',
+          onSelect: () => void handleArchiveToggle(entry),
+        });
+        lifecycle.items.push({ label: 'Delete', danger: true, onSelect: () => setDeleteId(entry.id) });
+        sections.push(lifecycle);
+      }
+      return sections;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers close over stable refs; byId is the only input that changes
+    [byId, handleOpen, handleRun],
+  );
 
-        {/* Load failure — rendered and retryable, never a PAGEERROR. */}
-        {loadError && (
-          <Banner
-            variant="error"
-            title="Couldn't load pipelines"
-            data-testid="pipelines-load-error"
-            className="mb-3"
+  // ── Filter popover body ──────────────────────────────────────────────────
+  const filters = (
+    <Stack gap="md" data-testid="pipelines-filters">
+      <Stack gap="xs">
+        <SectionLabel as="div">Status</SectionLabel>
+        <Inline gap="xs" wrap>
+          {STATUS_KEYS.map((k) => (
+            <FilterChip
+              key={k}
+              size="sm"
+              active={statusFilter.size === 0 || statusFilter.has(k)}
+              data-testid={`pipelines-filter-status-${k}`}
+              onClick={() => toggleStatus(k)}
+            >
+              {STATUS_LABEL[k]}
+            </FilterChip>
+          ))}
+        </Inline>
+      </Stack>
+      <Stack gap="xs">
+        <SectionLabel as="div">Kind</SectionLabel>
+        <Inline gap="xs" wrap>
+          {PIPELINE_KIND_ORDER.map((k) => (
+            <FilterChip
+              key={k}
+              size="sm"
+              active={kindFilter.has(k)}
+              data-testid={`pipelines-filter-kind-${k}`}
+              onClick={() => toggleInCsv('kind', kindFilter, k)}
+            >
+              {KIND_LABEL[k]}
+            </FilterChip>
+          ))}
+        </Inline>
+      </Stack>
+      <Stack gap="xs">
+        <SectionLabel as="div">Origin</SectionLabel>
+        <Inline gap="xs" wrap>
+          {ORIGIN_KINDS.map((k) => (
+            <FilterChip
+              key={k}
+              size="sm"
+              active={originFilter.has(k)}
+              data-testid={`pipelines-filter-origin-${k}`}
+              onClick={() => toggleInCsv('origin', originFilter, k)}
+            >
+              {ORIGIN_LABEL[k]}
+            </FilterChip>
+          ))}
+        </Inline>
+      </Stack>
+      <Stack gap="xs">
+        <SectionLabel as="div">Runs</SectionLabel>
+        <Inline gap="xs" wrap>
+          <FilterChip
+            size="sm"
+            active={failuresOnly}
+            data-testid="pipelines-filter-failures"
+            onClick={() => setParam('health', failuresOnly ? null : 'failed')}
           >
-            <Inline gap="sm" align="center">
-              <span>{loadError}</span>
-              <Button data-testid="pipelines-load-retry" size="sm" variant="secondary" onClick={() => void refresh()}>
-                Retry
-              </Button>
-            </Inline>
-          </Banner>
-        )}
+            Has failures
+          </FilterChip>
+        </Inline>
+      </Stack>
+    </Stack>
+  );
 
-        {/*
-          Say out loud when the last-run column is incomplete. The run-history
-          probe is capped (see usePipelineHealth) and a 429 can cut it shorter
-          still; a column of "—" that does not explain itself reads as "these
-          pipelines never ran", which is the opposite of the truth.
-        */}
-        {hasAnyPipelines && !healthLoading && (healthDegraded || healthTruncated) && (
-          <Banner variant="info" data-testid="pipelines-health-partial" className="mb-3">
-            {healthDegraded
-              ? 'Hit the API rate limit while loading run history — some rows show a cached or unknown last run.'
-              : `Last-run status is loaded for the ${MAX_PROBED} most recently edited matches; the rest show “—”. Narrow the list with search or a filter to cover the ones you care about.`}
-          </Banner>
-        )}
+  const renameEntry = renameId ? byId.get(renameId) : undefined;
+  const deleteEntry = deleteId ? byId.get(deleteId) : undefined;
+  const currentEntry = currentId ? byId.get(currentId) : undefined;
 
-        {hasAnyPipelines && (
-          <div className="mb-3 flex flex-col gap-2">
-            <Inline gap="sm" align="center" className="min-w-0">
-              {/* ui-components' primitive, not a native input. It already
-                  owns the indeterminate property (which is a DOM property, not
-                  an attribute, so it cannot be set from JSX) and paints with
-                  `accent-primary`. The hand-rolled version this replaces
-                  styled itself `accent-[var(--color-accent-solid)]` — a token
-                  that is defined nowhere, so the colour silently fell back to
-                  the browser default. */}
-              <Checkbox
-                data-testid="pipeline-select-all"
-                aria-label="Select all visible pipelines"
-                checked={allVisibleSelected}
-                indeterminate={someVisibleSelected}
-                onChange={handleHeaderToggleAll}
-              />
-              {/* `data-testid` lands on the <input> itself, so the e2e
-                  helpers that type into `pipeline-search` still work. */}
-              <SearchInput
-                value={search}
-                onChange={setSearch}
-                placeholder="Search pipelines"
-                aria-label="Search pipelines by name or tag"
-                className="w-64"
-                data-testid="pipeline-search"
-              />
-              <SectionLabel data-testid="pipelines-count">
-                {visibleRows.length === rows.length
-                  ? `${rows.length} pipeline${rows.length === 1 ? '' : 's'}`
-                  : `${visibleRows.length} of ${rows.length}`}
-              </SectionLabel>
-              <div className="ml-auto flex items-center gap-2">
-                <DropdownMenu
-                  trigger={<span className="text-xs">{TRIGGER_LABEL[triggerFilter]}</span>}
-                  triggerLabel="Filter by trigger"
-                  align="end"
-                  data-testid="trigger-filter"
-                  sections={[{
-                    items: (Object.keys(TRIGGER_LABEL) as TriggerFilter[]).map((t) => ({
-                      label: TRIGGER_LABEL[t],
-                      active: triggerFilter === t,
-                      onSelect: () => setTriggerFilter(t),
-                    })),
-                  }]}
-                />
-                <DropdownMenu
-                  trigger={<span className="text-xs">Sort: {SORT_LABEL[sortKey]}</span>}
-                  triggerLabel="Sort pipelines"
-                  align="end"
-                  data-testid="sort-key"
-                  sections={[{
-                    items: (Object.keys(SORT_LABEL) as SortKey[]).map((k) => ({
-                      label: SORT_LABEL[k],
-                      active: sortKey === k,
-                      onSelect: () => { setSortKey(k); setSortDir(NATURAL_DIR[k]); },
-                    })),
-                  }]}
-                />
-              </div>
-            </Inline>
+  // WS-E's docked composer, the list's last row. A created draft refreshes
+  // the catalog and becomes the current row; a "Create and run" opens the run.
+  const composer = pipelinesComposerSlot ?? (
+    <PipelinesComposerDock
+      idToken={idToken}
+      currentPipeline={currentEntry ? { id: currentEntry.id, name: currentEntry.name } : null}
+      onOpenPipeline={(pipelineId) => navigate(`/pipelines/${pipelineId}`)}
+      onOpenRun={(pipelineId, runId) => navigate(`/pipelines/${pipelineId}/runs/${runId}`)}
+      onCreated={(result) => {
+        catalog.refresh();
+        setParam('current', result.pipeline.id);
+      }}
+      onOpenTemplates={() => setTemplatesModalOpen(true)}
+      onStartBlank={() => setNewModalOpen(true)}
+    />
+  );
 
-            <Inline gap="xs" align="center" className="min-w-0">
-              <SectionLabel>Status</SectionLabel>
-              <div role="group" aria-label="Filter by pipeline status" className="flex gap-1.5">
-                {STATUS_KEYS.map((s) => {
-                  const active = statusExplicit
-                    ? statusFilter.has(s)
-                    : (DEFAULT_STATUS_KEYS as readonly StatusKey[]).includes(s);
-                  return (
-                    <FilterChip
-                      key={s}
-                      active={active}
-                      data-testid={`status-chip-${s}`}
-                      onClick={() => toggleStatusKey(s)}
-                    >
-                      {STATUS_LABEL[s]}
-                    </FilterChip>
-                  );
-                })}
-              </div>
-              <span className="mx-1 text-text-tertiary" aria-hidden>·</span>
-              <SectionLabel>Last run</SectionLabel>
-              <div role="group" aria-label="Filter by last run outcome" className="flex gap-1.5">
-                {HEALTH_KEYS.map((h) => (
-                  <FilterChip
-                    key={h}
-                    active={healthFilter?.has(h) ?? false}
-                    dot={h === 'failed' || h === 'attention'}
-                    color={h === 'failed' ? toneVar('danger') : h === 'attention' ? toneVar('warning') : undefined}
-                    data-testid={`health-chip-${h}`}
-                    onClick={() => toggleHealthKey(h)}
-                  >
-                    {HEALTH_LABEL[h]}
-                  </FilterChip>
-                ))}
-              </div>
-              {filtersActive && (
-                <Button data-testid="clear-filters" size="sm" variant="ghost" onClick={clearAllFilters}>
-                  Clear filters
-                </Button>
-              )}
-            </Inline>
-          </div>
-        )}
+  // The shell only gives its content a MIN height (`min-h-[calc(100vh-var(--app-shell-chrome-h))]`),
+  // so a page grows with its rows. This page is the height of the viewport
+  // minus the shell's chrome instead: the list body scrolls inside and the
+  // docked composer stays the last visible row, as in the mockup.
+  return (
+    <div
+      data-testid="pipelines-page"
+      className="flex h-[calc(100dvh-var(--app-shell-chrome-h))] min-h-0 flex-col overflow-hidden px-4 pb-4 pt-2"
+    >
+      <PipelinesListView
+        entries={listEntries}
+        loading={catalog.loading}
+        error={loadError}
+        onRetry={catalog.refresh}
+        query={query}
+        onQueryChange={(q) => setParam('q', q || null)}
+        groupBy={groupBy}
+        onGroupByChange={(g) => setParam('group', g === 'worktype' ? null : g)}
+        filters={filters}
+        activeFilterCount={activeFilterCount}
+        onClearFilters={clearFilters}
+        count={catalog.entries.length}
+        headerMenu={headerMenu}
+        onTemplates={() => setTemplatesModalOpen(true)}
+        onStartBlank={() => setNewModalOpen(true)}
+        currentId={currentId}
+        onOpen={handleOpen}
+        onRun={handleRun}
+        onViewRun={handleViewRun}
+        rowMenu={rowMenu}
+        storageKey="pipelines-list"
+        footer={composer}
+      />
 
-        {anySelected && (
-          <BulkActionBar
-            count={selected.size}
-            onClear={clearSelection}
-            onExport={handleBulkExport}
-            onExportAsJSON={handleBulkExportAsJSON}
-            onPublish={() => {
-              handleBulkPublish().catch((err) => {
-                toast(
-                  `Bulk publish failed: ${err instanceof Error ? err.message : String(err)}`,
-                  { type: 'error' },
-                );
-              });
-            }}
-            onArchive={handleBulkArchive}
-            onAddTag={() => { setAddTagOpen(v => !v); setRemoveTagOpen(false); }}
-            onRemoveTag={() => { setRemoveTagOpen(v => !v); setAddTagOpen(false); }}
-            onDelete={() => setBulkDeleteOpen(true)}
-            onDeleteWithConfirm={() => setBulkDeleteOpen(true)}
-            addTagOpen={addTagOpen}
-            removeTagOpen={removeTagOpen}
-            onSubmitAddTag={handleBulkAddTagSubmit}
-            onSubmitRemoveTag={handleBulkRemoveTagSubmit}
-            onCloseAddTag={() => setAddTagOpen(false)}
-            onCloseRemoveTag={() => setRemoveTagOpen(false)}
-            unionTags={selectedUnionTags}
-          />
-        )}
+      {/* Import JSON — the header menu's item clicks this. */}
+      <input
+        ref={importInputRef}
+        type="file"
+        accept="application/json,.json"
+        aria-label="Import pipeline JSON"
+        tabIndex={-1}
+        className="hidden"
+        data-testid="pipelines-import-input"
+        onChange={(e) => void handleImportFile(e.target.files?.[0])}
+      />
 
-        {/* ── The list ── */}
-        {!hasAnyPipelines ? (
-          <EmptyState
-            testId="pipelines-empty"
-            icon="🔀"
-            title="No pipelines yet"
-            body="A pipeline is a chain of steps you trigger by hand, on a schedule, or from a document event. Start from a template if you'd rather see one working first."
-            action={
-              // Hand-built rather than EmptyState's `actions` list because
-              // `EmptyStateAction` carries no testid and `empty-state-demo` /
-              // `empty-state-templates` are addressed by the e2e specs.
-              <Inline gap="sm" align="center" justify="center">
-                <Button data-testid="empty-state-new" variant="primary" onClick={() => setNewModalOpen(true)}>
-                  + New Pipeline
-                </Button>
-                <Button data-testid="empty-state-templates" variant="secondary" onClick={() => setTemplatesModalOpen(true)}>
-                  Browse templates
-                </Button>
-                <Button data-testid="empty-state-demo" variant="secondary" onClick={handleSpawnDemo}>
-                  Try the demo pipeline
-                </Button>
-              </Inline>
-            }
-          />
-        ) : visibleRows.length === 0 ? (
-          <EmptyState
-            testId="filtered-empty"
-            title="No pipelines match these filters"
-            body={
-              healthFilter && healthTruncated
-                ? 'Nothing matched — note that last-run status is only loaded for the most recently edited pipelines, so a filter on it can hide rows that were never measured.'
-                : 'Try a shorter search, or clear the filters to see everything.'
-            }
-            actionLabel="Clear filters"
-            onAction={clearAllFilters}
-          />
-        ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <Table data-testid="pipeline-table">
-              <TableHead>
-                <TableRow>
-                  <TableTh className="w-8 py-2">
-                    <VisuallyHidden>Select</VisuallyHidden>
-                  </TableTh>
-                  <TableTh className="py-2" {...sortProps('name', 'pipeline-sort-name')}>Name</TableTh>
-                  <TableTh className="py-2" {...sortProps('status', 'pipeline-sort-status')}>Status</TableTh>
-                  <TableTh className="py-2" {...sortProps('lastRun', 'pipeline-sort-lastrun')}>Last run</TableTh>
-                  <TableTh className="py-2">Trigger</TableTh>
-                  <TableTh className="py-2">Size</TableTh>
-                  <TableTh className="py-2" {...sortProps('updated', 'pipeline-sort-updated')}>Edited</TableTh>
-                  <TableTh className="py-2 text-right">
-                    <VisuallyHidden>Actions</VisuallyHidden>
-                  </TableTh>
-                </TableRow>
-              </TableHead>
-              <TableBody data-testid="pipeline-grid">
-                {visibleRows.map(row => (
-                  <PipelineCard
-                    key={row.id}
-                    row={row}
-                    health={probedSet.has(row.id) || health[row.id] ? health[row.id] : undefined}
-                    onOpen={() => handleOpen(row.id)}
-                    onRun={() => { void handleRun(row); }}
-                    onPublish={() => { void handlePublishOne(row); }}
-                    onDuplicate={() => handleDuplicate(row.id)}
-                    onExport={() => handleExport(row)}
-                    onArchive={() => { void handleArchiveOne(row); }}
-                    onDelete={() => setDeleteId(row.id)}
-                    onViewRuns={() => navigate(`/pipelines/${row.id}/runs`)}
-                    selectionMode={selectionMode}
-                    selected={selected.has(row.id)}
-                    onToggleSelect={(shift) => handleToggleSelect(row.id, shift)}
-                  />
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-        )}
-      </div>
-
-      {/* ── New pipeline modal ── */}
       <NewPipelineModal
         open={newModalOpen}
         onClose={() => setNewModalOpen(false)}
-        onCreate={handleCreate}
+        onCreate={(name) => void handleCreate(name)}
       />
 
-      {/* ── Templates modal ── */}
+      <NewPipelineModal
+        open={!!renameEntry}
+        onClose={() => setRenameId(null)}
+        onCreate={(name) => void handleRename(name)}
+        title="Rename pipeline"
+        submitLabel="Rename"
+        initialName={renameEntry?.name ?? ''}
+        testIdPrefix="rename-pipeline"
+      />
+
       <TemplatesModal
         open={templatesModalOpen}
         onClose={() => setTemplatesModalOpen(false)}
-        onSelect={handleSelectTemplate}
+        onSelect={(t) => void handleSelectTemplate(t)}
       />
 
-      {/* ── Single delete confirmation modal ── */}
       <Modal
-        open={!!deleteId}
+        open={!!deleteEntry}
         onClose={() => setDeleteId(null)}
-        title="Delete pipeline?"
-        maxWidth={400}
+        title="Delete pipeline"
+        maxWidth={440}
         footer={
           <>
             <Button data-testid="delete-pipeline-cancel" variant="secondary" onClick={() => setDeleteId(null)}>
               Cancel
             </Button>
-            <Button data-testid="delete-pipeline-confirm" variant="danger-solid" onClick={handleDeleteConfirm}>
+            <Button data-testid="delete-pipeline-confirm" variant="danger" onClick={() => void handleDeleteConfirm()}>
               Delete
             </Button>
           </>
         }
       >
-        {deleteRow && (
-          <p className="m-0">
-            <strong>&ldquo;{deleteRow.name}&rdquo;</strong> will be permanently removed.
-            Run history will also be lost.
-          </p>
-        )}
-      </Modal>
-
-      {/* ── Bulk delete confirmation modal ── */}
-      <Modal
-        open={bulkDeleteOpen}
-        onClose={() => setBulkDeleteOpen(false)}
-        title={`Delete ${selected.size} pipeline${selected.size === 1 ? '' : 's'}?`}
-        maxWidth={420}
-        backdropTestId="bulk-delete-modal"
-        footer={
-          <>
-            <Button data-testid="bulk-delete-cancel" variant="secondary" onClick={() => setBulkDeleteOpen(false)}>
-              Cancel
-            </Button>
-            <Button data-testid="bulk-delete-confirm" variant="danger-solid" onClick={handleBulkDeleteConfirm}>
-              Delete {selected.size}
-            </Button>
-          </>
-        }
-      >
-        <p className="m-0">
-          <strong>{selected.size} pipeline{selected.size === 1 ? '' : 's'}</strong> will
-          be permanently removed. Run history will also be lost.
+        <p className="text-sm text-text-secondary">
+          Delete <strong className="text-text-primary">{deleteEntry?.name}</strong>? Its run history stays; the definition
+          cannot be recovered.
         </p>
       </Modal>
     </div>

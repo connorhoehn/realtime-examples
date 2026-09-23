@@ -1,9 +1,21 @@
 import { describe, it, expect } from 'vitest';
+import { KIND_WORK_TYPE } from '@connorhoehn/realtime-modules/client';
 import { normaliseDefinition, normaliseDefinitions } from '../normaliseDefinition';
 import type { PipelineDefinition } from '../../../../types/pipeline';
 
+// A definition the way platform-api lists it: the directory metadata (`kind`,
+// `workType`, `route`) is already there, so only the nodes can need repair.
 function def(nodes: unknown[]): PipelineDefinition {
-  return { id: 'p', name: 'p', version: 1, nodes, edges: [] } as unknown as PipelineDefinition;
+  return {
+    id: 'p', name: 'p', version: 1, nodes, edges: [],
+    kind: 'workflow', workType: KIND_WORK_TYPE.workflow, route: [],
+  } as unknown as PipelineDefinition;
+}
+
+/** The same without the metadata — a local-cache or imported definition. */
+function bareDef(nodes: unknown[]): PipelineDefinition {
+  const { kind: _k, workType: _w, route: _r, ...rest } = def(nodes);
+  return rest as PipelineDefinition;
 }
 
 describe('normaliseDefinition', () => {
@@ -36,6 +48,15 @@ describe('normaliseDefinition', () => {
   it('leaves a well-formed node untouched', () => {
     const input = def([{ id: 'l', type: 'llm', position: { x: 0, y: 0 }, data: { type: 'llm', model: 'm' } }]);
     expect(normaliseDefinition(input).nodes[0].data).toEqual({ type: 'llm', model: 'm' });
+  });
+
+  it('infers the directory metadata a definition arrived without', () => {
+    const out = normaliseDefinition(
+      bareDef([{ id: 't', type: 'trigger', position: { x: 0, y: 0 }, data: { type: 'trigger', command: '/doc' } }]),
+    );
+    expect(out.kind).toBe('workflow');
+    expect(out.workType).toBe(KIND_WORK_TYPE.workflow);
+    expect(out.route).toEqual(['/doc']);
   });
 
   it('survives a definition with no nodes array at all', () => {
