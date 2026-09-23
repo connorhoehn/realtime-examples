@@ -1133,6 +1133,22 @@ viewport 1280×577 (a 1280×720 WINDOW) → stage 333×187 with the whole slide 
 reachable while the header, toolbar and a composer with a status line all stay; the next lever would
 be a one-row composer while unfocused and empty.
 
+**One-row idle composer (2026-09-23, ui-components 2.373.0 `feda03b4`, 2.373.1 `b9ab65b8`; host
+`d96a4ed8`).** `RichChatComposer collapseWhenIdle`: empty, caret elsewhere, no status/process/staged
+file/command/notice → one row (mode pill · input · Send, `data-collapsed="true"`). The caret entering the
+INPUT brings back the toolbar, mode row, scope, reference chip, submit lead and `?`; a press on the pill or
+Send does not re-lay the row out mid-click (the pill's click then focuses the input). One re-layout,
+returning rows fade up with opacity/transform only (`composerReveal`, `motion-safe`); the editor element is
+never remounted. On in the deck dock, the page/diagram dock and the chat/DM surface. `EditorShell` puts
+the byline beside the title under 640 px of window height (−20 px). Measured in my own Chrome tab, 1280×720
+WINDOW (577 px viewport), `audit-deck-1790063881` as frank, Documents rail open: idle stage **547×307**
+(dock 52, composer 42) — was 333×187; focused 370×208 (dock 152); composer bottom fixed at 571 in both
+(`ws4-19-stage-idle-1280x577.jpg`, `ws4-20-stage-focused-1280x577.jpg`). Spot checks: page composer 42 →
+124 focused, DM 42 → 138, diagram 42 → 124 (`ws4-21-…`), bottom fixed in each. A status (the Undo offer)
+keeps the full composer by design; its × collapses it. Measurement caveat: the automation tab is
+`visibilityState: hidden`, so rAF/ResizeObserver do not run and `ViewportFillRegion` kept a stale 508 px
+(16 px short) from boot — a `resize` event corrects it; a visible tab gets the observer callbacks.
+
 **Side effect during the audit:** the first build put the chips below the input. Clicking the input
 focused the window, the chips appeared under the pointer and the click ran "Tighten the bullets" as
 connor on slide 1 (`deck-revise` run `683bd4d7…`, 05:31Z). The agent answered "Nothing to change" and

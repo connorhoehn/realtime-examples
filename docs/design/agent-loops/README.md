@@ -1209,6 +1209,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     revision picker; host doc-editor green except the known `ReviewModeIdentity`; `npm run typecheck` clean.
     **Open:** 300 px at a 577 px viewport needs a one-row composer while unfocused; no document-delete route (the
     #48 deleted-deck case is jest-only); the fs blob store's delete is check-then-delete.
+64. Deck loop pass, 2026-09-23 ~06:00–06:45 (hourly; my own Chrome tab at a 1280×720 window; as frank on his
+    `audit-deck-1790063881`, connor for the page doc). **(1) Slide space — pass (≥ 300 px).** Library first:
+    `RichChatComposer collapseWhenIdle` (2.373.0 `feda03b4`) — one row (mode pill · input · Send) while empty and
+    unfocused with no status; toolbar / mode row / scope / chips / Deck actions return when the caret enters the
+    input; pill and Send presses never re-lay out mid-click; fade-up is opacity/transform only; `EditorShell`
+    byline beside the title under 640 px tall (2.373.1 `b9ab65b8`). Host `d96a4ed8` turns it on in the deck,
+    page/diagram and chat/DM composers. Pin procedure: SHA edited in place, grep after install, `shasum`
+    `dist/doc-editor.js` `dcaed664…` equal, `tilt trigger frontend-dev`, curl of the served chunk has the new class.
+    577 px viewport: idle stage **547×307** (was 333×187), focused 370×208, composer bottom fixed at 571
+    (`ws4-19`, `ws4-20`); page 42/124, DM 42/138, diagram 42/124 px idle/focused, bottom fixed in each (`ws4-21`).
+    **(2) NFR #36 — done (platform `2564f12`):** non-head slide lists → `deck-slides-<sha>.json` via `slidesRef`;
+    readers resolve through the store; old rows migrate lazily; the save condition is unchanged; the sweeper opens
+    manifests and deletes nothing if one is unreadable. 40 slides × 1,900-char notes × 20 saves: **290,679 →
+    108,016 B** (jest); live `audit-nfr36-1790143756` (32 slides) 90,307 B. **(3) Drift:** the deck-revise run
+    card for a non-head revision (`0d29ad6a…`, v11) renders its slides through the manifest; the deck-preview
+    skill gained the idle-collapse behavior and storage refs, and its steps 6/7 were out of order.
+    **No run or Send from me:** clicks in the idle inputs were on empty boxes (Run agent disabled); the chips
+    appeared above and were not clicked. Observed, not mine: deck-revise runs wrote v11–v13 on
+    `audit-deck-1790063881` between ~05:38Z and 06:09Z (activity feed "Connor Hoehn's Presentation edit run"),
+    and the #36 subagent's one `git stash`/`pop` briefly stashed the NFR agent's uncommitted platform edits
+    (restored intact, unstaged; it cost one pod restart). Tests: ui-components social 1162 (new
+    `RichChatComposerIdleCollapse` 8), doc-editor 982; host doc-editor + social green except the known
+    `ReviewModeIdentity`; `npm run typecheck` clean. **Open:** NFR #61 — a ~428 KB `.pptx` (40 slides, long notes)
+    exceeds the durable copy's 350 KB and fails 500 instead of 413; an Undo offer keeps the deck composer expanded
+    (by design; × collapses it).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
