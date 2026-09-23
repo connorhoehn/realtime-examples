@@ -2521,6 +2521,17 @@ class DistributedWebSocketServer {
     setupWebSocketServer(): void {
         this.wss = new (WebSocket as any).Server({
             noServer: true,
+            // Only frames of 1 KB and up are compressed: the first frame of a
+            // work-graph subscription is the whole activity view (52-80 KB of
+            // JSON, ~10x smaller deflated); presence, chat and patches stay
+            // raw. No context takeover, so no zlib window is held per socket
+            // between frames (memory stays flat as connections grow).
+            perMessageDeflate: {
+                threshold: 1024,
+                serverNoContextTakeover: true,
+                clientNoContextTakeover: true,
+                zlibDeflateOptions: { level: 1 },
+            },
             handleProtocols: (protocols: any) => {
                 const has = typeof protocols.has === 'function'
                     ? protocols.has('bearer-token-v1')

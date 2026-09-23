@@ -1,5 +1,10 @@
 import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime';
 import type { WorkGraphQueryScope, WorkGraphQueryV2 } from '@connorhoehn/realtime-modules/work-graph';
+import {
+  applyWorkGraphViewPatchV2,
+  type WorkGraphStreamViewV2,
+  type WorkGraphViewPatchV2,
+} from '@connorhoehn/realtime-modules/work-graph';
 import { WorkGraphSchemaUnsupportedError } from './subscriptionService';
 import type {
   AuthenticatedWorkGraphViewer,
@@ -10,6 +15,7 @@ import type {
   WorkGraphLiveSubscription,
   WorkGraphReplayResult,
   WorkGraphReplaySource,
+  WorkGraphViewV2,
 } from './subscriptionService';
 
 type Query = Pick<WorkGraphQueryScope, 'personId' | 'day' | 'timezone'>;
@@ -37,10 +43,14 @@ class PlatformRequestError extends Error {
   }
 }
 
+/**
+ * Only for a decision the platform actually made (`deny`). `unavailable` means
+ * the platform could not decide — that is an outage, sent as a retryable
+ * `reset(source-unavailable)`, never as a revocation.
+ */
 function invalidationReason(
   access: WorkGraphAccessDecision,
 ): Extract<WorkGraphLiveEvent, { kind: 'invalidate' }>['reason'] {
-  if (access.decision === 'unavailable') return 'source-authorization-unavailable';
   if (access.grantState === 'paused') return 'sharing-paused';
   if (access.grantState === 'stopped' || access.grantState === 'missing') return 'sharing-stopped';
   if (access.grantState === 'expired') return 'sharing-expired';
@@ -99,6 +109,18 @@ export class PubSubProjectionChanges implements WorkGraphProjectionChanges {
   }
 }
 
+/** A platform call that has not answered in this long is treated as an outage. */
+const PLATFORM_TIMEOUT_MS = 10_000;
+
+/** The live feed's one-call answer (platform >= 5076f52). */
+interface FeedReplayResponse extends WorkGraphReplayResult {
+  access?: AuthorizationResponse;
+  viewId?: string;
+  baseViewId?: string;
+  view?: WorkGraphViewV2;
+  viewPatch?: WorkGraphViewPatchV2;
+}
+
 function baseUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
@@ -141,6 +163,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
         }),
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(PLATFORM_TIMEOUT_MS),
     });
     if (!response.ok) throw new PlatformRequestError(path, response.status);
     return response.json() as Promise<T>;
@@ -232,59 +255,139 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
     // poll may have read the watermark just before the change it announces.
     let again = false;
 
+    // The view this feed last received from the platform, and its id there:
+    // the next call asks for a patch against it (item 70). Only this feed
+    // holds it; a platform replica that does not know the id answers whole.
+    let heldView: WorkGraphViewV2 | undefined;
+    let heldViewId: string | undefined;
+    // Falls back to authorize + replay against a platform without `feed`.
+    let feedSupported = true;
+    const since = () => new Date(Date.now() - 30 * 60_000).toISOString();
+
+    const stop = (event: WorkGraphLiveEvent): void => {
+      onEvent(event);
+      closed = true;
+    };
+
+    /** Access, then the replay, in one call: the platform's answer carries both. */
+    const pollFeed = async (): Promise<boolean> => {
+      let replay: FeedReplayResponse;
+      try {
+        // Plain post: a 400 here means "no feed support", not an unsupported schema.
+        replay = await this.post<FeedReplayResponse>('replay', {
+          organizationId: scope.organizationId,
+          viewerId: scope.viewerId,
+          query,
+          afterWatermark: watermark,
+          throughWatermark: watermark,
+          since: since(),
+          limit: 1_001,
+          fromPolicyRevision: accepted,
+          ...viewBody(view),
+          feed: 1,
+          ...(heldViewId ? { baseViewId: heldViewId } : {}),
+        });
+      } catch (error) {
+        if (error instanceof PlatformRequestError && error.status === 400) {
+          feedSupported = false;
+          return false;
+        }
+        throw error;
+      }
+      if (closed) return true;
+      const access = replay.access;
+      if (!access) {
+        feedSupported = false;
+        return false;
+      }
+      if (access.decision === 'unavailable') { stop({ kind: 'reset', reason: 'source-unavailable' }); return true; }
+      if (access.decision !== 'allow') { stop({ kind: 'invalidate', reason: invalidationReason(access) }); return true; }
+      if (replay.policyChanged) { stop({ kind: 'invalidate', reason: 'policy-changed' }); return true; }
+      if (!replay.complete) { stop({ kind: 'reset', reason: 'replay-unavailable' }); return true; }
+      if (replay.batches.length === 0) return true;
+      let resolved: WorkGraphViewV2 | undefined;
+      if (view) {
+        if (replay.view) {
+          resolved = replay.view;
+        } else if (replay.viewPatch && heldView && replay.baseViewId === heldViewId) {
+          resolved = (applyWorkGraphViewPatchV2(
+            heldView as unknown as WorkGraphStreamViewV2,
+            replay.viewPatch,
+          ) ?? undefined) as WorkGraphViewV2 | undefined;
+        }
+        if (!resolved) {
+          // A patch this feed cannot apply (it should not happen: the
+          // platform only patches against the id we named). Forget the base
+          // and ask again at the same watermark; that answer is whole.
+          heldView = undefined;
+          heldViewId = undefined;
+          again = true;
+          return true;
+        }
+        heldView = resolved;
+        heldViewId = replay.viewId;
+      }
+      for (const batch of replay.batches) {
+        if (closed) return true;
+        onEvent({ kind: 'delta', batch: resolved ? { ...batch, view: resolved } : batch, access });
+        watermark = batch.watermark;
+        if (typeof batch.policyRevision === 'string') accepted = batch.policyRevision;
+      }
+      return true;
+    };
+
+    /** The two-call path, for a platform that predates `feed`. */
+    const pollLegacy = async (): Promise<void> => {
+      const access = await this.authorize(viewer, query, view);
+      if (closed) return;
+      if (access.decision === 'unavailable') return stop({ kind: 'reset', reason: 'source-unavailable' });
+      if (access.decision !== 'allow') return stop({ kind: 'invalidate', reason: invalidationReason(access) });
+      const moved = access.policyRevision !== accepted;
+      if (!moved && access.watermark <= watermark) return;
+      // Every replay names the revision this feed holds. A new node on the
+      // day changes the revision (it hashes the disclosed set); the platform
+      // advances the feed past it as an ordinary delta, and answers
+      // `policyChanged` for anything else — a permission that moved,
+      // something withdrawn, a grant or source change.
+      const replay = await this.replay(scope, {
+        afterWatermark: watermark,
+        throughWatermark: Math.max(access.watermark, watermark),
+        since: since(),
+        limit: 1_001,
+        fromPolicyRevision: accepted,
+        ...(view ? { view } : {}),
+      });
+      if (closed) return;
+      if (replay.policyChanged) return stop({ kind: 'invalidate', reason: 'policy-changed' });
+      if (!replay.complete) {
+        // Access has not moved, but the platform cannot express this change
+        // as deltas (a removal, expired delta rows, a cursor from before the
+        // local-day watermark packing), so the browser refetches. Calling it
+        // a policy change made clients treat each ordinary update as a
+        // revocation.
+        return stop({ kind: 'reset', reason: 'replay-unavailable' });
+      }
+      for (const batch of replay.batches as StoredWorkGraphDeltaBatch[]) {
+        if (closed) return;
+        onEvent({ kind: 'delta', batch });
+        watermark = batch.watermark;
+        if (typeof batch.policyRevision === 'string') accepted = batch.policyRevision;
+      }
+    };
+
     const poll = async (): Promise<void> => {
       if (closed) return;
       if (polling) { again = true; return; }
       polling = true;
       again = false;
       try {
-        const access = await this.authorize(viewer, query, view);
-        if (closed) return;
-        if (access.decision !== 'allow') {
-          onEvent({ kind: 'invalidate', reason: invalidationReason(access) });
-          closed = true;
-          return;
-        }
-        const moved = access.policyRevision !== accepted;
-        if (!moved && access.watermark <= watermark) return;
-        // Every replay names the revision this feed holds. A new node on the
-        // day changes the revision (it hashes the disclosed set); the platform
-        // advances the feed past it as an ordinary delta, and answers
-        // `policyChanged` for anything else — a permission that moved,
-        // something withdrawn, a grant or source change.
-        const replay = await this.replay(scope, {
-          afterWatermark: watermark,
-          throughWatermark: Math.max(access.watermark, watermark),
-          since: new Date(Date.now() - 30 * 60_000).toISOString(),
-          limit: 1_001,
-          fromPolicyRevision: accepted,
-          ...(view ? { view } : {}),
-        });
-        if (closed) return;
-        if (replay.policyChanged) {
-          onEvent({ kind: 'invalidate', reason: 'policy-changed' });
-          closed = true;
-          return;
-        }
-        if (!replay.complete) {
-          // Access has not moved, but the platform cannot express this change
-          // as deltas (a removal, expired delta rows, a cursor from before the
-          // local-day watermark packing), so the browser refetches. Calling it
-          // a policy change made clients treat each ordinary update as a
-          // revocation.
-          onEvent({ kind: 'reset', reason: 'replay-unavailable' });
-          closed = true;
-          return;
-        }
-        for (const batch of replay.batches as StoredWorkGraphDeltaBatch[]) {
-          if (closed) return;
-          onEvent({ kind: 'delta', batch });
-          watermark = batch.watermark;
-          if (typeof batch.policyRevision === 'string') accepted = batch.policyRevision;
-        }
+        if (!(feedSupported && await pollFeed())) await pollLegacy();
       } catch {
-        if (!closed) onEvent({ kind: 'invalidate', reason: 'source-authorization-unavailable' });
-        closed = true;
+        // 5xx, timeout, refused, a platform that is not up yet: nothing about
+        // access is known, so the browser keeps its graph and refetches with
+        // backoff. Only a decision the platform made (deny, a revision it
+        // refused to advance) is sent as a revocation.
+        if (!closed) stop({ kind: 'reset', reason: 'source-unavailable' });
       } finally {
         polling = false;
         if (again && !closed) void poll();

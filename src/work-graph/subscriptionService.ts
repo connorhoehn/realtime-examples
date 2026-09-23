@@ -128,7 +128,12 @@ export class WorkGraphSchemaUnsupportedError extends Error {
 }
 
 export type WorkGraphLiveEvent =
-  | { kind: 'delta'; batch: StoredWorkGraphDeltaBatch }
+  /**
+   * `access`: the decision the platform produced this batch under (the live
+   * feed's one-call replay, NFR #75). When present it is the pre-delivery
+   * check; without it the batch is re-authorized before it is sent.
+   */
+  | { kind: 'delta'; batch: StoredWorkGraphDeltaBatch; access?: WorkGraphAccessDecision }
   | { kind: 'invalidate'; reason: WorkGraphInvalidationReason }
   /**
    * The feed saw a change it cannot express as deltas (a non-UTC day spans two
@@ -136,7 +141,7 @@ export type WorkGraphLiveEvent =
    * viewer's access is unchanged; the browser only has to fetch a fresh
    * snapshot. Distinct from `invalidate`, which means access itself moved.
    */
-  | { kind: 'reset'; reason: 'gap' | 'replay-unavailable' };
+  | { kind: 'reset'; reason: 'gap' | 'replay-unavailable' | 'source-unavailable' };
 
 export interface WorkGraphLiveSubscription {
   /** Mutations through this watermark are supplied by replay. Later ones are live. */
@@ -356,8 +361,11 @@ function isExpired(expiresAt: string | undefined, now: number): boolean {
   return expiresAt !== undefined && (!Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= now);
 }
 
+/**
+ * For a decision the platform made. `unavailable` (it could not decide) never
+ * gets here: that is an outage, answered with `reset(source-unavailable)`.
+ */
 function denyReason(decision: WorkGraphAccessDecision, now: number): WorkGraphInvalidationReason {
-  if (decision.decision === 'unavailable') return 'source-authorization-unavailable';
   if (decision.grantState === 'paused') return 'sharing-paused';
   if (decision.grantState === 'stopped' || decision.grantState === 'missing') return 'sharing-stopped';
   if (decision.grantState === 'expired' || isExpired(decision.expiresAt, now)) return 'sharing-expired';
@@ -426,8 +434,24 @@ export class WorkGraphSubscriptionService {
       return;
     }
     const query = { personId: frame.personId, day: frame.day, timezone: frame.timezone };
-    const access = await this.options.authorization.authorize(viewer, query);
+    let access: WorkGraphAccessDecision;
+    try {
+      access = await this.options.authorization.authorize(viewer, query);
+    } catch {
+      access = { decision: 'unavailable', grantState: 'missing', policyRevision: 'unavailable' };
+    }
     const now = this.now();
+    if (access.decision === 'unavailable') {
+      // Right after a gateway boot the platform call can fail (not ready,
+      // refused, 5xx). That is not a revocation: the reader keeps its graph
+      // and retries with backoff instead of blanking the panel.
+      await this.options.transport.send(clientId, {
+        type: 'work-graph',
+        action: 'stream',
+        payload: { kind: 'reset-required', subscriptionGeneration: frame.subscriptionGeneration, reason: 'source-unavailable' },
+      });
+      return;
+    }
     if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
       await this.sendInvalidation(clientId, frame.subscriptionGeneration, denyReason(access, now));
       return;
@@ -595,12 +619,15 @@ export class WorkGraphSubscriptionService {
       try {
         access = await this.options.authorization.authorize(state.viewer, state.query);
       } catch {
-        await this.invalidateAndClose(state, 'source-authorization-unavailable');
+        // An outage is not a revocation: the reader keeps its graph and refetches.
+        await this.resetAndClose(state, 'source-unavailable');
         return;
       }
       if (!this.isCurrent(state)) return;
       const now = this.now();
-      if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
+      if (access.decision === 'unavailable') {
+        await this.resetAndClose(state, 'source-unavailable');
+      } else if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
         await this.invalidateAndClose(state, denyReason(access, now));
       } else if (access.policyRevision !== state.acceptedPolicyRevision) {
         // The feed decides: new entities advance the stream as deltas, any
@@ -672,10 +699,14 @@ export class WorkGraphSubscriptionService {
       await this.resetAndClose(state, event.reason);
       return;
     }
-    await this.deliverBatch(state, event.batch);
+    await this.deliverBatch(state, event.batch, event.access);
   }
 
-  private async deliverBatch(state: ActiveSubscription, batch: StoredWorkGraphDeltaBatch): Promise<boolean> {
+  private async deliverBatch(
+    state: ActiveSubscription,
+    batch: StoredWorkGraphDeltaBatch,
+    producedUnder?: WorkGraphAccessDecision,
+  ): Promise<boolean> {
     if (!this.isCurrent(state)) return false;
     if (!this.validBatch(batch)) {
       await this.resetAndClose(state, 'replay-unavailable');
@@ -689,9 +720,22 @@ export class WorkGraphSubscriptionService {
 
     // Re-evaluate grant, membership and source ACL immediately before every
     // browser delivery. A valid historic event never outranks a newer denial.
-    const access = await this.options.authorization.authorize(state.viewer, state.query);
+    // The live feed's batch arrives with the decision the platform made in
+    // the same call that produced it — as fresh as a second call, one round
+    // trip fewer (NFR #75).
+    let access: WorkGraphAccessDecision;
+    try {
+      access = producedUnder ?? await this.options.authorization.authorize(state.viewer, state.query);
+    } catch {
+      await this.resetAndClose(state, 'source-unavailable');
+      return false;
+    }
     const now = this.now();
     if (!this.isCurrent(state)) return false;
+    if (access.decision === 'unavailable') {
+      await this.resetAndClose(state, 'source-unavailable');
+      return false;
+    }
     if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
       await this.invalidateAndClose(state, denyReason(access, now));
       return false;
@@ -782,7 +826,10 @@ export class WorkGraphSubscriptionService {
     await this.closeLive(state);
   }
 
-  private async resetAndClose(state: ActiveSubscription, reason: 'gap' | 'replay-unavailable' | 'scope-changed'): Promise<void> {
+  private async resetAndClose(
+    state: ActiveSubscription,
+    reason: 'gap' | 'replay-unavailable' | 'scope-changed' | 'source-unavailable',
+  ): Promise<void> {
     if (!this.isCurrent(state)) return;
     this.activeByClient.delete(state.clientId);
     state.phase = 'closed';

@@ -33,12 +33,15 @@ function fakePubSub() {
 function harness(opts: { changes?: PubSubProjectionChanges; pollIntervalMs?: number; safetyPollMs?: number }) {
   let watermark = 3;
   const calls: string[] = [];
-  const fetchImpl = (async (url: string) => {
+  const access = () => ({ decision: 'allow', grantState: 'active', policyRevision: 'policy-1', watermark });
+  const fetchImpl = (async (url: string, init: { body: string }) => {
     const path = String(url).split('/internal/work-graph/')[1]!;
     calls.push(path);
+    const body = JSON.parse(init.body);
+    // The one-call feed: access + whatever moved since afterWatermark.
     const json = path === 'authorize'
-      ? { decision: 'allow', grantState: 'active', policyRevision: 'policy-1', watermark }
-      : { complete: true, batches: [{ watermark, operations: [] }] };
+      ? access()
+      : { complete: true, access: access(), batches: watermark > body.afterWatermark ? [{ watermark, operations: [] }] : [] };
     return { ok: true, status: 200, json: async () => json };
   }) as unknown as typeof fetch;
   const client = new PlatformWorkGraphClient({
@@ -75,8 +78,13 @@ describe('push-driven work-graph live stream', () => {
     h.bump();
     pubSub.emit({ organizationId: 'dev-org', actorId: 'dev-connor' });
     await flush();
-    expect(h.calls).toEqual(['authorize', 'replay']);
-    expect(events).toEqual([{ kind: 'delta', batch: { watermark: 4, operations: [] } }]);
+    // One round trip per change (was authorize, then replay: NFR #75).
+    expect(h.calls).toEqual(['replay']);
+    expect(events).toEqual([{
+      kind: 'delta',
+      batch: { watermark: 4, operations: [] },
+      access: { decision: 'allow', grantState: 'active', policyRevision: 'policy-1', watermark: 4 },
+    }]);
     live.close();
     expect(pubSub.handlers.size).toBe(0);
   });
@@ -142,7 +150,7 @@ describe('push-driven work-graph live stream', () => {
     const live = await h.client.openLive(scope, 3, () => undefined);
     h.calls.length = 0;
     for (let step = 0; step < 4; step += 1) { jest.advanceTimersByTime(500); await flush(); }
-    expect(h.calls.filter((path) => path === 'authorize')).toHaveLength(4);
+    expect(h.calls.filter((path) => path === 'replay')).toHaveLength(4);
     live.close();
   });
 });

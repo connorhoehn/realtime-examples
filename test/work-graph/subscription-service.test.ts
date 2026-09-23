@@ -52,7 +52,10 @@ function makeHarness(options: {
   replay?: StoredWorkGraphDeltaBatch[];
   replayComplete?: boolean;
   duringReplay?: (emit: (event: WorkGraphLiveEvent) => void) => void;
+  authorizeError?: Error;
 } = {}) {
+  let authorizeError = options.authorizeError;
+  let authorizeCalls = 0;
   const frames: WorkGraphOutboundFrame[] = [];
   let emit: (event: WorkGraphLiveEvent) => void = () => undefined;
   let closeCount = 0;
@@ -73,7 +76,13 @@ function makeHarness(options: {
     now: () => nowMs,
     enabled: true,
     resolveViewer: () => viewer,
-    authorization: { authorize: async () => access },
+    authorization: {
+      authorize: async () => {
+        authorizeCalls += 1;
+        if (authorizeError) throw authorizeError;
+        return access;
+      },
+    },
     source: {
       openLive: async (_scope, _after, onEvent) => {
         emit = onEvent;
@@ -102,6 +111,8 @@ function makeHarness(options: {
     frames,
     emit: (event: WorkGraphLiveEvent) => emit(event),
     setAccess: (next: WorkGraphAccessDecision) => { access = next; },
+    failAuthorize: (error: Error | undefined) => { authorizeError = error; },
+    authorizeCalls: () => authorizeCalls,
     getCloseCount: () => closeCount,
   };
 }
@@ -250,7 +261,6 @@ describe('WorkGraphSubscriptionService', () => {
   it.each([
     [{ decision: 'deny', grantState: 'paused', policyRevision: 'policy-1' }, 'sharing-paused'],
     [{ decision: 'deny', grantState: 'expired', policyRevision: 'policy-1' }, 'sharing-expired'],
-    [{ decision: 'unavailable', grantState: 'active', policyRevision: 'policy-1' }, 'source-authorization-unavailable'],
   ] as const)('fails closed before replay for %j', async (decision, reason) => {
     const harness = makeHarness();
     harness.setAccess(decision);
@@ -258,5 +268,70 @@ describe('WorkGraphSubscriptionService', () => {
     expect(streamPayloads(harness.frames)).toEqual([{
       kind: 'invalidate', subscriptionGeneration: 'client-generation', reason,
     }]);
+  });
+
+  describe('a platform outage is not a revocation', () => {
+    const outage = { kind: 'reset-required', subscriptionGeneration: 'client-generation', reason: 'source-unavailable' };
+
+    it('at subscribe: an undecided or failed authorization asks the reader to retry', async () => {
+      const undecided = makeHarness();
+      undecided.setAccess({ decision: 'unavailable', grantState: 'active', policyRevision: 'policy-1' });
+      await undecided.service.subscribe('client-1', undecided.frame);
+      expect(streamPayloads(undecided.frames)).toEqual([outage]);
+
+      const failed = makeHarness({ authorizeError: new Error('connect ECONNREFUSED') });
+      await failed.service.subscribe('client-1', failed.frame);
+      expect(streamPayloads(failed.frames)).toEqual([outage]);
+    });
+
+    it('before a delivery and on revalidation: reset, never invalidate', async () => {
+      const harness = makeHarness();
+      await harness.service.subscribe('client-1', harness.frame);
+      harness.setAccess({ decision: 'unavailable', grantState: 'missing', policyRevision: 'unavailable' });
+      harness.emit({ kind: 'delta', batch: delta(0, 1) });
+      await tick();
+      expect(streamPayloads(harness.frames)).toEqual([outage]);
+
+      const again = makeHarness();
+      await again.service.subscribe('client-1', again.frame);
+      again.failAuthorize(new Error('platform 503'));
+      await again.service.revalidateAll();
+      expect(streamPayloads(again.frames)).toEqual([outage]);
+    });
+
+    it('a denial the platform made is still an invalidation', async () => {
+      const harness = makeHarness();
+      await harness.service.subscribe('client-1', harness.frame);
+      harness.setAccess({ decision: 'deny', grantState: 'stopped', policyRevision: 'policy-1' });
+      harness.emit({ kind: 'delta', batch: delta(0, 1) });
+      await tick();
+      expect(streamPayloads(harness.frames)).toEqual([{
+        kind: 'invalidate', subscriptionGeneration: 'client-generation', reason: 'sharing-stopped',
+      }]);
+    });
+
+    it('a batch that carries the decision it was produced under is not re-authorized (NFR #75)', async () => {
+      const harness = makeHarness();
+      await harness.service.subscribe('client-1', harness.frame);
+      const before = harness.authorizeCalls();
+      harness.emit({
+        kind: 'delta',
+        batch: delta(0, 1),
+        access: { decision: 'allow', grantState: 'active', policyRevision: 'policy-1' },
+      });
+      await tick();
+      expect(harness.authorizeCalls()).toBe(before);
+      expect(streamPayloads(harness.frames)).toEqual([expect.objectContaining({ kind: 'delta' })]);
+
+      harness.emit({
+        kind: 'delta',
+        batch: delta(1, 2),
+        access: { decision: 'deny', grantState: 'paused', policyRevision: 'policy-1' },
+      });
+      await tick();
+      expect(streamPayloads(harness.frames).at(-1)).toEqual({
+        kind: 'invalidate', subscriptionGeneration: 'client-generation', reason: 'sharing-paused',
+      });
+    });
   });
 });

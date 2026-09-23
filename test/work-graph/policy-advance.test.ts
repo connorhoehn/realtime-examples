@@ -28,6 +28,9 @@ describe('platform feed: revision moves', () => {
     const fetchImpl = (async (url: string, init: { body: string }) => {
       const path = String(url).split('/internal/work-graph/')[1]!;
       const body = JSON.parse(init.body);
+      // This platform predates the one-call feed: it rejects the extra keys
+      // exactly as its validator does, and the client falls back.
+      if (body.feed === 1) return { ok: false, status: 400, json: async () => ({ error: 'INVALID_REQUEST' }) };
       if (path === 'replay') bodies.push(body);
       const json = path === 'authorize' ? access : replayAnswer;
       return { ok: true, status: 200, json: async () => json };
