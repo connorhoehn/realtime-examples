@@ -73,4 +73,13 @@ describe('useSlidePreviews', () => {
     expect(revoked).toEqual(['blob:1', 'blob:2']);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('reads slide by slide from a replica that predates the batch route', async () => {
+    fetchMock.mockImplementation(async (url: unknown) => (String(url).endsWith('/slides')
+      ? new Response('<!DOCTYPE html>', { status: 404, headers: { 'content-type': 'text/html' } })
+      : new Response('<svg/>', { status: 200, headers: { 'content-type': 'image/svg+xml' } })) as never);
+    const view = renderHook(() => useSlidePreviews('deck-1', revision('v1'), token));
+    await waitFor(() => expect(Object.keys(view.result.current).sort()).toEqual(['cover', 'plan']));
+    expect(fetchMock.mock.calls.map(([url]) => String(url).replace(/^.*\/revisions\//, ''))).toEqual(['v1/slides', 'v1/slides/cover.svg', 'v1/slides/plan.svg']);
+  });
 });

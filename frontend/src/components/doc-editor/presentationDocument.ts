@@ -181,12 +181,18 @@ export function releaseHeldSlidePreviews(): void {
   heldRevisions.clear();
 }
 
-async function loadRevisionSlides(documentId: string, revisionId: string, idToken: string): Promise<Record<string, string>> {
+async function loadRevisionSlides(documentId: string, revisionId: string, slideIds: string[], idToken: string): Promise<Record<string, string>> {
   // Every slide in one answer: one auth pass on the platform, not one per slide.
   const res = await fetch(
     `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/slides`,
     { headers: { authorization: `Bearer ${idToken}` } },
   );
+  // A platform replica that predates the batch route (a rolling deploy, or a
+  // replica scaled from an older image) answers Express's HTML 404: read the
+  // slides one by one from it instead of showing none.
+  if (res.status === 404 && !(res.headers?.get?.('content-type') ?? '').includes('json')) {
+    return loadSlidesOneByOne(documentId, revisionId, slideIds, idToken);
+  }
   if (!res.ok) throw new Error(`slides ${res.status}`);
   const body = await res.json() as { slides?: Array<{ id?: unknown; svg?: unknown; contentType?: unknown }> };
   const urls: Record<string, string> = {};
@@ -195,6 +201,22 @@ async function loadRevisionSlides(documentId: string, revisionId: string, idToke
     // Shown through <img>, which runs nothing inside an SVG.
     urls[slide.id] = URL.createObjectURL(new Blob([slide.svg], { type: 'image/svg+xml' }));
   }
+  return urls;
+}
+
+async function loadSlidesOneByOne(documentId: string, revisionId: string, slideIds: string[], idToken: string): Promise<Record<string, string>> {
+  const urls: Record<string, string> = {};
+  await Promise.all(slideIds.map(async (slideId) => {
+    try {
+      const res = await fetch(
+        `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions/${encodeURIComponent(revisionId)}/slides/${encodeURIComponent(slideId)}.svg`,
+        { headers: { authorization: `Bearer ${idToken}` } },
+      );
+      if (res.ok) urls[slideId] = URL.createObjectURL(await res.blob());
+    } catch {
+      // An unreadable slide stays unreadable; the view says so per slide.
+    }
+  }));
   return urls;
 }
 
@@ -235,7 +257,7 @@ export function useSlidePreviews(
       setUrls(held.urls);
     } else {
       setUrls({});
-      held.loading ??= loadRevisionSlides(documentId, revisionId, idToken)
+      held.loading ??= loadRevisionSlides(documentId, revisionId, slideKey ? slideKey.split(' ') : [], idToken)
         .then((loaded) => { held.urls = loaded; return loaded; })
         .catch(() => ({} as Record<string, string>))
         .finally(() => { held.loading = undefined; });
