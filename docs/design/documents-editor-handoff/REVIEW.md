@@ -1260,7 +1260,7 @@ open: the page dock passes no `commands` and no attachments, so the mockup's `/ 
 paperclip do not appear until the host wires them; the deck's slide toolbar wraps to 58 px at
 1280 (`toolbar-single-row` FAIL, presentation only — the deck toolbar, not the dock).
 
-**Follow-up (host `82493fd1`; ui-components 2.383.2, host pin `27ec6f63`, 2026-09-23).** The two
+**Follow-up (host `82493fd1`; ui-components 2.383.2 = `27ec6f63`, host pin `64a16036` — 2.384.0, the newest SHA that includes it; the pin commit `494e386c` names 2.383.2 in its subject, 2026-09-23).** The two
 items the paragraph above left open. (a) The page and diagram docks now pass `commands` and, where
 files can land, `allowAttachments`, so the mockup's muted `/ commands` and paperclip render from
 what the host has rather than invented rows. The list is the editor's registry
