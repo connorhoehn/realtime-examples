@@ -31,7 +31,7 @@
 // spec changes again.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banner, Button, DropdownMenu, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import { Banner, Button, DropdownMenu, FollowUpChips, Inline, SegmentedControl, Stack, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
 import { FloatingComposerDock, type DeckSlide, type DeckSpec } from '@connorhoehn/ui-components/doc-editor';
 import {
   RichChatComposer,
@@ -94,8 +94,13 @@ export interface PresentationComposerDockProps {
   /** Where "Open run" goes on the workbench card, for an attached loop. */
   runHrefOf?: (runId: string) => string | undefined;
   apiBaseUrl?: string;
+  /** One-tap instructions shown beside the scope toggle in Agent mode. */
+  suggestions?: readonly string[];
   className?: string;
 }
+
+/** One-tap instructions beside the scope toggle — the old agent box's chips, kept. */
+export const DECK_DOCK_SUGGESTIONS = ['Make the title shorter', 'Tighten the bullets', 'Add speaker notes'] as const;
 
 const clip = (text: string, max = 40) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
@@ -191,6 +196,7 @@ export function PresentationComposerDock({
   onTaskChange,
   runHrefOf,
   apiBaseUrl = PLATFORM_API_URL,
+  suggestions = DECK_DOCK_SUGGESTIONS,
   className,
 }: PresentationComposerDockProps) {
   const slideNumberOf = useCallback(
@@ -336,13 +342,8 @@ export function PresentationComposerDock({
   }, [selectedSlide, selectedNumber, selectedSlideId, effectiveReference, generateSources, agent, removeReference, onAgentChanged]);
 
   // ── send ─────────────────────────────────────────────────────────────────
-  const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
-    if (mode === 'chat') {
-      if (!onChatSend) return false;
-      const sent = await onChatSend(message.text.trim(), effectiveReference);
-      return sent !== false;
-    }
-    const instruction = agentInstruction(message);
+  /** One agent instruction against whatever the reference points at. */
+  const runAgent = useCallback(async (instruction: string): Promise<boolean> => {
     if (!instruction) return false;
     setNotice(null);
     const outcome = effectiveReference?.kind === 'new-slide'
@@ -358,7 +359,23 @@ export function PresentationComposerDock({
       setReference(selectedSlideId ? { kind: 'slide', slideId: selectedSlideId } : null);
     }
     return true;
-  }, [mode, onChatSend, effectiveReference, agent, selectedSlideId, onAgentChanged]);
+  }, [effectiveReference, agent, selectedSlideId, onAgentChanged]);
+
+  const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
+    if (mode === 'chat') {
+      if (!onChatSend) return false;
+      const sent = await onChatSend(message.text.trim(), effectiveReference);
+      return sent !== false;
+    }
+    return runAgent(agentInstruction(message));
+  }, [mode, onChatSend, effectiveReference, runAgent]);
+
+  /** This slide / Whole deck — the same switch as the chip, for one click. */
+  const scopeValue = effectiveReference && effectiveReference.kind !== 'new-slide' ? 'slide' : effectiveReference ? 'new' : 'deck';
+  const onScopeChange = useCallback((value: string) => {
+    if (value === 'deck') { removeReference(); return; }
+    if (selectedSlideId) { setDetached(false); setReference({ kind: 'slide', slideId: selectedSlideId }); }
+  }, [removeReference, selectedSlideId]);
 
   const onShellCommand = useCallback((command: string) => {
     if (!instructableRunId) return;
@@ -386,19 +403,47 @@ export function PresentationComposerDock({
   ) : undefined;
 
   const error = agent.error;
-  const above = error ? (
+  const message = error ? (
     <Banner variant={error.kind === 'conflict' || error.kind === 'timeout' ? 'warning' : 'error'} onDismiss={agent.clearError} data-testid="presentation-composer-error">
       {error.message}
     </Banner>
   ) : notice ? (
     <Banner variant={notice.tone} onDismiss={() => setNotice(null)} data-testid="presentation-composer-notice">
-      <span className="flex flex-wrap items-center gap-2">
+      <Inline gap="sm" align="center" wrap>
         <span className="min-w-0 flex-1">{notice.text}</span>
         {notice.undo && agent.canUndo && (
           <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
         )}
-      </span>
+      </Inline>
     </Banner>
+  ) : null;
+  // Scope and one-tap suggestions stay IN the dock, so they are pinned with
+  // the composer rather than scrolling away with the slides.
+  const scopeRow = mode === 'agent' ? (
+    <Inline gap="sm" align="center" wrap data-testid="presentation-composer-scope-row">
+      <SegmentedControl
+        size="sm"
+        aria-label="What the agent edits"
+        options={[
+          { value: 'slide', label: selectedNumber ? `This slide (${selectedNumber})` : 'This slide' },
+          { value: 'deck', label: 'Whole deck' },
+          ...(scopeValue === 'new' ? [{ value: 'new', label: 'New slide' }] : []),
+        ]}
+        value={scopeValue}
+        onChange={onScopeChange}
+        disabled={agent.busy || !selectedSlideId}
+        data-testid="presentation-composer-scope"
+      />
+      {!agent.busy && suggestions.length > 0 && (
+        <FollowUpChips suggestions={[...suggestions]} onSelect={(suggestion) => { void runAgent(suggestion); }} className="py-0" />
+      )}
+    </Inline>
+  ) : null;
+  const above = message || scopeRow ? (
+    <Stack gap="xs">
+      {message}
+      {scopeRow}
+    </Stack>
   ) : undefined;
 
   return (

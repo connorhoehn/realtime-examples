@@ -157,6 +157,20 @@ describe('the reference chip and what Agent sends', () => {
   });
 });
 
+describe('scope toggle and suggestions, pinned inside the dock', () => {
+  it('toggles This slide / Whole deck and a suggestion chip runs the agent on the current scope', async () => {
+    const { agent } = renderDock();
+    const dock = screen.getByTestId('presentation-composer-dock');
+    expect(dock.contains(screen.getByTestId('presentation-composer-scope'))).toBe(true);
+    fireEvent.click(screen.getByRole('radio', { name: 'Whole deck' }));
+    expect(h.props!.references).toEqual([]);
+    fireEvent.click(screen.getByRole('radio', { name: 'This slide (2)' }));
+    expect(h.props!.references![0]!.label).toBe('audit-deck-2355 · Slide 2');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Tighten the bullets' })); });
+    expect(agent.revise).toHaveBeenCalledWith('Tighten the bullets', { kind: 'slide', slideId: 'decisions' });
+  });
+});
+
 describe('Deck actions', () => {
   it('offers one-part targets for the stage’s slide, and a picked bullet sends an element revise', async () => {
     const { agent } = renderDock();
