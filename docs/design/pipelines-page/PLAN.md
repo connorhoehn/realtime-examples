@@ -467,3 +467,176 @@ footer slot exists and the frontend pins UI ≥ 2.378.0. F after E.
    blamed on the new list.
 10. **Planner cost and latency.** `/generate` is a model call per click; rate-limit it per user (reuse the
     read-budget gate pattern) and never fire it on Enter without a selected send option.
+
+## 5. WS-B as built (platform-api, 2026-09-23)
+
+What landed differs from §2/§3 only where noted. Field names and endpoint shapes below are the
+contract WS-C (`RM` catalog hook) and WS-D (host wiring) consume.
+
+### 5.1 Definition metadata (`PA src/pipeline/definition-metadata.ts`)
+
+Stored on the definition JSON, additive, no table change:
+
+```ts
+workType: 'documents' | 'agents' | 'conversations' | 'other'
+kind:     'document' | 'presentation' | 'diagram' | 'agent' | 'experiment'
+        | 'recording' | 'call' | 'conversation' | 'media' | 'workflow'
+route:    string[]                       // ≤ 6 short labels, "… +N" folds the rest
+origin?:  { kind: 'system' | 'template' | 'agent' | 'blank' | 'import',
+            templateId?, instruction? (≤ 4000 chars), plannerSource?: 'model' | 'fallback', plannedAt? }
+```
+
+Exports: `WORK_TYPE_ORDER`, `WORK_TYPE_LABEL`, `PIPELINE_KINDS`, `KIND_LABEL`, `KIND_WORK_TYPE`,
+`ORIGIN_KINDS`, `MAX_INSTRUCTION_CHARS = 4000`, `MAX_ROUTE_ENTRIES = 6`, `inferKind`, `inferWorkType`,
+`routeSummary`, `topologicalNodeIds`, `decorateDefinition`. The Jest contract test pins the enum values;
+`RM` mirrors them by hand (§2.5).
+
+Inference order for `kind`: explicit → node types (`deck:`/`presentation:` → presentation, `diagram:` →
+diagram, `recording:`/`transcription:`/`captions` → recording, `call:` → call, `media:`/`image:` → media,
+`chat:read-history` → conversation, `document:` → document, `agent`/`devbox`/`runtime: 'devbox'`/`data.loop`
+→ agent) → `origin.kind === 'agent'` → name/id/tags words → `workflow`. `workType` is `KIND_WORK_TYPE[kind]`
+unless stored. `route` is `routeSummary` unless stored (trigger label → command form, `approval` → "Approval",
+`data.shortLabel ?? data.label ?? type`, parentheticals stripped, 24-char cap).
+
+**Backfill-on-read is response-only.** `decorateDefinition` returns a new object with the three fields
+filled and `inferred: ('workType' | 'kind' | 'route')[]` naming what was guessed (absent when nothing
+was). Nothing is written by a read; a legacy row is rewritten only when its owner saves it. A null node or
+edge in a stored graph is skipped, never a 500. A stored `origin` whose kind is not one of ours is dropped
+from the response. The list marks a seed with no stored override `readOnly: true` (so is `GET /:id`).
+
+All 11 shipped seeds set `workType`, `kind`, `route`, `origin: { kind: 'system' }` explicitly.
+`systemPipelineLint` gained the rules `work-type` | `kind` | `route`, **opt-in** (`{ metadata: true }`):
+the boot assert over the shipped registry uses it; a pipeline a chat command or plugin registers at runtime
+is linted for retries/approvers only and inferred on read (their authors are not made to know these fields).
+`chat-agent-loop` is still registered lazily (on the first `/agent` run of a process, `chatCommandRegistry.ts`),
+so a fresh pod lists it only after that — a static seed was built and reverted: `runPersistence.ts:1600` titles
+every run with `getSystemPipeline(id)?.name`, so a seed present from boot changes agent-loop work-graph labels to
+"Agent loop · <instruction>" on the first run too, which `runPersistenceWorkGraph.test.ts` ("planner never
+answered") pins the other way. Open item for the NFR agent: decide the label, then the seed is a 40-line file.
+
+### 5.2 Last-run rollup (`pipeline-run-rollups`, PK `pipelineId`, on-demand)
+
+Repository `PA src/repositories/PipelineRunRollupRepository.ts` (creates the table when missing; no GSI on
+`pipeline-runs`); pure merge rules in `src/pipeline/run-rollup.ts`:
+
+```ts
+interface PipelineRunRollup {
+  pipelineId: string;
+  lastRunId: string;             // '' = never ran (the sentinel row)
+  lastRunAt: string;             // startedAt of the newest run; '' for the sentinel
+  lastRunStatus: RollupRunStatus | null;
+  recent: Array<{ runId; status: RollupRunStatus; startedAt; completedAt?; at }>; // newest first, ≤ 5; `at` = event time that set status
+  failedOfRecent: number;        // failed | interrupted | stuck among recent
+  runningCount: number;          // pending | running | awaiting_approval | paused_at_breakpoint among recent
+  runCount: number;              // distinct runs absorbed (exact in order; a replay older than the window may count once more)
+  updatedAt: string;             // newest event time absorbed — the CAS version
+}
+type RollupRunStatus = 'pending' | 'running' | 'awaiting_approval' | 'paused_at_breakpoint'
+  | 'completed' | 'failed' | 'cancelled' | 'rejected' | 'interrupted' | 'stuck';
+```
+
+Merge (`applyRunEvent`): keyed by `runId` — a known run is updated in place, an unknown one inserted; a
+terminal status never reverts (a late `running` / `interrupted` / `stuck` after `completed` is ignored); an
+event older than the entry's `at` is ignored; a run older than the whole window cannot evict a newer one; an
+event that changes nothing returns the same object so nothing is written. The run table's spellings
+`succeeded`/`canceled` fold onto the vocabulary; `stuckAt` on a row reads as `stuck`.
+
+**Event contract** (`PA src/pipeline/run-rollup-subscriber.ts`, PipelineModule EventBus, the audit
+subscriber's source): `pipeline:run:started` / `pipeline:run:resumed` → `running` (carry `pipelineId`,
+indexed by `runId`); `pipeline:run:completed` → `completed` | `rejected` (`event.status`);
+`pipeline:run:failed` → `failed`; `pipeline:run:cancelled` → `cancelled`; `pipeline:run:orphaned` →
+`interrupted`; `pipeline:run:stuck` → `stuck`. Terminal events name only the run: the index answers, else
+one Query on the `runId-index` GSI of `pipeline-runs`, else the event is logged and skipped (the read-side
+backfill heals the row). The handler is fire-and-forget at the bus (like the audit subscriber) so a slow
+write never holds the executor. Registered by one line in `bootstrap.ts`
+(`startRunRollupSubscriber({ eventBus, enabled: opts.pipelineRunRepository !== undefined })`); opt-out
+`PIPELINE_RUN_ROLLUP_ENABLED=false`.
+
+**Two replicas.** No lease, no leader, no polling: every replica applies what it observes. Exactly-once
+comes from three layers — a bounded set of seen bus event ids drops an in-process redelivery before any
+read; the merge is idempotent per `runId`, so the other replica's copy or a replayed durable outbox
+delivery finds its run and changes nothing; the write is compare-and-set on the row it read
+(`ConditionExpression: updatedAt = :seen`, or `attribute_not_exists(pipelineId)`), retried up to 4 times, and
+events for one pipeline are serialised inside a process — two replicas merging the same pipeline at once
+cannot lose each other's merge. Reads are strongly consistent. Jest: two subscribers over one fake table,
+start on A / finish on B, concurrent starts, duplicate ids, out-of-order and regressing events.
+
+**Not covered by events (open):** `scanOrphanedRuns.ts` writes `interrupted` straight to the run table with no
+bus event, and the platform's `StuckRunDetector` sets `stuckAt` the same way; DC's own `orphaned`/`stuck`
+events are subscribed but those paths do not fire here. A rollup can therefore say `running` for a run the
+orphan scan finalised until the run is next touched. Fix when the NFR agent is out of those files: a
+`getRunRollupSubscriber()?.applyResolved(...)` call at the two transition sites (no bootstrap change).
+
+**Read path.** `GET /api/pipelines/defs?include=rollup` → one `BatchGetItem` (chunks of 100) → each entry
+gains `rollup: PipelineRunRollup | null` and `pendingApprovals: number` (`include=approvals` alone gives
+just the count; the count is the bridge's in-memory queue, replica-local as §2.2 warned). Missing rows:
+at most 10 per request, oldest-updated first, each probed with `listByPipeline(id, { limit: 25 })` — 25, not
+5, because the run table's sort key is a random `runId`, so "most recent first" from the table is not time
+order; `rollupFromRuns` keeps the newest five by `startedAt`. Written with
+`attribute_not_exists(pipelineId) OR updatedAt < :at` (a subscriber row wins), sentinel for no runs. The rest
+come back `null` and heal next request.
+
+### 5.3 `POST /api/pipelines/defs/generate`
+
+```
+body  { instruction: string, mode: 'draft' | 'run', requestId?: string,
+        hints?: string[], model?: string, contextBudgetTokens?: number }
+      // `action: 'draft' | 'draft-and-run'` (the §2.4 spelling) is accepted as an alias of `mode`
+200   { pipeline: PipelineDefinition (decorated), runId?: string, runError?: string,
+        planner: { source: 'model' | 'fallback', steps: number, notice?: string } }
+400   { error: 'invalid_body' }        422 { error: 'invalid_instruction', detail }
+409   { error: 'idempotency_in_progress' } (same requestId still running)  ·  500 internal_error
+```
+
+Flow: `parseAgentLoopCommand` (leading `/hints`, trailing `200k`, `--model`) → `buildAgentLoopRequest`
+(`chatChannel: 'pipelines:<userId>'`, `requestedBy` = the verified caller) → `planAgentLoop` (one model call;
+planner down or timed out → `fallback` single step, surfaced in `planner` and `origin.plannerSource`) →
+`buildAgentLoopDefinition` → stamped `{ id: 'agent-<slug>-<6>', name: first 6 words…, description:
+instruction, tags: hints, workType: 'agents', kind: 'agent', route, origin: { kind: 'agent', instruction,
+plannerSource, plannedAt }, sourceInstruction, status: 'draft', version: 1, createdBy, createdAt, updatedAt }`
+→ `definitionsRepo.put(userId, def)` → cache poke → audit row. `mode: 'run'` sets `status: 'published'`,
+`publishedVersion: 1` and triggers through the bridge with the chat path's payload (instruction, hints,
+budget, model, plan, requestedBy pinned to the caller, organizationId from the verified claim); a bridge
+outage still stores the definition and answers `runError: 'bridge_unavailable'`. No chat message is posted.
+
+Idempotency: `requestId` is carried as the `Idempotency-Key`, so the same DynamoDB conditional-write claim
+that guards run triggers (NFR #97, `idempotency-claims`) guards this — scope `pipeline-generate`, keyed per
+caller; a retry replays the cached 200, a non-2xx releases the claim, a duplicate in flight gets 409. Not
+Redis.
+
+Measured live (Tilt, CLI-backed planner): 36.6 s for a 3-step model plan; a second call hit the planner's
+91.5 s stop and stored a `fallback` draft. Both drafts were stored although the client connection was cut
+by a pod restart mid-call — the response is the only thing lost, which is what the requestId is for.
+
+### 5.4 Files
+
+New: `src/pipeline/definition-metadata.ts`, `run-rollup.ts`, `run-rollup-subscriber.ts`,
+`run-rollup-read.ts`, `generate-definition.ts`,
+`src/repositories/PipelineRunRollupRepository.ts`, and tests beside each plus
+`src/routes/__tests__/pipelineDefinitions.{list,generate}.test.ts`. Edited: `routes/pipelineDefinitions.ts`,
+`systemPipelineLint.ts`, `systemPipelines.ts`, `bootstrap.ts` (one import + one line), the seed builders
+(`documentAgentPipeline`, `conversationSummarizePipeline`, `diagramGeneratePipeline`, `recordingPipelines`,
+`liveCaptions`, `mediaCatalogPipeline`, `deckReviseDefinition`, the `chat-agent-loop` literal in
+`agentLoopPlanner.ts`). Untouched, as agreed: `runPersistence.ts`, `work-graph/**`, `agentLoopRunner.ts`,
+`routes/agentLoops.ts`, `scanOrphanedRuns.ts`.
+
+### 5.5 Live evidence (Tilt, 2026-09-23 14:57–15:00Z, as dev-connor / dev-org)
+
+- `GET /api/pipelines/defs?include=rollup` → 16 rows, every one with `workType`, `kind`, `route`, `rollup`,
+  `pendingApprovals`, seeds `readOnly: true`. `deck-revise`: `lastRunId cf2341d8`, `completed`,
+  `lastRunAt 14:28:39Z`, `runCount 20`, `failedOfRecent 1`. `chat-agent-loop` (connor has a stored
+  override, `origin.kind: 'template'`): `c223f003`, `failed`, `failedOfRecent 4`.
+- Event path, not backfill: stored `audit-rollup-probe` (trigger → `transform`, no model); a first list
+  seeded its row from run `7473b5b3` (`updatedAt 14:57:58.131Z` = that run's `completedAt`); run `13adf58c`
+  triggered at `14:59:50.552Z` → the next list, 6 s later, showed `lastRunId 13adf58c`, `completed`,
+  `runCount 2`, `updatedAt 14:59:51.029Z` — a row that exists is never rewritten by a read, so this is the
+  subscriber applying `pipeline:run:started` and `pipeline:run:completed`. No request from a browser.
+- `POST /generate` with the mockup's instruction → `agent-create-pipeline-reviews-document-ch69s5`
+  (`status: 'draft'`, `workType: 'agents'`, `kind: 'agent'`, `origin: { kind: 'agent', instruction: <verbatim>,
+  plannerSource: 'model', plannedAt }`, 3 planned steps, 36.6 s) and, on a planner timeout, `…-znxvno`
+  (`plannerSource: 'fallback'`, 1 step). Both appear in the next list under the `agents` group with the
+  sentinel rollup. A third call answered end to end: HTTP 200 in 39.7 s, `…-2k8ki5`, `planner: { source:
+  'model', steps: 3 }`, `route: ['/agent', 'Review document and cre…', 'Present plan for user a…', 'Suggest
+  specific edits']`.
+- Replay of the same completed event twice → row unchanged: covered in Jest
+  (`run-rollup-subscriber.test.ts`), not reproducible live without a bus handle.
