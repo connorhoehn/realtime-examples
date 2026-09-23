@@ -67,6 +67,18 @@
             "type": "S"
           },
           "projection": "ALL"
+        },
+        {
+          "indexName": "pending-index",
+          "hashKey": {
+            "name": "pendingShard",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "outboxId",
+            "type": "S"
+          },
+          "projection": "ALL"
         }
       ]
     },

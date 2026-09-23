@@ -349,6 +349,7 @@ create_table social-outbox \
     AttributeName=outboxId,AttributeType=S \
     AttributeName=status,AttributeType=S \
     AttributeName=createdAt,AttributeType=S \
+    AttributeName=pendingShard,AttributeType=S \
   --key-schema \
     AttributeName=outboxId,KeyType=HASH \
   --global-secondary-indexes '[
@@ -359,8 +360,19 @@ create_table social-outbox \
         {"AttributeName":"createdAt","KeyType":"RANGE"}
       ],
       "Projection":{"ProjectionType":"ALL"}
+    },
+    {
+      "IndexName":"pending-index",
+      "KeySchema":[
+        {"AttributeName":"pendingShard","KeyType":"HASH"},
+        {"AttributeName":"outboxId","KeyType":"RANGE"}
+      ],
+      "Projection":{"ProjectionType":"ALL"}
     }
   ]'
+# pending-index is sparse: only UNPROCESSED rows carry pendingShard (P0..P3).
+# The outbox drainer Queries it (platform-api lib/outbox-pending.ts, NFR #34c);
+# platform-api adds it to an existing table at boot with UpdateTable.
 
 # ── platform-api: pipelines (cell phase-2 GATE #2 — cell-local pipelines) ─────
 # Without these the per-cell platform-api degrades: pipeline runs/audit/judge/
