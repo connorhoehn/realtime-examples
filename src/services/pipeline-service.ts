@@ -326,11 +326,40 @@ class PipelineService {
       return this._subscribeApprovalsScope(clientId);
     }
     if (typeof channel === 'string' && channel.startsWith(RUN_CHANNEL_PREFIX) && this.runAccess) {
-      const decision = await this.runAccess.authorize(this._userContext(clientId), channel);
+      // Frames that go by while the decision is made (a Redis read, a
+      // platform call) are kept and handed over on allow, so an authorized
+      // subscriber misses nothing the check cost it.
+      const already = !!this.router.clientChannels.get?.(clientId)?.has?.(channel);
+      if (!already) this._openAuthBuffer(channel, clientId);
+      let decision;
+      let buffered: any[] = [];
+      try {
+        decision = await this.runAccess.authorize(this._userContext(clientId), channel);
+      } finally {
+        if (!already) buffered = this._closeAuthBuffer(channel, clientId);
+      }
       if (decision.decision === 'deny') return this._refuseChannel(clientId, channel, decision.reason);
       if (decision.decision === 'pending') return this._holdRunSubscription(decision.runId, clientId, data);
+      for (const frame of buffered) this.sendToClient(clientId, frame);
     }
     return this.router.handleSubscribe(clientId, data);
+  }
+
+  /** NFR #142: channel → clientId → frames seen while that client's subscribe is being decided. */
+  _authBuffers: Map<string, Map<string, any[]>> = new Map();
+
+  _openAuthBuffer(channel: string, clientId: string): void {
+    const byClient = this._authBuffers.get(channel) ?? new Map<string, any[]>();
+    byClient.set(clientId, []);
+    this._authBuffers.set(channel, byClient);
+  }
+
+  _closeAuthBuffer(channel: string, clientId: string): any[] {
+    const byClient = this._authBuffers.get(channel);
+    const frames = byClient?.get(clientId) ?? [];
+    byClient?.delete(clientId);
+    if (byClient && byClient.size === 0) this._authBuffers.delete(channel);
+    return frames;
   }
 
   _userContext(clientId: string): any {
@@ -1151,6 +1180,9 @@ class PipelineService {
       frame.traceparent = tp.traceparent;
       if (tp.tracestate) frame.tracestate = tp.tracestate;
     }
+
+    const waiting = this._authBuffers.get(channel);
+    if (waiting) for (const frames of waiting.values()) if (frames.length < 500) frames.push(frame);
 
     // NFR #58: every replica hears a Redis-relayed event, so each delivers it
     // to its own sockets only; a cluster send from each would give every

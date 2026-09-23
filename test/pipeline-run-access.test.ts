@@ -238,3 +238,31 @@ describe('approval frames reach approvers and the owner only (NFR #140)', () => 
     expect(scopedPipelineChannelDenial(users.alice, 'pipeline:approvals:role:approver')).not.toBeNull();
   });
 });
+
+describe('frames during the subscribe decision are not lost (NFR #142)', () => {
+  const prevSkip = process.env.SKIP_AUTH;
+  beforeEach(() => { process.env.SKIP_AUTH = 'true'; });
+  afterAll(() => { process.env.SKIP_AUTH = prevSkip; });
+
+  it('a reader whose platform check is slow still gets every frame, in order, once', async () => {
+    const kv = sharedKv();
+    const g = replica(users, kv);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    g.service.runAccess = new RunChannelAuthorizer(g.bridge.runMeta, {
+      authorize: async (body) => { await gate; return { allow: body.userId === 'dev-alice', documentId: 'doc-1' }; },
+    }, kv);
+    g.source.emit('event', started('r9', 'dev-connor', 'doc-1'));
+    await flush();
+    const pending = g.sub('alice', 'pipeline:run:r9');
+    await flush();
+    g.source.emit('event', step('r9', 1));
+    g.source.emit('event', step('r9', 2));
+    await flush();
+    release();
+    await pending;
+    g.source.emit('event', step('r9', 3));
+    await flush();
+    expect(g.events('alice').map((f) => f.payload.stepId)).toEqual(['s1', 's2', 's3']);
+  });
+});
