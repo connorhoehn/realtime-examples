@@ -680,3 +680,78 @@ edits must not use it.
 `document-edit` is the shared shape (`load → propose → write`, one step kind each, conflict + idempotency
 rules as above); `deck-revise` is its first instance. The page editor and Excalidraw register their own
 three kinds later — deferred.
+
+---
+
+## WS2 as built (2026-09-22)
+
+Commits: ui-components **2.363.0** `b6b1e515` (header `variant="actions"`, `WorkspaceDocumentHeaderNotices`,
+`DocumentLifecyclePill`, `CanvasDocumentView fitHeight="parent"`), frontend pin `5de591bf`, host commit
+listed in the git log after this doc (`feat(documents): page editor inside EditorShell …`).
+
+**What the page is now.** Inside the Documents route `DocumentEditorPage` renders in `EditorShell` from
+WS1's binding: crumbs, title (rename writes both the list title and the Y meta), `DocumentLifecyclePill`,
+a byline "Owned by <name> · Last edited …", and the Editor / Comments / Versions / History tabs (URL
+`?tab=`). Head actions are Share plus the existing header's action cluster (`variant="actions"`: mode
+pill, My Items, lifecycle actions, room pill, ⋯ menu with its dialogs). The header's Conversation button
+is gone in the explorer (the side column's Conversation tab is the one way in); comment count moved to
+the Comments tab badge. Embedded beside a chat, or with no route, the page keeps its old header.
+
+- **Editor** — `DocumentToolbar`, ruler and white page on grey unchanged (still inside
+  `CanvasDocumentView`). The canvas now fills the pane (`fitHeight="parent"`) instead of measuring to
+  the window, so the workspace and its status bar end above the dock; the page scrolls inside it and
+  the dock never moves (verified at 1280×720 and 1729×878).
+- **Comments** — every thread grouped by section (`Card` + `CardHeader` + `SectionComments`), open
+  count on the tab; empty state points back to the page.
+- **Versions** — `VersionHistoryPanel docked` (new prop; inline `Drawer docked`). `?history=1` and the ⋯
+  "Version history" item now open this tab.
+- **History** — `ActivityFeed` filtered to this document's `activity:broadcast` events.
+
+**Composer** (`DocumentComposerDock.tsx`, new): `FloatingComposerDock` + `TaskStrip` +
+`RichChatComposer modeControl="compact" modeShortcuts modeTriggers`, copy from WS4's
+`chat/composerModes.ts`.
+
+| Mode | Does | Off when |
+|---|---|---|
+| Chat ⌥1 | posts into the page's conversation through the conversation panel's own send (`DocumentChatPanel registerSend`, once joined) — one `useChat` per channel; with the panel closed it opens it and sends on join | no conversation — "This file has no conversation to post to …" |
+| Agent ⌥2 (`/run `) | `POST /api/documents/:id/agent-edit` (the `/doc` pipeline, `document-agent-edit`); **Page actions ▾ → Make a deck from this page** = `createPresentationFrom({from:'document'})`, then opens the deck | — |
+| Terminal ⌥3 (`>`) | — | always on a page: nothing attaches an agent loop to a page yet — "Start an agent task first …" |
+
+The strip shows the run's **phase only** (`Starting` → the run's step label → `Edited the page` /
+`Suggested — review it on the page` / the failure sentence); no bar, no percentage, no Stop (there is no
+cancel route for a pipeline run), Open run → `/pipelines/:pipelineId/runs/:runId`. The same report goes
+to the workbench task card through `binding.reportTask`.
+
+**Acceptance (live, connor, `a3d00891-…?type=page`):** toolbar/ruler/page as before; dock visible at load
+and pinned while the page scrolls; mode label "Agent · ⌥2" (Chat off, no room); ⌥1 shows the chat reason;
+typing `>` shows the Terminal reason and leaves the `>` in the draft; Comments tab empty state; Versions
+tab inline; History tab. No console errors. Send was not pressed (no messages, no agent run started).
+Vitest: `DocumentComposerDock.test.tsx` (10), `VersionHistoryPanel` docked (+1), library
+`DocumentHeaderActions.test.tsx` (5) + `CanvasDocumentView` fitHeight (+2); doc-editor suite green.
+Screenshots: `ws2-page-editor-shell-wide.png`, `ws2-page-editor-with-workbench.png`,
+`ws2-composer-compact-agent.png`, `ws2-1280x720-dock-at-bottom.png`, `ws2-1280x720-after-scroll.png`,
+`ws2-1280x720-comments-tab.png`, `ws2-1280x720-workbench-stacked.png` (handoff dir).
+
+**Data layer and multi-node.** The page's agent task is a platform pipeline run (`document-agent-edit`);
+its state lives in platform-api's run store and its progress is published as `pipeline.*` events on the
+Redis pipeline relay, which every gateway replica consumes and forwards as `pipeline:event` frames on
+`pipeline:run:<runId>` to whichever replica holds the browser's socket. The dock reads it only through
+realtime-modules' `usePipelineRunStatus` (via `useAgentRunStatus`): the frames, plus a snapshot
+`GET /api/pipelines/:pipelineId/runs/:runId` to start from and as the hook's own fallback poll while the
+run is live — no new poll was added. With 2 gateway replicas the frames still arrive (relay fan-out); with
+2 platform replicas the run executes on one and the snapshot must come from the shared store, not process
+memory. Chat mode rides the gateway chat service's channel (already multi-node). Gaps: the runId is held
+only by the tab that started it (NFR **#32**), and "Make a deck from this page" is a bare request chain
+with no events (NFR **#33**); #28 (pipeline subscriptions not reference-counted) also applies.
+
+**Open items.**
+- Below `2xl` the workbench (and even its collapsed strip) stacks **under** the editor pane
+  (`ExplorerLayout`), so at 1280×720 the dock sits at the bottom of the pane, not of the window
+  (`ws2-1280x720-workbench-stacked.png`). The column needs to overlay or sit beside the pane at `xl` —
+  WS1 / `ExplorerLayout`. The page body has a 14rem floor so a squeezed pane scrolls rather than
+  collapsing under the dock.
+- The follow / jump-to-user avatars (`ParticipantAvatars`) are not in the shell header; the byline's
+  `PresenceAvatars` shows who is here without follow. Follow needs a `PresenceAvatars` action or a
+  shell slot.
+- Chat mode with a live room was not exercised (the test page has no room, and messages were not sent).
+- Legacy sectioned documents are not targeted (deprecated); they render in the shell without the dock.

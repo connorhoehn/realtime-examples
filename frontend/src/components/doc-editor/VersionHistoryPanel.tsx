@@ -39,6 +39,11 @@ interface VersionHistoryPanelProps {
   currentSections: SnapshotSection[];
   /** Restore to a historical version. */
   onRestore?: (timestamp: number) => void;
+  /**
+   * Inline, filling the box it is placed in — the page editor's Versions tab
+   * inside EditorShell — instead of sliding in over the page.
+   */
+  docked?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -104,6 +109,7 @@ export default function VersionHistoryPanel({
   compareTimestamp,
   currentSections,
   onRestore,
+  docked = false,
 }: VersionHistoryPanelProps) {
   // `nameDialogAt` doubles as the open flag and as the moment the snapshot was
   // taken, so the preview line stays stable instead of ticking on every render.
@@ -161,7 +167,15 @@ export default function VersionHistoryPanel({
     ) : undefined;
 
   return (
-    <Drawer open onClose={handleClose} title="Version History" width={320} footer={restoreFooter}>
+    <Drawer
+      open
+      onClose={handleClose}
+      title="Version History"
+      footer={restoreFooter}
+      {...(docked
+        ? { docked: true, className: 'h-full border-l-0', 'data-testid': 'version-history-docked' }
+        : { width: 320 })}
+    >
       {/* Drawer's header has no actions slot (repo CLAUDE.md: no hand-rolled
           header — this is the one place the library's contract falls short
           of PanelHeader's `actions` prop), so "Save Version" sits as a small

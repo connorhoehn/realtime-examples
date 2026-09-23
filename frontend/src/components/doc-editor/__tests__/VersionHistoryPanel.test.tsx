@@ -163,3 +163,11 @@ describe('VersionHistoryPanel — restore dialog', () => {
     expect(document.activeElement).not.toBe(screen.getByTestId('confirm-dialog-confirm'));
   });
 });
+
+describe('VersionHistoryPanel — docked (the page editor Versions tab)', () => {
+  test('renders inline, not as an overlay', () => {
+    renderPanel({ docked: true });
+    expect(screen.getByTestId('version-history-docked')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});

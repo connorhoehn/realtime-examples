@@ -69,6 +69,12 @@ import DocumentAutomationsModal from './automation/DocumentAutomationsModal';
 import { ChatIcon, DockedAside, FloatingCard, PinnedSlot, useToastOptional } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
+import ActivityFeed from './ActivityFeed';
+import DocumentComposerDock from './DocumentComposerDock';
+import { useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
+import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
+import { runPagePath } from '../../chat/runPanel';
+import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
 import VideoCallPanel from './VideoCallPanel';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
@@ -85,7 +91,7 @@ import { scrollToDocumentTarget } from './canvas/scrollToDocumentTarget';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
-import { Button as UIButton, Banner, EmptyState } from '@connorhoehn/ui-components';
+import { Button as UIButton, Banner, Card, CardHeader, EmptyState } from '@connorhoehn/ui-components';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 import { accessRoleOf, modeForAccess, modeFromSearch } from './documentAccess';
@@ -610,6 +616,7 @@ function DocumentEditorPageBody({
   // file goes through that. Nothing loses the bus — the wrapper's contract is
   // to call this for every event, first, unconditionally.
   activityPublish: publishActivityEvent,
+  activityEvents,
   onBack,
   isVideoDocked,
   onDockVideo,
@@ -619,6 +626,13 @@ function DocumentEditorPageBody({
   // is and where the document is in its lifecycle. A deep link may pin it.
   const [urlMode] = useState<ViewMode | null>(getInitialMode);
   const [mode, setMode] = useState<ViewMode>(urlMode ?? 'editor');
+  // Inside the Documents route the page renders in the library EditorShell:
+  // the route supplies crumbs, title, rename and the Editor / Comments /
+  // Versions / History tabs (editorShellBinding.ts). Embedded beside a chat,
+  // or mounted with no route (tests), it keeps its own header.
+  const editorShellBinding = useEditorShellBinding();
+  const shell = embedded ? null : editorShellBinding;
+  const historyDeepLink = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('history') === '1';
   const {
     showHistory,
     showMyItems,
@@ -631,10 +645,15 @@ function DocumentEditorPageBody({
     toggleVideoHistory: panelToggleVideoHistory,
     closePanel,
   } = useSidebarPanels({
-    initialPanel: typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('history') === '1'
-      ? 'history'
-      : null,
+    // With the shell, `?history=1` is the Versions tab (below), not a drawer.
+    initialPanel: historyDeepLink && !shell ? 'history' : null,
   });
+  const setShellTab = shell?.setActiveTab;
+  useEffect(() => {
+    if (historyDeepLink && setShellTab) setShellTab('versions');
+    // Once, on arrival: the deep link names where to land, not a state to hold.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [!!setShellTab]);
   const [showVideoCall, setShowVideoCall] = useState(isVideoDocked ?? false);
   // How many changes are proposed: the Suggestions tab in the side column
   // registers only when there is at least one, and wears the count.
@@ -1361,7 +1380,14 @@ function DocumentEditorPageBody({
   }, []);
 
   const handleToggleMyItems = panelToggleMyItems;
-  const handleToggleHistory = panelToggleHistory;
+  // With the shell, "Version history" in the ⋯ menu is the Versions tab.
+  const shellActiveTab = shell?.activeTab;
+  const handleToggleHistory = useMemo(
+    () => (setShellTab
+      ? () => setShellTab(shellActiveTab === 'versions' ? 'editor' : 'versions')
+      : panelToggleHistory),
+    [setShellTab, shellActiveTab, panelToggleHistory],
+  );
   const handleToggleVideoHistory = panelToggleVideoHistory;
 
   // Split out of the old toggle: "open the panel" is the call-STARTING move and
@@ -2074,12 +2100,16 @@ function DocumentEditorPageBody({
     // here rendering "Owned by dev-alice" for a document whose owner the
     // directory could name.
     const fromDirectory = sharePeopleById.get(id);
-    const self = id === userId ? displayName : undefined;
+    // `userId` here is the per-tab socket id; the owner is recorded by the
+    // stable person id, which is the identity's.
+    const self = id === userId || id === identityUserId ? displayName : undefined;
+    // The explorer's list carries the name the gateway recorded at creation.
+    const fromList = (documentsDomain?.documents.find((d) => d.id === documentId) as { createdByName?: string } | undefined)?.createdByName?.trim();
     return {
       userId: id,
-      displayName: meta?.createdByName || fromPresence || fromDirectory || self || id,
+      displayName: meta?.createdByName || fromList || fromPresence || fromDirectory || self || id,
     };
-  }, [meta?.createdBy, meta?.createdByName, participants, sharePeopleById, userId, displayName]);
+  }, [meta?.createdBy, meta?.createdByName, participants, sharePeopleById, userId, identityUserId, displayName, documentsDomain?.documents, documentId]);
 
   const documentCollaborators = useMemo<DocumentPerson[]>(() => {
     const seen = new Set<string>([documentOwner?.userId ?? '']);
@@ -2172,6 +2202,810 @@ function DocumentEditorPageBody({
     videoHost?.parentNode?.removeChild(videoHost);
   }, [videoHost]);
 
+  // ---- EditorShell (WS2) --------------------------------------------------
+  //
+  // The page's own slots in the shell: save state, the lifecycle pill, the
+  // header's action cluster as head actions, what each tab shows, and the
+  // floating composer. The route's half (crumbs, title, tabs) is `shell.shell`.
+  const saveState = persistenceState === 'idle' ? undefined : {
+    status: pendingUpdateCount > 0 && ws.connectionState !== 'connected' ? 'offline' as const : persistenceState,
+    ...(persistenceState === 'error' || ws.connectionState !== 'connected' ? { onRetry: retryPersistence } : {}),
+  };
+
+  // Chat mode in the dock posts into the page's conversation THROUGH the
+  // conversation panel's thread (DocumentChatPanel `registerSend`) — one join,
+  // one command router. With the panel closed, sending opens it and waits for
+  // the join; the draft is kept if it never comes.
+  const conversationSendRef = useRef<((content: string) => void) | null>(null);
+  const conversationWaitersRef = useRef<Array<(send: ((content: string) => void) | null) => void>>([]);
+  const registerConversationSend = useCallback((send: ((content: string) => void) | null) => {
+    conversationSendRef.current = send;
+    if (send) conversationWaitersRef.current.splice(0).forEach((resolve) => resolve(send));
+  }, []);
+  const sendToConversation = useCallback(async (text: string): Promise<boolean> => {
+    const ready = conversationSendRef.current;
+    if (ready) { ready(text); return true; }
+    documentAside?.open('conversation');
+    openPanel('chat');
+    const send = await new Promise<((content: string) => void) | null>((resolve) => {
+      conversationWaitersRef.current.push(resolve);
+      setTimeout(() => resolve(null), 8000);
+    });
+    if (!send) {
+      toast?.('The conversation did not open in time, so nothing was sent. Your message is still in the composer.', { type: 'error' });
+      return false;
+    }
+    send(text);
+    return true;
+  }, [documentAside, openPanel, toast]);
+
+  // "Make a deck from this page": the existing New presentation → From a
+  // project document path (`/api/deck/fixture {from:{documentId}}`, then a row
+  // and its v1), ending on the new deck.
+  const createDocumentInDomain = documentsDomain?.createDocument;
+  const pageTitle = meta?.title?.trim() || 'Untitled page';
+  const makeDeckFromPage = useMemo(() => {
+    if (!createDocumentInDomain || !idToken || !isCanvas || isDiagramDoc) return undefined;
+    return async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
+      let failure: string | null = null;
+      let opened = false;
+      await createPresentationFrom({
+        idToken,
+        ...(identityUserId ? { personId: identityUserId } : {}),
+        createDocument: createDocumentInDomain,
+        onOpen: (doc) => { opened = true; navigateTo(presentationOpenPath(doc.id)); },
+        notify: (message, tone) => {
+          if (tone === 'error') failure = message;
+          else toast?.(message, { type: 'info' });
+        },
+      }, { from: 'document', sourceId: documentId, title: `${pageTitle} — deck` });
+      return opened ? { ok: true } : { ok: false, reason: failure ?? 'The deck was not created.' };
+    };
+  }, [createDocumentInDomain, idToken, isCanvas, isDiagramDoc, identityUserId, navigateTo, toast, documentId, pageTitle]);
+
+  // The dock's task, handed to the workbench's task card. A stable function:
+  // the binding is rebuilt on every route render.
+  const reportTaskRef = useRef(shell?.reportTask);
+  reportTaskRef.current = shell?.reportTask;
+  const reportPageTask = useCallback((task: DocumentTaskReport | null) => reportTaskRef.current?.(task), []);
+
+  const openThreads = Object.values(comments).reduce((sum, threads) => sum + threads.filter((t) => !t.resolved).length, 0);
+  const commentGroups = Object.entries(comments).filter(([, threads]) => threads.length > 0);
+  const sectionTitleOf = (sectionId: string) => sections.find((s) => s.id === sectionId)?.title || (isCanvas ? 'On the page' : 'Untitled section');
+
+  const lastEdited = headerMeta.updatedAt ? (() => {
+    const mins = Math.floor((Date.now() - new Date(headerMeta.updatedAt).getTime()) / 60000);
+    if (!Number.isFinite(mins)) return undefined;
+    if (mins < 1) return 'Last edited just now';
+    if (mins < 60) return `Last edited ${mins}m ago`;
+    const hrs = Math.floor(mins / 60);
+    return hrs < 24 ? `Last edited ${hrs}h ago` : `Last edited ${Math.floor(hrs / 24)}d ago`;
+  })() : undefined;
+
+  const renderShellTab = (tab: string) => {
+    if (tab === 'comments') {
+      return (
+        <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4" data-testid="page-comments-tab">
+          {commentGroups.length === 0 ? (
+            <EmptyState
+              title="No comments yet"
+              body="Select text on the page and choose Comment, and the thread shows up here as well as beside the sentence."
+              actionLabel="Back to the page"
+              onAction={() => setShellTab?.('editor')}
+            />
+          ) : commentGroups.map(([sectionId, threads]) => (
+            <Card key={sectionId || 'page'} data-testid="page-comments-group">
+              <CardHeader
+                title={sectionTitleOf(sectionId)}
+                meta={`${threads.filter((t) => !t.resolved).length} open · ${threads.length} total`}
+              />
+              <SectionComments
+                comments={threads}
+                onAddComment={(text, parentCommentId) => handleAddComment(sectionId, text, parentCommentId)}
+                participants={participants}
+                onResolveThread={(commentId) => handleResolveThread(sectionId, commentId)}
+                onUnresolveThread={(commentId) => handleUnresolveThread(sectionId, commentId)}
+              />
+            </Card>
+          ))}
+        </div>
+      );
+    }
+    if (tab === 'versions') {
+      return (
+        <VersionHistoryPanel
+          docked
+          versions={versionHistory.versions}
+          loading={versionHistory.loading}
+          previewTimestamp={versionHistory.previewTimestamp}
+          onFetch={versionHistory.fetchVersions}
+          onPreview={versionHistory.previewVersion}
+          onClearPreview={versionHistory.clearPreview}
+          onClose={() => setShellTab?.('editor')}
+          onSaveVersion={versionHistory.saveVersion}
+          onCompare={versionHistory.compareVersion}
+          onClearCompare={versionHistory.clearCompare}
+          compareSections={versionHistory.compareSections}
+          compareTimestamp={versionHistory.compareTimestamp}
+          currentSections={ydoc ? versionHistory.extractSections(ydoc) : []}
+          onRestore={versionHistory.restoreVersion}
+        />
+      );
+    }
+    // History: what happened in this document, from the activity bus.
+    return (
+      <div className="mx-auto w-full max-w-3xl p-4" data-testid="page-history-tab">
+        <ActivityFeed
+          events={activityEvents.filter((e) => e.detail?.documentId === documentId)}
+          participants={participants}
+        />
+      </div>
+    );
+  };
+
+  const renderShell = () => {
+    if (!shell) return null;
+    const { meta: _owner, onTitleChange: renameInList, tabs, ...shared } = shell.shell;
+    const ownerName = documentOwner?.displayName;
+    const byline = [ownerName ? `Owned by ${ownerName}` : null, lastEdited].filter(Boolean).join(' · ');
+    const canRename = mode === 'editor' && !isFinalized;
+    const onEditorTab = shell.activeTab === 'editor';
+    return (
+      <EditorShell
+        {...shared}
+        // Who is here (the route's presence) and whose it is sit in the shell's
+        // byline; the head actions hold only controls, so the title row cannot
+        // be pushed into itself on a narrow pane.
+        title={shared.title || pageTitle}
+        {...(canRename ? {
+          onTitleChange: (title: string) => {
+            renameInList?.(title);
+            updateMeta({ title });
+          },
+        } : {})}
+        {...(tabs ? { tabs: tabs.map((t) => (t.id === 'comments' ? { ...t, count: openThreads } : t)) } : {})}
+        {...(saveState ? { saveState } : {})}
+        {...(byline ? { meta: byline } : {})}
+        {...(docLifecycle.lifecycle ? { statusPill: <DocumentLifecyclePill status={docLifecycle.status} /> } : {})}
+        headActions={(
+          <>
+            <UIButton size="sm" variant="secondary" onClick={() => setShareOpen(true)} data-testid="page-share">Share</UIButton>
+            {renderHeader('actions')}
+          </>
+        )}
+        surface={onEditorTab ? 'workspace' : 'plain'}
+        className="min-h-0 flex-1"
+        {...(onEditorTab && isCanvas && !isDiagramDoc ? {
+          footer: (
+            <DocumentComposerDock
+              documentId={documentId}
+              documentTitle={pageTitle}
+              idToken={idToken}
+              displayName={displayName}
+              {...(docRoomChannel ? { onChatSend: sendToConversation } : {})}
+              {...(makeDeckFromPage ? { onMakeDeck: makeDeckFromPage } : {})}
+              onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
+              runHref={runPagePath}
+              onTaskChange={reportPageTask}
+            />
+          ),
+        } : {})}
+      >
+        {onEditorTab ? (
+          <>
+            {followBar}
+            {editorSurface}
+          </>
+        ) : renderShellTab(shell.activeTab)}
+      </EditorShell>
+    );
+  };
+  const renderHeader = (variant: 'bar' | 'actions') => (
+  <DocumentHeader
+          variant={variant}
+          saveState={saveState}
+          extraMenuItems={[
+            {
+              id: 'automations',
+              label: 'Automations…',
+              onSelect: () => setAutomationsOpen(true),
+            },
+            ...shareDestinations.map((d) => ({
+              id: `share-to-${d.channel}`,
+              label: `Share to ${d.label}`,
+              onSelect: () => { void handleShareTo(d.channel, d.label); },
+            })),
+            ...(isCanvas
+              ? [{
+                  id: 'toggle-outline',
+                  label: showOutline ? 'Hide outline' : 'Show outline',
+                  onSelect: () => setShowOutline((v) => !v),
+                },
+                // The spoken-work-items queue, which a page document had no way
+                // to reach at all: its only control lived inside the section-list
+                // branch, so on a canvas the button did not exist and everything
+                // said into the transcriber piled up in a queue with no surface.
+                // Docked into the margin beside the page, like My Items.
+                {
+                  id: 'toggle-work-items',
+                  label: showWorkItems ? 'Hide spoken items' : 'From what you said',
+                  onSelect: () => setShowWorkItems((v) => !v),
+                }]
+              : []),
+            ...(insertActionItems
+              ? [{ id: 'insert-action-items', label: 'Insert action items', onSelect: insertActionItems }]
+              : []),
+            // "Ask someone to decide" and not the old "Ask for a decision":
+            // there is now an actual Decision block one row below, and two menu
+            // entries that both read as "decision" would be a coin flip. This
+            // one opens a QUESTION; the next one records an ANSWER.
+            ...(insertHitl
+              ? [{ id: 'insert-hitl', label: 'Ask someone to decide', onSelect: insertHitl }]
+              : []),
+            ...(insertDecision
+              ? [{ id: 'insert-decision', label: 'Record a decision', onSelect: insertDecision }]
+              : []),
+            // A single named, typed VALUE — "Target date: 2026-11-01". Its own
+            // row and its own words, not folded into "Insert action items":
+            // a checklist is a list of things to do and a field is one answer,
+            // and a menu that made the author guess which one holds a budget
+            // would be the same coin flip the two decision rows were.
+            ...(insertField
+              ? [{ id: 'insert-field', label: 'Insert a field', onSelect: insertField }]
+              : []),
+            // The references a page points at, as a block rather than as three
+            // anchors buried in a sentence. Its own row for the same reason the
+            // field got one: a reader looking for the runbook is not looking for
+            // prose, and a set a tool can read off the page is not a set typed
+            // into one.
+            ...(insertLinks
+              ? [{ id: 'insert-links', label: 'Insert links', onSelect: insertLinks }]
+              : []),
+            ...(insertDiagram
+              ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
+              : []),
+            // A file the page cannot show inline, as a card that opens it. The
+            // last kind of thing the sectioned world could hold that a page
+            // could not.
+            ...(insertAttachment
+              ? [{ id: 'insert-attachment', label: 'Insert attachment', onSelect: insertAttachment }]
+              : []),
+            // One row per other known type. A type is a shape a light model moves
+            // content between; this is where that stops being a slogan.
+            ...transformItems,
+          ]}
+          // Only a legacy document has anything to offer here; on a canvas the
+          // slot would be an empty div costing a gap in the action row.
+          formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
+          callVariant={callAffordance.affordance.active
+            ? 'active'
+            : callAffordance.affordance.available ? 'available' : 'idle'}
+          callLabel={callAffordance.affordance.label}
+          onToggleVideoCall={callAffordance.onClick}
+          meta={headerMeta}
+          mode={mode}
+          suggesting={suggestionMode?.enabled ?? false}
+          modeReason={access.reason}
+          // In the shell the people ride in its byline (PresenceAvatars), not here.
+          participants={variant === 'actions' ? [] : participants}
+          onUpdateMeta={updateMeta}
+          onExport={handleExport}
+          onToggleHistory={handleToggleHistory}
+          onToggleVideoHistory={handleToggleVideoHistory}
+          onClearDocument={handleClearDocument}
+          onJumpToUser={handleJumpToUser}
+          sections={sections.map(s => ({ id: s.id, title: s.title }))}
+          onToggleMyItems={isDiagramDoc ? undefined : handleToggleMyItems}
+          // The room's conversation. No unread count is passed: this page has
+          // no unread signal for a channel it is not subscribed to, and an
+          // invented one would be a badge that is wrong rather than absent.
+          //
+          // Withheld while the column IS the conversation. The room named
+          // itself three times on one screen — this button, the column's tab,
+          // and the panel's own header — and the button was the one pointing at
+          // something already occupying a third of the window. The column's tab
+          // is the control now; closing is the panel's ✕ or the column's own
+          // collapse, both of which sit next to what they close.
+          //
+          // The pill keeps the NAME (its other half is "Share to #room", which
+          // needs a subject); what goes is the second way to press it.
+          // One way into the conversation: in the explorer its column has a
+          // Conversation tab, so the shell's head actions carry no second button.
+          onToggleChat={asideShowsConversation || (variant === 'actions' && documentAside) ? undefined : onToggleChat}
+          chatRoomName={docRoomLabel}
+          myItemCount={myItems.length}
+          // The shell's Comments tab wears the count.
+          commentCount={variant === 'actions' ? undefined : Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}
+          // Beside a conversation there is nothing to go back TO — it is right there.
+          {...(embedded ? {} : { onBack: handleBack })}
+          onFollowUser={handleFollowUser}
+          followingUserId={followingUserId}
+          lifecycleStatus={docLifecycle.lifecycle ? docLifecycle.status : undefined}
+          lifecycleTerminal={docLifecycle.terminal}
+          // A document the OLD button marked 'final' that the server has never
+          // seen. Handed over so the header can render it as an unresolved claim
+          // — the one remaining reason to read the CRDT's status at all.
+          lifecycleLegacyClaim={docLifecycle.legacyClaim}
+          lifecycleActions={docLifecycle.availableActions}
+          lifecycleLoading={docLifecycle.loading}
+          lifecycleBusy={docLifecycle.transitioning}
+          lifecycleError={docLifecycle.error}
+          onDismissLifecycleError={docLifecycle.clearError}
+          onLifecycleAction={handleLifecycleAction}
+          pastCallsCount={videoSessions.sessions.length}
+          // No handler when there is no room — that absence is what hides the
+          // control instead of greying it out.
+          // The BUTTON is the quick action for the room you are already in, so it
+          // still needs one — `canShare` no longer implies a room, it only means
+          // the socket is live. Everywhere else to send this lives in the ⋯ menu.
+          // In the shell, "Owned by" is the byline and Share a head action of its own.
+          {...(variant === 'actions' ? {} : { owner: documentOwner, collaborators: documentCollaborators, onShare: () => setShareOpen(true) })}
+          onShareToRoom={
+            shareToRoom.canShare && shareToRoom.roomName ? handleShareToRoom : undefined
+          }
+          shareRoomName={shareToRoom.roomName}
+          sharingToRoom={shareToRoom.sharing}
+          shareStatus={shareStatus}
+          onDismissShareStatus={dismissShareStatus}
+        />
+  );
+
+  const followBar = (
+        <FollowModeBar
+          followingUserId={followingUserId}
+          participants={participants}
+          onStopFollow={handleStopFollow}
+        />
+  );
+  // onBlurCapture with no surviving relatedTarget inside this subtree
+  // means focus left the document body entirely (clicked the header,
+  // another panel, or out of the window). That is the only "blur" the
+  // caret gate needs: moving between two sections fires focus on the new
+  // one, which re-points the gate on its own.
+  const editorSurface = (
+        <div
+          // In the shell the body fills the surface, so a canvas can take the
+          // rest of it (`fitHeight="parent"`) and end above the composer dock.
+          // A floor, so a squeezed pane (the workbench stacked under it below
+          // 2xl) scrolls the page under the dock instead of crushing the sheet
+          // to a sliver the composer then covers.
+          className={shell ? 'flex h-full min-h-[14rem] flex-col p-4' : 'flex-1 overflow-auto p-4'}
+          onBlurCapture={(e) => {
+            const next = e.relatedTarget as Node | null;
+            if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();
+          }}
+        >
+          {/* The lock, said in words.
+              `finalized` and `approved` both make the page read-only but they are
+              not the same fact, and a banner that called both "finalized" would
+              tell someone their document is over when it is one `reopen` away
+              from editable. Library Banner rather than a hand-rolled yellow box:
+              the box it replaced was inline hex that could not follow the theme. */}
+          {shell && (
+            <WorkspaceDocumentHeaderNotices
+              lifecycleError={docLifecycle.error}
+              onDismissLifecycleError={docLifecycle.clearError}
+              lifecycleLegacyClaim={docLifecycle.legacyClaim}
+            />
+          )}
+          {isFinalized && mode === 'editor' && (
+            <Banner variant="warning" data-testid="document-readonly-banner">
+              {docLifecycle.status === 'finalized'
+                ? 'This document is finalized. Nothing leaves that state, for anyone, so it is read-only from here on.'
+                : 'This document is approved and read-only. Reopening it — if the server offers you that action — is what makes it editable again.'}
+            </Banner>
+          )}
+
+          {/* Show demo loader when document is empty */}
+          {isEmpty && (
+            <EmptyState
+              title="No document content yet."
+              body="Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes."
+              actionLabel="Load Demo Document"
+              onAction={handleLoadDemo}
+            />
+          )}
+
+          {/* The canvas: one continuous page, in place of the section list.
+              Rendered in every mode — `editable` is what separates authoring
+              from reading, and a reader must still get the real page rather
+              than the section renderers, which have no content to show once the
+              document lives in `body`. */}
+          {/* A diagram document is its OWN surface — not the canvas page with a
+              board embedded in it. Checked before `isCanvas` because a diagram
+              document is also schemaVersion 2, and the canvas branch would win. */}
+          {isDiagramDoc && ydoc && (
+            <DiagramDocumentPane
+              ydoc={ydoc}
+              provider={provider}
+              user={{ userId, displayName, color }}
+              editable={canvasEditable}
+              followUserId={followingUserId}
+              presenceActions={diagramPresenceActions}
+            />
+          )}
+
+          {isCanvas && !isDiagramDoc && ydoc && (
+            <div className={shell ? 'min-h-0 flex-1' : undefined} data-testid="page-canvas-slot">
+            <CanvasDocumentPane
+                compact={embedded}
+                fitHeight={shell ? 'parent' : 'viewport'}
+              ydoc={ydoc}
+              // The RAW provider, not `editorProvider`: the section cursor gate
+              // drops caret writes that carry no sectionId, and a canvas has no
+              // sections. See CanvasDocumentPane's prop docs.
+              provider={provider}
+              user={{ name: displayName, color }}
+              uploadImage={uploadImage}
+              onImageError={handleImageError}
+              uploadFile={uploadFile}
+              registerInsertAttachment={(fn) => setInsertAttachment(() => fn)}
+              editable={canvasEditable}
+              meta={meta}
+              sections={sections}
+              getSectionFragment={getSectionFragment}
+              comments={comments}
+              participants={participants}
+              onAddComment={handleAddComment}
+              onResolveThread={handleResolveThread}
+              onUnresolveThread={handleUnresolveThread}
+              onFollowUser={handleCanvasFollowUser}
+              followingUserId={followingUserId}
+              onConverted={handleCanvasConverted}
+              canComment={canvasCanComment}
+              armed={canvasArmed}
+              onArm={setCanvasArmed}
+              // The call lives in the margin beside the page: it scrolls with
+              // the document, sits next to the text rather than over it, and
+              // costs no vertical band above the toolbar.
+              // The margin column, and everything that belongs beside the page
+              // rather than over it. My Items used to be a fixed, full-height
+              // drawer portalled to document.body: it covered the document
+              // instead of the layout reflowing around it, and in an embedded
+              // context it would cover the host's chrome too. Docked here it
+              // sits next to the text it is about, and closing it gives the
+              // page its full width back.
+              // Suggesting is a segment of the header's mode row now, beside
+              // Editing / Review / Read — the toolbar carried a second pill over
+              // the same two axes and the two read as unrelated controls.
+              // Beside a chat there is no margin column: the sheet takes the pane.
+              //
+              // Passed ONLY when something will actually stand in it.
+              // CanvasDocumentView opens the 280px margin column on the lead's
+              // PRESENCE, and `mode === 'editor'` used to be one of the reasons
+              // to pass one — for the suggestions pane, which renders nothing
+              // until a change is proposed. So every canvas in Editing mode
+              // reserved a column for an empty fragment: the paper sat left of
+              // centre with a blank band beside it (measured on a 1440px window:
+              // 55px to the left of the sheet, 328px to the right) for a reader
+              // with My Items, chat and comments all closed. The column now
+              // exists exactly when a panel, a call or a proposal is there to
+              // fill it, and the sheet recentres the moment the last one goes.
+              gutterLead={embedded ? undefined : (
+                // Not `showChat` alone: with the conversation in the explorer's
+                // side column the margin held nothing, yet the sheet still sat
+                // 280px left of centre (measured: 55px left of the paper, 390px
+                // right, on a 1180px pane).
+                callCouldDockHere || showMyItems || (showChat && !chatInAside) || showWorkItems || showVideoCall
+                  ? (
+                  <>
+                    {callCouldDockHere && <DocumentCallAffordance />}
+                    {/* The page's OWN video panel — the thing the Call button
+                        mounts when no call is running anywhere yet.
+                        `DocumentCallAffordance` above is a different object: it
+                        catches a call that already EXISTS and is being moved
+                        here.
+
+                        This slot is why the Call button used to do nothing at
+                        all on a page-shaped document. `videoHost` is a detached
+                        div that the effect above appendChild's into whichever
+                        slot is on screen, and the only slot that existed was on
+                        the `!isCanvas` branch. So on a canvas the panel mounted,
+                        rendered, and lived out its life inside a node that was
+                        never in the document: no video element, no error, no
+                        console output, and a button that turned green over
+                        nothing. Measured live — the detached host held a fully
+                        rendered `doc-video-panel` reading "Start a video call
+                        with collaborators on this document".
+
+                        The gutter is where every other docked surface on this
+                        branch goes (My Items, chat, work items), so the call
+                        lands beside the text like the rest of them. */}
+                    {showVideoCall && !isVideoDocked && (
+                      <div id="inline-video-slot" className="w-full pb-2" />
+                    )}
+                    {/* Suggesting lives here rather than in the header because
+                        DocumentHeader offers only a MENU slot, and Editing /
+                        Suggesting / Viewing is a segmented choice, not a menu
+                        item. In the gutter it sits directly above the proposals
+                        it governs, which is where a reviewer is looking anyway. */}
+                    {/* Proposals from every section editor in one column. The
+                        per-editor panel could only show one section's, so a
+                        reviewer had to visit each section to discover a
+                        suggestion existed. */}
+                    {showMyItems && (
+                      <MyMentionsPanel
+                        docked
+                        items={myItems}
+                        onNavigateToSection={handleNavigateToSection}
+                        onClose={closePanel}
+                      />
+                    )}
+                    {/* The room's conversation, beside the page rather than over
+                        it. Mounted only while open: the chat hook JOINS its
+                        channel on mount, and a document opened and closed
+                        without ever showing the panel should not have joined
+                        anything. */}
+                    {showChat && !chatInAside && (
+                      <DocumentChatPanel
+                        docked
+                        channel={docRoomChannel}
+                        start={conversationStart}
+                        roomName={docRoomLabel}
+                        homeRoomNotice={docRoomHomeNotice}
+                        sendMessage={ws.sendMessage}
+                        onMessage={onMessage}
+                        connectionState={ws.connectionState}
+                        displayName={displayName}
+                        userId={userId}
+                        avatarUrl={viewerAvatarUrl}
+                        onClose={closePanel}
+                        documentId={documentId}
+                        idToken={idToken}
+                        participants={participants}
+                      />
+                    )}
+                    {showWorkItems && (
+                      <div className="w-full overflow-y-auto rounded-lg border border-border bg-surface-panel">
+                        <WorkItemsPanel
+                          documentId={documentId}
+                          idToken={idToken}
+                          ydoc={ydoc}
+                          // EMPTY on purpose, even though `sections` may be full.
+                          // A converted document keeps its pre-conversion section
+                          // array frozen in the CRDT; offering those as places to
+                          // attach a remark would let someone file a change
+                          // against a section that is not on the page and cannot
+                          // be seen again. On a page everything is document-level,
+                          // which is what the shape actually says.
+                          sections={[]}
+                          enabled={!isFinalized}
+                          documentTitle={meta?.title}
+                          onClose={() => setShowWorkItems(false)}
+                        />
+                      </div>
+                    )}
+                  </>
+                ) : undefined
+              )}
+              showOutline={showOutline}
+              // Wrapped, NOT passed as the setter itself.
+              //
+              // `setInsertDiagram(fn)` does not store `fn` — React reads a
+              // function argument as an updater and CALLS it. So handing the
+              // setter to `registerInsertDiagram` meant that registering the
+              // insert-diagram callback INSERTED A DIAGRAM, every time the canvas
+              // editor mounted. Every new page was born with a drawing canvas in
+              // it, and a document reopened often enough collected one per mount
+              // (measured: 14 in one real document). The extra arrow makes the
+              // function the value instead of the instruction.
+              registerInsertDiagram={(fn) => setInsertDiagram(() => fn)}
+              // Same wrapping, same reason as the line above — see the comment
+              // there. A bare `setInsertActionItems` would insert a checklist on
+              // every canvas mount instead of registering the callback.
+              registerInsertActionItems={(fn) => setInsertActionItems(() => fn)}
+              // Wrapped for the third time, for the third time for the same
+              // reason — see the diagram comment above.
+              registerInsertHitl={(fn) => setInsertHitl(() => fn)}
+              hitlMirror={hitlMirror}
+              actionItemMirror={actionItemMirror}
+              registerInsertDecision={(fn) => setInsertDecision(() => fn)}
+              registerInsertField={(fn) => setInsertField(() => fn)}
+              registerInsertLinks={(fn) => setInsertLinks(() => fn)}
+            />
+            </div>
+          )}
+
+          {/* The conversion offer for a document still on sections. The same
+              component, in its other state: it renders the prompt and nothing
+              else, and pressing it runs `migrateLegacyDocument` over this
+              document's real sections. Hidden when the page is read-only,
+              because converting IS an edit. */}
+          {bodyOffer === 'convert' && ydoc && (
+            <div className="mb-3">
+              <CanvasDocumentPane
+                compact={embedded}
+                ydoc={ydoc}
+                provider={provider}
+                user={{ name: displayName, color }}
+                editable={canvasEditable}
+                meta={meta}
+                sections={sections}
+                getSectionFragment={getSectionFragment}
+                comments={comments}
+                participants={participants}
+                onAddComment={handleAddComment}
+                onResolveThread={handleResolveThread}
+                onUnresolveThread={handleUnresolveThread}
+                onFollowUser={handleCanvasFollowUser}
+                followingUserId={followingUserId}
+                onConverted={handleCanvasConverted}
+                convertSlot={formatActionsEl}
+                armed={canvasArmed}
+                onArm={setCanvasArmed}
+              />
+            </div>
+          )}
+
+          {/* Editor mode — centered content with inline comment sidebar */}
+          {!isCanvas && !canvasArmed && !isEmpty && mode === 'editor' && ydoc && (
+            <div ref={sectionListRef} className="relative flex min-w-0 gap-4">
+
+              {/* Left: video sidebar — spacer reserves layout width; the actual
+                  VideoCallPanel is portaled into #inline-video-slot. Single mount
+                  means IVS stays connected when user docks to global sidebar. */}
+              {showVideoCall && !isVideoDocked && showInlineVideo && (
+                <PinnedSlot spacerRef={videoSpacerRef} width={240} pinned={sidebarFixed} top={FIXED_TOP} left={videoLeft} slotId="inline-video-slot" />
+              )}
+              {/* (docked video portal is rendered outside this conditional — see below) */}
+
+              {/* Center: section content */}
+              {/* Room on the right for the floating table of contents (192px) or
+                  just a margin (48px); none beside a docked comment column. */}
+              <div className={`min-w-0 flex-1 ${commentSidebarOpen ? 'pr-0' : (showTOC && sections.length > 1 && mode === 'editor' ? 'pr-48' : 'pr-12')}`}>
+                <div className="mb-2 flex justify-end">
+                  <UIButton
+                    size="sm"
+                    variant={showWorkItems ? 'secondary' : 'ghost'}
+                    onClick={() => setShowWorkItems(v => !v)}
+                    data-testid="toggle-work-items"
+                  >
+                    {showWorkItems ? 'Hide spoken items' : 'From what you said'}
+                  </UIButton>
+                </div>
+                <SectionList
+                  sections={sections.map(s => {
+                    // Y.Doc is the primary live state. Merge in REST items that
+                    // aren't already in Y.Doc (for docs that predate Y.js item storage).
+                    const yItems = s.items ?? [];
+                    const rItems = restItems[s.id] ?? [];
+                    const merged = [
+                      ...yItems,
+                      ...rItems.filter(r => !yItems.some(y => y.id === r.id)),
+                    ];
+                    return { ...s, items: merged };
+                  })}
+                  getSectionFragment={getSectionFragment}
+                  ydoc={ydoc}
+                  provider={editorProvider}
+                  user={{ name: displayName, color }}
+                  editable={!isFinalized}
+                  onUpdateSection={updateSection}
+                  onAddItem={handleAddItem}
+                  onUpdateItem={handleUpdateItem}
+                  onRemoveItem={handleRemoveItem}
+                  participants={participants}
+                  onSectionFocus={handleSectionFocus}
+                  focusedSectionId={focusedSectionId}
+                  comments={comments}
+                  onAddComment={handleAddComment}
+                  onResolveThread={handleResolveThread}
+                  onUnresolveThread={handleUnresolveThread}
+                  onUpdateCursorInfo={awareness.updateCursorInfo}
+                  onOpenComments={handleOpenComments}
+                />
+
+                <AttachmentsPanel documentId={documentId} editable={!isFinalized} />
+              </div>
+
+              {/* TOC rendered as fixed bottom-right overlay — see below */}
+
+              {/* Right: work items raised from speech. Its own rail rather than a
+                  tab inside comments, because a proposal is a pending CHANGE to
+                  the document and a comment is not — filing them together would
+                  make an unreviewed edit look like a remark. */}
+              {showWorkItems && (
+                <DockedAside offsetTop={commentSidebarTop} bodyPadding="none" data-testid="work-items-aside">
+                  <WorkItemsPanel
+                    documentId={documentId}
+                    idToken={idToken}
+                    ydoc={ydoc}
+                    sections={sections.map(s => ({ id: s.id, title: s.title }))}
+                    enabled={!isFinalized}
+                    // The review list leads with the DOCUMENT, not the feature —
+                    // without this it falls back to "This document", which is the
+                    // same system-first framing the redesign existed to remove.
+                    documentTitle={meta?.title}
+                    onClose={() => setShowWorkItems(false)}
+                  />
+                </DockedAside>
+              )}
+
+              {/* Right: inline comment sidebar */}
+              {commentSidebarOpen && commentSectionId && (
+                <DockedAside
+                  title={sections.find(s => s.id === commentSectionId)?.title ?? 'Comments'}
+                  onClose={handleCloseComments}
+                  closeLabel="Close comments"
+                  offsetTop={commentSidebarTop}
+                  data-testid="comment-aside"
+                >
+                    <SectionComments
+                      comments={comments[commentSectionId] ?? []}
+                      onAddComment={(text, parentCommentId) => handleAddComment(commentSectionId, text, parentCommentId)}
+                      participants={participants}
+                      onResolveThread={(commentId) => handleResolveThread(commentSectionId, commentId)}
+                      onUnresolveThread={(commentId) => handleUnresolveThread(commentSectionId, commentId)}
+                    />
+                </DockedAside>
+              )}
+            </div>
+          )}
+
+          {/* Review (ack) mode */}
+          {!isCanvas && !isEmpty && mode === 'ack' && ydoc && (
+            <ReviewMode
+              sections={sections}
+              participants={participants}
+              // Reviews are keyed server-side by the JWT `sub` (see
+              // `platform-api/src/routes/sectionReviews.ts`) — the stable
+              // identity, same value `IdentityProvider` seeds as
+              // `identityUserId`. `userId` here is the per-connection CRDT
+              // awareness id (`clientId` from `DocumentEditorRoute`), which
+              // never matches a review's `userId`. Using it made `myReview`
+              // lookups fail silently: the POST landed (201) and
+              // `sectionReviews` updated, but the action bar never flipped to
+              // the approved/status view because `reviews.find(r => r.userId
+              // === userId)` always missed.
+              userId={identityUserId}
+              getSectionFragment={getSectionFragment}
+              ydoc={ydoc}
+              provider={editorProvider}
+              sectionReviews={sectionReviews}
+              reviewSection={(sectionId, status, comment) => {
+                restReviewSection(sectionId, status, comment);
+                const section = sections.find(s => s.id === sectionId);
+                activityPublish(`doc.review_${status}`, {
+                  sectionTitle: section?.title,
+                  status,
+                  documentId,
+                  documentTitle: meta?.title,
+                });
+              }}
+              comments={comments}
+              onAddComment={handleAddComment}
+              onResolveThread={handleResolveThread}
+              onUnresolveThread={handleUnresolveThread}
+              onSectionFocus={handleSectionFocus}
+            />
+          )}
+
+          {/* Reader mode */}
+          {!isCanvas && !isEmpty && mode === 'reader' && ydoc && (
+            <ReaderMode
+              sections={sections}
+              participants={participants}
+              meta={headerMeta}
+              commentCounts={Object.fromEntries(
+                Object.entries(comments).map(([id, arr]) => [id, arr.length]),
+              )}
+              sectionContentTexts={Object.fromEntries(
+                sections.map(s => {
+                  const frag = getSectionFragment(s.id);
+                  return [s.id, frag ? xmlFragmentToText(frag) : ''];
+                }),
+              )}
+              comments={comments}
+              getSectionFragment={getSectionFragment}
+              ydoc={ydoc}
+              provider={editorProvider}
+            />
+          )}
+
+          {/* Activity feed removed — shown in the global left sidebar instead */}
+        </div>
+  );
+
   const videoPortal = showVideoCall && videoHost ? createPortal(
     <VideoCallPanel
       documentId={documentId}
@@ -2200,152 +3034,7 @@ function DocumentEditorPageBody({
       {/* Embedded beside a chat the host frames the document (title, open full
           page, close); the page header's modes, owner, share and tools are the
           full page's business. */}
-      {!embedded && <DocumentHeader
-        saveState={persistenceState === 'idle' ? undefined : {
-          status: pendingUpdateCount > 0 && ws.connectionState !== 'connected' ? 'offline' : persistenceState,
-          ...(persistenceState === 'error' || ws.connectionState !== 'connected' ? { onRetry: retryPersistence } : {}),
-        }}
-        extraMenuItems={[
-          {
-            id: 'automations',
-            label: 'Automations…',
-            onSelect: () => setAutomationsOpen(true),
-          },
-          ...shareDestinations.map((d) => ({
-            id: `share-to-${d.channel}`,
-            label: `Share to ${d.label}`,
-            onSelect: () => { void handleShareTo(d.channel, d.label); },
-          })),
-          ...(isCanvas
-            ? [{
-                id: 'toggle-outline',
-                label: showOutline ? 'Hide outline' : 'Show outline',
-                onSelect: () => setShowOutline((v) => !v),
-              },
-              // The spoken-work-items queue, which a page document had no way
-              // to reach at all: its only control lived inside the section-list
-              // branch, so on a canvas the button did not exist and everything
-              // said into the transcriber piled up in a queue with no surface.
-              // Docked into the margin beside the page, like My Items.
-              {
-                id: 'toggle-work-items',
-                label: showWorkItems ? 'Hide spoken items' : 'From what you said',
-                onSelect: () => setShowWorkItems((v) => !v),
-              }]
-            : []),
-          ...(insertActionItems
-            ? [{ id: 'insert-action-items', label: 'Insert action items', onSelect: insertActionItems }]
-            : []),
-          // "Ask someone to decide" and not the old "Ask for a decision":
-          // there is now an actual Decision block one row below, and two menu
-          // entries that both read as "decision" would be a coin flip. This
-          // one opens a QUESTION; the next one records an ANSWER.
-          ...(insertHitl
-            ? [{ id: 'insert-hitl', label: 'Ask someone to decide', onSelect: insertHitl }]
-            : []),
-          ...(insertDecision
-            ? [{ id: 'insert-decision', label: 'Record a decision', onSelect: insertDecision }]
-            : []),
-          // A single named, typed VALUE — "Target date: 2026-11-01". Its own
-          // row and its own words, not folded into "Insert action items":
-          // a checklist is a list of things to do and a field is one answer,
-          // and a menu that made the author guess which one holds a budget
-          // would be the same coin flip the two decision rows were.
-          ...(insertField
-            ? [{ id: 'insert-field', label: 'Insert a field', onSelect: insertField }]
-            : []),
-          // The references a page points at, as a block rather than as three
-          // anchors buried in a sentence. Its own row for the same reason the
-          // field got one: a reader looking for the runbook is not looking for
-          // prose, and a set a tool can read off the page is not a set typed
-          // into one.
-          ...(insertLinks
-            ? [{ id: 'insert-links', label: 'Insert links', onSelect: insertLinks }]
-            : []),
-          ...(insertDiagram
-            ? [{ id: 'insert-diagram', label: 'Insert diagram', onSelect: insertDiagram }]
-            : []),
-          // A file the page cannot show inline, as a card that opens it. The
-          // last kind of thing the sectioned world could hold that a page
-          // could not.
-          ...(insertAttachment
-            ? [{ id: 'insert-attachment', label: 'Insert attachment', onSelect: insertAttachment }]
-            : []),
-          // One row per other known type. A type is a shape a light model moves
-          // content between; this is where that stops being a slogan.
-          ...transformItems,
-        ]}
-        // Only a legacy document has anything to offer here; on a canvas the
-        // slot would be an empty div costing a gap in the action row.
-        formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
-        callVariant={callAffordance.affordance.active
-          ? 'active'
-          : callAffordance.affordance.available ? 'available' : 'idle'}
-        callLabel={callAffordance.affordance.label}
-        onToggleVideoCall={callAffordance.onClick}
-        meta={headerMeta}
-        mode={mode}
-        suggesting={suggestionMode?.enabled ?? false}
-        modeReason={access.reason}
-        participants={participants}
-        onUpdateMeta={updateMeta}
-        onExport={handleExport}
-        onToggleHistory={handleToggleHistory}
-        onToggleVideoHistory={handleToggleVideoHistory}
-        onClearDocument={handleClearDocument}
-        onJumpToUser={handleJumpToUser}
-        sections={sections.map(s => ({ id: s.id, title: s.title }))}
-        onToggleMyItems={isDiagramDoc ? undefined : handleToggleMyItems}
-        // The room's conversation. No unread count is passed: this page has
-        // no unread signal for a channel it is not subscribed to, and an
-        // invented one would be a badge that is wrong rather than absent.
-        //
-        // Withheld while the column IS the conversation. The room named
-        // itself three times on one screen — this button, the column's tab,
-        // and the panel's own header — and the button was the one pointing at
-        // something already occupying a third of the window. The column's tab
-        // is the control now; closing is the panel's ✕ or the column's own
-        // collapse, both of which sit next to what they close.
-        //
-        // The pill keeps the NAME (its other half is "Share to #room", which
-        // needs a subject); what goes is the second way to press it.
-        onToggleChat={asideShowsConversation ? undefined : onToggleChat}
-        chatRoomName={docRoomLabel}
-        myItemCount={myItems.length}
-        commentCount={Object.values(comments).reduce((sum, threads) => sum + threads.length, 0)}
-        // Beside a conversation there is nothing to go back TO — it is right there.
-        {...(embedded ? {} : { onBack: handleBack })}
-        onFollowUser={handleFollowUser}
-        followingUserId={followingUserId}
-        lifecycleStatus={docLifecycle.lifecycle ? docLifecycle.status : undefined}
-        lifecycleTerminal={docLifecycle.terminal}
-        // A document the OLD button marked 'final' that the server has never
-        // seen. Handed over so the header can render it as an unresolved claim
-        // — the one remaining reason to read the CRDT's status at all.
-        lifecycleLegacyClaim={docLifecycle.legacyClaim}
-        lifecycleActions={docLifecycle.availableActions}
-        lifecycleLoading={docLifecycle.loading}
-        lifecycleBusy={docLifecycle.transitioning}
-        lifecycleError={docLifecycle.error}
-        onDismissLifecycleError={docLifecycle.clearError}
-        onLifecycleAction={handleLifecycleAction}
-        pastCallsCount={videoSessions.sessions.length}
-        // No handler when there is no room — that absence is what hides the
-        // control instead of greying it out.
-        // The BUTTON is the quick action for the room you are already in, so it
-        // still needs one — `canShare` no longer implies a room, it only means
-        // the socket is live. Everywhere else to send this lives in the ⋯ menu.
-        owner={documentOwner}
-        collaborators={documentCollaborators}
-        onShare={() => setShareOpen(true)}
-        onShareToRoom={
-          shareToRoom.canShare && shareToRoom.roomName ? handleShareToRoom : undefined
-        }
-        shareRoomName={shareToRoom.roomName}
-        sharingToRoom={shareToRoom.sharing}
-        shareStatus={shareStatus}
-        onDismissShareStatus={dismissShareStatus}
-      />}
+      {!embedded && !shell && renderHeader('bar')}
       {/* The call control lives here rather than in DocumentHeader because the
           header can only render two states off an `isCallActive` boolean —
           exactly the shortfall this change exists to fix. `onToggleVideoCall`
@@ -2360,446 +3049,15 @@ function DocumentEditorPageBody({
       {/* The bottom row is offered by every document — page, canvas, diagram.
           A diagram has no gutter, so this is the only dock it has. */}
       {callDockHere && <DocumentBottomRowDock />}
-      <FollowModeBar
-        followingUserId={followingUserId}
-        participants={participants}
-        onStopFollow={handleStopFollow}
-      />
-
-      {/* onBlurCapture with no surviving relatedTarget inside this subtree
-          means focus left the document body entirely (clicked the header,
-          another panel, or out of the window). That is the only "blur" the
-          caret gate needs: moving between two sections fires focus on the new
-          one, which re-points the gate on its own. */}
-      <div
-        className="flex-1 overflow-auto p-4"
-        onBlurCapture={(e) => {
-          const next = e.relatedTarget as Node | null;
-          if (!next || !e.currentTarget.contains(next)) cursorGate.blurSection();
-        }}
-      >
-        {/* The lock, said in words.
-            `finalized` and `approved` both make the page read-only but they are
-            not the same fact, and a banner that called both "finalized" would
-            tell someone their document is over when it is one `reopen` away
-            from editable. Library Banner rather than a hand-rolled yellow box:
-            the box it replaced was inline hex that could not follow the theme. */}
-        {isFinalized && mode === 'editor' && (
-          <Banner variant="warning" data-testid="document-readonly-banner">
-            {docLifecycle.status === 'finalized'
-              ? 'This document is finalized. Nothing leaves that state, for anyone, so it is read-only from here on.'
-              : 'This document is approved and read-only. Reopening it — if the server offers you that action — is what makes it editable again.'}
-          </Banner>
-        )}
-
-        {/* Show demo loader when document is empty */}
-        {isEmpty && (
-          <EmptyState
-            title="No document content yet."
-            body="Loads a sample Q2 Sprint Planning document with tasks, decisions, and notes."
-            actionLabel="Load Demo Document"
-            onAction={handleLoadDemo}
-          />
-        )}
-
-        {/* The canvas: one continuous page, in place of the section list.
-            Rendered in every mode — `editable` is what separates authoring
-            from reading, and a reader must still get the real page rather
-            than the section renderers, which have no content to show once the
-            document lives in `body`. */}
-        {/* A diagram document is its OWN surface — not the canvas page with a
-            board embedded in it. Checked before `isCanvas` because a diagram
-            document is also schemaVersion 2, and the canvas branch would win. */}
-        {isDiagramDoc && ydoc && (
-          <DiagramDocumentPane
-            ydoc={ydoc}
-            provider={provider}
-            user={{ userId, displayName, color }}
-            editable={canvasEditable}
-            followUserId={followingUserId}
-            presenceActions={diagramPresenceActions}
-          />
-        )}
-
-        {isCanvas && !isDiagramDoc && ydoc && (
-          <CanvasDocumentPane
-              compact={embedded}
-            ydoc={ydoc}
-            // The RAW provider, not `editorProvider`: the section cursor gate
-            // drops caret writes that carry no sectionId, and a canvas has no
-            // sections. See CanvasDocumentPane's prop docs.
-            provider={provider}
-            user={{ name: displayName, color }}
-            uploadImage={uploadImage}
-            onImageError={handleImageError}
-            uploadFile={uploadFile}
-            registerInsertAttachment={(fn) => setInsertAttachment(() => fn)}
-            editable={canvasEditable}
-            meta={meta}
-            sections={sections}
-            getSectionFragment={getSectionFragment}
-            comments={comments}
-            participants={participants}
-            onAddComment={handleAddComment}
-            onResolveThread={handleResolveThread}
-            onUnresolveThread={handleUnresolveThread}
-            onFollowUser={handleCanvasFollowUser}
-            followingUserId={followingUserId}
-            onConverted={handleCanvasConverted}
-            canComment={canvasCanComment}
-            armed={canvasArmed}
-            onArm={setCanvasArmed}
-            // The call lives in the margin beside the page: it scrolls with
-            // the document, sits next to the text rather than over it, and
-            // costs no vertical band above the toolbar.
-            // The margin column, and everything that belongs beside the page
-            // rather than over it. My Items used to be a fixed, full-height
-            // drawer portalled to document.body: it covered the document
-            // instead of the layout reflowing around it, and in an embedded
-            // context it would cover the host's chrome too. Docked here it
-            // sits next to the text it is about, and closing it gives the
-            // page its full width back.
-            // Suggesting is a segment of the header's mode row now, beside
-            // Editing / Review / Read — the toolbar carried a second pill over
-            // the same two axes and the two read as unrelated controls.
-            // Beside a chat there is no margin column: the sheet takes the pane.
-            //
-            // Passed ONLY when something will actually stand in it.
-            // CanvasDocumentView opens the 280px margin column on the lead's
-            // PRESENCE, and `mode === 'editor'` used to be one of the reasons
-            // to pass one — for the suggestions pane, which renders nothing
-            // until a change is proposed. So every canvas in Editing mode
-            // reserved a column for an empty fragment: the paper sat left of
-            // centre with a blank band beside it (measured on a 1440px window:
-            // 55px to the left of the sheet, 328px to the right) for a reader
-            // with My Items, chat and comments all closed. The column now
-            // exists exactly when a panel, a call or a proposal is there to
-            // fill it, and the sheet recentres the moment the last one goes.
-            gutterLead={embedded ? undefined : (
-              // Not `showChat` alone: with the conversation in the explorer's
-              // side column the margin held nothing, yet the sheet still sat
-              // 280px left of centre (measured: 55px left of the paper, 390px
-              // right, on a 1180px pane).
-              callCouldDockHere || showMyItems || (showChat && !chatInAside) || showWorkItems || showVideoCall
-                ? (
-                <>
-                  {callCouldDockHere && <DocumentCallAffordance />}
-                  {/* The page's OWN video panel — the thing the Call button
-                      mounts when no call is running anywhere yet.
-                      `DocumentCallAffordance` above is a different object: it
-                      catches a call that already EXISTS and is being moved
-                      here.
-
-                      This slot is why the Call button used to do nothing at
-                      all on a page-shaped document. `videoHost` is a detached
-                      div that the effect above appendChild's into whichever
-                      slot is on screen, and the only slot that existed was on
-                      the `!isCanvas` branch. So on a canvas the panel mounted,
-                      rendered, and lived out its life inside a node that was
-                      never in the document: no video element, no error, no
-                      console output, and a button that turned green over
-                      nothing. Measured live — the detached host held a fully
-                      rendered `doc-video-panel` reading "Start a video call
-                      with collaborators on this document".
-
-                      The gutter is where every other docked surface on this
-                      branch goes (My Items, chat, work items), so the call
-                      lands beside the text like the rest of them. */}
-                  {showVideoCall && !isVideoDocked && (
-                    <div id="inline-video-slot" className="w-full pb-2" />
-                  )}
-                  {/* Suggesting lives here rather than in the header because
-                      DocumentHeader offers only a MENU slot, and Editing /
-                      Suggesting / Viewing is a segmented choice, not a menu
-                      item. In the gutter it sits directly above the proposals
-                      it governs, which is where a reviewer is looking anyway. */}
-                  {/* Proposals from every section editor in one column. The
-                      per-editor panel could only show one section's, so a
-                      reviewer had to visit each section to discover a
-                      suggestion existed. */}
-                  {showMyItems && (
-                    <MyMentionsPanel
-                      docked
-                      items={myItems}
-                      onNavigateToSection={handleNavigateToSection}
-                      onClose={closePanel}
-                    />
-                  )}
-                  {/* The room's conversation, beside the page rather than over
-                      it. Mounted only while open: the chat hook JOINS its
-                      channel on mount, and a document opened and closed
-                      without ever showing the panel should not have joined
-                      anything. */}
-                  {showChat && !chatInAside && (
-                    <DocumentChatPanel
-                      docked
-                      channel={docRoomChannel}
-                      start={conversationStart}
-                      roomName={docRoomLabel}
-                      homeRoomNotice={docRoomHomeNotice}
-                      sendMessage={ws.sendMessage}
-                      onMessage={onMessage}
-                      connectionState={ws.connectionState}
-                      displayName={displayName}
-                      userId={userId}
-                      avatarUrl={viewerAvatarUrl}
-                      onClose={closePanel}
-                      documentId={documentId}
-                      idToken={idToken}
-                      participants={participants}
-                    />
-                  )}
-                  {showWorkItems && (
-                    <div className="w-full overflow-y-auto rounded-lg border border-border bg-surface-panel">
-                      <WorkItemsPanel
-                        documentId={documentId}
-                        idToken={idToken}
-                        ydoc={ydoc}
-                        // EMPTY on purpose, even though `sections` may be full.
-                        // A converted document keeps its pre-conversion section
-                        // array frozen in the CRDT; offering those as places to
-                        // attach a remark would let someone file a change
-                        // against a section that is not on the page and cannot
-                        // be seen again. On a page everything is document-level,
-                        // which is what the shape actually says.
-                        sections={[]}
-                        enabled={!isFinalized}
-                        documentTitle={meta?.title}
-                        onClose={() => setShowWorkItems(false)}
-                      />
-                    </div>
-                  )}
-                </>
-              ) : undefined
-            )}
-            showOutline={showOutline}
-            // Wrapped, NOT passed as the setter itself.
-            //
-            // `setInsertDiagram(fn)` does not store `fn` — React reads a
-            // function argument as an updater and CALLS it. So handing the
-            // setter to `registerInsertDiagram` meant that registering the
-            // insert-diagram callback INSERTED A DIAGRAM, every time the canvas
-            // editor mounted. Every new page was born with a drawing canvas in
-            // it, and a document reopened often enough collected one per mount
-            // (measured: 14 in one real document). The extra arrow makes the
-            // function the value instead of the instruction.
-            registerInsertDiagram={(fn) => setInsertDiagram(() => fn)}
-            // Same wrapping, same reason as the line above — see the comment
-            // there. A bare `setInsertActionItems` would insert a checklist on
-            // every canvas mount instead of registering the callback.
-            registerInsertActionItems={(fn) => setInsertActionItems(() => fn)}
-            // Wrapped for the third time, for the third time for the same
-            // reason — see the diagram comment above.
-            registerInsertHitl={(fn) => setInsertHitl(() => fn)}
-            hitlMirror={hitlMirror}
-            actionItemMirror={actionItemMirror}
-            registerInsertDecision={(fn) => setInsertDecision(() => fn)}
-            registerInsertField={(fn) => setInsertField(() => fn)}
-            registerInsertLinks={(fn) => setInsertLinks(() => fn)}
-          />
-        )}
-
-        {/* The conversion offer for a document still on sections. The same
-            component, in its other state: it renders the prompt and nothing
-            else, and pressing it runs `migrateLegacyDocument` over this
-            document's real sections. Hidden when the page is read-only,
-            because converting IS an edit. */}
-        {bodyOffer === 'convert' && ydoc && (
-          <div className="mb-3">
-            <CanvasDocumentPane
-              compact={embedded}
-              ydoc={ydoc}
-              provider={provider}
-              user={{ name: displayName, color }}
-              editable={canvasEditable}
-              meta={meta}
-              sections={sections}
-              getSectionFragment={getSectionFragment}
-              comments={comments}
-              participants={participants}
-              onAddComment={handleAddComment}
-              onResolveThread={handleResolveThread}
-              onUnresolveThread={handleUnresolveThread}
-              onFollowUser={handleCanvasFollowUser}
-              followingUserId={followingUserId}
-              onConverted={handleCanvasConverted}
-              convertSlot={formatActionsEl}
-              armed={canvasArmed}
-              onArm={setCanvasArmed}
-            />
-          </div>
-        )}
-
-        {/* Editor mode — centered content with inline comment sidebar */}
-        {!isCanvas && !canvasArmed && !isEmpty && mode === 'editor' && ydoc && (
-          <div ref={sectionListRef} className="relative flex min-w-0 gap-4">
-
-            {/* Left: video sidebar — spacer reserves layout width; the actual
-                VideoCallPanel is portaled into #inline-video-slot. Single mount
-                means IVS stays connected when user docks to global sidebar. */}
-            {showVideoCall && !isVideoDocked && showInlineVideo && (
-              <PinnedSlot spacerRef={videoSpacerRef} width={240} pinned={sidebarFixed} top={FIXED_TOP} left={videoLeft} slotId="inline-video-slot" />
-            )}
-            {/* (docked video portal is rendered outside this conditional — see below) */}
-
-            {/* Center: section content */}
-            {/* Room on the right for the floating table of contents (192px) or
-                just a margin (48px); none beside a docked comment column. */}
-            <div className={`min-w-0 flex-1 ${commentSidebarOpen ? 'pr-0' : (showTOC && sections.length > 1 && mode === 'editor' ? 'pr-48' : 'pr-12')}`}>
-              <div className="mb-2 flex justify-end">
-                <UIButton
-                  size="sm"
-                  variant={showWorkItems ? 'secondary' : 'ghost'}
-                  onClick={() => setShowWorkItems(v => !v)}
-                  data-testid="toggle-work-items"
-                >
-                  {showWorkItems ? 'Hide spoken items' : 'From what you said'}
-                </UIButton>
-              </div>
-              <SectionList
-                sections={sections.map(s => {
-                  // Y.Doc is the primary live state. Merge in REST items that
-                  // aren't already in Y.Doc (for docs that predate Y.js item storage).
-                  const yItems = s.items ?? [];
-                  const rItems = restItems[s.id] ?? [];
-                  const merged = [
-                    ...yItems,
-                    ...rItems.filter(r => !yItems.some(y => y.id === r.id)),
-                  ];
-                  return { ...s, items: merged };
-                })}
-                getSectionFragment={getSectionFragment}
-                ydoc={ydoc}
-                provider={editorProvider}
-                user={{ name: displayName, color }}
-                editable={!isFinalized}
-                onUpdateSection={updateSection}
-                onAddItem={handleAddItem}
-                onUpdateItem={handleUpdateItem}
-                onRemoveItem={handleRemoveItem}
-                participants={participants}
-                onSectionFocus={handleSectionFocus}
-                focusedSectionId={focusedSectionId}
-                comments={comments}
-                onAddComment={handleAddComment}
-                onResolveThread={handleResolveThread}
-                onUnresolveThread={handleUnresolveThread}
-                onUpdateCursorInfo={awareness.updateCursorInfo}
-                onOpenComments={handleOpenComments}
-              />
-
-              <AttachmentsPanel documentId={documentId} editable={!isFinalized} />
-            </div>
-
-            {/* TOC rendered as fixed bottom-right overlay — see below */}
-
-            {/* Right: work items raised from speech. Its own rail rather than a
-                tab inside comments, because a proposal is a pending CHANGE to
-                the document and a comment is not — filing them together would
-                make an unreviewed edit look like a remark. */}
-            {showWorkItems && (
-              <DockedAside offsetTop={commentSidebarTop} bodyPadding="none" data-testid="work-items-aside">
-                <WorkItemsPanel
-                  documentId={documentId}
-                  idToken={idToken}
-                  ydoc={ydoc}
-                  sections={sections.map(s => ({ id: s.id, title: s.title }))}
-                  enabled={!isFinalized}
-                  // The review list leads with the DOCUMENT, not the feature —
-                  // without this it falls back to "This document", which is the
-                  // same system-first framing the redesign existed to remove.
-                  documentTitle={meta?.title}
-                  onClose={() => setShowWorkItems(false)}
-                />
-              </DockedAside>
-            )}
-
-            {/* Right: inline comment sidebar */}
-            {commentSidebarOpen && commentSectionId && (
-              <DockedAside
-                title={sections.find(s => s.id === commentSectionId)?.title ?? 'Comments'}
-                onClose={handleCloseComments}
-                closeLabel="Close comments"
-                offsetTop={commentSidebarTop}
-                data-testid="comment-aside"
-              >
-                  <SectionComments
-                    comments={comments[commentSectionId] ?? []}
-                    onAddComment={(text, parentCommentId) => handleAddComment(commentSectionId, text, parentCommentId)}
-                    participants={participants}
-                    onResolveThread={(commentId) => handleResolveThread(commentSectionId, commentId)}
-                    onUnresolveThread={(commentId) => handleUnresolveThread(commentSectionId, commentId)}
-                  />
-              </DockedAside>
-            )}
-          </div>
-        )}
-
-        {/* Review (ack) mode */}
-        {!isCanvas && !isEmpty && mode === 'ack' && ydoc && (
-          <ReviewMode
-            sections={sections}
-            participants={participants}
-            // Reviews are keyed server-side by the JWT `sub` (see
-            // `platform-api/src/routes/sectionReviews.ts`) — the stable
-            // identity, same value `IdentityProvider` seeds as
-            // `identityUserId`. `userId` here is the per-connection CRDT
-            // awareness id (`clientId` from `DocumentEditorRoute`), which
-            // never matches a review's `userId`. Using it made `myReview`
-            // lookups fail silently: the POST landed (201) and
-            // `sectionReviews` updated, but the action bar never flipped to
-            // the approved/status view because `reviews.find(r => r.userId
-            // === userId)` always missed.
-            userId={identityUserId}
-            getSectionFragment={getSectionFragment}
-            ydoc={ydoc}
-            provider={editorProvider}
-            sectionReviews={sectionReviews}
-            reviewSection={(sectionId, status, comment) => {
-              restReviewSection(sectionId, status, comment);
-              const section = sections.find(s => s.id === sectionId);
-              activityPublish(`doc.review_${status}`, {
-                sectionTitle: section?.title,
-                status,
-                documentId,
-                documentTitle: meta?.title,
-              });
-            }}
-            comments={comments}
-            onAddComment={handleAddComment}
-            onResolveThread={handleResolveThread}
-            onUnresolveThread={handleUnresolveThread}
-            onSectionFocus={handleSectionFocus}
-          />
-        )}
-
-        {/* Reader mode */}
-        {!isCanvas && !isEmpty && mode === 'reader' && ydoc && (
-          <ReaderMode
-            sections={sections}
-            participants={participants}
-            meta={headerMeta}
-            commentCounts={Object.fromEntries(
-              Object.entries(comments).map(([id, arr]) => [id, arr.length]),
-            )}
-            sectionContentTexts={Object.fromEntries(
-              sections.map(s => {
-                const frag = getSectionFragment(s.id);
-                return [s.id, frag ? xmlFragmentToText(frag) : ''];
-              }),
-            )}
-            comments={comments}
-            getSectionFragment={getSectionFragment}
-            ydoc={ydoc}
-            provider={editorProvider}
-          />
-        )}
-
-        {/* Activity feed removed — shown in the global left sidebar instead */}
-      </div>
+      {shell ? renderShell() : (
+        <>
+          {followBar}
+          {editorSurface}
+        </>
+      )}
 
       {/* Version history sidebar */}
-      {showHistory && (
+      {showHistory && !shell && (
         <VersionHistoryPanel
           versions={versionHistory.versions}
           loading={versionHistory.loading}
@@ -2893,6 +3151,7 @@ function DocumentEditorPageBody({
           documentId={documentId}
           idToken={idToken}
           participants={participants}
+          registerSend={registerConversationSend}
         />,
         documentAside.host,
       )}

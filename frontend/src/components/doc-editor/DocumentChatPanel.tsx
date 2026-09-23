@@ -188,6 +188,12 @@ export interface DocumentChatPanelProps {
    * the panel only says there is no conversation — the read-only embed.
    */
   start?: Pick<ConversationStartProps, 'onStart' | 'rooms' | 'onAddToRoom' | 'people' | 'onShareWith' | 'busy' | 'receipt'>;
+  /**
+   * Hands the host this thread's send once the channel is joined (and `null`
+   * when it can no longer send) — for the page editor's floating composer,
+   * whose Chat mode posts into this same conversation.
+   */
+  registerSend?: (send: ((content: string) => void) | null) => void;
 }
 
 /**
@@ -324,6 +330,7 @@ interface RoomChatThreadProps {
   displayName: string;
   userId?: string;
   avatarUrl?: string;
+  registerSend?: DocumentChatPanelProps['registerSend'];
 }
 
 /**
@@ -368,6 +375,7 @@ function RoomChatThreadBody({
   avatarUrl,
   documentId,
   idToken,
+  registerSend,
 }: RoomChatThreadProps & { pins: UsePinsResult | null }) {
   // The app adapter, not the library hook directly: it rides
   // realtime-modules' useChat for the wire protocol and adds the three things
@@ -758,6 +766,18 @@ function RoomChatThreadBody({
     setReplyTo(null);
   }, [chat, commands, runCommand, scopeCtx, openPanel, toastApi, replyTo]);
 
+  // The page's floating composer sends through THIS thread's send — the same
+  // join, the same command router — rather than opening a second `useChat` on
+  // the channel (whose unmount would `leave` it under this one). Offered only
+  // once the gateway has confirmed the join: a send before that is rejected.
+  const handleSendRef = useRef(handleSend);
+  handleSendRef.current = handleSend;
+  useEffect(() => {
+    if (!registerSend || joinState !== 'joined' || membership.removed || disconnected) return;
+    registerSend((content) => handleSendRef.current(content));
+    return () => registerSend(null);
+  }, [registerSend, joinState, membership.removed, disconnected]);
+
   // A join this connection was refused. The thread below it would be empty
   // (the join is what delivers the messages) and its composer would accept
   // text the gateway then drops, so the panel offers neither and says why.
@@ -981,6 +1001,7 @@ export default function DocumentChatPanel({
   idToken,
   participants,
   start,
+  registerSend,
 }: DocumentChatPanelProps) {
   const openFullChat = useNavigateOptional();
   // Who is in the room's conversation, for the docked header's count — the
@@ -1062,6 +1083,7 @@ export default function DocumentChatPanel({
             avatarUrl={avatarUrl}
             documentId={documentId}
             idToken={idToken}
+            {...(registerSend ? { registerSend } : {})}
           />
         </ChatCommandProvider>
       ) : start ? (

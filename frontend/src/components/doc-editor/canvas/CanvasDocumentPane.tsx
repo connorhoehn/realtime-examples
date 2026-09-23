@@ -194,6 +194,12 @@ export interface CanvasDocumentPaneProps {
   user: { name: string; color: string };
   /** A document shown inside something else: no ruler, a compact toolbar, the sheet fitted to the pane. */
   compact?: boolean;
+  /**
+   * `parent`: fill the box the page gives the sheet instead of measuring to the
+   * bottom of the window. The page editor inside `EditorShell` passes it, so
+   * the workspace ends above the floating composer rather than under it.
+   */
+  fitHeight?: 'viewport' | 'parent';
   /** Host controls that belong on the toolbar's right side — the Editing / Suggesting / Viewing choice. */
   toolbarExtras?: React.ReactNode;
   /** False makes the page REALLY read-only — no toolbar, no typing. */
@@ -290,6 +296,7 @@ export default function CanvasDocumentPane({
   provider,
   user,
   compact = false,
+  fitHeight = 'viewport',
   toolbarExtras,
   editable,
   canComment,
@@ -1102,6 +1109,7 @@ export default function CanvasDocumentPane({
       showRuler={!compact}
       showStatusBar={!compact}
       zoomMode={compact ? 'fit' : 'remembered'}
+      fitHeight={fitHeight}
       toolbarDensity={compact ? 'compact' : 'full'}
       gutterItems={allGutterItems}
       gutterLead={gutterLead}
