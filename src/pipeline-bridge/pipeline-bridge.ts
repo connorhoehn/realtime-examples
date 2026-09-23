@@ -1,6 +1,7 @@
 // pipeline-bridge/pipeline-bridge.ts
 import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from '@connorhoehn/event-catalog';
 import { trace, context, SpanStatusCode } from '@opentelemetry/api';
+import { RecentEventIds } from './event-dedupe';
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -209,6 +210,8 @@ class PipelineBridge {
   _unsubscribe: (() => void) | null;
   _boundHandler: (evt: any) => void;
   _lastEventAt: number | null;
+  _recentEventIds: RecentEventIds;
+  duplicatesDropped: number;
 
   _tokenRingCap: number;
   _tokenRing: number[];
@@ -241,6 +244,10 @@ class PipelineBridge {
 
     this._lastEventAt = null;
 
+    // NFR #35: MQ + Redis can both deliver one BusEvent; keep the first.
+    this._recentEventIds = new RecentEventIds();
+    this.duplicatesDropped = 0;
+
     this._tokenRingCap = TOKEN_RING_CAPACITY;
     this._tokenRing = new Array(this._tokenRingCap);
     this._tokenRingHead = 0;
@@ -268,6 +275,7 @@ class PipelineBridge {
     if (typeof this.eventSource.subscribeAll === 'function') {
       const unsub = this.eventSource.subscribeAll((arg1: any, arg2: any) => {
         if (isBusEvent(arg1)) {
+          if (this._isDuplicate(arg1)) return;
           if (isDeprecatedDualEmitAlias(arg1)) {
             this.logger.debug?.(
               `[pipeline-bridge] suppressing deprecated dual-emit alias type=${arg1.type}`,
@@ -343,6 +351,15 @@ class PipelineBridge {
     this.logger.info?.('[pipeline-bridge] stopped');
   }
 
+  /** A BusEvent whose `id` this gateway already fanned out (NFR #35). */
+  _isDuplicate(busEvent: any): boolean {
+    if (typeof busEvent?.id !== 'string' || busEvent.id === '') return false;
+    if (!this._recentEventIds.seen(busEvent.id)) return false;
+    this.duplicatesDropped += 1;
+    this.logger.debug?.(`[pipeline-bridge] dropping second copy of event id=${busEvent.id} type=${busEvent.type}`);
+    return true;
+  }
+
   _handleEvent(evt: any): void {
     if (!evt || typeof evt !== 'object') {
       this.logger.warn?.('[pipeline-bridge] received malformed event (not an object)', evt);
@@ -350,6 +367,7 @@ class PipelineBridge {
     }
 
     if (!evt.eventType && isBusEvent(evt)) {
+      if (this._isDuplicate(evt)) return;
       if (isDeprecatedDualEmitAlias(evt)) {
         this.logger.debug?.(
           `[pipeline-bridge] suppressing deprecated dual-emit alias type=${evt.type}`,
