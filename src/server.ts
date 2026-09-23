@@ -173,6 +173,7 @@ import { SubscribeService } from './realtime-fanout/subscribe-service';
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
+import { startMqClusterFanout } from './pipeline-bridge/mq-cluster-fanout';
 import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pipeline-client';
 // FileUploadService: gateway-native file-upload lifecycle (closes the
 // long-beta useFileUpload hook gap). WS verbs + a browser-facing
@@ -256,6 +257,7 @@ class DistributedWebSocketServer {
     _pipelineRelayStop: any;
     _captionRelayStop: any;
     _pipelineEventBusSubscriber: any;
+    _pipelineMqFanout: { stop(): void } | null = null;
     _eventCatalog: any;
     _eventCatalogShutdown: any;
     _healthHandler: any;
@@ -2010,10 +2012,32 @@ class DistributedWebSocketServer {
 
         const mqActive = Boolean(pipelineEventBusUrl);
 
+        // NFR #63: MQ hands each event to ONE replica; republish it to the
+        // others over dc pub/sub so every replica hears every event (each then
+        // delivers to its own sockets, and the replica holding a run's ledger
+        // entry publishes its work event). PIPELINE_MQ_CLUSTER_FANOUT=off
+        // restores the single-consumer path.
+        let mqFanout: ReturnType<typeof startMqClusterFanout> | null = null;
+        if (mqActive && this.pubSub && this.nodeManager?.nodeId
+            && (process.env.PIPELINE_MQ_CLUSTER_FANOUT || '').trim() !== 'off') {
+            try {
+                mqFanout = startMqClusterFanout({
+                    eventSource: this.pipelineEventSource,
+                    pubSub: this.pubSub as any,
+                    localNodeId: this.nodeManager.nodeId,
+                    logger: this.logger,
+                });
+                this._pipelineMqFanout = mqFanout;
+                this.logger.info('[pipeline] MQ cluster fan-out on (dc pub/sub)');
+            } catch (err: any) {
+                this.logger.warn('[pipeline] MQ cluster fan-out failed to start; MQ events keep cluster sends', { error: err?.message });
+            }
+        }
+
         if (mqActive) {
             try {
                 this._pipelineEventBusSubscriber = startEventBusSubscriber({
-                    eventSource: this.pipelineEventSource,
+                    eventSource: mqFanout ? mqFanout.ingress : this.pipelineEventSource,
                     queueServiceUrl: pipelineEventBusUrl,
                     logger: this.logger,
                 });
@@ -2089,6 +2113,8 @@ class DistributedWebSocketServer {
             logger: this.logger,
         });
         this.pipelineBridge.start();
+        // NFR #63: with the fan-out every replica hears every MQ event.
+        if (mqFanout) this.pipelineBridge.setDeliveryScope('local');
 
         // GAP-3 fix: Redis pub/sub relay is now opt-in (PIPELINE_USE_REDIS_RELAY=true)
         // or the automatic fallback when no MQ URL is configured.
@@ -4555,6 +4581,11 @@ class DistributedWebSocketServer {
         if (this.metricsInterval) {
             await this.metricsInterval.stop();
             this.metricsInterval = null;
+        }
+
+        if (this._pipelineMqFanout) {
+            this._pipelineMqFanout.stop();
+            this._pipelineMqFanout = null;
         }
 
         if (this._pipelineEventBusSubscriber) {
