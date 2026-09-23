@@ -56,7 +56,15 @@ export class MessageValidator {
         // a filesystem blob dir with DDB metadata, so it moved here. Frames:
         // {service:'fileupload', action:'request-upload'|'complete'|'cancel',
         // channel, id, ...} emitted by realtime-modules useFileUpload.
-        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe', 'notification', 'fileupload'];
+        //
+        // 'work-graph' — Active Now's live stream (useWorkGraph → subscribe /
+        // unsubscribe, handled by src/work-graph/subscriptionService.ts when
+        // ACTIVE_NOW_WORK_GRAPH_ENABLED=true). It was never on this list, so
+        // every subscribe was rejected as UNKNOWN_SERVICE and the panel only
+        // ever showed its first HTTP snapshot. When the flag is off the
+        // service is not registered and the dispatcher answers
+        // SERVICE_NOT_AVAILABLE, which is the honest reply.
+        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe', 'notification', 'fileupload', 'work-graph'];
 
         // hub#1491 — contract-aware rejection. Services that ARE declared in
         // the client contract (event-catalog bundles + realtime-modules

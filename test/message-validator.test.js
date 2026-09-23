@@ -129,6 +129,24 @@ describe('MessageValidator', () => {
                     .not.toThrow();
             });
 
+            // Active Now's live stream. Rejecting it as UNKNOWN_SERVICE left
+            // the work-graph panel frozen on its first snapshot (NFR doc
+            // docs/design/nfr/active-now-and-decks.md, gap 1).
+            test("useWorkGraph's 'work-graph' subscribe/unsubscribe frames are admitted", () => {
+                expect(validator.allowedServices).toContain('work-graph');
+                expect(validator.knownUnimplementedServices).not.toContain('work-graph');
+                expect(() => validator.validateStructure({
+                    service: 'work-graph',
+                    action: 'subscribe',
+                    personId: 'dev-connor',
+                    day: '2026-09-22',
+                    timezone: 'America/New_York',
+                    subscriptionGeneration: 1,
+                })).not.toThrow();
+                expect(() => validator.validateStructure({ service: 'work-graph', action: 'unsubscribe', subscriptionGeneration: 1 }))
+                    .not.toThrow();
+            });
+
             test('every known-unimplemented service is disjoint from the allow-list', () => {
                 validator.knownUnimplementedServices.forEach(service => {
                     expect(validator.allowedServices).not.toContain(service);
