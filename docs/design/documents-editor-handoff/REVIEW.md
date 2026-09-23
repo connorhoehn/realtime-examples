@@ -759,3 +759,46 @@ with no events (NFR **#33**); #28 (pipeline subscriptions not reference-counted)
 ## Sectioned documents deprecated (2026-09-22)
 
 The legacy sectioned editor is deprecated (UI only, backend kept): no new sectioned documents, existing ones open under a Convert to page notice. See [DEPRECATION-sectioned-documents.md](./DEPRECATION-sectioned-documents.md).
+
+### WS1 addendum: the pinned composer and layout fixes (2026-09-22, late)
+
+Library: 2.365.0 `43d0b534`, 2.367.0 `07b37f56` (+ changelog `5b02d75e`), 2.367.1 `a9a4776a`. Host:
+`165003d2`, `c1d64592` (pin 2.367.1), `734fe797`.
+
+- **The composer is the editor column's last row.** `EditorShell` renders `footer` in normal flow after
+  the only scroller (`editor-shell-dock`, `shrink-0`). A `FloatingComposerDock` inside a shell is pinned
+  (`ComposerDockPlacementContext`), with no absolute positioning or fade. The scroller's box ends at the
+  dock's top edge, so no content, and no inline popover, can sit under or over it, and nothing renders
+  below it. Toasts are fixed top-right and cannot cover it.
+- **The workbench never stacks under the editor.** Before this, `ExplorerLayout` put the aside below the
+  pane under 2xl, which is what the user saw as "the workbench inside the editor column". The explorer
+  now passes `asidePlacement="beside"`. The column is open by default from xl and a strip below that,
+  and the reader's choice is remembered. `EditorShell`'s own frame mode puts the workbench beside the
+  pane from lg and above it below lg, never below.
+- **Header.** The title row wraps instead of collapsing the title. The title takes the remaining width
+  (basis 0, 10rem floor), so the mark and title share a line and pills wrap. Presence jump/follow is back
+  through `EditorShell` `onParticipantClick` / `onFollowParticipant` / `followingParticipantId`; the page
+  still has to pass its handlers (WS2).
+- **Explorer.** Hidden `hoverMeta` is `sr-only`, not `opacity-0`, so it takes no width and titles use
+  the full row. Rows are `relative`: without that, the `sr-only` span escaped the rail's scroller and a
+  long tree scrolled the whole window. Meta is shortened to "3h ago".
+- **Kind.** `binding.reportFileKind({kind, label})` lets the page say what the file is once its body loads
+  (legacy sectioned, Excalidraw). Details shows it with "Type: <folder>". A record typed "Diagram" draws
+  the diagram mark.
+
+**Verified at 1280x720 and 1600x900 (viewport 577/757)** as connor, `ws1-1280-*`/`ws1-1600-*`:
+- Page `a3d00891`: dock flush at the bottom (433–577 / 613–757); the window never scrolls.
+- Deck `audit-deck-2355`: dock at 411–577; content scrolled 498px and the dock did not move.
+- New `audit-ws1-diagram` (Excalidraw): document height equals the viewport with every folder expanded.
+- Workbench open beside the page at 1600 (x 1280, width 320, full height).
+- No console errors.
+
+**Not WS1's, still open:**
+- The diagram surface mounts no composer (WS2).
+- The page must pass `onParticipantClick`/`onFollowParticipant` and call `reportFileKind` for legacy
+  sectioned and Excalidraw docs (WS2).
+- The floating "Contents" TOC on the legacy sectioned page, and the duplicate Conversation affordance
+  (header button + column tab), are WS2's.
+- Coordination: at 22:41 a local ui-components build from the shared checkout (WIP `Banner action`,
+  versioned 2.364.0) was copied into `frontend/node_modules` over the pinned install. I restored the
+  pinned bytes. Anything unreleased needs a real release on top of `a9a4776a`.
