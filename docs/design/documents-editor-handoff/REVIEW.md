@@ -755,3 +755,7 @@ with no events (NFR **#33**); #28 (pipeline subscriptions not reference-counted)
   shell slot.
 - Chat mode with a live room was not exercised (the test page has no room, and messages were not sent).
 - Legacy sectioned documents are not targeted (deprecated); they render in the shell without the dock.
+
+## Sectioned documents deprecated (2026-09-22)
+
+The legacy sectioned editor is deprecated (UI only, backend kept): no new sectioned documents, existing ones open under a Convert to page notice. See [DEPRECATION-sectioned-documents.md](./DEPRECATION-sectioned-documents.md).
