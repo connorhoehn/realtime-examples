@@ -348,3 +348,21 @@ describe('WorkGraphSubscriptionService view patches (NFR #66)', () => {
     expect(batches[1]).not.toHaveProperty('viewPatch');
   });
 });
+
+describe('WorkGraphSubscriptionService view window (NFR #69)', () => {
+  it('accepts the platform normalizing the window end inside the requested one', async () => {
+    const normalized = view({ query: { ...expectedQuery, windowEnd: '2026-09-19T15:59:59.999Z' } });
+    const harness = makeHarness({ replay: [delta(0, 1, normalized)] });
+    await harness.service.handleAction('client-1', 'subscribe', harness.v2Frame);
+    await tick();
+    expect(streamPayloads(harness.frames)[0]).toMatchObject({ kind: 'delta' });
+  });
+
+  it('still refuses a view for a wider window than the subscription asked for', async () => {
+    const wider = view({ query: { ...expectedQuery, windowStart: '2026-09-19T15:00:00.000Z' } });
+    const harness = makeHarness({ replay: [delta(0, 1, wider)] });
+    await harness.service.handleAction('client-1', 'subscribe', harness.v2Frame);
+    await tick();
+    expect(streamPayloads(harness.frames)[0]).toMatchObject({ kind: 'reset-required' });
+  });
+});

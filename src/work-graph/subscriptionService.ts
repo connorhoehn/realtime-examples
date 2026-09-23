@@ -328,9 +328,15 @@ function validView(view: unknown, expected: WorkGraphQueryV2): view is WorkGraph
   const candidate = view as Record<string, unknown>;
   const query = candidate.query as WorkGraphQueryV2 | undefined;
   if (!query || !validateWorkGraphQueryV2(query).ok) return false;
+  // The platform normalizes the window it answers for (a whole local day
+  // asked as [00:00, next 00:00) comes back ending at 23:59:59.999), so the
+  // answer must lie INSIDE the requested window rather than echo it. Exact
+  // equality reset every whole-day browser stream on every change (NFR #69).
   if (query.personId !== expected.personId || query.day !== expected.day
     || query.timezone !== expected.timezone || query.mode !== expected.mode
-    || query.windowStart !== expected.windowStart || query.windowEnd !== expected.windowEnd) return false;
+    || Date.parse(query.windowStart) < Date.parse(expected.windowStart)
+    || Date.parse(query.windowEnd) > Date.parse(expected.windowEnd)
+    || Date.parse(query.windowStart) >= Date.parse(query.windowEnd)) return false;
   const temporal = candidate.temporal as Record<string, unknown> | undefined;
   const coverage = temporal?.coverage as Record<string, unknown> | undefined;
   if (!temporal || !coverage
