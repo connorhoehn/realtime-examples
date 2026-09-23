@@ -37,6 +37,11 @@ backlog priorities.
 - **NFRs (2026-09-22):** `docs/design/nfr/active-now-and-decks.md` — measured
   gaps (live-stream cost, preview auth per image, revision row growth, multi-replica
   state) and the ranked backlog for the hourly NFR loop.
+- **Visual audit (2026-09-23):** `node scripts/dev/visual-audit.mjs --out <scratchpad>`
+  (`/visual-audit`) screenshots + measures the documents/chat surfaces in
+  light/dark at 1640×960 and 1280×720 and writes a contact sheet + PASS/FAIL
+  report; read the sheet, do not trust prose. Section "Visual audit" in
+  `docs/design/documents-editor-handoff/REVIEW.md`.
 - **Hub backlog:** agent-hub task IDs 963–1171 cover the multi-node
   sprint, audit closure, and recent self-driven test-coverage +
   ui-components migration work. hub#1074/#1076 remain blocked
