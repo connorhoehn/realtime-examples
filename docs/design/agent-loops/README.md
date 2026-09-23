@@ -1312,6 +1312,39 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     anyway (platform `8a2970d`): unfiltered row scan, embedded-key marking, fail closed on unknown shapes, ttl cleared
     on 42 referenced mirror items. Standing gap: the fs blob volume is declared but not mounted, so pod replacements
     wipe the primary; the mirror is the only durable copy (NFR #70).
+69. Activity/scale loop pass, 2026-09-23 ~08:15–09:05 (hourly; frank in my own Chrome tab, Node WS client as
+    connor and frank; platform was at 2 replicas until ~08:30, so code/tests first). **(1) NFR #66 — the view
+    travels as a patch.** Shared `diffWorkGraphViewV2`/`applyWorkGraphViewPatchV2` in realtime-modules (0.83.0
+    `104ee14`, format fixed in 0.83.1 `174c2fe`): efforts by `id`, details by `nodeId`, event buckets by `at`
+    (upsert/remove; order as indices only when it moved). The gateway keeps the last view it sent per subscription
+    and sends `viewPatch` to a reader that subscribed with `viewPatch: 1`, whole view on a subscription's first frame
+    or when the patch is not smaller (`e29039f5`); the hook applies it only on the view of the frame at
+    `baseWatermark`, else resyncs with the graph kept. Per change, one subscription: **connor's own day 79.4 KB →
+    3.3 KB; frank on connor's day 51.8 KB → 2.3 KB** (first frame per subscription stays whole). The first cut
+    was 9.3 KB — the edited detail moves to the top, so the order was 60 ids (4.7 KB); indices fixed it.
+    **(2) #67 — cursor behind the revision.** The gateway verifies signature/expiry/person scope, keeps the cursor's
+    revision as the label and replays with `fromPolicyRevision` (`e29039f5`); live, the race then still failed in
+    the live feed ("live barrier authorization changed"), fixed by starting the feed at its barrier's revision
+    (`f182251f`). Live race (edit between snapshot and subscribe, revision moved): the missed change arrives as a
+    delta, the next as a 3.3 KB patch — no error frame. **(3) #69 — why the browser never got deltas.** The panel
+    subscribes for its whole local day `[00:00, next 00:00)`; the platform answers with the end normalized to
+    23:59:59.999, and the gateway demanded an exact echo, so every change was `reset-required` + a 162 KB GET.
+    Now the answered window only has to sit inside the requested one (`3ee23e8a`). Browser, frank on connor's day,
+    3 edits: before 3 resets + 3 graph GETs; after **3 deltas (51.9 KB whole, then 2.3 KB and 2.5 KB patches), 0
+    GETs**. **(4) #68 — retries.** `useWorkGraph` backs off (from `reconnectDelayMs`, ×2, cap 15 s, jitter) on a
+    snapshot error without a 4xx and on a dropped socket, reports `error` only after 20 s, keeps retrying, and a
+    4xx stays final (0.83.0); a GET that hangs is abandoned after 10 s (0.83.2 `15db477`, host `46b08efc`). Live,
+    gateway process killed in place (`kill 1`, pod kept): first run (before the timeout) recovered by itself at
+    ~78 s but showed "unavailable" 40–62 s because one GET hung 30 s; second run with 0.83.2: "Loading" for 2 s,
+    one GET, ready, the next edit a delta, never "unavailable". **(5) Metrics:** 23 `style={` outside tests (all
+    custom-property form), bare `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 (every hit a comment) —
+    unchanged; this pass added no UI. Tests: realtime-modules work-graph + client 168, gateway work-graph 105,
+    frontend work-graph 252; `npm run typecheck` clean. **Open:** a transient platform failure right after a
+    gateway boot still reaches the browser as `invalidate(source-authorization-unavailable)`, which clears the
+    panel before the refetch (conservative, but a flash); the first frame of every subscription is still the
+    whole view (~52–80 KB); the gateway still receives the whole view from the platform on every change (internal
+    hop); a `live` window ending in the future made my own client's replays incomplete (seen once with a raw
+    `+24h` window, not with the browser's normalized one — not chased).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
