@@ -10,7 +10,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { newestEditableRevision, revisionSourceOptions, specSourceOptions } from '../PresentationEditorPage';
 import { blankDeckSpec, createPresentationFrom, createPresentationRow, fixtureFrom, presentationOpenPath, presentationSourceCandidates } from '../useCreatePresentation';
-import type { PresentationRevisionView } from '../presentationDocument';
+import { nextEditOffer, type PresentationRevisionView } from '../presentationDocument';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -236,5 +236,24 @@ describe('presentationOpenPath', () => {
   it('adds nothing when the tab has no ?as=, and drops unrelated params', () => {
     expect(presentationOpenPath('a b', '?new=1')).toBe('/documents/a%20b?type=presentation');
     expect(presentationOpenPath('abc')).toBe('/documents/abc?type=presentation');
+  });
+});
+
+describe('nextEditOffer', () => {
+  // The documents list empties on every gateway reconnect. Dropping the offer
+  // then unmounted the editor and threw away an unsaved agent edit and its
+  // Undo (seen live on audit-deck-2115 during a platform restart).
+  it('keeps the offer while the list does not name the document', () => {
+    const owned = nextEditOffer({ canEdit: false }, 'deck-1', true);
+    expect(owned).toEqual({ documentId: 'deck-1', canEdit: true });
+    const reconnecting = nextEditOffer(owned, 'deck-1', undefined);
+    expect(reconnecting).toBe(owned);
+    expect(nextEditOffer(reconnecting, 'deck-1', true)).toBe(owned);
+  });
+
+  it('follows the list when it names the document, and starts over for another', () => {
+    const owned = nextEditOffer({ canEdit: false }, 'deck-1', true);
+    expect(nextEditOffer(owned, 'deck-1', false).canEdit).toBe(false);
+    expect(nextEditOffer(owned, 'deck-2', undefined)).toEqual({ documentId: 'deck-2', canEdit: false });
   });
 });

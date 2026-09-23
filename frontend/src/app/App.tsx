@@ -25,6 +25,7 @@ import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
+import { useStickyEditOffer } from '../components/doc-editor/presentationDocument';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
 import { presentationOpenPath, presentationSourceCandidates, useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
 import { carryDevIdentity, useCarryDevIdentity, useNavigateWithIdentity } from '../utils/devIdentityLink';
@@ -1113,7 +1114,14 @@ function DocumentEditorRoute(props: {
   // domain — the same list the explorer renders — says they created it. A deck
   // reached through a work-graph share is not in that list, and its reader
   // gets the reading surface rather than an editor whose Save would 403.
-  const canEditPresentation = documents.some((d) => d.id === documentId && d.createdBy === props.personId);
+  //
+  // Held while the list is reloading (it empties on every gateway reconnect):
+  // see `nextEditOffer`.
+  const listedDocument = documents.find((d) => d.id === documentId);
+  const canEditPresentation = useStickyEditOffer(
+    documentId,
+    listedDocument ? listedDocument.createdBy === props.personId : undefined,
+  );
 
   // The deck editor's source picker IS the Documents explorer's search, PLUS
   // this viewer's own recordings — the same `GET /api/recordings` list the

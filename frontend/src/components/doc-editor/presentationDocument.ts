@@ -158,3 +158,31 @@ export function useSlidePreviews(
   return urls;
 }
 
+
+/** The editor offer as last decided: for which document, and whether. */
+export interface EditOffer {
+  documentId?: string;
+  canEdit: boolean;
+}
+
+/**
+ * The next edit offer. `listedAsOwn` is what the documents list says right
+ * now: `true`/`false` when it lists the document, `undefined` when it does
+ * not. The list empties on every gateway reconnect (`useDocuments` resets on
+ * a connection-state change), and dropping the offer then unmounts the editor
+ * — its unsaved spec and its Undo with it — only to mount it again a moment
+ * later on the saved revision. So an unlisted document keeps the offer it
+ * had; only a list that names the document (or a different document) decides.
+ */
+export function nextEditOffer(prev: EditOffer, documentId: string | undefined, listedAsOwn: boolean | undefined): EditOffer {
+  if (documentId !== prev.documentId) return { documentId, canEdit: listedAsOwn ?? false };
+  if (listedAsOwn === undefined || listedAsOwn === prev.canEdit) return prev;
+  return { documentId, canEdit: listedAsOwn };
+}
+
+/** `nextEditOffer`, held across renders. */
+export function useStickyEditOffer(documentId: string | undefined, listedAsOwn: boolean | undefined): boolean {
+  const offer = useRef<EditOffer>({ canEdit: false });
+  offer.current = nextEditOffer(offer.current, documentId, listedAsOwn);
+  return offer.current.canEdit;
+}
