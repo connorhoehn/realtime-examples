@@ -90,6 +90,25 @@ export function revisionSourceOptions(
   }));
 }
 
+/**
+ * The citations the open spec carries, as picker options. They lead the list
+ * because the spec read names a transcript the way a person would ("Call with
+ * Connor Hoehn & Frank Davis") even when the revision list still holds the
+ * call's wire id from before that fix — the first title for an id wins.
+ */
+export function specSourceOptions(spec: DeckSpec | null): PresentationSourceOption[] {
+  const seen = new Set<string>();
+  const options: PresentationSourceOption[] = [];
+  for (const slide of spec?.slides ?? []) {
+    for (const source of slide.sources) {
+      if (seen.has(source.documentId)) continue;
+      seen.add(source.documentId);
+      options.push({ documentId: source.documentId, title: source.title });
+    }
+  }
+  return options;
+}
+
 export function PresentationEditorPage({
   documentId,
   idToken,
@@ -186,15 +205,29 @@ export function PresentationEditorPage({
     setUndoSpec(null);
   }, []);
 
+  // Keyed on the citations alone, so typing a title does not hand the editor a
+  // new options list (and re-run its source search) on every keystroke.
+  const citationKey = JSON.stringify(specSourceOptions(spec));
+  const citedOptions = useMemo(
+    () => JSON.parse(citationKey) as PresentationSourceOption[],
+    [citationKey],
+  );
+
   const pickerSources = useMemo(
     () => {
       const seen = new Set<string>();
       // The deck never cites itself, even if an old revision recorded it.
-      return [...revisionSourceOptions(active), ...sources]
+      // The revision's options carry the kind; the spec's carry the title.
+      const kinds = new Map(revisionSourceOptions(active).flatMap((option) => (option.kind ? [[option.documentId, option.kind] as const] : [])));
+      return [...citedOptions, ...revisionSourceOptions(active), ...sources]
         .filter((option) => option.documentId !== documentId
-          && !seen.has(option.documentId) && seen.add(option.documentId));
+          && !seen.has(option.documentId) && seen.add(option.documentId))
+        .map((option) => {
+          const kind = option.kind ?? kinds.get(option.documentId);
+          return kind ? { ...option, kind } : option;
+        });
     },
-    [active, sources, documentId],
+    [citedOptions, active, sources, documentId],
   );
 
   const instruct = useCallback(async (

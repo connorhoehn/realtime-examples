@@ -8,7 +8,7 @@
  * nowhere to go — so both orders are asserted, not just the happy path.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { newestEditableRevision, revisionSourceOptions } from '../PresentationEditorPage';
+import { newestEditableRevision, revisionSourceOptions, specSourceOptions } from '../PresentationEditorPage';
 import { blankDeckSpec, createPresentationFrom, createPresentationRow, fixtureFrom, presentationOpenPath, presentationSourceCandidates } from '../useCreatePresentation';
 import type { PresentationRevisionView } from '../presentationDocument';
 
@@ -38,6 +38,23 @@ describe('newestEditableRevision', () => {
   it('is undefined for a deck with no revisions at all', () => {
     expect(newestEditableRevision([])).toBeUndefined();
     expect(newestEditableRevision([revision('v1', { hasSpec: false })])).toBeUndefined();
+  });
+});
+
+describe('specSourceOptions', () => {
+  it("offers each id the spec cites once, with the spec's own title", () => {
+    const cite = (documentId: string, title: string) => [{ documentId, title }];
+    expect(specSourceOptions({
+      title: 'd', theme: 'product',
+      slides: [
+        { id: 'a', layout: 'title', title: 'A', sources: cite('tr-1', 'Call with Connor Hoehn & Frank Davis') },
+        { id: 'b', layout: 'bullets', title: 'B', sources: [...cite('doc-1', 'Release plan'), ...cite('tr-1', 'ignored second title')] },
+      ],
+    })).toEqual([
+      { documentId: 'tr-1', title: 'Call with Connor Hoehn & Frank Davis' },
+      { documentId: 'doc-1', title: 'Release plan' },
+    ]);
+    expect(specSourceOptions(null)).toEqual([]);
   });
 });
 

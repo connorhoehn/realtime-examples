@@ -83,6 +83,29 @@ function reviseBody(): Record<string, unknown> {
   return JSON.parse(String((call![1] as RequestInit).body)) as Record<string, unknown>;
 }
 
+describe('PresentationEditorPage source labels', () => {
+  it("names a source by the spec's citation, not the revision list's stale wire id", { timeout: 15000 }, async () => {
+    const wire = { documentId: SOURCE.documentId, title: 'dm:dev-connor:dev-frank', kind: 'document' as const };
+    render(
+      <PresentationEditorPage
+        documentId="doc-deck"
+        idToken="token"
+        title="audit-deck"
+        revisions={[{ ...REVISION, sources: [wire] }]}
+        reload={() => undefined}
+        sources={[]}
+      />,
+    );
+    const chips = await screen.findByTestId('presentation-editor-slide-source-chips', {}, { timeout: 4000 });
+    expect(chips.textContent).toContain(SOURCE.title);
+    // The picker's option for the same id carries the spec's title, not the wire id.
+    fireEvent.click(screen.getByTestId('presentation-editor-slide-add-source'));
+    const option = await screen.findByTestId(`presentation-editor-slide-source-option-${SOURCE.documentId}`);
+    expect(option.textContent).toContain(SOURCE.title);
+    expect(document.body.textContent).not.toContain('dm:dev-connor:dev-frank');
+  });
+});
+
 describe('PresentationEditorPage agent box', () => {
   it('posts the spec, the slide on the stage and the sources, then applies the edit without saving', async () => {
     renderPage();
