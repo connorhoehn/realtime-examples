@@ -1187,6 +1187,28 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     live). **Metrics:** 23 `style=` outside tests, 22 the `--custom-prop` form + 1 comment; bare
     `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 outside tests. **Open:** NFR #57; the deck-editor agent's
     uncommitted work pinned 2.372.1 locally — `a27ce007` pins 2.372.2 (a superset), don't re-pin backwards.
+63. Deck loop pass, 2026-09-23 ~05:00–06:15 (hourly; as connor in my own Chrome tab, frank in a second; Playwright
+    for the viewport numbers). **(1) Deck stage at 720 px — pass.** The dock's banner / scope row / chips moved INTO
+    the composer (ui-components 2.372.0 `2aab5ede` → 2.372.4 `5b60666b`; host `260814bb`, pin `f3ffd0b1`):
+    `RichChatComposer density="compact"` + one `status` line (notice / error / Undo offer), scope on the mode row
+    (`modeRowEnd`), `suggestions` only for an empty focused input (above it; `?` menu when narrower); the pinned dock
+    row capped at 50 % of the surface; `PresentationEditor` fits the stage to its column (`100cqh`), filmstrip and
+    notes scroll, nav on the deck line, inline deck fields, a revision `Select` past five (reader too); crumbs
+    yield under 640 px. Viewport 1280×720: stage 545×306 with the composer pinned (`ws4-17`); a 1280×720 WINDOW
+    (577 px viewport): 333×187, whole slide in view, was 6–58 px (`ws4-18`). **(2) Reader follow bar — pass:** the
+    reader renders the library `FollowModeBar`; Stop ends it (live as frank following connor). **(3) Byline hover
+    card — pass:** collision-aware shift/flip in `PresenceAvatars` (live: +51 px, 8 px inside the pane).
+    **(4) NFR #48 + #12 — done (platform `3aa7d64`):** mark-and-sweep with a 24 h grace under the sweep-leader lease;
+    conditional deletes; `putBlob` sets no TTL (the one live hazard: shared deck blobs had a 30-day `ttlEpoch`);
+    the row-size guard runs before the `.pptx` write; jest 12 incl. a slide shared by two decks surviving one's
+    deletion. **(5) Sanity:** the deck-revise run card matches ("Nothing changed from v15" for a no-op run);
+    the deck-preview skill gained the no-op card and the in-composer status/chips (and that a chip click starts a
+    run). **Side effect:** the first 2.372.0 build put the chips under the input; my click ran "Tighten the
+    bullets" on slide 1 (run `683bd4d7…`, 05:31Z) — no revision written; fixed 2.372.3. Tests: ui-components
+    doc-editor 981, social+shared green, new `RichChatComposerDockDensity` 6, PresenceAvatars placement, view/editor
+    revision picker; host doc-editor green except the known `ReviewModeIdentity`; `npm run typecheck` clean.
+    **Open:** 300 px at a 577 px viewport needs a one-row composer while unfocused; no document-delete route (the
+    #48 deleted-deck case is jest-only); the fs blob store's delete is check-then-delete.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

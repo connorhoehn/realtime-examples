@@ -1102,9 +1102,39 @@ dock 20, useDeckPresence 3, presence 25, doc-editor suite green except the known
 
 **Open items.**
 - 2-replica presence not exercised live (#45).
-- At 1280×720 the editor surface between the toolbar and the dock is ~58 px tall while the Undo
-  banner and the chips row are showing; the dock's message + chips should collapse (library dock).
-- The reader view has jump and follow but no `FollowModeBar` (the byline marks who is followed).
-- The byline hover card still opens to the left and is clipped at the pane edge (WS2 open item).
+- ~~At 1280×720 the editor surface between the toolbar and the dock is ~58 px tall~~ — fixed
+  2026-09-23 (ui-components 2.372.0–2.372.4, host `260814bb`, `f3ffd0b1`); see "Deck stage at 720 px".
+- ~~The reader view has no `FollowModeBar`~~ — fixed `260814bb`: the reader renders the library
+  `FollowModeBar` ("Following Connor Hoehn · Stop") above the view; Stop ends it (verified live as frank).
+- ~~The byline hover card is clipped at the pane edge~~ — fixed ui-components 2.372.0: the card
+  shifts inside its nearest clipping ancestor (8 px) and flips above when there is no room below
+  (live: shifted 51 px, card left 364 in a pane starting at 356).
 - A reader's slide index counts the revision's slides (6 with the Sources slide) while the editor's
   filmstrip has 5; follow maps by slide id, so it lands correctly, but the numbers differ.
+
+### Deck stage at 720 px (2026-09-23)
+
+The pinned dock carried a banner (Undo / notice / error), a scope row and a chips row on top of the
+composer, and the header had a row of v1…v15 revision tabs that pushed "Saved as v15" into a column.
+Now (library first — `RichChatComposer density="compact"`, `status`, `suggestions`, `modeRowEnd`):
+the notice / error / Undo offer is ONE status line inside the composer; the scope switch rides the
+composer's mode row next to the reference chip; suggestion chips show only while the input is empty
+and focused, ABOVE the input; the pinned dock row is capped at `var(--dock-max-height, 50%)` of the
+surface and the composer never shrinks. `PresentationEditor` (framed) fits the stage to its column
+(`container-type: size`, `max-width: max(20rem, 100cqh·16/9)`); filmstrip and notes scroll in their
+own columns; the slide nav rides the deck line; deck title/subtitle are inline; more than five
+revisions are one `Select` (the reader's `PresentationView` too). `EditorShell` hides the breadcrumbs
+under 640 px of window height.
+
+Measured (Playwright, audit-deck-2355, workbench collapsed, a participant in the byline): viewport
+1280×720 → stage 545×306, dock 146, composer pinned at the bottom (`ws4-17-stage-1280x720.png`);
+viewport 1280×577 (a 1280×720 WINDOW) → stage 333×187 with the whole slide in view
+(`ws4-18-stage-1280x577.png`), was 6–58 px of a clipped stage. 300 px at a 577 px viewport is not
+reachable while the header, toolbar and a composer with a status line all stay; the next lever would
+be a one-row composer while unfocused and empty.
+
+**Side effect during the audit:** the first build put the chips below the input. Clicking the input
+focused the window, the chips appeared under the pointer and the click ran "Tighten the bullets" as
+connor on slide 1 (`deck-revise` run `683bd4d7…`, 05:31Z). The agent answered "Nothing to change" and
+wrote no revision (head still v15). Fixed in 2.372.3 by putting the row above the input (a bottom-pinned
+dock grows upward, so the input stays under the pointer).

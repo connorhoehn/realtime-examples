@@ -71,7 +71,15 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    **403** and nothing starts — seed decks as the identity that will edit them.
 5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `write` row carries the revision card
    (`data-testid="deck-revision-output-card-write"`: "vN written", "from vBase", "n slides changed of N",
-   the summary, the changed slides only, Download .pptx, Open presentation).
+   the summary, the changed slides only, Download .pptx, Open presentation). A run whose edit changes
+   nothing writes no revision: the card reads "Nothing changed from vBase" with the summary and a
+   warning ("The agent returned the deck unchanged."), and the editor's status line says the same.
+7. **In the editor (ui-components ≥ 2.372.0):** the dock has no banners. The latest notice, error or
+   the Undo offer is ONE status line inside the composer (`presentation-composer-notice` /
+   `-error` / `-undo-offer`, Undo is `presentation-composer-undo`); the scope switch sits on the
+   composer's mode row; the suggestion chips appear only while the input is empty and focused, above
+   the input. Clicking a chip STARTS A RUN — an audit that only wants to focus the input must not
+   click where the chips appear.
 6. **Undo (what the editor does):** a revision a run wrote names it in the list
    (`GET …/revisions` → `producedBy: {pipelineId:'deck-revise', runId, requestId}`). To take it back, read
    the revision before it (`GET …/revisions/<prev>/spec`) and `POST …/revisions {spec, baseRevisionId:<agent's id>}`
