@@ -36,7 +36,7 @@ import {
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
 import { FileUploadDrop, PresenceAvatars } from '@connorhoehn/ui-components';
-import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, AttachmentMacro, refreshMacroViews, type DiagramMacroContext, type Attachment } from '@connorhoehn/ui-components/diagram';
+import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, AttachmentMacro, DocumentLinkClick, refreshMacroViews, type DiagramMacroContext, type Attachment } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';
 import { useCanvasDocument, CANVAS_BODY_KEY, useGateway } from '@connorhoehn/realtime-modules/client';
@@ -60,6 +60,7 @@ import {
 } from '../../../editor/suggestions/SuggestionModeContext';
 import type { CommentThread, DocumentMeta, Participant, Section } from '../../../types/document';
 import { buildLegacyCanvasModel } from './legacyDocModel';
+import { useEditorShellBinding } from '../editorShellBinding';
 import CanvasCommentComposer from './CanvasCommentComposer';
 import { useCanvasGutterItems } from './useCanvasGutterItems';
 import { useSuggestionGutterItems } from './useSuggestionGutterItems';
@@ -519,6 +520,13 @@ export default function CanvasDocumentPane({
     suggestionMode?.extensionsFor(CANVAS_SUGGESTION_SECTION_ID) ?? [],
   );
 
+  const shellBinding = useEditorShellBinding();
+  const openDocumentPathRef = useRef<(path: string) => void>(() => {});
+  openDocumentPathRef.current = (path) => {
+    if (shellBinding) shellBinding.openPath(path);
+    else window.location.assign(path);
+  };
+
   const extensions = useMemo(
     () => [
       ...CANVAS_EXTENSIONS,
@@ -605,6 +613,10 @@ export default function CanvasDocumentPane({
         open: (a) => attachmentHostRef.current.open(a),
         resolve: (a) => attachmentHostRef.current.resolve(a),
       }),
+      // R5: "Sources: Release plan · Auth architecture" — a click on a link to
+      // another document opens it here, in the explorer, not in a new tab.
+      // Read through a ref: the extension is configured once, the route is not.
+      DocumentLinkClick.configure({ onOpen: (path) => openDocumentPathRef.current(path) }),
       CommentHighlight.configure({
         ydoc: null,
         fragmentKey: CANVAS_BODY_KEY,

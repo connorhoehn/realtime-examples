@@ -93,7 +93,10 @@ import { scrollToDocumentTarget } from './canvas/scrollToDocumentTarget';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
-import { Button as UIButton, Banner, Card, CardHeader, EmptyState } from '@connorhoehn/ui-components';
+import { Button as UIButton, Banner, Card, CardHeader, EmptyState, IconButton, InfoIcon, Inline, PeopleIcon } from '@connorhoehn/ui-components';
+import { BriefTab, WorkMetaBar } from './brief/BriefTab';
+import { savedAgoLabel } from './brief/savedAgo';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 import { accessRoleOf, modeForAccess, modeFromSearch } from './documentAccess';
@@ -2317,15 +2320,6 @@ function DocumentEditorPageBody({
   const commentGroups = Object.entries(comments).filter(([, threads]) => threads.length > 0);
   const sectionTitleOf = (sectionId: string) => sections.find((s) => s.id === sectionId)?.title || (isCanvas ? 'On the page' : 'Untitled section');
 
-  const lastEdited = headerMeta.updatedAt ? (() => {
-    const mins = Math.floor((Date.now() - new Date(headerMeta.updatedAt).getTime()) / 60000);
-    if (!Number.isFinite(mins)) return undefined;
-    if (mins < 1) return 'Last edited just now';
-    if (mins < 60) return `Last edited ${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    return hrs < 24 ? `Last edited ${hrs}h ago` : `Last edited ${Math.floor(hrs / 24)}d ago`;
-  })() : undefined;
-
   const renderShellTab = (tab: string) => {
     if (tab === 'comments') {
       return (
@@ -2405,17 +2399,44 @@ function DocumentEditorPageBody({
 
   const renderShell = () => {
     if (!shell) return null;
-    const { meta: _owner, onTitleChange: renameInList, tabs, ...shared } = shell.shell;
-    const ownerName = documentOwner?.displayName;
-    const byline = [ownerName ? `Owned by ${ownerName}` : null, lastEdited].filter(Boolean).join(' · ');
+    const { meta: _owner, onTitleChange: renameInList, tabs, breadcrumbs, ...shared } = shell.shell;
     const canRename = mode === 'editor' && !isFinalized;
-    const onEditorTab = shell.activeTab === 'editor';
+    const tab = shell.activeTab;
+    const onEditorTab = tab === 'editor';
+    const onBriefTab = tab === 'brief' && shell.tracked && !!shell.work;
+    // R3.2: the save state under the title. While nothing is in flight the
+    // receipt is the last save the server recorded ("Saved 3 hours ago").
+    const savedAt = headerMeta.updatedAt || documentsDomain?.documents.find((d) => d.id === documentId)?.updatedAt;
+    const savedAgo = savedAt ? savedAgoLabel(savedAt) : undefined;
+    const shellSaveState = saveState ?? (savedAgo ? { status: 'saved' as const, detail: savedAgo } : undefined);
+    // Work fields follow the platform's document:edit rule — owner or editor.
+    const workRole = accessRoleOf(userId, meta);
+    const workReadOnly = workRole === 'owner' || workRole === 'editor'
+      ? undefined
+      : 'Only the owner and editors can change this work item.';
+    const composer = isCanvas ? (
+      <DocumentComposerDock
+        documentId={documentId}
+        documentTitle={isDiagramDoc ? (meta?.title?.trim() || 'Untitled diagram') : pageTitle}
+        {...(isDiagramDoc ? { surface: 'diagram' as const, fileKind: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
+        {...(onBriefTab ? { referenceLabel: 'This work item' } : {})}
+        workflows
+        idToken={idToken}
+        displayName={displayName}
+        userId={userId}
+        {...(docRoomChannel ? { onChatSend: sendToConversation, chatChannel: docRoomChannel } : {})}
+        {...(makeDeckFromPage ? { onMakeDeck: makeDeckFromPage } : {})}
+        onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
+        runHref={runPagePath}
+        onTaskChange={reportPageTask}
+      />
+    ) : undefined;
     return (
       <EditorShell
         {...shared}
-        // Who is here (the route's presence) and whose it is sit in the shell's
-        // byline; the head actions hold only controls, so the title row cannot
-        // be pushed into itself on a narrow pane.
+        // Who is here (the route's presence) sits in the shell's byline; the
+        // owner line, the mode and My items are in ⋯ (R3.3), so the head row is
+        // Share · (i) · ⋯ and cannot be pushed into itself on a narrow pane.
         title={shared.title || pageTitle}
         {...(canRename ? {
           onTitleChange: (title: string) => {
@@ -2424,8 +2445,14 @@ function DocumentEditorPageBody({
           },
         } : {})}
         {...(tabs ? { tabs: tabs.map((t) => (t.id === 'comments' ? { ...t, count: openThreads } : t)) } : {})}
-        {...(saveState ? { saveState } : {})}
-        {...(byline ? { meta: byline } : {})}
+        // A filed document names its folder inline after the pill (R3.1); the
+        // trail above the title is only for one that is not in a folder.
+        {...(shell.path ? { path: shell.path } : breadcrumbs ? { breadcrumbs } : {})}
+        {...(shell.subtitle ? { subtitle: shell.subtitle } : {})}
+        {...(shellSaveState ? { saveState: shellSaveState } : {})}
+        {...(shell.tracked && shell.work ? {
+          metaBar: <WorkMetaBar work={shell.work} people={shell.people} {...(workReadOnly ? { readOnlyReason: workReadOnly } : {})} />,
+        } : {})}
         // The byline's avatars jump to and follow people, as the old header's
         // did. The shell names people by user id; the page's presence list
         // has the section they are in. A board has no sections to jump to,
@@ -2442,44 +2469,67 @@ function DocumentEditorPageBody({
         {...(docLifecycle.lifecycle ? { statusPill: <DocumentLifecyclePill status={docLifecycle.status} /> } : {})}
         headActions={(
           <>
-            <UIButton size="sm" variant="secondary" onClick={() => setShareOpen(true)} data-testid="page-share">Share</UIButton>
+            <UIButton size="sm" variant="secondary" onClick={() => setShareOpen(true)} data-testid="page-share">
+              <Inline as="span" gap="xs" wrap={false}><PeopleIcon size={14} aria-hidden="true" />Share</Inline>
+            </UIButton>
+            {documentAside && (
+              <IconButton
+                aria-label={shell.workbenchOpen ? 'Hide details' : 'Show details'}
+                aria-pressed={shell.workbenchOpen}
+                title={shell.workbenchOpen ? 'Hide details' : 'Show details'}
+                variant="ghost"
+                size="sm"
+                icon={<InfoIcon size={16} />}
+                onClick={shell.toggleWorkbench}
+                data-testid="page-info"
+              />
+            )}
             {renderHeader('actions')}
           </>
         )}
         surface={onEditorTab ? 'workspace' : 'plain'}
         className="min-h-0 flex-1"
-        {...(onEditorTab && isCanvas ? {
-          footer: (
-            <DocumentComposerDock
-              documentId={documentId}
-              documentTitle={isDiagramDoc ? (meta?.title?.trim() || 'Untitled diagram') : pageTitle}
-              {...(isDiagramDoc ? { surface: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
-              idToken={idToken}
-              displayName={displayName}
-              userId={userId}
-              {...(docRoomChannel ? { onChatSend: sendToConversation, chatChannel: docRoomChannel } : {})}
-              {...(makeDeckFromPage ? { onMakeDeck: makeDeckFromPage } : {})}
-              onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
-              runHref={runPagePath}
-              onTaskChange={reportPageTask}
-            />
-          ),
-        } : {})}
+        {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
       >
         {onEditorTab ? (
           <>
             {followBar}
             {editorSurface}
           </>
-        ) : renderShellTab(shell.activeTab)}
+        ) : onBriefTab ? (
+          <BriefTab
+            documentId={documentId}
+            work={shell.work!}
+            documents={documentsDomain?.documents ?? []}
+            comments={comments}
+            {...(workReadOnly ? { readOnlyReason: workReadOnly } : {})}
+            apiBaseUrl={PLATFORM_API_URL}
+            idToken={idToken}
+            onOpenDocument={shell.openDocument}
+            onViewDiscussion={() => setShellTab?.('comments')}
+          />
+        ) : renderShellTab(tab)}
       </EditorShell>
     );
   };
   const renderHeader = (variant: 'bar' | 'actions') => (
   <DocumentHeader
           variant={variant}
+          // The editor head is Share · (i) · ⋯ (R3.3): owner, mode, My items
+          // and the review actions are in ⋯.
+          {...(variant === 'actions' ? { actionsLayout: 'menu' as const } : {})}
           saveState={saveState}
           extraMenuItems={[
+            // An untracked page becomes a work item (Brief tab, meta bar) by
+            // its first work write; the Work column's checkbox does the same.
+            ...(shell?.work && !shell.tracked && !shell.work.loading && !shell.work.error
+              ? [{ id: 'track-work', label: 'Track as work item', onSelect: () => {
+                const listed = documentsDomain?.documents.find((d) => d.id === documentId);
+                // The Work column lists by scope: the parent page, else the type folder.
+                const scopeId = listed?.parentId ? listed.parentId : listed?.type ? `type:${listed.type}` : undefined;
+                shell.work?.update({ set: { status: 'next', ...(scopeId ? { scopeId } : {}) } }).catch(() => undefined);
+              } }]
+              : []),
             {
               id: 'automations',
               label: 'Automations…',
@@ -2614,7 +2664,7 @@ function DocumentEditorPageBody({
           // still needs one — `canShare` no longer implies a room, it only means
           // the socket is live. Everywhere else to send this lives in the ⋯ menu.
           // In the shell, "Owned by" is the byline and Share a head action of its own.
-          {...(variant === 'actions' ? {} : { owner: documentOwner, collaborators: documentCollaborators, onShare: () => setShareOpen(true) })}
+          {...(variant === 'actions' ? { owner: documentOwner } : { owner: documentOwner, collaborators: documentCollaborators, onShare: () => setShareOpen(true) })}
           onShareToRoom={
             shareToRoom.canShare && shareToRoom.roomName ? handleShareToRoom : undefined
           }

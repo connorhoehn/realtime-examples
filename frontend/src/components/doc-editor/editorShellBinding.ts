@@ -57,25 +57,67 @@
 
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { DEFAULT_EDITOR_SHELL_TABS, type EditorShellProps } from '@connorhoehn/ui-components/doc-editor';
-import type { AgentTaskStatus, BreadcrumbItem, FileKind, PresenceUser } from '@connorhoehn/ui-components';
+import { DEFAULT_EDITOR_SHELL_TABS, type EditorShellProps, type EditorShellTab } from '@connorhoehn/ui-components/doc-editor';
+import type { AgentTaskStatus, BreadcrumbItem, FileKind, PresenceUser, WorkPerson } from '@connorhoehn/ui-components';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useCarryDevIdentity } from '../../utils/devIdentityLink';
 import { useDocumentAsideOptional } from './explorer/documentAside';
 import type { DocumentInfo } from './DocumentListPage';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
+import { useDocumentFolders, useDocumentWork, type DocumentFolder, type UseDocumentWorkResult } from '@connorhoehn/realtime-modules/client';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+import { useDocumentsTransport } from './brief/useBriefSections';
+
+const EMPTY_FOLDERS: DocumentFolder[] = [];
 
 // ---------------------------------------------------------------------------
 // Tabs
 // ---------------------------------------------------------------------------
 
-/** The shell's tabs, in the URL as `?tab=`. Absent means `editor`. */
-export type EditorShellTabId = 'editor' | 'comments' | 'versions' | 'history';
-export const EDITOR_SHELL_TAB_IDS: readonly EditorShellTabId[] = ['editor', 'comments', 'versions', 'history'];
+/**
+ * The shell's tabs, in the URL as `?tab=`. Absent means `editor`, except on a
+ * tracked work item, where it means `brief` (PLAN §1.5: Brief is the default
+ * there, so the Editor tab is written out as `?tab=editor`).
+ */
+export type EditorShellTabId = 'brief' | 'editor' | 'comments' | 'versions' | 'history';
+export const EDITOR_SHELL_TAB_IDS: readonly EditorShellTabId[] = ['brief', 'editor', 'comments', 'versions', 'history'];
 
 export function parseEditorShellTab(value: string | null | undefined): EditorShellTabId {
   return EDITOR_SHELL_TAB_IDS.includes(value as EditorShellTabId) ? (value as EditorShellTabId) : 'editor';
+}
+
+/**
+ * The tab the URL names for THIS document. `brief` exists only on a tracked
+ * page or diagram; anywhere else it reads as the editor, so a stale link never
+ * lands on a tab the surface does not draw.
+ */
+export function resolveEditorShellTab(value: string | null | undefined, opts: { tracked: boolean; kind: FileKind }): EditorShellTabId {
+  const briefable = opts.tracked && opts.kind !== 'presentation';
+  if (value == null || value === '') return briefable ? 'brief' : 'editor';
+  const tab = parseEditorShellTab(value);
+  return tab === 'brief' && !briefable ? 'editor' : tab;
+}
+
+/**
+ * The page's tab row. An untracked document keeps the folders mockup's set —
+ * Editor · Comments n · Versions · History (R3.4). A tracked work item gets the
+ * detail mockup's — Brief · Page · Discussion n · Versions · Activity — where the
+ * editor tab is named by kind and Comments/History are the same panes renamed.
+ */
+export function documentShellTabs(opts: { tracked: boolean; kind: FileKind; openComments?: number }): EditorShellTab[] {
+  const count = opts.openComments && opts.openComments > 0 ? { count: opts.openComments } : {};
+  if (!opts.tracked || opts.kind === 'presentation') {
+    return DEFAULT_EDITOR_SHELL_TABS.map((t) => (t.id === 'comments' ? { ...t, ...count } : { ...t }));
+  }
+  const editorLabel = opts.kind === 'diagram' ? 'Diagram' : 'Page';
+  return [
+    { id: 'brief', label: 'Brief' },
+    { id: 'editor', label: editorLabel },
+    { id: 'comments', label: 'Discussion', ...count },
+    { id: 'versions', label: 'Versions' },
+    { id: 'history', label: 'Activity' },
+  ];
 }
 
 /** The workbench's tabs. */
@@ -322,6 +364,27 @@ export interface EditorShellBinding {
   setActiveTab: (tab: EditorShellTabId) => void;
   /** Opens the right-hand column on the workbench, optionally on a tab. */
   openWorkbench: (tab?: WorkbenchTabId) => void;
+  /** The head's (i): opens the workbench, or folds the column when the workbench is what it shows. */
+  toggleWorkbench: () => void;
+  /** True while the column is open on the workbench (the (i) button's pressed state). */
+  workbenchOpen: boolean;
+  /**
+   * The document's work fields (PLAN §2.1) — live, optimistic, re-read on
+   * `doc:work_updated`. Null for a deck (the deck editor has no Brief).
+   */
+  work: UseDocumentWorkResult | null;
+  /** True once the platform stores a work row for this document: the Brief tab and meta bar show. */
+  tracked: boolean;
+  /** The folder the file sits in, root first, each segment opening that folder in the explorer (R3.1). */
+  path?: BreadcrumbItem[];
+  /** The line under the title — the record's description. */
+  subtitle?: string;
+  /** The people directory as the meta bar's owner picker reads it. */
+  people: WorkPerson[];
+  /** Opens another document in the explorer (a linked item). */
+  openDocument: (documentId: string, type?: string) => void;
+  /** Opens an in-app path (`/documents/<id>?…`) — a page's "Sources:" reference (R5). */
+  openPath: (path: string) => void;
   /** This tab's agent task on the file, or null when it ends. See `DocumentTaskReport`. */
   reportTask: (task: DocumentTaskReport | null) => void;
   /**
@@ -400,7 +463,7 @@ export function useDocumentEditorShellBinding(
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = parseEditorShellTab(searchParams.get('tab'));
+  const rawTab = searchParams.get('tab');
 
   const documents = domain?.documents;
   const presence = documentId ? domain?.presence[documentId] : undefined;
@@ -412,14 +475,26 @@ export function useDocumentEditorShellBinding(
   const reportedKinds = useReportedFileKinds(store);
   const kind = fileKindFor(documentId, documentType ?? listed?.type, reportedKinds);
 
+  // The work row (platform-api `document-work`). A deck has no Brief, so no read.
+  const transport = useDocumentsTransport();
+  const work = useDocumentWork(documentId ?? null, {
+    apiBaseUrl: PLATFORM_API_URL,
+    idToken: identity?.idToken ?? null,
+    transport,
+    enabled: !!documentId && kind !== 'presentation',
+  });
+  const tracked = kind !== 'presentation' && !!work.work?.tracked;
+  const activeTab = resolveEditorShellTab(rawTab, { tracked, kind });
+
   const setActiveTab = useCallback((tab: EditorShellTabId) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (tab === 'editor') next.delete('tab');
+      // The default tab is not written: `brief` on a tracked item, `editor` elsewhere.
+      if (tab === (tracked ? 'brief' : 'editor')) next.delete('tab');
       else next.set('tab', tab);
       return next;
     }, { replace: true });
-  }, [setSearchParams]);
+  }, [setSearchParams, tracked]);
 
   const link = useCallback((path: string): BreadcrumbItem => {
     const href = withIdentity(path);
@@ -434,6 +509,20 @@ export function useDocumentEditorShellBinding(
     () => (documentId && documents ? documentBreadcrumbs(documents, documentId, link) : undefined),
     [documents, documentId, link],
   );
+
+  // Where the file lives (R1 folders): root first, each segment opening that
+  // folder in the explorer. Unfiled documents have no path.
+  const folders = useDocumentFolders({ transport, enabled: !!documentId && !!transport, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  const folderId = documentId ? folders.folderOf(documentId) : null;
+  const folderPath = folderId ? folders.pathOf(folderId) : EMPTY_FOLDERS;
+  // Keyed by ids and names: `pathOf` hands back a new array every render.
+  const pathKey = folderPath.map((f) => `${f.id}\u0000${f.name}`).join('\u0001');
+  const path = useMemo<BreadcrumbItem[] | undefined>(() => (pathKey
+    ? pathKey.split('\u0001').map((entry) => {
+      const [id, name] = entry.split('\u0000') as [string, string];
+      return { ...link(`/documents?folder=${encodeURIComponent(id)}`), label: name };
+    })
+    : undefined), [pathKey, link]);
 
   const participants = useMemo<PresenceUser[] | undefined>(() => {
     if (!presence) return undefined;
@@ -473,6 +562,19 @@ export function useDocumentEditorShellBinding(
     || (listed?.createdBy ? directory.find((person) => person.userId === listed.createdBy)?.displayName?.trim() : undefined)
     || undefined;
 
+  const subtitle = listed?.description?.trim() || undefined;
+  const people = useMemo<WorkPerson[]>(() => directory.map((person) => ({
+    id: person.userId,
+    name: person.displayName,
+    ...(person.avatarUrl ? { avatarUrl: person.avatarUrl } : {}),
+  })), [directory]);
+  const openDocument = useCallback((id: string, type?: string) => {
+    const q = type ? `?type=${encodeURIComponent(type)}` : '';
+    navigate(withIdentity(`/documents/${encodeURIComponent(id)}${q}`));
+  }, [navigate, withIdentity]);
+  const openPath = useCallback((path: string) => navigate(withIdentity(path)), [navigate, withIdentity]);
+  const workbenchOpen = !!aside && !aside.collapsed && aside.activeId === WORKBENCH_PANEL_ID;
+
   return useMemo<EditorShellBinding | null>(() => {
     if (!documentId) return null;
     return {
@@ -484,7 +586,7 @@ export function useDocumentEditorShellBinding(
         kind,
         titleLabel: kind === 'presentation' ? 'Presentation name' : kind === 'diagram' ? 'Diagram name' : 'Page name',
         label: kind === 'presentation' ? 'Presentation editor' : kind === 'diagram' ? 'Diagram editor' : 'Page editor',
-        tabs: DEFAULT_EDITOR_SHELL_TABS,
+        tabs: documentShellTabs({ tracked, kind }),
         activeTab,
         onTabChange: (id: string) => setActiveTab(parseEditorShellTab(id)),
         ...(breadcrumbs ? { breadcrumbs } : {}),
@@ -498,9 +600,21 @@ export function useDocumentEditorShellBinding(
         if (tab) store?.setTab(tab);
         aside?.open(WORKBENCH_PANEL_ID);
       },
+      toggleWorkbench: () => {
+        if (workbenchOpen) aside?.close();
+        else aside?.open(WORKBENCH_PANEL_ID);
+      },
+      workbenchOpen,
+      people,
+      openDocument,
+      openPath,
+      work: kind === 'presentation' ? null : work,
+      tracked,
+      ...(path ? { path } : {}),
+      ...(subtitle ? { subtitle } : {}),
       reportTask: (task) => store?.reportTask(documentId, task),
       reportFileKind: (reported) => store?.reportFileKind(documentId, reported),
       reportOpenComments: (count) => store?.reportOpenComments(documentId, count),
     };
-  }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside]);
+  }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside, workbenchOpen, work, tracked, path, subtitle, people, openDocument, openPath]);
 }

@@ -88,6 +88,22 @@ import {
 } from '../../chat/composerModes';
 import { requestAgentEdit, useAgentRunStatus, type AgentRunStatus } from '../../hooks/useAgentRunStatus';
 import type { DocumentTaskReport } from './editorShellBinding';
+import { usePipelineCatalog, useRunDraft } from '@connorhoehn/realtime-modules/client';
+import { BranchIcon } from '@connorhoehn/ui-components';
+import type { RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
+import {
+  WORKFLOW_TRIGGER,
+  parseWorkflowDraft,
+  withWorkflowLine,
+  workflowChoices,
+  workflowCommand,
+  type WorkflowChoice,
+} from '../../chat/commands/workflowCommand';
+import { useDocumentsTransport } from './brief/useBriefSections';
+import { useDocumentAsideOptional } from './explorer/documentAside';
+
+/** The Run draft pane's `ContextColumn` panel id (WS-F `RunDraftPane`). */
+export const RUN_DRAFT_PANEL_ID = 'run-draft';
 
 /**
  * Why Agent is off on a diagram. True today: the document agent edits a
@@ -225,6 +241,17 @@ export interface DocumentComposerDockProps {
    * this. The dock never runs a page edit against a surface it cannot change.
    */
   agentUnavailableReason?: string;
+  /**
+   * Offers `/workflow <pipeline>` and "Workflow ▾" (R6, PLAN §1.5): with a
+   * pipeline chosen, Send reads "Prepare run" and SAVES a run draft for this
+   * document (`useRunDraft.save`, one PUT) and opens the Run draft pane. It
+   * never starts a run — dispatch is the pane's button.
+   */
+  workflows?: boolean;
+  /** The file kind, so the picker lists this kind's pipelines first. Default `page`. */
+  fileKind?: 'page' | 'diagram';
+  /** The context chip's words. Default: the document's title ("This work item" on a Brief). */
+  referenceLabel?: string;
   /** Stubbable for tests. */
   requestEdit?: typeof requestAgentEdit;
   apiBaseUrl?: string;
@@ -247,6 +274,9 @@ export function DocumentComposerDock({
   agentUnavailableReason,
   requestEdit = requestAgentEdit,
   apiBaseUrl = PLATFORM_API_URL,
+  workflows = false,
+  fileKind = 'page',
+  referenceLabel,
   className,
 }: DocumentComposerDockProps) {
   const noun = surface === 'diagram' ? 'diagram' : 'page';
@@ -292,10 +322,31 @@ export function DocumentComposerDock({
   const nothingSendable = availability.disabledModes.includes(mode);
 
   // ── commands and attachments ─────────────────────────────────────────────
-  const commands = useMemo(() => documentDockCommands({
-    documentId, displayName, idToken, ...(userId ? { userId } : {}), ...(chatChannel ? { chatChannel } : {}),
-    ...(agentUnavailableReason ? { agentUnavailableReason } : {}), apiBaseUrl,
-  }), [documentId, displayName, idToken, userId, chatChannel, agentUnavailableReason, apiBaseUrl]);
+  // ── workflows (R6): the catalog, the chosen pipeline, the run draft ──────
+  const transport = useDocumentsTransport();
+  const catalog = usePipelineCatalog({ apiBaseUrl, idToken, transport, enabled: workflows });
+  const runDraft = useRunDraft(documentId, { apiBaseUrl, idToken, transport, enabled: workflows });
+  const aside = useDocumentAsideOptional();
+  const choices = useMemo(() => (workflows ? workflowChoices(catalog.summaries, fileKind) : []), [workflows, catalog.summaries, fileKind]);
+  const choicesRef = useRef<readonly WorkflowChoice[]>(choices);
+  choicesRef.current = choices;
+  const workflowLoading = workflows && catalog.loading;
+  const workflowCmd = useMemo(() => (workflows ? workflowCommand(() => choicesRef.current, { loading: workflowLoading }) : null), [workflows, workflowLoading]);
+  // The composer is controlled so "Workflow ▾" can write the command line;
+  // the draft also carries the pick (`command.argument`) the chip names.
+  const [draft, setDraft] = useState<RichChatDraft | undefined>(undefined);
+  const draftText = (draft?.html ?? '').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').trim();
+  const workflowInDraft = workflows && /^\/workflow\b/i.test(draftText);
+  const [contextChip, setContextChip] = useState(true);
+  useEffect(() => { setContextChip(true); }, [documentId]);
+
+  const commands = useMemo(() => {
+    const base = documentDockCommands({
+      documentId, displayName, idToken, ...(userId ? { userId } : {}), ...(chatChannel ? { chatChannel } : {}),
+      ...(agentUnavailableReason ? { agentUnavailableReason } : {}), apiBaseUrl,
+    });
+    return workflowCmd ? [...base, workflowCmd] : base;
+  }, [documentId, displayName, idToken, userId, chatChannel, agentUnavailableReason, apiBaseUrl, workflowCmd]);
   const filesGoToChat = !!chatChannel && !!onChatSend;
   const allowAttachments = mode === 'chat' && filesGoToChat;
   const { uploadAll } = useChatAttachmentUpload(chatChannel ?? null, displayName);
@@ -309,8 +360,37 @@ export function DocumentComposerDock({
   const busy = task != null && report != null && (report.status === 'queued' || report.status === 'running');
 
   // ── send ─────────────────────────────────────────────────────────────────
+  const prepareRun = useCallback(async (message: ComposedMessage): Promise<boolean> => {
+    const picked = message.command?.trigger === WORKFLOW_TRIGGER ? message.command.argument : draft?.command?.argument;
+    const parsed = parseWorkflowDraft(message.text, choicesRef.current, picked ?? null);
+    if (!parsed) return false;
+    if (!parsed.pipelineId) {
+      setError(parsed.named
+        ? `No pipeline called “${parsed.named}” — pick one from the /workflow list or Workflow ▾.`
+        : 'Pick a pipeline from the /workflow list or Workflow ▾.');
+      return false;
+    }
+    if (!parsed.instruction) { setError('Say what the pipeline should do, after the workflow.'); return false; }
+    if (message.files.length > 0) { setError('A run draft takes your instruction, not files.'); return false; }
+    if (!idToken) { setError('Sign in to prepare a run.'); return false; }
+    try {
+      await runDraft.save({
+        pipelineId: parsed.pipelineId,
+        instruction: parsed.instruction.slice(0, 4000),
+        ...(contextChip ? { sources: [{ kind: 'document' as const, id: documentId }] } : {}),
+      });
+      aside?.open(RUN_DRAFT_PANEL_ID);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'The run draft could not be saved.');
+      return false;
+    }
+  }, [draft?.command?.argument, idToken, runDraft, contextChip, documentId, aside]);
+
   const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
     setError(null);
+    // `/workflow …` never posts or edits: it prepares a run draft, in any mode.
+    if (workflows && parseWorkflowDraft(message.text, choicesRef.current) != null) return prepareRun(message);
     if (nothingSendable) {
       setError(availability.modeUnavailableReasons[mode] ?? 'Nothing can be sent from here yet.');
       return false;
@@ -347,7 +427,29 @@ export function DocumentComposerDock({
       setError(err instanceof Error && err.message ? err.message : 'The document agent could not be started.');
       return false;
     }
-  }, [mode, nothingSendable, availability, onChatSend, commands, allowAttachments, uploadAll, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
+  }, [workflows, prepareRun, mode, nothingSendable, availability, onChatSend, commands, allowAttachments, uploadAll, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
+
+  // "Workflow ▾": choose the pipeline without typing — writes the same command
+  // line the /workflow menu would, so the chip and the send path are one.
+  const pickWorkflow = useCallback((choice: WorkflowChoice) => {
+    setDraft((current) => ({
+      html: withWorkflowLine(current?.html ?? '', choice),
+      files: current?.files ?? [],
+      command: { trigger: WORKFLOW_TRIGGER, argument: { id: choice.id, label: choice.label, ...(choice.hint ? { hint: choice.hint } : {}), ...(choice.icon ? { icon: choice.icon } : {}) } },
+      ...(current?.privacy ? { privacy: current.privacy } : {}),
+    }));
+  }, []);
+  const workflowSections = useMemo<DropdownMenuSection[]>(() => (choices.length > 0 ? [{
+    label: 'Pipelines',
+    scroll: choices.length > 8,
+    items: choices.map((choice) => ({
+      label: choice.label,
+      ...(choice.hint ? { description: choice.hint } : {}),
+      active: draft?.command?.argument?.id === choice.id,
+      onSelect: () => pickWorkflow(choice),
+      'data-testid': `page-composer-workflow-${choice.id}`,
+    })),
+  }] : [{ items: [{ label: workflowLoading ? 'Loading pipelines…' : catalog.error ? `Pipelines unavailable — ${catalog.error}` : 'No pipelines yet' }] }]), [choices, draft?.command?.argument?.id, pickWorkflow, workflowLoading, catalog.error]);
 
   const makeDeck = useCallback(() => {
     if (!onMakeDeck) return;
@@ -417,7 +519,21 @@ export function DocumentComposerDock({
           // link, bulleted list, `/ commands`; the rest under `?`.
           toolbar="compact"
           backdropTone={busy ? 'auto' : 'none'}
-          references={[{ id: documentId, label: documentTitle || `Untitled ${noun}` }]}
+          references={contextChip ? [{ id: documentId, label: referenceLabel || documentTitle || `Untitled ${noun}` }] : []}
+          {...(workflows ? {
+            draft,
+            onDraftChange: (next: RichChatDraft) => setDraft(next),
+            onRemoveReference: () => setContextChip(false),
+            toolbarExtras: (
+              <DropdownMenu
+                trigger={<span className="inline-flex items-center gap-1 text-xs font-medium"><BranchIcon size={12} />Workflow ▾</span>}
+                triggerLabel="Workflow"
+                triggerTestId="page-composer-workflow"
+                align="start"
+                sections={workflowSections}
+              />
+            ),
+          } : {})}
           modeShortcuts
           modeTriggers
           disabledModes={availability.disabledModes}
@@ -429,7 +545,7 @@ export function DocumentComposerDock({
               ?? `Tell the agent what to change in “${clip(documentTitle || `this ${noun}`, 32)}”…`,
             terminal: '$ a line for a running agent loop',
           }}
-          submitLabel={EDITOR_SUBMIT_LABELS}
+          submitLabel={workflowInDraft ? 'Prepare run' : EDITOR_SUBMIT_LABELS}
           commands={commands}
           allowAttachments={allowAttachments}
           {...(actionSections.length > 0 ? {
