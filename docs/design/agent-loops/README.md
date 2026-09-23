@@ -1433,6 +1433,14 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     green except the known `ReviewModeIdentity` (fails at HEAD too); platform work-graph-v2 27, deck/work-graph 230;
     `npm run typecheck` clean. **Open:** NFR #80 proper fix (the NFR agent's); a node's banner repeats the title
     ("v4 ready · audit-e2e-…"); the spec title is not yet shown as a subtitle where it differs.
+73. NFR loop 12, 2026-09-23 ~09:55–10:25 UTC (DynamoDB pod stopped 4× and the gateway restarted once, all recorded
+    in the NFR doc). **A DynamoDB outage no longer drops sockets (#76):** the culprit was the 1 s work-graph
+    source-outbox drain tick (`void drainTick()`), now a backoff tick; failed DynamoDB requests carry their caller;
+    a process guard keeps serving on a failed remote request (incl. node-redis socket drops) — 5/5 probe sockets held
+    through every stop. **Deck bylines survive restarts (#80):** realtime-modules 0.85.0 persists the owner's name on
+    the row; legacy rows are named on their owner's next list. **#77:** 1,332 expired `WG#` rows reaped (−49 % bytes).
+    **Test health (#87):** 17 of 18 gateway failures were a stray `src/node_modules` (jest now refuses it); one real
+    regression (`a0bdcce1` contract fingerprint). Found: Redis OOMKilled with no limit (#88).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
