@@ -203,6 +203,12 @@ export function useArtifactPreviews(
             alt={alt}
             aspectRatio="video"
             rounded
+            // Eager: the bytes are already in memory (a `blob:` URL this hook
+            // fetched), so there is nothing to defer. Native lazy-loading
+            // never fired inside the pane's scroll container and the canvas's
+            // transformed layer — the image sat at complete=false, 0×0, while
+            // a valid SVG was in hand, and the pane showed a blank slide.
+            loading="eager"
             // No broken-image glyph: an absent preview looks absent.
             fallback={null}
             className="w-full"

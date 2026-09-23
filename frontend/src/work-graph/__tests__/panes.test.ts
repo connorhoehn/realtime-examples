@@ -417,17 +417,32 @@ describe('the pane a run opens', () => {
     ]);
   });
 
-  it('offers Inspect run only when it failed and the viewer may look', async () => {
+  it('offers Open run on every run the viewer may look at — a finished edit too, not only a failure', async () => {
     const onOpenNode = vi.fn();
     const withCapability = runPane(failed, { onOpenNode }).actions ?? [];
     expect(withCapability.map((action) => action.id)).toEqual(['inspect-available', 'inspect-run']);
+    expect(withCapability[1].label).toBe('Open run');
     withCapability[1].onSelect?.();
     expect(onOpenNode).toHaveBeenCalledWith('run');
 
     const withoutCapability = runPane({ ...failed, capabilities: [] }, { onOpenNode }).actions ?? [];
     expect(withoutCapability.map((action) => action.id)).toEqual(['inspect-available']);
-    // A running one has nothing to inspect a failure of.
-    expect((runPane(running, { onOpenNode }).actions ?? []).map((a) => a.id)).toEqual(['inspect-available']);
+    expect((runPane(running, { onOpenNode }).actions ?? []).map((a) => a.id)).toEqual(['inspect-available', 'inspect-run']);
+    expect((runPane({ ...running, status: 'completed' }, { onOpenNode }).actions ?? []).map((a) => a.id)).toEqual(['inspect-available', 'inspect-run']);
+  });
+
+  it('opens the deck AT the revision the edit wrote — the server names it on the work item — not at the head', () => {
+    const edit = runPane({ ...running, status: 'completed' }, {
+      authorized: { nodeId: 'run', summary: 'Wrote v1 of Sprint review', workItem: { nodeId: 'deck', label: 'Sprint review', meta: 'v1' } },
+    });
+    expect(edit.actions?.find((action) => action.id === 'open-written-revision')).toEqual({
+      id: 'open-written-revision', label: 'Open presentation at v1', selection: { kind: 'node', id: 'deck', revisionId: 'v1' },
+    });
+    // A revision the viewer cannot see in the deck's list is not offered.
+    const unseen = runPane({ ...running, status: 'completed' }, {
+      authorized: { nodeId: 'run', workItem: { nodeId: 'deck', label: 'Sprint review', meta: 'v9' } },
+    });
+    expect(unseen.actions?.map((action) => action.id)).not.toContain('open-written-revision');
   });
 });
 
@@ -656,7 +671,7 @@ describe('a stopped step and a conversation pane', () => {
     expect(detail.banner?.description).toBe('Not run — Read the conversation failed first');
   });
 
-  it('offers Inspect run on a stopped step the viewer may open', () => {
+  it('offers Open run on a stopped step the viewer may open', () => {
     const onOpenNode = vi.fn();
     const action = stepPane(render, onOpenNode).actions?.find((candidate) => candidate.id === 'inspect-run');
     action?.onSelect?.();

@@ -55,6 +55,14 @@ describe('resolving authorized revision previews', () => {
     await waitFor(() => expect(api.fetchPreview).toHaveBeenCalledTimes(2));
   });
 
+  it('loads a fetched preview eagerly — lazy never fired inside the pane and the slide stayed blank', async () => {
+    render(<Harness handles={['deck.v1']} scope={scope} api={blobApi()} />);
+    await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
+    const image = screen.getByRole('img');
+    expect(image).toHaveAttribute('loading', 'eager');
+    expect(image).toHaveAttribute('src', expect.stringContaining('blob:'));
+  });
+
   it('revokes every object URL when the card leaves', async () => {
     const api = blobApi();
     const view = render(<Harness handles={['deck.v1']} scope={scope} api={api} />);

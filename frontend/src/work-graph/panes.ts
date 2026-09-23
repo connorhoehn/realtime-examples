@@ -568,10 +568,30 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
         selection: { kind: 'node', id: produced.id, revisionId: ready.id },
       });
     }
+    // The revision THIS run wrote — named by the server on the run's work
+    // item (the deck it edited, `meta` = the revision id), and offered only
+    // when that revision is one the viewer can see in the deck's own list.
+    // Not the head: another save may have landed since, and "open the deck
+    // this edit wrote" must land on what the edit wrote.
+    const edited = authorized?.workItem;
+    const editedArtifact = edited?.meta ? input.artifactOf?.(edited.nodeId) : undefined;
+    const written = edited?.meta
+      ? editedArtifact?.revisions.find((revision) => revision.id === edited.meta || revision.label === edited.meta)
+      : undefined;
+    if (edited && written) {
+      actions.push({
+        id: 'open-written-revision',
+        label: `Open ${editedArtifact?.mediaKind === 'presentation' || !editedArtifact?.mediaKind ? 'presentation' : 'document'} at ${written.label}`,
+        selection: { kind: 'node', id: edited.nodeId, revisionId: written.id },
+      });
+    }
+    // Every run and step opens its run page (the server answers the route,
+    // /pipelines/<pipelineId>/runs/<runId>) — not only a failed one: a
+    // finished composer edit is exactly where a reader wants to see the steps.
     // Only where the viewer actually holds the capability to look at the run.
-    if (node.status === 'error' && node.capabilities.includes('view-run') && input.onOpenNode) {
+    if (node.capabilities.includes('view-run') && input.onOpenNode) {
       const open = input.onOpenNode;
-      actions.push({ id: 'inspect-run', label: 'Inspect run', onSelect: () => open(node.id) });
+      actions.push({ id: 'inspect-run', label: 'Open run', onSelect: () => open(node.id) });
     }
   }
 
@@ -617,10 +637,6 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     const causes = failures.filter((id) => !failures.some((other) => other !== id && closure(other).has(id)));
     const cause = causes[0] ?? failures[0];
     if (cause) stoppedBy = nodesById.get(cause)?.title;
-    if (node.capabilities.includes('view-run') && input.onOpenNode && isRunNode(node)) {
-      const open = input.onOpenNode;
-      actions.push({ id: 'inspect-run', label: 'Inspect run', onSelect: () => open(node.id) });
-    }
   }
 
   // A conversation opens through the same exchange: the server answers with
