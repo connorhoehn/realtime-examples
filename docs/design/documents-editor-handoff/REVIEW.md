@@ -925,3 +925,65 @@ channel only through the host's per-socket count (#37).
 and the menu did); an open thumb ⋯ menu near the bottom can overlap the composer while open;
 Present shows the shell tab row; no `usePresence` on decks yet (binding participants come from the
 crdt presence, empty for decks).
+
+## WS2 follow-up as built (2026-09-22, late)
+
+Library: ui-components **2.368.1** `a1f5e1ec` (`ViewportFillRegion` re-measures on parent/body resize).
+Host: `94428aa6` (pin 2.368.1; since superseded by the 2.369.0 pin, which contains it), `2b3364a1`
+(the five items below).
+
+1. **Diagram composer.** An Excalidraw document mounts `DocumentComposerDock` with `surface="diagram"`
+   in the `EditorShell` footer: compact modes, ⌥1/2/3, `>` and `/run` triggers. Chat posts through the
+   document's conversation (the same `registerSend` path as the page). **Agent is off with a reason**:
+   "The agent can't edit diagrams yet — no pipeline changes a board." That is the truth today: the
+   document agent (`document-agent-edit`) edits a page's blocks, and the only diagram pipeline
+   (`diagram-generate`, the chat's `/diagram`) draws a new board without reading one. Nothing fakes an
+   edit. Terminal is off, as on the page. With every mode off (no conversation), the composer is
+   not `disabled`, because a disabled composer hides its placeholder. The placeholder shows the
+   reason, and a send is refused with the same sentence. The Chat reason is diagram-specific, since the
+   shared one points at Agent. The board ends above the dock: canvas 190–401 and dock 417–561 at a
+   577px viewport, and the window does not scroll.
+2. **Byline jump/follow.** The page passes `onParticipantClick` (jump to a section; left out on a
+   diagram, which has no sections) and `onFollowParticipant`/`followingParticipantId`. The shell names
+   people by the gateway presence id (`dev-frank`), and the page's awareness list uses a different id
+   (a uuid). The mapping tries the ids first, then the display name. Checked live with frank in a
+   second tab: Follow → "Following Frank Davis" bar on both the legacy doc and the diagram.
+3. **File kind.** The page reports `{diagram, "Excalidraw diagram"}`, `{page, "Sectioned document
+   (legacy)"}`, or `{page}` for a canvas page. The binding's shell `kind` (the `FileKindMark`), the
+   explorer row, the workbench icon and Details all read it through `useReportedFileKinds`, which
+   re-renders only when a kind changes. A canvas page filed under a "Diagram" type now shows as a page.
+4. **Contents TOC.** It no longer renders inside the Documents shell. The format is deprecated, so the
+   outline was not moved into the workbench. Outside the route (embeds) it is unchanged.
+5. **Conversation affordance.** Inside the shell the head actions have no Conversation button (WS2's
+   `variant="actions"` rule). Live check: the column tab is the only one on the page, the diagram and
+   the legacy doc.
+
+**Also fixed (found while verifying):** `ViewportFillRegion` (the explorer frame) measured itself only
+on mount and window resize. The API-degraded banner mounts after a health fetch, so the frame
+overflowed the window by 42px: the window scrolled and the dock sat below the fold. It now re-measures
+when its parent or the body resizes.
+
+**Verified live at 1280×720** (viewport 577) as connor. Screenshots `ws2b-*.jpg` in the handoff dir:
+`ws2b-diagram-dock-1280x720`, `ws2b-diagram-dock-presence-1280x720`,
+`ws2b-legacy-kind-no-toc-1280x720`, `ws2b-legacy-follow-frank`, `ws2b-page-dock-1280x720`. The page's
+dock is unchanged (417–561, "Page composer"). No console errors. Send was never pressed. Tests: +2 dock
+(diagram), +1 binding (reported kind in shell, row), +1 library (late banner). The doc-editor suite
+has 1 failure, `ReviewModeIdentity.test.tsx`, which also fails without these changes.
+
+**Data layer and multi-node.** Nothing new crosses the wire. The reported kind is a per-tab store
+derived from the loaded Y.Doc, so each replica's client derives it for itself. Follow and jump read
+the gateway document presence (the shell) and the CRDT awareness (the page). Both are already
+multi-node: presence frames and y-websocket awareness go through the gateway's cross-node routing.
+Diagram Chat rides the gateway chat channel. A diagram-edit pipeline would be the fourth
+`document-edit` instance (`load → propose → write`), writing through the CRDT as a collaborator the
+way `diagram:apply` does. Not built.
+
+**Open items.**
+- No diagram-edit pipeline, so Agent stays off on boards until one exists.
+- Legacy sectioned documents still mount no dock (deprecated; Convert to page gives them one).
+- The byline presence popover opens to the left and is clipped by the pane edge when the avatar sits
+  at the pane's left (library `PresenceAvatars` placement inside `EditorShell`).
+- With both Chat and Agent off, the mode label still reads "Agent" (the library falls back to it). The
+  placeholder carries the reason.
+- `audit-ws1-diagram` shows "Start as page" for its first second while the Y meta syncs (existing
+  `isDiagramDoc` behaviour).
