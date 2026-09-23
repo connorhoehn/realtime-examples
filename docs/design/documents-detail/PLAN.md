@@ -561,3 +561,47 @@ A second mockup defines the Folders side of the Folders/Status switch and the ed
   (toolbar one row), R5 (tables, checklists, "Sources:" references in the page renderer) and R6 (composer:
   context chip, inline `/workflow <pipeline>` chip, "Workflow ▾", "Send →" starting the pipeline for this document).
 - **WS-G** adds a "documents-folders" visual-audit surface and runs both mockups.
+
+## WS-C as built (2026-09-23)
+
+**realtime-modules 0.90.0** — `fde69fd5e2f001683e291fd5d49ed26f250162ce` (tag `realtime-modules-v0.90.0`, `dist/`
+committed). New subpath `./client/documents`, also re-exported from `./client`. No host is re-pinned yet.
+
+- **Types** use §2's names exactly: `DocumentWork`, `WorkCriterion`, `WorkLink`, `RunDraft`, `RunEstimate`, plus
+  `WorkListRow` (work row + `lifecycleStatus` + `activeRun`), `WorkRollup` `{pointsDone, pointsTotal, spentUsd?,
+  decisions, agents}`, `WorkCriterionOp` (`add|check|edit|remove|move`) and `WorkLinkOp` (`add|edit|remove`).
+  `WorkScalarSet` also takes `scopeId`, and `null` clears a field.
+- **REST helpers:** `fetchDocumentWork`, `patchDocumentWork`, `fetchWorkList`, `fetchRunDrafts`, `fetchRunDraft`,
+  `putRunDraft`, `dispatchRunDraft`, `cancelDraftRun` (`POST /api/pipelines/:runId/cancel`) and `fetchRunEstimate`.
+- **Hooks.** Each takes `{apiBaseUrl, idToken, transport?, sessionEpoch?, enabled?, documentGrant?}`:
+  - `useDocumentWork(documentId)` returns `{work, tracked, update, pending, conflict, clearConflict, loading,
+    error, refresh}`. Edits queue on the last confirmed revision. A failure rolls back, and a 409 also re-reads.
+  - `useWorkList(scope)` returns `{rows, rollup, groups({includeEmpty}), …}`. Group labels are Next up, In
+    progress, In review, Done and Not planned.
+  - `useRunDraft(documentId)` returns `{draft, phase, draftId, save, dispatch, stop, busy, conflict, …}`.
+  - `useRunEstimate(pipelineId, model)` returns `{estimate, noPriorRuns, …}`.
+- **Live updates.** A `doc-work:*` signal makes a hook re-read only the record it names. A scope signal moves
+  the row's status and rank straight away, then re-reads that record. `activeRun` and the estimate cache follow
+  `pipeline:all`, which `usePipelineCatalog` now shares through the refcounted `acquireChannelSubscription`. Each
+  new reconnect epoch triggers one re-read. Nothing polls.
+- **Gateway** `2e9c82c2`. The new `doc-work` service (`src/realtime-fanout/doc-work-service.ts`) accepts
+  `{service:'doc-work', action:'subscribe'|'unsubscribe', documentId | scopeId, documentGrant?}`:
+  - A document or parent scope needs `read` on `doc:<id>` through `authorizeDocumentOperation`, or through the
+    per-document grant the frame carries. That is the rule the CRDT channels use.
+  - A `type:<type>` scope gets only the org gate (`enforceChannelPermission`).
+  - The generic `subscribe` service now refuses `doc-work:*` and `doc-work-scope:*`.
+  - Fan-out uses `subscribeToChannel`. Checked live: an ack on :18080, and the raw path is refused.
+
+**For WS-B to confirm or rename.** Nothing had landed in PA when this shipped, so these are assumptions:
+- `GET /api/documents/:id/run-drafts` → `{drafts: RunDraft[]}` and `GET …/run-drafts/:draftId` → the draft.
+  §2.2 does not list these routes. The hook needs them for reload and signal re-reads.
+- A PATCH 409 body carries `fields: string[]`.
+- The PATCH, PUT and dispatch responses are the row itself or wrapped (`{work}` / `{draft}`). Both are accepted.
+- The list body is `{scope, rows, rollup}`. `items` is accepted in place of `rows`.
+- `activeRun` is `{runId, pipelineId, draftId?, status}`.
+- An estimate is `null` when the body is `null`, `basis.runs` is 0 or `confidence` is `'none'`.
+
+**Open questions:**
+- A `type:` scope channel is not org-prefixed. If PA publishes `doc-work-scope:type:page` across orgs, the
+  channel would carry other orgs' ids. Prefix the org, or scope by org, in WS-B.
+- event-catalog does not declare `client.doc-work.*` yet (the inbound validator only warns).
