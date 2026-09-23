@@ -48,6 +48,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
+import { PRESENCE_OWNER_FAILED_EVENT } from '../cluster/presence-registry-sync';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import {
     recordPresenceShadow,
@@ -212,7 +213,8 @@ class PresenceService extends LibraryPresenceService {
         // env var; the only path to `presenceRegistry === null` here is a
         // failed `registry.start()` during bootstrap (the catch in
         // `cluster-bootstrap.ts` swallows the error and passes null through).
-        this.presenceRegistry = opts.presenceRegistry || null;
+        this.presenceRegistry = null;
+        this.setPresenceRegistry(opts.presenceRegistry || null);
 
         // Authoritative-read flag: when true, reads consult the registry first
         // and fall back to in-memory maps on miss/error.  When false, reads use
@@ -735,6 +737,12 @@ class PresenceService extends LibraryPresenceService {
             }
         }
 
+        // NFR #52: the socket is gone, so its registry entry goes now — other
+        // pods answer snapshots from the registry, and waiting for the
+        // disconnect delay left a ghost there for ~5.8 s. The local map keeps
+        // the library's delay; the release in the timer below is then a no-op.
+        await this._shadowReleasePresence(clientId);
+
         // Cancel any prior in-flight eviction timer then reschedule with
         // gateway-specific shadow-release callback (R2 bug #2 + DC EvictionTimer).
         const self = this as any;
@@ -986,7 +994,44 @@ class PresenceService extends LibraryPresenceService {
     }
 
     setPresenceRegistry(registry: any): void {
+        if (this.presenceRegistry && this._onOwnerFailed && typeof this.presenceRegistry.off === 'function') {
+            this.presenceRegistry.off(PRESENCE_OWNER_FAILED_EVENT, this._onOwnerFailed);
+        }
         this.presenceRegistry = registry;
+        if (registry && typeof registry.on === 'function') {
+            this._onOwnerFailed = (event: any) => this._announceOwnerFailed(event);
+            registry.on(PRESENCE_OWNER_FAILED_EVENT, this._onOwnerFailed);
+        }
+    }
+
+    _onOwnerFailed: ((event: any) => void) | null = null;
+
+    /**
+     * NFR #51: a peer pod died, so nobody will announce its sockets leaving.
+     * Every surviving pod heard the same verdict from its own failure
+     * detector, so each tells only ITS subscribers (a cluster send from each
+     * would repeat the frame once per pod).
+     */
+    _announceOwnerFailed(event: { nodeId?: string; records?: any[] }): void {
+        const records = Array.isArray(event?.records) ? event.records : [];
+        const router: any = this.messageRouter;
+        let frames = 0;
+        for (const record of records) {
+            const clientId = String(record?.entityId ?? '').replace(/^presence:/, '');
+            const meta = record?.metadata ?? {};
+            const channels: string[] = Array.isArray(meta?.presence?.channels)
+                ? meta.presence.channels
+                : (typeof meta.roomId === 'string' ? [meta.roomId] : []);
+            if (!clientId) continue;
+            const offlineMsg = { type: 'presence', action: 'offline', clientId, timestamp: new Date().toISOString() };
+            for (const channel of channels) {
+                if (router && typeof router.broadcastToLocalChannel === 'function') {
+                    router.broadcastToLocalChannel(`presence:${channel}`, offlineMsg);
+                    frames++;
+                }
+            }
+        }
+        this.logger.info(`presence: owner ${event?.nodeId} failed; announced ${records.length} viewers offline (${frames} channel frames)`);
     }
 
     setAuthoritativeReads(value: any): void {

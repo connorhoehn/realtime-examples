@@ -153,8 +153,9 @@ describe('PresenceService shadow-write secondary path', () => {
         expect(last.options).toEqual({ ttlMs: PRESENCE_TIMEOUT_MS });
     });
 
-    test('onClientDisconnect schedules releaseEntity on cleanup', async () => {
+    test('onClientDisconnect releases the entry at close (NFR #52), and again as a no-op on cleanup', async () => {
         jest.useFakeTimers();
+        let releasedAtClose;
         try {
             await presenceService.handleSetPresence('client-1', {
                 status: 'online',
@@ -163,9 +164,10 @@ describe('PresenceService shadow-write secondary path', () => {
             });
 
             await presenceService.onClientDisconnect('client-1');
+            // Other pods answer snapshots from the registry: no disconnect delay there.
+            releasedAtClose = registry._calls.release.length;
 
-            // The release happens inside the disconnect-delay setTimeout.
-            // Advance timers, then flush microtasks (release is a Promise).
+            // The disconnect-delay timer still clears local state and retries the release.
             jest.runAllTimers();
         } finally {
             jest.useRealTimers();
@@ -174,7 +176,8 @@ describe('PresenceService shadow-write secondary path', () => {
         // Allow the queued microtask (Promise.resolve(...)) to run.
         await new Promise((r) => setImmediate(r));
 
-        expect(registry._calls.release.length).toBe(1);
+        expect(releasedAtClose).toBe(1);
+        expect(registry._calls.release.length).toBe(2);
         expect(registry._calls.release[0].entityId).toBe('presence:client-1');
     });
 
