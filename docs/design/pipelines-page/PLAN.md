@@ -774,3 +774,100 @@ element-by-element comparison with the mockup: `README.md`. What is not this str
 - **Copy:** the system rows' descriptions are the platform's full sentences; the mockup has one-liners. Platform copy.
 - **Drift:** the seed back-dates once; "29m ago" reads "47m ago" eighteen minutes later. Re-running keeps what is
   there. A `--rewind` that rewrites the rollup from a new `now` is a 20-line addition if the exact pill matters.
+
+## 8. WS-E as built (`RE frontend/`, 2026-09-23)
+
+The docked composer from §2.4 / §3 WS-E, mounted by WS-D as the list's last row (`acdaecb0`), and what
+was measured live. Commits: `e51d2d31` (dock + hook + tests), `a7073746` (network-failure wording);
+`cdd7bf8f` (WS-F: single arrow, `toolbar="compact"`) and `da9245cf` (the TS1312 that left the page blank)
+touched the dock from the other side. Platform: `b240c01` (CORS allows the `Idempotency-Key` request header —
+without it every browser call to `/generate` died in preflight as "Failed to fetch"; curl never saw it).
+
+### 8.1 The card (`src/components/pipelines/PipelinesComposerDock.tsx`)
+
+`FloatingComposerDock` (pinned by the shell) holding `RichChatComposer modeControl="menu"`,
+`backdropTone="none"`, `toolbar="compact"`, mode fixed to Agent. Chat and Terminal sit in the `✦ Agent ▾`
+menu, off, with the reasons `PIPELINES_CHAT_UNAVAILABLE` ("Pipelines have no conversation to post to —
+Agent (⌥2) plans a pipeline from what you type.") and `PIPELINES_TERMINAL_UNAVAILABLE` ("No running loop on
+this page — Terminal sends lines to a running agent loop."). Nothing is ever posted as chat from the card.
+
+- **Reference chip** (row 1, right): "All pipelines", or the current row's name when `?current=<id>` is set —
+  the page passes `currentPipeline`, and the planner then receives `context: pipeline <id> (<name>)` as a hint
+  (the `context` object of §2.4 did not ship in `/generate`; the hint carries the same words).
+- **Send option** (the mockup's "Draft only ▾"): a `DropdownMenu` in `submitLead` with checked rows
+  `Draft only` (default) / `Create and run`; the primary button reads `Create draft` / `Create and run` (the
+  library's send icon draws the arrow — `cdd7bf8f` removed the "→" the label carried, which had doubled it).
+  Not the library's `sendOptions` caret: that caret cannot show which option is current, and §4 risk 10 says
+  the planner never fires on Enter without a chosen option. Enter sends the selected option.
+- **Commands:** `/agent <text>` (same send, prefix stripped), `/template <name>` (argument menu over
+  `pipelineTemplates`, pick = open `TemplatesModal`; the modal has no filter prop, so the name is not yet
+  applied — open item), `/blank` (opens `NewPipelineModal`). The last two are off with a reason when the page
+  passes no handler. "+" in the strip offers the same two; `/ commands` is the library's hint for `commands`.
+- **Strip and status line:** while the planner works, `TaskStrip` "Drafting: <instruction> · Planning… n s"
+  (one-second ticker, no percentage — there is none) and `working` on the composer. The result is the
+  composer's own `status` line: "Draft created · N steps — Open", "Run started · N steps — View run",
+  "Published, but the run did not start: <runError> — Open", or the server's reason (409 "Still planning your
+  last request", 422 quoting `detail`, a bare `TypeError` from fetch as "The platform could not be reached").
+  A fallback plan says "· planned without the model" (the §2.4 rule). For a run, the strip then follows the
+  run's phase through `useAgentRunStatus` (the `pipeline:run:<runId>` frames), with Open run.
+- **Attachments:** none — `allowAttachments={false}`, so the strip has no paperclip (the mockup's is the one
+  visible difference). `/generate` has no file field; a disabled paperclip would promise what it cannot do.
+
+### 8.2 The hook (`src/hooks/useGeneratePipelineDraft.ts`)
+
+Thin wrapper over realtime-modules 0.88.0 `generatePipelineDraft` + `newPipelineDraftRequestId`. One
+`requestId` per submission; a resend of the same instruction + action after a failure reuses it (the platform's
+Idempotency-Key claim replays the first answer or answers 409 while it is still planning), a new instruction
+draws a new one. A second submit while one is in flight is refused before any request (`busy`). `onCreated`
+is the page's seam: `catalog.refresh()` + `setParam('current', id)`.
+
+### 8.3 Tests
+
+`src/hooks/__tests__/useGeneratePipelineDraft.test.ts` (12: request id fresh / replayed / per-action, busy
+refusal, 409/422/401/TypeError wording, empty and signed-out sends make no request) and
+`src/components/pipelines/__tests__/PipelinesComposerDock.test.tsx` (12: modes and reasons, default option and
+label flip, Enter sends the selected option with the request id, "Planning… n s" and the busy refusal, run →
+strip follows the run, 409/422 keep the draft, `/template` `/blank` and "+" open the modals and never the
+planner, signed out). Typecheck clean (`npm run typecheck`).
+
+### 8.4 Live (Tilt, 2026-09-23 15:36–15:43Z, as dev-connor / dev-org, headless Chromium 1640×960)
+
+Script: session scratchpad `ws-e-live.cjs` (shots in `scratchpad/shots/pipelines-composer-*.png`, read back).
+
+- **Card vs mockup (light and dark):** `✦ Agent ▾` + `⌥2`, "All pipelines" chip right, the typed mockup
+  sentence at the input's size, strip B · I · link · list · + · `/ commands` · ?, "Draft only ▾",
+  "Create draft →" with one arrow. Dock 104..1592 × 113 px (the column's width), `scrollWidth == clientWidth`.
+- **Create draft:** typed "Create a pipeline named audit-composer-draft that reviews a document, asks me to
+  approve the plan, then suggests edits." → 33 s → status "Draft created · 2 steps — Open"; requests during
+  the click: `POST /defs/generate` then one `GET /defs?include=rollup` (the `onCreated` refresh — the catalog
+  hook merges run frames, not new definitions, so the row arrives by that one refetch, no reload); the URL took
+  `?current=agent-create-pipeline-named-audit-composer-draft-kffn1k`, the row is highlighted with "▶ Open", and
+  the reference chip switched to that row's name. Open landed on `/pipelines/agent-…-kffn1k` (the editor).
+- **Create and run:** "Create and run" picked from the select (button flips to "Create and run →"), typed
+  "Create a pipeline named audit-composer-run that summarises a short note and posts one line about it." →
+  30 s → status "Run started · 4 steps — View run"; the strip read "Running: Create a pipeline named
+  audit-composer-run that… · agent:s1 · Open run" (the run's first step, from the `pipeline:run:<runId>`
+  frames); View run landed on `/pipelines/agent-create-pipeline-named-audit-composer-run-azwfvl/runs/
+  ed8b3b25-7324-438c-84db-5f07260e317d`; zero console errors. An earlier attempt (15:43Z) shows the failure
+  mode worth knowing: the platform answered in 37 s (`agent-…-audit-composer-run-ryl80q`, `published` v1,
+  run `433e003a-…`, rollup `lastRunStatus: running · runCount 1`) while the browser saw
+  `ERR_CONNECTION_REFUSED` — a replica was SIGTERMed by another agent's `platform-api/src` save mid-request
+  and the `:13001` forward switched pods — so the status line said "The platform could not be reached"
+  although the work was done. That is the case the per-submission `requestId` exists for: the same words
+  sent again replay the stored 200 instead of planning a second pipeline.
+- **Created ids (kept, not deleted):** drafts `agent-create-pipeline-named-audit-composer-draft-{swm2j4,
+  bymc9g, 0upwe1, kffn1k}`, `agent-create-pipeline-named-audit-curl-probe-i38np4` (curl), earlier smoke
+  drafts `agent-create-pipeline-reviews-document-{ch69s5, znxvno, 2k8ki5}`; published + run
+  `agent-create-pipeline-named-audit-composer-run-{ryl80q, azwfvl}`.
+
+### 8.5 Open
+
+- The mockup's paperclip: `/generate` takes no file, so the strip has none. A 30-line version existed in the
+  dock's working tree (text/markdown/JSON/CSV/YAML → first 4,000 chars as a `hints` entry, anything else refused
+  with the reason) and was reverted to avoid a collision with WS-F's edit; re-add it with WS-B's agreement.
+- `/template <name>` opens the modal unfiltered (`TemplatesModal` has no query prop).
+- The typed instruction is dropped on a successful send (the library clears the draft); on a network failure it
+  stays. A replay-on-reload (the same requestId across a page refresh) would need the key persisted — not done.
+- A run started from the card shows the run's phase in the strip only while the card is mounted; leaving the
+  page loses the strip (the row's pill carries on).
+- The planner is 30–40 s per click on the CLI-backed client; the strip's seconds are the only feedback.
