@@ -192,7 +192,7 @@ FROM ${FRONTEND_STAGE} AS frontend-dist
 
 # Stage 2: Compile gateway TypeScript → JS. Strict tsc with @types installed
 # (devDeps that aren't in src/package.json). Real type errors fail the build.
-FROM node:20-alpine AS server-build
+FROM node:20-alpine AS server-deps
 RUN apk add --no-cache git openssh-client python3 make g++ \
     && mkdir -p -m 0700 /root/.ssh \
     && ssh-keyscan github.com >> /root/.ssh/known_hosts \
@@ -241,6 +241,20 @@ COPY src/package*.json ./
 # The committed server lockfile includes compile-only dev dependencies.
 # Install one exact graph; production uses the same lock with dev omitted.
 RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+
+# Production node_modules come from THIS install, pruned — not from a second
+# `npm ci --omit=dev` in the runtime stage (NFR #99). BuildKit runs
+# independent stages concurrently, and every github: dep with a build/prepare
+# script makes npm spawn a full nested `npm install` (devDependencies too,
+# `--ignore-scripts` notwithstanding — pacote's git fetcher always prepares).
+# Two stages installing at once was ~20 nested installs, 7 GB of the 12 GB
+# colima VM, and the global OOM killer took Redis, MNS and buildkitd with it
+# (dmesg, 2026-09-23 12:10Z). This stage depends only on the install layer, so
+# a source-only change reuses it from cache.
+FROM server-deps AS server-prod-deps
+RUN npm prune --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+
+FROM server-deps AS server-build
 COPY tsconfig.json tsconfig.server.json ./
 COPY src/ ./src/
 # Type errors must fail the image build, not be hidden by transpilation.
@@ -264,9 +278,9 @@ RUN npm install -g @anthropic-ai/claude-code
 RUN addgroup -g 1001 -S nodejs && adduser -S websocket -u 1001 -G nodejs
 WORKDIR /app
 COPY src/package*.json ./
-# Runtime install — same github: pins, prod-only. SSH agent forwarding
-# required (distributed-core is a private repo).
-RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm ci --omit=dev --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+# Prod-only deps, pruned from the build stage's single install (see
+# server-prod-deps above for why there is no second `npm ci` here).
+COPY --from=server-prod-deps /app/node_modules ./node_modules/
 # Flatten compiled dist/ into /app so server.js lives at /app/server.js
 # (matches src/package.json "main" and the CMD below).
 COPY --from=server-build /app/dist/ ./

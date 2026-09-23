@@ -29,6 +29,16 @@ allow_k8s_contexts('colima')
 # Serializing costs wall-clock on a cold `tilt up` and nothing after that,
 # since incremental rebuilds touch one image. Raise this only alongside
 # `colima start --memory` (24 GiB was enough for two concurrent builds).
+#
+# This serializes IMAGES, not the stages inside one build: BuildKit ran the
+# build stage's `npm ci` and the runtime stage's `npm ci --omit=dev` at once,
+# and each github: dep with a build/prepare script spawns a nested full
+# `npm install`. On a pin bump that was ~20 installs / ~7 GB and the kernel
+# OOM-killed pods in the 12 GiB VM (NFR #88, #99, dmesg 2026-09-23 12:10Z).
+# Both Dockerfiles now install once and prune for the runtime: a cold install
+# peaks at ~3.8 GB (133 s, gateway), a source-only rebuild at ~0.5 GB with no
+# npm process. Recommended VM: 12 GiB is enough for this project alone;
+# 16 GiB when another project's Tilt or agent builds share the VM.
 update_settings(max_parallel_updates=1)
 
 # All workloads land in the `realtime-examples` namespace so multiple
@@ -137,6 +147,15 @@ spec:
           volumeMounts:
             - name: ddb-data
               mountPath: /var/lib/ddb
+          # NFR #99: it had no requests/limits, so it was BestEffort — the
+          # global OOM killer's first pick (18 OOMKilled restarts by
+          # 2026-09-23 while builds exhausted the VM). Measured 26 Mi idle.
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
           readinessProbe:
             tcpSocket:
               port: 8000
@@ -715,8 +734,9 @@ if SHARED_MODE:
 else:
     GATEWAY_DEPS = ['wsg-realtime-examples-redis', 'wsg-realtime-examples-dynamodb', 'managed-nosql-store']
 
+# :18080 and :13001 are NOT Tilt port_forwards — see "Stable local ports" below.
 k8s_resource('wsg-realtime-examples-gateway',
-    port_forwards=[str(HOST_PORT_GATEWAY) + ':8080'],
+    links=[link('http://localhost:' + str(HOST_PORT_GATEWAY) + '/health', 'gateway :' + str(HOST_PORT_GATEWAY))],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
 )
@@ -730,9 +750,35 @@ if not SHARED_MODE:
         labels=['infra'],
     )
 k8s_resource('wsg-realtime-examples-platform-api',
-    port_forwards=[str(HOST_PORT_PLATFORM_API) + ':3001'],
+    links=[link('http://localhost:' + str(HOST_PORT_PLATFORM_API) + '/health', 'platform-api :' + str(HOST_PORT_PLATFORM_API))],
     labels=['app'],
     resource_deps=GATEWAY_DEPS,
+)
+
+# --- Stable local ports (NFR #12, #99) ---
+# The browser talks to the gateway and platform-api directly on :18080 / :13001
+# (VITE_WS_URL, VITE_PLATFORM_API_URL). Tilt's own port_forwards bind to one pod
+# and were not re-bound when that pod was replaced: the listener stayed open with
+# a dead forwarder behind it and the whole UI went down until the Tilt daemon was
+# restarted (which also rebuilds both images — the #88 OOM mechanism). These
+# supervised forwards re-point at a live pod on every replacement — they switch
+# as soon as the old pod starts terminating, restart kubectl if it exits, and
+# restart a forward whose port stops answering. No resource_deps: the loop waits
+# for a Ready pod itself, so a failed first build cannot strand the port.
+# Verified 2026-09-23: gateway and platform pods replaced with no Tilt restart;
+# see docs/design/nfr/active-now-and-decks.md #99 for the measured gaps.
+STABLE_PF_SELECTOR = 'app.kubernetes.io/instance=wsg,app.kubernetes.io/name=realtime-examples,app.kubernetes.io/component='
+local_resource(
+    'port-gateway',
+    serve_cmd='scripts/dev/stable-port-forward.sh %s %sgateway %d 8080 /health' % (NAMESPACE, STABLE_PF_SELECTOR, HOST_PORT_GATEWAY),
+    links=[link('http://localhost:' + str(HOST_PORT_GATEWAY) + '/health', 'gateway :' + str(HOST_PORT_GATEWAY))],
+    labels=['app'],
+)
+local_resource(
+    'port-platform-api',
+    serve_cmd='scripts/dev/stable-port-forward.sh %s %splatform-api %d 3001 /health' % (NAMESPACE, STABLE_PF_SELECTOR, HOST_PORT_PLATFORM_API),
+    links=[link('http://localhost:' + str(HOST_PORT_PLATFORM_API) + '/health', 'platform-api :' + str(HOST_PORT_PLATFORM_API))],
+    labels=['app'],
 )
 
 # --- LVS SFU as host process (replaces the old k8s_resource + port-fwds) ---
