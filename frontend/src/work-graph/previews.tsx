@@ -3,11 +3,13 @@
 // Turning an authorized preview handle into something a card can show.
 //
 // The platform serves each revision's preview as viewer-scoped bytes behind
-// the same bearer as every other call, marked `no-store`. That rules out
-// putting a URL in an `<img src>`: the request would carry no credential and
-// come back 403, and a shareable URL is exactly what a `no-store` response is
-// saying not to make. So the bytes are fetched, held as an object URL for as
-// long as the card is on screen, and revoked the moment it is not.
+// the same bearer as every other call (`private`: this browser may keep the
+// immutable bytes, no shared cache may). That rules out putting a URL in an
+// `<img src>`: the request would carry no credential and come back 403, and a
+// shareable URL is exactly what a viewer-scoped response says not to make. So
+// the bytes are fetched — many per request when the client can batch, one
+// authorization pass per batch — held as an object URL for as long as the
+// card is on screen, and revoked the moment it is not.
 //
 // What this deliberately does NOT do is draw anything when a preview is
 // missing. A grey rectangle where a deck should be is a claim that the deck
@@ -50,8 +52,17 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
   return next;
 }
 
+/**
+ * The first batch is small, so the card on screen (first in the caller's
+ * order) is not held behind a whole deck's slides; the rest go in larger
+ * batches. Each batch is ONE authorization pass on the server.
+ */
+export const FIRST_PREVIEW_BATCH = 6;
+export const PREVIEW_BATCH = 24;
+
 export interface UseArtifactPreviewsOptions {
-  api: Pick<WorkGraphApiClient, 'fetchPreview'>;
+  /** `fetchPreviews`, when the client has it, asks for many handles per request. */
+  api: Pick<WorkGraphApiClient, 'fetchPreview'> & Partial<Pick<WorkGraphApiClient, 'fetchPreviews'>>;
   scope: PreviewScope;
   enabled?: boolean;
 }
@@ -97,11 +108,14 @@ export function useArtifactPreviews(
   // cap dropped whichever handles sorted last: on a day with many decks the
   // newest revision of a deck (the one its card shows) was cut, and the card
   // sat on a loading skeleton for a preview that was never requested.
-  const wanted = useMemo(
-    () => [...new Set(handles)].filter(Boolean).slice(0, MAX_CACHED_PREVIEWS).sort(),
+  const prioritized = useMemo(
+    () => [...new Set(handles)].filter(Boolean).slice(0, MAX_CACHED_PREVIEWS),
     [handles],
   );
-  const wantedKey = wanted.join('\u0000');
+  const wantedKey = useMemo(() => [...prioritized].sort().join('\u0000'), [prioritized]);
+  // The fetch effect keys on the SORTED set but asks in priority order.
+  const prioritizedRef = useRef(prioritized);
+  prioritizedRef.current = prioritized;
 
   const [urls, setUrls] = useState<Record<string, string>>({});
   // Handles the server answered about and had nothing for (404). Kept apart
@@ -136,35 +150,66 @@ export function useArtifactPreviews(
   // One attempt at one handle, shared by the batch effect below and by
   // `retry`. A 404 is `absent`; anything else that is not an abort — a
   // network failure, a 5xx, a timeout — is `failed`.
+  // Records one handle's outcome, whichever request produced it.
+  const settle = useCallback((handle: string, outcome: Blob | 'absent' | 'failed') => {
+    if (outcome === 'absent') {
+      setAbsent((current) => ({ ...current, [handle]: true }));
+      setFailed((current) => without(current, handle));
+      return;
+    }
+    if (outcome === 'failed') {
+      setFailed((current) => ({ ...current, [handle]: true }));
+      return;
+    }
+    const url = URL.createObjectURL(outcome);
+    cache.current.set(handle, url);
+    setUrls((current) => ({ ...current, [handle]: url }));
+    setAbsent((current) => without(current, handle));
+    setFailed((current) => without(current, handle));
+  }, []);
+
   const resolveOne = useCallback(async (handle: string, signal: AbortSignal | undefined, live: () => boolean) => {
     try {
       const blob = await apiRef.current.fetchPreview(handle, scopeRef.current, signal);
       if (!live()) return;
-      const url = URL.createObjectURL(blob);
-      cache.current.set(handle, url);
-      setUrls((current) => ({ ...current, [handle]: url }));
-      setAbsent((current) => without(current, handle));
-      setFailed((current) => without(current, handle));
+      settle(handle, blob);
     } catch (error) {
       // An abort is NOT an unavailable preview: the scope simply moved, or a
       // newer retry superseded this one.
       if (!live() || signal?.aborted) return;
-      if (error instanceof WorkGraphApiError && error.status === 404) {
-        setAbsent((current) => ({ ...current, [handle]: true }));
-        setFailed((current) => without(current, handle));
-      } else {
-        setFailed((current) => ({ ...current, [handle]: true }));
-      }
+      settle(handle, error instanceof WorkGraphApiError && error.status === 404 ? 'absent' : 'failed');
     }
-  }, []);
+  }, [settle]);
 
   useEffect(() => {
     if (!enabled) return undefined;
     const controller = new AbortController();
     let live = true;
-    const pending = wanted.filter((handle) => !cache.current.has(handle));
+    const pending = prioritizedRef.current.filter((handle) => !cache.current.has(handle));
+    const batch = apiRef.current.fetchPreviews;
 
-    void Promise.all(pending.map((handle) => resolveOne(handle, controller.signal, () => live)));
+    if (!batch) {
+      void Promise.all(pending.map((handle) => resolveOne(handle, controller.signal, () => live)));
+    } else {
+      const chunks: string[][] = [];
+      for (let index = 0; index < pending.length;) {
+        const size = index === 0 ? FIRST_PREVIEW_BATCH : PREVIEW_BATCH;
+        chunks.push(pending.slice(index, index + size));
+        index += size;
+      }
+      void Promise.all(chunks.map(async (chunk) => {
+        try {
+          const answers = await batch(chunk, scopeRef.current, controller.signal);
+          if (!live) return;
+          for (const answer of answers) settle(answer.handle, answer.status === 'ready' ? answer.blob : answer.status);
+        } catch {
+          // The request as a whole failed (network, 5xx, refused): every
+          // handle in it is worth a Retry. An abort is not a failure.
+          if (!live || controller.signal.aborted) return;
+          for (const handle of chunk) settle(handle, 'failed');
+        }
+      }));
+    }
 
     return () => {
       live = false;
@@ -172,7 +217,7 @@ export function useArtifactPreviews(
     };
     // `scope` is re-created each render; `scopeKey` is the value that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wantedKey, scopeKey, enabled, api, resolveOne]);
+  }, [wantedKey, scopeKey, enabled, api, resolveOne, settle]);
 
   useEffect(() => {
     const held = cache.current;

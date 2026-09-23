@@ -155,3 +155,34 @@ describe('resolving authorized revision previews', () => {
     expect(screen.queryByTestId('work-artifact-preview-failed')).not.toBeInTheDocument();
   });
 });
+
+describe('batched preview requests', () => {
+  const svg = () => new Blob(['<svg/>'], { type: 'image/svg+xml' });
+
+  it('asks for a pane\'s previews in batches, the caller\'s first handles first', async () => {
+    const fetchPreviews = vi.fn(async (handles: string[]) => handles.map((handle) => (handle === 'deck.v9'
+      ? { handle, status: 'absent' as const }
+      : { handle, status: 'ready' as const, blob: svg() })));
+    const api = { fetchPreview: vi.fn(), fetchPreviews };
+    const handles = ['deck.v9', ...Array.from({ length: 9 }, (_, index) => `deck.v1.slide-${index}`)];
+    render(<Harness handles={handles} scope={scope} api={api as never} />);
+    await waitFor(() => expect(screen.getAllByTestId('work-artifact-preview')).toHaveLength(9));
+
+    expect(api.fetchPreview).not.toHaveBeenCalled();
+    expect(fetchPreviews).toHaveBeenCalledTimes(2);
+    // The first batch is the first six in the caller's order, not sorted.
+    expect(fetchPreviews.mock.calls[0]![0]).toEqual(handles.slice(0, 6));
+    expect(fetchPreviews.mock.calls[1]![0]).toEqual(handles.slice(6));
+    expect(fetchPreviews.mock.calls[0]![1]).toEqual(scope);
+  });
+
+  it('marks a whole failed batch as worth a retry, and retries one handle at a time', async () => {
+    const fetchPreviews = vi.fn().mockRejectedValue(new WorkGraphApiError('unavailable', 503));
+    const api = { fetchPreview: vi.fn().mockResolvedValue(svg()), fetchPreviews };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api as never} />);
+    const retry = await screen.findByRole('button', { name: /retry/i });
+    await userEvent.click(retry);
+    await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
+    expect(api.fetchPreview).toHaveBeenCalledWith('deck.v1', scope, undefined);
+  });
+});

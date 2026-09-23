@@ -165,6 +165,44 @@ export interface WorkGraphApiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+/** One handle's answer from `fetchPreviews`. */
+export type PreviewBatchAnswer =
+  | { handle: string; status: 'ready'; blob: Blob }
+  | { handle: string; status: 'absent' | 'failed' };
+
+const PREVIEW_TYPES = new Set(['image/svg+xml', 'image/png', 'image/jpeg', 'image/webp']);
+
+/**
+ * Reads a batch answer strictly: a handle the server did not answer, or
+ * answered with anything but a known image type and base64 bytes, is
+ * `failed` — never another handle's image and never a guessed type.
+ */
+export function parsePreviewBatch(value: unknown, handles: readonly string[]): PreviewBatchAnswer[] {
+  const entries = (value && typeof value === 'object' && Array.isArray((value as { previews?: unknown }).previews)
+    ? (value as { previews: unknown[] }).previews
+    : []) as Array<Record<string, unknown>>;
+  const byHandle = new Map<string, Record<string, unknown>>();
+  for (const entry of entries) {
+    if (entry && typeof entry.handle === 'string' && !byHandle.has(entry.handle)) byHandle.set(entry.handle, entry);
+  }
+  return handles.map((handle): PreviewBatchAnswer => {
+    const entry = byHandle.get(handle);
+    if (!entry) return { handle, status: 'failed' };
+    if (entry.status === 'unavailable') return { handle, status: 'absent' };
+    if (entry.status !== 'ok' || typeof entry.body !== 'string' || !PREVIEW_TYPES.has(String(entry.contentType))) {
+      return { handle, status: 'failed' };
+    }
+    try {
+      const binary = atob(entry.body);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      return { handle, status: 'ready', blob: new Blob([bytes], { type: String(entry.contentType) }) };
+    } catch {
+      return { handle, status: 'failed' };
+    }
+  });
+}
+
 function apiFailure(status: number): WorkGraphApiFailure {
   if (status === 400 || status === 413) return 'invalid-request';
   if (status === 401) return 'unauthenticated';
@@ -306,9 +344,9 @@ export function createWorkGraphApiClient({
      * One authorized revision preview, as bytes.
      *
      * The handle is opaque and comes from the snapshot; it is never built by
-     * the client. The response is `no-store` and viewer-scoped, so it is read
-     * through the same bearer as everything else and never turned into a bare
-     * URL the browser could cache or share.
+     * the client. The response is viewer-scoped (`private`, immutable, with a
+     * content-hash ETag, so only this browser keeps it), is read through the
+     * same bearer as everything else, and is never turned into a bare URL.
      */
     fetchPreview: async (
       handle: string,
@@ -324,6 +362,23 @@ export function createWorkGraphApiClient({
       );
       if (!response.ok) throw new WorkGraphApiError(apiFailure(response.status), response.status);
       return response.blob();
+    },
+    /**
+     * Several previews under one authorization pass on the server — what a
+     * pane asks for when it opens. Each handle gets its own answer: bytes, or
+     * `absent` (the server has nothing this viewer may see), or `failed`
+     * (refused or unavailable right now, worth a retry). A whole-request
+     * failure throws, exactly like `fetchPreview`.
+     */
+    fetchPreviews: async (
+      handles: readonly string[],
+      scope: { personId: string; day: string; timezone: string },
+      signal?: AbortSignal,
+    ): Promise<PreviewBatchAnswer[]> => {
+      const value = await request<unknown>('/api/work-graph/previews/batch', {
+        method: 'POST', body: JSON.stringify({ ...scope, handles }), signal,
+      });
+      return parsePreviewBatch(value, handles);
     },
     getNode: (scope: { personId: string; day: string; timezone: string }, id: string, signal?: AbortSignal) => {
       const query = new URLSearchParams(scope);

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createWorkGraphApiClient, WorkGraphApiError } from '../api';
+import { createWorkGraphApiClient, parsePreviewBatch, WorkGraphApiError } from '../api';
 
 function response(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -237,5 +237,27 @@ describe('work graph API client', () => {
       .rejects.toMatchObject({ failure: 'invalid-response' });
     await expect(api.useComputeSession(target, 'observe-terminal'))
       .rejects.toMatchObject({ failure: 'invalid-response' });
+  });
+});
+
+describe('parsePreviewBatch', () => {
+  it('answers every asked handle, strictly, and never with another handle\'s bytes', async () => {
+    const svg = btoa('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const answers = parsePreviewBatch({
+      previews: [
+        { handle: 'deck.v1', status: 'ok', contentType: 'image/svg+xml', body: svg },
+        { handle: 'deck.v2', status: 'unavailable' },
+        { handle: 'deck.v3', status: 'denied' },
+        { handle: 'deck.v4', status: 'ok', contentType: 'text/html', body: svg },
+        { handle: 'other', status: 'ok', contentType: 'image/svg+xml', body: svg },
+      ],
+    }, ['deck.v1', 'deck.v2', 'deck.v3', 'deck.v4', 'deck.v5']);
+    expect(answers.map((answer) => `${answer.handle}:${answer.status}`)).toEqual([
+      'deck.v1:ready', 'deck.v2:absent', 'deck.v3:failed', 'deck.v4:failed', 'deck.v5:failed',
+    ]);
+    const first = answers[0]!;
+    expect(first.status === 'ready' && first.blob.type).toBe('image/svg+xml');
+    expect(first.status === 'ready' && await first.blob.text()).toContain('<svg');
+    expect(parsePreviewBatch(null, ['a.v1'])).toEqual([{ handle: 'a.v1', status: 'failed' }]);
   });
 });
