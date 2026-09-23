@@ -11,6 +11,12 @@
 // message you are reading does not become an instruction just because the
 // box below it did.
 //
+// Which sky it paints is the library's call, not this file's: since
+// ui-components 2.369.0 the backdrop's `tone` defaults to `auto` — graphite (a
+// neutral dark grey) on the light theme, night on the dark one — and the
+// composer inside inherits the same tone from the `data-backdrop-tone` the
+// backdrop stamps. Nothing here forces night any more.
+//
 // All of that lives in `ChatColumnBackdrop` (ui-components 2.343.0), which
 // carries `data-theme="dark"` plus `.uic-chat-console` over the subtree so
 // every composite inside resolves to its night tokens without a single
@@ -45,11 +51,11 @@ export function ChatColumnSurface({ mode, working, children }: ChatColumnSurface
       working={working}
       // `shrink-0`, not `h-full flex-1`: this wraps the compose box now, not
       // the column, so it sizes to its own content instead of stretching to
-      // fill the slot underneath it. `rounded-lg overflow-hidden` matches
-      // RichChatComposer's own frame (its `chat-composer` div is `rounded-lg`
-      // too) so the console backdrop's particle field is clipped to the same
-      // rounded box rather than showing hard square corners past it.
-      className="shrink-0 rounded-lg overflow-hidden"
+      // fill the slot underneath it. The clip reads the composer's OWN radius
+      // token (`--composer-radius`, default 12px) rather than restating a
+      // number, so the field's corners follow the composer's frame wherever
+      // it is set.
+      className="shrink-0 overflow-hidden rounded-[var(--composer-radius,12px)]"
       data-testid="chat-column-surface"
     >
       {children}

@@ -63,7 +63,7 @@ describe('the chat column backdrop follows the composer mode', () => {
 
   it('clips its console field to the composer\'s own rounded frame', () => {
     render(<ChatColumnSurface mode="agent" working={false}><p>transcript</p></ChatColumnSurface>);
-    expect(surface().className).toContain('rounded-lg');
+    expect(surface().className).toContain('rounded-[var(--composer-radius,12px)]');
     expect(surface().className).toContain('overflow-hidden');
   });
 

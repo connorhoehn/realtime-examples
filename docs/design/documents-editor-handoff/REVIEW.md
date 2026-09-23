@@ -987,3 +987,30 @@ way `diagram:apply` does. Not built.
   placeholder carries the reason.
 - `audit-ws1-diagram` shows "Start as page" for its first second while the Y meta syncs (existing
   `isDiagramDoc` behaviour).
+
+## Adaptive composer (ui-components 2.369.0 → 2.369.3, 2026-09-22)
+
+`RichChatComposer` now fits whatever box it is dropped into, measured from its own width (a
+ResizeObserver; `container-type` was rejected because it would capture the composer's
+`position: fixed` emoji picker and link dialog). Wide (≥ 600px): full toolbar plus the hint row.
+Medium (380–599px): hints fold into a `?` menu, and strikethrough/code/lists/quote into `⋯`. Narrow
+(< 380px): the input and Send sit on one row, the toolbar is behind `Aa`, and modes use the
+compact pill. The input grows to `maxInputHeight` (default `min(14rem, 40dvh)`). Radius is the
+composer's own `var(--composer-radius, 12px)`, so a host whose radius tokens are 0 still gets
+rounded corners; the `radius` prop overrides it. The console sky is `backdropTone` (default
+`auto`): graphite on a light theme, night on a dark one. `ChatColumnBackdrop` takes the same
+`tone`, so the host's `ChatColumnSurface` no longer forces night. It also uses the composer's
+radius token instead of `rounded-lg`. A long placeholder, such as the diagram dock's disabled
+reason, is now one ellipsised line with the full text as a tooltip, so it no longer draws over
+the rows below.
+
+Verified live as connor: the page editor is graphite in light and night in dark (it flips live),
+the DM composer in Agent mode is graphite and wide, a 420px column is medium, 340px is narrow,
+and the diagram dock at 1280×720 is medium with the ellipsised reason. No console errors.
+
+**Open items.**
+- `ChatColumnSurface` still paints its own sky around the composer's, so the DM compose block runs
+  two GL fields. The composer should skip its sky inside an enclosing console surface (library).
+- The column's `working` density has no composer-level equivalent yet.
+- In a hidden or automated tab, ResizeObserver does not deliver, so the size class updates on the
+  next render. Foreground tabs are unaffected.
