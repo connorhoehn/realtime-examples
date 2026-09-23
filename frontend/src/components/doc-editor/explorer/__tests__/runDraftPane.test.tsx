@@ -132,6 +132,8 @@ describe('RunDraftPane states', () => {
     renderPane(run({ draft: draft({ status: 'dispatched', runId: 'run-1' }), phase: 'dispatched' }));
     expect(screen.getByTestId('run-draft-status').textContent).toBe('Stopped');
     expect(screen.queryByTestId('run-draft-stop')).toBeNull();
+    expect(screen.getByTestId('run-draft-task-card').textContent).toContain('Stopped before it finished');
+    expect(screen.getByTestId('run-draft-task-card').textContent).not.toContain('Cancelled');
     expect(screen.getByTestId('run-draft-open-run')).toBeTruthy();
   });
 

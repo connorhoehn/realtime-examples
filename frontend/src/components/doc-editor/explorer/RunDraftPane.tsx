@@ -393,7 +393,9 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
       title={entry?.name || draft?.pipelineId || 'Run'}
       status={task ?? 'queued'}
       {...(draft?.instruction ? { description: draft.instruction } : {})}
-      {...(runStatus?.stepLabel || runStatus?.detail ? { phase: runStatus.stepLabel ?? runStatus.detail } : {})}
+      {...(cancelled
+        ? { phase: 'Stopped before it finished' }
+        : runStatus?.stepLabel || runStatus?.detail ? { phase: runStatus.stepLabel ?? runStatus.detail } : {})}
       {...(relative(draft?.dispatchedAt) ? { startedLabel: relative(draft?.dispatchedAt)! } : {})}
       actions={(
         <>

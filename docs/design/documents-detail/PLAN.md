@@ -771,3 +771,57 @@ alignment batch). No runs were in flight.
    `runId-index`, and a dead owner is taken over at once. No new GSI.
 4. The work-graph `task` projection from `document.work.updated` stays deferred (deck agent owns `work-graph/**`).
 5. Run drafts do not yet record composer `deck-revise-run` or `/doc` runs (risk 4).
+
+## WS-F as built (2026-09-23)
+
+**RE `280e6cb2`, `336a4632`** plus the label fix below. On ui-components 2.385.0 (`RunDraftPanel`) and
+realtime-modules 0.91.2 (`useRunDraft`, `useRunEstimate`).
+
+- **`explorer/RunDraftPane.tsx`.** It exports `RUN_DRAFT_PANEL_ID = 'run-draft'` and
+  `useRunDraftPanel({documentId, idToken})`, which returns `ContextColumnPanel[]` (empty without a document).
+  WS-D mounts it in `DocumentExplorer`'s `panels`, and the composer opens it with `aside.open('run-draft')`.
+  The draft and the run status live in the hook, so the folded strip's badge is right while the pane is closed.
+  - **Agent select:** the published catalog entries (`usePipelineCatalog`).
+  - **Estimate:** `useRunEstimate`. `null` → "No prior runs". `costUsd: null` → "Cost not recorded". No duration
+    → "Duration not recorded". The confidence note carries the run count. No number is made up.
+  - **Budget:** tokens. The "≈ $x" line uses the platform table's input rate per million tokens for the
+    pipeline's step model (`llm-pricing.ts`, which is unverified list prices).
+  - **Advanced:** instruction, hints and sources.
+  - **Access:** `GET /api/documents/:id/lifecycle/write-policy`. An approved document gets **Reopen** (the
+    lifecycle's real transition). A finalized one gets no action. A view-only grant gets "Edit access required".
+    The dispatch route's own refusal is shown verbatim.
+  - **Save / Dispatch** go through `useRunDraft`. A double click makes one dispatch POST (checked live).
+  - **After dispatch:** an `AgentTaskCard` in the `live` slot, driven by `usePipelineRunStatus`. It has Open
+    run, and Stop through `POST /api/pipelines/:runId/cancel`. A stop is recognised from the rollup's
+    `cancelled` status, because the run frames report a cancel as a failure.
+- **`workbenchEntries.tsx` `runDraftEntry`.** The label is always "Run draft", because it is also the tab text.
+  It shows badge 1 while a draft is unsent, dispatching or unconfirmed, or while its run is live.
+  `workbenchEntries({runDraftLive})` drops the workbench's own task entry.
+- **`DocumentWorkbench.tsx`.** It draws no task card while a draft run is live, so there is one card, not two.
+- **`workbenchPreference.ts`.** Unchanged. Opening the pane by default at ≥ 1440 px was not approved (§3).
+- **Tests.** 15 in `__tests__/runDraftPane.test.tsx`, covering no draft, saved, unsaved, dispatching, running
+  plus Stop, stopped, refused (403 verbatim plus the access notice), approved → Reopen, conflict, the
+  mappings, the badge and the panel hook. The explorer suite is 63/63 and the typecheck (`tsc -b`) is clean.
+
+**Live (1640×960, light and dark).** The documents used were `audit-nfr-race-1790128431`,
+`audit-nfr61-1790147230` and `audit-nfr4-1790136724`, with the `audit-rollup-probe` pipeline.
+- The flow was save (one PUT, 201) → dispatch (one POST, 200, on a double click) → the running card (step
+  "echo") → Stop (one cancel POST). After a reload, the pane read **Stopped**, with "Stopped before it finished".
+- The probe runs in under 1 s, so on the second document the run finished before Stop could be pressed, and
+  the pane read Completed after a reload.
+- The `deck-revise` estimate reads "Cost not recorded", with a duration of 0.1 – 3.4 min and "Low confidence ·
+  Based on 2 runs".
+- There were zero console errors and no horizontal scroll. The pane is about 320 px wide; the mockup's 390 is
+  the column width, which WS-D/G own.
+
+**Found, not faked (open):**
+1. **PA ignores `triggerPayload.model` and `contextBudgetTokens`.** Steps read `data.model` and
+   `data.contextBudgetTokens` from their own config. So the Model select is disabled with its reason: "Set by
+   this workflow's steps" or "This workflow picks its own model". The budget is disabled for workflows with no
+   agent steps. For workflows that have agent steps, the draft stores the budget, but a run does not enforce it
+   until PA threads the trigger values into the agent steps.
+2. **No way to start a second draft from the pane once one is dispatched.** `useRunDraft.draftId` stays on the
+   dispatched draft. RM needs `startNew()`, or `currentRunDraft` should stop preferring a finished dispatched
+   draft.
+3. **No access-request flow exists.** A view-only grant gets the notice with no action.
+4. **Every catalog run so far is "Cost not recorded".** Costs will show once runs record `tokenUsage`.

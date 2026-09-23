@@ -74,13 +74,11 @@ export interface RunDraftEntryInput {
  * unconfirmed, a live run. A finished run, or no draft, carries no badge.
  */
 export function runDraftEntry({ phase, runLive }: RunDraftEntryInput): { label: string; icon: ReactNode; badge?: number } {
-  const label = phase === 'draft' ? 'Run draft: not dispatched'
-    : phase === 'dispatching' || phase === 'unconfirmed' ? 'Run draft: dispatching'
-      : phase === 'dispatched' ? (runLive ? 'Run draft: running' : 'Run draft: finished')
-        : 'Run draft';
   const badged = phase === 'draft' || phase === 'dispatching' || phase === 'unconfirmed' || (phase === 'dispatched' && runLive);
+  // The label is also the column's tab text, so it stays short; the state
+  // reads in the pane's header and the badge says whether it needs someone.
   return {
-    label,
+    label: 'Run draft',
     icon: <FileKindMark kind="workflow" size="sm" /> as ReactNode,
     ...(badged ? { badge: 1 } : {}),
   };
