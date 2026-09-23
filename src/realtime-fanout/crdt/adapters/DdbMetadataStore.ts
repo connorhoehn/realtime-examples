@@ -47,6 +47,11 @@ export interface DdbMetadataStoreOpts {
     tableName: string;
 }
 
+/** The attributes `_toDocumentMeta` reads — all a list needs. */
+const LIST_FIELDS = ['documentId', 'title', 'status', 'description', 'type', 'createdBy', 'channel', 'parentId', 'position', 'createdAt', 'updatedAt'] as const;
+const LIST_ATTRIBUTE_NAMES: Record<string, string> = Object.fromEntries(LIST_FIELDS.map((field, i) => [`#f${i}`, field]));
+const LIST_PROJECTION = Object.keys(LIST_ATTRIBUTE_NAMES).join(', ');
+
 export class DdbMetadataStore implements MetadataStore {
     private readonly ddbClient: any;
     private readonly tableName: string;
@@ -117,10 +122,27 @@ export class DdbMetadataStore implements MetadataStore {
     }): Promise<DocumentMeta[]> {
         // Gateway origin used Scan; preserved here. A non-trivial filter
         // model could move to a GSI later — out of scope for the cutover.
-        const result = await this.ddbClient.send(new ScanCommand({
-            TableName: this.tableName,
-        }));
-        let docs: DocumentMeta[] = (result.Items || []).map((item: any) => this._toDocumentMeta(item));
+        //
+        // Every page, and only the listed fields. A presentation row carries
+        // its head revision (spec + slide list) inline, so the table passed
+        // DynamoDB's 1 MB Scan page at ~40 rows; reading one page silently
+        // dropped the rest — live 2026-09-23 the owner of a new deck lost
+        // its editor because the deck was on page 2 (40 of 47 listed). The
+        // projection keeps each page to metadata (3.2 MB read → a few KB) so
+        // listing never pays for deck bodies it throws away.
+        const items: any[] = [];
+        let startKey: Record<string, any> | undefined;
+        do {
+            const page: any = await this.ddbClient.send(new ScanCommand({
+                TableName: this.tableName,
+                ProjectionExpression: LIST_PROJECTION,
+                ExpressionAttributeNames: LIST_ATTRIBUTE_NAMES,
+                ...(startKey ? { ExclusiveStartKey: startKey } : {}),
+            }));
+            items.push(...(page?.Items || []));
+            startKey = page?.LastEvaluatedKey;
+        } while (startKey);
+        let docs: DocumentMeta[] = items.map((item: any) => this._toDocumentMeta(item));
 
         if (opts?.ownerId !== undefined) {
             docs = docs.filter((d: DocumentMeta) => d.ownerId === opts.ownerId);
