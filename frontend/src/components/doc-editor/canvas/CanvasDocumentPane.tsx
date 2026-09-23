@@ -1119,7 +1119,11 @@ export default function CanvasDocumentPane({
       extensions={extensions}
       toolbarActions={toolbarActions}
       showRuler={!compact}
-      showStatusBar={!compact}
+      // No status bar on the page (the Folders mockup has none): zoom moves to
+      // the toolbar's ⋯ overflow via `zoomControl`, which the view hands the
+      // toolbar whenever the bar is off.
+      showStatusBar={false}
+      pageMargin={compact ? 'normal' : 'narrow'}
       zoomMode={compact ? 'fit' : 'remembered'}
       fitHeight={fitHeight}
       toolbarDensity={compact ? 'compact' : 'full'}

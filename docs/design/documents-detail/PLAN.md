@@ -1167,3 +1167,10 @@ length for a host that shows it elsewhere (header ⋯ info / info panel — B's 
 
 **Page.** `pageMargin="narrow"` (0.75in, ruler follows) on the documents page; h1 40/48px; table
 cells 14/20px → 32px rows; task checkbox 16px with a 12px gap. Status bar off in `CanvasDocumentPane`.
+
+*As built (ui-components 2.385.10, `391b9fc4`).* At 1672×941 the page reads title → Sources above the
+composer (Sources baseline ≈ 774px, composer top ≈ 812px); Outcome fits on one line; table rows 33px.
+Seed already had the mockup's rows and Sources links — no seed change. Dark and 1280×720 checked (720
+scrolls, as before). Left: the page's top margin is 48px (mockup ≈ 32px) — it equals pageFlow's
+`DOC_CONTENT_TOP`, so shrinking it is a pagination change, not a style tweak; the Sources line is body
+size (mockup ≈ 14px). **Zoom is not reachable until lane B renders `zoomControl` in the ⋯ overflow.**
