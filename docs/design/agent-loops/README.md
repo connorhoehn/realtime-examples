@@ -1305,6 +1305,13 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     platform-api and held new pods Pending. Tests: platform routes/deck/repositories/work-graph 2297, gateway
     work-graph 96 + cluster/presence 371, realtime-modules client 664; `npm run typecheck` clean. **Open:** #66 view
     patch, #67 cursor check on subscribe, #68 panel retry, #69 browser confirmation.
+68. Deck blob incident, 2026-09-23 ~08:05–08:40 (Sprint review v2 pages "no longer stored", reported in 67(3)). **Not a
+    sweep loss:** the seeded row for 09-23 has no revision slide records, so every outline page handle
+    (`<node>.v2.slide-N`) 404'd while the cover served. Seed now writes `revisionSlides`; today's row repaired with a
+    conditional update (24 inline SVGs from the seed's own renderer, nothing deleted). The audit hardened the sweeper
+    anyway (platform `8a2970d`): unfiltered row scan, embedded-key marking, fail closed on unknown shapes, ttl cleared
+    on 42 referenced mirror items. Standing gap: the fs blob volume is declared but not mounted, so pod replacements
+    wipe the primary; the mirror is the only durable copy (NFR #70).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

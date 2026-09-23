@@ -577,6 +577,20 @@ async function main() {
               v1: { contentType: 'image/svg+xml', body: deckSlideSvg('V1', 'Release readiness', 4, SLIDES.length, 0.6) },
               v2: { contentType: 'image/svg+xml', body: deckSlideSvg('V2', 'Release readiness', 4, SLIDES.length, 1) },
             },
+            // Every page the pane offers has to have bytes. With no real
+            // revisions the work graph pages the newest revision by the
+            // outline (`slide-1`..`slide-12`), and each page is fetched as
+            // `<node>.v2.slide-N` — which platform-api answers from
+            // `revisionSlides`. Without these the cover rendered and every
+            // page 404'd as "This image is no longer stored" (NFR #70).
+            revisionSlides: Object.fromEntries([['v1', 'V1', 0.6], ['v2', 'V2', 1]].map(([revisionId, label, progress]) => [
+              revisionId,
+              SLIDES.map((slideTitle, position) => ({
+                id: `slide-${position + 1}`,
+                title: slideTitle,
+                svg: deckSlideSvg(label, slideTitle, position + 1, SLIDES.length, progress),
+              })),
+            ])),
           }
           : {}),
         ...preserved,
