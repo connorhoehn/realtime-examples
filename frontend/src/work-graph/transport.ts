@@ -66,6 +66,9 @@ export function createWorkGraphTransport(
                 windowEnd: request.activity.windowEnd,
                 mode: request.activity.mode,
               },
+              // The hook applies keyed view patches (realtime-modules 0.83,
+              // NFR #66); without this the gateway sends the whole ~70 KB view.
+              ...(request.viewPatch === 1 ? { viewPatch: 1 } : {}),
             }
             : {}),
         });

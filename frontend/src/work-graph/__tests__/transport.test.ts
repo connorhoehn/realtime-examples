@@ -108,6 +108,20 @@ describe('work graph gateway transport', () => {
         mode: 'live',
       },
     }));
+    expect(gateway.send.mock.calls[0]?.[0]).not.toHaveProperty('viewPatch');
+
+    // A hook that applies view patches (NFR #66) says so on the subscribe frame.
+    transport.openWebSocket({
+      scope,
+      cursor: 'signed.cursor',
+      subscriptionGeneration: 'generation-2',
+      activity,
+      viewPatch: 1,
+      onMessage: vi.fn(),
+      onClose: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(gateway.send).toHaveBeenLastCalledWith(expect.objectContaining({ schemaVersion: 2, viewPatch: 1 }));
   });
 
   it('sends no schemaVersion or view on a v1 subscribe', () => {
