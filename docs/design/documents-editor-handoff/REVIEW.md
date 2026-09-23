@@ -500,3 +500,88 @@ jest (+15 new).
   no live progress, though the request itself still works.
 - No per-document authorization on the channel. That is why payloads carry ids only.
 - Real pause/resume.
+
+---
+
+## WS1 as built (2026-09-22)
+
+Commits: `19af516b` (re-pin ui-components 2.362.0 `8ae0bf6a` + realtime-modules 0.80.0 `02d90fda`),
+`1a764719` (binding + route), `537f701c` (explorer, workbench, list parity), `b2179331` (View details
+opens a folded column).
+
+**Binding** (`frontend/src/components/doc-editor/editorShellBinding.ts`). `DocumentEditorRoute` provides
+`EditorShellBindingContext`. A page reads `useEditorShellBinding()`, spreads `binding.shell` onto
+`<EditorShell>`, and adds its own slots: the toolbar, footer, head actions, save state, status pill, and
+the content of each non-Editor tab. `shell` carries the breadcrumbs (All documents / type folder /
+ancestors), the title, and `onTitleChange` (rename; for a deck, owner only). It also carries `kind`,
+`participants` (document presence minus self), `meta` ("Owned by …" when the wire has the name), the four
+tabs, and `activeTab` from `?tab=` (written with replace). `openWorkbench(tab?)` and `reportTask(task|null)`
+reach the workbench through an external store that the explorer owns, so a page that reports on every
+render never re-renders the route. Stop handlers stay out of the snapshot, and `store.stop(id)` always
+calls the newest one. WS2 has adopted it (page shows crumbs + Editor/Comments 2/Versions/History). WS3 had
+not adopted it at the time of the screenshots (the deck still shows its own title row).
+
+**Explorer rows.** Each row has a `FileKindMark` and folders get the folder mark. `hoverMeta` shows `vN`
+for decks, taken from the same capped revision read the table uses (`useDeckRowSummaries`, 12 decks);
+other rows show "updated 3h ago". It appears only on hover or focus. The row menu is `TreeView.rowMenu`
+(`role=menu`, ⋯ / right-click / Shift+F10). The hand-rolled `<span>` wrapper is gone. Items:
+- Open, Open in new tab, Copy link.
+- Versions, with a `vN` trailing label. It opens `?tab=versions`; pages also get `history=1` until WS2
+  drops that drawer.
+- Rename…, a `ConfirmDialog` + `Input` that calls `updateDocumentMeta {title}`.
+- Move to ›, which lists the type folders plus "Out of <parent>". It uses the drag's pending/confirm path.
+- View details, which sets the workbench to Details and opens the column.
+- Share to ›.
+
+**Workbench** (`explorer/DocumentWorkbench.tsx`). When a file is open, it is the first `ContextColumn`
+panel. The column starts open unless the reader folded it, and it replaces the loose Activity panel.
+- Task card: for pages, `reportTask` from WS4. For decks, `useDeckReviseStatus`, which shows phase only
+  (Starting / Reading sources / Writing the edit / Checking / Done / Failed with reason; stale → Stopped),
+  never a percentage, and keeps a settled revise for 5 min. Open run and Stop appear only when the reporter
+  supplies them.
+- Comments: for pages, `useDocumentComments` threads through `CommentThreadNode`, with Reply, Resolve and
+  Unresolve wired. For decks, an `EmptyState` (§3.8).
+- Activity: the app bus filtered to the document.
+- Details (`DetailSection` + `MetaLine`): kind/folder/status, owner and created date, updated, "Lives
+  under" (parent). For decks, one `GET /revisions` adds the count, newest label, slides, and "Built from"
+  sources.
+
+**List page parity.** `DocumentListPage` rows have the same Versions / Rename… / Move to › / View details
+items, each wired only when the route passes the callback.
+
+**Omitted (no backend or not WS1's):** comments on decks; a page agent-run source (a card appears only when
+WS4 reports one); pause (501, §3.7); Details lineage for pages ("Built from" exists only on deck revisions).
+
+**Verified live** as connor (`ws1-*.png|jpg` in the handoff dir):
+- Hovering `audit-deck-2355` shows `v4 ⋯`.
+- The ⋯ opens a menu with `menu`/`menuitem` roles.
+- Shift+F10 on the focused row opens it with focus on Open. ↓×6 then Enter on View details opens the deck
+  with the workbench on Details: 4 revisions, newest v4, 6 slides, built from "Call with Connor Hoehn &
+  Frank Davis".
+- Comments / Activity tabs render.
+- Switching to Release plan keeps the column and its tab, and shows 2 threads.
+- A rename of `audit-deck-2115` round-tripped through the gateway broadcast and was reverted.
+- No console errors after a reload. Before the reload there was one "Invalid hook call": a mid-session
+  Vite dep re-optimize left two dep hashes (two Reacts) in one page.
+- Tests: 8 new (`explorer/__tests__/editorShellBinding.test.ts`), explorer and doc-editor suites green.
+
+**Open items:**
+- `EditorShell` title collapses to ~4px when the title row is crowded. The title is `min-w-0` and takes all
+  the shrink. On the page, WS2 puts "Owned by <uuid>" in the title row; that belongs in `meta`. The library
+  should give the title a floor (`min-w-[8rem]`) or make the siblings `shrink-0`.
+- The explorer's `vN` covers only the first 12 decks (NFR #30).
+- Shift+F10 followed immediately by arrow keys can land before the menu focuses its first item; a real
+  user never sees this.
+
+### Data layer and multi-node
+
+| State | Lives in | Delivered by | With 2 gateway / 2 platform replicas |
+| --- | --- | --- | --- |
+| Document list, tree position, title (rename/move) | gateway `DocumentMetadataService` store (DDB) | `crdt` WS `documentList` + `documentMetaUpdated`; writes authorized by the `metadata` policy | Broadcast via `messageRouter.broadcastToAll` (cross-node); `createdByName` is a per-process sidecar, so owner names can vanish after a restart (falls back to the id) |
+| Presence (shell participants, row avatars) | gateway document presence | `crdt` WS presence frames | As the existing document presence (unchanged by WS1) |
+| Page comments | platform comments table | REST snapshot + `doc:comment_*` WS frames (document-events, subscribed by the page) | REST is replica-agnostic; frames follow the existing doc-events fan-out |
+| Deck revise phase (task card) | platform, per request | Redis pipeline relay → `pipeline:run:deck-revise:<id>` | Relay-only; no replay on subscribe (NFR #24, #29) |
+| Deck revisions / `vN` / sources | platform presentation row | REST `GET /revisions`, read once per selection / per deck set | Consistent (DDB); **not pushed**: another tab's save does not refresh `vN` or Details (NFR #30) |
+| Activity | gateway activity service | the app's single `activity:broadcast` subscription | In-memory feed; a reload starts empty (NFR #31) |
+| Shell tab, workbench tab, reported task | URL `?tab=` / per-tab store | none (local) | Per tab by design; the task a *deck* shows is shared through the relay, not the store |
+| Column open/folded | `localStorage` | — | Per viewer convenience |
