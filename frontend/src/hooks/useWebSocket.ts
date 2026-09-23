@@ -457,14 +457,35 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   // frames so we can replay them on a reconnect-open (the server forgets
   // the per-channel routing state when the prior socket dies). This is a
   // pure pass-through for all non-subscribe frames.
+  //
+  // PIPELINE channels are reference-counted. The gateway keeps ONE
+  // subscription per (connection, channel) and a single `unsubscribe` drops
+  // it (realtime-modules `PipelineWsRouter.handleUnsubscribe`), so two hooks
+  // listening to the same run channel on one socket — the deck editor's
+  // composer and the workbench both follow `pipeline:run:deck-revise:<id>` —
+  // lost the survivor's frames the moment the other unmounted. An
+  // `unsubscribe` is forwarded only when the last listener leaves. Scoped to
+  // `pipeline` on purpose: those subscriptions are listen-only, whereas a
+  // presence or CRDT `subscribe` has side effects a counted leak would keep.
+  const pipelineRefsRef = useRef<Map<SubscribeKey, number>>(new Map());
   const libSendMessage = lib.sendMessage;
   const sendMessage = useCallback((msg: Record<string, unknown>) => {
     if (msg && typeof msg === 'object' && typeof msg.action === 'string') {
       const key = subscribeKey(msg);
       if (key) {
+        const counted = msg.service === 'pipeline';
         if (msg.action === 'subscribe') {
           subscribedRef.current.set(key, msg);
+          if (counted) pipelineRefsRef.current.set(key, (pipelineRefsRef.current.get(key) ?? 0) + 1);
         } else if (msg.action === 'unsubscribe') {
+          if (counted) {
+            const left = (pipelineRefsRef.current.get(key) ?? 1) - 1;
+            if (left > 0) {
+              pipelineRefsRef.current.set(key, left);
+              return; // someone on this socket still listens
+            }
+            pipelineRefsRef.current.delete(key);
+          }
           subscribedRef.current.delete(key);
         }
       }

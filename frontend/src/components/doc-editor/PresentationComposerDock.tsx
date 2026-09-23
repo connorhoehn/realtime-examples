@@ -1,0 +1,429 @@
+// frontend/src/components/doc-editor/PresentationComposerDock.tsx
+//
+// The presentation editor's floating composer: the library's
+// `FloatingComposerDock` holding a `TaskStrip` and a compact
+// Chat / Agent / Terminal `RichChatComposer`, bound to the real deck agent.
+//
+// ## Modes
+//
+//   Chat (⌥1)      posts to the file's conversation — only when the host
+//                  passes one (`onChatSend`); otherwise it is off and says why
+//   Agent (⌥2)     the deck agent: revise what the reference chip points at,
+//                  add a slide, or draft a whole deck from a grounded file
+//   Terminal (⌥3)  a line for the attached, RUNNING agent loop; off with a
+//                  reason when there is none (the chat's rule, §3.9)
+//
+// `/run ` switches to Agent and `>` to Terminal (library `modeTriggers`); the
+// shortcuts are bound on the composer, not the window.
+//
+// ## What the agent is pointed at
+//
+// One reference chip above the editor says it: "Deck · Slide 2", "Deck ·
+// Slide 2 · Bullet 3", "New slide after Slide 2". It follows the slide on
+// the stage until the person removes it, which points the agent at the whole
+// deck. The "Deck actions" menu beside Send re-attaches the slide, narrows it
+// to one part (title, a bullet, a column, the notes — the revise route's
+// `target`), switches to "create a slide", or drafts a complete deck from a
+// grounded file through the existing `/deck` fixture path.
+//
+// Nothing here saves. Every agent answer is applied like a keystroke and Save
+// stays the explicit step; Undo takes back the agent's last edit until the
+// spec changes again.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Banner, Button, DropdownMenu, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import { FloatingComposerDock, type DeckSlide, type DeckSpec } from '@connorhoehn/ui-components/doc-editor';
+import {
+  RichChatComposer,
+  type ComposedMessage,
+  type ComposerMode,
+  type ComposerReference,
+} from '@connorhoehn/ui-components/social/rich-composer';
+import {
+  EDITOR_SUBMIT_LABELS,
+  editorModeAvailability,
+  editorModeFallback,
+  editorModeHints,
+  sendLoopInstruction,
+} from '../../chat/composerModes';
+import { PLATFORM_API_URL } from '../../utils/platformApi';
+import type { DeckGenerateSource, DeckReviseTarget } from './deckApi';
+import type { DeckAgentScope, UseDeckAgentResult } from './useDeckAgent';
+import { documentTaskReportOf, targetLabel, useDocumentTask, type DocumentTask, type UseDocumentTaskResult } from './useDocumentTask';
+import { useEditorShellBinding } from './editorShellBinding';
+
+/** What the next agent instruction acts on. `null` = the whole deck. */
+export type DeckComposerReference =
+  | { kind: 'slide'; slideId: string }
+  | { kind: 'element'; slideId: string; target: DeckReviseTarget }
+  | { kind: 'new-slide'; afterSlideId?: string };
+
+export interface PresentationComposerDockProps {
+  documentId: string;
+  idToken: string | null;
+  /** The deck's name, for the reference chip. */
+  deckTitle: string;
+  spec: DeckSpec | null;
+  /** The page's deck agent (`useDeckAgent`) — the page holds it so the filmstrip can read `generatingSlideIds`. */
+  agent: UseDeckAgentResult;
+  /** The slide on the stage. */
+  selectedSlideId?: string;
+  /** Grounded files a whole deck can be drafted from. */
+  generateSources?: readonly DeckGenerateSource[];
+  /** An agent loop attached to this document (Terminal, Stop, Open run). */
+  runId?: string | null;
+  onOpenRun?: (runId: string) => void;
+  /** Chat mode's destination. Without it Chat is off and says why. */
+  onChatSend?: (text: string, reference: DeckComposerReference | null) => void | boolean | Promise<void | boolean>;
+  /** The task, when the host already reads it (to feed the workbench); else the dock reads its own. */
+  documentTask?: UseDocumentTaskResult;
+  /**
+   * Called whenever the current task changes. Inside the Documents route the
+   * dock already reports it to the workbench (`binding.reportTask`); this is
+   * for anything else that wants it.
+   */
+  onTaskChange?: (task: DocumentTask | null) => void;
+  /** Where "Open run" goes on the workbench card, for an attached loop. */
+  runHrefOf?: (runId: string) => string | undefined;
+  apiBaseUrl?: string;
+  className?: string;
+}
+
+const clip = (text: string, max = 40) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+
+/** The parts of a slide the revise route can target, as menu rows. */
+export function slideTargets(slide: DeckSlide): Array<{ target: DeckReviseTarget; label: string }> {
+  const rows: Array<{ target: DeckReviseTarget; label: string }> = [{ target: { field: 'title' }, label: `Title — ${clip(slide.title)}` }];
+  if (slide.eyebrow) rows.push({ target: { field: 'eyebrow' }, label: `Eyebrow — ${clip(slide.eyebrow)}` });
+  (slide.bullets ?? []).forEach((bullet, index) => rows.push({ target: { field: 'bullets', index }, label: `Bullet ${index + 1} — ${clip(bullet)}` }));
+  if (slide.layout === 'two-column' && slide.columns) {
+    rows.push({ target: { field: 'columns', index: 0 }, label: 'Left column' }, { target: { field: 'columns', index: 1 }, label: 'Right column' });
+  }
+  if (slide.layout === 'chart' && slide.chart) rows.push({ target: { field: 'chart' }, label: 'Chart' });
+  if (slide.layout === 'quote' && slide.quote) rows.push({ target: { field: 'quote' }, label: `Quote — ${clip(slide.quote.text)}` });
+  if (slide.layout === 'image' && slide.image) rows.push({ target: { field: 'image' }, label: 'Image' });
+  rows.push({ target: { field: 'notes' }, label: slide.notes ? 'Speaker notes' : 'Speaker notes (none yet)' });
+  return rows;
+}
+
+/** A reference is only kept while what it points at still exists. */
+export function validReference(reference: DeckComposerReference | null, spec: DeckSpec | null): DeckComposerReference | null {
+  if (!reference || !spec) return reference;
+  if (reference.kind === 'new-slide') {
+    return !reference.afterSlideId || spec.slides.some((slide) => slide.id === reference.afterSlideId) ? reference : { kind: 'new-slide' };
+  }
+  const slide = spec.slides.find((candidate) => candidate.id === reference.slideId);
+  if (!slide) return null;
+  if (reference.kind === 'element') {
+    const ok = slideTargets(slide).some((row) => row.target.field === reference.target.field && row.target.index === reference.target.index);
+    return ok ? reference : { kind: 'slide', slideId: slide.id };
+  }
+  return reference;
+}
+
+/** The chip's words: "Release plan · Slide 2 · Bullet 3". */
+export function referenceLabel(reference: DeckComposerReference, spec: DeckSpec | null, deckTitle: string): string {
+  const numberOf = (id?: string) => (id && spec ? spec.slides.findIndex((slide) => slide.id === id) + 1 : 0);
+  if (reference.kind === 'new-slide') {
+    const n = numberOf(reference.afterSlideId);
+    return n > 0 ? `${deckTitle} · New slide after Slide ${n}` : `${deckTitle} · New slide`;
+  }
+  const n = numberOf(reference.slideId);
+  const slide = n > 0 ? `Slide ${n}` : 'Slide';
+  if (reference.kind === 'element') {
+    const part = targetLabel(reference.target);
+    return `${deckTitle} · ${slide} · ${part.charAt(0).toUpperCase()}${part.slice(1)}`;
+  }
+  return `${deckTitle} · ${slide}`;
+}
+
+/** The agent scope a reference sends. */
+export function scopeOfReference(reference: DeckComposerReference | null): DeckAgentScope {
+  if (!reference || reference.kind === 'new-slide') return { kind: 'deck' };
+  if (reference.kind === 'element') return { kind: 'element', slideId: reference.slideId, target: reference.target };
+  return { kind: 'slide', slideId: reference.slideId };
+}
+
+/** Agent-mode placeholder, saying what Enter will act on. */
+export function agentPlaceholder(reference: DeckComposerReference | null, spec: DeckSpec | null): string {
+  if (!reference) return 'Tell the agent what to change across the whole deck…';
+  if (reference.kind === 'new-slide') return 'Describe the slide to add — the agent cites the deck’s sources…';
+  const n = spec ? spec.slides.findIndex((slide) => slide.id === reference.slideId) + 1 : 0;
+  if (reference.kind === 'element') return `Tell the agent how to change the ${targetLabel(reference.target)} on slide ${n || ''}…`.replace(' …', '…');
+  return `Tell the agent what to change on slide ${n || ''}…`.replace(' …', '…');
+}
+
+/** The composer's text in agent mode, without the `/agent` prefix the switchable composer adds for the chat router. */
+export function agentInstruction(message: Pick<ComposedMessage, 'text'>): string {
+  return message.text.replace(/^\s*\/agent\b\s*/i, '').trim();
+}
+
+/** What about a task is visible — its identity for "did it change". Functions are left out. */
+export function taskSignature(task: DocumentTask | null): string {
+  if (!task) return '';
+  return JSON.stringify([task.id, task.source, task.title, task.status, task.phase, task.percent, task.startedLabel, task.reason, task.slideIds, !!task.onStop, task.stopping, task.pauseUnavailableReason, task.runId]);
+}
+
+type Notice = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; undo?: boolean };
+
+export function PresentationComposerDock({
+  documentId,
+  idToken,
+  deckTitle,
+  spec,
+  agent,
+  selectedSlideId,
+  generateSources = [],
+  runId = null,
+  onOpenRun,
+  onChatSend,
+  documentTask,
+  onTaskChange,
+  runHrefOf,
+  apiBaseUrl = PLATFORM_API_URL,
+  className,
+}: PresentationComposerDockProps) {
+  const slideNumberOf = useCallback(
+    (id: string) => {
+      const index = spec?.slides.findIndex((slide) => slide.id === id) ?? -1;
+      return index >= 0 ? index + 1 : undefined;
+    },
+    [spec],
+  );
+  const ownTask = useDocumentTask({ documentId, idToken, runId: documentTask ? null : runId, agent, slideNumberOf });
+  const taskState = documentTask ?? ownTask;
+  const { task, instructableRunId } = taskState;
+
+  // Handed over only when something a reader would see changed: the task
+  // object is rebuilt on every render, and a host that stores it in state
+  // would otherwise loop.
+  const taskKey = taskSignature(task);
+  const taskRef = useRef(task);
+  taskRef.current = task;
+  const binding = useEditorShellBinding();
+  const reportTask = binding?.reportTask;
+  useEffect(() => {
+    onTaskChange?.(taskRef.current);
+    reportTask?.(documentTaskReportOf(taskRef.current, runHrefOf));
+  }, [taskKey, onTaskChange, reportTask, runHrefOf]);
+  // The workbench outlives this editor (it sits in the explorer's column): a
+  // closed editor must not leave its last task on the card.
+  useEffect(() => () => { reportTask?.(null); }, [reportTask]);
+
+  // ── modes ────────────────────────────────────────────────────────────────
+  const availability = useMemo(
+    () => editorModeAvailability({ hasConversation: !!onChatSend, instructableRunId: instructableRunId ?? null }),
+    [onChatSend, instructableRunId],
+  );
+  const [requestedMode, setMode] = useState<ComposerMode>(onChatSend ? 'chat' : 'agent');
+  const mode = editorModeFallback(requestedMode, availability);
+  const modeHints = useMemo(() => editorModeHints(), []);
+
+  // ── reference chip ───────────────────────────────────────────────────────
+  // Follows the stage's slide until the person removes it ("whole deck") or
+  // picks something else from the menu.
+  const [reference, setReference] = useState<DeckComposerReference | null>(
+    selectedSlideId ? { kind: 'slide', slideId: selectedSlideId } : null,
+  );
+  const [detached, setDetached] = useState(false);
+  useEffect(() => {
+    if (detached || !selectedSlideId) return;
+    setReference((current) => (current?.kind === 'new-slide' ? { kind: 'new-slide', afterSlideId: selectedSlideId }
+      : current && 'slideId' in current && current.slideId === selectedSlideId ? current
+        : { kind: 'slide', slideId: selectedSlideId }));
+  }, [selectedSlideId, detached]);
+  const effectiveReference = validReference(reference, spec);
+
+  const references = useMemo<ComposerReference[]>(
+    () => (effectiveReference && mode === 'agent'
+      ? [{ id: 'deck-reference', label: referenceLabel(effectiveReference, spec, deckTitle) }]
+      : []),
+    [effectiveReference, spec, deckTitle, mode],
+  );
+  const removeReference = useCallback(() => { setReference(null); setDetached(true); }, []);
+
+  const selectedSlide = spec?.slides.find((slide) => slide.id === selectedSlideId);
+  const selectedNumber = selectedSlideId ? slideNumberOf(selectedSlideId) : undefined;
+
+  // ── notices ──────────────────────────────────────────────────────────────
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [hiddenTaskId, setHiddenTaskId] = useState<string | null>(null);
+
+  const actionSections = useMemo<DropdownMenuSection[]>(() => {
+    const sections: DropdownMenuSection[] = [];
+    if (selectedSlide) {
+      sections.push({
+        label: `Point the agent at slide ${selectedNumber ?? ''}`.trim(),
+        items: [
+          {
+            label: `Reference slide ${selectedNumber ?? ''}`.trim(),
+            description: 'Revise the slide on the stage',
+            active: effectiveReference?.kind === 'slide',
+            onSelect: () => { setMode('agent'); setDetached(false); setReference({ kind: 'slide', slideId: selectedSlide.id }); },
+            'data-testid': 'deck-action-reference-slide',
+          },
+          {
+            label: 'Revise one part',
+            description: 'A title, one bullet, a column, the notes',
+            submenu: [{
+              items: slideTargets(selectedSlide).map((row) => ({
+                label: row.label,
+                active: effectiveReference?.kind === 'element' && effectiveReference.target.field === row.target.field && effectiveReference.target.index === row.target.index,
+                onSelect: () => { setMode('agent'); setDetached(true); setReference({ kind: 'element', slideId: selectedSlide.id, target: row.target }); },
+                'data-testid': `deck-action-target-${row.target.field}${row.target.index !== undefined ? `-${row.target.index}` : ''}`,
+              })),
+            }],
+            'data-testid': 'deck-action-revise-part',
+          },
+        ],
+      });
+    }
+    sections.push({
+      label: 'Create',
+      items: [
+        {
+          label: selectedNumber ? `Add a slide after slide ${selectedNumber}` : 'Add a slide',
+          description: 'Describe it; the agent writes it from the deck’s sources',
+          active: effectiveReference?.kind === 'new-slide',
+          onSelect: () => { setMode('agent'); setDetached(true); setReference({ kind: 'new-slide', ...(selectedSlideId ? { afterSlideId: selectedSlideId } : {}) }); },
+          'data-testid': 'deck-action-create-slide',
+        },
+        {
+          label: 'Whole deck',
+          description: 'Revise across every slide',
+          active: !effectiveReference,
+          onSelect: () => { setMode('agent'); removeReference(); },
+          'data-testid': 'deck-action-whole-deck',
+        },
+      ],
+    });
+    if (generateSources.length > 0) {
+      sections.push({
+        label: 'Draft a complete deck from',
+        items: generateSources.map((source, index) => ({
+          label: source.title,
+          description: 'Replaces the slides on screen; nothing is saved until you Save',
+          onSelect: () => {
+            setNotice(null);
+            void agent.generateDeck(source).then((outcome) => {
+              if (outcome.ok) setNotice({ tone: 'success', text: outcome.result.summary, undo: true });
+            });
+          },
+          'data-testid': `deck-action-generate-${index}`,
+        })),
+      });
+    }
+    return sections;
+  }, [selectedSlide, selectedNumber, selectedSlideId, effectiveReference, generateSources, agent, removeReference]);
+
+  // ── send ─────────────────────────────────────────────────────────────────
+  const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
+    if (mode === 'chat') {
+      if (!onChatSend) return false;
+      const sent = await onChatSend(message.text.trim(), effectiveReference);
+      return sent !== false;
+    }
+    const instruction = agentInstruction(message);
+    if (!instruction) return false;
+    setNotice(null);
+    const outcome = effectiveReference?.kind === 'new-slide'
+      ? await agent.createSlide(instruction, effectiveReference.afterSlideId)
+      : await agent.revise(instruction, scopeOfReference(effectiveReference));
+    if (!outcome.ok) return false; // keep the draft; the error banner says why
+    const { summary, warnings } = outcome.result;
+    setNotice({ tone: warnings.length ? 'warning' : 'success', text: [summary, ...warnings].filter(Boolean).join(' '), undo: true });
+    if (effectiveReference?.kind === 'new-slide') {
+      // The new slide exists now; the next instruction is about it or the stage again.
+      setDetached(false);
+      setReference(selectedSlideId ? { kind: 'slide', slideId: selectedSlideId } : null);
+    }
+    return true;
+  }, [mode, onChatSend, effectiveReference, agent, selectedSlideId]);
+
+  const onShellCommand = useCallback((command: string) => {
+    if (!instructableRunId) return;
+    void sendLoopInstruction(apiBaseUrl, instructableRunId, command, idToken).then((outcome) => {
+      setNotice({ tone: outcome.ok ? 'success' : outcome.busy ? 'info' : 'error', text: outcome.message });
+    });
+  }, [instructableRunId, apiBaseUrl, idToken]);
+
+  const undo = useCallback(() => {
+    if (agent.undo()) setNotice({ tone: 'info', text: 'Undone — the deck is back to how it was before the agent’s edit.' });
+  }, [agent]);
+
+  // ── strip ────────────────────────────────────────────────────────────────
+  const strip = task && task.id !== hiddenTaskId ? (
+    <TaskStrip
+      label={task.title}
+      status={task.status}
+      {...(task.phase ? { phase: task.phase } : {})}
+      {...(task.percent !== undefined ? { percent: task.percent } : {})}
+      {...(task.onStop ? { onStop: task.onStop } : {})}
+      {...(task.runId && onOpenRun ? { onOpen: () => onOpenRun(task.runId!) } : {})}
+      onDismiss={() => setHiddenTaskId(task.id)}
+      data-testid="presentation-task-strip"
+    />
+  ) : undefined;
+
+  const error = agent.error;
+  const above = error ? (
+    <Banner variant={error.kind === 'conflict' || error.kind === 'timeout' ? 'warning' : 'error'} onDismiss={agent.clearError} data-testid="presentation-composer-error">
+      {error.message}
+    </Banner>
+  ) : notice ? (
+    <Banner variant={notice.tone} onDismiss={() => setNotice(null)} data-testid="presentation-composer-notice">
+      <span className="flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1">{notice.text}</span>
+        {notice.undo && agent.canUndo && (
+          <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
+        )}
+      </span>
+    </Banner>
+  ) : undefined;
+
+  return (
+    <FloatingComposerDock
+      label="Presentation composer"
+      strip={strip}
+      above={above}
+      className={className}
+      data-testid="presentation-composer-dock"
+      composer={(
+        <RichChatComposer
+          onSend={onSend}
+          mode={mode}
+          onModeChange={setMode}
+          modeControl="compact"
+          modeShortcuts
+          modeTriggers
+          disabledModes={availability.disabledModes}
+          modeUnavailableReasons={availability.modeUnavailableReasons}
+          modeHints={modeHints}
+          modePlaceholders={{
+            chat: 'Message this presentation’s conversation…',
+            agent: agentPlaceholder(effectiveReference, spec),
+            terminal: '$ a line for the running agent loop',
+          }}
+          submitLabel={EDITOR_SUBMIT_LABELS}
+          references={references}
+          onRemoveReference={removeReference}
+          {...(instructableRunId ? { onShellCommand } : {})}
+          submitLead={(
+            <DropdownMenu
+              trigger={<span className="text-xs font-medium">Deck actions ▾</span>}
+              triggerLabel="Deck actions"
+              triggerTestId="presentation-composer-actions"
+              align="end"
+              sections={actionSections}
+              data-testid="presentation-composer-actions-menu"
+            />
+          )}
+          allowAttachments={false}
+          data-testid="presentation-composer"
+        />
+      )}
+    />
+  );
+}
+
+export default PresentationComposerDock;

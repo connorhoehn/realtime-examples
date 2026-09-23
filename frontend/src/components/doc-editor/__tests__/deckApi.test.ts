@@ -20,6 +20,9 @@ import {
   useDeckRowSummaries,
   MAX_DECK_ROW_SUMMARIES,
   PREVIEW_DEBOUNCE_MS,
+  DeckReviseError,
+  generateDeck,
+  reviseDeck,
 } from '../deckApi';
 
 const SPEC: DeckSpec = {
@@ -194,5 +197,42 @@ describe('useDeckPreview — debounced, and the stage never blanks once it has d
     await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(result.current.preview).toEqual({ error: 'the spec is too big' });
+  });
+});
+
+describe('reviseDeck — target, progress ids, refusals', () => {
+  it('sends target, documentId and requestId only when given', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ spec: SPEC, summary: 's', changedSlideIds: ['s1'], warnings: [], source: 'model', requestId: 'req-9' }));
+    const result = await reviseDeck(SPEC, 'Sharper', { slideId: 's1', target: { field: 'bullets', index: 2 }, documentId: 'doc-1', requestId: 'req-9' }, 'tok');
+    const body = JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string);
+    expect(body).toMatchObject({ instruction: 'Sharper', slideId: 's1', target: { field: 'bullets', index: 2 }, documentId: 'doc-1', requestId: 'req-9' });
+    expect(result.requestId).toBe('req-9');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ spec: SPEC, summary: 's', changedSlideIds: [], warnings: [], source: 'model' }));
+    await reviseDeck(SPEC, 'x', {}, 'tok');
+    const bare = JSON.parse((fetchMock.mock.calls[1]![1] as RequestInit).body as string);
+    expect(Object.keys(bare).sort()).toEqual(['instruction', 'spec']);
+  });
+
+  it('throws a DeckReviseError with the status, the sentence and the reason', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'The model did not answer in time.', reason: 'timeout', requestId: 'req-1' }, { status: 503 }));
+    const err = await reviseDeck(SPEC, 'x', {}, 'tok').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DeckReviseError);
+    expect(err).toMatchObject({ status: 503, message: 'The model did not answer in time.', reason: 'timeout', requestId: 'req-1' });
+  });
+
+  it('a refusal with no JSON body still says the status', async () => {
+    fetchMock.mockResolvedValueOnce(new Response('upstream', { status: 502 }));
+    await expect(reviseDeck(SPEC, 'x', {}, 'tok')).rejects.toMatchObject({ status: 502, message: 'The agent could not change the deck (502)' });
+  });
+});
+
+describe('generateDeck', () => {
+  it('drafts through /api/deck/fixture from the grounded source', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ spec: SPEC, source: 'model' }));
+    const drafted = await generateDeck({ from: { recordingId: 'rec-1' }, title: 'Planning sync' }, 'tok', { title: 'Q3 review' });
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/api\/deck\/fixture$/);
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ from: { recordingId: 'rec-1' }, title: 'Q3 review' });
+    expect(drafted.source).toBe('model');
   });
 });

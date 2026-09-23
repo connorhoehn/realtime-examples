@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  CHAT_UNAVAILABLE_REASON,
+  EDITOR_SUBMIT_LABELS,
+  TERMINAL_UNAVAILABLE_REASON,
+  editorModeAvailability,
+  editorModeFallback,
+  editorModeHints,
+  sendLoopInstruction,
   MAX_COMPOSER_PROCESSES,
   composerProcessesOf,
   composerSendOptionsFor,
@@ -96,5 +103,46 @@ describe('conversationIsWorking', () => {
     const loops = [loop({ runId: 'finished', status: 'completed' }), loop({ runId: 'planning', status: 'planning' })];
     expect(conversationIsWorking(loops)).toBe(true);
     expect(instructableLoop(loops)?.runId).toBe('planning');
+  });
+});
+
+describe('the editors’ composer', () => {
+  it('turns off Chat without a conversation and Terminal without a running loop, each with a reason', () => {
+    expect(editorModeAvailability({ hasConversation: false, instructableRunId: null })).toEqual({
+      disabledModes: ['chat', 'terminal'],
+      modeUnavailableReasons: { chat: CHAT_UNAVAILABLE_REASON, terminal: TERMINAL_UNAVAILABLE_REASON },
+    });
+    expect(editorModeAvailability({ hasConversation: true, instructableRunId: 'loop-1' }).disabledModes).toEqual([]);
+  });
+
+  it('falls back from an unavailable mode to one that works; Agent is never taken away', () => {
+    const none = editorModeAvailability({ hasConversation: false });
+    expect(editorModeFallback('terminal', none)).toBe('agent');
+    expect(editorModeFallback('chat', none)).toBe('agent');
+    expect(editorModeFallback('agent', none)).toBe('agent');
+    expect(editorModeFallback('terminal', editorModeAvailability({ hasConversation: true }))).toBe('chat');
+  });
+
+  it('labels Send per mode and lists the switch keys in every mode', () => {
+    expect(EDITOR_SUBMIT_LABELS).toEqual({ chat: 'Send', agent: 'Run agent', terminal: 'Run' });
+    const hints = editorModeHints();
+    for (const mode of ['chat', 'agent', 'terminal'] as const) {
+      expect(hints[mode]!.some((hint) => hint.key === '⌥1 ⌥2 ⌥3')).toBe(true);
+    }
+  });
+
+  it('sends a terminal line to the loop and reads 409 as busy, not failed', async () => {
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 409 }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      expect(await sendLoopInstruction('http://api', 'loop-1', 'ls', 'tok')).toMatchObject({ ok: false, busy: true });
+      expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe('http://api/api/agent-loops/loop-1/instruct');
+      fetchMock.mockImplementation(async () => new Response('{}', { status: 200 }));
+      expect(await sendLoopInstruction('http://api', 'loop-1', 'ls', 'tok')).toEqual({ ok: true, message: 'Sent to the agent loop.' });
+      fetchMock.mockImplementation(async () => new Response('{}', { status: 500 }));
+      expect(await sendLoopInstruction('http://api', 'loop-1', 'ls', 'tok')).toMatchObject({ ok: false, busy: false });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

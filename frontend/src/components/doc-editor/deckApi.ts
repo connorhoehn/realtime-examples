@@ -4,7 +4,8 @@
 //
 //   POST /api/deck/preview            → the slides, as SVG. Writes nothing.
 //   POST /api/deck/fixture            → a DeckSpec drafted from real material.
-//   POST /api/deck/revise             → the spec with the agent's edit. Writes nothing.
+//   POST /api/deck/revise             → the spec with the agent's edit (a slide, one
+//                                       field of it, or the deck). Writes nothing.
 //   POST /api/documents/:id/revisions → the only call that persists anything.
 //   GET  /api/documents/:id/revisions/:rev/spec → what a revision was rendered from.
 //
@@ -18,6 +19,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DeckSpec, NewDocumentModalProps, PresentationPreview } from '@connorhoehn/ui-components/doc-editor';
+import type { DeckReviseTargetRef } from '@connorhoehn/realtime-modules/client';
 
 /**
  * One row the "Start from" picker can offer.
@@ -138,6 +140,50 @@ export interface DeckReviseResult {
   changedSlideIds: string[];
   warnings: string[];
   source: 'model';
+  /** Names this revise in the `pipeline.deck.revise.*` events. Echoed from the request, or minted by the server. */
+  requestId?: string;
+}
+
+/**
+ * The part of a slide a revise is pointed at — "the third bullet" without
+ * inventing element ids the DeckSpec does not have. The platform's
+ * `DeckReviseTarget` (`validateReviseTarget`): `subtitle` is the deck's own
+ * field and needs no slide; everything else needs `slideId`; `index` is a
+ * bullet (0-based) or a column (0|1) and nothing else.
+ */
+export type DeckReviseTarget = DeckReviseTargetRef;
+
+/** What a revise may carry besides the spec and the instruction. */
+export interface DeckReviseOptions {
+  slideId?: string;
+  target?: DeckReviseTarget;
+  sources?: DeckReviseSourceRef[];
+  /** Turns on the live `pipeline.deck.revise.*` events on `pipeline:run:deck-revise:<documentId>`. */
+  documentId?: string;
+  /** Letters, digits, `-` and `_`, at most 64. The server mints one when absent. */
+  requestId?: string;
+}
+
+/**
+ * A revise the server refused, with what it said.
+ *
+ * `status` is the part a person can act on differently: 400 is the request
+ * (a target that slide does not have), 502 is an edit the model made that
+ * broke the deck's rules, 503 is the model not answering at all. `reason` is
+ * the model-side detail the server keeps apart from the plain sentence.
+ */
+export class DeckReviseError extends Error {
+  readonly status: number;
+  readonly reason?: string;
+  readonly requestId?: string;
+
+  constructor(message: string, status: number, reason?: string, requestId?: string) {
+    super(message);
+    this.name = 'DeckReviseError';
+    this.status = status;
+    if (reason) this.reason = reason;
+    if (requestId) this.requestId = requestId;
+  }
 }
 
 /**
@@ -155,15 +201,16 @@ export function reviseSourceRefs(
 }
 
 /**
- * Asks the agent to change one slide (`slideId`) or the whole deck. Nothing
- * is saved: the caller applies the returned spec and Save stays the explicit
- * step. A refusal (the model is down, or its edit broke the deck's rules)
- * throws the server's sentence — the deck is never edited on its behalf.
+ * Asks the agent to change one slide (`slideId`), one part of it (`target`)
+ * or the whole deck. Nothing is saved: the caller applies the returned spec
+ * and Save stays the explicit step. A refusal (the model is down, or its edit
+ * broke the deck's rules) throws a `DeckReviseError` carrying the server's
+ * sentence and status — the deck is never edited on its behalf.
  */
 export async function reviseDeck(
   spec: DeckSpec,
   instruction: string,
-  opts: { slideId?: string; sources?: DeckReviseSourceRef[] },
+  opts: DeckReviseOptions,
   idToken: string,
   signal?: AbortSignal,
 ): Promise<DeckReviseResult> {
@@ -174,12 +221,51 @@ export async function reviseDeck(
       spec,
       instruction,
       ...(opts.slideId ? { slideId: opts.slideId } : {}),
+      ...(opts.target ? { target: opts.target } : {}),
       ...(opts.sources?.length ? { sources: opts.sources } : {}),
+      ...(opts.documentId ? { documentId: opts.documentId } : {}),
+      ...(opts.requestId ? { requestId: opts.requestId } : {}),
     }),
     ...(signal ? { signal } : {}),
   });
-  if (!res.ok) throw await failure(res, 'The agent could not change the deck');
+  if (!res.ok) {
+    type RefusalBody = { error?: unknown; message?: unknown; reason?: unknown; requestId?: unknown };
+    const body: RefusalBody | null = await res.json().then((parsed: unknown) => parsed as RefusalBody, () => null);
+    const said = typeof body?.error === 'string' && body.error ? body.error
+      : typeof body?.message === 'string' && body.message ? body.message
+        : `The agent could not change the deck (${res.status})`;
+    throw new DeckReviseError(
+      said,
+      res.status,
+      typeof body?.reason === 'string' ? body.reason : undefined,
+      typeof body?.requestId === 'string' ? body.requestId : opts.requestId,
+    );
+  }
   return await res.json() as DeckReviseResult;
+}
+
+/** What a whole deck can be drafted from — a grounded file the person can open. */
+export interface DeckGenerateSource {
+  /** A page document, or a recording whose transcript is ready. */
+  from: DeckFixtureFrom;
+  /** As the person knows it: "Release plan", "Call with Connor & Frank". */
+  title: string;
+}
+
+/**
+ * A complete deck drafted from grounded material — the same
+ * `POST /api/deck/fixture` path `/deck` and "New presentation → From a
+ * transcript" use. Nothing is saved; the caller applies the spec and Save is
+ * still the step that files a revision. `source: 'fixture'` means the model
+ * did not write it and `reason` says why — the caller must say so rather than
+ * present the fallback as the agent's draft.
+ */
+export async function generateDeck(
+  source: DeckGenerateSource,
+  idToken: string,
+  opts: { title?: string; signal?: AbortSignal } = {},
+): Promise<DeckFixtureResult> {
+  return fetchDeckFixture(source.from, opts.title, idToken, opts.signal);
 }
 
 /** The revision that landed while this one was being edited. */

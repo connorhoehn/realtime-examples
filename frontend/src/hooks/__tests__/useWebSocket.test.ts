@@ -422,6 +422,33 @@ describe('useWebSocket', () => {
       });
       expect(MockWebSocket.sentMessages).toHaveLength(0);
     });
+
+    it('forwards a pipeline unsubscribe only when the last listener on this socket leaves', () => {
+      const { result } = renderHook(() => useWebSocket({ config: makeConfig() }));
+      connect();
+      const channel = 'pipeline:run:deck-revise:doc-1';
+      const frames = () => MockWebSocket.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.channel === channel);
+      act(() => {
+        result.current.sendMessage({ service: 'pipeline', action: 'subscribe', channel });
+        result.current.sendMessage({ service: 'pipeline', action: 'subscribe', channel });
+        result.current.sendMessage({ service: 'pipeline', action: 'unsubscribe', channel });
+      });
+      expect(frames().map((m) => m.action)).toEqual(['subscribe', 'subscribe']);
+      act(() => { result.current.sendMessage({ service: 'pipeline', action: 'unsubscribe', channel }); });
+      expect(frames().map((m) => m.action)).toEqual(['subscribe', 'subscribe', 'unsubscribe']);
+    });
+
+    it('does not count other services: one unsubscribe still leaves', () => {
+      const { result } = renderHook(() => useWebSocket({ config: makeConfig() }));
+      connect();
+      act(() => {
+        result.current.sendMessage({ service: 'presence', action: 'subscribe', channel: 'doc:1' });
+        result.current.sendMessage({ service: 'presence', action: 'subscribe', channel: 'doc:1' });
+        result.current.sendMessage({ service: 'presence', action: 'unsubscribe', channel: 'doc:1' });
+      });
+      const actions = MockWebSocket.sentMessages.map((m) => JSON.parse(m)).filter((m) => m.channel === 'doc:1').map((m) => m.action);
+      expect(actions).toEqual(['subscribe', 'subscribe', 'unsubscribe']);
+    });
   });
 
   describe('disconnect', () => {
