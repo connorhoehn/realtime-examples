@@ -24,7 +24,30 @@ import {
   deckGenerateSources,
   generateDeck,
   reviseDeck,
+  previewSlidesOf,
 } from '../deckApi';
+
+describe('previewSlidesOf', () => {
+  it('marks the slides the renderer appended past the spec as generated, by position against the spec sent', () => {
+    const slides = previewSlidesOf(
+      { slides: [{ id: 's1', index: 1, title: 'Q3 review', svg: '<svg/>' }, { id: 'sources', index: 2, title: 'Sources', svg: '<svg/>' }] },
+      SPEC,
+    );
+    expect(slides).toEqual([
+      { id: 's1', svg: '<svg/>', title: 'Q3 review' },
+      { id: 'sources', svg: '<svg/>', title: 'Sources', generated: true },
+    ]);
+  });
+
+  it('falls back to the answer\'s order when a slide carries no index', () => {
+    const slides = previewSlidesOf(
+      { slides: [{ id: 's1', svg: '<svg/>' }, { id: 'sources', svg: '<svg/>' }] as never },
+      SPEC,
+    );
+    expect(slides[0]!.generated).toBeUndefined();
+    expect(slides[1]!.generated).toBe(true);
+  });
+});
 
 const SPEC: DeckSpec = {
   title: 'Q3 review',
@@ -187,7 +210,7 @@ describe('useDeckPreview — debounced, and the stage never blanks once it has d
     act(() => result.current.request(SPEC));
     await act(async () => { vi.advanceTimersByTime(PREVIEW_DEBOUNCE_MS); });
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(result.current.preview).toEqual({ slides: [{ id: 's1', svg: '<svg/>' }] });
+    expect(result.current.preview).toEqual({ slides: [{ id: 's1', svg: '<svg/>', title: 'x' }] });
     expect(warn).toHaveBeenCalledWith(['Slide 1 has no speaker notes.']);
   });
 

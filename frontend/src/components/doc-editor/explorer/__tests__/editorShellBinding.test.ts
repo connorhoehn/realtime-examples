@@ -15,6 +15,24 @@ const doc = (over: Partial<DocumentInfo>): DocumentInfo => ({
   updatedAt: new Date(Date.now() - 3 * 3_600_000).toISOString(), icon: '', ...over,
 });
 
+describe('workbench store — open comments', () => {
+  it('stores a count per file, skips a same-value report, and clears on null', () => {
+    const store = createWorkbenchStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.reportOpenComments('d1', 2);
+    expect(store.get().openComments).toEqual({ d1: 2 });
+    store.reportOpenComments('d1', 2);
+    expect(listener).toHaveBeenCalledTimes(1);
+    store.reportOpenComments('d1', 0);
+    expect(store.get().openComments.d1).toBe(0);
+    store.reportOpenComments('d1', null);
+    expect(store.get().openComments).toEqual({});
+    store.reportOpenComments('d1', null);
+    expect(listener).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe('editorShellBinding', () => {
   it('reads the shell tab from the URL, defaulting to editor', () => {
     expect(parseEditorShellTab('versions')).toBe('versions');

@@ -170,22 +170,38 @@ export function presentingRevisions(
   preview: PresentationPreview,
   label: string,
 ): PresentationRevision[] {
-  const svgs = typeof preview === 'object' && 'slides' in preview
-    ? new Map(preview.slides.map((slide) => [slide.id, slide.svg]))
-    : new Map<string, string>();
+  const rendered = typeof preview === 'object' && 'slides' in preview ? preview.slides : [];
+  const svgs = new Map(rendered.map((slide) => [slide.id, slide.svg]));
+  const own = new Set(spec.slides.map((slide) => slide.id));
+  // The renderer's appended slides (Sources) present after the deck's own,
+  // numbered on — the same count the revision, the reader and the .pptx have.
+  const generated = rendered.filter((slide) => slide.generated && !own.has(slide.id));
   return [{
     id: 'editing',
     label,
-    slides: spec.slides.map((slide, index) => {
-      const uri = svgDataUri(svgs.get(slide.id));
-      const title = slide.title || `Slide ${index + 1}`;
-      return {
-        id: slide.id,
-        index: index + 1,
-        title,
-        ...(uri ? { preview: <img src={uri} alt={title} className="max-h-[70vh] w-full object-contain" /> } : {}),
-      };
-    }),
+    slides: [
+      ...spec.slides.map((slide, index) => {
+        const uri = svgDataUri(svgs.get(slide.id));
+        const title = slide.title || `Slide ${index + 1}`;
+        return {
+          id: slide.id,
+          index: index + 1,
+          title,
+          ...(uri ? { preview: <img src={uri} alt={title} className="max-h-[70vh] w-full object-contain" /> } : {}),
+        };
+      }),
+      ...generated.map((slide, offset) => {
+        const index = spec.slides.length + offset + 1;
+        const uri = svgDataUri(slide.svg);
+        const title = slide.title || `Slide ${index}`;
+        return {
+          id: slide.id,
+          index,
+          title,
+          ...(uri ? { preview: <img src={uri} alt={title} className="max-h-[70vh] w-full object-contain" /> } : {}),
+        };
+      }),
+    ],
   }];
 }
 
@@ -499,6 +515,7 @@ export function PresentationEditorPage({
           spec={spec}
           agent={agent}
           {...(ctx.selectedSlide ? { selectedSlideId: ctx.selectedSlide.id } : {})}
+          stageGenerated={!!ctx.selectedGeneratedSlide}
           onAgentChanged={ctx.markChanged}
           sourceOptions={pickerSources}
         />

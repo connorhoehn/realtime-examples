@@ -142,6 +142,12 @@ export interface WorkbenchState {
   kinds: Readonly<Record<string, ReportedFileKind>>;
   /** documentId → the task a page reported for it. */
   tasks: Readonly<Record<string, StoredDocumentTask>>;
+  /**
+   * documentId → open (unresolved) comment threads the page holds. The folded
+   * column's Comments icon carries it as a badge and the Comments tab as a
+   * count, so a thread that needs someone shows while the page has the width.
+   */
+  openComments: Readonly<Record<string, number>>;
 }
 
 export interface WorkbenchStore {
@@ -152,10 +158,12 @@ export interface WorkbenchStore {
   /** Calls the NEWEST `onStop` the page reported — never a stale closure. */
   stop(documentId: string): void;
   reportFileKind(documentId: string, kind: ReportedFileKind | null): void;
+  /** How many comment threads on the file are open. Idempotent; `null` when the page leaves. */
+  reportOpenComments(documentId: string, count: number | null): void;
 }
 
 export function createWorkbenchStore(initialTab: WorkbenchTabId = 'details'): WorkbenchStore {
-  let state: WorkbenchState = { tab: initialTab, tasks: {}, kinds: {} };
+  let state: WorkbenchState = { tab: initialTab, tasks: {}, kinds: {}, openComments: {} };
   const listeners = new Set<() => void>();
   // Handlers change identity on every render of the page that reports them;
   // keeping them out of the snapshot is what lets `sameTask` skip a no-op
@@ -205,6 +213,17 @@ export function createWorkbenchStore(initialTab: WorkbenchTabId = 'details'): Wo
       if (current && current.kind === kind.kind && current.label === kind.label) return;
       set({ ...state, kinds: { ...state.kinds, [documentId]: kind } });
     },
+    reportOpenComments(documentId, count) {
+      const current = state.openComments[documentId];
+      if (count == null) {
+        if (current === undefined) return;
+        const { [documentId]: _gone, ...rest } = state.openComments;
+        set({ ...state, openComments: rest });
+        return;
+      }
+      if (current === count) return;
+      set({ ...state, openComments: { ...state.openComments, [documentId]: count } });
+    },
   };
 }
 
@@ -217,8 +236,34 @@ function sameTask(a: StoredDocumentTask, b: StoredDocumentTask): boolean {
 
 export const WorkbenchStoreContext = createContext<WorkbenchStore | null>(null);
 
-const EMPTY_STATE: WorkbenchState = { tab: 'details', tasks: {}, kinds: {} };
+const EMPTY_STATE: WorkbenchState = { tab: 'details', tasks: {}, kinds: {}, openComments: {} };
 const noopSubscribe = () => () => {};
+
+/** What the folded side column badges for ONE file: its task and its open comment count. */
+export interface WorkbenchAttention {
+  task: StoredDocumentTask | undefined;
+  openComments: number | undefined;
+}
+
+/**
+ * The explorer's narrow view of one file's attention. Two stable snapshots
+ * (the stored task object is replaced only when a report changes it; the
+ * count is a number), so the route re-renders on a real change and never on
+ * the page's every task report or a workbench tab switch.
+ */
+export function useWorkbenchAttention(store: WorkbenchStore | null, documentId: string | null): WorkbenchAttention {
+  const task = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    () => (store && documentId ? store.get().tasks[documentId] : undefined),
+    () => undefined,
+  );
+  const openComments = useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    () => (store && documentId ? store.get().openComments[documentId] : undefined),
+    () => undefined,
+  );
+  return { task, openComments };
+}
 
 /** The workbench state, re-rendering on change. A default when there is no store. */
 export function useWorkbenchState(store: WorkbenchStore | null): WorkbenchState {
@@ -285,6 +330,8 @@ export interface EditorShellBinding {
    * and workbench otherwise call every non-deck a page. Idempotent.
    */
   reportFileKind: (kind: ReportedFileKind | null) => void;
+  /** Open comment threads on the file, for the folded column's badge and the Comments tab's count. Idempotent. */
+  reportOpenComments: (count: number | null) => void;
 }
 
 export const EditorShellBindingContext = createContext<EditorShellBinding | null>(null);
@@ -453,6 +500,7 @@ export function useDocumentEditorShellBinding(
       },
       reportTask: (task) => store?.reportTask(documentId, task),
       reportFileKind: (reported) => store?.reportFileKind(documentId, reported),
+      reportOpenComments: (count) => store?.reportOpenComments(documentId, count),
     };
   }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside]);
 }

@@ -24,6 +24,17 @@ read routes resolve — `GET …/revisions` returns every revision's `slides` as
 guard refuses answers 413; a `.pptx` over the durable copy's 350 KB (≈ 40 slides with long notes)
 currently fails 500 — keep audit decks ≤ 32 slides.
 
+## Counting slides (one rule, everywhere)
+
+The renderer appends a **Sources** slide (id `sources`) after the spec's own, built from every
+citation. It is a real slide of the deck: `slideCount` on a revision, the preview's `slides`,
+the `.pptx`'s slide XMLs, the run card's "of N", the Active Now pane's "vN · N slides" and the
+editor's pager/filmstrip (ui-components ≥ 2.384.1: a locked "Generated" thumb after the deck's
+own, numbered on) all count it. So `spec.slides.length === slideCount - 1`; a deck drafted with
+4 slides is a 5-slide deck. Never "fix" a count that looks one too high, and never write a spec
+slide with id `sources`. The editor's slide-cap meter (`n / 40`) is the exception: it counts
+what can be authored.
+
 ## Auth (local dev)
 
 The platform runs with `SKIP_AUTH=true` and reads `sub` from an unsigned JWT:

@@ -115,7 +115,10 @@ import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainPr
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
-import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindFor, useReportedFileKinds, type WorkbenchState } from '../editorShellBinding';
+import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindFor, useReportedFileKinds, useWorkbenchAttention, type WorkbenchState } from '../editorShellBinding';
+import { readWorkbenchState, writeWorkbenchState, type WorkbenchSurface } from './workbenchPreference';
+import { workbenchEntries, workbenchTabForEntry } from './workbenchEntries';
+import { shellStorage } from '../../sidebarPreference';
 import { useDeckRowSummaries } from '../deckApi';
 import { DocumentWorkbench } from './DocumentWorkbench';
 import { activityForDocument } from './activityForDocument';
@@ -151,8 +154,7 @@ export interface DocumentExplorerProps {
 
 /** `/documents/<id>` → the id; the list and the inbox have none. */
 const RAIL_PREF = 'documents:rail:collapsed';
-const COLUMN_PREF = 'documents:column:state';
-const COLUMN_PREF_LIST = 'documents:column:state:list';
+// The column's own state keys live in `workbenchPreference.ts`.
 const ACTIVE_PANEL_PREF = 'documents:column:panel';
 function readPref(key: string): string | null {
   try { return window.localStorage.getItem(key); } catch { return null; }
@@ -394,8 +396,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // so a page reporting on every render never re-renders the route above it.
   const [workbenchStore] = useState(() => createWorkbenchStore());
   const reportedKinds = useReportedFileKinds(workbenchStore);
-
   const documentId = selectedDocumentId(location.pathname, params);
+  const attention = useWorkbenchAttention(workbenchStore, documentId);
   const typeFromUrl = new URLSearchParams(location.search).get('type') ?? undefined;
   // The Notices row IS the inbox on its notices lane, so the URL that lane
   // writes is what tells the two rows apart.
@@ -701,46 +703,35 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // wants the width) and the column's state — a strip, open, or wide.
   const [railCollapsed, setRailCollapsed] = useState<boolean>(() => readPref(RAIL_PREF) === '1');
   const toggleRail = useCallback(() => setRailCollapsed((v) => { writePref(RAIL_PREF, !v); return !v; }), []);
-  // Collapsed until the reader opens it: a column that is always there is a
-  // column nobody asked for, and on the list it holds only the feed. Two
-  // memories, not one — the width someone wanted for a conversation on a
-  // document is not the width they want beside the list — keyed by whether
-  // a document is open.
-  const columnPref = documentId ? COLUMN_PREF : COLUMN_PREF_LIST;
-  // With a file open the column holds the workbench, which the handoff makes
-  // STATIC: open unless the reader folded it (and that choice is remembered).
-  // Beside the list it holds only the feed, so it starts folded there.
-  const readColumnState = (key: string): ContextColumnState => {
-    const v = readPref(key);
-    if (v === 'open' || v === 'wide' || v === 'collapsed') return v;
-    // Open beside a file where it fits (≥ xl leaves the page ≥ 620px); a
-    // strip below that, one click from open.
-    const wide = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-      && window.matchMedia('(min-width: 1280px)').matches;
-    return key === COLUMN_PREF && wide ? 'open' : 'collapsed';
-  };
-  const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readColumnState(columnPref));
-  const columnPrefRef = useRef(columnPref);
+  // Folded until the reader opens it, on both surfaces (`workbenchPreference.ts`,
+  // the documents mockups): a rail of icons at the right edge — task, comments,
+  // details — and the page keeps the width. A badge on an icon (open comments,
+  // a running task) is what asks for the column. Two memories, not one — the
+  // width someone wanted for a conversation on a document is not the width
+  // they want beside the list — keyed by whether a document is open.
+  const columnSurface: WorkbenchSurface = documentId ? 'document' : 'list';
+  const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readWorkbenchState(shellStorage(), columnSurface));
+  const columnSurfaceRef = useRef(columnSurface);
   // "View details" from the list asks for the column AND navigates to the
   // file; the navigation switches the remembered state to the document one,
   // which must not fold what was just asked to open. An ask made in the last
   // moment before the switch wins over the memory (and is remembered).
   const openAskedAt = useRef(0);
   useEffect(() => {
-    if (columnPrefRef.current === columnPref) return;
-    columnPrefRef.current = columnPref;
-    const remembered = readColumnState(columnPref);
+    if (columnSurfaceRef.current === columnSurface) return;
+    columnSurfaceRef.current = columnSurface;
+    const remembered = readWorkbenchState(shellStorage(), columnSurface);
     if (remembered === 'collapsed' && Date.now() - openAskedAt.current < 1_500) {
-      try { window.localStorage.setItem(columnPref, 'open'); } catch { /* remembered next time, or not */ }
+      writeWorkbenchState(shellStorage(), columnSurface, 'open');
       setColumnStateRaw('open');
     } else {
       setColumnStateRaw(remembered);
     }
-  }, [columnPref]);
+  }, [columnSurface]);
   const setColumnState = useCallback((next: ContextColumnState | ((prev: ContextColumnState) => ContextColumnState)) => {
     setColumnStateRaw((prev) => {
       const resolved = typeof next === 'function' ? next(prev) : next;
-      try { window.localStorage.setItem(columnPrefRef.current, resolved); } catch { /* remembered next time, or not */ }
+      writeWorkbenchState(shellStorage(), columnSurfaceRef.current, resolved);
       return resolved;
     });
   }, []);
@@ -792,11 +783,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // after — then the explorer's own activity feed.
   // With a file open the workbench comes first — the file, its task, its
   // comments, activity and details — and carries the activity feed itself.
+  const openKind = documentId ? fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds) : 'page';
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{
         id: WORKBENCH_PANEL_ID,
         label: 'Workbench',
-        icon: <FileKindMark kind={fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds)} size="sm" />,
+        icon: <FileKindMark kind={openKind} size="sm" />,
+        // Folded, the strip shows the workbench's parts — task (while there
+        // is one), comments, details — each badged where something needs
+        // someone, instead of one workbench icon.
+        entries: workbenchEntries({ kind: openKind, task: attention.task, openComments: attention.openComments }),
         content: (
           <DocumentWorkbench
             documentId={documentId}
@@ -836,10 +832,12 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       : []),
   ];
   const resolvedActiveId = panels.some((p) => p.id === activePanelId) ? activePanelId : (panels[0]?.id ?? null);
-  const onActivate = useCallback((id: string) => {
+  const onActivate = useCallback((id: string, entryId?: string) => {
     setActivePanelId(id);
+    // A strip icon for one of the workbench's parts opens it ON that part.
+    if (id === WORKBENCH_PANEL_ID && entryId) workbenchStore.setTab(workbenchTabForEntry(entryId));
     pagePanels.find((p) => p.id === id)?.onOpen?.();
-  }, [setActivePanelId, pagePanels]);
+  }, [setActivePanelId, pagePanels, workbenchStore]);
 
   const asideApi = useMemo<DocumentAsideApi>(() => ({
     host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? (asideHosts['conversation'] ?? null) : null,

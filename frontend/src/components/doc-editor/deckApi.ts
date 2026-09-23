@@ -18,7 +18,7 @@
 // answers `private, no-store`, so nothing here is ever turned into a bare URL.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { DeckSpec, NewDocumentModalProps, PresentationPreview } from '@connorhoehn/ui-components/doc-editor';
+import type { DeckSpec, NewDocumentModalProps, PresentationPreview, PresentationPreviewSlide } from '@connorhoehn/ui-components/doc-editor';
 import type { DeckReviseTargetRef } from '@connorhoehn/realtime-modules/client';
 
 /**
@@ -540,6 +540,28 @@ export async function fetchRevisionSpec(
  * every keystroke, and a stage that blanks each time is unusable — so
  * 'loading' is reported only while there is nothing yet.
  */
+/**
+ * The preview's slides as the editor takes them. The renderer answers the
+ * spec's slides in order and then the slides it APPENDS — the Sources slide
+ * (`previewSlideIdentity` on the platform: index past the spec is `sources`).
+ * Those are marked `generated`: the editor shows and counts them as slides of
+ * the deck (they are in the revision's `slideCount` and the `.pptx`) but
+ * offers no form for them. Marked by position against the spec that was sent,
+ * so a stale render never promotes a deleted slide to a locked one.
+ */
+export function previewSlidesOf(result: Pick<DeckPreviewResult, 'slides'>, spec: Pick<DeckSpec, 'slides'>): PresentationPreviewSlide[] {
+  const own = spec.slides.length;
+  return result.slides.map((slide, position) => {
+    const generated = (typeof slide.index === 'number' ? slide.index : position + 1) > own;
+    return {
+      id: slide.id,
+      svg: slide.svg,
+      ...(slide.title ? { title: slide.title } : {}),
+      ...(generated ? { generated: true } : {}),
+    };
+  });
+}
+
 export function useDeckPreview(
   idToken: string | null,
   warn?: (warnings: string[]) => void,
@@ -574,7 +596,7 @@ export function useDeckPreview(
           const result = await previewDeck(spec, token, controller.signal);
           if (controller.signal.aborted) return;
           drew.current = true;
-          setPreview({ slides: result.slides.map((slide) => ({ id: slide.id, svg: slide.svg })) });
+          setPreview({ slides: previewSlidesOf(result, spec) });
           warnRef.current?.(result.warnings ?? []);
         } catch (err) {
           if (controller.signal.aborted) return;

@@ -83,6 +83,19 @@ describe('presentingRevisions', () => {
     // No render for this slide yet: absent, not a placeholder.
     expect(revision!.slides[1]!.preview).toBeUndefined();
   });
+
+  it('presents the generated Sources slide after the deck\'s own, numbered on — the count the revision and the reader have', () => {
+    const [revision] = presentingRevisions(SPEC, {
+      slides: [{ id: 'cover', svg: SVG }, { id: 'plan', svg: SVG }, { id: 'sources', title: 'Sources', svg: SVG, generated: true }],
+    }, 'Current edits');
+    expect(revision!.slides.map((slide) => [slide.id, slide.index, slide.title])).toEqual([
+      ['cover', 1, 'audit-deck'], ['plan', 2, 'Plan'], ['sources', 3, 'Sources'],
+    ]);
+    expect(revision!.slides[2]!.preview).toBeTruthy();
+    // A stale render of a slide the deck no longer has is not presented.
+    const [stale] = presentingRevisions(SPEC, { slides: [{ id: 'cover', svg: SVG }, { id: 'gone', svg: SVG }] }, 'x');
+    expect(stale!.slides.map((slide) => slide.id)).toEqual(['cover', 'plan']);
+  });
 });
 
 describe('PresentationEditorPage inside the Documents shell', () => {

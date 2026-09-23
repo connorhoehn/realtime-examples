@@ -139,6 +139,18 @@ describe('modes', () => {
   });
 });
 
+describe('a generated slide on the stage', () => {
+  it('drops the reference to the whole deck while the Sources slide is on the stage, and re-attaches when a slide of the deck\'s own returns', () => {
+    const { rerender, agent } = renderDock();
+    expect(h.props!.references).toEqual([{ id: 'deck-reference', label: 'audit-deck-2355 · Slide 2' }]);
+    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} stageGenerated documentTask={taskState()} generateSources={[]} />);
+    expect(h.props!.references).toEqual([]);
+    expect((h.props!.modePlaceholders as { agent: string }).agent).toContain('across the whole deck');
+    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} generateSources={[]} />);
+    expect(h.props!.references).toEqual([{ id: 'deck-reference', label: 'audit-deck-2355 · Slide 2' }]);
+  });
+});
+
 describe('the reference chip and what Agent sends', () => {
   it('follows the stage’s slide and sends a slide-scoped revise without the /agent prefix', async () => {
     const onAgentChanged = vi.fn();

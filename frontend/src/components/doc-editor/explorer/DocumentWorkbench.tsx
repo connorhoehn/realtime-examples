@@ -201,7 +201,8 @@ function DeckDetails({ doc, documentId, idToken }: { doc: DocumentInfo | undefin
 export function DocumentWorkbench({ documentId, documentType, documents, activityEvents, idToken, store, onClose }: DocumentWorkbenchProps) {
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
-  const { tab, tasks, kinds } = useWorkbenchState(store);
+  const { tab, tasks, kinds, openComments } = useWorkbenchState(store);
+  const openThreads = openComments[documentId] ?? 0;
   const doc = documents.find((d) => d.id === documentId);
   const reportedKind = kinds[documentId];
   const kind = reportedKind?.kind ?? fileKindOf(doc?.type ?? documentType);
@@ -226,6 +227,7 @@ export function DocumentWorkbench({ documentId, documentType, documents, activit
     {
       id: 'comments',
       label: 'Comments',
+      ...(openThreads > 0 ? { count: openThreads } : {}),
       content: isDeck
         ? <EmptyState title="No comments on presentations yet" body="Decks have no comment store in this pass; comment on the page a deck was built from." />
         : <PageComments documentId={documentId} idToken={idToken} />,

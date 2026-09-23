@@ -72,6 +72,13 @@ export interface PresentationComposerDockProps {
   /** The slide on the stage. */
   selectedSlideId?: string;
   /**
+   * A generated slide (the Sources slide) is on the stage. It is not in the
+   * spec and the agent cannot target it, so the reference drops to the whole
+   * deck until a slide of the deck's own is selected again — the chip must
+   * not keep naming the slide the stage just left.
+   */
+  stageGenerated?: boolean;
+  /**
    * The deck's source options (the editor's picker list). Its page documents,
    * plus the viewer's recordings with a ready transcript, are what "Draft a
    * complete deck from" offers.
@@ -196,6 +203,7 @@ export function PresentationComposerDock({
   spec,
   agent,
   selectedSlideId,
+  stageGenerated = false,
   sourceOptions,
   generateSources: generateSourcesOverride,
   onAgentChanged,
@@ -272,11 +280,17 @@ export function PresentationComposerDock({
   );
   const [detached, setDetached] = useState(false);
   useEffect(() => {
+    if (stageGenerated) {
+      // Whole deck while the Sources slide is on the stage; a pending "new
+      // slide" keeps its place after the last slide of the deck's own.
+      setReference((current) => (current?.kind === 'new-slide' ? current : null));
+      return;
+    }
     if (detached || !selectedSlideId) return;
     setReference((current) => (current?.kind === 'new-slide' ? { kind: 'new-slide', afterSlideId: selectedSlideId }
       : current && 'slideId' in current && current.slideId === selectedSlideId ? current
         : { kind: 'slide', slideId: selectedSlideId }));
-  }, [selectedSlideId, detached]);
+  }, [selectedSlideId, detached, stageGenerated]);
   const effectiveReference = validReference(reference, spec);
 
   const references = useMemo<ComposerReference[]>(

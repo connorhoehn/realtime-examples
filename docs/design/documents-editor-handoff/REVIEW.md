@@ -1109,8 +1109,11 @@ dock 20, useDeckPresence 3, presence 25, doc-editor suite green except the known
 - ~~The byline hover card is clipped at the pane edge~~ — fixed ui-components 2.372.0: the card
   shifts inside its nearest clipping ancestor (8 px) and flips above when there is no room below
   (live: shifted 51 px, card left 364 in a pane starting at 356).
-- A reader's slide index counts the revision's slides (6 with the Sources slide) while the editor's
-  filmstrip has 5; follow maps by slide id, so it lands correctly, but the numbers differ.
+- ~~A reader's slide index counts the revision's slides (6 with the Sources slide) while the editor's
+  filmstrip has 5; follow maps by slide id, so it lands correctly, but the numbers differ~~ — closed
+  2026-09-23 (ui-components 2.384.1 `4ebde27f`, README item 83): the Sources slide is a real slide of
+  the deck, shown locked in the filmstrip and counted by the pager, Present, the footer and the reader
+  alike; the Details panel's `slideCount` and the editor now say the same number.
 
 ### Backdrop fills its section (ui-components 2.377.0, 2026-09-23)
 

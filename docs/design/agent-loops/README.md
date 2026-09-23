@@ -1579,6 +1579,64 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+83. Deck loop pass, 2026-09-23 ~15:55–16:40 UTC (hourly; library + host only, platform untouched; headless
+    Playwright as frank at 1640×960 both themes — shots and `report.json` in the session scratchpad `deck83/`,
+    every shot named below was read back). **(1) One slide-count rule.** The renderer appends a Sources slide
+    (platform id `sources`, `previewSlideIdentity`: preview index past the spec), and the platform already
+    counted it everywhere — revision `slideCount` 5, the run card's "of 5", the Active Now pane (from the
+    revision), the `.pptx` (v2 of `audit-po-1790176511`: 80,777 B, **5** slide XMLs, filename
+    `audit-po-1790176511-v2.pptx` — no count in the name) — while the editor counted the spec ("Slide 1 of
+    4") and Present dropped the slide whose SVG it already had. Rule: **the Sources slide is a real slide of
+    the deck, shown locked, counted everywhere** (the alternative, "4 slides + sources", would have meant a
+    platform change on every count and a `.pptx` that disagrees with its own count). ui-components
+    **2.384.1** `4ebde27f`: `PresentationPreviewSlide.generated`/`title`; `Filmstrip generatedItems` — a
+    numbered, selectable, locked thumb after the deck's own (lock + "Generated", no handle, no ⋯ menu;
+    `-generated-<id>`, `data-generated`); the stage shows the renderer's picture with a one-line note and no
+    form; pager, ←/→/Home/End, Present's index, `onSelectedSlideChange`, the read-only view and the footer's
+    `slideCount` all walk the whole deck; `selectedGeneratedSlide` names it for the host dock; a stale
+    render of a deleted slide is never a locked thumb (only what the host marked); "New slide" while it is
+    on the stage inserts after the last of the deck's own; the cap meter stays authored-only ("4 / 40").
+    Host: `previewSlidesOf` marks by position against the spec sent (`deckApi.ts`), `presentingRevisions`
+    presents it last, the dock takes `stageGenerated` and drops its reference to the whole deck (the chip
+    used to keep saying "Slide 1" with Sources on the stage). Live as frank: filmstrip rows
+    `title-slide, readiness, open-risks, rollback-plan, sources(generated)`; "Slide 1 of 5" → click Sources →
+    "Slide 5 of 5", stage alt "Sources", Next disabled, no notes field, dock placeholder "across the whole
+    deck"; Present "slide 5 of 5" with the Sources row in its list; Details "2 revisions · newest v2 · 5
+    slides" (`deck-light-1640x960.png`, `deck-dark-sources-selected.png`, `deck-light-present.png`,
+    `deck-light-details-open.png`). Skill: "Counting slides" section (`spec.slides.length === slideCount − 1`,
+    never author a slide with id `sources`). **(2) The right workbench starts as the mockups' icon rail.**
+    It lives in the explorer's `ContextColumn`, not `EditorShell` (REVIEW §3.6), so that is where it folds:
+    `ContextColumnPanel.entries` (2.384.1) render one strip icon per part with its own badge and
+    `onActivate(panelId, entryId)`; the host's `workbenchEntries` gives task (only while one exists, badged
+    while live or failed) · details (the file mark) · comments (**`CommentIcon`, 2.384.2 `dcd14cb0`** — the
+    conversation panel already owns `ChatIcon` on the same rail, and `QuoteIcon` tried first read as "55" at
+    14px; the two shots that showed "55" were that glyph, not a count), pressing one opens the column on that
+    tab (`workbenchTabForEntry`); the default is folded on both surfaces at any width
+    (`workbenchPreference.ts`, the `sidebarPreference.ts` pattern, same keys as before so a remembered choice
+    still applies — the old rule opened it beside every file ≥ 1280px); open comment threads reach the badge
+    and the Comments tab count through the workbench store (`reportOpenComments`, keyed by the page's own id
+    straight into the store, not the per-render binding). Measured: column `collapsed` on load for page and
+    deck, entries `Details, Comments` (+ `Conversation` panel icon on the page), dock 356..1600 = the whole
+    column when folded and 356..1320 beside the open column, `scrollWidth == clientWidth`; press Comments →
+    `open`, tab Comments, `documents:column:state = open` remembered (`page-light-1640x960.png`,
+    `page-dark-1640x960.png`, `page-light-comments-open.png`). Against the mockups: chevron · file · comment
+    at the right edge, dock full width — matches; the page's extra Conversation bubble is the one difference.
+    **(3) Regression walk, read-only:** fixture from the release plan as frank `source: model`, 4 spec
+    slides, 0 warnings → preview `slideCount 5`, ids `…, 5:sources:Sources`, 4 honest warnings (3 no-notes,
+    one-source) → `audit-po-1790176511` v1/v2 both `5 slides`, ids end `/sources` → Present → pane: frank's
+    graph shows the run node ("Saved v2 · Slide 4 'Rollback plan' · v1 → v2 · 1 slide changed"); the
+    presentation node's count is the revision's `slideCount` by construction (`activityReader.ts:692`) — not
+    re-shot. No skill drift beyond the count rule (the cap is 40, not 32). Tests: lib
+    PresentationEditorGenerated 7 + ContextColumn.entries 2 (doc-editor + layout 1289 green, root
+    export-surface green); host deckApi +2, shell +1, binding +1, workbenchPreference 4, workbenchEntries 3,
+    dock +1; full frontend 3854 green with the known `ReviewModeIdentity` failure; `tsc -b --force` clean.
+    **Open:** a two-digit strip badge (`Chip xs` at `-right-1 -top-1`) would cover the 14px glyph — no real
+    badge showed live; library placement to fix before a page with many open threads makes it visible
+    (NFR #120). `:13001` dropped two of four long fixture POSTs at ~3 s (000 with `/health` 200; the third
+    landed in 9 s) and headless runs logged `ERR_CONNECTION_REFUSED` on a few platform fetches — the
+    supervised forward, not the app; noted, not chased. The dev cluster runs one replica; nothing
+    server-side changed this pass.
+
 82. Item 81's two open Active Now defects, 2026-09-23 ~15:20–15:50 UTC (targeted; Playwright's own chromium as
     frank at 1640×960, `panel.max=0`, dark and light run *concurrently*; scripts and logs in `scratchpad/darkcards/`).
     **(1) "10 of 29 cards left the DOM in dark, never in light" — not dark, not the library, not the host.** Counting

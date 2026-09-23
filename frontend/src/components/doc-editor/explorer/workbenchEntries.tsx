@@ -1,0 +1,56 @@
+// frontend/src/components/doc-editor/explorer/workbenchEntries.tsx
+//
+// The workbench's parts as the FOLDED side column shows them: one icon each
+// for the agent task (only while there is one), comments and details, with a
+// badge where something needs someone. `ContextColumn` renders these in place
+// of the single workbench icon (`ContextColumnPanel.entries`), and pressing
+// one opens the column to the workbench on that part.
+
+import type { ReactNode } from 'react';
+import { ActivityIcon, CommentIcon, FileKindMark, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
+import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';
+
+export interface WorkbenchEntriesInput {
+  kind: FileKind;
+  task?: StoredDocumentTask | undefined;
+  /** Open comment threads the page reported. */
+  openComments?: number | undefined;
+}
+
+/** Task statuses that still want someone's eye: not finished, not stopped. */
+const TASK_LIVE = new Set<StoredDocumentTask['status']>(['queued', 'running', 'paused', 'awaiting']);
+
+export function workbenchEntries({ kind, task, openComments }: WorkbenchEntriesInput): ContextColumnEntry[] {
+  const entries: ContextColumnEntry[] = [];
+  if (task) {
+    entries.push({
+      id: 'task',
+      label: task.status === 'failed' ? `Agent task failed: ${task.title}` : `Agent task: ${task.title}`,
+      icon: <ActivityIcon size={14} /> as ReactNode,
+      ...(TASK_LIVE.has(task.status) || task.status === 'failed' ? { badge: 1 } : {}),
+    });
+  }
+  // The mockups' order: the file (details) then its comments. Comments take
+  // the library's `CommentIcon` (a bubble with lines), not `ChatIcon` — the
+  // page's conversation panel sits on the same rail with the plain bubble, and
+  // two identical bubbles read as one thing. (`QuoteIcon` read as "55".)
+  entries.push({
+    id: 'details',
+    label: 'Details',
+    icon: <FileKindMark kind={kind} size="sm" /> as ReactNode,
+  });
+  entries.push({
+    id: 'comments',
+    label: 'Comments',
+    icon: <CommentIcon size={14} /> as ReactNode,
+    ...(openComments ? { badge: openComments } : {}),
+  });
+  return entries;
+}
+
+/** Which workbench tab a strip entry opens to. The task card sits above every tab; Activity is where its progress reads. */
+export function workbenchTabForEntry(entryId: string): WorkbenchTabId {
+  if (entryId === 'comments') return 'comments';
+  if (entryId === 'task') return 'activity';
+  return 'details';
+}

@@ -4,7 +4,7 @@
 // Switches between editor, ack (review), and reader modes.
 // Accepts WebSocket and identity props from the parent layout.
 
-import { useState, useEffect, useCallback, useRef, useMemo, type DragEvent } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef, useMemo, type DragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoDockSlot, FloatingDockBar } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
@@ -71,7 +71,7 @@ import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
 import DocumentComposerDock, { DIAGRAM_AGENT_UNAVAILABLE } from './DocumentComposerDock';
-import { useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
+import { WorkbenchStoreContext, useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
 import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
 import { runPagePath } from '../../chat/runPanel';
 import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
@@ -634,6 +634,7 @@ function DocumentEditorPageBody({
   // or mounted with no route (tests), it keeps its own header.
   const editorShellBinding = useEditorShellBinding();
   const shell = embedded ? null : editorShellBinding;
+  const workbenchStore = useContext(WorkbenchStoreContext);
   const historyDeepLink = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('history') === '1';
   const {
     showHistory,
@@ -2304,6 +2305,15 @@ function DocumentEditorPageBody({
   const reportPageTask = useCallback((task: DocumentTaskReport | null) => reportTaskRef.current?.(task), []);
 
   const openThreads = Object.values(comments).reduce((sum, threads) => sum + threads.filter((t) => !t.resolved).length, 0);
+  // The folded side column shows this on its Comments icon. Keyed by THIS
+  // page's id straight into the store, not through the binding: the binding
+  // is rebuilt per route render and can already name the next document while
+  // this page is still reporting, which put a page's count on a deck's rail.
+  // Cleared when the page leaves so the next file starts from nothing.
+  useEffect(() => {
+    workbenchStore?.reportOpenComments(documentId, openThreads);
+  }, [workbenchStore, documentId, openThreads]);
+  useEffect(() => () => { workbenchStore?.reportOpenComments(documentId, null); }, [workbenchStore, documentId]);
   const commentGroups = Object.entries(comments).filter(([, threads]) => threads.length > 0);
   const sectionTitleOf = (sectionId: string) => sections.find((s) => s.id === sectionId)?.title || (isCanvas ? 'On the page' : 'Untitled section');
 
