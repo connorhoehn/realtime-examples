@@ -1490,6 +1490,29 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     or locally-held run state winning; not investigated); the accessible list shows every item of all 9 activities
     (~320) rather than the 2 shown, and does not mark or scroll to the selected node; NFR #93 (pane heading); the
     claims table has not been exercised live beyond this one run.
+76. Deck loop pass, 2026-09-23 ~12:00–12:40 (hourly; my own Chrome tab as frank, the deck's owner). **(1) Run page
+    said "Running" after the run finished:** two causes. The stored row: `pipeline-runs` rows are written as full
+    puts by concurrent bus handlers, and the checkpoint put taken after the last step (`lastEventAt` 11:32:37.543)
+    landed after the run-completed put (.549), so `15655b83` stayed `running` in DynamoDB while the executor's live
+    record said completed; the runs LIST reads the table, the run page's runs context is seeded from the list, and
+    the page took the context's `status` over the fetched record unconditionally. Platform `e29e114`: a non-terminal
+    put is conditioned on the stored `completedAt` not being newer than its `lastEventAt` (resume-from-step still
+    writes), `putOwned` reports `superseded` apart from lost ownership. Host `1d077270`: `mergeRunLevel` (finished
+    wins unless a resume came after the finish) and a replayed `run.started` older than the finish is ignored.
+    Side effect seen: the 12:03 platform restart "resumed" the stale row (`resumeCount 1`, completedAt 30 min late,
+    no extra revision written). Live: fresh run `0b2d7db9` (slide 2, v6, 4.3 s) — header Completed after the run
+    and after a reload, list row `completed` ✅. **(2) NFR #93 done:** realtime-modules 0.87.0 `23ec5d77` (optional
+    `artifact.heading`), platform `f4b1606` (reader keeps each revision's heading, builder sends the newest through
+    `distinctHeading` only where it differs from the name, pin), gateway root + `src/` and host pins in `1d077270`
+    (src lock edited in place). `validationV2.js` sha1 `0767dcaa…` equal in the build, all installs, both pods and
+    the served host module. Live: Frank's pane "Presentation · Titled “Audit E2E” · Yours", v6 ready ✅. **(3) Skill:**
+    deck-preview names the heading subtitle everywhere, the reload check on the run header, and that a stale
+    running row gets resumed on restart. Tests: platform pipeline 1294, deck + reader 254; realtime-modules
+    work-graph 136; host pipelines + work-graph 1500 (6 failures in `runCompare`/`pipelineStats`, failing at HEAD
+    too); gateway work-graph 125; `npm run typecheck` clean. **Open:** the model's "one word shorter" edit renamed
+    "Managing release risk" to "Release risk management" (same length) and said "one word fewer" — the check step
+    does not verify the claim; the old run `15655b83` keeps its resumed duration (1832 s); the accessible-list items
+    from item 75 are unchanged.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

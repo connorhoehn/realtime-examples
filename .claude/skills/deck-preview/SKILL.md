@@ -111,7 +111,9 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    (the revise run sends `requestedByName`; older runs resolve the id through the people directory).
 9. **Naming:** a deck is called by its document title everywhere (editor, dock chip, presenter, Active Now node and its
    "<name> · revision" nodes — platform `5869b29`/`40c12d1`); the spec's title is only the cover slide's text. An
-   existing presentation keeps its name when a deck step writes into it.
+   existing presentation keeps its name when a deck step writes into it. Where the spec title says something the
+   name does not, it appears as a subtitle "Titled “…”" (editor byline, Present, run card — platform `0242644`; the
+   Active Now pane from realtime-modules 0.87.0 `artifact.heading`, platform `f4b1606`, host `1d077270`).
 10. **Active Now pane:** in the chat column the node pane gets the column's full height (the owner's "Sharing and
    requests" fold steps aside while a node is open); a card's "Preview could not be loaded" retries itself
    (2/5/15/30 s, and at once when the graph stream is healthy again) — Retry stays for a manual try.
@@ -154,4 +156,10 @@ agents must not do that. Without `--preview`, `/deck` needs `documentId`.
   `deck` step row (`data-testid="deck-output-card-<stepId>"`).
 - The edit run card: `/pipelines/deck-revise/runs/<runId>` → the `write` row
   (`data-testid="deck-revision-output-card-write"`); frontend test
-  `npx vitest run src/components/pipelines/stepOutputs`.
+  `npx vitest run src/components/pipelines/stepOutputs`. The header must read Completed after the
+  run AND after a reload (host `1d077270` makes run status monotonic; platform `e29e114` stops a late
+  checkpoint put from turning the stored row back to running). A run row that still says running
+  after it finished gets "resumed" by the next platform restart — check `resumeCount` before trusting
+  a run's duration.
+- Check what the edit claims against the slide: a "one word shorter" run on 2026-09-23 renamed
+  "Managing release risk" to "Release risk management" (same length) and its note said "one word fewer".
