@@ -94,6 +94,7 @@ import {
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
 import { DdbChatMembershipStore } from './realtime-fanout/chat/adapters/DdbChatMembershipStore';
+import { withMembershipAccessSignal } from './work-graph/membershipSignal';
 import { DdbChatReadReceiptsStore } from './realtime-fanout/chat/adapters/DdbChatReadReceiptsStore';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
@@ -934,11 +935,17 @@ class DistributedWebSocketServer {
             // Who is in each channel and from when they may read it. A channel
             // with no rows is open (every channel's behaviour before this);
             // the first "add people" closes it. See DdbChatMembershipStore.
-            const membershipStore = new DdbChatMembershipStore({
+            // NFR #105: every committed membership write signals the Active
+            // Now access re-check for that viewer on whichever replica holds
+            // their streams (see membershipSignal.ts).
+            const ddbMembershipStore = new DdbChatMembershipStore({
                 ddbClient: this.dynamoClient,
                 tableName: tableName(process.env.DYNAMODB_CHAT_MEMBERS_TABLE || 'chat-members'),
                 logger: this.logger,
             });
+            const membershipStore = this.pubSub
+                ? withMembershipAccessSignal(ddbMembershipStore, (topic, payload) => this.pubSub!.publish(topic, payload), this.logger)
+                : ddbMembershipStore;
             const chatService: any = new ChatService({
                 messageRouter: this.messageRouter,
                 logger: this.logger,

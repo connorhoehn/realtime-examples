@@ -982,7 +982,7 @@ class MessageRouter {
 
     const key = REDIS_SEQ_KEY_PREFIX + channel;
     try {
-      const value: number = await withOperationTimeout(
+      let value: number = await withOperationTimeout(
         async () => {
           const raw = await this.redisPublisher.incr(key);
           // Fire-and-forget EXPIRE — refreshes the idle TTL on every
@@ -1002,6 +1002,25 @@ class MessageRouter {
       if (!Number.isFinite(value) || value < 1) {
         // Defensive — INCR should always return a positive integer.
         throw new Error(`INCR returned non-numeric: ${String(value)}`);
+      }
+
+      // NFR #97: the counter lives in a Redis with no persistence, so a
+      // restart (or the idle TTL) starts it at 1 again while clients on
+      // this channel have already seen `local`. A value at or below what
+      // this node handed out last is a lost key, not progress: move the
+      // key past it so no reader of this node sees a sequence go
+      // backwards. Per node — a peer that never served the channel has no
+      // high-water mark and would still restart at 1 until one of its
+      // messages lands here (documented residual).
+      const local = this.channelSequences.get(channel) ?? 0;
+      if (value <= local) {
+        const healed = local + 1;
+        await withOperationTimeout(
+          async () => { await this.redisPublisher.set(key, String(healed), { EX: REDIS_SEQ_TTL_SECONDS }); },
+          REDIS_SEQ_INCR_TIMEOUT_MS,
+        );
+        this.logger.warn && this.logger.warn('channelSequences Redis counter went backwards (key lost); healed from local high-water mark', { channel, redisValue: value, healed });
+        value = healed;
       }
 
       // Write-through to the per-node cache so:

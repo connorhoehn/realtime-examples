@@ -228,3 +228,20 @@ describe('MessageRouter — getNextSequenceAsync (audit #15)', () => {
         await router.cleanup();
     });
 });
+
+// NFR #97 (loop 17): a Redis counter that restarted (no persistence) is
+// healed from this node's last value so sequences never go backwards here.
+describe('channel sequence heal after a lost Redis key (NFR #97)', () => {
+    test('INCR back at 1 after the node handed out 5 → healed to 6 and written back', async () => {
+        const pub = makeSharedRedis();
+        pub.set = jest.fn(async (k, v) => { pub._store.set(k, Number(v)); return 'OK'; });
+        const { router } = makeRouter({ pub });
+        for (let i = 0; i < 5; i++) await router.getNextSequenceAsync('ch:lost');
+        expect(await router.getNextSequenceAsync('ch:lost')).toBe(6);
+        pub._store.delete('channel:seq:ch:lost'); // Redis restarted / key evicted
+        const next = await router.getNextSequenceAsync('ch:lost');
+        expect(next).toBe(7);
+        expect(pub.set).toHaveBeenCalledWith('channel:seq:ch:lost', '7', { EX: 60 * 60 });
+        expect(await router.getNextSequenceAsync('ch:lost')).toBe(8); // INCR from the healed key continues
+    });
+});

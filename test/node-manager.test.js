@@ -818,3 +818,32 @@ describe('NodeManager — getClusterInfo (Redis path)', () => {
         expect(logger.warn).toHaveBeenCalled();
     });
 });
+
+// ─── NFR #96 (loop 17): a reaped ghost node takes its clients' keys with it ──
+
+describe('NodeManager — ghost reap removes the dead node\'s per-client keys (NFR #96)', () => {
+    test('client node map, metadata, channel set and user index go with the node', async () => {
+        const { nm, redis } = makeManager();
+        redis.del = jest.fn().mockResolvedValue(1);
+        redis.hGetAll = jest.fn(async (key) => (key === 'websocket:client:c1:metadata' ? { userId: 'u1' } : {}));
+        redis.sMembers = jest.fn(async (key) => (key === 'websocket:node:dead:clients' ? ['c1', 'c2'] : []));
+        await nm._reapDeadNode('dead');
+        const dels = redis.del.mock.calls.map((c) => c[0]);
+        expect(dels).toEqual(expect.arrayContaining([
+            'websocket:client:c1:node', 'websocket:client:c1:metadata', 'websocket:client:c1:channels',
+            'websocket:client:c2:node', 'websocket:client:c2:metadata', 'websocket:client:c2:channels',
+            'websocket:node:dead:clients',
+        ]));
+        expect(redis.sRem).toHaveBeenCalledWith('websocket:user:u1:clients', 'c1');
+        expect(redis.sRem).toHaveBeenCalledWith('websocket:nodes', 'dead');
+        expect(redis.sRem.mock.calls.filter((c) => c[0].startsWith('websocket:user:'))).toHaveLength(1);
+    });
+    test('a failing client scan still reaps the node itself', async () => {
+        const { nm, redis } = makeManager();
+        redis.del = jest.fn().mockResolvedValue(1);
+        redis.sMembers = jest.fn().mockRejectedValue(new Error('redis blip'));
+        await nm._reapDeadNode('dead');
+        expect(redis.sRem).toHaveBeenCalledWith('websocket:nodes', 'dead');
+        expect(redis.del).toHaveBeenCalledWith('websocket:node:dead:clients');
+    });
+});

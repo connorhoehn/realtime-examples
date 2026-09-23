@@ -1,6 +1,8 @@
 import type { WorkGraphQueryScope } from '@connorhoehn/realtime-modules/work-graph';
 
 import { PubSubAccessChanges, parseAccessChange } from '../../src/work-graph/platformClient';
+import { withMembershipAccessSignal } from '../../src/work-graph/membershipSignal';
+import type { ChatMember, ChatMembershipStore } from '@connorhoehn/realtime-modules/chat';
 import { WorkGraphCursorCodec } from '../../src/work-graph/signedCursor';
 import { type WorkGraphOutboundFrame, WorkGraphSubscriptionService } from '../../src/work-graph/subscriptionService';
 
@@ -99,9 +101,48 @@ describe('access-changed signal across gateway replicas (NFR #21)', () => {
     a.unsubscribe();
   });
 
+  it('a membership write on one gateway cuts the stream on the gateway holding it, and nowhere else (NFR #105)', async () => {
+    const bus = makeBus();
+    const a = makeReplica(bus, 'viewer-a', 'owner-1');   // holds viewer-a's stream
+    const b = makeReplica(bus, 'viewer-b', 'owner-1');   // holds someone else's stream on the same owner
+    await a.service.subscribe('client-a', a.frame);
+    await b.service.subscribe('client-b', b.frame);
+    const [callsA, callsB] = [a.authorizeCalls(), b.authorizeCalls()];
+    // The write lands on replica b (the remover's socket is there); the store commits, then signals.
+    const rows: ChatMember[] = [];
+    const inner: ChatMembershipStore = { listMembers: async () => rows, getMember: async () => null, putMember: async (m) => { rows.push(m); } };
+    const published: unknown[] = [];
+    const store = withMembershipAccessSignal(inner, async (topic, payload) => { published.push(payload); bus.publish(topic, payload); });
+    a.pause();  // the platform will now deny viewer-a: their membership row carries removedAt
+    await store.putMember({ channel: 'audience-room', userId: 'viewer-a', role: 'member', addedBy: 'owner-1', addedAt: '2026-09-23T13:00:00.000Z', historyFrom: null, removedAt: '2026-09-23T13:00:01.000Z' });
+    await flush();
+    expect(rows).toHaveLength(1);
+    expect(published).toEqual([{ viewerId: 'viewer-a', reason: 'membership', channel: 'audience-room', removed: true }]);
+    expect(a.signals).toEqual([{ viewerId: 'viewer-a' }]);
+    expect(b.signals).toEqual([{ viewerId: 'viewer-a' }]);
+    expect(a.authorizeCalls() - callsA).toBe(1);
+    expect(b.authorizeCalls() - callsB).toBe(0);
+    expect(a.invalidations()).toBe(1);
+    expect(b.invalidations()).toBe(0);
+    expect(a.service.getStats().activeSubscriptions).toBe(0);
+    expect(b.service.getStats().activeSubscriptions).toBe(1);
+    a.unsubscribe();
+    b.unsubscribe();
+  });
+  it('a failed membership publish never fails the write', async () => {
+    const rows: ChatMember[] = [];
+    const inner: ChatMembershipStore = { listMembers: async () => rows, getMember: async () => null, putMember: async (m) => { rows.push(m); } };
+    const warnings: string[] = [];
+    const store = withMembershipAccessSignal(inner, async () => { throw new Error('redis down'); }, { warn: (message) => { warnings.push(message); } });
+    await store.putMember({ channel: 'c', userId: 'u', role: 'member', addedBy: 'o', addedAt: '2026-09-23T13:00:00.000Z', historyFrom: null, removedAt: null });
+    expect(rows).toHaveLength(1);
+    expect(warnings).toHaveLength(1);
+  });
   it('drops malformed signals', () => {
     expect(parseAccessChange(null)).toBeNull();
     expect(parseAccessChange({ personId: 'x' })).toBeNull();
+    expect(parseAccessChange({ viewerId: 'v', reason: 'membership' })).toEqual({ viewerId: 'v' });
+    expect(parseAccessChange({ organizationId: 7, viewerId: 'v' })).toBeNull();
     expect(parseAccessChange({ organizationId: 'org-1', personId: 7 })).toBeNull();
     expect(parseAccessChange({ organizationId: 'org-1', personId: 'p', viewerId: 'v', extra: 1 })).toEqual({ organizationId: 'org-1', personId: 'p', viewerId: 'v' });
   });

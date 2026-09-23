@@ -651,12 +651,31 @@ class NodeManager {
   async _reapDeadNode(nodeId: string): Promise<void> {
     if (!this.redis || !nodeId || nodeId === this.nodeId) return;
     try {
+      // NFR #96: the dead node's clients never unregistered, so their
+      // per-client keys (node map, metadata, channel set, user index) would
+      // outlive it forever — 300 stale keys after one day's pod swaps. Reap
+      // them with the node, from its client set, before that set goes.
+      let reapedClients = 0;
+      try {
+        const clients: string[] = await this.redis.sMembers(this.keys.nodeClients(nodeId));
+        for (const clientId of clients) {
+          const metadata: Record<string, string> | null = await this.redis.hGetAll(`websocket:client:${clientId}:metadata`).catch(() => null);
+          const userId = metadata?.userId;
+          if (userId) await this.redis.sRem(this.keys.userClients(userId), clientId);
+          await this.redis.del(this.keys.clientNode(clientId));
+          await this.redis.del(`websocket:client:${clientId}:metadata`);
+          await this.redis.del(`websocket:client:${clientId}:channels`);
+          reapedClients += 1;
+        }
+      } catch (clientError: any) {
+        this.logger.debug?.('Ghost-node client reap incomplete', { nodeId, errorMessage: clientError && clientError.message });
+      }
       await this.redis.sRem(this.keys.nodes, nodeId);
       await this.redis.del(this.keys.nodeInfo(nodeId));
       await this.redis.del(this.keys.nodeClients(nodeId));
       await this.redis.del(this.keys.nodeChannels(nodeId));
       await this.redis.del(this.keys.nodeHeartbeat(nodeId));
-      this.logger.info('Reaped ghost cluster node (heartbeat missing)', { nodeId });
+      this.logger.info('Reaped ghost cluster node (heartbeat missing)', { nodeId, reapedClients });
     } catch (error: any) {
       this.logger.debug?.('Ghost-node reap failed (will retry on next read)', {
         nodeId,

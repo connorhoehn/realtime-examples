@@ -119,7 +119,8 @@ export const WORK_GRAPH_ACCESS_CHANGED_TOPIC = 'work-graph.access.changed';
  * `/authorize`, which decides.
  */
 export interface WorkGraphAccessChange {
-  organizationId: string;
+  /** Absent on a membership signal: the gateway's membership writer knows the viewer, not the org (NFR #105). */
+  organizationId?: string;
   personId?: string;
   viewerId?: string;
 }
@@ -160,11 +161,14 @@ export class PubSubAccessChanges implements WorkGraphAccessChanges {
 
 export function parseAccessChange(payload: unknown): WorkGraphAccessChange | null {
   const change = payload as Partial<WorkGraphAccessChange> | null;
-  if (typeof change?.organizationId !== 'string') return null;
+  if (!change || typeof change !== 'object') return null;
+  if (change.organizationId !== undefined && typeof change.organizationId !== 'string') return null;
   if (change.personId !== undefined && typeof change.personId !== 'string') return null;
   if (change.viewerId !== undefined && typeof change.viewerId !== 'string') return null;
+  // An org-less signal must name a viewer; otherwise it would match every stream.
+  if (!change.organizationId && !change.viewerId) return null;
   return {
-    organizationId: change.organizationId,
+    ...(change.organizationId ? { organizationId: change.organizationId } : {}),
     ...(change.personId ? { personId: change.personId } : {}),
     ...(change.viewerId ? { viewerId: change.viewerId } : {}),
   };
