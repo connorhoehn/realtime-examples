@@ -16,7 +16,8 @@
 
 import { useEffect, useMemo, useState, useCallback } from 'react';
 import type { MouseEvent } from 'react';
-import { useParams, useNavigate, Navigate, useSearchParams } from 'react-router';
+import { useParams, Navigate, useSearchParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   Banner,
   Button,
@@ -83,7 +84,7 @@ const MAX_SETTLE_POLLS = 4;
 
 export default function PipelineRunsPage() {
   const { pipelineId } = useParams<{ pipelineId: string }>();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [runs, setRuns] = useState<PipelineRun[]>([]);

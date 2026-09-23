@@ -127,13 +127,37 @@ export function workActivityAgentName(
   return name || node.title;
 }
 
-/** "08:30–09:00" where an authorized line leads with one. */
-function leadingTimeRange(lines: readonly string[] | undefined): string | undefined {
+/**
+ * "08:30–09:00" where an authorized line says one — leading the line (a
+ * meeting's own "08:30–09:00 · 30 min") or as a clause after a separator (a
+ * transcript's "Planning sync · 08:30–09:00", which names its meeting's span).
+ */
+function authorizedTimeRange(lines: readonly string[] | undefined): string | undefined {
   for (const line of lines ?? []) {
-    const match = /^(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})/.exec(line.trim());
+    const match = /(?:^|·\s*)(\d{1,2}:\d{2}\s*[–-]\s*\d{1,2}:\d{2})/.exec(line.trim());
     if (match) return match[1].replace(/\s*[–-]\s*/, '–');
   }
   return undefined;
+}
+
+/**
+ * When a transcript's lines were spoken: first to last segment. The fallback
+ * when no meeting span was disclosed — never the node's own time, which for a
+ * transcript is when it became READY (after the call), and read as "from
+ * 09:02" above lines stamped 08:42–08:53.
+ */
+function spokenTimeRange(
+  segments: readonly { at?: string }[] | undefined,
+  timezone: string,
+): string | undefined {
+  const times = (segments ?? [])
+    .map((segment) => segment.at)
+    .filter((at): at is string => !!at && Number.isFinite(Date.parse(at)))
+    .sort((left, right) => Date.parse(left) - Date.parse(right));
+  const from = timeOfDay(times[0], timezone);
+  const to = timeOfDay(times[times.length - 1], timezone);
+  if (!from || !to) return undefined;
+  return from === to ? from : `${from}–${to}`;
 }
 
 /**
@@ -191,12 +215,31 @@ export function workActivityTimeRange(node: ViewerWorkNode, timezone: string): s
   return to ? `until ${to}` : null;
 }
 
+/**
+ * The time a card or row names for a node. A transcript or meeting says when
+ * the call ran (its authorized span, else when its lines were spoken); every
+ * other node says its own projected time.
+ */
+function nodeTimeRange(
+  node: ViewerWorkNode,
+  authorized: AuthorizedPaneDetail | undefined,
+  timezone: string,
+): string | null {
+  if (node.kind === 'transcript' || node.kind === 'meeting') {
+    return authorizedTimeRange(authorized?.lines)
+      ?? spokenTimeRange(authorized?.transcript?.segments, timezone)
+      ?? workActivityTimeRange(node, timezone);
+  }
+  return workActivityTimeRange(node, timezone);
+}
+
 function referenceRow(
   node: ViewerWorkNode,
   timezone: string,
   mediaKind?: 'presentation' | 'document' | 'image',
+  authorized?: AuthorizedPaneDetail,
 ): WorkActivityReference {
-  const parts = [workActivityKindLabel(node, mediaKind), workActivityTimeRange(node, timezone), node.description]
+  const parts = [workActivityKindLabel(node, mediaKind), nodeTimeRange(node, authorized, timezone), node.description]
     .filter((part): part is string => !!part);
   return {
     id: node.id,
@@ -299,7 +342,7 @@ export function workActivityBanner(
     };
   }
   if (node.kind === 'transcript' || node.kind === 'meeting') {
-    const range = leadingTimeRange(authorized?.lines) ?? workActivityTimeRange(node, timezone);
+    const range = nodeTimeRange(node, authorized, timezone);
     const speakers = authorized?.participants?.length;
     return {
       tone: 'success',
@@ -448,7 +491,7 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   const upstream = neighbours('upstream');
 
   const authorized = input.authorized;
-  const range = workActivityTimeRange(node, timezone);
+  const range = nodeTimeRange(node, input.authorized, timezone);
   const derivedLine = [node.description, range].filter(Boolean).join(' · ');
   // The server's own summary wins outright — for an artifact that is the
   // revision state ("v3 generating · v2 available"). Only where it sends none
@@ -478,7 +521,7 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     // Not when the server already listed them as INPUTS: the same two rows
     // under two headings on one pane is the pane saying it twice.
     : (!authorized?.inputs && (input.artifact || isRunNode(node))
-      ? upstream.map((source) => referenceRow(source, timezone))
+      ? upstream.map((source) => referenceRow(source, timezone, undefined, input.detailOf?.(source.id)))
       : []);
   const seenSources = new Set<string>();
   const sources = sourceRows.filter((row) => !seenSources.has(row.id) && seenSources.add(row.id));

@@ -6,7 +6,7 @@
 // it had no page of its own.
 
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import { Button, Chip, EmptyState, InlineAlert, PageHeader, SearchInput, Table, TableBody, TableHead, TableRow, TableTd, TableTh, UserChip } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';
@@ -38,7 +38,7 @@ function useForwardingDirectory(idToken: string | null, userIds: string[]): Map<
 }
 
 export function ContactsPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const { idToken } = useIdentityContext();
   // Same source the profile page's Following tab reads, so pressing Follow here
   // fills that list rather than a second idea of it.

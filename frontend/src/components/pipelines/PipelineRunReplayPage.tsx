@@ -16,7 +16,8 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Navigate, useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   Banner,
   Button,
@@ -48,7 +49,7 @@ import { duplicatePipeline } from './persistence/pipelineStorage';
 import { retryFromNode } from '../../api/pipelineRetry';
 import { resumeFromStep } from '../../api/pipelineResume';
 import RunArtifactStepCard, { hasRunArtifactCard } from './stepOutputs/RunArtifactStepCard';
-import { asIdentitySuffix } from './utils/agentLoopOutputs';
+import { carryDevIdentity } from '../../utils/devIdentityLink';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useRunCost } from './cost/useRunCost';
 import { formatUsd } from './cost/llmPricing';
@@ -155,7 +156,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // app's global requireAuth and a bare <img> carries no bearer, so every step
   // thumbnail 401s wherever auth is actually on.
   const getImageUrl = useAuthedImageUrl();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   // The deck card fetches slide SVGs and the .pptx with the same bearer as
   // every other platform call; both routes answer `private, no-store`.
   //
@@ -316,7 +317,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
         nodeDataMap={nodeDataMap}
         idToken={idToken}
         onOpenDocument={(documentId) =>
-          navigate(`/documents/${encodeURIComponent(documentId)}${asIdentitySuffix(window.location.search)}`)}
+          navigate(carryDevIdentity(`/documents/${encodeURIComponent(documentId)}`, window.location.search))}
       />
     );
   }, [run, nodeDataMap, idToken, navigate]);

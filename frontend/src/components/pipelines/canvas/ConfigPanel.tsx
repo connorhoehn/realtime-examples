@@ -13,7 +13,7 @@
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../../utils/devIdentityLink';
 import type {
   NodeData,
   NodeType,
@@ -306,7 +306,7 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
   // provider is present, this gives the Runs tab access to the in-memory
   // run map produced by the WebSocket fold reducer.
   const runsCtx = useContext(PipelineRunsContext);
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const pipelineId = definition?.id;
   const nodeRuns = useMemo<PipelineRun[]>(
     () =>

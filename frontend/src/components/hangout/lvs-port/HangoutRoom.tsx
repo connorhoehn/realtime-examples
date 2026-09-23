@@ -12,7 +12,8 @@
 
 import type { ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../../utils/devIdentityLink';
 import {
   CallSettingsDialog,
   CircularIconToggle,
@@ -122,7 +123,7 @@ function setPendingIntent(v: { audio: boolean; video: boolean } | null) { pendin
 
 export function HangoutRoom() {
   const { arn = '' } = useParams<{ arn: string }>();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const { toast } = useToast();
   const identity = useIdentityContext();
 

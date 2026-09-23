@@ -44,7 +44,8 @@
 //   ?health=failed,attention,…         multi-select last-run chips
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import PipelineCard from './PipelineCard';
 import {
   createDemoPipeline,
@@ -547,7 +548,7 @@ function BulkActionBar({
 // ---------------------------------------------------------------------------
 
 export default function PipelinesPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const { userId } = useIdentityContext();
   const { toast } = useToast();
   const { triggerRun, isTriggering } = useTriggerRun();

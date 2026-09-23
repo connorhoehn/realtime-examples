@@ -27,6 +27,7 @@ import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
 import { presentationOpenPath, presentationSourceCandidates, useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
+import { carryDevIdentity, useCarryDevIdentity, useNavigateWithIdentity } from '../utils/devIdentityLink';
 import { useInboxItems } from '../hooks/useInboxItems';
 import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
@@ -973,12 +974,12 @@ function DocumentListRoute(props: {
       onOpenDocument={(id: string) => {
         const doc = documents.find(d => d.id === id);
         const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
-        navigate(`/documents/${id}${typeParam}`);
+        navigate(carryDevIdentity(`/documents/${id}${typeParam}`, location.search));
       }}
-      onOpenHistory={(id: string) => navigate(`/documents/${id}?history=1`)}
+      onOpenHistory={(id: string) => navigate(carryDevIdentity(`/documents/${id}?history=1`, location.search))}
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
-      onJumpToUser={(docId: string) => navigate(`/documents/${docId}`)}
+      onJumpToUser={(docId: string) => navigate(carryDevIdentity(`/documents/${docId}`, location.search))}
     />
   );
 }
@@ -986,11 +987,12 @@ function DocumentListRoute(props: {
 /** Settings share the explorer rail and use one compact breadcrumb. */
 function DocumentSettingsFrame({ title, children }: { title: string; children: React.ReactNode }) {
   const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
   return (
     <Stack gap="none" className="h-full min-h-0 min-w-0">
       <Stack gap="none" className="border-b border-border px-5 py-3">
         <Breadcrumbs items={[
-          { label: 'All documents', href: '/documents', onClick: (event) => { event.preventDefault(); navigate('/documents'); } },
+          { label: 'All documents', href: withIdentity('/documents'), onClick: (event) => { event.preventDefault(); navigate(withIdentity('/documents')); } },
           { label: title },
         ]} />
       </Stack>
@@ -1014,7 +1016,7 @@ function DocumentSettingsFrame({ title, children }: { title: string; children: R
  */
 function DocumentTypesRoute({ idToken }: { idToken: string | null }) {
   const { createDocument } = useDocumentsDomain();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   return (
     <DocumentSettingsFrame title="Templates">
       <DocumentTypesPage
@@ -1098,6 +1100,7 @@ function DocumentEditorRoute(props: {
   const { idToken } = props;
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
   const { dockedVideoDocId, setDockedVideoDocId } = useOutletContext<DockVideoContext>();
 
   const documentType = searchParams.get('type') ?? documents.find((d) => d.id === documentId)?.type;
@@ -1157,7 +1160,7 @@ function DocumentEditorRoute(props: {
         onMessage={props.onMessage}
         activityPublish={props.activityPublish}
         activityEvents={props.activityEvents}
-        onBack={() => navigate('/documents')}
+        onBack={() => navigate(withIdentity('/documents'))}
         isVideoDocked={dockedVideoDocId === documentId}
         onDockVideo={() => setDockedVideoDocId(documentId)}
         onUndockVideo={() => setDockedVideoDocId(null)}

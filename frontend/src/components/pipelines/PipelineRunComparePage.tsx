@@ -12,7 +12,8 @@
 // server-stored pipeline. The page is read-only.
 
 import { useMemo } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Navigate, useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   Button,
   Chip,
@@ -364,7 +365,7 @@ export default function PipelineRunComparePage() {
     runIdA: string;
     runIdB: string;
   }>();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
 
   const { loading, def, runA, runB } = useCompareRuns(pipelineId, runIdA, runIdB);
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import { Banner, Button, Card, CardHeader, Chip, Inline, SectionLabel, Stack, StatusPill } from '@connorhoehn/ui-components';
 import { ChatSidePanelFrame } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
@@ -172,7 +173,7 @@ export function ComputeCapabilitySessionView({
 export function ComputeCapabilitySessionPage() {
   const { personId = '', requestKey = '', sessionId = '' } = useParams();
   const identity = useIdentityContext();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const api = useMemo(() => createWorkGraphApiClient({
     baseUrl: PLATFORM_API_URL,
     getAccessToken: () => identity.idToken,

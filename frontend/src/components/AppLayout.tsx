@@ -36,6 +36,7 @@ import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
 import { presentationOpenPath, useCreatePresentation } from './doc-editor/useCreatePresentation';
+import { useCarryDevIdentity } from '../utils/devIdentityLink';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -258,6 +259,8 @@ function AppLayoutInner({
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  // Every in-app link here carries the tab's `?as=` dev identity.
+  const withIdentity = useCarryDevIdentity();
   const apiHealth = useApiHealth();
   const { toast } = useToast();
   const isDark = theme === 'dark';
@@ -474,18 +477,18 @@ function AppLayoutInner({
     (item: { to: string }, props: React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
       <a
         {...props}
-        href={item.to}
+        href={withIdentity(item.to)}
         onClick={(e) => {
           // Let modified clicks through, so "open in new tab" still works.
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
-          navigate(item.to);
+          navigate(withIdentity(item.to));
         }}
       >
         {props.children}
       </a>
     ),
-    [navigate],
+    [navigate, withIdentity],
   );
 
   const [showDevTools, setShowDevTools] = useState(false);
@@ -836,7 +839,7 @@ function AppLayoutInner({
                 // the same room rather than two things that happen to share a
                 // label.
                 onOpenConversation={(room) =>
-                  navigate(`/social/chat?channel=${encodeURIComponent(`room:${room.slug}`)}`)
+                  navigate(withIdentity(`/social/chat?channel=${encodeURIComponent(`room:${room.slug}`)}`))
                 }
               />
               )}
@@ -846,11 +849,11 @@ function AppLayoutInner({
               // nothing happened. The route opens (or creates) the DM named
               // by `?dm=`.
               onOpenConversation={(id, kind) =>
-                navigate(
+                navigate(withIdentity(
                   kind === 'channel'
                     ? `/social/chat?channel=${encodeURIComponent(id)}`
                     : `/social/chat?dm=${encodeURIComponent(id)}`,
-                )
+                ))
               }
               presenceUsers={presenceUsers}
               showConversations={!pageOwnsConversationList}
@@ -862,11 +865,11 @@ function AppLayoutInner({
               userId={userId}
               documents={documents}
               onOpenDocument={(id: string) => {
-                navigate(`/documents/${id}`);
+                navigate(withIdentity(`/documents/${id}`));
               }}
               pipelines={pipelineIndex}
-              onOpenPipeline={(id: string) => navigate(`/pipelines/${id}`)}
-              onSeeAllPipelines={() => navigate('/pipelines')}
+              onOpenPipeline={(id: string) => navigate(withIdentity(`/pipelines/${id}`))}
+              onSeeAllPipelines={() => navigate(withIdentity('/pipelines'))}
               videoSlot={dockedVideoDocId ? <div id="sidebar-video-slot" /> : undefined}
             />
             </>
@@ -874,8 +877,8 @@ function AppLayoutInner({
             <CollapsedIconStrip
               connectionState={connectionState}
               onExpand={() => setSidebarOpen(true)}
-              onPipelines={() => navigate('/pipelines')}
-              onDocuments={() => navigate('/documents')}
+              onPipelines={() => navigate(withIdentity('/pipelines'))}
+              onDocuments={() => navigate(withIdentity('/documents'))}
             />
           )}
           </>
@@ -903,7 +906,7 @@ function AppLayoutInner({
                   onMessage={onMessage}
                   activityPublish={activityPublish}
                   activityEvents={activityEvents}
-                  onBack={() => navigate('/documents')}
+                  onBack={() => navigate(withIdentity('/documents'))}
                   isVideoDocked
                   onDockVideo={() => setDockedVideoDocId(dockedVideoDocId)}
                   onUndockVideo={() => setDockedVideoDocId(null)}

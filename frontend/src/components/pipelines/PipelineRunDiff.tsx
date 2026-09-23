@@ -7,7 +7,8 @@
 // Route: /pipelines/:pipelineId/compare?a=runIdA&b=runIdB
 
 import { useMemo, useState } from 'react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Navigate, useParams, useSearchParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -742,7 +743,7 @@ function ContextDiffSection({
 // ---------------------------------------------------------------------------
 
 function PipelineRunDiffContent({ pipelineId, runIdA, runIdB }: PipelineRunDiffProps) {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
 
   // Remote-first with a localStorage fallback -- see hooks/useCompareRuns.ts.
   // This view used to read localStorage only, so it could never render a

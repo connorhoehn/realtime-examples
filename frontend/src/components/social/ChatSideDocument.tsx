@@ -18,6 +18,7 @@ import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { isWhiteboardDocument } from '../../chat/whiteboard';
+import { useCarryDevIdentity } from '../../utils/devIdentityLink';
 
 export interface ChatSideDocumentProps {
   documentId: string;
@@ -38,13 +39,14 @@ const noEvents: never[] = [];
 
 export function ChatSideDocument({ documentId, onClose, frameless = false, onTitleChange }: ChatSideDocumentProps) {
   const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
   const { ws, onMessage } = useWebSocketContext();
   const { userId, displayName } = useIdentityContext();
   const documents = useDocumentsDomainOptional();
   const doc = documents?.documents.find((d) => d.id === documentId);
   // The editor reports the live Y title; the list is only the first guess.
   const [liveTitle, setLiveTitle] = useState<string | null>(null);
-  const openFull = useCallback(() => navigate(`/documents/${documentId}`), [navigate, documentId]);
+  const openFull = useCallback(() => navigate(withIdentity(`/documents/${documentId}`)), [navigate, withIdentity, documentId]);
   const shownTitle = liveTitle || doc?.title || null;
   // Whiteboards offer a bottom-row call dock alongside the conversation.
   const whiteboard = isWhiteboardDocument(doc);

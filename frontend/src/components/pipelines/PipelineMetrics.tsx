@@ -7,7 +7,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   BarChart,
   type BarChartDatum,
@@ -184,7 +184,7 @@ function RunsBarChart({ started, completed, failed, active }: {
 const POLL_INTERVAL = 10_000;
 
 export default function PipelineMetrics() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const { idToken } = useIdentityContext();
   const [metrics, setMetrics] = useState<BridgeMetrics | null>(null);
   const [loading, setLoading] = useState(true);

@@ -20,7 +20,7 @@
 // Buttons inside the alert body to keep every existing data-testid).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { usePipelineRuns } from './context/PipelineRunsContext';
 import {
   usePendingApprovalsState,
@@ -407,7 +407,7 @@ function ApprovalCard({ row, onSubmit, onOpenPipeline }: CardProps) {
 // ---------------------------------------------------------------------------
 
 export default function PendingApprovalsPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const { approvals, isLoading, error, retry } = usePendingApprovalsState();
   const { resolveApproval, runs: liveRuns } = usePipelineRuns();
 

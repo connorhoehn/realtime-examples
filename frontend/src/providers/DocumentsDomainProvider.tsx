@@ -1,4 +1,5 @@
 import { useNavigate } from 'react-router';
+import { useCarryDevIdentity } from '../utils/devIdentityLink';
 // frontend/src/providers/DocumentsDomainProvider.tsx
 //
 // Documents domain provider — extracted from AppLayout (Wave C3).
@@ -56,6 +57,7 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
 
   const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
 
   const { documents, createDocument, presence, updateDocumentMeta } = useDocuments({
     sendMessage,
@@ -87,10 +89,10 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
       const type = (doc as { type?: string }).type;
       const q = type ? `?type=${encodeURIComponent(type)}` : '';
       if ((doc as { channel?: string }).channel) {
-        window.open(`/documents/${doc.id}${q}`, '_blank', 'noopener');
+        window.open(withIdentity(`/documents/${doc.id}${q}`), '_blank', 'noopener');
         return;
       }
-      navigate(`/documents/${doc.id}${q}`);
+      navigate(withIdentity(`/documents/${doc.id}${q}`));
     },
   });
 

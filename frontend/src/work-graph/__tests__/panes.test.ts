@@ -431,6 +431,54 @@ describe('the pane a run opens', () => {
   });
 });
 
+describe('a transcript names when the call ran, not when it became ready', () => {
+  // As projected live: the transcript node's time is its transcript-ready event
+  // (09:02 local), after a call that ran 08:30–09:00 with lines at 08:42–08:53.
+  const ready = { ...transcript, startedAt: '2026-09-21T13:02:00.000Z', endedAt: undefined };
+  const segments = [
+    { id: 's1', at: '2026-09-21T12:42:00.000Z', speaker: 'Connor', text: 'Release risks before noon.' },
+    { id: 's3', at: '2026-09-21T12:53:00.000Z', speaker: 'Connor', text: 'Then the deck needs an owner.' },
+    { id: 's2', at: '2026-09-21T12:47:00.000Z', speaker: 'Frank', text: 'Agreed.' },
+  ];
+  const base = { node: ready, nodesById: new Map([...nodesById, ['transcript', ready]]), edges, timezone: ZONE };
+
+  it('takes the meeting span the server put in its lines', () => {
+    const detail = workActivityPaneDetail({
+      ...base,
+      authorized: {
+        nodeId: 'transcript',
+        lines: ['Planning sync · 08:30–09:00', '2 speakers · 1 action item'],
+        transcript: { segments, askEnabled: false },
+      },
+    });
+    expect(detail.banner?.description).toBe('Planning sync transcript · 08:30–09:00');
+    expect(detail.banner?.description).not.toContain('09:02');
+  });
+
+  it('falls back to when its lines were spoken when no meeting was disclosed', () => {
+    const detail = workActivityPaneDetail({
+      ...base,
+      authorized: { nodeId: 'transcript', lines: ['2 speakers · 1 action item'], transcript: { segments, askEnabled: false } },
+    });
+    expect(detail.banner?.description).toBe('Planning sync transcript · 08:42–08:53');
+  });
+
+  it('says the same in a reference row on the run it fed', () => {
+    const detail = workActivityPaneDetail({
+      node: agent,
+      nodesById: base.nodesById,
+      edges,
+      timezone: ZONE,
+      detailOf: (id) => (id === 'transcript'
+        ? { nodeId: 'transcript', lines: ['Planning sync · 08:30–09:00'], transcript: { segments, askEnabled: false } }
+        : undefined),
+    });
+    const row = detail.sections?.sources?.find((source) => source.id === 'transcript');
+    expect(row?.meta).toContain('08:30–09:00');
+    expect(row?.meta).not.toContain('from 09:02');
+  });
+});
+
 describe('the pane a meeting and a terminal open', () => {
   it('says the transcript is ready, with the range and the speaker count', () => {
     const detail = workActivityPaneDetail({

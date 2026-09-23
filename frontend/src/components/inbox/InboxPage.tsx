@@ -87,6 +87,7 @@ import {
   type WriteOutcome,
 } from '../../hooks/useInboxItems';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
+import { useCarryDevIdentity } from '../../utils/devIdentityLink';
 import {
   decisionStaleness,
   MENTION_HORIZON_NOTE,
@@ -445,6 +446,7 @@ type Lane = 'all' | 'notices' | 'decisions' | 'tasks' | 'mentions';
 
 export default function InboxPage(props: InboxPageProps) {
   const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
   const [searchParams] = useSearchParams();
   const requestedLane = searchParams.get('lane');
   const [lane, setLane] = useState<Lane>(
@@ -468,8 +470,8 @@ export default function InboxPage(props: InboxPageProps) {
   const { counts } = inbox;
 
   const open = useCallback(
-    (documentId: string) => navigate(`/documents/${documentId}`),
-    [navigate],
+    (documentId: string) => navigate(withIdentity(`/documents/${documentId}`)),
+    [navigate, withIdentity],
   );
 
   const laneOptions = useMemo(

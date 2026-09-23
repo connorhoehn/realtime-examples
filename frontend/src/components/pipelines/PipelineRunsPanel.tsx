@@ -6,7 +6,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -129,7 +129,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
   // makes resolving it the host's job.
   const getImageUrl = useAuthedImageUrl();
 
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [runs, setRuns] = useState<PipelineRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

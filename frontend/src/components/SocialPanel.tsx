@@ -8,7 +8,7 @@
 // EmptyState) + bundled Tailwind tokens. Zero inline styles (load-bearing rule).
 
 import { useCallback, useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import {
   Avatar,
   Button,
@@ -643,7 +643,7 @@ export function SocialGraphPanel({
   followers, following, friends, followStates, onFollowChange, error, onViewProfile,
   loading = false, loadError = null,
 }: SocialGraphPanelProps) {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [activeTab, setActiveTab] = useState<TabKey>('followers');
   // ONE popover for the whole panel, anchored at whichever name was pressed —
   // the same call `ChatPanel` makes for its reaction picker, and for the same

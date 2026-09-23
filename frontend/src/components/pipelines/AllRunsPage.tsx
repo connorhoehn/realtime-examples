@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useSearchParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   Chip,
   EmptyState,
@@ -45,7 +46,7 @@ function relativeTime(iso: string): string {
 }
 
 export default function AllRunsPage() {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [searchParams, setSearchParams] = useSearchParams();
   const [storedRuns, setStoredRuns] = useState<RunWithMeta[]>([]);
   // True when the load hit the API rate limit and finished from cache.

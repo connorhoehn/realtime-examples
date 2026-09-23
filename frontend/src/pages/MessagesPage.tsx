@@ -22,7 +22,8 @@
 // joins data sources.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router';
+import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE, DeviceSettingsPanel } from '@connorhoehn/ui-components/video';
@@ -57,7 +58,7 @@ import type { ComposerMode, ComposerProcess } from '@connorhoehn/ui-components/s
 import { buildAppChatCommands } from '../chat/commands';
 import { deckPreviewFromMetadata, deckPreviewNote, svgDataUri, type DeckPreviewCard } from '../chat/deckPreviewCard';
 import { saveDeckRevision } from '../components/doc-editor/deckApi';
-import { createPresentationRow } from '../components/doc-editor/useCreatePresentation';
+import { createPresentationRow, presentationOpenPath } from '../components/doc-editor/useCreatePresentation';
 import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import {
@@ -369,7 +370,7 @@ function recordingWhen(startedAt?: string): string {
 
 export function MessagesPage() {
   const identity = useIdentityContext();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [, setSearchParams] = useSearchParams();
   // The command a run was asked with ("/doc"), from the server's own list —
   // the run panel's instruction line reads back what the person typed.
@@ -489,7 +490,7 @@ function MessagesPageBody() {
     [conversations],
   );
   const { notifications, markAsRead } = useSharedNotifications();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   // Optional: the page renders in tests and embeds without a ToastProvider.
   const toastApi = useToastOptional();
   const applyConversationPatch = useCallback((channel: string, patch: Parameters<typeof patchConversation>[1]) => {
@@ -2050,7 +2051,7 @@ function MessagesPageBody() {
       await saveDeckRevision(doc.id, deck.spec, 'v1', identity.idToken);
       docsDomainRef.current?.updateDocumentMeta(doc.id, { channel });
       removePrivateRun(channel, cardId);
-      navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`);
+      navigate(presentationOpenPath(doc.id));
     } catch (err) {
       toast(err instanceof Error ? err.message : 'The presentation could not be saved', { type: 'error' });
     }

@@ -16,6 +16,7 @@
 // `written`. Getting this wrong would render an agenda in a slide frame.
 
 import type { DeckStepOutput, MeetingStepOutput, AgendaStepOutput } from '../../../types/pipeline';
+import { carryDevIdentity } from '../../../utils/devIdentityLink';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -77,7 +78,7 @@ export function asAgendaOutput(output: unknown): AgendaStepOutput | null {
  * Returns '' when there is none, so callers can append unconditionally.
  */
 export function asIdentitySuffix(search: string, existingQuery = false): string {
-  const as = new URLSearchParams(search).get('as');
-  if (!as) return '';
-  return `${existingQuery ? '&' : '?'}as=${encodeURIComponent(as)}`;
+  const carried = carryDevIdentity('', search);
+  if (!carried) return '';
+  return existingQuery ? `&${carried.slice(1)}` : carried;
 }

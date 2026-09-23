@@ -28,6 +28,7 @@
 // model wrote, and the person about to present it should know which they have.
 
 import { useCallback } from 'react';
+import { carryDevIdentity } from '../../utils/devIdentityLink';
 import type { DeckSpec, NewDocumentModalProps, PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import type { CreateDocumentMeta, DocumentInfo } from '../../hooks/useDocuments';
 import { fetchDeckFixture, saveDeckRevision } from './deckApi';
@@ -81,15 +82,13 @@ export function presentationSourceCandidates(
  * Where a just-created presentation opens.
  *
  * Carries the tab's `?as=` dev-identity override the way work-graph
- * drilldowns and run cards do (`workGraphDrilldownPath`, `asIdentitySuffix`):
+ * drilldowns and run cards do (`carryDevIdentity`, the one shared helper):
  * identity is per-tab sessionStorage, so the session survives without it, but
  * the URL is what a reload, a copied link or a new tab reads.
  */
 export function presentationOpenPath(documentId: string, currentSearch = ''): string {
   const params = new URLSearchParams({ type: PRESENTATION_TYPE });
-  const as = new URLSearchParams(currentSearch).get('as');
-  if (as) params.set('as', as);
-  return `/documents/${encodeURIComponent(documentId)}?${params.toString()}`;
+  return carryDevIdentity(`/documents/${encodeURIComponent(documentId)}?${params.toString()}`, currentSearch);
 }
 
 export interface CreatePresentationDeps {

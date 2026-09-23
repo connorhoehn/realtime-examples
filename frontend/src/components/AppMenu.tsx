@@ -6,7 +6,8 @@
 // composite owns open/closed state, end-alignment, dismissal, and menu
 // keyboard semantics.
 
-import { useNavigate, useLocation } from 'react-router';
+import { useLocation } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import {
   DropdownMenu,
   type DropdownMenuSection,
@@ -35,7 +36,7 @@ export function AppMenu({
   showDevTools: boolean;
   onToggleDevTools: () => void;
 }) {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const location = useLocation();
 
   // What the TABS do not already offer.

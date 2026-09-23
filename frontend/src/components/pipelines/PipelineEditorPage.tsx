@@ -21,7 +21,8 @@ import {
   useRef,
   useState,
 } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router';
+import { Navigate, useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import {
@@ -383,7 +384,7 @@ function EditorFrame({ pipelineId }: EditorFrameProps) {
   // Same catalog the page fetched; `useStepKinds` shares one in-flight promise
   // across every caller, so this is not a second request.
   const { kinds: serverKinds } = useStepKinds();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const editor = usePipelineEditor();
   const runs = usePipelineRuns();
   const { toast } = useToast();

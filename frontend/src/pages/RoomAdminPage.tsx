@@ -14,7 +14,8 @@
 // render-prop wiring. Archive dialog is described by the warning text.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import {
   Button,
   Card,
@@ -53,7 +54,7 @@ export function RoomAdminPage() {
   const people = usePeopleDirectory({ includeSelf: true });
   const nameOf = useCallback((id: string) => people.find((p) => p.userId === id)?.displayName, [people]);
   const { slug = '' } = useParams<{ slug: string }>();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
 
   const { rooms, isLoading, refetch } = useHangoutRooms({
     baseUrl: PLATFORM_API_URL,

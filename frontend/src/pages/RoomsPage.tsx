@@ -16,7 +16,7 @@ import {
   useMemo,
   useState,
 } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import {
   Button,
   Card,
@@ -69,7 +69,7 @@ export function RoomsPage() {
   // where Join falls back to the URL rather than costing the whole page.
   const hangout = useHangoutDomainOptional();
   const { idToken } = useIdentityContext();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
 
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');

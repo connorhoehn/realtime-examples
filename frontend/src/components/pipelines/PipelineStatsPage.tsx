@@ -12,7 +12,8 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { MouseEvent } from 'react';
-import { useParams, useNavigate, Navigate } from 'react-router';
+import { useParams, Navigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   BarChart,
   Button,
@@ -319,7 +320,7 @@ const MAX_RUNS_PER_PIPELINE = Number(import.meta.env.VITE_MAX_RUNS_PER_PIPELINE)
 
 export default function PipelineStatsPage() {
   const { pipelineId } = useParams<{ pipelineId: string }>();
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
 
   const [def, setDef] = useState<PipelineDefinition | null>(null);
   const [runs, setRuns] = useState<PipelineRun[]>([]);

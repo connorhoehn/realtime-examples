@@ -113,6 +113,7 @@ import { useDocumentShare, documentShareUrl } from '../../../hooks/useDocumentSh
 import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainProvider';
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
+import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
 
 /** Ids the Views tree uses. Prefixed so a document id can never collide. */
 const VIEW_ALL = 'view:all';
@@ -384,6 +385,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     .map(user => [user.metadata!.userId as string, user.metadata!.avatarUrl as string])), [roster?.presenceUsers]);
   const navigate = useNavigate();
   const location = useLocation();
+  const withIdentity = useCarryDevIdentity();
   const params = useParams<{ documentId?: string }>();
   // The explorer IS the navigation for this surface, so the shell's sidebar —
   // with its own Documents list — comes down while it is mounted, and the frame
@@ -526,7 +528,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
     if (id.startsWith('type:')) return; // a folder: the tree toggles it
     const doc = documents.find((d) => d.id === id);
     const typeParam = doc?.type ? `?type=${encodeURIComponent(doc.type)}` : '';
-    navigate(`/documents/${id}${typeParam}`);
+    navigate(withIdentity(`/documents/${id}${typeParam}`));
   };
 
   const share = useDocumentShare();
@@ -581,11 +583,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   };
 
   const openView = (id: string) => {
-    if (id === VIEW_INBOX) navigate('/documents/inbox');
-    else if (id === VIEW_NOTICES) navigate('/documents/inbox?lane=notices');
-    else if (id === VIEW_TYPES) navigate('/documents/templates');
-    else if (id === VIEW_DATA_TYPES) navigate('/documents/data-types');
-    else navigate('/documents');
+    if (id === VIEW_INBOX) navigate(withIdentity('/documents/inbox'));
+    else if (id === VIEW_NOTICES) navigate(withIdentity('/documents/inbox?lane=notices'));
+    else if (id === VIEW_TYPES) navigate(withIdentity('/documents/templates'));
+    else if (id === VIEW_DATA_TYPES) navigate(withIdentity('/documents/data-types'));
+    else navigate(withIdentity('/documents'));
   };
 
   const rail = (

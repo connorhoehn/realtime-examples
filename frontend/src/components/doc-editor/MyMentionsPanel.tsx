@@ -3,7 +3,7 @@
 // Slide-out sidebar showing the current user's @mentions and assigned tasks.
 
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
 import {
   Avatar,
   Button,
@@ -187,7 +187,7 @@ export default function MyMentionsPanel({
   onClose,
   docked = false,
 }: MyMentionsPanelProps) {
-  const navigate = useNavigate();
+  const navigate = useNavigateWithIdentity();
   const [filter, setFilter] = useState<FilterTab>('all');
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
