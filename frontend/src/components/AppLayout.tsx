@@ -772,8 +772,10 @@ function AppLayoutInner({
 
         {/* Right: user email + sign out + hamburger menu */}
         <div className="flex items-center gap-3 shrink-0">
+          {/* Below 1320px the address gives way: with the collapsed strip
+              beside the header (52px) the row no longer fits a 1280 window. */}
           {userEmail && (
-            <span className="text-sm text-text-secondary">
+            <span className="hidden text-sm text-text-secondary min-[1320px]:inline">
               {userEmail}
             </span>
           )}
