@@ -123,14 +123,13 @@ body {
 
 /* ── Paper: the authored prose surface ────────────────────────────────────
  *
- * Operator's call: "the doc body will always be white. the whole page doesn't
- * have to be night mode." Docs, Word and Confluence all render an authored
- * page as white regardless of the surrounding app chrome.
- *
- * The `--color-paper-*` family in @connorhoehn/ui-components is defined in
- * `@theme` ONLY and deliberately kept out of the `[data-theme="dark"]` block,
- * so it does not flip — the mirror image of `--color-call-chrome`. A test in
- * ui-components (src/theme/__tests__/darkTokens.test.ts) pins it there.
+ * Paper FOLLOWS THE THEME since ui-components 2.382.0 (2026-09-23 page-editor
+ * mockups): white with slate ink in light, the dark-grey sheet with light ink
+ * in dark, and white again under `@media print`. The earlier call ("the doc
+ * body will always be white") is reversed there, in the tokens, and nowhere
+ * else: this rule only ever reads `--color-paper-*`, so it followed with no
+ * change. A test in ui-components (src/theme/__tests__/darkTokens.test.ts)
+ * pins the flip — the whole family together, ink paired with surface.
  *
  * WHY THIS LIVES IN A STYLESHEET AND NOT IN A COMPONENT. The prose surface is
  * rendered by `TiptapEditor` inside @connorhoehn/realtime-modules, which this

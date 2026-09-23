@@ -506,6 +506,9 @@ export function PresentationComposerDock({
           // the slide chip and scope at the row's end, the plain themed
           // surface — the console sky only while a run is in progress.
           modeControl="menu"
+          // The strip is the mockup's set (ui-components 2.382.0): B, I,
+          // link, bulleted list, `/ commands`; the rest under `?`.
+          toolbar="compact"
           backdropTone={agent.busy ? 'auto' : 'none'}
           modeShortcuts
           modeTriggers

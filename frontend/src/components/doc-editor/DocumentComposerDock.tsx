@@ -306,6 +306,9 @@ export function DocumentComposerDock({
           // the document it edits as a chip at the row's end, and the plain
           // themed surface — the console sky only while a run is in progress.
           modeControl="menu"
+          // The strip is the mockup's set (ui-components 2.382.0): B, I,
+          // link, bulleted list, `/ commands`; the rest under `?`.
+          toolbar="compact"
           backdropTone={busy ? 'auto' : 'none'}
           references={[{ id: documentId, label: documentTitle || `Untitled ${noun}` }]}
           modeShortcuts

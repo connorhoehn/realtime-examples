@@ -1242,6 +1242,24 @@ on night 12.8:1, caret the same; tabs, kbd, hints, `/ commands` all ≥ 6.5:1.
 pre-existing, not touched. (5) The red "server could not be reached" banner showed on the page doc
 in headless runs only (transient platform restart), never in the live tab.
 
+**Follow-up (ui-components 2.383.0, host pin `a9e3a773`, 2026-09-23).** Two visual follow-ups
+against the same light/dark mockups. (a) The strip: `RichChatComposer toolbar="compact"` renders
+B, I, link, bulleted list, attach (when the host enables attachments) and the muted `/ commands`
+(when the host passes `commands`), no separators; strikethrough, code, numbered list and quote
+move under `?` → Formatting. The page, diagram and deck docks pass it; the chat column keeps the
+full strip (DM unchanged, checked). (b) Open item (3) closed: `--color-paper-*` flips in
+`[data-theme="dark"]` — sheet `#1e293b`, ink `#f1f5f9`, muted `#cbd5e1`, subtle `#94a3b8`,
+border `#334155`, hover `#293548` — the whole family together, and `@media print` puts the light
+family back so a dark-mode Print to PDF is still white. The host's `.ProseMirror` rule and the
+canvas sheet both read the tokens, so no host paint changed; `DocumentRuler`'s margins are
+`bg-workspace`. This reverses the earlier "the doc body will always be white" call;
+`darkTokens.test.ts` pins the new contract. Measured (`scratchpad/visual-audit/composer-strip`,
+read back): page dark 1640 — sheet `#1e293b` on the `#0a1120` desk, light headings, ruler text
+column the sheet's tone; strip B · I · link · • · ?; mode label 13:1, placeholder 5.6:1. Still
+open: the page dock passes no `commands` and no attachments, so the mockup's `/ commands` and
+paperclip do not appear until the host wires them; the deck's slide toolbar wraps to 58 px at
+1280 (`toolbar-single-row` FAIL, presentation only — the deck toolbar, not the dock).
+
 ## Visual audit (2026-09-23)
 
 The coordinator and every loop pass can now see the UI instead of reading about it.
