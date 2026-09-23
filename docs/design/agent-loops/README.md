@@ -904,6 +904,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     documents-list row open (`onOpenDocument`) and `onOpenHistory`/`onJumpToUser` in `App.tsx` still drop `?as=`
     (same pattern, not the create path); a blank deck's preview frame shows "This deck could not be rendered" until
     a source is cited (the warning banner above it already says why).
+55. ~~Item 54's leftovers + item 53(c)~~ — closed 2026-09-22 ~20:40. (1) **`?as=` dropped from most in-app links.**
+    One helper now: `frontend/src/utils/devIdentityLink.ts` — `carryDevIdentity(path, search)` (keeps the path's
+    query/fragment, never overrides an `as` already there, never invents one), `useCarryDevIdentity()` (router-tolerant),
+    and `useNavigateWithIdentity()` (string destinations carry it; object destinations and deltas pass through).
+    `presentationOpenPath`, `asIdentitySuffix` and `useNavigateOptional` delegate to it. Wired into the documents list
+    (`onOpenDocument`, `onOpenHistory`, `onJumpToUser`), the explorer tree and its views, the new-document open, the
+    sidebar/nav links, inbox, the chat side document, the Messages page, and every pipelines/rooms/contacts page that
+    navigated by string (20 files swapped `useNavigate` for the hook). Host `51e6b7b7`, +9 vitest cases. Live as connor:
+    list row → `/documents/827fc952-…?type=presentation&as=connor`; History → `…6cdfcbaf-…?history=1&as=connor`;
+    explorer tree → `…sprint-review?type=presentation&as=connor`; top nav → `/pipelines?as=connor`. Jump-to-user was
+    not clicked live (needs a second person present in a doc); it uses the same call. (2) **Blank deck said "could not
+    be rendered".** The string lives in ui-components `PresentationEditor`, so the fix is there: 2.360.0 (`a1bd95f8`)
+    no longer sends an uncited spec for a render (`/api/deck/preview` rejects the whole spec while any slide cites
+    nothing) and shows an `EmptyState` — "Add a source to preview this slide" on an uncited slide, "The preview waits
+    for every slide's source" on a cited one with no image; a stale error/loading from an earlier spec is not shown.
+    +2 library tests; host re-pinned in `51e6b7b7` (bytes verified, dev server restarted). Live in `audit-as-carry`:
+    the stage reads "Add a source to preview this slide". (3) **"Transcript · from 09:02" above lines 08:42–08:53.**
+    The time was the transcript node's own `startedAt` — its transcript-ready event (the seed's 09:02) — used by host
+    `panes.ts` because the platform's transcript line ("Planning sync · 08:30–09:00") didn't *lead* with the range the
+    banner looked for. Host fix, same commit: `nodeTimeRange` for transcript/meeting nodes takes the authorized span
+    wherever the line says it, else first–last spoken segment, else the node time; used by the banner, the derived pane
+    line and reference rows (a run's Sources row no longer says "from 09:02" either). +3 tests. Live as frank: the
+    Transcript pane reads "Transcript ready · Transcript · 08:30–09:00" above 08:42/08:47/08:53; no "from 09:02" on
+    the Generate-presentation pane; no console errors. No platform change needed. `npx tsc -b --force` clean;
+    3,640 frontend tests green; nothing created (no new ids). **Left open:** none from this pass.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
