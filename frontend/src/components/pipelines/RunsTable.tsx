@@ -21,7 +21,7 @@ import { formatDuration } from './utils/formatTime';
 import { statusChipVariant, errorCategoryTone } from './utils/statusColors';
 import { countTotalRetries } from './runsUtils';
 import { forceFail } from '../../api/pipelineRetry';
-import { runRefusal } from './utils/runRefusal';
+import { runRefusal } from '@connorhoehn/ui-components/pipelines';
 
 /** `CheckboxModifiers` itself isn't part of the package's public barrel —
  * only `CheckboxProps` is — so it's recovered structurally from the

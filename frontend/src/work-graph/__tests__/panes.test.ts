@@ -94,6 +94,13 @@ describe('per-kind detail panes', () => {
     expect(pane(step).banner.title).toBe('Save the new revision finished');
     const waiting = { ...agent, id: 'wait', title: 'Save the new revision', status: 'waiting' as const };
     expect(pane(waiting).subtitle).toBe('Agent · Waiting');
+    // NFR #126: with the reason on the detail, the pane says why it waits —
+    // the library's words — and the card gets the reason for its chip.
+    const atWrite = pane(waiting, { authorized: { nodeId: 'wait', pause: { reason: 'paused_at_breakpoint', step: 'write' } } });
+    expect(atWrite.subtitle).toBe('Agent · Paused at write');
+    expect(atWrite.banner.title).toBe('Save the new revision paused at write');
+    expect(atWrite.pause).toEqual({ reason: 'paused_at_breakpoint', step: 'write' });
+    expect(pane(waiting, { authorized: { nodeId: 'wait', pause: { reason: 'awaiting_approval' } } }).subtitle).toBe('Agent · Needs approval');
     // "<pipeline> · <instruction>": the pipeline runs it, so the pipeline names it.
     const edit = { ...agent, id: 'edit', title: 'Presentation edit · Make this bullet name who owns the rollback, briefly', status: 'completed' as const };
     expect(pane(edit).subtitle).toBe('Presentation edit · Shared with you');

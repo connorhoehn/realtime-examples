@@ -18,7 +18,6 @@ import {
 } from 'react';
 import { Navigate, useParams } from 'react-router';
 import { useNavigateWithIdentity } from '../../utils/devIdentityLink';
-import { refusalNotRetryableReason, runRefusal } from './utils/runRefusal';
 import {
   Banner,
   Button,
@@ -70,6 +69,8 @@ import {
   ExecutorLog,
   EventStreamProvider as ExecutorLogEventStreamProvider,
   PipelineEditorServicesProvider,
+  refusalNotRetryableReason,
+  runRefusal,
 } from '@connorhoehn/ui-components/pipelines';
 
 // ---------------------------------------------------------------------------

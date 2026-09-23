@@ -31,6 +31,7 @@ import type {
   WorkArtifactRevision,
   WorkArtifactSlide,
 } from '@connorhoehn/ui-components/graph';
+import { workPauseLabel } from '@connorhoehn/ui-components/graph';
 import type { ViewerWorkActivityDetail } from '@connorhoehn/realtime-modules/work-graph';
 import type { ViewerWorkEdge, ViewerWorkNode } from './contracts';
 import { deckHeadingSubtitle } from '../components/doc-editor/presentationDocument';
@@ -318,9 +319,12 @@ export function workActivityBanner(
       };
     }
     if (isLive(node)) {
+      // NFR #126: "Revise deck paused at write" / "… needs approval" — the
+      // library's words for why, lower-cased into the sentence.
+      const paused = workPauseLabel(node.status, authorized?.pause);
       return {
         tone: 'info',
-        title: `${agent} ${node.status === 'waiting' ? 'waiting' : 'running'}`,
+        title: `${agent} ${paused ? paused.charAt(0).toLowerCase() + paused.slice(1) : node.status === 'waiting' ? 'waiting' : 'running'}`,
         // What it is doing — not when its session started, which the reader
         // did not ask and which the design does not show here.
         ...(authorized?.summary ? { description: authorized.summary } : {}),
@@ -759,6 +763,8 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   return {
     ...(lines.length > 0 ? { lines } : {}),
     ...(badge ? { badge } : {}),
+    // Why a waiting run waits (NFR #126); the card turns it into its chip.
+    ...(authorized?.pause ? { pause: authorized.pause } : {}),
     ...(authorized?.excerpt ? { excerpt: authorized.excerpt } : {}),
     ...(authorized?.participants?.length
       ? {
@@ -778,7 +784,7 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       // only when it differs from the document title (NFR #93).
       deckHeadingSubtitle(node.title, authorized?.artifact?.heading),
       // The banner says "waiting"; the subtitle must not say "Running".
-      isProcess && isLive(node) ? (node.status === 'waiting' ? 'Waiting' : 'Running')
+      isProcess && isLive(node) ? (node.status === 'waiting' ? workPauseLabel(node.status, authorized?.pause) ?? 'Waiting' : 'Running')
         : node.status === 'error' ? 'Failed'
           : node.status === 'stopped' ? 'Stopped'
             : sharingClause(node, input.ownedByViewer),
