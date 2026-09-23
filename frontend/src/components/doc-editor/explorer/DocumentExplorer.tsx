@@ -235,7 +235,7 @@ export function documentTreeNodes(
     // Quiet until the row is hovered or focused: the version when one is
     // known (decks), else when it last changed.
     const updated = relativeAgo(doc.updatedAt);
-    const hoverMeta = revisionLabels[doc.id] ?? (updated ? `updated ${updated}` : undefined);
+    const hoverMeta = revisionLabels[doc.id] ?? (updated || undefined);
     return {
       id: doc.id,
       parentId,
@@ -709,7 +709,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const readColumnState = (key: string): ContextColumnState => {
     const v = readPref(key);
     if (v === 'open' || v === 'wide' || v === 'collapsed') return v;
-    return key === COLUMN_PREF ? 'open' : 'collapsed';
+    // Open beside a file where it fits (≥ xl leaves the page ≥ 620px); a
+    // strip below that, one click from open.
+    const wide = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(min-width: 1280px)').matches;
+    return key === COLUMN_PREF && wide ? 'open' : 'collapsed';
   };
   const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readColumnState(columnPref));
   const columnPrefRef = useRef(columnPref);
@@ -871,6 +875,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         }
         {...(aside ? { aside } : {})}
         panePadding="none"
+        // Beside at every width: the editor's composer is the window's last
+        // row, so nothing may stack below the pane (library 2.365.0).
+        asidePlacement="beside"
         railCollapsed={railCollapsed}
         onToggleRail={toggleRail}
         railLabel="the documents list"

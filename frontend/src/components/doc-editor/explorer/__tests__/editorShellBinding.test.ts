@@ -84,7 +84,7 @@ describe('documentTreeNodes row meta', () => {
       {}, {}, undefined, {}, { deck: 'v4' },
     );
     expect(nodes.find((n) => n.id === 'deck')?.hoverMeta).toBe('v4');
-    expect(nodes.find((n) => n.id === 'page')?.hoverMeta).toBe('updated 3h ago');
+    expect(nodes.find((n) => n.id === 'page')?.hoverMeta).toBe('3h ago');
     expect(nodes.every((n) => n.icon)).toBe(true);
   });
 });

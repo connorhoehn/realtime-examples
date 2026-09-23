@@ -201,9 +201,11 @@ function DeckDetails({ doc, documentId, idToken }: { doc: DocumentInfo | undefin
 export function DocumentWorkbench({ documentId, documentType, documents, activityEvents, idToken, store, onClose }: DocumentWorkbenchProps) {
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
-  const { tab, tasks } = useWorkbenchState(store);
+  const { tab, tasks, kinds } = useWorkbenchState(store);
   const doc = documents.find((d) => d.id === documentId);
-  const kind = fileKindOf(doc?.type ?? documentType);
+  const reportedKind = kinds[documentId];
+  const kind = reportedKind?.kind ?? fileKindOf(doc?.type ?? documentType);
+  const kindLabel = reportedKind?.label ?? FILE_KIND_LABELS[kind];
   const isDeck = kind === 'presentation';
 
   // A deck's revise progress arrives on its own channel whichever tab (or
@@ -241,7 +243,7 @@ export function DocumentWorkbench({ documentId, documentType, documents, activit
       content: (
         <Stack gap="none" data-testid="workbench-details">
           <DetailSection title="File" first>
-            <MetaLine size="sm" tone="secondary" items={[FILE_KIND_LABELS[kind], !isDeck ? folderLabelOf(doc) : null, doc?.status]} />
+            <MetaLine size="sm" tone="secondary" items={[kindLabel, !isDeck && folderLabelOf(doc) ? `Type: ${folderLabelOf(doc)}` : null, doc?.status]} />
           </DetailSection>
           {doc && (
             <DetailSection title="Owner">
@@ -289,7 +291,7 @@ export function DocumentWorkbench({ documentId, documentType, documents, activit
   return (
     <Workbench
       title={doc?.title || 'Untitled'}
-      subtitle={`${FILE_KIND_LABELS[kind]}${doc ? ` · updated ${relative(Date.parse(doc.updatedAt))}` : ''}`}
+      subtitle={`${kindLabel}${doc ? ` · updated ${relative(Date.parse(doc.updatedAt))}` : ''}`}
       kind={kind}
       {...(taskCard ? { task: taskCard } : {})}
       tabs={tabs}

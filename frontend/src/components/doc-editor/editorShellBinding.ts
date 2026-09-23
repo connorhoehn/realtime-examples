@@ -125,8 +125,17 @@ export interface DocumentTaskReport {
 /** A reported task as the workbench stores it: the handler is kept aside, see `stop`. */
 export type StoredDocumentTask = Omit<DocumentTaskReport, 'onStop'> & { canStop: boolean };
 
+/** What the page says the file IS once its body loads — the list record cannot tell. */
+export interface ReportedFileKind {
+  kind: FileKind;
+  /** A finer name for the Details tab — "Sectioned document (legacy)", "Excalidraw diagram". */
+  label?: string;
+}
+
 export interface WorkbenchState {
   tab: WorkbenchTabId;
+  /** documentId → what the open page reported it is. */
+  kinds: Readonly<Record<string, ReportedFileKind>>;
   /** documentId → the task a page reported for it. */
   tasks: Readonly<Record<string, StoredDocumentTask>>;
 }
@@ -138,10 +147,11 @@ export interface WorkbenchStore {
   reportTask(documentId: string, task: DocumentTaskReport | null): void;
   /** Calls the NEWEST `onStop` the page reported — never a stale closure. */
   stop(documentId: string): void;
+  reportFileKind(documentId: string, kind: ReportedFileKind | null): void;
 }
 
 export function createWorkbenchStore(initialTab: WorkbenchTabId = 'details'): WorkbenchStore {
-  let state: WorkbenchState = { tab: initialTab, tasks: {} };
+  let state: WorkbenchState = { tab: initialTab, tasks: {}, kinds: {} };
   const listeners = new Set<() => void>();
   // Handlers change identity on every render of the page that reports them;
   // keeping them out of the snapshot is what lets `sameTask` skip a no-op
@@ -180,6 +190,17 @@ export function createWorkbenchStore(initialTab: WorkbenchTabId = 'details'): Wo
     stop(documentId) {
       stopHandlers.get(documentId)?.();
     },
+    reportFileKind(documentId, kind) {
+      const current = state.kinds[documentId];
+      if (!kind) {
+        if (!current) return;
+        const { [documentId]: _gone, ...rest } = state.kinds;
+        set({ ...state, kinds: rest });
+        return;
+      }
+      if (current && current.kind === kind.kind && current.label === kind.label) return;
+      set({ ...state, kinds: { ...state.kinds, [documentId]: kind } });
+    },
   };
 }
 
@@ -192,7 +213,7 @@ function sameTask(a: StoredDocumentTask, b: StoredDocumentTask): boolean {
 
 export const WorkbenchStoreContext = createContext<WorkbenchStore | null>(null);
 
-const EMPTY_STATE: WorkbenchState = { tab: 'details', tasks: {} };
+const EMPTY_STATE: WorkbenchState = { tab: 'details', tasks: {}, kinds: {} };
 const noopSubscribe = () => () => {};
 
 /** The workbench state, re-rendering on change. A default when there is no store. */
@@ -229,6 +250,12 @@ export interface EditorShellBinding {
   openWorkbench: (tab?: WorkbenchTabId) => void;
   /** This tab's agent task on the file, or null when it ends. See `DocumentTaskReport`. */
   reportTask: (task: DocumentTaskReport | null) => void;
+  /**
+   * What the file is, once the page knows (a legacy sectioned document, an
+   * Excalidraw diagram). The list record only carries `type`, so the explorer
+   * and workbench otherwise call every non-deck a page. Idempotent.
+   */
+  reportFileKind: (kind: ReportedFileKind | null) => void;
 }
 
 export const EditorShellBindingContext = createContext<EditorShellBinding | null>(null);
@@ -385,6 +412,7 @@ export function useDocumentEditorShellBinding(
         aside?.open(WORKBENCH_PANEL_ID);
       },
       reportTask: (task) => store?.reportTask(documentId, task),
+      reportFileKind: (reported) => store?.reportFileKind(documentId, reported),
     };
   }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside]);
 }
