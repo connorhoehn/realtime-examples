@@ -95,8 +95,66 @@ describe('GatewayWorkGraphSourcePublisher', () => {
     await expect(instance.publish(event())).rejects.toBeInstanceOf(WorkGraphSourcePublishError);
     expect([...rows.keys()]).toEqual([event().eventId]);
     available = true;
-    await expect(instance.drainOnce()).resolves.toEqual({ delivered: 1, retained: 0 });
+    await expect(instance.drainOnce()).resolves.toEqual({ delivered: 1, retained: 0, dropped: 0 });
     expect(rows.size).toBe(0);
+  });
+});
+
+// A refused event (platform's WORK_GRAPH_INGESTION_DENIED) can never be
+// delivered by resending it: before this, every replica resent every refused
+// row once a second for its 24 h TTL, and 25 of them block the drain's head.
+describe('GatewayWorkGraphSourcePublisher refusals', () => {
+  function withOutbox(respond: () => Partial<Response>) {
+    const rows = new Map<string, AuthenticatedWorkEvent>();
+    const outbox: WorkGraphSourceOutbox = {
+      put: async (value) => { if (!rows.has(value.eventId)) rows.set(value.eventId, value); },
+      list: async (limit) => [...rows.values()].slice(0, limit),
+      remove: async (eventId) => { rows.delete(eventId); },
+    };
+    const errors: Array<{ message: string; fields: any }> = [];
+    const fetch = jest.fn(async () => respond() as Response) as unknown as typeof globalThis.fetch;
+    const instance = new GatewayWorkGraphSourcePublisher({
+      platformApiUrl: 'http://platform.test', serviceAuthSecret: 'shared-secret', credentialId: 'gateway-credential-1',
+      fetch, retryDelaysMs: [0, 0], sleep: async () => undefined, outbox,
+      logger: { error: (message: string, fields: any) => errors.push({ message, fields }) },
+    });
+    return { rows, instance, fetch, errors };
+  }
+  const denied = () => ({ ok: false, status: 403, json: async () => ({ error: 'WORK_GRAPH_INGESTION_DENIED', reason: 'producer-or-source-mismatch' }) });
+
+  it('drops a refused event after one attempt instead of keeping it for the drainer', async () => {
+    const t = withOutbox(denied);
+    const err = await t.instance.publish(event()).catch((e: unknown) => e) as WorkGraphSourcePublishError;
+    expect(err).toBeInstanceOf(WorkGraphSourcePublishError);
+    expect(err.refusal).toBe('producer-or-source-mismatch');
+    expect(err.attempts).toBe(1);
+    expect(t.fetch).toHaveBeenCalledTimes(1);
+    expect(t.rows.size).toBe(0);
+    expect(t.errors[0]).toMatchObject({ message: 'work graph source event refused', fields: { refusal: 'producer-or-source-mismatch', attempts: 1 } });
+  });
+
+  it('the drainer drops refused rows and keeps draining the ones behind them', async () => {
+    let refuse = true;
+    const t = withOutbox(() => (refuse ? denied() : { ok: true, status: 202 }));
+    const second = { ...event(), eventId: 'conversation:chat:room:message-2', idempotencyKey: 'conversation:chat:room:message-2' };
+    await t.instance.publish(event()).catch(() => undefined);
+    expect(t.rows.size).toBe(0);
+    // A row left by an older build (or a crash between put and deliver):
+    t.rows.set(event().eventId, event());
+    t.rows.set(second.eventId, second);
+    let calls = 0;
+    const fetchSpy = t.fetch as unknown as jest.Mock;
+    fetchSpy.mockImplementation(async () => { calls += 1; return (calls === 1 ? denied() : { ok: true, status: 202 }) as Response; });
+    refuse = false;
+    await expect(t.instance.drainOnce()).resolves.toEqual({ delivered: 1, retained: 0, dropped: 1 });
+    expect(t.rows.size).toBe(0);
+  });
+
+  it('a 403 that is not a content refusal (auth, proxy) is retained, not dropped', async () => {
+    const t = withOutbox(() => ({ ok: false, status: 403, json: async () => ({ error: 'SERVICE_AUTH_REQUIRED' }) }));
+    await t.instance.publish(event()).catch(() => undefined);
+    expect(t.rows.size).toBe(1);
+    await expect(t.instance.drainOnce()).resolves.toEqual({ delivered: 0, retained: 1, dropped: 0 });
   });
 });
 

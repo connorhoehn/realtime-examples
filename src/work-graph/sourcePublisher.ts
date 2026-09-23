@@ -31,6 +31,12 @@ export class WorkGraphSourcePublishError extends Error {
     readonly attempts: number,
     readonly status?: number,
     cause?: unknown,
+    /**
+     * Set when platform-api REFUSED the event itself (`WORK_GRAPH_INGESTION_DENIED`,
+     * e.g. `producer-or-source-mismatch`): resending the same bytes can never
+     * succeed, so the outbox row is dropped instead of retried.
+     */
+    readonly refusal?: string,
   ) {
     super(`work graph source publish failed for ${eventId} after ${attempts} attempt(s)${status ? ` (HTTP ${status})` : ''}`);
     this.name = 'WorkGraphSourcePublishError';
@@ -89,7 +95,14 @@ export class GatewayWorkGraphSourcePublisher {
   async publish(event: AuthenticatedWorkEvent): Promise<void> {
     this.validate(event);
     await this.options.outbox?.put(event);
-    await this.deliver(event);
+    try {
+      await this.deliver(event);
+    } catch (error) {
+      // A refused event is never retried: the row would be resent every drain
+      // tick by every replica, and enough of them block the partition's head.
+      if (error instanceof WorkGraphSourcePublishError && error.refusal) await this.options.outbox?.remove(event.eventId);
+      throw error;
+    }
     await this.options.outbox?.remove(event.eventId);
   }
 
@@ -97,7 +110,9 @@ export class GatewayWorkGraphSourcePublisher {
 
     let lastStatus: number | undefined;
     let lastError: unknown;
+    let refusal: string | undefined;
     const attempts = this.retryDelaysMs.length + 1;
+    let made = attempts;
     for (let attempt = 1; attempt <= attempts; attempt += 1) {
       try {
         const response = await this.fetchImpl(`${this.url}/internal/work-graph/ingest`, {
@@ -114,9 +129,15 @@ export class GatewayWorkGraphSourcePublisher {
         if (response.ok) return;
         lastStatus = response.status;
         lastError = new Error(`platform-api returned HTTP ${response.status}`);
+        made = attempt;
+        if (response.status === 400 || response.status === 403) {
+          const body = (typeof response.json === 'function' ? await response.json().catch(() => null) : null) as { error?: unknown; reason?: unknown } | null;
+          if (body?.error === 'WORK_GRAPH_INGESTION_DENIED') refusal = typeof body.reason === 'string' ? body.reason : 'denied';
+        }
         if (!retryableStatus(response.status) || attempt === attempts) break;
       } catch (error) {
         lastError = error;
+        made = attempt;
         if (attempt === attempts) break;
       }
 
@@ -130,32 +151,39 @@ export class GatewayWorkGraphSourcePublisher {
       await this.sleep(wait);
     }
 
-    const error = new WorkGraphSourcePublishError(event.eventId, attempts, lastStatus, lastError);
-    this.options.logger?.error?.('work graph source delivery exhausted', {
+    const error = new WorkGraphSourcePublishError(event.eventId, made, lastStatus, lastError, refusal);
+    this.options.logger?.error?.(refusal ? 'work graph source event refused' : 'work graph source delivery exhausted', {
       eventId: event.eventId,
-      attempts,
+      attempts: made,
       status: lastStatus,
       source: event.source,
+      ...(refusal ? { refusal } : {}),
     });
     throw error;
   }
 
-  async drainOnce(limit = 25): Promise<{ delivered: number; retained: number }> {
-    if (!this.options.outbox) return { delivered: 0, retained: 0 };
+  async drainOnce(limit = 25): Promise<{ delivered: number; retained: number; dropped: number }> {
+    if (!this.options.outbox) return { delivered: 0, retained: 0, dropped: 0 };
     const events = await this.options.outbox.list(limit);
     let delivered = 0;
     let retained = 0;
+    let dropped = 0;
     for (const event of events) {
       try {
         this.validate(event);
         await this.deliver(event);
         await this.options.outbox.remove(event.eventId);
         delivered += 1;
-      } catch {
+      } catch (error) {
+        if (error instanceof WorkGraphSourcePublishError && error.refusal) {
+          await this.options.outbox.remove(event.eventId).catch(() => undefined);
+          dropped += 1;
+          continue;
+        }
         retained += 1;
       }
     }
-    return { delivered, retained };
+    return { delivered, retained, dropped };
   }
 }
 
