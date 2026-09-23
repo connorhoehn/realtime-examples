@@ -594,8 +594,8 @@ WS4 reports one); pause (501, §3.7); Details lineage for pages ("Built from" ex
 the browser — writes the change. The browser starts the run, watches it, and then reads the revision the
 run wrote. It never applies a model's answer to its own state and saves it.
 
-Status: contract first (this section), platform implementation in `platform-api` (SHAs in "As built"
-below). WS4 switches `useDeckAgent.ts` / `useDocumentTask.ts` / `PresentationComposerDock.tsx` to it.
+Status: **live** — platform-api `504ee33` + `e937f2f`; realtime-modules **0.81.0** `f0eb054d` (hook reads the
+new fields). The host is not re-pinned. WS4 switches `useDeckAgent.ts` / `useDocumentTask.ts` / `PresentationComposerDock.tsx` to it.
 
 ### Start — `POST /api/deck/revise-run`
 
@@ -609,7 +609,7 @@ below). WS4 switches `useDeckAgent.ts` / `useDocumentTask.ts` / `PresentationCom
   sources?: Array<{ kind: 'document'|'transcript'|'recording'; id: string }>;
   requestId?: string;          // idempotency key; SEND ONE. [A-Za-z0-9][A-Za-z0-9_-]{0,63}
   baseRevisionId?: string|null;// the revision the editor is showing (null = none yet)
-  spec?: DeckSpec;             // the editor's UNSAVED spec, if it has local edits; ≤ 512 KB
+  spec?: DeckSpec;             // the editor's UNSAVED spec, if it has local edits; ≤ 128 KB (413 over)
 }
 // 202
 { runId, pipelineId: 'deck-revise', documentId, requestId, replay: boolean,
@@ -626,11 +626,11 @@ below). WS4 switches `useDeckAgent.ts` / `useDocumentTask.ts` / `PresentationCom
 
 ### The run — pipeline `deck-revise` (a `document-edit` shaped pipeline)
 
-`trigger → load ("Read the deck") → revise ("Write the edit") → write ("Save the new revision")`
+`trigger → load ("Read the deck") → propose ("Write the edit") → write ("Save the new revision")`
 
 - `load` (`deck:revise-load`): reads the presentation row; the input spec is `spec` or the head revision's
   spec; checks `baseRevisionId` is still the head; validates `slideId`/`target` against that spec.
-- `revise` (`deck:revise`): `reviseDeck()` — reads the sources, asks the model, validates. Same grounding
+- `propose` (`deck:revise`): `reviseDeck()` — reads the sources, asks the model, validates. Same grounding
   and refusal rules as `/revise` (no offline edit; an invalid answer fails the run with the reason).
 - `write` (`deck:revise-write`): renders the .pptx + slide SVGs and appends a revision **conditioned on the
   base** (`expectedHead`, commit `0c32d20`). An answer that changes nothing writes nothing.
@@ -661,6 +661,9 @@ On **`pipeline:run:deck-revise:<documentId>`** (unchanged channel; `useDeckRevis
 Every payload now also carries **`pipelineRunId`** (the real run id) besides the existing
 `{runId:'deck-revise:<documentId>', documentId, requestId, userId, scope, slideId?, target?, occurredAt}`.
 Still ids only — no instruction, summary or slide text on the wire.
+
+A run whose owning pod dies mid-edit may never send its terminal event; `useDeckReviseStatus` marks it
+stale after 60 s. Treat `stale` as "check the run": `GET /api/pipelines/deck-revise/runs/<pipelineRunId>`.
 
 On **`pipeline:run:<runId>`**: the engine's own step/run frames (`pipeline.step.started|completed|failed`,
 `pipeline.run.completed|failed`), as for every run.
@@ -802,3 +805,39 @@ Library: 2.365.0 `43d0b534`, 2.367.0 `07b37f56` (+ changelog `5b02d75e`), 2.367.
 - Coordination: at 22:41 a local ui-components build from the shared checkout (WIP `Banner action`,
   versioned 2.364.0) was copied into `frontend/node_modules` over the pinned install. I restored the
   pinned bytes. Anything unreleased needs a real release on top of `a9a4776a`.
+
+### As built — verified live (2026-09-22, frank via curl, connor on a raw gateway socket)
+
+- Run `5a68f791…`: slide-scoped "Tighten the bullets" on `audit-deck-2355` (`decisions-owners`, base `v5`).
+  202 in ~40 ms; a second POST with the same `requestId` → same `runId`, `replay:true` (and again after a
+  platform process restart). Steps load → propose → write all `completed`; `GET /api/pipelines/deck-revise/runs/5a68f791…`
+  shows them with outputs. The run wrote **v6** (`createdBy: dev-frank`, `producedBy {pipelineId, runId, requestId}`
+  on `GET /revisions`). Channel `pipeline:run:deck-revise:6cdfcbaf-…` carried exactly started → reading-sources
+  → asking-model → checking → saving → completed `{revisionId:'v6', changedSlideIds:['decisions-owners']}`, each
+  with `pipelineRunId`. 5.8 s end to end.
+- Run `c1caab64…`: `target:{field:'title'}` with stale base `v5` (head `v6`) → failed at `load` in 1.4 s, no model
+  call, event `failed {status:409, code:'revision-conflict', reason:'v6 was saved after the one this edit started from…'}`.
+- Run `ee808930…`: field-scoped title edit on `transcript`, base `v6` → **v7** ("Release risks need owners and
+  mitigations"), `completed {revisionId:'v7'}`. (A first attempt, `b097f000…`, failed honestly with 503 while
+  the model credentials were stale.)
+- Outcome events drained from the outbox to MQ: `pipeline.deck.revise.completed` ×1, `.failed` ×2.
+- Work graph (`/api/work-graph/people/dev-frank/graph?day=2026-09-23&timezone=UTC`): each run is a `run` node
+  ("Edit audit-deck-2355 · Make the title name what the transcript decided", completed) with its three step
+  nodes. Step nodes of fast runs can show a stale `waiting`/`running` — a run-persistence projection race, NFR #34.
+- Tests: platform `deckRevisePipeline.test.ts` (12, real `PipelineExecutor`: steps, revision written,
+  events + durable outcome, stale base, rebase, same-slide conflict, idempotent write, no-op edit, model refusal,
+  wrong document type), `deckReviseRun.test.ts` (4: 202 + payload + work-graph plan, requestId replay, refusals,
+  claim released on engine failure), `deckReviseRequests.test.ts` (3: cross-replica wait, in-flight, scoping).
+
+**For WS4** (`useDeckAgent.ts`): POST `/api/deck/revise-run` with a fresh `requestId`, `baseRevisionId` = the
+revision on screen, and `spec` only if there are unsaved local edits; mark `generatingSlideIds` from
+`useDeckReviseStatus(documentId).get(requestId)`; on `completed` with a `revisionId`, reload
+`/revisions/<revisionId>/spec` and make it the base (never re-save the model's answer); read `summary` and
+`warnings` from `GET /api/pipelines/deck-revise/runs/<pipelineRunId>` → `steps.write.output`; on
+`code:'revision-conflict'` offer "Reload and ask again". Undo = open the previous revision (saving it creates
+a new head), not a local spec swap.
+
+**Deferred:** page editor and Excalidraw adoption of `document-edit` (their `load/propose/write` kinds and a
+start route); per-document authorization on the revise channel (NFR #24); live progress on the MQ path (NFR #35);
+work-graph step status race (NFR #34); "create a slide" / "generate from files" as runs (they still use
+`/api/deck/fixture`, NFR #33).

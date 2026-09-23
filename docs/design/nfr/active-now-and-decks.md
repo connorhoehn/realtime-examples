@@ -277,6 +277,26 @@ poll as a safety net; one shared fleet store instead of per-component pollers; p
 listen for it; a `latestRevision` summary on the documents list response; accept or strip unknown
 fields like `subtitle` in the fixture's spec validation. **P1 · S–M each.**
 
+### 13. Composer edits run as pipelines (`deck-revise`, 2026-09-22)
+
+A composer edit of a presentation is a `deck-revise` pipeline run (`PA/deck/deckRevisePipeline.ts`,
+`PA/routes/deck.ts` `POST /api/deck/revise-run`; platform-api `504ee33`, `e937f2f`). The run, not the
+browser, writes the revision. Where each piece of state lives, and what two platform replicas do to it:
+
+| State | Lives in | With 2 platform replicas |
+| --- | --- | --- |
+| requestId → runId claim | Redis `SET NX EX 24h` (`deck-revise:request:<user>:<doc>:<requestId>`); per-process map without Redis | Shared: a retried POST on the other replica answers the same `runId` (`replay:true`); a duplicate that races the first waits ≤ 5 s for the id, then 409 `request-in-flight`. Verified live: a retry after a process restart replayed run `5a68f791`. |
+| The run and its steps | executor on the replica that took the POST; run row + step outputs in `pipeline-runs` (DDB) via run persistence | The run executes where it was triggered. `GET /api/pipelines/deck-revise/runs/:id` reads DDB, so either replica answers once persisted. A pod that dies mid-run leaves it to the existing interrupted-run resume; a resumed `write` is idempotent (below). |
+| The revision | presentation row, conditional append (`expectedHead`, `0c32d20`) | Safe: two writers on one base → one wins, the other rebases (slide/field scope, head unchanged at that part) or fails `revision-conflict`. Nothing is overwritten. |
+| Write idempotency | `producedBy {runId, requestId}` on the stored revision | A retried or resumed write step finds its own revision and returns it; no second `vN`. |
+| Per-run event emitter + failure note | process memory (`runs` map in `deckRevisePipeline.ts`) | Correct because all steps of a run execute on its owner. A run resumed on another replica makes a fresh emitter there (versions restart at 1); a terminal `failed` for a run whose owner died is not sent — the hook marks it stale after 60 s. |
+| Live progress (`pipeline.deck.revise.*`) | Redis relay → `pipeline:run:deck-revise:<doc>` | Unchanged from #24/#29: relay only, no replay on subscribe. |
+| Outcome (`completed` / `failed`) | ALSO the durable outbox → MQ (`pipeline.deck.revise.completed|failed`, declared durable in `PA/lib/event-catalog.ts`) | Outbox drainer is leader-locked, at-least-once; consumers must dedupe on `eventId` / `requestId`. Verified live: both event types drained. The gateway does not consume these (it reads MQ `pipeline-events`, which nothing on the platform publishes to — see #35). |
+| Work graph | run persistence → work-graph projection (the run + its 3 steps, "Edit <deck> · <instruction>") | Same as every run. Observed: step nodes of fast runs can stick at `waiting`/`running` though the step completed — see #34. |
+
+Timings live (frank, `audit-deck-2355`): stale-base refusal 1.4 s end to end with no model call; a
+field-scoped edit 14.5 s (model ~13 s, render + conditional save 0.75 s).
+
 ## distributed-core fit
 
 The local checkout is v0.46.1; the gateway pins `#52d1bb77` (installed 0.45.5), not the 0.41.0 in
@@ -343,3 +363,5 @@ struck through with the commit SHA.
 | 31 | Workbench Activity starts empty after every reload: the `activity:broadcast` feed is live-only in the host (`useActivityBus`, no history), though the gateway answers `getHistory`. Hydrate per-document activity (last N by `documentId`) on open, from a store every gateway replica reads, not the per-process ring | §7, §12 | P2 / S | Reload a document with prior edits: its Activity tab lists them before any new event arrives, identically on either gateway replica. |
 | 32 | A page's agent task lives only in the tab that started it: the page composer keeps the `document-agent-edit` runId in React state, so a reload, a second tab, or another person on the page shows no task strip and no workbench task card while the run is writing into the page. Add a per-document run index (`GET /api/documents/:id/runs?active=1`, or a `pipeline:document:<id>` channel the run's start/finish publish on, same relay as deck-revise) and read it with a realtime-modules hook | §4, §12 | P1 / S | Start "/run tighten the agenda" in tab A; tab B on the same page shows the strip with the same phase within 2 s, and after a reload of A the strip comes back. |
 | 33 | "Make a deck from this page" is one HTTP request chain (`/api/deck/fixture` → create row → `v1` revision) with no events: a second tab sees nothing, a reload mid-draft loses the task, and the row is created only after the model answers (up to the fixture timeout). Emit `deck:fixture:started|completed|failed {documentId, requestId}` on the Redis pipeline relay beside #24's revise events | §4, §12 | P2 / S | Draft a deck from a page in tab A; tab B's page strip reads "Drafting slides" then "Opened the deck" without polling. |
+| 34 | Work-graph step nodes of fast runs stick at `waiting`/`running`: every pipeline bus event reaches run persistence twice ~250 ms apart (seen on `pipeline:all`: two `pipeline.run.started` and two of each step event per run), and the echoed `run:started` rebuilds the run state and re-announces every step as pending after the fast `load` step already finished. Also, steps that finish before `registerTrigger` attaches the plan are never projected (the route now registers first, `e937f2f`) | §4, §11 | P1 / S | A 3-step `deck-revise` run shows all three steps `completed` in the graph; a duplicated `run:started` for a known runId is ignored. |
+| 35 | No live pipeline events on the MQ path at all: the gateway consumes MQ queue `pipeline-events` when `MESSAGE_QUEUE_URL` is set, but the platform publishes live pipeline events only to Redis (`event-redis-relay.ts`); durable `pipeline.run.*` and `pipeline.deck.revise.completed|failed` go to `platform-events` | §4 | P1 / M | With the Redis relay off, a composer edit's phases and outcome still reach the editor. |
