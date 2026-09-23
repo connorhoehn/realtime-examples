@@ -211,6 +211,7 @@ import {
     type GatewayWorkGraphIdentity,
 } from './work-graph/sourceHooks';
 import { DdbWorkGraphSourceOutbox } from './work-graph/sourceOutbox';
+import { createBackoffTick } from './work-graph/backoffTick';
 import { OutboxDrainLease, createChatTableLeaseStore } from './work-graph/outboxDrainLease';
 
 // Middleware
@@ -1064,13 +1065,15 @@ class DistributedWebSocketServer {
                     },
                 });
                 sourceHooks.attachChatService(chatService);
-                const drainTick = async () => {
+                // NFR #76: a failed tick (DynamoDB down) is logged and backs
+                // off; it never reaches the process as an unhandled rejection.
+                const drainTick = createBackoffTick('work-graph source outbox drain', async () => {
                     const wasDrainer = drainLease.isDrainer();
                     if (await drainLease.tick() && !wasDrainer) {
                         this.logger.info({ owner: drainLease.ownerId }, 'work-graph source outbox: this replica is the drainer');
                     }
                     await sourcePublisher.drainOnce();
-                };
+                }, { logger: this.logger });
                 const sourceDrain = setInterval(() => { void drainTick(); }, 1_000);
                 sourceDrain.unref?.();
                 void drainTick();
