@@ -192,6 +192,7 @@ const {
 
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
+import { createProcessErrorGuard } from './utils/process-error-guard';
 import { assertRequiredInProd } from 'distributed-core';
 import { createIdempotencyCache } from './services/idempotency-cache';
 import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
@@ -4989,15 +4990,18 @@ process.once('SIGTERM', () => shutdownManager.trigger('SIGTERM'));
 process.once('SIGINT',  () => shutdownManager.trigger('SIGINT'));
 process.once('SIGUSR2', () => shutdownManager.trigger('SIGUSR2')); // Nodemon restart
 
-process.on('uncaughtException', (error) => {
-    structuredLogger.error({ err: error }, 'Uncaught Exception');
-    shutdownManager.trigger('uncaughtException');
+// NFR #76: a failed request to a remote dependency (DynamoDB, Redis, the
+// platform) that nobody awaited is logged and the process keeps serving its
+// sockets; anything else is treated as a bug and shuts down as before.
+const processErrorGuard = createProcessErrorGuard({
+    logger: structuredLogger,
+    onFatal: (kind, err) => {
+        structuredLogger.error({ err }, kind === 'uncaughtException' ? 'Uncaught Exception' : 'Unhandled Rejection');
+        shutdownManager.trigger(kind);
+    },
 });
-
-process.on('unhandledRejection', (reason, promise) => {
-    structuredLogger.error({ reason, promise }, 'Unhandled Rejection');
-    shutdownManager.trigger('unhandledRejection');
-});
+process.on('uncaughtException', (error) => { processErrorGuard.handle('uncaughtException', error); });
+process.on('unhandledRejection', (reason) => { processErrorGuard.handle('unhandledRejection', reason); });
 
 server.start().catch((error) => {
     structuredLogger.error({ err: error }, 'Failed to start server');
