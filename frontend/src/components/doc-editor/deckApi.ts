@@ -201,6 +201,10 @@ export function reviseSourceRefs(
 }
 
 /**
+ * PREVIEW ONLY — the platform marks this route internal and deprecated
+ * (`Link: </api/deck/revise-run>; rel="successor-version"`). Composer edits
+ * go through `startDeckReviseRun`; nothing here may be applied and saved.
+ *
  * Asks the agent to change one slide (`slideId`), one part of it (`target`)
  * or the whole deck. Nothing is saved: the caller applies the returned spec
  * and Save stays the explicit step. A refusal (the model is down, or its edit
@@ -242,6 +246,140 @@ export async function reviseDeck(
     );
   }
   return await res.json() as DeckReviseResult;
+}
+
+/**
+ * A composer edit as a pipeline run — `POST /api/deck/revise-run` (REVIEW.md
+ * "Composer edits run as pipelines"). The run reads the deck, asks the model,
+ * validates, and WRITES the next revision itself (conditioned on
+ * `baseRevisionId`). The browser never applies the model's answer: it follows
+ * the run and then opens the revision the run wrote.
+ */
+export interface DeckReviseRunRequest {
+  documentId: string;
+  instruction: string;
+  slideId?: string;
+  target?: DeckReviseTarget;
+  sources?: DeckReviseSourceRef[];
+  /** Idempotency key — a retried POST with the same one answers the same run. */
+  requestId: string;
+  /** The revision the editor is showing; null when the deck has none yet. */
+  baseRevisionId: string | null;
+  /** The editor's spec when it has unsaved edits; the run edits it and writes on top of `baseRevisionId`. */
+  spec?: DeckSpec;
+}
+
+export interface DeckReviseRunStarted {
+  runId: string;
+  pipelineId: string;
+  documentId: string;
+  requestId: string;
+  /** The same `requestId` already started this run; nothing new was started. */
+  replay: boolean;
+  channels?: { document: string; run: string };
+}
+
+/** Starts the run. 202 answers at once; the edit's outcome arrives as events. */
+export async function startDeckReviseRun(
+  req: DeckReviseRunRequest,
+  idToken: string,
+  signal?: AbortSignal,
+): Promise<DeckReviseRunStarted> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/deck/revise-run`, {
+    method: 'POST',
+    headers: authorized(idToken),
+    body: JSON.stringify({
+      documentId: req.documentId,
+      instruction: req.instruction,
+      requestId: req.requestId,
+      baseRevisionId: req.baseRevisionId,
+      ...(req.slideId ? { slideId: req.slideId } : {}),
+      ...(req.target ? { target: req.target } : {}),
+      ...(req.sources?.length ? { sources: req.sources } : {}),
+      ...(req.spec ? { spec: req.spec } : {}),
+    }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) {
+    type RefusalBody = { error?: unknown; message?: unknown; reason?: unknown };
+    const body: RefusalBody | null = await res.json().then((parsed: unknown) => parsed as RefusalBody, () => null);
+    const said = typeof body?.error === 'string' && body.error ? body.error
+      : typeof body?.message === 'string' && body.message ? body.message
+        : `The agent could not start (${res.status})`;
+    throw new DeckReviseError(said, res.status, typeof body?.reason === 'string' ? body.reason : undefined, req.requestId);
+  }
+  return await res.json() as DeckReviseRunStarted;
+}
+
+/** What a finished `deck-revise` run says about itself (its `write` step's output). */
+export interface DeckReviseRunOutcome {
+  status: string;
+  revisionId?: string | null;
+  summary?: string;
+  warnings: string[];
+  changedSlideIds: string[];
+  rebasedOnto?: string;
+  error?: string;
+  code?: string;
+}
+
+/**
+ * One read of a run — `GET /api/pipelines/deck-revise/runs/<runId>` — for its
+ * summary and warnings (the events carry ids only), or to settle a run whose
+ * terminal event never arrived. Read once, never polled. The step outputs are
+ * searched rather than addressed by path: the fields are the contract, the
+ * nesting is the engine's.
+ */
+export async function fetchDeckReviseRun(
+  runId: string,
+  idToken: string,
+  signal?: AbortSignal,
+): Promise<DeckReviseRunOutcome | null> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/deck-revise/runs/${encodeURIComponent(runId)}`, {
+    headers: { authorization: `Bearer ${idToken}` },
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) return null;
+  const body = await res.json().catch(() => null) as Record<string, unknown> | null;
+  if (!body) return null;
+  return deckReviseRunOutcomeOf(body);
+}
+
+/** Pulls the contract's fields out of a run read, wherever the engine nests them. Pure. */
+export function deckReviseRunOutcomeOf(body: Record<string, unknown>): DeckReviseRunOutcome {
+  const run = (body.run && typeof body.run === 'object' ? body.run : body) as Record<string, unknown>;
+  const found: Record<string, unknown> = {};
+  const seen = new Set<unknown>();
+  const walk = (node: unknown, depth: number) => {
+    if (!node || typeof node !== 'object' || seen.has(node) || depth > 6) return;
+    seen.add(node);
+    const obj = node as Record<string, unknown>;
+    for (const key of ['revisionId', 'summary', 'warnings', 'changedSlideIds', 'rebasedOnto', 'code']) {
+      if (key in obj && !(key in found)) found[key] = obj[key];
+    }
+    for (const value of Object.values(obj)) walk(value, depth + 1);
+  };
+  walk(run.steps ?? run.outputs ?? run, 0);
+  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  const error = typeof run.error === 'string' ? run.error
+    : run.error && typeof (run.error as { message?: unknown }).message === 'string' ? (run.error as { message: string }).message : undefined;
+  return {
+    status: typeof run.status === 'string' ? run.status : 'unknown',
+    ...(found.revisionId === null ? { revisionId: null } : typeof found.revisionId === 'string' ? { revisionId: found.revisionId } : {}),
+    ...(typeof found.summary === 'string' ? { summary: found.summary } : {}),
+    warnings: strings(found.warnings),
+    changedSlideIds: strings(found.changedSlideIds),
+    ...(typeof found.rebasedOnto === 'string' ? { rebasedOnto: found.rebasedOnto } : {}),
+    ...(typeof found.code === 'string' ? { code: found.code } : {}),
+    ...(error ? { error } : {}),
+  };
+}
+
+/** The source a whole-deck draft is grounded in, as the revise route names it. */
+export function generateSourceRef(source: DeckGenerateSource): DeckReviseSourceRef {
+  return source.from.recordingId
+    ? { kind: 'recording', id: source.from.recordingId }
+    : { kind: 'document', id: source.from.documentId ?? '' };
 }
 
 /** What a whole deck can be drafted from — a grounded file the person can open. */

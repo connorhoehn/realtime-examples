@@ -24,11 +24,12 @@
 // deck. The "Deck actions" menu beside Send re-attaches the slide, narrows it
 // to one part (title, a bullet, a column, the notes — the revise route's
 // `target`), switches to "create a slide", or drafts a complete deck from a
-// grounded file through the existing `/deck` fixture path.
+// grounded file (a deck-scoped run given only that source).
 //
-// Nothing here saves. Every agent answer is applied like a keystroke and Save
-// stays the explicit step; Undo takes back the agent's last edit until the
-// spec changes again.
+// Every agent action is a pipeline run (`useDeckAgent`): the run writes the
+// next revision and the editor opens it. The dock only starts runs and says
+// what they are doing; "Open run" goes to the run itself. Undo restores the
+// revision from before the run, as a new revision.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, Button, DropdownMenu, FollowUpChips, Inline, SegmentedControl, Stack, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
@@ -81,6 +82,8 @@ export interface PresentationComposerDockProps {
   /** An agent loop attached to this document (Terminal, Stop, Open run). */
   runId?: string | null;
   onOpenRun?: (runId: string) => void;
+  /** Follows an "Open run" link. Default: a full navigation. */
+  onNavigate?: (href: string) => void;
   /** Chat mode's destination. Without it Chat is off and says why. */
   onChatSend?: (text: string, reference: DeckComposerReference | null) => void | boolean | Promise<void | boolean>;
   /** The task, when the host already reads it (to feed the workbench); else the dock reads its own. */
@@ -174,7 +177,7 @@ export function agentInstruction(message: Pick<ComposedMessage, 'text'>): string
 /** What about a task is visible — its identity for "did it change". Functions are left out. */
 export function taskSignature(task: DocumentTask | null): string {
   if (!task) return '';
-  return JSON.stringify([task.id, task.source, task.title, task.status, task.phase, task.percent, task.startedLabel, task.reason, task.slideIds, !!task.onStop, task.stopping, task.pauseUnavailableReason, task.runId]);
+  return JSON.stringify([task.id, task.source, task.title, task.status, task.phase, task.percent, task.startedLabel, task.reason, task.slideIds, !!task.onStop, task.stopping, task.pauseUnavailableReason, task.runId, task.runHref]);
 }
 
 type Notice = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; undo?: boolean };
@@ -195,6 +198,7 @@ export function PresentationComposerDock({
   documentTask,
   onTaskChange,
   runHrefOf,
+  onNavigate,
   apiBaseUrl = PLATFORM_API_URL,
   suggestions = DECK_DOCK_SUGGESTIONS,
   className,
@@ -330,8 +334,8 @@ export function PresentationComposerDock({
             setNotice(null);
             void agent.generateDeck(source).then((outcome) => {
               if (!outcome.ok) return;
-              onAgentChanged?.(outcome.result.changedSlideIds);
-              setNotice({ tone: 'success', text: outcome.result.summary, undo: true });
+              if (outcome.result.revisionId) onAgentChanged?.(outcome.result.changedSlideIds);
+              setNotice({ tone: outcome.result.revisionId ? 'success' : 'info', text: outcome.result.summary, undo: !!outcome.result.revisionId });
             });
           },
           'data-testid': `deck-action-generate-${index}`,
@@ -350,9 +354,14 @@ export function PresentationComposerDock({
       ? await agent.createSlide(instruction, effectiveReference.afterSlideId)
       : await agent.revise(instruction, scopeOfReference(effectiveReference));
     if (!outcome.ok) return false; // keep the draft; the error banner says why
-    const { summary, warnings, changedSlideIds } = outcome.result;
-    onAgentChanged?.(changedSlideIds);
-    setNotice({ tone: warnings.length ? 'warning' : 'success', text: [summary, ...warnings].filter(Boolean).join(' '), undo: true });
+    const { summary, warnings, changedSlideIds, revisionId, rebasedOnto } = outcome.result;
+    if (revisionId) onAgentChanged?.(changedSlideIds);
+    const rebased = rebasedOnto ? `Saved on top of ${rebasedOnto}, which landed while the agent worked.` : '';
+    setNotice({
+      tone: !revisionId ? 'info' : warnings.length ? 'warning' : 'success',
+      text: [summary, rebased, ...warnings].filter(Boolean).join(' '),
+      undo: !!revisionId,
+    });
     if (effectiveReference?.kind === 'new-slide') {
       // The new slide exists now; the next instruction is about it or the stage again.
       setDetached(false);
@@ -385,7 +394,9 @@ export function PresentationComposerDock({
   }, [instructableRunId, apiBaseUrl, idToken]);
 
   const undo = useCallback(() => {
-    if (agent.undo()) setNotice({ tone: 'info', text: 'Undone — the deck is back to how it was before the agent’s edit.' });
+    void agent.undo().then((done) => {
+      if (done) setNotice({ tone: 'info', text: 'Restored the revision from before the agent’s edit, saved as a new revision.' });
+    });
   }, [agent]);
 
   // ── strip ────────────────────────────────────────────────────────────────
@@ -396,7 +407,9 @@ export function PresentationComposerDock({
       {...(task.phase ? { phase: task.phase } : {})}
       {...(task.percent !== undefined ? { percent: task.percent } : {})}
       {...(task.onStop ? { onStop: task.onStop } : {})}
-      {...(task.runId && onOpenRun ? { onOpen: () => onOpenRun(task.runId!) } : {})}
+      {...(task.runHref
+        ? { onOpen: () => (onNavigate ? onNavigate(task.runHref!) : window.location.assign(task.runHref!)) }
+        : task.runId && onOpenRun ? { onOpen: () => onOpenRun(task.runId!) } : {})}
       onDismiss={() => setHiddenTaskId(task.id)}
       data-testid="presentation-task-strip"
     />

@@ -45,7 +45,7 @@ import {
   type UseDeckReviseStatusResult,
 } from '@connorhoehn/realtime-modules/client';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import type { UseDeckAgentResult, DeckAgentScope } from './useDeckAgent';
+import { deckRunHref, type UseDeckAgentResult, type DeckAgentScope } from './useDeckAgent';
 import type { DocumentTaskReport } from './editorShellBinding';
 
 export type DocumentTaskSource = 'deck-request' | 'deck-revise' | 'agent-loop';
@@ -77,8 +77,10 @@ export interface DocumentTask {
   stopping?: boolean;
   /** Present when a Pause control should be shown disabled — the server's reason it cannot. */
   pauseUnavailableReason?: string;
-  /** The loop, for "Open run". */
+  /** The run — a deck-revise pipeline run or an agent loop. */
   runId?: string;
+  /** Where "Open run" goes, when the app has a page for it. */
+  runHref?: string;
 }
 
 export interface UseDocumentTaskOptions {
@@ -179,6 +181,7 @@ export function taskOfDeckActivity(
     ...(activity.reason ? { reason: activity.reason } : {}),
     slideIds: activity.changedSlideIds ?? (activity.slideId ? [activity.slideId] : []),
     mine: false,
+    ...(activity.pipelineRunId ? { runId: activity.pipelineRunId, runHref: deckRunHref(activity.pipelineRunId) } : {}),
   };
 }
 
@@ -204,7 +207,9 @@ export function taskOfDeckAgent(
       ...(startedAgo(pending.startedAt, now) ? { startedLabel: startedAgo(pending.startedAt, now)! } : {}),
       slideIds,
       mine: true,
-      onStop: agent.cancel,
+      // No Stop: a started run has no cancel route, and "stop waiting" is not
+      // stopping. Open run is the control that is true.
+      ...(pending.runId ? { runId: pending.runId, runHref: deckRunHref(pending.runId) } : {}),
     };
   }
   if (agent.error) {
@@ -217,6 +222,7 @@ export function taskOfDeckAgent(
       reason: agent.error.message,
       slideIds: [],
       mine: true,
+      ...(agent.error.runId ? { runId: agent.error.runId, runHref: deckRunHref(agent.error.runId) } : {}),
     };
   }
   if (agent.lastResult) {
@@ -226,9 +232,11 @@ export function taskOfDeckAgent(
       source: 'deck-request',
       title: r.kind === 'create-slide' ? 'Added a slide' : r.kind === 'generate-deck' ? 'Drafted a deck' : 'Revised the deck',
       status: 'done',
-      phase: r.summary || 'Done',
+      phase: r.revisionId ? (r.summary || 'Done') : 'Nothing to change',
       slideIds: r.changedSlideIds,
       mine: true,
+      runId: r.runId,
+      runHref: deckRunHref(r.runId),
     };
   }
   return null;
@@ -288,7 +296,7 @@ export function pickDocumentTask(input: {
  */
 export function documentTaskReportOf(task: DocumentTask | null, runHrefOf?: (runId: string) => string | undefined): DocumentTaskReport | null {
   if (!task) return null;
-  const runHref = task.runId ? runHrefOf?.(task.runId) : undefined;
+  const runHref = task.runHref ?? (task.runId ? runHrefOf?.(task.runId) : undefined);
   const description = [task.reason, task.pauseUnavailableReason].filter(Boolean).join(' ');
   return {
     title: task.title,

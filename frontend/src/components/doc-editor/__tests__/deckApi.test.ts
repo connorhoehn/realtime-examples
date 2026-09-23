@@ -253,3 +253,28 @@ describe('deckGenerateSources', () => {
     ]);
   });
 });
+
+describe('revise-run', () => {
+  it('starts a run with the base revision and the spec on screen, and answers the run id', async () => {
+    const { startDeckReviseRun } = await import('../deckApi');
+    fetchMock.mockResolvedValueOnce(jsonResponse({ runId: 'run-1', pipelineId: 'deck-revise', documentId: 'd', requestId: 'r', replay: false }, { status: 202 }));
+    const started = await startDeckReviseRun({ documentId: 'd', instruction: 'x', requestId: 'r', baseRevisionId: 'v4', spec: SPEC, slideId: 's1', target: { field: 'title' } }, 'tok');
+    expect(String(fetchMock.mock.calls[0]![0])).toMatch(/\/api\/deck\/revise-run$/);
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ documentId: 'd', instruction: 'x', requestId: 'r', baseRevisionId: 'v4', slideId: 's1', target: { field: 'title' }, spec: SPEC });
+    expect(started.runId).toBe('run-1');
+  });
+
+  it('a refused start throws with the status and sentence', async () => {
+    const { startDeckReviseRun } = await import('../deckApi');
+    fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'no such presentation' }, { status: 404 }));
+    await expect(startDeckReviseRun({ documentId: 'd', instruction: 'x', requestId: 'r', baseRevisionId: null }, 'tok')).rejects.toMatchObject({ status: 404, message: 'no such presentation', requestId: 'r' });
+  });
+
+  it('reads the write step’s output wherever the engine nests it', async () => {
+    const { deckReviseRunOutcomeOf, generateSourceRef } = await import('../deckApi');
+    expect(deckReviseRunOutcomeOf({ run: { status: 'completed', steps: [{ nodeId: 'load', output: {} }, { nodeId: 'write', output: { revisionId: 'v5', summary: 'ok', warnings: ['w'], changedSlideIds: ['s1'], rebasedOnto: 'v4' } }] } }))
+      .toEqual({ status: 'completed', revisionId: 'v5', summary: 'ok', warnings: ['w'], changedSlideIds: ['s1'], rebasedOnto: 'v4' });
+    expect(deckReviseRunOutcomeOf({ status: 'failed', error: { message: 'boom' }, steps: [] })).toMatchObject({ status: 'failed', error: 'boom', warnings: [] });
+    expect(generateSourceRef({ from: { documentId: 'plan' }, title: 'P' })).toEqual({ kind: 'document', id: 'plan' });
+  });
+});

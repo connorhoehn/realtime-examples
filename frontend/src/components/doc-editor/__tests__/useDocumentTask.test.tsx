@@ -82,18 +82,19 @@ describe('deck revise → task', () => {
     expect(stale.phase).toBe('No update for a minute');
   });
 
-  it('carries the phase words and no percentage', () => {
-    const task = taskOfDeckActivity(activity({ target: { field: 'bullets', index: 1 } }), NOW, numberOf);
+  it('carries the phase words and no percentage, and links the pipeline run', () => {
+    const task = taskOfDeckActivity(activity({ target: { field: 'bullets', index: 1 }, pipelineRunId: 'run-3' }), NOW, numberOf);
+    expect(task.runHref).toBe('/pipelines/deck-revise/runs/run-3');
     expect(task).toMatchObject({ title: 'Revising slide 2 · bullet 2', status: 'running', phase: 'Writing the edit', startedLabel: 'Started 2m ago', mine: false });
     expect(task.percent).toBeUndefined();
   });
 
   it('this tab’s pending request knows what was asked before any event arrives', () => {
-    const agent = agentResult({ pending: { requestId: 'mine', kind: 'create-slide', scope: { kind: 'deck' }, startedAt: NOW, placeholderSlideId: 'generating:x' }, phaseLabel: 'Sending' });
+    const agent = agentResult({ pending: { requestId: 'mine', kind: 'create-slide', scope: { kind: 'deck' }, startedAt: NOW, placeholderSlideId: 'generating:x', runId: 'run-7' }, phaseLabel: 'Starting' });
     const task = taskOfDeckAgent(agent, NOW, numberOf)!;
-    expect(task).toMatchObject({ title: 'Adding a slide', status: 'queued', phase: 'Sending', mine: true, slideIds: ['generating:x'] });
-    task.onStop!();
-    expect(agent.cancel).toHaveBeenCalled();
+    expect(task).toMatchObject({ title: 'Adding a slide', status: 'queued', phase: 'Starting', mine: true, slideIds: ['generating:x'], runId: 'run-7', runHref: '/pipelines/deck-revise/runs/run-7' });
+    // A started run has no cancel route: no Stop that only stops watching.
+    expect(task.onStop).toBeUndefined();
   });
 
   it('a refusal becomes a failed task with the server’s words', () => {

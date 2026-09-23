@@ -39,12 +39,12 @@ const SPEC: DeckSpec = {
 };
 
 function agentResult(extra: Partial<UseDeckAgentResult> = {}): UseDeckAgentResult {
-  const ok = { ok: true as const, result: { requestId: 'r', kind: 'revise' as const, summary: 'Done it.', changedSlideIds: ['decisions'], warnings: [] } };
+  const ok = { ok: true as const, result: { requestId: 'r', runId: 'run-1', revisionId: 'v5', kind: 'revise' as const, summary: 'Done it.', changedSlideIds: ['decisions'], warnings: [] } };
   return {
     revise: vi.fn(async () => ok),
     createSlide: vi.fn(async () => ({ ...ok, result: { ...ok.result, kind: 'create-slide' as const } })),
     generateDeck: vi.fn(async () => ok),
-    cancel: vi.fn(), undo: vi.fn(() => true), canUndo: true, busy: false, pending: null, generatingSlideIds: [],
+    cancel: vi.fn(), undo: vi.fn(async () => true), canUndo: true, busy: false, pending: null, generatingSlideIds: [],
     lastResult: null, error: null, clearError: vi.fn(),
     status: { active: [], recent: [], generatingSlideIds: [], isGenerating: false, get: () => undefined },
     ...extra,
@@ -211,6 +211,13 @@ describe('the task strip', () => {
     expect(screen.queryByTestId('presentation-task-strip-percent')).toBeNull();
     fireEvent.click(screen.getByTestId('presentation-task-strip-stop'));
     expect(onStop).toHaveBeenCalled();
+  });
+
+  it('Open run follows the run’s link', () => {
+    const onNavigate = vi.fn();
+    renderDock({ onNavigate, documentTask: taskState({ task: { id: 'r', source: 'deck-request', title: 'Revising slide 2', status: 'running', phase: 'Saving the new revision', slideIds: [], mine: true, runId: 'run-1', runHref: '/pipelines/deck-revise/runs/run-1' } }) });
+    fireEvent.click(screen.getByTestId('presentation-task-strip-open'));
+    expect(onNavigate).toHaveBeenCalledWith('/pipelines/deck-revise/runs/run-1');
   });
 
   it('hands the task to the workbench only when something visible changed', () => {

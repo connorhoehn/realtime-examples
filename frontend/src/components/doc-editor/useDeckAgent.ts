@@ -1,56 +1,43 @@
 // frontend/src/components/doc-editor/useDeckAgent.ts
 //
-// The presentation editor's agent, as one hook: what the composer asks for,
-// what is in flight, what the filmstrip should mark `Generating…`, and the
-// one step of Undo.
+// The presentation editor's agent, as one hook. Every composer edit is a real
+// PIPELINE RUN (REVIEW.md "Composer edits run as pipelines"): this hook starts
+// it, follows it, and then opens the revision the run wrote. It never applies
+// a model's answer to the page and saves it.
 //
-// ## Four requests, two routes
+// ## Three requests, one route
 //
-//   revise(instruction, scope)   POST /api/deck/revise — a slide, one part of
-//                                a slide (`target`, e.g. the third bullet),
-//                                or the whole deck
-//   createSlide(instruction)     the same route, deck scope, told to add ONE
-//                                slide; a placeholder id stands in the
-//                                filmstrip until the real slide arrives
-//   generateDeck(source)         POST /api/deck/fixture — a complete deck from
-//                                a grounded file (the `/deck` path)
+//   revise(instruction, scope)   a slide, one part of a slide (`target`, e.g.
+//                                the third bullet), or the whole deck
+//   createSlide(instruction)     deck scope, told to add ONE slide; a
+//                                placeholder id stands in the filmstrip
+//   generateDeck(source)         deck scope, told to redraft the whole deck
+//                                from one grounded file (and cite only it)
 //
-// Every one of them writes NOTHING. The answer is applied through the page's
-// own setter, exactly like a keystroke, and Save stays the step that files a
-// revision.
+// All three are `POST /api/deck/revise-run` → `{ runId }` (202, idempotent by
+// the `requestId` minted here). The request carries the spec on screen and
+// the revision it came from, so the run edits what the person is looking at
+// and writes on top of that revision — or fails with `revision-conflict`
+// rather than overwriting someone's save.
 //
-// ## Real phases, not a percentage
+// ## Following the run
 //
-// Each revise carries `documentId` + a `requestId` this hook mints, so the
-// platform publishes `pipeline.deck.revise.*` on
-// `pipeline:run:deck-revise:<documentId>` and `useDeckReviseStatus` turns them
-// into Starting → Reading sources → Writing the edit → Checking the edit. The
-// phase shown for this tab's request is the one those events name; before the
-// first one arrives it says "Sending", which is true. Nothing here computes a
-// percentage — there is none to report.
-//
-// The events are a progress signal, never the outcome. They ride the Redis
-// relay only (not MQ) and can be lost across a gateway reconnect or replica
-// switch; the HTTP answer is what gets applied, and a request this tab has an
-// answer for stops counting as generating whatever the channel says. No
-// polling is added: with no events the strip simply stays on "Sending".
-//
-// ## Honest refusals
-//
-//   400  the request itself (a target that slide does not have)
-//   502  the model's edit broke the deck's rules — nothing was applied
-//   503  the model did not answer — nothing was applied
-//   409  the deck changed under the request (a hand edit, another revision
-//        opened) — the answer is NOT applied over it, because that would throw
-//        the newer edit away
-//   timeout  no answer in `timeoutMs`; the generating mark is cleared
+// `useDeckReviseStatus` on `pipeline:run:deck-revise:<documentId>` gives the
+// phases (Starting → Reading sources → Writing the edit → Checking the edit →
+// Saving the new revision) and the outcome (`revisionId`, `changedSlideIds`,
+// or `status`/`code`/`reason`). The summary and warnings are not on the wire
+// (ids only), so on completion the run is read ONCE for its write step's
+// output. The events ride the Redis relay only and can be lost across a
+// reconnect or replica switch: if no terminal event arrives by the deadline,
+// the run is read once to settle it. Nothing polls.
 //
 // ## Undo
 //
-// The spec from before the agent's last edit, for one step. Any change to the
-// spec after it (a hand edit, a revision switch) drops it: undoing then would
-// also throw away what came after. Page state only — README item 57 decided
-// an Undo that survived a reload would undo something that no longer exists.
+// Restores the revision the editor showed before the run, as a NEW revision
+// on top of the one the run wrote (the conditional save, so a revision that
+// landed since is never buried). Offered only while the run's revision is
+// still the one on screen. There is no restore pipeline yet; this is the one
+// write the browser makes, and it writes back a revision, not model output.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DeckSpec } from '@connorhoehn/ui-components/doc-editor';
@@ -63,9 +50,13 @@ import {
 import {
   DeckReviseError,
   DeckRevisionConflictError,
-  generateDeck as generateDeckRequest,
-  reviseDeck,
+  fetchDeckReviseRun,
+  fetchRevisionSpec,
+  generateSourceRef,
+  saveDeckRevision,
+  startDeckReviseRun,
   type DeckGenerateSource,
+  type DeckReviseRunOutcome,
   type DeckReviseSourceRef,
   type DeckReviseTarget,
 } from './deckApi';
@@ -78,20 +69,22 @@ export type DeckAgentScope =
 
 export type DeckAgentRequestKind = 'revise' | 'create-slide' | 'generate-deck';
 
-/** This tab's request while it is in flight. */
+/** This tab's run while it is in flight. */
 export interface DeckAgentPending {
   requestId: string;
   kind: DeckAgentRequestKind;
   scope: DeckAgentScope;
   /** ms since epoch. */
   startedAt: number;
+  /** The pipeline run, once the platform has answered the start. */
+  runId?: string;
   /** `create-slide`: the id standing in the filmstrip until the real slide arrives. */
   placeholderSlideId?: string;
   /** `generate-deck`: what it is drafted from. */
   sourceTitle?: string;
 }
 
-export type DeckAgentErrorKind = 'invalid' | 'bad-edit' | 'model-unavailable' | 'conflict' | 'timeout' | 'signed-out' | 'failed';
+export type DeckAgentErrorKind = 'invalid' | 'bad-edit' | 'model-unavailable' | 'conflict' | 'timeout' | 'signed-out' | 'not-found' | 'failed';
 
 export interface DeckAgentError {
   kind: DeckAgentErrorKind;
@@ -99,11 +92,17 @@ export interface DeckAgentError {
   message: string;
   status?: number;
   requestId?: string;
+  runId?: string;
 }
 
 export interface DeckAgentResult {
   requestId: string;
+  runId: string;
   kind: DeckAgentRequestKind;
+  /** The revision the run wrote; null when the edit changed nothing. */
+  revisionId: string | null;
+  /** The edit was re-applied on top of this newer revision. */
+  rebasedOnto?: string;
   summary: string;
   changedSlideIds: string[];
   warnings: string[];
@@ -114,13 +113,18 @@ export type DeckAgentOutcome = { ok: true; result: DeckAgentResult } | { ok: fal
 export interface UseDeckAgentOptions {
   documentId: string;
   idToken: string | null;
-  /** The spec on screen. The hook reads it at send time and compares it at answer time. */
+  /** The spec on screen — sent with the run so it edits exactly this. */
   spec: DeckSpec | null;
-  /** Applies an agent edit (or an undo) the way a keystroke would. */
-  onApplySpec: (spec: DeckSpec) => void;
+  /** The revision the editor is showing (null for a deck with none). */
+  baseRevisionId: string | null;
+  /**
+   * The run wrote (or Undo restored) this revision: reload the list and open
+   * it. The host's only job; the hook never touches the page's spec.
+   */
+  onRevisionWritten: (revisionId: string) => void;
   /** The deck's sources, as the revise route names them. */
   sources?: readonly DeckReviseSourceRef[];
-  /** Give up on an answer after this long. Default 60 s — past the server's own 45 s model timeout. */
+  /** How long to follow a run's events before reading it once to settle it. Default 120 s. */
   timeoutMs?: number;
   /** Passed through to `useDeckReviseStatus` (tests inject a fake socket). */
   status?: UseDeckReviseStatusOptions;
@@ -133,17 +137,18 @@ export interface UseDeckAgentResult {
   revise: (instruction: string, scope: DeckAgentScope) => Promise<DeckAgentOutcome>;
   createSlide: (instruction: string, afterSlideId?: string) => Promise<DeckAgentOutcome>;
   generateDeck: (source: DeckGenerateSource) => Promise<DeckAgentOutcome>;
-  /** Abandons this tab's request; its answer, if one comes, is not applied. */
+  /** Stops WAITING for this tab's run (the run itself continues; there is no cancel route). */
   cancel: () => void;
-  undo: () => boolean;
+  /** Restores the revision from before the last run, as a new revision. */
+  undo: () => Promise<boolean>;
   canUndo: boolean;
   busy: boolean;
   pending: DeckAgentPending | null;
-  /** The live events for this tab's request, once the first one arrives. */
+  /** The live events for this tab's run, once the first one arrives. */
   live?: DeckReviseActivity;
-  /** "Sending", then the platform's phase words. Undefined when idle. */
+  /** "Sending", "Starting", then the pipeline's phase words. Undefined when idle. */
   phaseLabel?: string;
-  /** Slides to mark `Generating…`: this tab's request and anyone else's on this document. */
+  /** Slides to mark `Generating…`: this tab's run and anyone else's on this document. */
   generatingSlideIds: string[];
   lastResult: DeckAgentResult | null;
   error: DeckAgentError | null;
@@ -152,7 +157,8 @@ export interface UseDeckAgentResult {
   status: UseDeckReviseStatusResult;
 }
 
-export const DECK_AGENT_TIMEOUT_MS = 60_000;
+/** Past the run's worst case: two model attempts (45 s each) plus the render and write. */
+export const DECK_AGENT_TIMEOUT_MS = 120_000;
 
 /** Placeholder ids never collide with a real slide id (those are `SLIDE_ID_PATTERN`, no colon). */
 export const PLACEHOLDER_SLIDE_PREFIX = 'generating:';
@@ -161,80 +167,107 @@ export function isPlaceholderSlideId(id: string): boolean {
   return id.startsWith(PLACEHOLDER_SLIDE_PREFIX);
 }
 
+/** Where a deck-revise run is inspected in the app. */
+export function deckRunHref(runId: string): string {
+  return `/pipelines/deck-revise/runs/${encodeURIComponent(runId)}`;
+}
+
 function defaultRequestId(): string {
   const c = (globalThis as { crypto?: { randomUUID?: () => string } }).crypto;
   if (c?.randomUUID) return c.randomUUID();
   return `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** The instruction a "create a slide" request sends. The server has no separate route for it. */
+/** The instruction a "create a slide" run sends. The pipeline has no separate kind for it. */
 export function createSlideInstruction(instruction: string, afterSlideNumber?: number): string {
   const where = afterSlideNumber ? ` Place it directly after slide ${afterSlideNumber}.` : ' Place it where it fits the story.';
   return `Add exactly one new slide — ${instruction.trim().replace(/[.!\s]+$/, '')}.${where} Leave every other slide unchanged.`;
 }
 
+/** The instruction a "draft a complete deck" run sends; the run is given only that source. */
+export function generateDeckInstruction(sourceTitle: string): string {
+  return `Redraft this whole deck from "${sourceTitle}" alone: replace the slides with a complete, grounded deck built from that material, citing only it. Keep the deck's title.`;
+}
+
 /** A refusal, classified by what the person can do about it. */
-export function deckAgentErrorOf(err: unknown, timeoutMs = DECK_AGENT_TIMEOUT_MS): DeckAgentError {
+export function deckAgentErrorOf(err: unknown): DeckAgentError {
   if (err instanceof DeckRevisionConflictError) return { kind: 'conflict', status: 409, message: err.message };
   if (err instanceof DeckReviseError) {
-    const kind: DeckAgentErrorKind = err.status === 400 ? 'invalid'
-      : err.status === 502 ? 'bad-edit'
-        : err.status === 503 ? 'model-unavailable'
-          : err.status === 409 ? 'conflict'
-            : 'failed';
-    const lead = kind === 'bad-edit' ? 'The agent’s edit broke the deck’s rules, so nothing was applied. '
-      : kind === 'model-unavailable' ? 'The agent did not answer, so nothing was changed. '
-        : '';
-    return { kind, status: err.status, message: `${lead}${err.message}`, ...(err.requestId ? { requestId: err.requestId } : {}) };
-  }
-  if (err instanceof DOMException && err.name === 'TimeoutError') {
-    return { kind: 'timeout', message: `The agent did not answer within ${Math.round(timeoutMs / 1000)} seconds, so nothing was changed.` };
+    return {
+      ...deckAgentErrorFromStatus(err.status, err.message),
+      ...(err.requestId ? { requestId: err.requestId } : {}),
+    };
   }
   return { kind: 'failed', message: err instanceof Error && err.message ? err.message : 'The agent could not change the deck.' };
 }
 
-/** The conflict a late answer meets when the deck moved underneath it. */
-export const DECK_CHANGED_WHILE_WORKING = 'The deck changed while the agent was working, so its edit was not applied — nothing you did was lost. Ask again to edit the deck as it is now.';
+/** A failed run or a refused start, by HTTP status (and the run's `code`). */
+export function deckAgentErrorFromStatus(status: number | undefined, reason: string, code?: string): DeckAgentError {
+  if (code === 'revision-conflict' || status === 409) {
+    return { kind: 'conflict', status: 409, message: `${reason || 'A newer revision landed first.'} Nothing was saved — ask again on the newest revision.` };
+  }
+  const kind: DeckAgentErrorKind = status === 400 ? 'invalid'
+    : status === 404 ? 'not-found'
+      : status === 502 ? 'bad-edit'
+        : status === 503 ? 'model-unavailable'
+          : 'failed';
+  const lead = kind === 'bad-edit' ? 'The agent’s edit broke the deck’s rules, so nothing was saved. '
+    : kind === 'model-unavailable' ? 'The agent is not available, so nothing was changed. '
+      : '';
+  return { kind, ...(status !== undefined ? { status } : {}), message: `${lead}${reason || 'The agent could not change the deck.'}` };
+}
+
+/** The message a late revision meets when the person edited in the meantime. */
+export const DECK_CHANGED_WHILE_WORKING = 'The agent saved its edit as a new revision, but you changed the deck while it worked — your edits are still on screen. Open the new revision from the tabs to compare.';
+
+type Settled = { phase: 'completed'; activity?: DeckReviseActivity; read?: DeckReviseRunOutcome | null }
+  | { phase: 'failed'; activity?: DeckReviseActivity; read?: DeckReviseRunOutcome | null }
+  | { phase: 'timeout' };
 
 export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
-  const { documentId, idToken, spec, onApplySpec } = opts;
+  const { documentId, idToken, spec, baseRevisionId } = opts;
   const timeoutMs = opts.timeoutMs ?? DECK_AGENT_TIMEOUT_MS;
   const status = useDeckReviseStatus(documentId, opts.status ?? {});
 
   const [pending, setPending] = useState<DeckAgentPending | null>(null);
   const [error, setError] = useState<DeckAgentError | null>(null);
   const [lastResult, setLastResult] = useState<DeckAgentResult | null>(null);
-  const [undoState, setUndoState] = useState<{ before: DeckSpec; applied: DeckSpec } | null>(null);
+  const [undoState, setUndoState] = useState<{ before: string | null; written: string } | null>(null);
+  // Requests this tab has settled. A lost terminal frame must not leave the
+  // slide "generating" here until the 60 s stale mark.
+  const [settledIds, setSettledIds] = useState<ReadonlySet<string>>(() => new Set());
 
   const specRef = useRef(spec);
   specRef.current = spec;
-  const applyRef = useRef(onApplySpec);
-  applyRef.current = onApplySpec;
+  const baseRef = useRef(baseRevisionId);
+  baseRef.current = baseRevisionId;
+  const writtenRef = useRef(opts.onRevisionWritten);
+  writtenRef.current = opts.onRevisionWritten;
   const sourcesRef = useRef(opts.sources);
   sourcesRef.current = opts.sources;
   const nowRef = useRef(opts.now ?? Date.now);
   nowRef.current = opts.now ?? Date.now;
   const idRef = useRef(opts.newRequestId ?? defaultRequestId);
   idRef.current = opts.newRequestId ?? defaultRequestId;
-  const inFlight = useRef<{ requestId: string; controller: AbortController; timer: ReturnType<typeof setTimeout> } | null>(null);
-  // Requests this tab has an HTTP answer for. The answer is authoritative: if
-  // the `completed` frame was lost (a reconnect, a replica switch, a
-  // deployment with no Redis relay), the live status would keep the slide
-  // "generating" until it goes stale 60 s later. This tab knows better.
-  const [settledIds, setSettledIds] = useState<ReadonlySet<string>>(() => new Set());
+  const inFlight = useRef<{ requestId: string; resolve: (s: Settled) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+  // A terminal event for the run this tab is waiting on settles it.
+  const watched = inFlight.current ? status.get(inFlight.current.requestId) : undefined;
+  useEffect(() => {
+    const current = inFlight.current;
+    if (!current || !watched || watched.requestId !== current.requestId) return;
+    if (watched.phase === 'completed' || watched.phase === 'failed') current.resolve({ phase: watched.phase, activity: watched });
+  }, [watched]);
 
   useEffect(() => () => {
     const current = inFlight.current;
-    if (current) { clearTimeout(current.timer); current.controller.abort(); }
+    if (current) clearTimeout(current.timer);
+    inFlight.current = null;
   }, []);
 
-  /**
-   * One request: mark it pending, run it with a deadline, apply the answer
-   * only if the spec on screen is still the one it was asked about.
-   */
   const run = useCallback(async (
-    meta: Omit<DeckAgentPending, 'requestId' | 'startedAt'>,
-    call: (base: DeckSpec, requestId: string, token: string, signal: AbortSignal) => Promise<{ spec: DeckSpec; summary: string; changedSlideIds: string[]; warnings: string[]; requestId?: string }>,
+    meta: Omit<DeckAgentPending, 'requestId' | 'startedAt' | 'runId'>,
+    body: { instruction: string; slideId?: string; target?: DeckReviseTarget; sources?: DeckReviseSourceRef[] },
   ): Promise<DeckAgentOutcome> => {
     const fail = (e: DeckAgentError): DeckAgentOutcome => { setError(e); return { ok: false, error: e }; };
     if (!idToken) return fail({ kind: 'signed-out', message: 'Sign in to ask the agent.' });
@@ -243,114 +276,150 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     if (inFlight.current) return fail({ kind: 'failed', message: 'The agent is still working on the last request.' });
 
     const requestId = idRef.current();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new DOMException('timed out', 'TimeoutError')), timeoutMs);
-    inFlight.current = { requestId, controller, timer };
+    const baseRevision = baseRef.current;
+    let resolveSettled!: (s: Settled) => void;
+    const settledP = new Promise<Settled>((resolve) => { resolveSettled = resolve; });
+    const timer = setTimeout(() => resolveSettled({ phase: 'timeout' }), timeoutMs);
+    inFlight.current = { requestId, resolve: resolveSettled, timer };
     setError(null);
     setPending({ ...meta, requestId, startedAt: nowRef.current() });
 
-    const settle = () => {
+    const finish = () => {
       clearTimeout(timer);
       setSettledIds((prev) => new Set(prev).add(requestId));
       if (inFlight.current?.requestId === requestId) inFlight.current = null;
       setPending((current) => (current?.requestId === requestId ? null : current));
     };
 
+    let runId: string;
     try {
-      const answer = await call(base, requestId, idToken, controller.signal);
-      const abandoned = inFlight.current?.requestId !== requestId;
-      settle();
-      if (abandoned) return { ok: false, error: { kind: 'failed', message: 'Cancelled.' } };
-      if (specRef.current !== base) {
-        return fail({ kind: 'conflict', status: 409, message: DECK_CHANGED_WHILE_WORKING, requestId });
-      }
-      applyRef.current(answer.spec);
-      setUndoState({ before: base, applied: answer.spec });
-      const result: DeckAgentResult = {
-        requestId: answer.requestId ?? requestId,
-        kind: meta.kind,
-        summary: answer.summary,
-        changedSlideIds: answer.changedSlideIds,
-        warnings: answer.warnings,
-      };
-      setLastResult(result);
-      return { ok: true, result };
+      const started = await startDeckReviseRun({
+        documentId,
+        instruction: body.instruction,
+        requestId,
+        baseRevisionId: baseRevision,
+        spec: base,
+        ...(body.slideId ? { slideId: body.slideId } : {}),
+        ...(body.target ? { target: body.target } : {}),
+        sources: body.sources ?? [...(sourcesRef.current ?? [])],
+      }, idToken);
+      runId = started.runId;
     } catch (err) {
-      const abandoned = inFlight.current?.requestId !== requestId;
-      const reason = controller.signal.aborted ? controller.signal.reason : undefined;
-      settle();
-      if (abandoned) return { ok: false, error: { kind: 'failed', message: 'Cancelled.' } };
-      const timedOut = reason instanceof DOMException && reason.name === 'TimeoutError';
-      return fail(deckAgentErrorOf(timedOut ? reason : err, timeoutMs));
+      finish();
+      return fail(deckAgentErrorOf(err));
     }
-  }, [idToken, timeoutMs]);
+    if (inFlight.current?.requestId !== requestId) return { ok: false, error: { kind: 'failed', message: 'Stopped waiting.' } };
+    setPending((current) => (current?.requestId === requestId ? { ...current, runId } : current));
+
+    let settled = await settledP;
+    if (inFlight.current?.requestId !== requestId) {
+      finish();
+      return { ok: false, error: { kind: 'failed', message: 'Stopped waiting.', runId } };
+    }
+    // The run's own read: the summary for a completed run, the outcome for one
+    // whose terminal event never arrived. Once, not polled.
+    const read = await fetchDeckReviseRun(runId, idToken).catch(() => null);
+    if (settled.phase === 'timeout') {
+      const s = read?.status;
+      settled = s === 'completed' || s === 'succeeded' ? { phase: 'completed', read }
+        : s === 'failed' || s === 'cancelled' ? { phase: 'failed', read }
+          : { phase: 'timeout' };
+    } else {
+      settled = { ...settled, read };
+    }
+    finish();
+
+    if (settled.phase === 'timeout') {
+      return fail({ kind: 'timeout', runId, requestId, message: `The run has not finished after ${Math.round(timeoutMs / 1000)} seconds. It is still going — Open run to follow it; the new revision appears in the tabs when it lands.` });
+    }
+    if (settled.phase === 'failed') {
+      const a = settled.activity;
+      return fail({
+        ...deckAgentErrorFromStatus(a?.status, a?.reason ?? settled.read?.error ?? '', a?.code ?? settled.read?.code),
+        runId,
+        requestId,
+      });
+    }
+
+    const a = settled.activity;
+    const revisionId = a?.revisionId !== undefined ? a.revisionId : (settled.read?.revisionId ?? null);
+    const result: DeckAgentResult = {
+      requestId,
+      runId,
+      kind: meta.kind,
+      revisionId: revisionId ?? null,
+      ...(a?.rebasedOnto ?? settled.read?.rebasedOnto ? { rebasedOnto: (a?.rebasedOnto ?? settled.read?.rebasedOnto)! } : {}),
+      summary: settled.read?.summary ?? (revisionId ? 'The agent saved its edit as a new revision.' : 'The agent found nothing to change, so nothing was saved.'),
+      changedSlideIds: a?.changedSlideIds ?? settled.read?.changedSlideIds ?? [],
+      warnings: settled.read?.warnings ?? [],
+    };
+    setLastResult(result);
+    if (!result.revisionId) return { ok: true, result };
+    if (specRef.current !== base) {
+      // The person typed while the run worked. Opening the run's revision now
+      // would replace what they typed; the revision is safe in the tabs.
+      setUndoState(null);
+      return fail({ kind: 'conflict', status: 409, message: DECK_CHANGED_WHILE_WORKING, requestId, runId });
+    }
+    setUndoState({ before: baseRevision, written: result.revisionId });
+    writtenRef.current(result.revisionId);
+    return { ok: true, result };
+  }, [idToken, timeoutMs, documentId]);
 
   const revise = useCallback((instruction: string, scope: DeckAgentScope) => run(
     { kind: 'revise', scope },
-    async (base, requestId, token, signal) => reviseDeck(base, instruction, {
+    {
+      instruction,
       ...(scope.kind !== 'deck' ? { slideId: scope.slideId } : {}),
       ...(scope.kind === 'element' ? { target: scope.target } : {}),
-      sources: [...(sourcesRef.current ?? [])],
-      documentId,
-      requestId,
-    }, token, signal),
-  ), [run, documentId]);
+    },
+  ), [run]);
 
   const createSlide = useCallback((instruction: string, afterSlideId?: string) => {
     const base = specRef.current;
     const after = afterSlideId ? (base?.slides.findIndex((slide) => slide.id === afterSlideId) ?? -1) + 1 : 0;
     return run(
       { kind: 'create-slide', scope: { kind: 'deck' }, placeholderSlideId: `${PLACEHOLDER_SLIDE_PREFIX}${nowRef.current().toString(36)}` },
-      async (spec, requestId, token, signal) => reviseDeck(spec, createSlideInstruction(instruction, after || undefined), {
-        sources: [...(sourcesRef.current ?? [])],
-        documentId,
-        requestId,
-      }, token, signal),
+      { instruction: createSlideInstruction(instruction, after || undefined) },
     );
-  }, [run, documentId]);
+  }, [run]);
 
   const generateDeck = useCallback((source: DeckGenerateSource) => run(
     { kind: 'generate-deck', scope: { kind: 'deck' }, sourceTitle: source.title },
-    async (base, requestId, token, signal) => {
-      const drafted = await generateDeckRequest(source, token, { title: base.title, signal });
-      // The deck keeps its own name; the draft supplies the slides.
-      const next: DeckSpec = { ...drafted.spec, title: base.title };
-      const fallback = drafted.source === 'fixture';
-      return {
-        spec: next,
-        requestId,
-        summary: fallback
-          ? `The model did not draft this${drafted.reason ? ` (${drafted.reason})` : ''}; it is the outline built from ${source.title} without it. Review before saving.`
-          : `Drafted ${next.slides.length} slides from ${source.title}.`,
-        changedSlideIds: next.slides.map((slide) => slide.id),
-        warnings: [],
-      };
-    },
+    { instruction: generateDeckInstruction(source.title), sources: [generateSourceRef(source)] },
   ), [run]);
 
   const cancel = useCallback(() => {
     const current = inFlight.current;
     if (!current) return;
     clearTimeout(current.timer);
-    current.controller.abort();
     inFlight.current = null;
     setPending(null);
   }, []);
 
-  const canUndo = !!undoState && spec === undoState.applied;
-  const undo = useCallback(() => {
-    if (!undoState || specRef.current !== undoState.applied) return false;
-    applyRef.current(undoState.before);
-    setUndoState(null);
-    return true;
-  }, [undoState]);
+  const canUndo = !!undoState && undoState.before !== null && baseRevisionId === undoState.written && !pending;
+  const undo = useCallback(async () => {
+    if (!undoState || undoState.before === null || !idToken || baseRef.current !== undoState.written) return false;
+    try {
+      const before = await fetchRevisionSpec(documentId, undoState.before, idToken);
+      if (!before) {
+        setError({ kind: 'failed', message: 'The revision from before the agent’s edit cannot be reopened, so it was not restored.' });
+        return false;
+      }
+      const saved = await saveDeckRevision(documentId, before, undefined, idToken, undoState.written);
+      setUndoState(null);
+      writtenRef.current(saved.id);
+      return true;
+    } catch (err) {
+      setError(deckAgentErrorOf(err));
+      return false;
+    }
+  }, [undoState, idToken, documentId]);
 
   const clearError = useCallback(() => setError(null), []);
 
   const live = pending ? status.get(pending.requestId) : undefined;
-  const phaseLabel = pending
-    ? pending.kind === 'generate-deck' ? 'Drafting slides' : (live?.label ?? 'Sending')
-    : undefined;
+  const phaseLabel = pending ? (live?.label ?? (pending.runId ? 'Starting' : 'Sending')) : undefined;
 
   const generatingSlideIds = useMemo(() => {
     const ids = new Set<string>();
@@ -362,8 +431,6 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     return [...ids];
   }, [status.active, settledIds, pending]);
 
-  // Memoized so a consumer's effect keyed on the agent (or on a task derived
-  // from it) runs when something changed, not on every render.
   return useMemo(() => ({
     revise,
     createSlide,
