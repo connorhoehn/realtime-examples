@@ -7,7 +7,8 @@
 //
 // ## Where each part comes from (all live, none polled)
 //
-//   task       a page's own report through the binding's `reportTask` (WS4),
+//   task       (none while a run-draft run is live — the Run draft pane
+//              shows that one) a page's own report through the binding's `reportTask` (WS4),
 //              else — for a deck — `useDeckReviseStatus`, the
 //              `pipeline:run:deck-revise:<id>` frames the platform publishes on
 //              the Redis relay while ANY tab revises this deck. Phase only: the
@@ -63,6 +64,7 @@ import {
   type WorkbenchTabId,
 } from '../editorShellBinding';
 import { activityForDocument } from './activityForDocument';
+import { useRunDraftLiveRun } from './RunDraftPane';
 
 export interface DocumentWorkbenchProps {
   documentId: string;
@@ -213,7 +215,11 @@ export function DocumentWorkbench({ documentId, documentType, documents, activit
   // person) asked; a page has no run source of its own yet.
   const revise = useDeckReviseStatus(isDeck ? documentId : null);
   const reported = tasks[documentId];
-  const task = reported ?? taskFromDeckRevise(revise.active[0] ?? revise.latest);
+  // A run dispatched from this document's run draft is shown, live, in the
+  // Run draft pane (with Stop and Open run). While it runs, that is the one
+  // task card: the workbench does not draw a second.
+  const draftRun = useRunDraftLiveRun(documentId);
+  const task = draftRun ? null : (reported ?? taskFromDeckRevise(revise.active[0] ?? revise.latest));
 
   const titles = useMemo(
     () => Object.fromEntries(documents.map((d) => [d.id, d.title])) as Record<string, string>,

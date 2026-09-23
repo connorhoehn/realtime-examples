@@ -8,6 +8,7 @@
 
 import type { ReactNode } from 'react';
 import { ActivityIcon, CommentIcon, FileKindMark, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
+import type { RunDraftPhase } from '@connorhoehn/realtime-modules/client/documents';
 import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';
 
 export interface WorkbenchEntriesInput {
@@ -15,14 +16,19 @@ export interface WorkbenchEntriesInput {
   task?: StoredDocumentTask | undefined;
   /** Open comment threads the page reported. */
   openComments?: number | undefined;
+  /**
+   * A draft run on this document is live in the Run draft pane. The task
+   * then reads there, so the workbench does not show a second one.
+   */
+  runDraftLive?: boolean | undefined;
 }
 
 /** Task statuses that still want someone's eye: not finished, not stopped. */
 const TASK_LIVE = new Set<StoredDocumentTask['status']>(['queued', 'running', 'paused', 'awaiting']);
 
-export function workbenchEntries({ kind, task, openComments }: WorkbenchEntriesInput): ContextColumnEntry[] {
+export function workbenchEntries({ kind, task, openComments, runDraftLive }: WorkbenchEntriesInput): ContextColumnEntry[] {
   const entries: ContextColumnEntry[] = [];
-  if (task) {
+  if (task && !runDraftLive) {
     entries.push({
       id: 'task',
       label: task.status === 'failed' ? `Agent task failed: ${task.title}` : `Agent task: ${task.title}`,
@@ -53,4 +59,29 @@ export function workbenchTabForEntry(entryId: string): WorkbenchTabId {
   if (entryId === 'comments') return 'comments';
   if (entryId === 'task') return 'activity';
   return 'details';
+}
+
+export interface RunDraftEntryInput {
+  /** `useRunDraft`'s phase for the document's current draft. */
+  phase: RunDraftPhase;
+  /** The dispatched run is still going (or its status is not known yet). */
+  runLive: boolean;
+}
+
+/**
+ * The Run draft pane's icon on the folded strip: badged while something waits
+ * on someone — a saved draft nobody has dispatched, a dispatch in flight or
+ * unconfirmed, a live run. A finished run, or no draft, carries no badge.
+ */
+export function runDraftEntry({ phase, runLive }: RunDraftEntryInput): { label: string; icon: ReactNode; badge?: number } {
+  const label = phase === 'draft' ? 'Run draft: not dispatched'
+    : phase === 'dispatching' || phase === 'unconfirmed' ? 'Run draft: dispatching'
+      : phase === 'dispatched' ? (runLive ? 'Run draft: running' : 'Run draft: finished')
+        : 'Run draft';
+  const badged = phase === 'draft' || phase === 'dispatching' || phase === 'unconfirmed' || (phase === 'dispatched' && runLive);
+  return {
+    label,
+    icon: <FileKindMark kind="workflow" size="sm" /> as ReactNode,
+    ...(badged ? { badge: 1 } : {}),
+  };
 }
