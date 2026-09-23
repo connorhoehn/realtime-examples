@@ -28,6 +28,18 @@ describe('work graph API client', () => {
     expect(url).not.toContain('windowStart');
   });
 
+  it('stops a run at its own cancel route, authenticated, with the retry key when given', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue(response({ runId: 'r 1', status: 'cancelled' }));
+    const api = createWorkGraphApiClient({ baseUrl: 'https://platform.test/', getAccessToken: () => 'jwt-token', fetchImpl });
+    await api.cancelRun('r 1', 'stop-r 1');
+    const [url, init] = fetchImpl.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('https://platform.test/api/pipelines/r%201/cancel');
+    expect(init.method).toBe('POST');
+    expect(new Headers(init.headers).get('Authorization')).toBe('Bearer jwt-token');
+    expect(new Headers(init.headers).get('Idempotency-Key')).toBe('stop-r 1');
+    expect(new Headers(init.headers).get('Content-Type')).toBe('application/json');
+  });
+
   it('asks one transcript and reports a null answer as a real result', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(response({ answer: 'Before noon.', grounding: 'transcript-extract', citations: [{ segmentId: 's1', at: '2026-09-21T12:42:00.000Z', speaker: 'Connor', text: 'Before noon.' }] }))

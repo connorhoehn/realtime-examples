@@ -99,6 +99,7 @@ export interface WorkActivityDataInput {
   previewFor?(handle: string | undefined, alt: string): ReactNode;
   /** Opens a node through the host's authorized action exchange. */
   onOpenNode?(nodeId: string): void;
+  onStopRun?(nodeId: string): void;
   /** Opens one revision of an artifact at full size, through the same exchange. */
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
   /** Opens the recording a transcript came from, with a question drafted. */
@@ -670,6 +671,7 @@ function v2Data(
         ...(source ? { authorized: source } : {}),
         ...(input.askTranscript ? { askTranscript: input.askTranscript } : {}),
         ...(input.onOpenNode ? { onOpenNode: input.onOpenNode } : {}),
+        ...(input.onStopRun ? { onStopRun: input.onStopRun } : {}),
         ...(input.onAskTranscript ? { onAskTranscript: input.onAskTranscript } : {}),
         reversedEdgeIds: reversedIds,
         foldedNodeIds: foldedIds,

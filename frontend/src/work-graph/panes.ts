@@ -442,6 +442,8 @@ export interface WorkActivityPaneInput {
   detailOf?(nodeId: string): AuthorizedPaneDetail | undefined;
   /** Opens a node through the host's authorized action exchange. */
   onOpenNode?(nodeId: string): void;
+  /** Stops a live run through the same exchange (the run's own cancel route). */
+  onStopRun?(nodeId: string): void;
   /** Opens one revision of an artifact at full size, through the same exchange. */
   onOpenPreview?(nodeId: string, revisionId: string, anchorId?: string): void;
   /**
@@ -613,6 +615,13 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
     if (node.capabilities.includes('view-run') && input.onOpenNode) {
       const open = input.onOpenNode;
       actions.push({ id: 'inspect-run', label: 'Open run', onSelect: () => open(node.id) });
+    }
+    // A run still going can be stopped from here: the same capability that
+    // lets the viewer look at it names the run's route, and the cancel goes
+    // to that route — whichever replica holds the run applies it (NFR #120).
+    if (isRunNode(node) && isLive(node) && node.capabilities.includes('view-run') && input.onStopRun) {
+      const stop = input.onStopRun;
+      actions.push({ id: 'stop-run', label: 'Stop run', onSelect: () => stop(node.id) });
     }
   }
 

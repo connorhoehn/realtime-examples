@@ -454,6 +454,27 @@ describe('the pane a run opens', () => {
     ]);
   });
 
+  it('offers Stop run on a live run the viewer may look at, through the same exchange as Open run — never on a finished one or without the capability', () => {
+    const onOpenNode = vi.fn();
+    const onStopRun = vi.fn();
+    const live = runPane(running, { onOpenNode, onStopRun }).actions ?? [];
+    expect(live.map((action) => action.id)).toEqual(['inspect-available', 'inspect-run', 'stop-run']);
+    expect(live[2].label).toBe('Stop run');
+    live[2].onSelect?.();
+    expect(onStopRun).toHaveBeenCalledWith('run');
+    expect(onOpenNode).not.toHaveBeenCalled();
+    const waiting = runPane({ ...running, status: 'waiting' }, { onOpenNode, onStopRun }).actions ?? [];
+    expect(waiting.map((action) => action.id)).toContain('stop-run');
+    const ended = runPane(failed, { onOpenNode, onStopRun }).actions ?? [];
+    expect(ended.map((action) => action.id)).not.toContain('stop-run');
+    const stopped = runPane({ ...running, endedAt: '2026-09-21T13:20:00.000Z' }, { onOpenNode, onStopRun }).actions ?? [];
+    expect(stopped.map((action) => action.id)).not.toContain('stop-run');
+    const unauthorized = runPane({ ...running, capabilities: [] }, { onOpenNode, onStopRun }).actions ?? [];
+    expect(unauthorized.map((action) => action.id)).not.toContain('stop-run');
+    const noHandler = runPane(running, { onOpenNode }).actions ?? [];
+    expect(noHandler.map((action) => action.id)).not.toContain('stop-run');
+  });
+
   it('offers Open run on every run the viewer may look at — a finished edit too, not only a failure', async () => {
     const onOpenNode = vi.fn();
     const withCapability = runPane(failed, { onOpenNode }).actions ?? [];

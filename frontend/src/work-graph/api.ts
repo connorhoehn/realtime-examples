@@ -399,6 +399,17 @@ export function createWorkGraphApiClient({
       if (!action) throw new WorkGraphApiError('invalid-response', 200);
       return action as WorkGraphActionResponse;
     },
+    /**
+     * Stop a run the viewer may look at. The platform answers 200 from the
+     * replica that holds the run, or 202 once it has forwarded the cancel to
+     * the replica that does (NFR #120); either way the stream reports the
+     * run as stopped. A retry with the same key is the same cancel.
+     */
+    cancelRun: (runId: string, idempotencyKey?: string) => request<unknown>(`/api/pipelines/${encodeURIComponent(runId)}/cancel`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+      ...(idempotencyKey ? { headers: { 'Idempotency-Key': idempotencyKey } } : {}),
+    }),
     listSharingGrants: (signal?: AbortSignal) => request<WorkSharingGrant[]>(
       '/api/work-graph/sharing-grants',
       { signal },

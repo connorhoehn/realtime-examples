@@ -156,3 +156,14 @@ export function workGraphDrilldownDestination(
     expiresAt: action.expiresAt,
   };
 }
+
+/**
+ * The run a `view-run` route names — `/pipelines/<pipelineId>/runs/<runId>`
+ * — so a pane action that stops the run can call the run's own route without
+ * the host ever reading a node id (they are opaque). Null for any other path.
+ */
+export function workGraphRunIdOfRoute(path: string): string | null {
+  const match = /^\/pipelines\/[^/?#]+\/runs\/([^/?#]+)(?:[/?#]|$)/.exec(path);
+  if (!match) return null;
+  try { return decodeURIComponent(match[1]); } catch { return null; }
+}

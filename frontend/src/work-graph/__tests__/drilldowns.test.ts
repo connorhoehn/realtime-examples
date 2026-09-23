@@ -8,6 +8,7 @@ import {
   workGraphDrilldownDestination,
   workGraphDrilldownPath,
 } from '../drilldowns';
+import { workGraphRunIdOfRoute } from '../drilldowns';
 import type { ViewerWorkEdge, ViewerWorkNode } from '../contracts';
 
 const baseNode: ViewerWorkNode = {
@@ -144,5 +145,16 @@ describe('requireDocumentRoute — the artifact card and chat reference open ont
   it('leaves every other capability\'s route untouched', () => {
     expect(() => requireDocumentRoute('view-run', '/pipelines/p/runs/r')).not.toThrow();
     expect(() => requireDocumentRoute('view-transcript', '/social/recordings/rec-1')).not.toThrow();
+  });
+});
+
+describe('workGraphRunIdOfRoute', () => {
+  it('names the run a view-run route points at, and nothing else', () => {
+    expect(workGraphRunIdOfRoute('/pipelines/deck-revise/runs/2bdd325c-60f6')).toBe('2bdd325c-60f6');
+    expect(workGraphRunIdOfRoute('/pipelines/deck-revise/runs/run%2F1?as=frank')).toBe('run/1');
+    expect(workGraphRunIdOfRoute('/pipelines/deck-revise/runs/abc/steps/write')).toBe('abc');
+    expect(workGraphRunIdOfRoute('/pipelines/deck-revise')).toBeNull();
+    expect(workGraphRunIdOfRoute('/documents/abc')).toBeNull();
+    expect(workGraphRunIdOfRoute('/pipelines//runs/abc')).toBeNull();
   });
 });

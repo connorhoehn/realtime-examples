@@ -29,6 +29,7 @@ import {
   workGraphActionTarget,
   workGraphDrilldownDestination,
   workGraphDrilldownPath,
+  workGraphRunIdOfRoute,
 } from './drilldowns';
 import { WorkGraphProvider } from './provider';
 import { defaultWorkActivityWindow, workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
@@ -115,6 +116,9 @@ function WorkGraphPanelBody({
   const openNode = useCallback((nodeId: string) => {
     openRef.current?.({ kind: 'node', id: nodeId });
   }, []);
+  // "Stop run" from a pane: the handler is installed below, once the graph api exists.
+  const stopRunRef = useRef<(nodeId: string) => void>(() => {});
+  const stopRunAction = useCallback((nodeId: string) => { stopRunRef.current(nodeId); }, []);
   // What the last refused open said, shown in the panel because the toast
   // provider is not always above this component.
   const [openError, setOpenError] = useState<string | null>(null);
@@ -227,12 +231,13 @@ function WorkGraphPanelBody({
       previewFor,
       onOpenNode: openNode,
       onOpenPreview: openPreview,
+      onStopRun: stopRunAction,
       onAskTranscript: askInRecordings,
       // Whose activity this is, so a pane's sharing clause is a fact. On your
       // own graph you are reading what you shared, not what was shared with you.
       ownedByViewer: parsed.personId === identity.userId,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, askInRecordings, parsed.personId, identity.userId],
+    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, stopRunAction, askInRecordings, parsed.personId, identity.userId],
   );
 
   /**
@@ -332,6 +337,26 @@ function WorkGraphPanelBody({
     setOpenError(null);
     void open(selection).catch((error: unknown) => {
       const message = error instanceof Error && error.message ? error.message : 'That could not be opened.';
+      setOpenError(message);
+      toastApi?.toast(message, { type: 'error' });
+    });
+  };
+
+  // "Stop run" is the same `view-run` exchange as "Open run": the server names
+  // the run's route (or refuses), and the cancel is posted to that run. The
+  // pane then shows the stop when the stream reports it, not on our say-so.
+  const stopRun = useCallback(async (nodeId: string) => {
+    const node = nodes.find((candidate) => candidate.id === nodeId);
+    if (!node?.capabilities.includes('view-run')) return;
+    const action = await graphApi.exchangeAction({ target: workGraphActionTarget({ kind: 'node', id: nodeId }), capability: 'view-run' });
+    const runId = action.kind === 'route' ? workGraphRunIdOfRoute(action.path) : null;
+    if (!runId) throw new Error('That run cannot be stopped from here.');
+    await graphApi.cancelRun(runId, `stop-${runId}`);
+  }, [graphApi, nodes]);
+  stopRunRef.current = (nodeId) => {
+    setOpenError(null);
+    void stopRun(nodeId).catch((error: unknown) => {
+      const message = error instanceof Error && error.message ? error.message : 'That run could not be stopped.';
       setOpenError(message);
       toastApi?.toast(message, { type: 'error' });
     });
