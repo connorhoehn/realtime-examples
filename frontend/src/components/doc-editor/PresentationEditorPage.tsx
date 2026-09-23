@@ -50,8 +50,8 @@
 // offers the read-only view instead of reconstructing a spec from the
 // revision's pictures, which would be a different deck wearing the same label.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banner, Button, Card, CardHeader, EmptyState } from '@connorhoehn/ui-components';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Banner, Button, Card, CardHeader, EmptyState, type PresenceUser } from '@connorhoehn/ui-components';
 import {
   EditorShell,
   PresentationEditor,
@@ -68,6 +68,9 @@ import {
 } from '@connorhoehn/ui-components/doc-editor';
 import { DeckRevisionConflictError, fetchRevisionSpec, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
 import { useDeckAgent } from './useDeckAgent';
+import { DeckPresenceSource, EMPTY_DECK_PRESENCE, type DeckPresence } from './useDeckPresence';
+import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
+import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import { PresentationComposerDock } from './PresentationComposerDock';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
@@ -196,6 +199,19 @@ export function PresentationEditorPage({
   // The spec as last read or saved, for the shell's save state.
   const [savedSpec, setSavedSpec] = useState<DeckSpec | null>(null);
   const binding = useEditorShellBinding();
+  // Who else is on this deck, and on which slide (gateway presence on doc:<id>).
+  const gateway = useGatewayOptional();
+  const [selectedSlideId, setSelectedSlideId] = useState<string | null>(null);
+  const [deckPresence, setDeckPresence] = useState<DeckPresence>(EMPTY_DECK_PRESENCE);
+  const [followingId, setFollowingId] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ slideId: string; key: string } | null>(null);
+  const slidesRef = useRef<DeckSpec['slides']>([]);
+  slidesRef.current = spec?.slides ?? [];
+  // "Slide 3 · Delivery" for the byline card; stable, reads the current spec.
+  const slideTitleOf = useCallback((slideId: string) => {
+    const index = slidesRef.current.findIndex((slide) => slide.id === slideId);
+    return index === -1 ? undefined : `Slide ${index + 1} · ${slidesRef.current[index]!.title || 'Untitled slide'}`;
+  }, []);
   // Present inside the shell: the index to start at, or null when editing.
   const [presentingAt, setPresentingAt] = useState<number | null>(null);
   const specRef = useRef<DeckSpec | null>(spec);
@@ -358,6 +374,30 @@ export function PresentationEditorPage({
     );
   }
 
+  const followed = followingId ? deckPresence.viewers.find((viewer) => viewer.id === followingId) : undefined;
+  // Following wins over a one-off jump; its key changes whenever they move.
+  const selectSlideRequest = followed?.slideId
+    ? { slideId: followed.slideId, key: `follow:${followed.id}:${followed.slideId}` }
+    : jump;
+  const presence: DeckShellPresence | undefined = deckPresence.viewers.length > 0 ? {
+    participants: deckPresence.viewers,
+    onParticipantClick: (id) => {
+      const viewer = deckPresence.viewers.find((candidate) => candidate.id === id);
+      if (viewer?.slideId) setJump({ slideId: viewer.slideId, key: `jump:${id}:${Date.now()}` });
+    },
+    onFollowParticipant: (id) => setFollowingId((current) => (current === id ? null : id)),
+    followingParticipantId: followed ? followed.id : null,
+    followBar: followed ? (
+      <FollowModeBar
+        followingUserId={followed.id}
+        participants={deckPresence.viewers.map((viewer) => ({
+          clientId: viewer.clientId, userId: viewer.id, displayName: viewer.name, color: viewer.color ?? '', mode: 'reader' as const, currentSectionId: null,
+        }))}
+        onStopFollow={() => setFollowingId(null)}
+      />
+    ) : null,
+  } : undefined;
+
   const nextLabel = nextRevisionLabel(revisions);
   const dirty = savedSpec !== spec;
   const saveState: DocumentSaveState | undefined = !savedSpec
@@ -387,12 +427,22 @@ export function PresentationEditorPage({
           activeRevisionId={active?.id}
           onEditRevision={(id) => { selectRevision(id); binding.setActiveTab('editor'); }}
           {...(onDownloadRevision ? { onDownloadRevision } : {})}
+          {...(presence ? { presence } : {})}
           className={className}
         />
       )
     : undefined;
 
   return (
+    <>
+    {gateway && (
+      <DeckPresenceSource
+        documentId={documentId}
+        selectedSlideId={selectedSlideId}
+        slideTitle={slideTitleOf}
+        onChange={setDeckPresence}
+      />
+    )}
     <PresentationEditor
       spec={spec}
       onChange={editByHand}
@@ -413,6 +463,9 @@ export function PresentationEditorPage({
         ? { onOpenPresentationView: (at?: { slideIndex: number }) => setPresentingAt(at?.slideIndex ?? 1) }
         : onOpenPresentationView ? { onOpenPresentationView: () => onOpenPresentationView() } : {})}
       generatingSlideIds={agent.generatingSlideIds}
+      slideViewers={deckPresence.slideViewers}
+      selectSlideRequest={selectSlideRequest}
+      onSelectedSlideChange={(slideId) => setSelectedSlideId(slideId)}
       footer={(ctx) => (
         <PresentationComposerDock
           documentId={documentId}
@@ -431,6 +484,7 @@ export function PresentationEditorPage({
       aria-label={`Editing ${title}`}
       {...(warnings.length > 0 ? { 'data-warnings': String(warnings.length) } : {})}
     />
+    </>
   );
 }
 
@@ -458,7 +512,18 @@ interface PresentationShellProps {
   activeRevisionId: string | undefined;
   onEditRevision: (revisionId: string) => void;
   onDownloadRevision?: (revisionId: string) => void;
+  /** Live presence on the deck: overrides the binding's (CRDT) participants. */
+  presence?: DeckShellPresence;
   className?: string;
+}
+
+/** Who is on the deck, for the shell's byline, and the follow bar. */
+export interface DeckShellPresence {
+  participants: PresenceUser[];
+  onParticipantClick: (id: string) => void;
+  onFollowParticipant: (id: string) => void;
+  followingParticipantId: string | null;
+  followBar: ReactNode;
 }
 
 /**
@@ -476,10 +541,20 @@ export function PresentationShell({
   activeRevisionId,
   onEditRevision,
   onDownloadRevision,
+  presence,
   className,
 }: PresentationShellProps) {
   const tab = binding.activeTab;
-  const shared = { ...binding.shell, title: binding.shell.title || fallbackTitle };
+  const shared = {
+    ...binding.shell,
+    title: binding.shell.title || fallbackTitle,
+    ...(presence ? {
+      participants: presence.participants,
+      onParticipantClick: presence.onParticipantClick,
+      onFollowParticipant: presence.onFollowParticipant,
+      followingParticipantId: presence.followingParticipantId,
+    } : {}),
+  };
 
   if (presenting) {
     return (
@@ -521,7 +596,7 @@ export function PresentationShell({
       {...(onEditorTab && parts.footer ? { footer: parts.footer } : {})}
       className={className}
     >
-      {onEditorTab ? parts.surface : tab === 'versions' ? (
+      {onEditorTab ? (presence?.followBar ? <>{presence.followBar}{parts.surface}</> : parts.surface) : tab === 'versions' ? (
         <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 p-4" data-testid="presentation-versions-tab">
           {revisions.length === 0 ? (
             <EmptyState

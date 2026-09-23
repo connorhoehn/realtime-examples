@@ -40,7 +40,12 @@
 // <GatewayBridge> in app/App.tsx.
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { usePresence as useLibraryPresence } from '@connorhoehn/realtime-modules/client';
+import {
+  usePresence as useLibraryPresence,
+  joinPresenceChannel,
+  presenceLeaveFrames,
+  presenceSetFrame,
+} from '@connorhoehn/realtime-modules/client';
 import type { PresenceEntry } from '@connorhoehn/realtime-modules/client';
 
 // ---------------------------------------------------------------------------
@@ -316,6 +321,17 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
 
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  // ---- Present in the chat channel (the socket's shared presence entry) ----
+  // Joined through the library so a deck's `doc:<id>` presence on this socket
+  // and this channel keep each other; switching channels tells the old one.
+  useEffect(() => {
+    if (!currentChannel) return undefined;
+    const release = joinPresenceChannel(currentChannel);
+    return () => {
+      if (release()) for (const frame of presenceLeaveFrames(currentChannel)) sendMessageRef.current(frame);
+    };
+  }, [currentChannel]);
+
   // ---- Initial set + optimistic self-seed + heartbeat + re-subscribe -------
   useEffect(() => {
     if (connectionState !== 'connected' || !currentChannel) {
@@ -325,13 +341,14 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
     // Announce ourselves so the server channel-presence Map is populated for
     // peers (the library hook only sends `set` via setStatus on demand). This
     // mirrors the historical in-tree `set` on subscribe.
-    sendMessage({
-      service: 'presence',
-      action: 'set',
+    //
+    // The socket has ONE gateway presence entry and a `set` replaces it whole,
+    // so the frame comes from the library's shared entry: it keeps any other
+    // channel this tab is present in (a deck's `doc:<id>`) and its metadata.
+    sendMessage(presenceSetFrame({
       status: 'online',
-      metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined },
-      channels: [currentChannel],
-    });
+      metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? null, avatarUrl: avatarUrlRef.current ?? null },
+    }));
 
     const heartbeat = setInterval(() => {
       sendMessageRef.current({
@@ -460,24 +477,15 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
   // ---- setTyping (gateway typing-status, not in the library hook) ----------
   const setTyping = useCallback(
     (isTyping: boolean) => {
-      sendMessageRef.current({
-        service: 'presence',
-        action: 'set',
+      sendMessageRef.current(presenceSetFrame({
         status: isTyping ? 'typing' : 'online',
-        metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined, isTyping },
-        channels: [currentChannelRef.current],
-      });
+        metadata: { displayName: displayNameRef.current, isTyping },
+      }));
 
       if (isTyping) {
         if (typingTimerRef.current !== null) clearTimeout(typingTimerRef.current);
         typingTimerRef.current = setTimeout(() => {
-          sendMessageRef.current({
-            service: 'presence',
-            action: 'set',
-            status: 'online',
-            metadata: { displayName: displayNameRef.current, userId: userIdRef.current ?? undefined, avatarUrl: avatarUrlRef.current ?? undefined, isTyping: false },
-            channels: [currentChannelRef.current],
-          });
+          sendMessageRef.current(presenceSetFrame({ status: 'online', metadata: { isTyping: false } }));
           typingTimerRef.current = null;
         }, 2_000);
       } else if (typingTimerRef.current !== null) {
