@@ -1150,3 +1150,20 @@ B = 3, 4, 5 (header, tabs, toolbar). C = 6 (page, zoom bar, table, fold). D = 7 
 
 **Progress.**
 - A: compare tool committed.
+
+### Lane C — page (delta 6)
+
+**Zoom interface (for lane B's ⋯ overflow).** The page still owns zoom (remembered per reader, fit
+width resolved against the rails). With `CanvasDocumentView showStatusBar={false}` (and `zoomMode`
+`remembered`) it passes `DocumentToolbar` a new optional prop `zoomControl: DocumentZoomControl`
+(exported from ui-components, defined in `DocumentStatusBar.tsx`):
+`{ zoom: number; fitActive: boolean; steps: readonly number[]; onZoomChange(z): void; onFitWidth?(): void }`.
+B renders it in the toolbar's ⋯ overflow as a Zoom group (Fit width when `onFitWidth` is set, then
+`steps` as percentages, the active one checked). Lane C adds only the prop type to
+`DocumentToolbarProps`; the rendering is B's. Absent prop → no zoom item.
+
+**Word count.** `CanvasDocumentView onDocumentStats={({ wordCount, pageCount }) => …}` reports the
+length for a host that shows it elsewhere (header ⋯ info / info panel — B's header, wiring optional).
+
+**Page.** `pageMargin="narrow"` (0.75in, ruler follows) on the documents page; h1 40/48px; table
+cells 14/20px → 32px rows; task checkbox 16px with a 12px gap. Status bar off in `CanvasDocumentPane`.
