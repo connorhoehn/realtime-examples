@@ -34,6 +34,9 @@ backlog priorities.
   composer → planner → generated pipeline → agentcore devbox loop → `ChatLabShell`
   in the chat column (`?lab=<runId>`). Smoke: `scratchpad`-style curl flow in the
   README; only while no agent edits `platform-api/src` (live_update restarts the pod).
+- **NFRs (2026-09-22):** `docs/design/nfr/active-now-and-decks.md` — measured
+  gaps (live-stream cost, preview auth per image, revision row growth, multi-replica
+  state) and the ranked backlog for the hourly NFR loop.
 - **Hub backlog:** agent-hub task IDs 963–1171 cover the multi-node
   sprint, audit closure, and recent self-driven test-coverage +
   ui-components migration work. hub#1074/#1076 remain blocked

@@ -1,0 +1,310 @@
+# Non-functional requirements: Active Now, agent loops, decks
+
+First pass 2026-09-22 (evening). Scope: the Active Now work-graph panel and its panes, agent loops
+(`/agent`, `ChatLabShell`, devbox tail), and the PowerPoint path (`/deck`, `/api/deck/*`, presentation
+documents, revisions, `.pptx` blobs, slide SVGs, `PresentationEditor`). This document is the backlog for
+the hourly NFR loop: each iteration takes the head of the ranked list at the bottom, ships it with a
+test and a live check, and updates the row.
+
+Paths: `RE` = this repo, `FE` = `RE/frontend/src`, `PA` = `../platform-api/src`, `RM` =
+`../realtime-modules/src/client`, `DC` = `../distributed-core/src`, `AC` = `../aws-agentcore/middleware/src`.
+
+## How it was measured
+
+Everything with a number was measured on the local Tilt stack on 2026-09-22 between 20:30 and 20:50
+local, one gateway pod and one platform-api pod (Helm runs one of each, `RE/k8s/helm/realtime-examples/values.yaml:114`),
+using curl against `:13001` with the dev bearer token from `scripts/seed-active-now-scenario.mjs:126`
+(as `dev-frank` viewing `dev-connor`, or as `dev-connor`), platform pod logs (`durationMs` per request),
+`kubectl top`, and the browser's Resource Timing buffer in one tab on the Active Now panel. Seeded day:
+47 nodes and 37 edges in the viewer's graph, the Sprint review deck at v4.
+
+| What | Measured |
+| --- | --- |
+| `GET /api/work-graph/people` | 99 B, 90–210 ms |
+| Graph snapshot v1 | 28.8 KB, 105–160 ms |
+| Graph snapshot v2 (activity layer) | 48.4 KB (8.4 KB if gzipped; the server does not compress), 215–330 ms |
+| Of that 48 KB | edges 15.0 KB, nodes 12.6 KB, details 10.5 KB, efforts 7.6 KB |
+| `GET /previews/:handle` (one 927 B slide SVG) | 180–430 ms |
+| `GET /documents/:id/revisions/v4/slides/:slide` (782 B SVG) | 14–96 ms |
+| `GET …/revisions/v4/file` (.pptx) | 127,926 B, 17–21 ms |
+| `GET /documents/:id/revisions` | 5.9 KB, 9–10 ms |
+| `POST /api/deck/preview` | 4.6–10.2 KB, 5–85 ms |
+| `POST /api/deck/fixture` (model) | 10.2 s and 11.1 s; one of the two fell back to `source:'fixture'` because the model emitted `slides[0].subtitle` |
+| Sprint review presentation row (4 revisions) | ~123 KB serialized (`revisions` 66 KB, `revisionSlides` 52 KB, `revisionPreviews` 4 KB) |
+| Gateway `work-graph` frames rejected before the fix | 15 `UNKNOWN_SERVICE` in the prior hour |
+| Live stream after the fix, one open panel | 1.68 `/internal/work-graph/authorize` per second, mean 366 ms, p50 241 ms, p95 1,059 ms; ~0.6 platform CPU-seconds per second; platform pod at 331 m CPU |
+| One idle Active Now tab, 48 s | 16 × `GET /api/agent-loops` (two 5 s pollers), 6 × `/api/chat/conversations` |
+| Platform metrics | `route_group="api_other"` count frozen at exactly 1000; work-graph, deck and agent-loop routes are indistinguishable in it |
+
+## NFRs
+
+Each section: what is true today (with evidence), the gap, the recommended primitive, priority (P0 = wrong
+or unbounded today, P1 = breaks at modest scale or on a second replica, P2 = efficiency or polish) and
+effort (S < 2 h, M ≈ half a day, L > a day).
+
+### 1. Live update latency (Active Now)
+
+**Today.** The panel takes an HTTP snapshot, then subscribes over the gateway socket through
+`useWorkGraph` (`FE/work-graph/WorkGraphPanel.tsx:752-760`, `FE/work-graph/transport.ts:50-93`). Until
+`560b5002` the gateway's validator did not list `work-graph` (`RE/src/validators/message-validator.ts:59`),
+so every subscribe was rejected and **the panel never received a single live update** — it showed the
+first snapshot until a reconnect or reload. That commit admits the frames; the stream now opens.
+
+The stream itself is a poll behind the socket: `PlatformWorkGraphClient.openLive` runs a per-subscription
+`setInterval` at 500 ms calling `authorize` and, when the watermark moved, `replay`
+(`RE/src/work-graph/platformClient.ts:68,161-205`), and `revalidateAll` runs every 1 s for every
+subscription (`RE/src/server.ts:1858`). So end-to-end latency is ~0.5–1.5 s plus authorize time (p95 1.06 s),
+i.e. up to ~2.5 s.
+
+**Gap.** Latency is bounded by a poll, not by the event. Platform already emits
+`work-graph.projection.changed.v1` from its outbox drainer (`PA/services/work-graph-outbox-drainer.ts:113`),
+but the gateway does not listen to it.
+
+**Recommend.** Subscribe the gateway to the projection-changed signal (Redis via
+`RedisPubSubManager`, which the gateway already runs, `RE/src/server.ts:555`) keyed by person/day, and
+replay only when a signal for that scope arrives. Keep a slow safety poll (30 s) for missed signals.
+**P0 (was), P1 now · M.**
+
+### 2. Throughput and fan-out cost of the live stream
+
+**Today.** Every open panel costs ~1.7 platform authorize calls per second, and each authorize with a
+view runs the full graph build twice (`PA/work-graph/runtime.ts:952-962`). A full build is not cached and
+does, per request: viewer resolution with a chat-members Scan (`runtime.ts:93-131`; browser routes
+also write principals first, §10), a second chat-members Scan for `policyRevision` plus a grants Query and one Get per
+grant (`runtime.ts:846-857`, `PA/repositories/WorkSharingRepository.ts:363-417`), 2 META Gets + a Query per
+UTC day, Scans of pipeline-runs and recordings with IN filters (up to 5,000 rows each,
+`runtime.ts:383-428`), and for v2 a document-row Get (the row carries the inline SVGs), comment Query and
+lifecycle Get per document node (`PA/work-graph/sources/activityReader.ts:332-372`). Measured: one panel
+keeps ~0.6 platform CPU-seconds busy every second. Ten viewers saturate a pod; it is O(viewers), not
+O(changes).
+
+**Gap.** Cost scales with viewers × time instead of with changes. Two viewers watching the same person
+do the same work twice.
+
+**Recommend.** (a) The push from §1 removes the idle cost. (b) Cache the per-request authorization
+inputs — viewer principal, grants, policy revision — for a few seconds keyed on
+`(viewer, person, day, policyRevision)` with distributed-core `LRUCache` (`DC/persistence/cache`),
+invalidated by the grant writer. (c) Coalesce concurrent replays for the same scope in the gateway with
+distributed-core `UpdateCoalescer` (`DC/gateway/backpressure`). (d) Replace the Scans with Queries on
+GSIs (`/people` Scans the whole work-graph table filtered on PK, `runtime.ts:185-189`). **P0 · L** (split
+into the four items in the backlog).
+
+### 3. Preview and slide-image cost
+
+**Today.** `GET /api/work-graph/previews/:handle` re-runs a full `getGraph` plus the activity pass for
+**each image** (`PA/work-graph/orchestrator.ts:811-866`) — 180–430 ms for 927 bytes. The panel fetches
+one handle per slide, all at once, no concurrency limit (`FE/work-graph/previews.tsx:163`); a 7-slide
+revision is 7 full graph builds. Object URLs for handles that leave the wanted set are kept until scope
+change or unmount (`previews.tsx:125,161,173-178`). Responses are `private, no-store`
+(`PA/routes/work-graph.ts:385`) although a revision's bytes never change.
+
+**Gap.** Image cost is proportional to graph cost; nothing is reused across images or revisits.
+
+**Recommend.** A batch route (`POST /previews:batch` with up to N handles, one authorization pass), or
+authorize once and hand back short-lived signed per-handle URLs (the signed-cursor codec pattern
+already in `RE/src/work-graph/signedCursor.ts`). Mark revision bytes `private, max-age=300, immutable`
+(the handle includes the revision) so the browser cache absorbs revisits; revoke evicted object URLs.
+**P1 · M.**
+
+### 4. Multi-node correctness (second gateway or platform replica)
+
+What breaks with two replicas, from code reading (not run):
+
+- **Middleware already runs two replicas** (`../aws-agentcore/k8s/crds/middleware-workload.yaml:9`) with
+  all state in process: the devbox fleet maps and 500-event tail buffers (`AC/lib/devbox-fleet.ts:132-176`),
+  compute capability sessions and explicit shares (`AC/lib/compute-capability-sessions.ts:83-94,256`), and a
+  60 s idempotency cache (`AC/routes/internal-work-graph-compute.ts:17,118-137`). `/tail` only works on the
+  replica that ran the task (`AC/routes/internal-devbox.ts:237`); both replicas run the reaper. Lab tails
+  and terminal sessions will fail roughly half the time behind a load balancer. **P1 · L.**
+- **Agent-loop boot sweep kills other replicas' loops.** `failOrphanedLoops` marks every `pending` loop
+  failed at boot (`PA/pipeline/bootstrap.ts:926-942`, `PA/chat/agentLoopRunner.ts:271-304`) — a rolling
+  deploy fails in-flight planning on the surviving pod. Planning itself runs in memory after the 202
+  (`agentLoopRunner.ts:230-257`). **P1 · S** (scope the sweep to rows this process owns by a
+  `plannerNode` + heartbeat, or a `LeasedKVLock` per loop).
+- **Devbox teardown depends on process-local state**: `RUN_SESSIONS` (`PA/pipeline/agent/DevboxAgentClient.ts:607-630`)
+  plus local EventBus terminal events (`bootstrap.ts:945-957`). A run finished elsewhere leaves its box to
+  the 20-minute reaper. `GET /agent-loops/:runId` merges `bridge.getRun`, which only sees this process's
+  runs (`PA/pipeline/createBridge.ts:173`). **P1 · M.**
+- **Gateway work-graph pipeline edges** use a per-node `GatewayPipelineRunLedger` and ignore runs this
+  node did not start (`RE/src/work-graph/sourceHooks.ts:309-312`); pipeline events are competing-consumer
+  on MQ, so with two gateways about half of run transitions never reach the graph. **P1 · M** (store the
+  ledger in Redis or key the hook on the event's own run metadata).
+- **Presence shadow registry** is per node: `CrdtEntityRegistry` without `EntityRegistrySyncAdapter`
+  (`RE/src/cluster/cluster-bootstrap.ts:472-477,663`). Live presence fan-out is fine (Redis), snapshot reads
+  are not. **P2 · S.**
+- Safe today: work-graph projection commits (conditional transactions, `PA/repositories/WorkGraphRepository.ts:570-669`),
+  CRDT live sync and owner-gated snapshots, channel fan-out, `deckPreviewCards` (set and taken within one
+  request).
+
+### 5. Backpressure and bounded work
+
+**Today.** No rate limit on `/api/work-graph`, `/api/deck` or `/api/agent-loops` — the distributed-core
+`RateLimitStore` limiter is mounted only on pipeline routes (`PA/app.ts:146`). `/api/deck/fixture` holds a
+request open for 10–11 s on a model call with a 30 s timeout (`PA/deck/deckFixture.ts:29`); nothing stops
+a client from firing many. The work-graph outbox drainer Scans 25 rows per 2 s with no filter index
+(`PA/services/work-graph-outbox-drainer.ts:95-136`), so delivery latency grows with table size (~2 h to
+sweep 100k items). Gateway WS server has no `maxPayload` (`RE/src/server.ts:2465`; the 64 KB check runs
+after parsing); egress shedding and send admission exist but are off by default (`WSG_EGRESS_SHEDDING`,
+`WSG_SEND_ADMISSION`).
+
+**Recommend.** Per-user `RedisRateLimitStore` token buckets on fixture (e.g. 6/min), graph (e.g. 2/s) and
+previews; a GSI or a dedicated outbox partition so the drainer Queries pending rows instead of Scanning;
+`maxPayload` on the `ws` server equal to the largest admitted frame (8 MB for `seedDocument`). **P1 · S–M.**
+
+### 6. Idempotency and concurrent writes
+
+**Today.** Presentation revisions are read-modify-write with no condition: the id is
+`v{revisions.length+1}` and both the Put and the Update are unconditional
+(`PA/deck/presentationDocuments.ts:235,296-410`). Two concurrent "Save as vN" get the same id, overwrite
+each other's blobs, and one revision is silently lost. `POST /api/chat/commands/agent/run` has no
+idempotency key; a double submit starts two loops. The web editor has no co-editing and no conflict
+check (`FE/app/App.tsx:1133-1137`).
+
+**Recommend.** Condition the row update on the expected `revisions` length (DDB
+`ConditionExpression: size(revisions) = :n`) and retry with the next id; accept an `Idempotency-Key` on
+revision and agent-run POSTs backed by a TTL row (distributed-core only ships in-memory
+`InMemoryDedupStore`, so this one is a DDB conditional put). **P0 · S** for revisions, **P1 · S** for agent runs.
+
+### 7. Durability across restarts
+
+**Today.** `.pptx` bytes are mirrored into DDB `pipeline-images` with a **30-day TTL**
+(`PA/pipeline/image/ImageBlobStore.ts:30,37,251`), while the document row keeps pointing at them forever:
+after 30 days a Download returns nothing. The fs store is a hostPath per node with no GC. Blobs are
+written before the row (`presentationDocuments.ts:305-333`), so a failed row write orphans them. Agent
+planning state is in memory (§4). Middleware tail buffers are not restored on restart
+(`AC/lib/devbox-fleet.ts:173-176`), so a restarted middleware shows an empty lab tail.
+
+**Recommend.** No TTL on blobs a document row references (or refresh TTL on read); an orphan sweeper
+keyed by the row's blob list; S3 in real deployments. **P1 · S.**
+
+### 8. Payload size
+
+**Today.** The presentation row stores each slide's SVG twice (`revisions[].slides[].svg` and
+`revisionSlides`) and the cover a third time (`presentationDocuments.ts:372-373,467-474`), plus the spec.
+Measured: ~30 KB per revision for the seeded simple deck, 123 KB at v4. DynamoDB's item limit is 400 KB, so
+**this row stops accepting saves at roughly v12 with simple slides, far sooner with real ones**; the
+300 KB guard counts the new markup once (`presentationDocuments.ts:182,338`) and the failure happens after
+blobs are written. The graph snapshot is 48 KB uncompressed for 47 nodes (~1 KB/node; the "~130 nodes"
+days are ~130 KB), and platform-api has no compression middleware (`PA/app.ts:70-91`, no `compression`
+dependency). Every recovery refetches the whole snapshot (`RM/work-graph/useWorkGraph.ts:242-255`) and
+each v2 activity frame replaces the whole activity layer (`RM/work-graph/reduceSnapshot.ts:108`).
+
+**Recommend.** Store slide SVGs only in the blob store keyed by `(doc, rev, slide)` with the inline copy
+kept for the newest revision only; gzip JSON responses on `/api/work-graph` (5.8× on the measured
+snapshot); delta-encode the activity layer. **P0 · M** for the row, **P2 · S** for gzip.
+
+### 9. Presence accuracy and where presence is missing
+
+**Today.** Presence reaches these features only indirectly: the Active Now rail and the "Working now"
+subtitle use `usePeopleDirectory` (`FE/hooks/usePeopleDirectory.ts:40-76`,
+`FE/work-graph/WorkGraphPanel.tsx:243-252`), and document cards read `documents:presence` with a 10 s
+polling fallback (`FE/hooks/useDocuments.ts:129-131,328`). There is no `usePresence`, `PresenceAvatars`,
+`useChannel` or `useCRDT` in `FE/work-graph/`, the `Presentation*` files, `useAgentLoop` or
+`DeckOutputCard`. The rail's sharing state (`GET /api/work-graph/people`) is read once per mount and never
+refreshed (`FE/pages/MessagesPage.tsx:429-435`).
+
+**Gap.** Nobody can see who else is viewing a deck, editing a presentation (and two people can save "vN"
+blind, §6), watching the same activity pane, or following/instructing a loop (a second instructor only
+learns of the first from a 409).
+
+**Recommend.** One presence channel per object, using the existing hooks and components:
+`usePresence('presentation:<docId>')` + `PresenceAvatars` in the presentation header (also drives a
+"Frank is editing" warning before Save), `usePresence('loop:<runId>')` in `ChatLabShell`,
+`usePresence('work-graph:<personId>:<day>')` in the panel header. Refresh the rail's sharing flags from
+the work-graph stream instead of a one-shot fetch. **P1 · S each.**
+
+### 10. Security / ACL cost
+
+**Today.** Correct but expensive: authorization is recomputed from DDB on every request with no cache
+(`PA/work-graph/runtime.ts:284`), and every browser request (graph, people, previews, ask) starts by
+*writing*: `resolveViewer` does an identity Put and six create-only conditional Puts, and once the rows
+exist each of those six fails its condition and falls back to a Get (`runtime.ts:147-169`,
+`PA/repositories/WorkSourceAccountRepository.ts:159-196`) — 7 write attempts and 6 reads before any
+authorization work, on every read. (The gateway's internal authorize uses `resolveViewerById`, which
+does not write.) Opening one 7-slide revision's previews is ~50 write attempts. Compute sources add up to two sequential 5 s HTTP calls to the middleware (`runtime.ts:229-247,547`).
+
+**Recommend.** Write principals only when they change (compare-then-put, or once per session); cache the
+authorization decision per `(viewer, scope, policyRevision)` for the life of a stream (the gateway
+already carries `policyRevision` and invalidates on change, `platformClient.ts:170-173`). **P0 · S** for
+the writes-on-read, **P1 · M** for the cache.
+
+### 11. Observability
+
+**Today.** Platform's `http_handler_duration_seconds` groups these routes as `api_other`, and that
+group's count is frozen at exactly 1000 (measured twice 30 s apart), so the metric cannot show request
+rate for any of them. No feature metrics or spans in `PA/work-graph/`, `PA/deck/`, `agentLoops` or
+`DevboxAgentClient`; the outbox drainer has no metrics (the social drainer has them,
+`PA/services/outbox-drainer.ts:324`). Snapshot timing is behind `WORK_GRAPH_PROFILE=1`
+(`PA/work-graph/orchestrator.ts:590`). The gateway logs `[event-catalog] Unknown inbound WS message type:
+work-graph` on every subscribe because the catalog does not declare the service.
+
+**Recommend.** Route groups for `work_graph`, `deck`, `agent_loops`, `internal_work_graph`; fix whatever caps
+the count at 1000; histograms for graph build, authorize, preview, fixture (model latency + fallback
+reason), drainer lag; declare `work-graph` in the event catalog. distributed-core already provides
+`MetricsRegistry`, `createGuardedHistogram` and `withSpan`. **P1 · S.**
+
+### 12. Cost and client polling
+
+**Today.** One idle Active Now tab: two `GET /api/agent-loops` pollers at 5 s
+(`FE/work-graph/agentLoopFleet.ts:181`, used by `MessagesPage.tsx:2982-2988` and `WorkGraphPanel.tsx:549-555`,
+the latter always on despite its "off unless the lab is on screen" contract) — measured 16 calls in 48 s;
+a third in `ComputerLabView.tsx:51`. `useAgentLoop` polls `GET /api/agent-loops/:runId` every 2 s until
+terminal, with no backoff on error and no reconnect for the SSE tail (`FE/hooks/useAgentLoop.ts:93,386-446`).
+Run cards poll every 1.5 s **on top of** their pipeline WebSocket subscription
+(`RM/pipelines/usePipelineRunStatus.ts:807,897`). `MessageWorkReferences` polls `POST /references/resolve`
+every 10 s per message with references (`FE/work-graph/MessageWorkReferences.tsx:32,54`). The documents
+list issues up to 12 `GET /revisions` to show 12 labels (`FE/components/doc-editor/deckApi.ts:292-325`).
+Nothing polls for a `/deck` generation to finish: the page stays blank until reload
+(`FE/components/doc-editor/presentationDocument.ts:66-90`). The fixture model call costs ~10 s of model
+time per preview and fell back once in two runs on a schema drift (`slides[0].subtitle`).
+
+**Recommend.** Drive loop state from the pipeline run channel the gateway already fans out
+(`pipeline:run:<id>`, `RE/src/services/pipeline-service.ts:899-930`) via `useChannel`, keeping one slow
+poll as a safety net; one shared fleet store instead of per-component pollers; pause polls when
+`document.hidden`; publish a `presentation.revision.created` signal and have `usePresentationDocument`
+listen for it; a `latestRevision` summary on the documents list response; accept or strip unknown
+fields like `subtitle` in the fixture's spec validation. **P1 · S–M each.**
+
+## distributed-core fit
+
+The local checkout is v0.46.1; the gateway pins `#52d1bb77` (installed 0.45.5), not the 0.41.0 in
+CLAUDE.md. Primitives that fit the gaps above and are already exported:
+
+| Need | Primitive | Where |
+| --- | --- | --- |
+| Push instead of poll, cross-node | `RedisPubSubManager` (already in the gateway) | `DC/index.ts:439` |
+| Shared rate limits | `RedisRateLimitStore` + `TokenBucket` | `DC/index.ts:621,637` |
+| Coalescing bursts of replays/frames | `UpdateCoalescer`, `BackpressureController`, `AdmissionGate` | `DC/gateway/backpressure` |
+| Short-lived auth cache | `LRUCache`, `InMemoryTTLStore` | `DC/persistence/cache`, `DC/persistence/ttl` |
+| Single drainer / single sweeper / loop ownership | `LeasedKVLock`, `RedisLockProvider`, `LeaderElection` | `DC/cluster/locks` |
+| Routing a devbox tail to its owning replica | `ResourceRouter` + `HashPlacement`, `ForwardingRouter` | `DC/routing` |
+| Metrics and spans | `MetricsRegistry`, `createGuardedHistogram`, `withSpan` | `DC/index.ts:204-231,660-668` |
+| Idempotency | only `InMemoryDedupStore` (single process) — use a DDB conditional put | `DC/messaging/queue/index.ts:167` |
+
+## Ranked backlog
+
+Each iteration takes the top open row. "Done" means the check passes on the live stack and the row is
+struck through with the commit SHA.
+
+| # | Item | NFR | P / effort | Done-check |
+| --- | --- | --- | --- | --- |
+| 1 | ~~Admit `work-graph` frames in the gateway validator~~ — `560b5002` | §1 | P0 / S | Gateway logs show `work-graph` subscribe with no `UNKNOWN_SERVICE`; platform logs show `/internal/work-graph/authorize` and `/replay` after a panel opens. Verified 20:45. |
+| 2 | Stop writing principals on every read (`resolveViewer`: read first, write only when missing; or once per viewer per process) | §10 | P0 / S | Jest: a second `resolveViewer` for the same subject issues 0 Puts; graph p50 as frank drops measurably from 215–330 ms. |
+| 3 | Conditional revision append (`size(revisions) = :n`, retry with next id) | §6 | P0 / S | New Jest test: two concurrent `appendRevision` calls yield v5 and v6, both readable; no overwritten blob. |
+| 4 | Presentation row diet: slide SVGs in the blob store, inline only for the newest revision | §8 | P0 / M | Saving 20 revisions of the seeded deck succeeds; row stays < 150 KB; old revisions' slides still render. |
+| 5 | Push-driven live stream: gateway listens to `work-graph.projection.changed.v1` and replays on signal; safety poll 30 s | §1, §2 | P1 / M | Idle panel: authorize rate < 0.1/s (was 1.7/s); a seeded change appears in the panel in < 1 s. |
+| 6 | Batch/signed preview reads + `immutable` caching + evict/revoke object URLs | §3 | P1 / M | Opening a 7-slide revision issues 1 authorization pass (platform logs), revisiting it issues 0 requests. |
+| 7 | Presence on presentation, loop and pane via `usePresence` + `PresenceAvatars` | §9 | P1 / S each | Two `?as=` tabs on the same presentation show each other's avatar within 2 s; the Save button warns when another editor is present. |
+| 8 | Route groups + un-freeze the `api_other` counter; drainer lag metric; declare `work-graph` in the event catalog | §11 | P1 / S | `/internal/metrics` shows `route_group="work_graph"` incrementing; no "Unknown inbound WS message type: work-graph" log lines. |
+| 9 | Per-user rate limits on fixture/graph/previews (`RedisRateLimitStore`) | §5 | P1 / S | 10 rapid fixture POSTs: the 7th answers 429 with `Retry-After`. |
+| 10 | Loop state over `pipeline:run:<id>` via `useChannel`; one shared fleet poller; pause when hidden | §12 | P1 / M | Idle Active Now tab makes ≤ 1 `/api/agent-loops` request per 30 s; lab still updates live during a run. |
+| 11 | Scope `failOrphanedLoops` to loops this process owns | §4 | P1 / S | Jest: a second process booting does not fail a loop whose owner heartbeat is fresh. |
+| 12 | Blob lifecycle: no TTL on referenced `.pptx` mirrors; orphan sweeper | §7 | P1 / S | Mirror rows of referenced revisions carry no `ttl`; a forced row-write failure leaves no orphan after one sweep. |
+| 13 | Middleware multi-replica: route tail/task/session by `boxId` to the owning replica, or persist tail buffers | §4 | P1 / L | With 2 middleware replicas, 10 of 10 lab tail opens stream; reaper runs on one replica. |
+| 14 | Gateway pipeline ledger cross-node | §4 | P1 / M | With 2 gateway pods, every run transition in a 5-step run appears in the graph. |
+| 15 | `/deck` generation completion signal to the presentation page | §12 | P1 / S | After `/deck` from chat, the open presentation page shows v1 without a reload. |
+| 16 | Authorization cache per `(viewer, scope, policyRevision)` | §2, §10 | P1 / M | Graph p50 < 100 ms warm (was 215–330 ms); revoking a grant still closes the stream within 2 s. |
+| 17 | Gzip JSON on `/api/work-graph` | §8 | P2 / S | Snapshot over the wire ≤ 10 KB for the seeded day (was 48 KB). |
+| 18 | Outbox drainer: Query pending rows instead of Scan + `Limit` | §5 | P2 / M | Drainer lag metric stays < 5 s with 100k unrelated items in the table. |
+| 19 | Fixture spec validation tolerates unknown fields (`subtitle`) | §12 | P2 / S | Five fixture runs from the seeded material all answer `source:'model'`. |
+| 20 | `maxPayload` on the gateway WS server | §5 | P2 / S | A 9 MB frame is refused at the socket without parsing. |

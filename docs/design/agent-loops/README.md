@@ -33,6 +33,11 @@ mock project/transcript data with a quick preview; a presentation document type 
 
 ## State at 2026-09-22 09:30 (read this first)
 
+**Non-functional requirements (2026-09-22 evening):** `docs/design/nfr/active-now-and-decks.md` measures
+latency, fan-out, multi-node correctness, payload, presence and cost for Active Now, agent loops and the deck
+path, and holds the ranked backlog the hourly NFR loop works through. First finding, fixed in `560b5002`: the
+gateway validator rejected every `work-graph` subscribe, so the panel had never streamed live.
+
 Working in the real app, from real backend data: `/agent …` from the composer → 202 in under a second →
 planner (three to four real steps, honest fallback with the actual reason when the mounted `claude`
 credentials expire) → devbox loop with the 200k session budget → the chat column as the lab shell
