@@ -47,6 +47,58 @@ function invalidationReason(
   return 'policy-changed';
 }
 
+/**
+ * "Person P's projection in org O moved." Carries no content — only enough to
+ * pick which open streams should go and look. Delivered best-effort over the
+ * cluster's pub/sub; a missed one is caught by the safety poll.
+ */
+export interface WorkGraphProjectionChange {
+  organizationId: string;
+  actorId: string;
+}
+
+export interface WorkGraphProjectionChanges {
+  /** Returns an unsubscribe. */
+  subscribe(listener: (change: WorkGraphProjectionChange) => void): () => void;
+}
+
+/** distributed-core topic platform-api publishes projection changes on. */
+export const WORK_GRAPH_PROJECTION_CHANGED_TOPIC = 'work-graph.projection.changed';
+
+/**
+ * One pub/sub subscription per gateway process, fanned out to every open
+ * stream in memory — N open panels cost one Redis subscription, not N.
+ */
+export class PubSubProjectionChanges implements WorkGraphProjectionChanges {
+  private readonly listeners = new Set<(change: WorkGraphProjectionChange) => void>();
+  private subscriptionId: string | null = null;
+
+  constructor(private readonly pubSub: {
+    subscribe(topic: string, handler: (topic: string, payload: unknown) => void): string;
+    unsubscribe(id: string): void;
+  }) {}
+
+  subscribe(listener: (change: WorkGraphProjectionChange) => void): () => void {
+    this.listeners.add(listener);
+    if (!this.subscriptionId) {
+      this.subscriptionId = this.pubSub.subscribe(WORK_GRAPH_PROJECTION_CHANGED_TOPIC, (_topic, payload) => {
+        const change = payload as Partial<WorkGraphProjectionChange> | null;
+        if (typeof change?.organizationId !== 'string' || typeof change.actorId !== 'string') return;
+        const parsed = { organizationId: change.organizationId, actorId: change.actorId };
+        for (const each of [...this.listeners]) each(parsed);
+      });
+    }
+    return () => {
+      this.listeners.delete(listener);
+      if (this.listeners.size === 0 && this.subscriptionId) {
+        const id = this.subscriptionId;
+        this.subscriptionId = null;
+        try { this.pubSub.unsubscribe(id); } catch { /* already gone */ }
+      }
+    };
+  }
+}
+
 function baseUrl(value: string): string {
   return value.replace(/\/+$/, '');
 }
@@ -55,17 +107,27 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
   private readonly url: string;
   private readonly fetchImpl: typeof fetch;
   private readonly pollIntervalMs: number;
+  private readonly safetyPollMs: number;
 
   constructor(private readonly options: {
     platformApiUrl: string;
     serviceAuthSecret: string;
     serviceId?: string;
     fetch?: typeof fetch;
+    /** How often a stream polls when no change signal is wired. */
     pollIntervalMs?: number;
+    /**
+     * Change signals from platform. With them a stream replays when its
+     * person's projection moves, plus a slow safety poll for a missed signal;
+     * without them it polls every `pollIntervalMs`, as before.
+     */
+    changes?: WorkGraphProjectionChanges;
+    safetyPollMs?: number;
   }) {
     this.url = baseUrl(options.platformApiUrl);
     this.fetchImpl = options.fetch ?? fetch;
     this.pollIntervalMs = options.pollIntervalMs ?? 500;
+    this.safetyPollMs = options.safetyPollMs ?? 30_000;
   }
 
   private async post<T>(path: string, body: Record<string, unknown>): Promise<T> {
@@ -157,10 +219,15 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
     let watermark = initial.watermark;
     let closed = false;
     let polling = false;
+    // A signal that arrives while a poll is in flight must not be dropped: the
+    // poll may have read the watermark just before the change it announces.
+    let again = false;
 
     const poll = async (): Promise<void> => {
-      if (closed || polling) return;
+      if (closed) return;
+      if (polling) { again = true; return; }
       polling = true;
+      again = false;
       try {
         const access = await this.authorize(viewer, query, view);
         if (closed) return;
@@ -201,15 +268,21 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
         closed = true;
       } finally {
         polling = false;
+        if (again && !closed) void poll();
       }
     };
-    const timer = setInterval(() => { void poll(); }, this.pollIntervalMs);
+    const changes = this.options.changes;
+    const unsubscribe = changes?.subscribe((change) => {
+      if (change.organizationId === scope.organizationId && change.actorId === scope.personId) void poll();
+    });
+    const timer = setInterval(() => { void poll(); }, changes ? this.safetyPollMs : this.pollIntervalMs);
     timer.unref?.();
     return {
       barrierWatermark: initial.watermark,
       close() {
         closed = true;
         clearInterval(timer);
+        unsubscribe?.();
       },
     };
   }

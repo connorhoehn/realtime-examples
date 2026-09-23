@@ -198,6 +198,7 @@ import { InMemoryFeatureFlagStore } from './feature-flags/InMemoryFeatureFlagSto
 import { CapabilityService } from './realtime-fanout/capability-service';
 import {
     PlatformWorkGraphClient,
+    PubSubProjectionChanges,
     WorkGraphCursorCodec,
     WorkGraphSubscriptionService,
 } from './work-graph';
@@ -1834,6 +1835,10 @@ class DistributedWebSocketServer {
                 platformApiUrl: process.env.PLATFORM_API_URL || 'http://platform-api:3001',
                 serviceAuthSecret: (process.env.SERVICE_AUTH_SECRET || '').trim(),
                 serviceId: process.env.SERVICE_AUTH_SERVICE_ID || 'realtime-examples',
+                // Replay on platform's projection-changed signal instead of a
+                // 500 ms authorize+replay poll per open panel. Redis-free dev
+                // (no pubSub) keeps the poll.
+                ...(this.pubSub ? { changes: new PubSubProjectionChanges(this.pubSub) } : {}),
             });
             if (!(process.env.SERVICE_AUTH_SECRET || '').trim()) {
                 throw new Error('SERVICE_AUTH_SECRET is required for the work graph gateway boundary');
