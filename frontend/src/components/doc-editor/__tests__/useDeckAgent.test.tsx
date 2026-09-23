@@ -262,6 +262,8 @@ describe('useDeckAgent — refusals', () => {
     expect(deckAgentErrorOf(new DeckRevisionConflictError({ id: 'v5', label: 'v5' }))).toMatchObject({ kind: 'conflict', status: 409 });
     expect(deckAgentErrorOf(new DeckReviseError('nope', 404))).toMatchObject({ kind: 'not-found' });
     expect(deckAgentErrorOf(new Error('network down'))).toMatchObject({ kind: 'failed', message: 'network down' });
+    // A fetch that never reached the server (pod swap, dropped forward) — live 2026-09-23 showed "Failed to fetch".
+    expect(deckAgentErrorOf(new TypeError('Failed to fetch'))).toMatchObject({ kind: 'failed', message: expect.stringMatching(/could not be reached.*instruction is kept/) });
     expect(deckAgentErrorFromStatus(500, '')).toMatchObject({ kind: 'failed', message: 'The agent could not change the deck.' });
     expect(deckRunHref('run 1')).toBe('/pipelines/deck-revise/runs/run%201');
   });

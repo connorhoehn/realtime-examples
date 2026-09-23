@@ -254,6 +254,14 @@ export function deckAgentErrorOf(err: unknown): DeckAgentError {
       ...(err.requestId ? { requestId: err.requestId } : {}),
     };
   }
+  // `fetch` rejects with a bare TypeError ("Failed to fetch", "Load failed",
+  // "NetworkError when attempting…") when the server cannot be reached — a pod
+  // swap or a dropped port-forward. Shown as-is it reads like a bug in the deck;
+  // say what happened instead. The draft is kept for a resend; if the first
+  // POST did land, its run shows up in the deck's history and task strip.
+  if (err instanceof TypeError) {
+    return { kind: 'failed', message: 'The server could not be reached, so the edit may not have started. Your instruction is kept — send it again once the page reconnects.' };
+  }
   return { kind: 'failed', message: err instanceof Error && err.message ? err.message : 'The agent could not change the deck.' };
 }
 

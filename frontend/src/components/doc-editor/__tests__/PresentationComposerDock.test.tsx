@@ -150,6 +150,16 @@ describe('the reference chip and what Agent sends', () => {
     expect(agent.undo).toHaveBeenCalled();
   });
 
+  it('one × on the Undo notice clears it — the history offer for the same revision does not take its place', async () => {
+    const agent = agentResult({ undoable: { revisionId: 'v5', beforeRevisionId: 'v4', label: 'v5', beforeLabel: 'v4', runId: 'run-1' } });
+    renderDock({ agent });
+    await send('/agent Tighten the bullets');
+    expect(screen.getByTestId('presentation-composer-notice')).toBeTruthy();
+    act(() => { h.props!.status!.onDismiss!(); });
+    expect(screen.queryByTestId('presentation-composer-notice')).toBeNull();
+    expect(screen.queryByTestId('presentation-composer-undo-offer')).toBeNull();
+  });
+
   it('after a remount (no notice) the history still offers Undo of the agent’s revision', () => {
     const agent = agentResult({ undoable: { revisionId: 'v9', beforeRevisionId: 'v8', label: 'v9', beforeLabel: 'v8', runId: 'run-9' } });
     renderDock({ agent });
@@ -157,6 +167,8 @@ describe('the reference chip and what Agent sends', () => {
     expect(offer.textContent).toContain('v9 is the agent’s edit. Undo restores v8 as a new revision.');
     fireEvent.click(screen.getByTestId('presentation-composer-undo'));
     expect(agent.undo).toHaveBeenCalled();
+    act(() => { h.props!.status!.onDismiss!(); });
+    expect(screen.queryByTestId('presentation-composer-undo-offer')).toBeNull();
   });
 
   it('removing the chip points the agent at the whole deck', async () => {

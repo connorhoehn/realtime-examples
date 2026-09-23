@@ -439,7 +439,13 @@ export function PresentationComposerDock({
     text: notice.text,
     tone: notice.tone === 'error' ? 'danger' : notice.tone,
     ...(notice.undo && agent.canUndo ? { action: undoAction } : {}),
-    onDismiss: () => setNotice(null),
+    // The notice that offered Undo IS the offer: dismissing it must not hand
+    // the line straight to the history-derived offer below, which reads as the
+    // × doing nothing (live: two clicks to clear it).
+    onDismiss: () => {
+      if (notice.undo && agent.undoable) setDismissedUndoId(agent.undoable.revisionId);
+      setNotice(null);
+    },
     'data-testid': 'presentation-composer-notice',
   } : agent.canUndo && agent.undoable && dismissedUndoId !== agent.undoable.revisionId ? {
     // No notice in hand (a remount, a reload, another tab's run) but the head
