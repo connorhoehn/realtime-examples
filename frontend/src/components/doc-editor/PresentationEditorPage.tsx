@@ -64,12 +64,11 @@ import {
   type PresentationRevision,
   type DeckSpec,
   type PresentationEditorRevision,
-  type PresentationInstructContext,
-  type PresentationInstructResult,
   type PresentationSourceOption,
 } from '@connorhoehn/ui-components/doc-editor';
-import { useDeckReviseStatus } from '@connorhoehn/realtime-modules/client';
-import { DeckRevisionConflictError, fetchRevisionSpec, reviseDeck, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
+import { DeckRevisionConflictError, fetchRevisionSpec, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
+import { useDeckAgent } from './useDeckAgent';
+import { PresentationComposerDock } from './PresentationComposerDock';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
 import type { PresentationRevisionView } from './presentationDocument';
@@ -149,14 +148,6 @@ export function deckRenderKey(spec: DeckSpec): string {
   });
 }
 
-/** A request id for `/api/deck/revise`, so this tab's live events name its own request. */
-function newRequestId(): string {
-  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
-    : Math.random().toString(36).slice(2, 14);
-  return `deck-${random}`;
-}
-
 /**
  * The deck being edited as `PresentationView` reads it — the current spec's
  * rendered SVGs, not a saved revision's, so Present shows unsaved edits and
@@ -202,17 +193,11 @@ export function PresentationEditorPage({
   const [spec, setSpec] = useState<DeckSpec | null>(null);
   const [specError, setSpecError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
-  // The spec from before the agent's last edit — one step of Undo.
-  const [undoSpec, setUndoSpec] = useState<DeckSpec | null>(null);
   // The spec as last read or saved, for the shell's save state.
   const [savedSpec, setSavedSpec] = useState<DeckSpec | null>(null);
   const binding = useEditorShellBinding();
   // Present inside the shell: the index to start at, or null when editing.
   const [presentingAt, setPresentingAt] = useState<number | null>(null);
-  // Every revise on this deck, from any tab or person — the filmstrip's
-  // `Generating…`. One subscription per page; the host counts pipeline
-  // subscribes per socket, so the workbench's own does not collide with it.
-  const reviseStatus = useDeckReviseStatus(documentId);
   const specRef = useRef<DeckSpec | null>(spec);
   specRef.current = spec;
   // A spec the person has typed into must not be thrown away by the fetch that
@@ -307,14 +292,10 @@ export function PresentationEditorPage({
   const selectRevision = useCallback((next: string) => {
     setRevisionId(next);
     setSpecError(null);
-    setUndoSpec(null);
   }, []);
 
-  // A hand edit makes the agent's snapshot stale: undoing it now would also
-  // discard what the person just typed.
   const editByHand = useCallback((next: DeckSpec) => {
     setSpec(next);
-    setUndoSpec(null);
   }, []);
 
   // Keyed on the citations alone, so typing a title does not hand the editor a
@@ -342,32 +323,18 @@ export function PresentationEditorPage({
     [citedOptions, active, sources, documentId],
   );
 
-  const instruct = useCallback(async (
-    instruction: string,
-    ctx: PresentationInstructContext,
-  ): Promise<PresentationInstructResult> => {
-    if (!idToken) throw new Error('Not signed in.');
-    const current = specRef.current;
-    if (!current) throw new Error('The deck is still opening.');
-    const result = await reviseDeck(current, instruction, {
-      ...(ctx.slideId ? { slideId: ctx.slideId } : {}),
-      sources: reviseSourceRefs(pickerSources),
-      // Turns on the live revise events, so another tab (or another person)
-      // on this deck sees the slide say `Generating…` too.
-      documentId,
-      requestId: newRequestId(),
-    }, idToken);
-    setUndoSpec(current);
-    setSpec(result.spec);
-    const said = result.warnings.length ? `${result.summary} ${result.warnings.join(' ')}` : result.summary;
-    return { summary: said, changedSlideIds: result.changedSlideIds };
-  }, [idToken, pickerSources, documentId]);
-
-  const undoInstruct = useCallback(() => {
-    if (!undoSpec) return;
-    setSpec(undoSpec);
-    setUndoSpec(null);
-  }, [undoSpec]);
+  // WS4: the composer dock (`footer`) drives the deck agent. Every edit is a
+  // pipeline run that writes the next revision; the page only opens it. The
+  // agent also holds this page's one revise-status subscription, whose
+  // `generatingSlideIds` the filmstrip reads.
+  const agent = useDeckAgent({
+    documentId,
+    idToken,
+    spec,
+    baseRevisionId: active?.id ?? null,
+    onRevisionWritten: (written) => { reload(); setRevisionId(written); setSpecError(null); },
+    sources: reviseSourceRefs(pickerSources),
+  });
 
   if (!spec) {
     const unavailable = (
@@ -443,10 +410,19 @@ export function PresentationEditorPage({
       {...(binding
         ? { onOpenPresentationView: (at?: { slideIndex: number }) => setPresentingAt(at?.slideIndex ?? 1) }
         : onOpenPresentationView ? { onOpenPresentationView: () => onOpenPresentationView() } : {})}
-      onInstruct={instruct}
-      instructHints={DECK_INSTRUCT_HINTS}
-      {...(undoSpec ? { onUndoInstruct: undoInstruct } : {})}
-      generatingSlideIds={reviseStatus.generatingSlideIds}
+      generatingSlideIds={agent.generatingSlideIds}
+      footer={(ctx) => (
+        <PresentationComposerDock
+          documentId={documentId}
+          idToken={idToken}
+          deckTitle={spec.title || title}
+          spec={spec}
+          agent={agent}
+          {...(ctx.selectedSlide ? { selectedSlideId: ctx.selectedSlide.id } : {})}
+          onAgentChanged={ctx.markChanged}
+          sourceOptions={pickerSources}
+        />
+      )}
       {...(frame ? { renderFrame: frame } : {})}
       className={binding ? undefined : className}
       data-testid="presentation-editor"

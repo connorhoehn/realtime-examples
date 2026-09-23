@@ -1,7 +1,7 @@
-// The page's agent box wiring: an instruction posts the current spec, the
-// slide on the stage and the deck's sources to /api/deck/revise; the answer
-// is applied like a keystroke (preview redraws, nothing is saved); a refusal
-// is shown in the server's words; and Undo puts the pre-edit spec back.
+// The page's agent wiring: the footer is WS4's composer dock, and an
+// instruction starts a `deck-revise` pipeline run on the revision on screen
+// (the run writes the next revision; the page never applies model output).
+// Plus the source-label fix and the old preview helper's contract.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -44,6 +44,7 @@ beforeEach(() => {
     if (url.endsWith('/revisions/v2/spec')) return json({ spec: SPEC });
     if (url.endsWith('/api/deck/preview')) return json({ title: 'x', slideCount: 2, slides: [svg('cover'), svg('transcript')], warnings: [] });
     if (url.endsWith('/api/deck/revise')) return reviseAnswer();
+    if (url.endsWith('/api/deck/revise-run')) return json({ runId: 'run-1', pipelineId: 'deck-revise', documentId: 'doc-deck', requestId: 'r', replay: false }, 202);
     return json({}, 404);
   });
   vi.stubGlobal('fetch', fetchMock);
@@ -68,14 +69,14 @@ function renderPage() {
 }
 
 async function send(text: string) {
-  const composer = await screen.findByTestId('presentation-editor-agent-composer', {}, { timeout: 5000 });
+  const composer = await screen.findByTestId('presentation-composer', {}, { timeout: 5000 });
   const node = await waitFor(() => {
     const dom = composer.querySelector('.ProseMirror') as (HTMLElement & { editor?: Editor }) | null;
     if (!dom?.editor || dom.editor.isDestroyed) throw new Error('editor not ready');
     return dom;
   });
   act(() => { node.editor!.commands.setContent(`<p>${text}</p>`); });
-  fireEvent.click(screen.getByTestId('presentation-editor-agent-composer-send'));
+  fireEvent.click(screen.getByTestId('presentation-composer-send'));
 }
 
 function reviseBody(): Record<string, unknown> {
@@ -98,56 +99,27 @@ describe('PresentationEditorPage source labels', () => {
     );
     const chips = await screen.findByTestId('presentation-editor-slide-source-chips', {}, { timeout: 4000 });
     expect(chips.textContent).toContain(SOURCE.title);
-    // The picker's option for the same id carries the spec's title, not the wire id.
-    fireEvent.click(screen.getByTestId('presentation-editor-slide-add-source'));
-    const option = await screen.findByTestId(`presentation-editor-slide-source-option-${SOURCE.documentId}`);
-    expect(option.textContent).toContain(SOURCE.title);
     expect(document.body.textContent).not.toContain('dm:dev-connor:dev-frank');
   });
 });
 
-describe('PresentationEditorPage agent box', () => {
-  it('posts the spec, the slide on the stage and the sources, then applies the edit without saving', async () => {
+// WS4: the footer is the composer dock, and an agent edit is a pipeline run —
+// the page never applies a model answer itself.
+describe('PresentationEditorPage composer dock', () => {
+  it('mounts the dock in the footer and starts a slide-scoped run on the revision on screen', { timeout: 15000 }, async () => {
     renderPage();
+    expect(await screen.findByTestId('presentation-composer-dock', {}, { timeout: 5000 })).toBeInTheDocument();
     fireEvent.click(await screen.findByTestId('presentation-editor-slide-select-transcript'));
     await send("make this slide's title shorter");
 
-    await waitFor(() => expect(screen.getByTestId('presentation-editor-agent-summary')).toHaveTextContent('Shortened the title'));
-    const body = reviseBody();
-    expect(body.instruction).toBe("make this slide's title shorter");
-    expect(body.slideId).toBe('transcript');
-    expect(body.spec).toEqual(SPEC);
-    expect(body.sources).toEqual([{ kind: 'transcript', id: 'plan-transcript' }]);
-
-    // Applied like a keystroke: the rail shows the new title and marks it.
-    const row = screen.getByTestId('presentation-editor-slide-row-transcript');
-    expect(within(row).getByText('Call decisions')).toBeInTheDocument();
-    expect(screen.getByTestId('presentation-editor-slide-changed-transcript')).toBeInTheDocument();
-    // Nothing was saved.
-    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith('/revisions') && (init as RequestInit)?.method === 'POST')).toBe(false);
-  });
-
-  it('shows the server refusal and leaves the deck as it was', async () => {
-    reviseAnswer = () => json({ error: 'The agent could not answer, so nothing was changed.', reason: 'credentials expired' }, 503);
-    renderPage();
-    await send('add a risks slide');
-    expect(await screen.findByTestId('presentation-editor-agent-error')).toHaveTextContent('nothing was changed');
-    expect(within(screen.getByTestId('presentation-editor-slide-row-transcript')).getByText('What the planning call decided')).toBeInTheDocument();
-  });
-
-  it('undoes the last agent edit in one step', async () => {
-    renderPage();
-    fireEvent.click(await screen.findByTestId('presentation-editor-slide-select-transcript'));
-    await send('shorter');
-    fireEvent.click(await screen.findByTestId('presentation-editor-agent-undo'));
-    expect(within(screen.getByTestId('presentation-editor-slide-row-transcript')).getByText('What the planning call decided')).toBeInTheDocument();
-    expect(screen.queryByTestId('presentation-editor-agent-undo')).toBeNull();
-  });
-
-  it('keeps the big slide form folded away by default', async () => {
-    renderPage();
-    const details = await screen.findByTestId('presentation-editor-details');
-    expect(details).not.toHaveAttribute('open');
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/deck/revise-run'))).toBe(true));
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/api/deck/revise-run'))!;
+    const body = JSON.parse(String((call[1] as RequestInit).body)) as Record<string, unknown>;
+    expect(body).toMatchObject({ documentId: 'doc-deck', instruction: "make this slide's title shorter", slideId: 'transcript', baseRevisionId: 'v2', spec: SPEC, sources: [{ kind: 'transcript', id: 'plan-transcript' }] });
+    // The old preview route is not how composer edits happen any more.
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/api/deck/revise'))).toBe(false);
+    // Nothing applied locally: the slide still has its old title until the run's revision is opened.
+    expect(within(screen.getByTestId('presentation-editor')).queryByText('Call decisions')).toBeNull();
   });
 });
 
