@@ -13,13 +13,19 @@ const KEY = 'doc-editor:canvas:gutter-visible';
 describe('useGutterPreference', () => {
   beforeEach(() => localStorage.clear());
 
-  it('defaults to visible when nobody has chosen', () => {
-    // Absent must mean "never chosen", not "hidden" — the reverse would hide
-    // every discussion on the platform from every first-time reader.
+  it('starts closed when nobody has chosen (WS-H: the mockup shows "Comments 3" and no margin)', () => {
+    // The threads stay discoverable: marks in the prose open a ghost card,
+    // "Open thread" opens the margin, and the Comments tab lists them.
+    expect(renderHook(() => useGutterPreference()).result.current.visible).toBe(false);
+  });
+
+  it('honours an explicit "on"', () => {
+    localStorage.setItem(KEY, '1');
     expect(renderHook(() => useGutterPreference()).result.current.visible).toBe(true);
   });
 
   it('remembers a hidden gutter across a remount', () => {
+    localStorage.setItem(KEY, '1');
     const first = renderHook(() => useGutterPreference());
     act(() => first.result.current.toggle());
     expect(first.result.current.visible).toBe(false);

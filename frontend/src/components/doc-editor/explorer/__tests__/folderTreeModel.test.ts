@@ -6,6 +6,7 @@ import {
   canDropFolderNode,
   folderChainNodeIds,
   isArchiveFolderName,
+  folderStartsFolded,
   folderMoveTargets,
   folderNodeId,
   folderTreeNodes,
@@ -111,5 +112,20 @@ describe('isArchiveFolderName', () => {
     expect(isArchiveFolderName(' archived ')).toBe(true);
     expect(isArchiveFolderName('Archive notes')).toBe(false);
     expect(isArchiveFolderName('Meetings')).toBe(false);
+  });
+});
+
+describe('folderStartsFolded', () => {
+  const f = (id: string, name: string, parentFolderId: string | null, directCount: number) => ({ id, name, parentFolderId, directCount });
+  const all = [
+    f('research', 'Research', null, 0), f('r-arch', 'Archive', 'research', 6),
+    f('audit', 'Audit Renderers', null, 3), f('a-arch', 'Archive', 'audit', 12),
+    f('empty', 'Empty', null, 0),
+  ];
+  it('folds an Archive and a folder holding only folded folders, not one with documents of its own', () => {
+    expect(folderStartsFolded(all[1]!, all)).toBe(true);
+    expect(folderStartsFolded(all[0]!, all)).toBe(true);
+    expect(folderStartsFolded(all[2]!, all)).toBe(false);
+    expect(folderStartsFolded(all[4]!, all)).toBe(false);
   });
 });

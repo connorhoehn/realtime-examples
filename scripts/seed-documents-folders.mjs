@@ -6,11 +6,24 @@
 // seeded documents into them:
 //
 //   Sprint planning
-//     Meetings          ← Sprint review (active-now-*-sprint-review), Planning sync transcript
-//     Release assets    ← Release plan (active-now-*-release-plan)
-//   Auth migration      ← the NFR audit decks (audit-nfr*)
-//   Audit Renderers     ← every other audit-* deck, diagram and page
-//   Research            ← the legacy seed checks (audit-legacy-*)
+//     Meetings          ← Planning sync transcript, Sprint notes
+//     Release assets    ← Sprint review (active-now-*-sprint-review), Release plan
+//                         (active-now-*-release-plan), Launch checklist
+//   Auth migration      ← Auth architecture, Migration brief
+//   Audit Renderers     ← audit-po-…, audit-e2e-…, audit-ws1-diagram (the mockup's three)
+//     Archive           ← every other audit-* deck, diagram and page (the NFR decks too)
+//   Research
+//     Archive           ← older dated copies (seed-work-scope.mjs's Archive, moved here
+//                         from Sprint planning) and the legacy seed checks (audit-legacy-*)
+//
+// An Archive folder starts folded in the explorer, and so does a folder that
+// holds nothing but folded folders — so Research reads collapsed, as drawn.
+//
+// The mockup's rows are laid out in its order (document and root-folder
+// positions). "Sprint notes", "Launch checklist" and "Migration brief" are
+// created as pages when absent (exact title + creator + type); "Planning sync
+// transcript" and "Auth architecture" come from seed-work-scope.mjs. Nothing is
+// deleted.
 //
 // Through the gateway's `document-folders` service — the same conditional,
 // request-id writes and live events the explorer uses — never straight to the
@@ -24,6 +37,7 @@
 // Env: WS_URL (default ws://localhost:18080), WORK_GRAPH_ORG (default dev-org).
 
 import WebSocket from 'ws';
+import { pageSnapshotBase64 } from './seed/pageSnapshot.mjs';
 
 const WS = process.env.WS_URL || 'ws://localhost:18080';
 const API = process.env.PLATFORM_API_URL || 'http://localhost:13001';
@@ -32,18 +46,40 @@ const flag = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); 
 const OWNER = flag('owner', 'dev-connor');
 const DRY = process.argv.includes('--dry-run');
 
+// Pages this seed (or seed-work-scope.mjs) owns by exact title, created as
+// pages when absent. `create: false` ones belong to seed-work-scope.mjs.
+const OWNED_PAGES = [
+  { title: 'Planning sync transcript', create: false },
+  { title: 'Auth architecture', create: false },
+  { title: 'Sprint notes', create: true, body: 'Notes from the sprint planning meeting: scope, owners and the open questions for the release.' },
+  { title: 'Launch checklist', create: true, body: 'What has to be true before the Q4 launch: staging migration, owners on call, rollback rehearsed.' },
+  { title: 'Migration brief', create: true, body: 'Why the auth migration, what moves when, and how we roll back.' },
+];
+const ownedTitle = (d) => d.createdBy === OWNER && (d.type === 'page') && OWNED_PAGES.some((p) => p.title === d.title);
+const title = (t) => (d) => ownedTitle(d) && d.title === t;
+const MOCKUP_AUDIT = [/^audit-po-/, /^audit-e2e-/, /^audit-ws1-diagram$/];
+
+// `order`: the mockup's row order inside the folder (first match = first row).
 const TREE = [
   { name: 'Sprint planning', children: [
-    { name: 'Meetings', match: (d) => /^active-now-.*-sprint-review$/.test(d.id) || /^planning sync transcript/i.test(d.title) },
-    { name: 'Release assets', match: (d) => /^active-now-.*-release-plan$/.test(d.id) },
+    { name: 'Meetings', order: [title('Planning sync transcript'), title('Sprint notes')] },
+    { name: 'Release assets', order: [(d) => /^active-now-.*-sprint-review$/.test(d.id), (d) => /^active-now-.*-release-plan$/.test(d.id), title('Launch checklist')] },
   ] },
-  { name: 'Auth migration', match: (d) => /^audit-nfr/.test(d.id) },
-  { name: 'Audit Renderers', match: (d) => isSeeded(d) && !/^audit-nfr/.test(d.id) && !/^audit-legacy/i.test(d.title) && !/^active-now-/.test(d.id) },
-  { name: 'Research', match: (d) => /^audit-legacy/i.test(d.title) },
+  { name: 'Auth migration', order: [title('Auth architecture'), title('Migration brief')] },
+  { name: 'Audit Renderers', order: MOCKUP_AUDIT.map((re) => (d) => /^audit/i.test(d.title || '') && re.test(d.title)), children: [
+    { name: 'Archive', order: [(d) => isAudit(d) && !/^audit-legacy/i.test(d.title) && !MOCKUP_AUDIT.some((re) => re.test(d.title))] },
+  ] },
+  { name: 'Research', children: [
+    { name: 'Archive', order: [(d) => /^audit-legacy/i.test(d.title)] },
+  ] },
 ];
+const ROOT_ORDER = ['Sprint planning', 'Auth migration', 'Audit Renderers', 'Research'];
 
+function isAudit(d) {
+  return /^audit-/.test(d.id) || /^audit/i.test(d.title || '');
+}
 function isSeeded(d) {
-  return /^audit-/.test(d.id) || /^active-now-/.test(d.id) || /^audit/i.test(d.title || '');
+  return isAudit(d) || /^active-now-/.test(d.id) || ownedTitle(d);
 }
 
 function token(sub) {
@@ -92,7 +128,25 @@ async function main() {
   const documents = await listDocuments(gw);
   let view = await call(gw, 'list', { requestId: `seed-folders-list-${Date.now()}` });
   if (view.ok === false) throw new Error(`folders unavailable: ${view.code} ${view.message}`);
-  const summary = { createdFolders: [], reusedFolders: [], moved: [], alreadyFiled: [], refused: [] };
+  const summary = { createdFolders: [], reusedFolders: [], createdPages: [], foldersMoved: [], moved: [], alreadyFiled: [], refused: [] };
+
+  // The mockup's pages that nothing else seeds, created once (never replaced).
+  for (const spec of OWNED_PAGES.filter((p) => p.create)) {
+    if (documents.some((d) => d.title === spec.title && d.createdBy === OWNER && d.type === 'page')) continue;
+    if (DRY) { summary.createdPages.push(`${spec.title} (dry run)`); continue; }
+    const created = gw.wait((f) => f.type === 'crdt' && f.action === 'documentCreated' && f.document?.title === spec.title && f.document?.createdBy === OWNER);
+    gw.send({ service: 'crdt', action: 'createDocument', meta: { title: spec.title, type: 'page', description: spec.body } });
+    const doc = (await created).document;
+    const channel = `doc:${doc.id}`;
+    const seeded = gw.wait((f) => f.type === 'crdt:seeded' && f.channel === channel);
+    gw.send({
+      service: 'crdt', action: 'seedDocument', channel, sourceRevision: 'seed-documents-folders:page:v1', title: spec.title, type: 'page',
+      snapshot: pageSnapshotBase64({ id: doc.id, title: spec.title, createdBy: OWNER, type: 'page', blocks: [{ heading: spec.title, level: 1, text: spec.body }] }),
+    });
+    await seeded;
+    documents.push(doc);
+    summary.createdPages.push(`${spec.title} (${doc.id})`);
+  }
 
   async function ensureFolder(name, parentFolderId) {
     const existing = view.folders.find((f) => f.name === name && (f.parentFolderId ?? null) === parentFolderId);
@@ -105,15 +159,46 @@ async function main() {
     return r.folder.id;
   }
 
+  async function placeFolder(name, parentFolderId, position) {
+    const f = view.folders.find((x) => x.name === name);
+    if (!f || DRY) return;
+    if ((f.parentFolderId ?? null) === parentFolderId && (position === undefined || f.position === position)) return;
+    const r = await call(gw, 'moveFolder', {
+      requestId: `seed-documents-folders:placeFolder:${f.id}:${parentFolderId ?? 'root'}:${position ?? ''}:v${f.version}`,
+      folderId: f.id, parentFolderId, expectedVersion: f.version, ...(position !== undefined ? { position } : {}),
+    });
+    if (r.ok) { Object.assign(f, r.folder); summary.foldersMoved.push(`${name} → ${parentFolderId ? view.folders.find((x) => x.id === parentFolderId)?.name : 'root'}${position !== undefined ? ` @${position}` : ''}`); }
+    else summary.refused.push(`folder ${name}: ${r.code}`);
+  }
+
+  // Sprint planning's Archive (seed-work-scope.mjs's older copies) moves under
+  // Research FIRST, so ensureFolder below reuses it rather than making another.
+  const researchId = await ensureFolder('Research', null);
+  const sprint = view.folders.find((x) => x.name === 'Sprint planning' && (x.parentFolderId ?? null) === null);
+  const hasResearchArchive = view.folders.some((x) => x.name === 'Archive' && x.parentFolderId === researchId);
+  const oldArchive = sprint && view.folders.find((x) => x.name === 'Archive' && x.parentFolderId === sprint.id);
+  if (oldArchive && !hasResearchArchive && !DRY) {
+    const r = await call(gw, 'moveFolder', {
+      requestId: `seed-documents-folders:archive-to-research:${oldArchive.id}:v${oldArchive.version}`,
+      folderId: oldArchive.id, parentFolderId: researchId, expectedVersion: oldArchive.version,
+    });
+    if (r.ok) { Object.assign(oldArchive, r.folder); summary.foldersMoved.push('Sprint planning › Archive → Research'); }
+    else summary.refused.push(`folder Archive: ${r.code}`);
+  }
+
   const targets = [];
-  let position = 0;
   for (const node of TREE) {
     const id = await ensureFolder(node.name, null);
-    if (node.match) targets.push({ id, name: node.name, match: node.match });
+    if (node.order) targets.push({ id, name: node.name, order: node.order });
     for (const child of node.children ?? []) {
       const cid = await ensureFolder(child.name, id);
-      targets.push({ id: cid, name: `${node.name} › ${child.name}`, match: child.match });
+      targets.push({ id: cid, name: `${node.name} › ${child.name}`, order: child.order });
     }
+  }
+  // The mockup's root order; other root folders (Observability) follow.
+  for (const [i, name] of ROOT_ORDER.entries()) {
+    const f = view.folders.find((x) => x.name === name && (x.parentFolderId ?? null) === null);
+    if (f && f.position !== i + 1) await placeFolder(name, null, i + 1);
   }
 
   const placements = new Map(view.documents.map((p) => [p.documentId, p]));
@@ -122,20 +207,29 @@ async function main() {
   // into Meetings / Release assets.
   const archiveIds = new Set(view.folders.filter((f) => f.name === 'Archive').map((f) => f.id));
   const moves = [];
-  for (const doc of documents.filter(isSeeded)) {
-    const target = targets.find((t) => t.match(doc));
-    if (!target) continue;
-    const current = placements.get(doc.id);
-    if (current?.folderId && archiveIds.has(current.folderId)) { summary.alreadyFiled.push(`${doc.title} → Archive (kept)`); continue; }
-    if (current?.folderId === target.id) { summary.alreadyFiled.push(`${doc.title} → ${target.name}`); continue; }
-    moves.push({ doc, target, current });
+  // The newest dated copy of a seeded Active Now row is the one filed; older
+  // ones are Archive's.
+  const newestFirst = documents.filter(isSeeded).sort((a, b) => (a.id < b.id ? 1 : -1));
+  for (const target of targets) {
+    let position = 0;
+    const seen = new Set();
+    for (const match of target.order) {
+      for (const doc of newestFirst.filter(match)) {
+        const current = placements.get(doc.id);
+        if (current?.folderId && archiveIds.has(current.folderId) && current.folderId !== target.id) { summary.alreadyFiled.push(`${doc.title} → ${view.folders.find((f) => f.id === current.folderId)?.name ?? 'Archive'} (kept)`); continue; }
+        if (/^active-now-/.test(doc.id) && seen.has(doc.title)) continue;
+        seen.add(doc.title);
+        position += 1;
+        if (current?.folderId === target.id && current.position === position) { summary.alreadyFiled.push(`${doc.title} → ${target.name}`); continue; }
+        moves.push({ doc, target, current, position });
+      }
+    }
   }
-  for (const { doc, target, current } of moves) {
-    position += 1;
+  for (const { doc, target, current, position } of moves) {
     if (DRY) { summary.moved.push(`${doc.title} → ${target.name} (dry run)`); continue; }
     const version = current?.version ?? 0;
     const r = await call(gw, 'moveDocuments', {
-      requestId: `seed-documents-folders:move:${doc.id}:${target.id}:v${version}`,
+      requestId: `seed-documents-folders:move:${doc.id}:${target.id}:p${position}:v${version}`,
       moves: [{ documentId: doc.id, folderId: target.id, expectedVersion: version, position }],
     });
     if (r.ok) summary.moved.push(`${doc.title} → ${target.name}`);

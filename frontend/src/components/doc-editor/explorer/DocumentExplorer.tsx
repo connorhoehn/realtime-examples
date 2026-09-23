@@ -133,7 +133,7 @@ import {
   folderMoveTargets,
   folderNodeId,
   folderChainNodeIds,
-  isArchiveFolderName,
+  folderStartsFolded,
   folderTreeNodes,
   isFolderNodeId,
   planFolderMove,
@@ -646,8 +646,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   useEffect(() => {
     if (seededFolders.current || folderStore.loading || folderStore.folders.length === 0) return;
     seededFolders.current = true;
-    // …except an "Archive" folder: older copies are kept, not shown.
-    setFolderExpanded(folderStore.folders.filter((f) => !isArchiveFolderName(f.name)).map((f) => folderNodeId(f.id)));
+    // …except an "Archive" folder (older copies are kept, not shown) and a
+    // folder that holds nothing but folded ones.
+    setFolderExpanded(folderStore.folders.filter((f) => !folderStartsFolded(f, folderStore.folders)).map((f) => folderNodeId(f.id)));
   }, [folderStore.loading, folderStore.folders]);
   const toggleFolderExpanded = useCallback((id: string, open: boolean) => {
     setFolderExpanded((prev) => (open ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter((x) => x !== id)));

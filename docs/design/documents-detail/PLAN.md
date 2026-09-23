@@ -1237,3 +1237,18 @@ chat column, Pipelines and deck composers keep their layouts (screenshotted, unc
 **Left:** the attach clip is not shown in Agent mode — files only go to the conversation in Chat mode
 (the dock's no-dead-affordance rule), so the mockup's clip appears only in Chat. Send's colour is the
 theme's primary token (lighter than the mockup's blue) — a token change, not this lane's.
+
+**Final pass (lane A, 2026-09-23).** ui-components 2.386.10 `9160c2f0` (`useCommentMarginPreference`: the
+comment margin starts closed; a stored '1'/'0' wins; the host's `useGutterPreference` wraps it) and 2.386.11
+`16972fad` (no extra ruler padding under the card toolbar — the sheet starts 12px higher). Seed
+(`seed-documents-folders.mjs`, idempotent, deletes nothing): Meetings = Planning sync transcript, Sprint
+notes; Release assets = Sprint review, Release plan, Launch checklist; Auth migration = Auth architecture,
+Migration brief (the three new pages are created only when absent); Audit Renderers = the mockup's three
+audit items + an Archive subfolder with every other audit-* file (the NFR decks moved out of Auth
+migration); Research › Archive = the older dated copies (Sprint planning's Archive moved there) and the
+legacy checks. The explorer folds an Archive and any folder holding only folded folders
+(`folderStartsFolded`), so Research reads collapsed. Composites: `final-{light,dark}-1672x941-compare.png`
+and `final-light-1280x720-compare.png` next to the mockup; no overflow in any.
+Remaining, accepted: the composer shows its placeholder (the mockup shows a drafted instruction; Send is
+dimmed until there is text); the page's 48px top margin (pagination's `DOC_CONTENT_TOP`); an "Archive" row
+under Audit Renderers; the host Comment button at the toolbar's right end.

@@ -22,6 +22,24 @@ export const folderIdOfNode = (id: string): string | null => (isFolderNodeId(id)
 export const isArchiveFolderName = (name: string) => /^archived?$/i.test(name.trim());
 
 /**
+ * Whether a folder starts folded: an Archive, or a folder that holds nothing
+ * current — no documents of its own and only folders that start folded
+ * (a "Research" holding just its Archive). WS-H: the mockup's Research row.
+ * Opening it is the reader's; this is only the first paint.
+ */
+export function folderStartsFolded(
+  folder: { id: string; name: string; directCount: number },
+  folders: readonly { id: string; name: string; parentFolderId: string | null; directCount: number }[],
+  seen: Set<string> = new Set(),
+): boolean {
+  if (isArchiveFolderName(folder.name)) return true;
+  if (seen.has(folder.id)) return false;
+  seen.add(folder.id);
+  const children = folders.filter((f) => f.parentFolderId === folder.id);
+  return folder.directCount === 0 && children.length > 0 && children.every((c) => folderStartsFolded(c, folders, seen));
+}
+
+/**
  * The tree node ids to expand so `folderId` shows: the folder itself and every
  * ancestor, nearest first. Empty for a folder the viewer cannot see. Stops on a
  * cycle rather than looping (the service refuses cycles; this is belt and braces).
