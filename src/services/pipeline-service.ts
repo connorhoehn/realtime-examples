@@ -896,7 +896,13 @@ class PipelineService {
    * delegates the broadcast to either the messageRouter (cross-node) or the
    * router's local fan-out helper (single-node / test).
    */
-  async emitEvent(channel: string, eventType: string, payload: any, envelope: any): Promise<void> {
+  async emitEvent(
+    channel: string,
+    eventType: string,
+    payload: any,
+    envelope: any,
+    opts: { scope?: 'cluster' | 'local' } = {},
+  ): Promise<void> {
     if (!channel || !eventType) {
       this.logger.warn('[pipeline] emitEvent called with missing channel/eventType', { channel, eventType });
       return;
@@ -919,6 +925,18 @@ class PipelineService {
     if (tp?.traceparent) {
       frame.traceparent = tp.traceparent;
       if (tp.tracestate) frame.tracestate = tp.tracestate;
+    }
+
+    // NFR #58: every replica hears a Redis-relayed event, so each delivers it
+    // to its own sockets only; a cluster send from each would give every
+    // client one copy per replica.
+    if (opts.scope === 'local') {
+      if (this.messageRouter && typeof this.messageRouter.broadcastToLocalChannel === 'function') {
+        this.messageRouter.broadcastToLocalChannel(channel, frame);
+      } else {
+        this._broadcastToLocalSubscribers(channel, frame);
+      }
+      return;
     }
 
     if (this.messageRouter) {

@@ -475,8 +475,8 @@ export class GatewayWorkGraphSourceHooks {
       throw new Error('GatewayWorkGraphSourceHooks: PipelineService.emitEvent is required');
     }
     const original = pipelineService.emitEvent.bind(pipelineService);
-    pipelineService.emitEvent = async (channel: string, eventType: string, payload: any, envelope?: unknown): Promise<unknown> => {
-      const result = await original(channel, eventType, payload, envelope);
+    pipelineService.emitEvent = async (channel: string, eventType: string, payload: any, envelope?: unknown, ...rest: unknown[]): Promise<unknown> => {
+      const result = await original(channel, eventType, payload, envelope, ...rest);
       if (channel !== 'pipeline:all') return result;
       const lifecycle = PIPELINE_LIFECYCLE.get(eventType);
       const runId = payload?.runId;

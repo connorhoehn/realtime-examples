@@ -212,6 +212,15 @@ class PipelineBridge {
   _lastEventAt: number | null;
   _recentEventIds: RecentEventIds;
   duplicatesDropped: number;
+  /**
+   * NFR #58: where this replica delivers a frame. 'cluster' (default) sends
+   * through the message router to every replica's subscribers — right when
+   * this replica is the only one that hears the event (the MQ work queue).
+   * 'local' delivers to this replica's own sockets only — right when every
+   * replica hears every event (the Redis relay pattern-subscribes on all of
+   * them), where 'cluster' gave each client one copy per replica.
+   */
+  deliveryScope: 'cluster' | 'local';
 
   _tokenRingCap: number;
   _tokenRing: number[];
@@ -247,6 +256,7 @@ class PipelineBridge {
     // NFR #35: MQ + Redis can both deliver one BusEvent; keep the first.
     this._recentEventIds = new RecentEventIds();
     this.duplicatesDropped = 0;
+    this.deliveryScope = 'cluster';
 
     this._tokenRingCap = TOKEN_RING_CAPACITY;
     this._tokenRing = new Array(this._tokenRingCap);
@@ -411,6 +421,12 @@ class PipelineBridge {
     if (eventType.startsWith('pipeline.approval.')) {
       this._emit('pipeline:approvals', eventType, safePayload, envelope);
     }
+  }
+
+  /** NFR #58: see `deliveryScope`. The server sets 'local' once the Redis relay is subscribed. */
+  setDeliveryScope(scope: 'cluster' | 'local'): void {
+    this.deliveryScope = scope;
+    this.logger.info?.(`[pipeline-bridge] delivery scope: ${scope}`);
   }
 
   getLastEventAt(): number | null {
@@ -590,7 +606,9 @@ class PipelineBridge {
     try {
       context.with(ctx, () => {
         try {
-          const maybePromise = this.pipelineService.emitEvent(channel, eventType, payload, envelope);
+          const maybePromise = this.deliveryScope === 'local'
+            ? this.pipelineService.emitEvent(channel, eventType, payload, envelope, { scope: 'local' })
+            : this.pipelineService.emitEvent(channel, eventType, payload, envelope);
           if (maybePromise && typeof maybePromise.catch === 'function') {
             maybePromise.catch((err: any) => {
               this.logger.error?.(

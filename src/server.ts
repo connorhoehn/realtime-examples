@@ -2118,6 +2118,16 @@ class DistributedWebSocketServer {
                     logger: this.logger,
                 });
                 this.logger.info('✅ Pipeline relay started');
+                // NFR #58: every replica pattern-subscribes, so every replica
+                // hears every event; once subscribed, each delivers to its own
+                // sockets only. (An MQ-consumed copy arrives on the one
+                // consuming replica and is deduped against its Redis copy by
+                // event id, #35.) A relay that fails keeps cluster delivery.
+                const bridge = this.pipelineBridge;
+                Promise.resolve(this._pipelineRelayStop).then(
+                    () => bridge?.setDeliveryScope('local'),
+                    () => { /* relay down: MQ copies keep cluster delivery */ },
+                );
             } catch (err: any) {
                 this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
                     error: err && err.message,
