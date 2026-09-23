@@ -90,6 +90,14 @@ export interface PresentationEditorPageProps {
   onDownloadRevision?: (revisionId: string) => void;
   /** Present outside the Documents shell (the page's reading view). Inside it, Present is in-page. */
   onOpenPresentationView?: () => void;
+  /**
+   * `?revision=&anchor=` from a link (Active Now's "Open presentation"): the
+   * revision to open and the slide to put on the stage. The reader view
+   * honoured them; the owner's editor opened the newest revision on slide 1
+   * (live 2026-09-23). An unknown revision falls back to the newest.
+   */
+  initialRevisionId?: string | null;
+  initialSlideId?: string | null;
   className?: string;
 }
 
@@ -190,9 +198,11 @@ export function PresentationEditorPage({
   onSearchSources,
   onDownloadRevision,
   onOpenPresentationView,
+  initialRevisionId = null,
+  initialSlideId = null,
   className,
 }: PresentationEditorPageProps) {
-  const [revisionId, setRevisionId] = useState<string | null>(null);
+  const [revisionId, setRevisionId] = useState<string | null>(initialRevisionId);
   const [spec, setSpec] = useState<DeckSpec | null>(null);
   const [specError, setSpecError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -205,6 +215,8 @@ export function PresentationEditorPage({
   const [deckPresence, setDeckPresence] = useState<DeckPresence>(EMPTY_DECK_PRESENCE);
   const [followingId, setFollowingId] = useState<string | null>(null);
   const [jump, setJump] = useState<{ slideId: string; key: string } | null>(null);
+  // The link's slide, applied once the opened revision's spec has it.
+  const pendingAnchor = useRef<string | null>(initialSlideId);
   const slidesRef = useRef<DeckSpec['slides']>([]);
   slidesRef.current = spec?.slides ?? [];
   // "Slide 3 · Delivery" for the byline card; stable, reads the current spec.
@@ -255,6 +267,14 @@ export function PresentationEditorPage({
     })();
     return () => { live = false; controller.abort(); };
   }, [documentId, active, idToken]);
+
+  useEffect(() => {
+    const anchor = pendingAnchor.current;
+    if (!anchor || !spec?.slides.some((slide) => slide.id === anchor)) return;
+    pendingAnchor.current = null;
+    setSelectedSlideId(anchor);
+    setJump({ slideId: anchor, key: `anchor:${anchor}` });
+  }, [spec]);
 
   const onWarnings = useCallback((next: string[]) => setWarnings(next), []);
   const { preview, request } = useDeckPreview(idToken, onWarnings);

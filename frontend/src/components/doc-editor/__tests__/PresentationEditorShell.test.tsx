@@ -145,3 +145,27 @@ describe('PresentationEditorPage inside the Documents shell', () => {
     expect(openWorkbench).toHaveBeenCalledWith('activity');
   });
 });
+
+describe('a link to a revision and slide (Active Now → Open presentation)', () => {
+  it('opens that revision with that slide on the stage, not the newest on slide 1', async () => {
+    render(
+      <EditorShellBindingContext.Provider value={binding('editor')}>
+        <PresentationEditorPage documentId="deck-1" idToken="token" title="audit-deck" revisions={REVISIONS} reload={() => undefined} sources={[]} onDownloadRevision={() => undefined} initialRevisionId="v1" initialSlideId="plan" />
+      </EditorShellBindingContext.Provider>,
+    );
+    await waitFor(() => expect(screen.getByTestId('presentation-editor-position')).toHaveTextContent('Slide 2 of 2'));
+    const specReads = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.endsWith('/spec'));
+    expect(specReads.every((url) => url.includes('/revisions/v1/spec'))).toBe(true);
+    expect(specReads.length).toBeGreaterThan(0);
+  });
+
+  it('an unknown revision falls back to the newest', async () => {
+    render(
+      <EditorShellBindingContext.Provider value={binding('editor')}>
+        <PresentationEditorPage documentId="deck-1" idToken="token" title="audit-deck" revisions={REVISIONS} reload={() => undefined} sources={[]} onDownloadRevision={() => undefined} initialRevisionId="v9" initialSlideId={null} />
+      </EditorShellBindingContext.Provider>,
+    );
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/revisions/v2/spec'))).toBe(true));
+    expect(screen.getByTestId('presentation-editor-position')).toHaveTextContent('Slide 1 of 2');
+  });
+});

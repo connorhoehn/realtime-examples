@@ -207,6 +207,8 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
       <PresentationEditorPage
         documentId={documentId}
         idToken={idToken}
+        initialRevisionId={searchParams.get('revision')}
+        initialSlideId={searchParams.get('anchor')}
         title={presentation.title}
         revisions={presentation.revisions}
         reload={presentation.reload}
