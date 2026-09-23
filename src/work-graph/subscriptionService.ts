@@ -11,7 +11,9 @@ import type {
 import {
   WORK_GRAPH_LIMITS,
   WORK_GRAPH_V2_LIMITS,
+  diffWorkGraphViewV2,
   validateWorkGraphQueryV2,
+  type WorkGraphViewPatchV2,
 } from '@connorhoehn/realtime-modules/work-graph';
 
 import {
@@ -88,8 +90,7 @@ export interface StoredWorkGraphDeltaBatch {
   view?: WorkGraphViewV2;
 }
 
-/** v1 `WorkGraphDeltaBatch` plus the v2 view. v1 batches keep their shape. */
-export interface WorkGraphDeltaBatchV2 {
+interface WorkGraphDeltaBatchV2Base {
   schemaVersion: 2;
   subscriptionGeneration: string;
   previousWatermark: number;
@@ -97,8 +98,17 @@ export interface WorkGraphDeltaBatchV2 {
   cursor: string;
   policyRevision: string;
   operations: WorkGraphDeltaOperation[];
-  view: WorkGraphViewV2;
 }
+
+/**
+ * v1 `WorkGraphDeltaBatch` plus the v2 view: whole, or — for a reader that
+ * declared `viewPatch: 1` and already holds a view from this stream — as a
+ * keyed patch against the view of the frame at `viewPatch.baseWatermark`
+ * (NFR #66). v1 batches keep their shape.
+ */
+export type WorkGraphDeltaBatchV2 =
+  | (WorkGraphDeltaBatchV2Base & { view: WorkGraphViewV2; viewPatch?: undefined })
+  | (WorkGraphDeltaBatchV2Base & { view?: undefined; viewPatch: WorkGraphViewPatchV2 });
 
 /**
  * Additive stream messages sent only to schemaVersion 2 subscriptions.
@@ -200,6 +210,8 @@ export interface WorkGraphSubscribeFrame {
   /** Absent or 1 is the unchanged v1 frame. 2 additionally requires `view`. */
   schemaVersion?: 1 | 2;
   view?: WorkGraphSubscribeViewRequestV2;
+  /** The reader applies `viewPatch` frames (realtime-modules >= 0.83). Ignored below v2. */
+  viewPatch?: 1;
 }
 
 export interface WorkGraphSubscriptionServiceOptions {
@@ -240,6 +252,15 @@ interface ActiveSubscription {
   viewQuery?: WorkGraphQueryV2;
   /** edgeId -> lease expiry, for the leases this client currently believes. */
   leases: Map<string, number>;
+  /** The client declared it applies view patches. */
+  viewPatch: boolean;
+  /**
+   * The last view this subscription sent, as sent, and the watermark of that
+   * frame: the base of the next patch. Per socket, so it lives on the pod that
+   * holds the socket; a reconnect to another replica opens a new subscription
+   * whose first frame is whole.
+   */
+  sentView?: { watermark: number; view: WorkGraphViewV2 };
 }
 
 function validString(value: unknown, maximum: number): value is string {
@@ -414,7 +435,13 @@ export class WorkGraphSubscriptionService {
 
     let claims;
     try {
-      claims = this.options.cursorCodec.verify(frame.cursor, scope);
+      // Signature and expiry first; the revision is checked below, because a
+      // cursor behind the current revision is a normal race (NFR #67).
+      claims = this.options.cursorCodec.verify(frame.cursor);
+      if (claims.organizationId !== scope.organizationId || claims.viewerId !== scope.viewerId
+        || claims.personId !== scope.personId || claims.day !== scope.day || claims.timezone !== scope.timezone) {
+        throw new WorkGraphCursorError('scope-mismatch');
+      }
     } catch (error) {
       const reason = error instanceof WorkGraphCursorError && error.reason === 'expired'
         ? 'cursor-expired'
@@ -423,6 +450,12 @@ export class WorkGraphSubscriptionService {
       else await this.sendError(clientId, 'WORK_GRAPH_INVALID_CURSOR', 'Invalid work graph cursor.');
       return;
     }
+    // NFR #67: a node created between the snapshot and this subscribe moves
+    // the revision. The stream keeps the cursor's revision as its label and
+    // asks the platform to advance it (`fromPolicyRevision` below): additions
+    // only -> the replay carries them as deltas; anything else -> the platform
+    // answers policyChanged and the stream is invalidated, as before.
+    scope.policyRevision = claims.policyRevision;
 
     const viewQuery = frame.schemaVersion === 2 ? subscribeViewQuery(frame) : null;
     if (frame.schemaVersion === 2 && !viewQuery) {
@@ -444,6 +477,7 @@ export class WorkGraphSubscriptionService {
       chain: Promise.resolve(),
       ...(viewQuery ? { viewQuery } : {}),
       leases: new Map(),
+      viewPatch: viewQuery !== null && frame.viewPatch === 1,
     };
     this.activeByClient.set(clientId, state);
 
@@ -488,10 +522,13 @@ export class WorkGraphSubscriptionService {
         return;
       }
 
+      // An advancing replay runs to the platform's current watermark, which
+      // can be past the barrier; buffered live events at or below it are then
+      // skipped as already delivered.
       for (const batch of replay.batches) {
-        if (batch.watermark > live.barrierWatermark || !(await this.deliverBatch(state, batch))) return;
+        if (!(await this.deliverBatch(state, batch))) return;
       }
-      if (state.watermark !== live.barrierWatermark) {
+      if (state.watermark < live.barrierWatermark) {
         await this.resetAndClose(state, 'gap');
         return;
       }
@@ -682,6 +719,7 @@ export class WorkGraphSubscriptionService {
       operations: batch.operations,
     };
     let message: WorkGraphStreamMessage | WorkGraphStreamMessageV2;
+    let pendingView: WorkGraphViewV2 | undefined;
     if (state.viewQuery) {
       if (!validView(batch.view, state.viewQuery)) {
         await this.resetAndClose(state, 'replay-unavailable');
@@ -691,10 +729,18 @@ export class WorkGraphSubscriptionService {
       // withdrawn a tick later: the reader must never animate a stale lease.
       const live = batch.view.operations.filter((lease) => Date.parse(lease.expiresAt) > now);
       state.leases = new Map(live.map((lease) => [lease.edgeId, Date.parse(lease.expiresAt)]));
+      const view: WorkGraphViewV2 = { ...batch.view, operations: live };
+      // NFR #66: patch against the view last sent on this stream when the
+      // reader applies patches and the patch is the smaller frame.
+      const base = state.viewPatch && state.sentView?.watermark === state.watermark ? state.sentView : undefined;
+      const patch = base ? diffWorkGraphViewV2(base.view, view, base.watermark) : undefined;
       message = {
         kind: 'delta',
-        batch: { schemaVersion: 2, ...common, view: { ...batch.view, operations: live } },
+        batch: patch && JSON.stringify(patch).length < JSON.stringify(view).length
+          ? { schemaVersion: 2, ...common, viewPatch: patch }
+          : { schemaVersion: 2, ...common, view },
       };
+      pendingView = view;
     } else {
       message = { kind: 'delta', batch: { schemaVersion: 1, ...common } };
     }
@@ -703,6 +749,7 @@ export class WorkGraphSubscriptionService {
     if (!this.isCurrent(state)) return false;
     state.watermark = batch.watermark;
     state.acceptedPolicyRevision = accepted;
+    if (pendingView) state.sentView = { watermark: batch.watermark, view: pendingView };
     return true;
   }
 

@@ -300,3 +300,51 @@ describe('WorkGraphSubscriptionService schemaVersion 2', () => {
     expect(streamPayloads(harness.frames).filter((payload) => payload.kind === 'operations-expired')).toHaveLength(0);
   });
 });
+
+describe('WorkGraphSubscriptionService view patches (NFR #66)', () => {
+  const details = Array.from({ length: 40 }, (_, i) => ({ nodeId: `node-${i}`, summary: `Detail ${i} `.repeat(30) }));
+
+  it('sends the first view whole, then keyed patches against the last sent view', async () => {
+    const first = view({ details });
+    const second = view({ details: details.map((d, i) => (i === 3 ? { ...d, summary: 'edited' } : d)) });
+    const third = view({ details: second.details.filter((d) => d.nodeId !== 'node-5') });
+    const harness = makeHarness({ replay: [delta(0, 1, first), delta(1, 2, second), delta(2, 3, third)] });
+    await harness.service.handleAction('client-1', 'subscribe', { ...harness.v2Frame, viewPatch: 1 });
+    await tick();
+
+    const batches = streamPayloads(harness.frames).map((p) => (p as { batch: Record<string, unknown> }).batch);
+    expect(batches).toHaveLength(3);
+    expect(batches[0]!.view).toEqual(first);
+    expect(batches[0]).not.toHaveProperty('viewPatch');
+    expect(batches[1]).not.toHaveProperty('view');
+    expect(batches[1]!.viewPatch).toMatchObject({
+      baseWatermark: 1,
+      details: { upsert: [{ nodeId: 'node-3', summary: 'edited' }], remove: [] },
+    });
+    expect(batches[1]!.viewPatch).not.toHaveProperty('efforts');
+    expect(batches[2]!.viewPatch).toMatchObject({ baseWatermark: 2, details: { upsert: [], remove: ['node-5'] } });
+    expect(JSON.stringify(batches[1]).length).toBeLessThan(JSON.stringify(batches[0]).length / 10);
+  });
+
+  it('keeps sending whole views to a reader that did not ask for patches', async () => {
+    const harness = makeHarness({ replay: [delta(0, 1, view({ details })), delta(1, 2, view({ details }))] });
+    await harness.service.handleAction('client-1', 'subscribe', harness.v2Frame);
+    await tick();
+    const batches = streamPayloads(harness.frames).map((p) => (p as { batch: Record<string, unknown> }).batch);
+    expect(batches.map((b) => Object.prototype.hasOwnProperty.call(b, 'view'))).toEqual([true, true]);
+  });
+
+  it('falls back to the whole view when the patch would be larger', async () => {
+    const small = view();
+    const replaced = view({
+      efforts: [{ ...small.efforts[0]!, id: 'effort-2', title: 'Other' }],
+      details: [{ nodeId: 'node-2', summary: 'Other' }],
+    });
+    const harness = makeHarness({ replay: [delta(0, 1, small), delta(1, 2, replaced)] });
+    await harness.service.handleAction('client-1', 'subscribe', { ...harness.v2Frame, viewPatch: 1 });
+    await tick();
+    const batches = streamPayloads(harness.frames).map((p) => (p as { batch: Record<string, unknown> }).batch);
+    expect(batches[1]).toHaveProperty('view');
+    expect(batches[1]).not.toHaveProperty('viewPatch');
+  });
+});
