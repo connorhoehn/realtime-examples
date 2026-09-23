@@ -628,6 +628,29 @@ async function main() {
     createdAt: T.meetingEnd,
     updatedAt: T.runStart,
     steps: [],
+    // The shape the definitions repository and the run page read
+    // (`item.definition`, with a node per step the seeded runs record). Without
+    // it the run page had no definition, titled its header by the raw id and
+    // listed every step as "unknown". The nodes are labelled for display and
+    // there is deliberately no trigger node: this is a picture of a pipeline,
+    // not one anybody should re-run by accident. Written only when the row is
+    // absent, so an existing seed keeps its row — the run page names such
+    // steps by their ids instead.
+    definition: {
+      id: R.pipeline,
+      name: 'Presentation agent',
+      description: 'Builds the sprint review deck from the meeting transcript and the release plan.',
+      nodes: [
+        ['plan', 'Plan the edit'], ['apply', 'Apply the edit'],
+        ['Slides', 'Slides'], ['Charts', 'Charts'], ['Files', 'Files'],
+      ].map(([id, label], index) => ({
+        id,
+        type: 'mcp-tool',
+        position: { x: 240 * index, y: 0 },
+        data: { type: 'mcp-tool', label },
+      })),
+      edges: [],
+    },
   });
 
   const failed = VARIANT === 'failed';

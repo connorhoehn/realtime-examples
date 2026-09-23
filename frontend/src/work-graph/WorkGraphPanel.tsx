@@ -34,6 +34,7 @@ import { WorkGraphProvider } from './provider';
 import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
 import { useArtifactPreviews } from './previews';
+import { lightboxImages } from './previewLightbox';
 import { ComputerLabView } from './ComputerLabView';
 import { labViewNote } from './agentLoopFleet';
 import { useAgentLoopFleet } from './agentLoopFleet';
@@ -85,7 +86,9 @@ function WorkGraphPanelBody({
   const graph = useActiveWorkGraph();
   const workspace = useWorkGraphWorkspace();
   const toastApi = useToastOptional();
-  const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
+  // What "Open larger preview" opened — the images derive from it each render
+  // so pages that land in a later preview batch join the pager as they arrive.
+  const [lightbox, setLightbox] = useState<{ nodeId: string; revisionId: string; anchorId?: string } | null>(null);
   const parsed = useMemo(() => parsedValue ?? {
     personId: identity.userId,
     day: '1970-01-01',
@@ -181,9 +184,11 @@ function WorkGraphPanelBody({
         if (!revision.previewHandle) return;
         // Per artifact, not across all of them: absent a pick, each deck opens
         // on its own newest revision.
-        const isOpen = openRevisionId
+        const isOpen = (openRevisionId
           ? revision.id === openRevisionId
-          : index === revisions.length - 1;
+          : index === revisions.length - 1)
+          // Every page of the revision in the larger preview, too.
+          || (lightbox?.nodeId === detail.nodeId && lightbox.revisionId === revision.id);
         // A card draws its deck's newest revision whatever the pane has open.
         const onCard = index === revisions.length - 1;
         if (!isOpen && !onCard) { older.push(revision.previewHandle); return; }
@@ -194,7 +199,7 @@ function WorkGraphPanelBody({
       });
     }
     return [...shown, ...older];
-  }, [graph.graph.activity, openRevisionId]);
+  }, [graph.graph.activity, openRevisionId, lightbox?.nodeId, lightbox?.revisionId]);
   const previewScope = useMemo(
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],
@@ -372,21 +377,28 @@ function WorkGraphPanelBody({
   previewRef.current = (nodeId, revisionId, anchorId) => {
     const detail = (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === nodeId);
     const revision = detail?.artifact?.revisions?.find((candidate) => candidate.id === revisionId);
-    // The page the reader has open, not the revision's cover.
-    const src = previews.url(
-      anchorId && revision?.previewHandle ? `${revision.previewHandle}.${anchorId}` : revision?.previewHandle,
-    ) ?? previews.url(revision?.previewHandle);
-    if (!src) {
+    // Every page of the revision, opened on the one the reader has open.
+    const { images } = lightboxImages(revision, anchorId, previews.url, (anchor) => lightboxCaption(nodeId, revisionId, anchor));
+    if (!images.length) {
       toastApi?.toast('No preview is available for this revision.', { type: 'info' });
       return;
     }
-    const caption = formatWorkReferenceLabel(workReferenceLabels(
-      { kind: 'node', id: nodeId, revisionId, ...(anchorId ? { anchorId } : {}) },
-      graph.graph.nodes[nodeId],
-      activityDetails[nodeId],
-    ));
-    setLightbox({ src, alt: caption ?? 'Revision preview', ...(caption ? { caption } : {}) });
+    setLightbox({ nodeId, revisionId, ...(anchorId ? { anchorId } : {}) });
   };
+  const lightboxCaption = (nodeId: string, revisionId: string, anchorId: string | undefined) => formatWorkReferenceLabel(workReferenceLabels(
+    { kind: 'node', id: nodeId, revisionId, ...(anchorId ? { anchorId } : {}) },
+    graph.graph.nodes[nodeId],
+    activityDetails[nodeId],
+  ));
+  const lightboxView = lightbox
+    ? lightboxImages(
+      (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === lightbox.nodeId)
+        ?.artifact?.revisions?.find((candidate) => candidate.id === lightbox.revisionId),
+      lightbox.anchorId,
+      previews.url,
+      (anchor) => lightboxCaption(lightbox.nodeId, lightbox.revisionId, anchor),
+    )
+    : null;
 
   const requestCollaboration = useCallback(async (
     selection: Exclude<WorkGraphSelection, null>,
@@ -684,8 +696,12 @@ function WorkGraphPanelBody({
       {/* The shell's own image viewer, not a new tab: these bytes are a
           viewer-scoped object URL this document holds and nothing else can. */}
       <ImageLightbox
-        images={lightbox ? [lightbox] : []}
-        openIndex={lightbox ? 0 : null}
+        images={lightboxView?.images ?? []}
+        openIndex={lightboxView?.images.length ? lightboxView.index : null}
+        onNavigate={(index) => setLightbox((current) => {
+          const anchorId = lightboxView?.anchorIds[index];
+          return current ? { nodeId: current.nodeId, revisionId: current.revisionId, ...(anchorId ? { anchorId } : {}) } : current;
+        })}
         onClose={() => setLightbox(null)}
       />
       {/* THE CONTROLS MUST NOT EAT THE BODY.

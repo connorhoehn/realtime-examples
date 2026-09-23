@@ -92,8 +92,9 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    the input. Clicking a chip STARTS A RUN — an audit that only wants to focus the input must not
    click where the chips appear.
    While the input is empty and unfocused, with no status to show, the composer is ONE row
-   (`data-collapsed="true"`: mode pill, input, Run agent); the toolbar, mode row, scope switch,
-   reference chip and Deck actions come back when the caret enters the input. So an Undo offer keeps
+   (`data-collapsed="true"`: mode pill, the slide reference chip (≥ 2.373.2 — before that it was
+   hidden while idle), input, Run agent); the toolbar, mode row, scope switch and Deck actions come
+   back when the caret enters the input. So an Undo offer keeps
    the full composer up; dismissing it (×) is local and collapses it. A real click in the idle input
    expands it (the chips appear above, the toolbar below, under the pointer — nothing fires, the
    click's target is the composer). In a hidden automation tab rAF/ResizeObserver do not run: dispatch
