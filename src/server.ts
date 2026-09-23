@@ -1,4 +1,5 @@
 import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
+import { DocumentPresenceAccess, documentOfPresenceChannel, getDocumentPresenceAccess, setDocumentPresenceAccess } from './realtime-fanout/doc-presence-access';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
 //
@@ -862,6 +863,9 @@ class DistributedWebSocketServer {
         const authorizer = new RunChannelAuthorizer(store, platform, kv);
         pipelineService.runAccess = authorizer;
         setRunChannelAuthorizer(authorizer);
+        // NFR #7: the same platform question decides who may see a document's
+        // presence roster (`doc:<id>`); same cache Redis for the decisions.
+        if (platform) setDocumentPresenceAccess(new DocumentPresenceAccess(platform, kv));
         this.logger.info(`✅ Pipeline run access wired (owner map: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
     }
 
@@ -3995,6 +3999,7 @@ class DistributedWebSocketServer {
             return;
         }
 
+        let snapshotUser: any = null;
         try {
             const fakeReq: any = {
                 headers: {
@@ -4002,13 +4007,22 @@ class DistributedWebSocketServer {
                 },
                 url: req.url,
             };
-            await this.authMiddleware.validateToken(fakeReq);
+            snapshotUser = await this.authMiddleware.validateToken(fakeReq);
         } catch (err: any) {
             const status = (err && err.statusCode) || 401;
             const code = (err && err.code) || 'AUTH_FAILED';
             const message = (err && err.message) || 'Authentication failed';
             res.writeHead(status, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code, message } }));
+            return;
+        }
+
+        // NFR #7: a document's roster is for readers of the document.
+        const docAccess = getDocumentPresenceAccess();
+        const docId = channel.startsWith('doc:') ? documentOfPresenceChannel(channel) : null;
+        if (docAccess && docId && !(await docAccess.authorize(snapshotUser, docId))) {
+            res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: 'No permission for this document' } }));
             return;
         }
 

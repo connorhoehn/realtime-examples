@@ -461,12 +461,18 @@ export function PresentationEditorPage({
 
   const nextLabel = nextRevisionLabel(revisions);
   const dirty = savedSpec !== spec;
+  // NFR #7: someone else has unsaved edits on this deck. Saves are
+  // conditional (a clashing one is refused), so this is a heads-up, not a lock.
+  const othersEditing = deckPresence.viewers.filter((viewer) => viewer.editing);
+  const editingWarning = othersEditing.length > 0
+    ? `${othersEditing.length === 1 ? `${othersEditing[0]!.name} is` : `${othersEditing.length} people are`} editing this deck too — `
+    : '';
   const saveState: DocumentSaveState | undefined = !savedSpec
-    ? { status: 'pending', detail: `Not saved yet — Save as ${nextLabel} to keep it` }
+    ? { status: 'pending', detail: `${editingWarning}Not saved yet — Save as ${nextLabel} to keep it` }
     : dirty
-      ? { status: 'pending', detail: `Unsaved changes — Save as ${nextLabel} to keep them` }
+      ? { status: 'pending', detail: `${editingWarning}Unsaved changes — Save as ${nextLabel} to keep them` }
       : active
-        ? { status: 'saved', detail: `Saved as ${active.label}` }
+        ? { status: 'saved', detail: `${editingWarning}Saved as ${active.label}` }
         : undefined;
 
   const frame = binding
@@ -502,6 +508,7 @@ export function PresentationEditorPage({
         documentId={documentId}
         selectedSlideId={selectedSlideId}
         slideTitle={slideTitleOf}
+        editing={dirty}
         onChange={setDeckPresence}
       />
     )}

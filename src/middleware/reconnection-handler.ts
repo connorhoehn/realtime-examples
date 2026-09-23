@@ -5,6 +5,7 @@ import * as promMetrics from '../observability/metrics';
 import * as http from 'http';
 import { enforceChannelPermission } from '../realtime-fanout/authz-interceptor';
 import { preauthorizePipelineChannel } from '../pipeline-bridge/run-access';
+import { preauthorizeDocumentPresenceChannel } from '../realtime-fanout/doc-presence-access';
 import { ErrorCodes } from '../utils/error-codes';
 
 interface ReconnectionResult {
@@ -147,6 +148,11 @@ async function restoreSubscriptions(
                 let ctx: any = null;
                 try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
                 await preauthorizePipelineChannel(ctx, channel);
+            }
+            if (channel.startsWith('presence:doc:')) {
+                let ctx: any = null;
+                try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+                await preauthorizeDocumentPresenceChannel(ctx, channel);
             }
             if (!enforceChannelPermission(authzService, clientId, channel)) {
                 deniedChannels.push(channel);

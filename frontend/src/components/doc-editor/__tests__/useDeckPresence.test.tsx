@@ -45,6 +45,32 @@ describe('deckViewersOf', () => {
   });
 });
 
+describe('deckViewersOf — editing (NFR #7)', () => {
+  it('marks a peer with unsaved edits on THIS deck as editing, not one editing another deck', () => {
+    const viewers = deckViewersOf([
+      entry('f-1', { userId: 'u-frank', displayName: 'Frank Davis', deckEditing: { documentId: 'deck-1' } }),
+      entry('a-1', { userId: 'u-ann', displayName: 'Ann', deckEditing: { documentId: 'other-deck' } }),
+    ], 'deck-1', 'me-1');
+    expect(viewers.map((v) => [v.id, v.editing ?? false, v.detail])).toEqual([
+      ['u-ann', false, 'viewing this deck'],
+      ['u-frank', true, 'editing this deck'],
+    ]);
+  });
+
+  it('says so while this tab has unsaved edits and takes it back after a save', () => {
+    const { wrapper, sent } = gateway();
+    const { rerender, unmount } = renderHook(
+      ({ editing }: { editing: boolean }) => useDeckPresence({ documentId: 'deck-1', selectedSlideId: null, editing }),
+      { wrapper, initialProps: { editing: true } },
+    );
+    const meta = () => sent.filter((f) => f.action === 'set').at(-1)!.metadata as Record<string, unknown>;
+    expect(meta().deckEditing).toEqual({ documentId: 'deck-1' });
+    rerender({ editing: false });
+    expect(meta().deckEditing).toBeUndefined();
+    unmount();
+  });
+});
+
 describe('useDeckPresence', () => {
   it('joins doc:<id> without dropping the chat channel, and says which slide is on the stage', () => {
     const { wrapper, sent } = gateway();

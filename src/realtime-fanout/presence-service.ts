@@ -48,6 +48,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
+import { documentOfPresenceChannel, getDocumentPresenceAccess } from './doc-presence-access';
 import { PRESENCE_OWNER_FAILED_EVENT, PRESENCE_OWNER_RESTORED_EVENT } from '../cluster/presence-registry-sync';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import {
@@ -428,6 +429,25 @@ class PresenceService extends LibraryPresenceService {
 
     // ─── Action handlers — override to add gateway concerns ─────────────────
 
+    /**
+     * NFR #7: a document's presence roster (`doc:<id>`) is for readers of the
+     * document (platform-api `document:read`, cached). True when refused — the
+     * client has been sent `AUTHZ_CHANNEL_DENIED` naming the channel.
+     */
+    async _refuseUnreadableDocument(clientId: string, channel: string): Promise<boolean> {
+        const access = getDocumentPresenceAccess();
+        const documentId = access ? documentOfPresenceChannel(channel) : null;
+        if (!access || !documentId || !channel.startsWith('doc:')) return false;
+        let ctx: any = null;
+        try { ctx = this.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+        if (await access.authorize(ctx, documentId)) return false;
+        if (this.metricsCollector) this.metricsCollector.recordMetric?.('AuthorizationDenials', 1);
+        this.logger.warn('Authorization denied - document presence channel', { userId: ctx?.userId, channel, reason: 'document_read' });
+        const errorResponse = createErrorResponse(ErrorCodes.AUTHZ_CHANNEL_DENIED, 'No permission for this document', { service: 'presence', clientId });
+        this.messageRouter?.sendToClient?.(clientId, { type: 'error', service: 'presence', ...errorResponse, channel });
+        return true;
+    }
+
     async handleSetPresence(
         clientId: string,
         payload: { status: string; metadata?: any; channels?: string[] },
@@ -468,7 +488,14 @@ class PresenceService extends LibraryPresenceService {
                     (payload && payload.metadata) || {},
                     this.logger,
                 );
-                const channels = (payload && payload.channels) || [];
+                const requested = (payload && payload.channels) || [];
+                // NFR #7: announcing yourself on a document you cannot read is
+                // dropped (the other channels in the frame still apply).
+                const channels: string[] = [];
+                for (const channel of requested) {
+                    if (typeof channel === 'string' && channel.startsWith('doc:') && await this._refuseUnreadableDocument(clientId, channel)) continue;
+                    channels.push(channel);
+                }
 
                 // Delegate the core state mutation + broadcast to the library by
                 // calling super, then shadow-write the resulting in-memory entry.
@@ -583,6 +610,7 @@ class PresenceService extends LibraryPresenceService {
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
     ): Promise<void> {
         recordPresenceAction('getPresence');
+        if (channel && await this._refuseUnreadableDocument(clientId, channel)) return;
         // Registry is the primary read source only when authoritativeReads is
         // enabled AND a registry is wired.  Flag-OFF (or no registry) delegates
         // entirely to the library's in-memory path.
@@ -655,6 +683,9 @@ class PresenceService extends LibraryPresenceService {
             // before subscribing.  enforceChannelPermission already sends
             // its own AUTHZ_CHANNEL_DENIED frame on rejection.
             if (!enforceChannelPermission(this, clientId, channel)) {
+                return;
+            }
+            if (await this._refuseUnreadableDocument(clientId, channel)) {
                 return;
             }
 

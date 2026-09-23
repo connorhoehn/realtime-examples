@@ -3,6 +3,7 @@
 import { ErrorCodes } from '../utils/error-codes';
 import { pipelineChannelDenial } from '../pipeline-bridge/pipeline-scope';
 import { scopedPipelineChannelDenial } from '../pipeline-bridge/run-access';
+import { documentPresenceChannelDenial } from '../realtime-fanout/doc-presence-access';
 
 /**
  * Custom error class for authorization failures
@@ -138,6 +139,15 @@ function checkChannelPermission(
         if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
         if (logger) logger.warn('Authorization denied - pipeline channel', { userId: userContext.userId, channelId, reason: 'pipeline_scope' });
         throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, pipelineDenial);
+    }
+
+    // NFR #7: a document's presence roster (`presence:doc:<id>`) is for readers
+    // of the document; a raw subscribe or restore needs this replica's decision.
+    const presenceDenial = documentPresenceChannelDenial(userContext, channelId);
+    if (presenceDenial) {
+        if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
+        if (logger) logger.warn('Authorization denied - document presence channel', { userId: userContext.userId, channelId, reason: 'document_read' });
+        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, presenceDenial);
     }
 
     // Public channels are accessible to all authenticated users. Below the org

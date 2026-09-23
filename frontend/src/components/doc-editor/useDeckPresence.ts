@@ -31,6 +31,8 @@ import type { PresenceUser } from '@connorhoehn/ui-components';
 export interface DeckPresenceViewer extends PresenceUser {
   /** The slide this person has selected, when they said. */
   slideId?: string;
+  /** They have unsaved edits to this deck open in the editor (NFR #7). */
+  editing?: boolean;
   clientId: string;
 }
 
@@ -44,6 +46,7 @@ export interface DeckPresence {
 export const deckPresenceChannel = (documentId: string) => `doc:${documentId}`;
 
 interface DeckSlideMeta { documentId?: unknown; slideId?: unknown }
+interface DeckEditingMeta { documentId?: unknown }
 
 /** The roster as viewers: others only, one per person, newest entry wins. */
 export function deckViewersOf(
@@ -64,15 +67,17 @@ export function deckViewersOf(
     const deck = meta.deckSlide as DeckSlideMeta | undefined;
     const slideId = deck && deck.documentId === documentId && typeof deck.slideId === 'string' ? deck.slideId : undefined;
     const title = slideId ? slideTitle(slideId) : undefined;
+    const editing = (meta.deckEditing as DeckEditingMeta | undefined)?.documentId === documentId;
     const viewer: DeckPresenceViewer = {
       id,
       clientId: entry.clientId,
       name: typeof meta.displayName === 'string' && meta.displayName ? meta.displayName : 'Someone',
       ...(typeof meta.avatarUrl === 'string' && meta.avatarUrl ? { avatarUrl: meta.avatarUrl } : {}),
       ...(entry.status === 'away' ? { idle: true } : {}),
-      detail: slideId ? 'on this deck' : 'viewing this deck',
+      detail: editing ? 'editing this deck' : slideId ? 'on this deck' : 'viewing this deck',
       ...(title ? { location: title } : {}),
       ...(slideId ? { slideId } : {}),
+      ...(editing ? { editing: true } : {}),
     };
     const seen = byPerson.get(id);
     if (!seen || String(entry.lastSeen ?? entry.timestamp) > String(seen.entry.lastSeen ?? seen.entry.timestamp)) {
@@ -87,8 +92,10 @@ export function useDeckPresence(options: {
   selectedSlideId: string | null;
   /** "Slide 3 · Delivery", for the byline card. */
   slideTitle?: (slideId: string) => string | undefined;
+  /** This tab has unsaved edits — peers' Save warns while it does. */
+  editing?: boolean;
 }): DeckPresence {
-  const { documentId, selectedSlideId, slideTitle } = options;
+  const { documentId, selectedSlideId, slideTitle, editing = false } = options;
   const { clientId } = useGateway();
   const { roster, updateMetadata } = usePresence(deckPresenceChannel(documentId), { join: true });
 
@@ -96,7 +103,10 @@ export function useDeckPresence(options: {
   useEffect(() => {
     updateMetadata({ deckSlide: selectedSlideId ? { documentId, slideId: selectedSlideId } : null });
   }, [documentId, selectedSlideId, updateMetadata]);
-  useEffect(() => () => updateMetadata({ deckSlide: null }), [updateMetadata]);
+  useEffect(() => {
+    updateMetadata({ deckEditing: editing ? { documentId } : null });
+  }, [documentId, editing, updateMetadata]);
+  useEffect(() => () => updateMetadata({ deckSlide: null, deckEditing: null }), [updateMetadata]);
 
   return useMemo(() => {
     const viewers = deckViewersOf(roster, documentId, clientId ?? null, slideTitle);
@@ -116,6 +126,7 @@ export function DeckPresenceSource(props: {
   documentId: string;
   selectedSlideId: string | null;
   slideTitle?: (slideId: string) => string | undefined;
+  editing?: boolean;
   onChange: (presence: DeckPresence) => void;
 }): null {
   const presence = useDeckPresence(props);
