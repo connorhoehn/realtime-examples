@@ -841,3 +841,87 @@ a new head), not a local spec swap.
 start route); per-document authorization on the revise channel (NFR #24); live progress on the MQ path (NFR #35);
 work-graph step status race (NFR #34); "create a slide" / "generate from files" as runs (they still use
 `/api/deck/fixture`, NFR #33).
+
+---
+
+## WS3 as built (2026-09-22)
+
+Commits: ui-components **2.364.0** `a73a008b` (surface + slots) and **2.368.0** `350a6a07`
+(composer pinned as the editor column's last row, opaque dock card, polish); host `23b8b4a5`
+(shell adoption, pin 2.368.0). Tags `ui-components-v2.364.0`, `ui-components-v2.368.0`.
+
+**Library** (`doc-editor/presentation/`, exported from `./doc-editor`):
+
+- `Filmstrip` / `FilmstripThumb`: numbered 16:9 thumbs from the platform-rendered SVGs (the same
+  `/api/deck/preview` answer the stage uses, no second renderer), `aria-current` selection, ↑/↓
+  moves the selection, Alt+↑/↓ moves the slide, drag through the existing lazy `SortableSlideList`
+  (`rowComponent` prop), a hover/focus ⋯ `DropdownMenu` (Move up/down, Duplicate, Delete slide),
+  dashed "Add slide". `generatingSlideIds` dims a thumb under `Generating…` + `aria-busy`; an id not
+  in the deck becomes a placeholder card at the end. "No source" / "Edited by agent" markers kept.
+- `SlideStage` (centred 16:9 frame, `Generating…` line over the last render), `SpeakerNotes`
+  (`DeckSlide.notes`, 2000 cap + counter, emptied → `undefined`), `SlidesToolbar` (New slide, Layout,
+  Insert chart/quote/image/two-column slide, Theme, Bar/Line on a chart slide, Undo/Redo, Present;
+  no B/I/font — "Text style comes from the theme", §3.4).
+- `PresentationEditor` recomposed around them. Back-compat: every existing prop works; the list
+  rail's up/down/duplicate/delete moved into the thumb menu (same test ids), Theme moved to the
+  toolbar, `SlideForm` gained `showNotes`. Save gating on uncited slides and the "Edit slide details"
+  disclosure are unchanged. The agent summary wraps (README item 57). The recap-slide repeat warning
+  is platform text (`restatedBullets`), not library — left as is.
+- Undo/Redo over the editor's own edits (⌘Z/⇧⌘Z outside text fields; 800 ms fold; an outside spec
+  drops the history).
+
+**Footer slot API (for WS4):**
+
+```ts
+footer?: ReactNode | ((ctx: PresentationFooterContext) => ReactNode);
+// ctx = { selectedSlide, selectedIndex, slideCount, selectSlide(id), markChanged(ids) }
+renderFrame?: (parts: { toolbar; actions; surface; footer }) => ReactNode;
+generatingSlideIds?: readonly string[];
+onSelectedSlideChange?: (slideId: string, index: number) => void;
+```
+
+Pass a `FloatingComposerDock` as `footer`; it replaces the built-in `onInstruct` agent box and is
+placed as the column's last row in normal flow (`ComposerDockPlacementContext = 'pinned'`, in
+`EditorShell`'s footer slot or the editor's own root). Mount it in `PresentationEditorPage.tsx`
+next to `generatingSlideIds={…}`; when `useDeckAgent` is mounted there, pass
+`agent.generatingSlideIds` and drop the page's own `useDeckReviseStatus` (NFR #37).
+
+**Host:** `PresentationEditorPage` renders inside WS1's binding via `renderFrame` → `EditorShell`
+(toolbar row; revision tabs / Save as vN / Download as head actions; save state "Saved as v4" /
+"Unsaved changes — Save as v5…"; Comments = empty state for decks, Versions = revision list with
+"Open in the editor", History → workbench Activity). Present shows the deck being edited from the
+SVGs already in hand (0 requests, unsaved edits included); Back keeps the editor state. The
+built-in revise sends `documentId` + `requestId`, and `useDeckReviseStatus(documentId)` feeds
+`generatingSlideIds`. `PresentationDocumentPage`: reading view inside the shell, `?present=1` deep
+link, `sources` = every revision's citations (was `[]`). Outside the route the editor keeps its own
+chrome.
+
+**Verified live** as connor on `audit-deck-2355` (1280-wide window): thumbs select, Alt+↓ and the
+⋯ menu's Move up reorder (one preview render each), 16:9 stage (ratio 1.778), notes typed into
+slide 2 (counter, "Unsaved changes", **0** preview requests), toolbar Layout/Theme/Insert present,
+Present opened at slide 2 and Back returned to slide 2, the agent box ("Add one line of speaker
+notes for this slide") showed `Generating…` on thumb + stage (`aria-busy`), then a wrapped summary
+and "Edited by agent"; **Save as v5** landed (v5 tab appeared, "Saved as v5"). The composer stays at
+the bottom while the column scrolls. No console errors. Screenshots in the handoff dir:
+`ws3-01-editor-1280x720.jpg`, `ws3-02-filmstrip-menu.jpg`, `ws3-03-present.jpg`,
+`ws3-04-generating.jpg`, `ws3-05-docked-agent-summary.jpg`, `ws3-06-released-2368-pinned-composer.jpg`.
+Tests: lib 9079 vitest green (+16 surface), host doc-editor presentation suites green (+7
+`PresentationEditorShell.test.tsx`), `npm run typecheck` clean.
+
+**Data layer and multi-node.** Selecting a slide, opening the ⋯ menu or presenting from the editor
+costs **0** requests: thumbs, stage and Present all read the SVGs of the last `/api/deck/preview`,
+which renders the whole deck once per change to what the slides show (400 ms debounce). Notes are
+excluded from that key (`deckRenderKey`), so typing notes costs no render. The per-image authorized
+GETs (NFR #6, 180–430 ms each) remain only on the saved-revision reading view (viewers,
+`?present=1`). Notes are part of the spec saved with every revision, so they grow the presentation
+row (up to ~80 KB per revision; NFR #36, with #4). Notes and every other edit go through the same
+conditional revision save (`0c32d20`): with two platform replicas two editors on the same base get
+one vN and one 409 naming it; preview is stateless, so either replica can render. `Generating…`
+reaches a second tab on either gateway replica through the Redis pipeline relay, but with no
+last-state replay (#29) and not on the MQ-only path (#35); three hooks on one tab share the
+channel only through the host's per-socket count (#37).
+
+**Open:** drag-to-reorder not exercised live (the synthetic drag did not trigger `@dnd-kit`; Alt+↓
+and the menu did); an open thumb ⋯ menu near the bottom can overlap the composer while open;
+Present shows the shell tab row; no `usePresence` on decks yet (binding participants come from the
+crdt presence, empty for decks).
