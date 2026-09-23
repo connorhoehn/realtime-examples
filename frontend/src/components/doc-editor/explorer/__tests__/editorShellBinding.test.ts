@@ -24,6 +24,7 @@ describe('editorShellBinding', () => {
   it('treats only presentation as a deck', () => {
     expect(fileKindOf('presentation')).toBe('presentation');
     expect(fileKindOf('Bug Report')).toBe('page');
+    expect(fileKindOf('Diagram')).toBe('diagram');
     expect(fileKindOf(undefined)).toBe('page');
   });
 

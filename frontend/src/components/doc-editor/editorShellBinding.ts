@@ -94,7 +94,10 @@ export const WORKBENCH_PANEL_ID = 'workbench';
  * Report", "Retrospective", untyped — is a page.
  */
 export function fileKindOf(type: string | null | undefined): FileKind {
-  return type === 'presentation' ? 'presentation' : 'page';
+  if (type === 'presentation') return 'presentation';
+  // The New Document modal files a whiteboard under the "Diagram" type.
+  if (type?.trim().toLowerCase() === 'diagram') return 'diagram';
+  return 'page';
 }
 
 // ---------------------------------------------------------------------------
