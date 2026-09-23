@@ -82,6 +82,16 @@ create_table crdt-documents \
   --key-schema \
     AttributeName=documentId,KeyType=HASH
 
+# Folders for documents (documents-folders R1): folder records and each
+# document's placement, one org partition. No GSI.
+create_table crdt-document-folders \
+  --attribute-definitions \
+    AttributeName=orgId,AttributeType=S \
+    AttributeName=itemId,AttributeType=S \
+  --key-schema \
+    AttributeName=orgId,KeyType=HASH \
+    AttributeName=itemId,KeyType=RANGE
+
 # ── platform-api: document features ───────────────────────────────────────────
 
 create_table document-sections \

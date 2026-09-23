@@ -197,6 +197,15 @@ const WS_FRAME_DECLARATIONS: any[] = [
         tags: ['service:document-events'],
     },
     {
+        name: 'document-folders',
+        namespace: WS_NAMESPACE,
+        schema: baseFrameSchema('document-folders'),
+        transport: 'signal',
+        producer: PRODUCER,
+        description: 'Document folders service (documents-folders R1). Its frames are document-folders:list / :result / :event (hub doc-folders:<orgId>).',
+        tags: ['service:document-folders'],
+    },
+    {
         name: 'call',
         namespace: WS_NAMESPACE,
         schema: baseFrameSchema('call'),

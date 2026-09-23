@@ -1369,6 +1369,9 @@ class DistributedWebSocketServer {
             const metadataStore = new DdbMetadataStore({
                 ddbClient: this.dynamoClient,
                 tableName: ddbTableName(process.env.DYNAMODB_DOCUMENTS_TABLE || 'crdt-documents'),
+                // Folders (documents-folders R1): folder records + each
+                // document's placement, in the same store as the tree.
+                foldersTableName: ddbTableName(process.env.DYNAMODB_DOCUMENT_FOLDERS_TABLE || 'crdt-document-folders'),
             });
             // PR-W2.10: wrap the Redis hot cache with the ownership gate.
             // The library writes the post-apply doc state to Redis after
@@ -1449,6 +1452,26 @@ class DistributedWebSocketServer {
             }
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');
+
+            // Folders for documents (documents-folders R1). Same metadata
+            // store, same document policy: `read` decides what a viewer sees,
+            // `update` (edit rights) decides what they may move. The policy's
+            // own error frames are suppressed — a list filters silently.
+            const { DocumentFolderService } = require('./realtime-fanout/document-folders/DocumentFolderService') as typeof import('./realtime-fanout/document-folders/DocumentFolderService');
+            const folderPolicyHost = {
+                messageRouter: this.messageRouter,
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+                sendError: () => { /* quiet: a denied row is filtered, not reported */ },
+            };
+            this.services.set('document-folders', new DocumentFolderService({
+                messageRouter: this.messageRouter as any,
+                metadataStore: metadataStore as any,
+                authorize: (clientId, channel, action) => authorizeDocumentOperation(clientId, channel, folderPolicyHost, action),
+                logger: this.logger,
+                metricsCollector: this.metricsCollector,
+            }));
+            this.logger.info('✅ Document folders service initialized');
         }
 
         // Social service is always enabled — WS-side subscription fan-out.

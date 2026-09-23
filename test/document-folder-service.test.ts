@@ -1,0 +1,238 @@
+// test/document-folder-service.test.ts
+//
+// DocumentFolderService (documents-folders R1): derived nested counts,
+// visibility, edit-rights on moves, conditional moves under concurrency,
+// idempotent retries, and the hub fan-out reaching a second replica.
+//
+// The store is an in-memory stand-in with the same version/requestId
+// semantics as DdbDocumentFolders (whose conditions are proven against a real
+// DynamoDB in test/integration/ddb-document-folders.localstack.test.ts).
+
+import { DocumentFolderService, folderHubChannel } from '../src/realtime-fanout/document-folders/DocumentFolderService';
+
+type Rec = Record<string, any>;
+
+class MemFolders {
+    items = new Map<string, Rec>();
+    k(org: string, id: string) { return `${org}|${id}`; }
+    async listOrg(org: string) {
+        const folders: Rec[] = []; const placements: Rec[] = [];
+        for (const [key, v] of this.items) {
+            if (!key.startsWith(org + '|')) continue;
+            if (v.kind === 'folder') folders.push({ ...v.rec }); else placements.push({ ...v.rec });
+        }
+        return { folders, placements } as any;
+    }
+    async getFolder(org: string, id: string) { const v = this.items.get(this.k(org, 'folder#' + id)); return v ? { ...v.rec } : null; }
+    async getPlacement(org: string, id: string) { const v = this.items.get(this.k(org, 'doc#' + id)); return v ? { ...v.rec } : null; }
+    async createFolder(f: Rec, rid: string) {
+        const key = this.k(f.orgId, 'folder#' + f.id);
+        const cur = this.items.get(key);
+        if (cur) return cur.rec.lastRequestId === rid ? { ok: true, value: { ...cur.rec }, replay: true } : { ok: false, code: 'conflict', current: { ...cur.rec } };
+        const rec = { ...f, version: 1, lastRequestId: rid };
+        this.items.set(key, { kind: 'folder', rec });
+        return { ok: true, value: { ...rec }, replay: false };
+    }
+    async updateFolder(org: string, id: string, patch: Rec, expected: number, rid: string) {
+        const cur = this.items.get(this.k(org, 'folder#' + id));
+        if (!cur) return { ok: false, code: 'not_found', current: null };
+        if (cur.rec.version !== expected) return cur.rec.lastRequestId === rid ? { ok: true, value: { ...cur.rec }, replay: true } : { ok: false, code: 'conflict', current: { ...cur.rec } };
+        Object.assign(cur.rec, patch, { version: expected + 1, lastRequestId: rid, updatedAt: Date.now() });
+        return { ok: true, value: { ...cur.rec }, replay: false };
+    }
+    async deleteFolder(org: string, id: string, expected: number) {
+        const key = this.k(org, 'folder#' + id);
+        const cur = this.items.get(key);
+        if (!cur) return { ok: true, value: { folderId: id }, replay: true };
+        if (cur.rec.version !== expected) return { ok: false, code: 'conflict', current: { folderId: id } };
+        this.items.delete(key);
+        return { ok: true, value: { folderId: id }, replay: false };
+    }
+    async placeDocument(org: string, documentId: string, t: Rec, expected: number, rid: string, actor: string) {
+        const key = this.k(org, 'doc#' + documentId);
+        const cur = this.items.get(key);
+        const version = cur?.rec.version ?? 0;
+        if (version !== expected) return cur?.rec.lastRequestId === rid ? { ok: true, value: { ...cur!.rec }, replay: true } : { ok: false, code: 'conflict', current: cur ? { ...cur.rec } : null };
+        // Yield so two concurrent calls genuinely interleave around the check.
+        await Promise.resolve();
+        const now = this.items.get(key)?.rec.version ?? 0;
+        if (now !== expected) { const c = this.items.get(key)!; return c.rec.lastRequestId === rid ? { ok: true, value: { ...c.rec }, replay: true } : { ok: false, code: 'conflict', current: { ...c.rec } }; }
+        const rec = { documentId, folderId: t.folderId, position: t.position, version: expected + 1, updatedAt: Date.now(), updatedBy: actor, lastRequestId: rid };
+        this.items.set(key, { kind: 'doc', rec });
+        return { ok: true, value: { ...rec }, replay: false };
+    }
+}
+
+/** Two replicas' routers over one shared "Redis" channel bus. */
+function makeCluster() {
+    const nodes: Array<{ subs: Map<string, Set<string>>; inbox: Map<string, Rec[]> }> = [];
+    const makeRouter = (users: Record<string, Rec>) => {
+        const node = { subs: new Map<string, Set<string>>(), inbox: new Map<string, Rec[]>() };
+        nodes.push(node);
+        return {
+            node,
+            router: {
+                sendToClient: (clientId: string, message: Rec) => { const box = node.inbox.get(clientId) ?? []; box.push(message); node.inbox.set(clientId, box); },
+                sendToChannel: async (channel: string, message: Rec) => {
+                    for (const n of nodes) for (const c of n.subs.get(channel) ?? []) { const box = n.inbox.get(c) ?? []; box.push(message); n.inbox.set(c, box); }
+                },
+                subscribeToChannel: async (clientId: string, channel: string) => { const s = node.subs.get(channel) ?? new Set(); s.add(clientId); node.subs.set(channel, s); return true; },
+                unsubscribeFromChannel: async (clientId: string, channel: string) => { node.subs.get(channel)?.delete(clientId); },
+                getClientData: (clientId: string) => (users[clientId] ? { userContext: users[clientId] } : null),
+            },
+        };
+    };
+    return { makeRouter };
+}
+
+const DOCS = ['d1', 'd2', 'd3', 'd4', 'secret', 'readonly'];
+
+function setup() {
+    const users = {
+        alice: { userId: 'alice', orgId: 'org1' },
+        bob: { userId: 'bob', orgId: 'org1' },
+        eve: { userId: 'eve', orgId: 'org2' },
+    };
+    const store = new MemFolders();
+    const metadataStore = { listDocuments: async () => DOCS.map((documentId) => ({ documentId })), folders: store as any };
+    // alice cannot read `secret`; nobody may edit `readonly`.
+    const authorize = async (clientId: string, channel: string, action: 'read' | 'update') => {
+        if (channel === 'doc:secret' && clientId.startsWith('alice')) return false;
+        if (channel === 'doc:readonly' && action === 'update') return false;
+        return true;
+    };
+    const cluster = makeCluster();
+    const a = cluster.makeRouter(users);
+    const b = cluster.makeRouter({ ...users, bob2: users.bob });
+    const svcA = new DocumentFolderService({ messageRouter: a.router, metadataStore, authorize, logger: { warn() {}, error() {} } });
+    const svcB = new DocumentFolderService({ messageRouter: b.router, metadataStore, authorize, logger: { warn() {}, error() {} } });
+    const last = (node: any, clientId: string, type: string) => [...(node.inbox.get(clientId) ?? [])].reverse().find((m: Rec) => m.type === type);
+    return { store, a, b, svcA, svcB, last };
+}
+
+async function mk(svc: DocumentFolderService, client: string, name: string, parentFolderId: string | null = null, rid = name) {
+    await svc.handleAction(client, 'createFolder', { requestId: rid, name, parentFolderId });
+}
+
+describe('DocumentFolderService', () => {
+    it('lists nested folders with counts derived from the store, including sub-folders (R1.3), and Unfiled (R1.4)', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'alice', 'Sprint planning');
+        const sprint = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await mk(svcA, 'alice', 'Meetings', sprint);
+        const meetings = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await mk(svcA, 'alice', 'Release assets', sprint);
+        const release = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await svcA.handleAction('alice', 'moveDocuments', { requestId: 'm1', moves: [{ documentId: 'd1', folderId: meetings }, { documentId: 'd2', folderId: meetings }, { documentId: 'd3', folderId: release }] });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, action: 'moveDocuments' });
+
+        await svcA.handleAction('alice', 'list', { requestId: 'l1' });
+        const list = last(a.node, 'alice', 'document-folders:list');
+        const byName = Object.fromEntries(list.folders.map((f: Rec) => [f.name, f]));
+        expect(byName['Sprint planning']).toMatchObject({ count: 3, directCount: 0, parentFolderId: null });
+        expect(byName['Meetings']).toMatchObject({ count: 2, directCount: 2, parentFolderId: sprint });
+        expect(byName['Release assets']).toMatchObject({ count: 1, directCount: 1 });
+        // d4 + readonly are Unfiled; `secret` is invisible to alice and not counted anywhere.
+        expect(list.unfiledCount).toBe(2);
+        expect(list.totalCount).toBe(5);
+        expect(list.documents.find((d: Rec) => d.documentId === 'secret')).toBeUndefined();
+        expect(list.channel).toBe(folderHubChannel('org1'));
+    });
+
+    it('a folder is visible only through a visible document or to its creator (R1.5)', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'bob', 'Bob private');
+        const priv = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await mk(svcA, 'bob', 'Bob secret docs');
+        const secretFolder = last(a.node, 'bob', 'document-folders:result').folder.id;
+        await svcA.handleAction('bob', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'secret', folderId: secretFolder }] });
+        await svcA.handleAction('alice', 'list', {});
+        const names = last(a.node, 'alice', 'document-folders:list').folders.map((f: Rec) => f.name);
+        expect(names).not.toContain('Bob private');
+        expect(names).not.toContain('Bob secret docs');
+        // …and alice cannot act on it either.
+        await svcA.handleAction('alice', 'renameFolder', { requestId: 'r', folderId: priv, name: 'x', expectedVersion: 1 });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: false, code: 'forbidden' });
+        // Another org sees nothing of org1.
+        await svcA.handleAction('eve', 'list', {});
+        expect(last(a.node, 'eve', 'document-folders:list').folders).toEqual([]);
+    });
+
+    it('moving needs edit rights on the document', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'alice', 'F');
+        const f = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await svcA.handleAction('alice', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'readonly', folderId: f }] });
+        const r = last(a.node, 'alice', 'document-folders:result');
+        expect(r).toMatchObject({ ok: false, code: 'forbidden' });
+        expect(r.results[0]).toMatchObject({ documentId: 'readonly', ok: false, code: 'forbidden' });
+    });
+
+    it('two people moving the same document at once: one wins, the other gets a conflict with the current placement, nothing is lost', async () => {
+        const { svcA, svcB, a, b, last } = setup();
+        await mk(svcA, 'alice', 'A');
+        const fa = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await mk(svcB, 'bob2', 'B');
+        const fb = last(b.node, 'bob2', 'document-folders:result').folder.id;
+        await Promise.all([
+            svcA.handleAction('alice', 'moveDocuments', { requestId: 'ma', moves: [{ documentId: 'd1', folderId: fa, expectedVersion: 0 }] }),
+            svcB.handleAction('bob2', 'moveDocuments', { requestId: 'mb', moves: [{ documentId: 'd1', folderId: fb, expectedVersion: 0 }] }),
+        ]);
+        const ra = last(a.node, 'alice', 'document-folders:result');
+        const rb = last(b.node, 'bob2', 'document-folders:result');
+        expect([ra.ok, rb.ok].filter(Boolean)).toHaveLength(1);
+        const loser = ra.ok ? rb : ra;
+        const winnerFolder = ra.ok ? fa : fb;
+        expect(loser.results[0]).toMatchObject({ code: 'conflict', current: { folderId: winnerFolder, version: 1 } });
+    });
+
+    it('a retried request id is answered from the first outcome, on the same replica and on another', async () => {
+        const { svcA, svcB, a, b, store, last } = setup();
+        await mk(svcA, 'alice', 'Once', null, 'same-rid');
+        await mk(svcA, 'alice', 'Once', null, 'same-rid');
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, replay: true });
+        // Another replica has no memory of it; the store's request id answers.
+        await mk(svcB, 'alice', 'Once', null, 'same-rid');
+        expect(last(b.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, replay: true });
+        expect((await store.listOrg('org1')).folders).toHaveLength(1);
+    });
+
+    it('re-parenting refuses a cycle; deleting refuses a non-empty folder and accepts an empty one', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'alice', 'P');
+        const p = last(a.node, 'alice', 'document-folders:result').folder;
+        await mk(svcA, 'alice', 'C', p.id);
+        const c = last(a.node, 'alice', 'document-folders:result').folder;
+        await svcA.handleAction('alice', 'moveFolder', { requestId: 'cy', folderId: p.id, parentFolderId: c.id, expectedVersion: 1 });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: false, code: 'invalid' });
+        await svcA.handleAction('alice', 'deleteFolder', { requestId: 'd1', folderId: p.id, expectedVersion: 1 });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: false, code: 'not_empty' });
+        await svcA.handleAction('alice', 'deleteFolder', { requestId: 'd2', folderId: c.id, expectedVersion: 1 });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, folderId: c.id });
+    });
+
+    it('a move on replica A reaches a subscriber on replica B as a documentsMoved event (R1.5)', async () => {
+        const { svcA, svcB, a, b, last } = setup();
+        await svcB.handleAction('bob2', 'subscribe', { requestId: 's' });
+        expect(last(b.node, 'bob2', 'document-folders:list')).toBeTruthy();
+        await mk(svcA, 'alice', 'Shared');
+        const f = last(a.node, 'alice', 'document-folders:result').folder;
+        const created = last(b.node, 'bob2', 'document-folders:event');
+        expect(created).toMatchObject({ kind: 'folderUpserted', folder: { id: f.id, name: 'Shared' }, channel: 'doc-folders:org1' });
+        await svcA.handleAction('alice', 'moveDocuments', { requestId: 'mv', moves: [{ documentId: 'd2', folderId: f.id }] });
+        const moved = last(b.node, 'bob2', 'document-folders:event');
+        expect(moved).toMatchObject({ kind: 'documentsMoved', requestId: 'mv', actorId: 'alice', moves: [{ documentId: 'd2', folderId: f.id, fromFolderId: null, version: 1 }] });
+        // Another org's subscriber hears nothing.
+        await svcB.handleAction('eve', 'subscribe', {});
+        await svcA.handleAction('alice', 'renameFolder', { requestId: 'rn', folderId: f.id, name: 'Shared 2', expectedVersion: 1 });
+        expect(last(b.node, 'eve', 'document-folders:event')).toBeUndefined();
+    });
+
+    it('requires a verified user and a request id on mutations', async () => {
+        const { svcA, a, last } = setup();
+        await svcA.handleAction('nobody', 'list', {});
+        expect(last(a.node, 'nobody', 'document-folders:result')).toMatchObject({ ok: false, code: 'unauthenticated' });
+        await svcA.handleAction('alice', 'createFolder', { name: 'x' });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: false, code: 'invalid' });
+    });
+});

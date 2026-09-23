@@ -15,6 +15,9 @@ export type {
 export { DdbMetadataStore } from './DdbMetadataStore';
 export type { DdbMetadataStoreOpts } from './DdbMetadataStore';
 
+export { DdbDocumentFolders } from './DdbDocumentFolders';
+export type { FolderRecord, DocumentPlacement, FolderWriteOutcome } from './DdbDocumentFolders';
+
 export { RedisHotCache } from './RedisHotCache';
 export type { RedisHotCacheOpts } from './RedisHotCache';
 

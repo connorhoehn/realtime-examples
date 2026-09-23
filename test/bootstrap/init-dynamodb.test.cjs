@@ -67,7 +67,7 @@ test('unavailable database has a bounded readiness deadline', async () => {
 });
 test('manifest includes every historical shell table and current migration indexes', () => {
   const manifest = require('../../infra/dynamodb-schemas.json');
-  assert.equal(manifest.tables.length, 51);
+  assert.equal(manifest.tables.length, 53);
   const hangouts = tableInput(manifest.tables.find(t => t.tableName === 'hangout-rooms'));
   assert(hangouts.GlobalSecondaryIndexes.some(g => g.IndexName === 'teamId-index'));
   const dlq = tableInput(manifest.tables.find(t => t.tableName === 'pipeline-dlq'));

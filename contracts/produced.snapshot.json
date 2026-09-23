@@ -2,7 +2,7 @@
   "_meta": {
     "producer": "websocket-gateway",
     "eventCatalogVersion": "0.7.1",
-    "count": 26
+    "count": 27
   },
   "produced": [
     {
@@ -148,6 +148,15 @@
         "websocket-gateway"
       ],
       "schemaFingerprint": "d7454b9cceb75b778cacef666095204e106c4b8792994a1fdd9cacdef2024d18"
+    },
+    {
+      "name": "document-folders",
+      "transport": "signal",
+      "namespace": "ws",
+      "producer": [
+        "websocket-gateway"
+      ],
+      "schemaFingerprint": "c59b5cd12941261c3ecde0a9d0cf6434ed3faf0efb9ade35f2962418027acb9f"
     },
     {
       "name": "documents:presence",

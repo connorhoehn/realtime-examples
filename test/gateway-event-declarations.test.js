@@ -78,7 +78,7 @@ describe('gateway-event-declarations', () => {
     test('covers all validator-whitelisted services as top-level frames', () => {
         const allowed = [
             'chat', 'presence', 'cursor', 'reaction', 'social',
-            'activity', 'crdt', 'document-events', 'pipeline', 'call',
+            'activity', 'crdt', 'document-events', 'document-folders', 'pipeline', 'call',
         ];
         const declaredNames = new Set(WS_FRAME_DECLARATIONS.map((d) => d.name));
         for (const svc of allowed) {

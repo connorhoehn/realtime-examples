@@ -207,6 +207,18 @@
       "billing": "PAY_PER_REQUEST"
     },
     {
+      "tableName": "crdt-document-folders",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "itemId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
       "tableName": "chat-messages",
       "hashKey": {
         "name": "channelId",

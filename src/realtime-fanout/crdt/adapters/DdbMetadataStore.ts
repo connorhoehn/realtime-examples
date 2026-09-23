@@ -42,10 +42,17 @@ import type {
     DocumentMeta,
     MetadataStore,
 } from '@connorhoehn/realtime-modules/server';
+import { DdbDocumentFolders } from './DdbDocumentFolders';
 
 export interface DdbMetadataStoreOpts {
     ddbClient: any;
     tableName: string;
+    /**
+     * The folders table (`crdt-document-folders`). When set, `folders` holds
+     * folder records and each document's placement — see DdbDocumentFolders
+     * for why that is a sibling table rather than attributes on this row.
+     */
+    foldersTableName?: string;
 }
 
 /** The attributes `_toDocumentMeta` reads — all a list needs. */
@@ -56,10 +63,13 @@ const LIST_PROJECTION = Object.keys(LIST_ATTRIBUTE_NAMES).join(', ');
 export class DdbMetadataStore implements MetadataStore {
     private readonly ddbClient: any;
     private readonly tableName: string;
+    /** Folder records + document placements (R1), sharing this store's client. */
+    readonly folders?: DdbDocumentFolders;
 
     constructor(opts: DdbMetadataStoreOpts) {
         this.ddbClient = opts.ddbClient;
         this.tableName = opts.tableName;
+        if (opts.foldersTableName) this.folders = new DdbDocumentFolders(opts.ddbClient, opts.foldersTableName);
     }
 
     async createDocumentIfAbsent(meta: DocumentMeta): Promise<boolean> {
