@@ -69,6 +69,9 @@ export function createWorkGraphTransport(
               // The hook applies keyed view patches (realtime-modules 0.83,
               // NFR #66); without this the gateway sends the whole ~70 KB view.
               ...(request.viewPatch === 1 ? { viewPatch: 1 } : {}),
+              // NFR #85: the snapshot view this stream starts from; the
+              // gateway patches the first frame against it once proven.
+              ...(request.viewPatch === 1 && request.baseViewHash ? { baseViewHash: request.baseViewHash } : {}),
             }
             : {}),
         });

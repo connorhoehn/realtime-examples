@@ -317,6 +317,9 @@ export function createWorkGraphApiClient({
         query.set('windowStart', activity.windowStart);
         query.set('windowEnd', activity.windowEnd);
         query.set('mode', activity.mode);
+        // NFR #85: the platform names the snapshot's view so the stream's
+        // first frame can be a patch against it (realtime-modules >= 0.86).
+        if (activity.viewBase === 1) query.set('viewBase', '1');
       }
       return request<WorkGraphSnapshot | WorkGraphSnapshotV2>(
         `/api/work-graph/people/${encodeURIComponent(scope.personId)}/graph?${query.toString()}`,

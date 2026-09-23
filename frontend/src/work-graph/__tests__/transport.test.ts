@@ -122,6 +122,22 @@ describe('work graph gateway transport', () => {
       onError: vi.fn(),
     });
     expect(gateway.send).toHaveBeenLastCalledWith(expect.objectContaining({ schemaVersion: 2, viewPatch: 1 }));
+    expect(gateway.send.mock.lastCall?.[0]).not.toHaveProperty('baseViewHash');
+
+    // NFR #85: the snapshot view the stream starts from travels with the subscribe.
+    const baseViewHash = 'B'.repeat(43);
+    transport.openWebSocket({
+      scope,
+      cursor: 'signed.cursor',
+      subscriptionGeneration: 'generation-3',
+      activity,
+      viewPatch: 1,
+      baseViewHash,
+      onMessage: vi.fn(),
+      onClose: vi.fn(),
+      onError: vi.fn(),
+    });
+    expect(gateway.send).toHaveBeenLastCalledWith(expect.objectContaining({ viewPatch: 1, baseViewHash }));
   });
 
   it('sends no schemaVersion or view on a v1 subscribe', () => {

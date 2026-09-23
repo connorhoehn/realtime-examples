@@ -75,6 +75,17 @@ describe('work graph API client', () => {
     expect(query.get('mode')).toBe('live');
     expect(query.get('day')).toBe('2026-09-21');
     expect(query.get('timezone')).toBe('America/New_York');
+    expect(query.has('viewBase')).toBe(false);
+
+    // NFR #85: a hook that can seed its stream from the snapshot asks for its view hash.
+    await api.getGraph(
+      { personId: 'dev-connor', day: '2026-09-21', timezone: 'America/New_York' },
+      undefined,
+      undefined,
+      { schemaVersion: 2, windowStart: '2026-09-21T04:00:00.000Z', windowEnd: '2026-09-22T04:00:00.000Z', mode: 'live', viewBase: 1 },
+    );
+    const [asked] = fetchImpl.mock.calls[1] as [string];
+    expect(new URLSearchParams(asked.slice(asked.indexOf('?'))).get('viewBase')).toBe('1');
   });
 
   it('sends sharing, reference, and collaboration bodies exactly', async () => {
