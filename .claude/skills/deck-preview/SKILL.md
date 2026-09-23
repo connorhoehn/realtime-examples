@@ -30,7 +30,7 @@ The platform runs with `SKIP_AUTH=true` and reads `sub` from an unsigned JWT:
 
 ```sh
 b64(){ printf '%s' "$1" | base64 | tr -d '=\n' | tr '+/' '-_'; }
-T="$(b64 '{"alg":"none","typ":"JWT"}').$(b64 '{"sub":"dev-frank","email":"frank@local"}').x"
+T="$(b64 '{"alg":"none","typ":"JWT"}').$(b64 '{"sub":"dev-frank","email":"frank@local","custom:orgId":"dev-org"}').x"
 ```
 
 ## Mock material
@@ -44,7 +44,8 @@ the local day, e.g. for 2026-09-22:
 
 ## Honest labelling (check it, never strip it)
 
-- `source: 'model'` means Claude wrote the draft. `source: 'fixture'` means it
+- `source: 'model'` means Claude wrote the draft (a `subtitle` the model puts on the title slide is lifted to the
+  deck, platform `558faae`; any other stray field still falls back). `source: 'fixture'` means it
   was folded offline; the deck title starts `[deck-fixture]`, the cover
   eyebrow says "Built offline from local material", and `reason` says why.
   `reason` mentioning stale credentials → `tilt trigger claude-creds-extract`
@@ -99,6 +100,13 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    expands it (the chips appear above, the toolbar below, under the pointer — nothing fires, the
    click's target is the composer). In a hidden automation tab rAF/ResizeObserver do not run: dispatch
    a `resize` before measuring or the explorer frame keeps a stale height.
+   Field-scoped edits go through **Deck actions → Revise one part → Title / Bullet n / notes** (the menu works from
+   ui-components 2.373.4; before, opening it collapsed the composer). If the gateway restarts mid-run the phase frames
+   are lost: the editor reads the run after 15 s of silence and settles it (host `e349d162`), so a strip stuck on
+   "Checking the edit" for longer than that is a real problem, not a lost frame.
+8. **Links:** `/documents/<id>?revision=vN&anchor=<slideId>` opens that revision on that slide for the owner's editor
+   too (host `10d593d4`; Active Now's "Open presentation" uses it). The owner gets the editor only when the deck is in
+   the gateway's document list — if an owner sees the read-only view, check the list (NFR #79).
 
 Grounding is the same as before: the deck's cited sources plus any in `sources`; every slide cites a
 source; `warnings` naming an added bullet that only repeats a kept line means a thin edit, not a success.

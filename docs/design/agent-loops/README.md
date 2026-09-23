@@ -1345,6 +1345,47 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     whole view (~52–80 KB); the gateway still receives the whole view from the platform on every change (internal
     hop); a `live` window ending in the future made my own client's replays incomplete (seen once with a raw
     `+24h` window, not with the browser's normalized one — not chased).
+70. Deck loop pass, 2026-09-23 ~07:55–09:30 (hourly; my own Chrome tab as frank, the deck's owner; the NFR agent was
+    running 2-replica platform tests and redeployed DDB/platform/gateway several times — live steps waited for 1 replica
+    and a pod ≥ 2 min old, and the outages it caused are in the findings). **Created:** presentation
+    `beeca980-0155-4fdf-99ec-618dbf26c337` ("audit-e2e-1790150600", v1–v4). **(1) Run header raw id** — host
+    `042a5e93`: `pipelineDisplayName` (definition name, else the slug as words — "Active now presentation agent" — or
+    "Pipeline 1a2b3c4d" for a uuid); rows not rewritten; all-runs uses it too; 3 tests. **(2) Undo ×** — reproduced
+    two causes: the × was a 16×12 px target (a click beside it did nothing), and dismissing the post-run notice handed
+    the line straight to the history-derived offer for the same revision (looked like a dead ×). Fixed: host
+    `9ea78501` (one × clears both), lib 2.373.3 `76f72c56` (24 px targets; a status control that unmounts on press
+    left focus on `<body>` with no blur, so the idle dock came back 69 px with the suggestion chips — now reset, chips
+    never on the collapsed row). Live: one click dismisses, idle dock 42 px. **(3) E2E walk** (pass/fail, timings):
+    fixture from `active-now-2026-09-23-planning-recording` — first call fell back to the fixture ("slides[0]: unknown
+    field 'subtitle'"; platform `558faae` lifts a title-slide subtitle to the deck, 2 tests), then `source: model`,
+    3 slides, 8.0 s ✅; preview 4 SVGs (1.1–1.2 KB, non-empty), honest labels, 0.06 s ✅; save via New document →
+    Presentation → From a transcript, v1 in < 10 s ✅; editor filmstrip, 16:9 stage 547×307, idle composer 42 px,
+    byline ✅ — **but after a reload the owner got the read-only view**: the gateway list read one DynamoDB Scan page
+    (40 of 47) — gateway `3a463e64` paginates + projects (NFR #79), ✅ after. Byline lost "Owned by" after a gateway
+    rollout (sidecar name) — host `5633e3ed` directory fallback (NFR #80). Slide-scoped edit: first "Nothing to change"
+    (grounded), then title rename → v2 in 10.9 s with real phases (Reading sources → Writing → Checking → Done),
+    Undo offered at 11.9 s ✅. Field-scoped edit: **Deck actions was unusable** — the menu opens in a portal and
+    focuses its first item, the composer read that as blur, collapsed and unmounted the menu (lib 2.373.4 `cf9aa17b`
+    defers the decision one task, cancelled by a focus from its own React tree; 1 test, 2 tests await a tick). Then
+    bullet 2 → first run refused ("material does not tie Frank to it", nothing written ✅), second → v3; the gateway
+    restarted mid-run so the frames were lost and the strip sat on "Checking the edit" — host `e349d162` reads the run
+    after 15 s of silence (NFR #81): settled at 20.1 s (server 5.6 s) ✅. Open run → run card "v3 written · from v2 ·
+    1 slide changed of 4", only the changed slide ✅. Undo → v4, spec byte-equal to v2 (sha1 `f3f5dd0406`) ✅; during
+    an outage it said "the edit may not have started" — host `6d7e9720` says nothing was restored. Present: arrows did
+    nothing until clicked — lib 2.373.5 `df8803de` `PresentationView autoFocus`, host `7fe0dab2` ✅. `.pptx` fetch
+    200, 74,403 B, `PK` header, 18 ms ✅ (one 500 from the Vite proxy during a pod swap). Active Now pane as frank:
+    revisions v1–v4, pager `Slide 2 of 4`, previews from the batched cache (no per-slide GET on switching to v3),
+    lightbox `2 / 4 → 3 / 4` ✅; **Open presentation at v3 opened the newest on slide 1** — host `10d593d4`: the
+    owner's editor honours `?revision=&anchor=` (2 tests), live v3 / slide 2 ✅. Also: a raw `TypeError` "Failed to
+    fetch" reached the composer during an outage — host `9ea78501` names it. Pin procedure ×3 (SHA edited in place,
+    grep after install, shasum of `social.js` / `RichChatComposer-*.js` / `PresentationEditor-Bdj6fonX.js` equal,
+    `tilt trigger frontend-dev` → 08:41:48Z / 08:55:17Z / 09:09:47Z, served chunks carry the change). Tests: lib full
+    9152 green; host doc-editor/pipelines/work-graph 2179 green except the known `ReviewModeIdentity`; platform
+    `deckFixture` 22; gateway jest 2; `npm run typecheck` clean. **(4) Skill** updated (drift below).
+    **Open:** the Active Now detail pane at 1280×577 gives its body 104 px (836 px of content) and the panel overflows
+    the page by 74 px (the page scrolls); the same deck is named "Audit E2E" (spec title) on some nodes and
+    "audit-e2e-1790150600" (document title) on others; the placeholder reads "change the bullet 2"; "Open run" drops
+    `?as=`; the run header says "by dev-frank" and the trigger's `requestedByName` is the id; NFR #80 proper fix.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
