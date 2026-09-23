@@ -54,7 +54,10 @@ deck, grounded in the text of the deck's cited sources plus any in `sources`.
 It keeps slide ids, validates the result like any spec, and never falls back:
 503 (model unavailable; `reason` says why — stale credentials →
 `tilt trigger claude-creds-extract --port=11350`) or 502 (the edit broke a rule
-or cited something it was not given), each with no spec. Nothing is saved;
+or cited something it was not given), each with no spec. `warnings` may name an added bullet that only repeats a
+line the deck kept — the prompt asks for new information, so treat that as a thin edit, not a success. Decks
+drafted before platform `f100e61` cite the transcript as `dm:…`; the spec read and revise rename it, and the next
+save stores the human title. Nothing is saved;
 the editor applies the spec and Save writes the revision. In the UI this is the
 composer under the slide stage (This slide / Whole deck).
 

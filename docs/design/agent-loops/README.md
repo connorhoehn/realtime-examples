@@ -958,6 +958,49 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     deck + cover title changed, stage jumped to the cover; details disclosure closed by default and opens; saved as v3
     (read back via `…/revisions/v3/spec`); no console errors. **Left open:** the model's new bullet paraphrases
     Connor's line rather than adding new information (grounded, but thin); Undo is page state only (lost on reload).
+57. Deck-path audit, 2026-09-22 ~21:05–21:35 (hourly loop; item 56 follow-up). (1) **Sources chip read
+    `dm:dev-connor:dev-frank`.** The chip is the spec's own citation title, and decks drafted before `f100e61` stored
+    the lobby id there — every revision saved since copied it forward (v1–v3 of `audit-deck-2355`). Stored revisions
+    are not rewritten; platform `7776336` renames a wire-titled citation from its recording where a spec is handed to
+    an editor: `GET …/revisions/:rev/spec` (spec + source list) and `/api/deck/revise` (`src/deck/citationTitles.ts`,
+    lookup only when a title is wire-shaped, cached per process; `changedSlides` ignores citation titles so the rename
+    doesn't mark every slide edited). Host `83b82cf5`: picker options lead with the spec's citations, so the revision
+    list's stale title never shows. Live: chip "Call with Connor Hoehn & Frank Davis"; saved v4 → row sources, the
+    Sources slide SVG and the .pptx all carry the human title. Other surfaces checked: the run-view deck card and
+    PresentationView show only rendered SVGs (fixed from the next save on); `/deck --preview` card has no raw id.
+    (2) **Agent composer, two instructions on `audit-deck-2355`.** Slide 2 "add one bullet naming who owns the gateway
+    rollback…" → a bullet that only recombined two quotes already on the slide (the transcript is three lines and the
+    slide quotes all three — nothing new exists to add). Revise prompt now requires added lines to carry information
+    the deck doesn't state and forbids rewordings; `restatedBullets()` appends a warning when one slips through —
+    it fired on that bullet. Undo restored the slide. Deck-wide "replace the What this is slide with a Decisions and
+    owners slide" → grounded two-line slide (Connor: risks before noon; Frank: rollback), old fixture self-description
+    removed, rail marked; saved as **v4** (201). Then a new deck exposed worse: the transcript draft invented
+    "Rollback procedures documented and tested" / "Owner on-call during release window" (the fixture prompt demanded
+    6–10 slides from three lines), and "name the owner of each" put Frank on both while its own summary said the
+    material named no owner. Platform `a6558ab`: short source → short deck, no padding with steps/dates/numbers/owners;
+    both prompts forbid tying a person to a line the material doesn't. After reload the same instruction answered
+    "only names Frank … does not specify owners for the other two" and left them unowned; a preview-only redraft of
+    the same recording has 4 slides and no invented lines. `22f9644`: "Tighten the bullets" was flagged as a repeat —
+    the warning now compares only with lines the edit kept. (3) **Undo across reload — decided no.** An unsaved
+    agent edit is itself page state, so an Undo that survived a reload would undo something that no longer exists; the
+    saved revision is the durable baseline and older revisions stay one tab away. What *did* lose edits was a real bug:
+    the edit offer came from the gateway documents list, which `useDocuments` empties on every reconnect, so a platform
+    restart unmounted the editor and remounted it on the saved revision (unsaved edit + Undo gone; seen twice). Host
+    `22e5f01e`: `useStickyEditOffer`/`nextEditOffer` keep the offer while the list doesn't name the document (+2 tests;
+    reconnect not re-driven live). (4) **Re-verified:** run `4ff03bd4` replay as frank — deck card 1280 px slide,
+    `Slide 1 of 4` → `2 of 4`, v1 · 4 slides · 70 KB, Open presentation → `/documents/fc5006ee-…?as=frank`, .pptx
+    endpoint 200 (71,924 B, curl — not clicked, nothing saved). Active Now Sprint review pane as frank: v1–v4 +
+    "v5 generating", slide 1 of 8 (1280 px), Open presentation (clicked via the node handler — item 53(d)). `/deck
+    --preview --from recording:…` via `POST /api/chat/commands/deck/run` `clientPostsCard:true`: `deck-preview`,
+    `persisted:false`, no raw id, nothing posted. New document → Presentation → From a transcript → created
+    **`audit-deck-2115` (`598b54ca-6aeb-452c-853a-d0eb0bc813b9`, safe to delete)** v1 (model, 4 slides) → agent edits →
+    Save as v2 (201, 5 SVGs) → presentation view shows the edit, next/→ pages to 3 of 5; no console errors. Screenshot:
+    `scratchpad/deck-editor-audit.png` (4f64f531 session). Tests: platform deck 124 + revisions route 18 + chat 170
+    jest green; frontend doc-editor 589 + app 7 vitest green; `npm run typecheck` clean. **Left open:** `audit-deck-2115`
+    v1/v2 still carry the two invented bullets (drafted before `a6558ab`; left as audit evidence); the agent summary is
+    one truncated line, so a warning appended to it is cut off on narrow stages (library `PresentationEditor`); a
+    slide-scoped title edit on the cover leaves the footer's deck title unchanged (expected, but reads odd); the
+    restatement warning also fires on a deliberate recap slide (it is advisory).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
