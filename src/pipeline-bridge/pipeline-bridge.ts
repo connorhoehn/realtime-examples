@@ -2,6 +2,7 @@
 import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from '@connorhoehn/event-catalog';
 import { trace, context, SpanStatusCode } from '@opentelemetry/api';
 import { RecentEventIds } from './event-dedupe';
+import { PIPELINE_LOCAL_DELIVERY } from '../pipeline-relay';
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -379,6 +380,10 @@ class PipelineBridge {
       return;
     }
 
+    // NFR #130: a Redis-relayed copy is heard on every replica, so it goes to
+    // this replica's sockets only, even while MQ copies use cluster scope.
+    const scope: 'cluster' | 'local' = evt[PIPELINE_LOCAL_DELIVERY] === true ? 'local' : this.deliveryScope;
+
     if (!evt.eventType && isBusEvent(evt)) {
       if (this._isDuplicate(evt)) return;
       if (isDeprecatedDualEmitAlias(evt)) {
@@ -416,13 +421,13 @@ class PipelineBridge {
     const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt, ...(evt.eventId ? { eventId: evt.eventId } : {}) };
 
     if (runId) {
-      this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope);
+      this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope, scope);
     }
 
-    this._emit('pipeline:all', eventType, safePayload, envelope);
+    this._emit('pipeline:all', eventType, safePayload, envelope, scope);
 
     if (eventType.startsWith('pipeline.approval.')) {
-      this._emit('pipeline:approvals', eventType, safePayload, envelope);
+      this._emit('pipeline:approvals', eventType, safePayload, envelope, scope);
     }
   }
 
@@ -592,7 +597,7 @@ class PipelineBridge {
     );
   }
 
-  _emit(channel: string, eventType: string, payload: object, envelope?: any): void {
+  _emit(channel: string, eventType: string, payload: object, envelope?: any, scope: 'cluster' | 'local' = this.deliveryScope): void {
     // Phase 51: wrap fan-out in a span so the active context (carried into
     // the WS frame via PipelineService.emitEvent → injectTraceparent) has a
     // meaningful traceparent value. When OTel is disabled this is a no-op
@@ -609,7 +614,7 @@ class PipelineBridge {
     try {
       context.with(ctx, () => {
         try {
-          const maybePromise = this.deliveryScope === 'local'
+          const maybePromise = scope === 'local'
             ? this.pipelineService.emitEvent(channel, eventType, payload, envelope, { scope: 'local' })
             : this.pipelineService.emitEvent(channel, eventType, payload, envelope);
           if (maybePromise && typeof maybePromise.catch === 'function') {

@@ -2215,75 +2215,90 @@ class DistributedWebSocketServer {
         // NFR #63: with the fan-out every replica hears every MQ event.
         if (mqFanout) this.pipelineBridge.setDeliveryScope('local');
 
-        // GAP-3 fix: Redis pub/sub relay is now opt-in (PIPELINE_USE_REDIS_RELAY=true)
+        // GAP-3 fix: the full Redis relay is opt-in (PIPELINE_USE_REDIS_RELAY=true)
         // or the automatic fallback when no MQ URL is configured.
         // MQ (durable, 14-day retention) is preferred. Redis relay has zero durability.
         const useRedisRelay =
             !mqActive || (process.env.PIPELINE_USE_REDIS_RELAY || '').trim() === 'true';
+        // NFR #130: in MQ-only mode the relay still runs as the HOT lane —
+        // exactly the events platform-api keeps off MQ (event-catalog
+        // isPipelineHotLaneEvent: checkpoints, heartbeats, step context
+        // patches, pipeline:llm:* token streams, over-cap bodies). The lanes
+        // are disjoint, so nothing is delivered twice; the bridge's id dedupe
+        // (NFR #35) still covers any overlap.
+        const relayLane: 'all' | 'hot' = useRedisRelay ? 'all' : 'hot';
 
-        if (useRedisRelay) {
-            if (!mqActive) {
-                this.logger.warn(
-                    '[pipeline] WARN: Redis pub/sub relay is the active pipeline transport. ' +
-                    'Events have zero durability — missed events after a crash are lost permanently. ' +
-                    'Set MESSAGE_QUEUE_URL or PIPELINE_EVENT_BUS_URL to enable the durable MQ path, ' +
-                    'or set PIPELINE_USE_REDIS_RELAY=true to silence this warning.',
-                );
-            } else {
-                this.logger.info(
-                    '[pipeline] Redis pipeline-relay started alongside MQ (PIPELINE_USE_REDIS_RELAY=true)',
-                );
-            }
+        if (useRedisRelay && !mqActive) {
+            this.logger.warn(
+                '[pipeline] WARN: Redis pub/sub relay is the active pipeline transport. ' +
+                'Events have zero durability — missed events after a crash are lost permanently. ' +
+                'Set MESSAGE_QUEUE_URL or PIPELINE_EVENT_BUS_URL to enable the durable MQ path, ' +
+                'or set PIPELINE_USE_REDIS_RELAY=true to silence this warning.',
+            );
+        } else if (useRedisRelay) {
+            this.logger.info(
+                '[pipeline] Redis pipeline-relay started alongside MQ (PIPELINE_USE_REDIS_RELAY=true)',
+            );
+        } else {
+            this.logger.info(
+                '[pipeline] MQ is the durable lane (run/step lifecycle, approvals); Redis hot lane carries checkpoints, heartbeats, context patches and LLM token streams',
+            );
+        }
+        const darkIfNoHotLane = 'pipeline checkpoints, step heartbeats, context patches and LLM token streams will not reach browsers';
+        try {
+            // eslint-disable-next-line global-require
+            const pipelineRelay = require('./pipeline-relay');
+            const relayStarted: Promise<{ stop: () => Promise<void> }> = pipelineRelay.start({
+                eventSource: this.pipelineEventSource,
+                redisUrl: config.redis.url,
+                logger: this.logger,
+                lane: relayLane,
+            });
+            this._pipelineRelayStop = relayStarted;
+            // NFR #58: every replica pattern-subscribes, so every replica
+            // hears every relayed event; each is tagged for local delivery.
+            // With the full relay, an MQ-consumed copy arrives on the one
+            // consuming replica and is deduped against its Redis copy by
+            // event id (#35), so MQ copies go local too. A relay that fails
+            // keeps cluster delivery.
+            const bridge = this.pipelineBridge;
+            relayStarted.then(
+                () => {
+                    this.logger.info(`✅ Pipeline relay started (lane=${relayLane})`);
+                    if (relayLane === 'all') bridge?.setDeliveryScope('local');
+                },
+                (err: any) => {
+                    this.logger.warn(`[pipeline] relay (lane=${relayLane}) failed to subscribe; ${relayLane === 'hot' ? darkIfNoHotLane : 'WS pipeline events ride MQ only'}`, {
+                        error: err && err.message,
+                    });
+                },
+            );
+        } catch (err: any) {
+            this.logger.warn(`[pipeline] relay start failed; ${relayLane === 'hot' ? darkIfNoHotLane : 'WS pipeline events will not flow'}`, {
+                error: err && err.message,
+            });
+        }
+
+        // Live-caption relay: the live-captions sidecar publishes one
+        // JSON line per transcribed utterance on `captions:<channelArn>`;
+        // the relay fans each onto the SAME-named WS channel as
+        // `{type:'caption'}` frames. Clients opt in via the generic
+        // subscribe service. Disable with CAPTIONS_RELAY=false.
+        if (process.env.CAPTIONS_RELAY !== 'false') {
             try {
                 // eslint-disable-next-line global-require
-                const pipelineRelay = require('./pipeline-relay');
-                this._pipelineRelayStop = pipelineRelay.start({
-                    eventSource: this.pipelineEventSource,
+                const captionRelay = require('./caption-relay');
+                this._captionRelayStop = captionRelay.start({
+                    messageRouter: this.messageRouter,
                     redisUrl: config.redis.url,
                     logger: this.logger,
                 });
-                this.logger.info('✅ Pipeline relay started');
-                // NFR #58: every replica pattern-subscribes, so every replica
-                // hears every event; once subscribed, each delivers to its own
-                // sockets only. (An MQ-consumed copy arrives on the one
-                // consuming replica and is deduped against its Redis copy by
-                // event id, #35.) A relay that fails keeps cluster delivery.
-                const bridge = this.pipelineBridge;
-                Promise.resolve(this._pipelineRelayStop).then(
-                    () => bridge?.setDeliveryScope('local'),
-                    () => { /* relay down: MQ copies keep cluster delivery */ },
-                );
+                this.logger.info('✅ Caption relay started');
             } catch (err: any) {
-                this.logger.warn('[pipeline] relay start failed; WS pipeline events will not flow', {
+                this.logger.warn('[captions] relay start failed; live captions will not flow', {
                     error: err && err.message,
                 });
             }
-
-            // Live-caption relay: the live-captions sidecar publishes one
-            // JSON line per transcribed utterance on `captions:<channelArn>`;
-            // the relay fans each onto the SAME-named WS channel as
-            // `{type:'caption'}` frames. Clients opt in via the generic
-            // subscribe service. Disable with CAPTIONS_RELAY=false.
-            if (process.env.CAPTIONS_RELAY !== 'false') {
-                try {
-                    // eslint-disable-next-line global-require
-                    const captionRelay = require('./caption-relay');
-                    this._captionRelayStop = captionRelay.start({
-                        messageRouter: this.messageRouter,
-                        redisUrl: config.redis.url,
-                        logger: this.logger,
-                    });
-                    this.logger.info('✅ Caption relay started');
-                } catch (err: any) {
-                    this.logger.warn('[captions] relay start failed; live captions will not flow', {
-                        error: err && err.message,
-                    });
-                }
-            }
-        } else {
-            this.logger.info(
-                '[pipeline] Redis pipeline-relay skipped — MQ event-bus subscriber is the active (durable) transport',
-            );
         }
 
         if (this.httpServer) {
@@ -4724,9 +4739,12 @@ class DistributedWebSocketServer {
             }
         }
 
-        if (typeof this._pipelineRelayStop === 'function') {
+        if (this._pipelineRelayStop) {
             try {
-                await this._pipelineRelayStop();
+                // start() resolves to { stop }; older callers stored a bare function.
+                const relay = await this._pipelineRelayStop;
+                if (typeof relay === 'function') await relay();
+                else if (relay && typeof relay.stop === 'function') await relay.stop();
                 this._pipelineRelayStop = null;
             } catch (err: any) {
                 this.logger.warn('Error stopping pipeline relay:', err.message);
