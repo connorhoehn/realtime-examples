@@ -420,3 +420,83 @@ WS0 and WS5 start now. WS1/WS2/WS3 start on WS0's SHA. WS4 starts on WS0 + WS5, 
 after WS3's footer slot exists. Every stream is screenshot-verified in the real app
 (Tilt, `tilt trigger frontend-dev` after each re-pin — see the four-step ship rule) and
 runs `npm run typecheck` (never `tsc --noEmit`, `CLAUDE.md`).
+
+---
+
+## WS5 as built (2026-09-22)
+
+Commits: platform-api `15925ac` (target, revise events, loop controls) + `3c77677` (a targeted
+revise never deletes what it could not improve); realtime-modules **0.80.0** `02d90fda89959c5a05d96c37ed10c48b52d2c2cf`
+(tag `realtime-modules-v0.80.0`, dist committed). The host is **not** re-pinned — WS4 does that.
+The conditional revision save (§3.10) is the NFR loop's `0c32d20`, not WS5.
+
+**`POST /api/deck/revise`** — request gains `target?`, `documentId?`, `requestId?`; response
+gains `requestId` (everything else unchanged).
+
+```ts
+target?: { field: 'title'|'eyebrow'|'subtitle'|'bullets'|'columns'|'chart'|'quote'|'image'|'notes'; index?: number }
+```
+
+- `subtitle` is the deck's field (no `slideId` needed); every other field needs `slideId`.
+- `index`: `bullets` = one existing bullet (0-based), `columns` = 0|1; not allowed elsewhere.
+- `columns`/`chart`/`quote`/`image` only on their own layout; `title`/`eyebrow`/`bullets`/`notes` on any.
+- Anything else → 400 with the reason (`validateReviseTarget` in `DeckSpec.ts` — WS3 mirrors
+  `DeckReviseTarget` from there).
+- The model answers only `{summary, value, sources?}`; the server splices `value` into the input,
+  so nothing outside the target can change. `value: null` removes an optional part, but only when
+  the instruction asks for a removal — otherwise the part is kept and `warnings` says so.
+- Speaker notes: no schema change (§3.3); `target: {field:'notes'}` edits them.
+
+**Revise progress events** — sent only when the request carries `documentId`. Published straight
+onto the existing Redis pipeline relay (`dcore:topic:pipeline.events.deck.revise.*`), not the
+platform EventBus. The gateway sends them unchanged as `pipeline:event` frames on
+**`pipeline:run:deck-revise:<documentId>`** (subscribe with `{service:'pipeline', action:'subscribe', channel}`).
+
+| `eventType` | `payload.phase` |
+|---|---|
+| `pipeline.deck.revise.started` | `started` |
+| `pipeline.deck.revise.phase` | `reading-sources` → `asking-model` → `checking` |
+| `pipeline.deck.revise.completed` | `completed` + `changedSlideIds` |
+| `pipeline.deck.revise.failed` | `failed` + `status` (400/502/503/500) + `reason` (the plain error sentence) |
+
+Every event's payload has `{runId:'deck-revise:<documentId>', documentId, requestId, userId,
+scope:'slide'|'deck', slideId?, target?, phase, occurredAt}`. The payload never includes the
+instruction, the summary or any slide text, because the pipeline channels have no per-document
+authorization. `documentId` must match `[A-Za-z0-9][A-Za-z0-9_-]{0,63}` (it becomes part of a
+channel name).
+
+**Agent loops** — `GET /api/agent-loops/:runId` gains `controls: {stop, pause:false,
+resume:false, pauseUnsupportedReason}` and `executorRunId` (the id live frames use).
+`POST /:runId/pause|resume` → **501** `{error, supported:false, action, runId}` (404 if you
+can't see the run). Pause is not feasible now: distributed-core holds a run only at breakpoints
+set when it starts, and a devbox step is one model task with no suspend. §3.7's pause button
+stays off, and Stop (unchanged) is the control.
+
+**Hooks** (`@connorhoehn/realtime-modules/client`):
+
+- `useAgentLoopRun(runId, {apiBaseUrl, idToken, transport?, pollMs?=5000})` →
+  `{loop, phase, status, steps, currentStep, stepsDone, stepsTotal, percent?, startedAt,
+  canStop, stopping, stop(), canPause:false, pauseUnsupportedReason, loading, notFound, error, refresh}`.
+  Re-reads on frames from `pipeline:run:<executorRunId>` and polls only while the loop is running.
+  `percent` is steps done out of total, not a time estimate.
+- `useDeckReviseStatus(documentId, {transport?, staleMs?=60000})` →
+  `{active, recent, latest, generatingSlideIds, isGenerating, get(requestId)}`; each activity has
+  `{requestId, scope, slideId?, target?, phase, label, startedAt, updatedAt, changedSlideIds?,
+  status?, reason?, stale?}`. Labels: Starting / Reading sources / Writing the edit / Checking the
+  edit / Done / Failed. An activity with no terminal event for 60 s is marked `stale`.
+
+**Verified live** (as frank, curl + a raw gateway socket as connor): a `bullets[1]` revise on
+`documentId: audit-ws5-deck` produced exactly started → reading-sources → asking-model → checking
+→ completed on `pipeline:run:deck-revise:audit-ws5-deck`, one frame each. A `bullets[2]` revise
+grounded in the planning transcript changed only that bullet ("Frank Davis owns gateway
+rollback"). Loop `29d3ae22…` reads `controls.stop:false` (it hit its budget) and
+`executorRunId 4ff03bd4…`; `/pause` → 501. Tests: platform deck + routes 222 jest; rtm 1462
+jest (+15 new).
+
+**Deferred:**
+- `presentation.revision.created` on save (NFR §12): this lives in `documentRevisions.ts`, which
+  the NFR loop owns.
+- Revise events are carried only on the Redis relay. A deployment that uses MQ without Redis gets
+  no live progress, though the request itself still works.
+- No per-document authorization on the channel. That is why payloads carry ids only.
+- Real pause/resume.
