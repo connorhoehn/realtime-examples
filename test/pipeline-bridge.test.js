@@ -100,6 +100,8 @@ describe('mapBusEventToWireEvent', () => {
             seq: 7,
             sourceNodeId: 'node-a',
             emittedAt: 1714000000000,
+            // NFR #60: the id rides along as eventId (seq restarts on a fresh platform pod).
+            eventId: 'evt-abc-123',
         });
         expect(wire).not.toHaveProperty('id');
         expect(wire).not.toHaveProperty('type');

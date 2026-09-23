@@ -305,6 +305,8 @@ const WS_FRAME_DECLARATIONS: any[] = [
             eventType: { type: 'string', description: 'distributed-core BusEvent canonical name' },
             seq: { type: 'number' },
             sourceNodeId: { type: 'string' },
+            // NFR #60: BusEvent id; unique across platform restarts (seq is not).
+            eventId: { type: 'string' },
             // Epoch milliseconds. The bridge sends Date.now() — declaring
             // this as string made outbound validation warn on EVERY
             // pipeline:event frame (warn-only enforcement, so it never

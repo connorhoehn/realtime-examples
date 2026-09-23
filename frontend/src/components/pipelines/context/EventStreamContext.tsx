@@ -92,6 +92,12 @@ const DEDUPE_CAPACITY = Number(import.meta.env.VITE_DEDUPE_CAPACITY) || 2048;
  *    across replays, which is what makes dedupe work.
  */
 function buildDedupeKey(env: PipelineWireEvent): string {
+  // NFR #60: the bus `seq` restarts at 0 on a fresh platform pod, so a
+  // resumed run's post-restart frames could collide with pre-crash
+  // `(run, step, seq)` keys and be dropped. The BusEvent id is unique across
+  // incarnations and stable across a replay of the same event. Without one
+  // (synthetic/local events), the old key stands.
+  if (typeof env.eventId === 'string' && env.eventId) return `id:${env.eventId}`;
   const payload = env.payload as
     | (Record<string, unknown> & { runId?: unknown; stepId?: unknown })
     | undefined;

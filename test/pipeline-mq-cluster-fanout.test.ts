@@ -104,4 +104,16 @@ describe('MQ cluster fan-out across gateway replicas (NFR #63)', () => {
     expect(got).toHaveLength(1);
     expect(fan.stats.publishErrors).toBe(1);
   });
+
+  it('frames carry the BusEvent id (NFR #60: seq restarts on a fresh platform pod, the id does not)', async () => {
+    const frames: any[] = [];
+    const router = { broadcastToLocalChannel: (_c: string, f: any) => { frames.push(f); return 1; }, sendToChannel: async (_c: string, f: any) => { frames.push(f); } };
+    const source = new EventEmitter();
+    const service = new PipelineService(router as any, quiet as any, null as any, { eventSource: source } as any);
+    const bridge = new PipelineBridge({ eventSource: source, pipelineService: service, logger: quiet } as any);
+    bridge.start();
+    source.emit('event', busEvent('evt-60', 3));
+    await flush();
+    expect(frames.map((f) => [f.channel, f.eventId, f.seq])).toEqual([['pipeline:run:run-63', 'evt-60', 3], ['pipeline:all', 'evt-60', 3]]);
+  });
 });

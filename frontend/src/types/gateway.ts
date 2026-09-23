@@ -60,6 +60,8 @@ export interface PipelineEventFrame extends GatewayMessage {
   payload: unknown;
   seq?: number;
   sourceNodeId?: string;
+  /** BusEvent id — unique across platform restarts, unlike `seq` (NFR #60). */
+  eventId?: string;
   emittedAt?: number;
   channel?: string;
 }

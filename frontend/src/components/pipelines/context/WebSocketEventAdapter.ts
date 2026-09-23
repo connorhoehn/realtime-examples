@@ -131,6 +131,7 @@ export function useWebSocketPipelineEvents({
           typeof frame.sourceNodeId === 'string' ? frame.sourceNodeId : 'unknown',
         emittedAt:
           typeof frame.emittedAt === 'number' ? frame.emittedAt : Date.now(),
+        ...(typeof frame.eventId === 'string' && frame.eventId ? { eventId: frame.eventId } : {}),
       };
 
       try {

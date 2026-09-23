@@ -922,6 +922,8 @@ class PipelineService {
       sourceNodeId: envelope?.sourceNodeId,
       emittedAt: envelope?.emittedAt,
     };
+    // NFR #60: the BusEvent id — the dedupe key that survives a platform restart.
+    if (typeof envelope?.eventId === 'string' && envelope.eventId) frame.eventId = envelope.eventId;
     if (tp?.traceparent) {
       frame.traceparent = tp.traceparent;
       if (tp.tracestate) frame.tracestate = tp.tracestate;

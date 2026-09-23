@@ -1685,6 +1685,11 @@ export interface PipelineWireEvent<K extends keyof PipelineEventMap = keyof Pipe
   sourceNodeId: string;
   /** Wall-clock emission time (ms). Re-stamped on replay — NEVER use for dedupe. */
   emittedAt: number;
+  /**
+   * The BusEvent id, when the gateway forwards one. Unique across platform
+   * restarts — `seq` is not: a fresh pod's counter restarts at 0 (NFR #60).
+   */
+  eventId?: string;
 }
 
 // ---------------------------------------------------------------------------

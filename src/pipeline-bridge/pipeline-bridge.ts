@@ -170,6 +170,9 @@ function mapBusEventToWireEvent(busEvent: any): any {
     seq: busEvent.version,
     sourceNodeId: busEvent.sourceNodeId,
     emittedAt: busEvent.timestamp,
+    // NFR #60: `seq` is the bus version counter, which restarts at 0 on a
+    // fresh platform pod; the BusEvent id is unique across incarnations.
+    ...(typeof busEvent.id === 'string' && busEvent.id ? { eventId: busEvent.id } : {}),
   };
 }
 
@@ -410,7 +413,7 @@ class PipelineBridge {
       this._finalizeInterTokenHistogram(runId);
     }
 
-    const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt };
+    const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt, ...(evt.eventId ? { eventId: evt.eventId } : {}) };
 
     if (runId) {
       this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope);

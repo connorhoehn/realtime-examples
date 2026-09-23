@@ -398,6 +398,37 @@ describe('EventStreamContext', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  test('dispatchEnvelope: a resumed run on a fresh platform pod reuses a seq but not the event id — both fire (NFR #60)', () => {
+    const { result } = renderHook(() => useEventStreamContext(), {
+      wrapper: EventStreamWrapper,
+    });
+    const handler = vi.fn();
+    act(() => {
+      result.current.subscribe('pipeline.step.started', handler);
+    });
+    const envelope = {
+      eventType: 'pipeline.step.started' as const,
+      payload: { runId: 'r-resumed', stepId: 'propose', nodeType: 'llm' as const, at: 't' },
+      seq: 9,
+      sourceNodeId: 'platform-old',
+      emittedAt: 1700000000000,
+      eventId: 'evt-before-crash',
+    };
+    act(() => {
+      result.current.dispatchEnvelope(envelope);
+    });
+    // The new pod's bus counter restarted at 0 and happens to reach 9 again.
+    act(() => {
+      result.current.dispatchEnvelope({ ...envelope, sourceNodeId: 'platform-new', emittedAt: 1700000040000, eventId: 'evt-after-resume' });
+    });
+    expect(handler).toHaveBeenCalledTimes(2);
+    // The same event delivered twice (MQ + Redis) is still one.
+    act(() => {
+      result.current.dispatchEnvelope({ ...envelope, sourceNodeId: 'platform-new', emittedAt: 1700000040000, eventId: 'evt-after-resume' });
+    });
+    expect(handler).toHaveBeenCalledTimes(2);
+  });
+
   test('dispatchEnvelope: different seq for same step fires twice (retry scenario)', () => {
     const { result } = renderHook(() => useEventStreamContext(), {
       wrapper: EventStreamWrapper,
