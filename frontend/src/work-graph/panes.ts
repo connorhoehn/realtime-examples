@@ -359,12 +359,15 @@ export function workActivityBanner(
   // NOT repeated here: the pane prints it as its own paragraph right below,
   // and a work item read "Gateway · Coverage checks" twice.
   const said = authorized?.lines?.find((line) => !!line && line !== node.description);
+  // Failing that, the time its card shows ("from 22:19" on #general): live,
+  // that card's pane said only "Shared work context".
+  const range = said || node.description ? null : nodeTimeRange(node, authorized, timezone);
   return {
     tone: 'info',
     title: node.title,
     ...(said
       ? { description: said }
-      : node.description ? {} : { description: 'Shared work context' }),
+      : node.description ? {} : { description: range ? `Shared with you · ${range}` : 'Shared work context' }),
   };
 }
 

@@ -581,6 +581,13 @@ describe('a plain document and a work item pane', () => {
     expect(pane(plainDoc).banner?.description).toBe('Shared work context');
   });
 
+  it('names the time its card shows when nothing else is authorized', () => {
+    // Live: #general's card read "from 22:19" and its pane "Shared work context".
+    const general = node({ id: 'general', kind: 'conversation', title: '#general', startedAt: '2026-09-21T02:19:00.000Z' });
+    const detail = pane(general);
+    expect(detail.banner?.description).toMatch(/^Shared with you · from \d{2}:19$/);
+  });
+
   it('does not repeat a work item description the pane already prints', () => {
     const detail = pane(workItem);
     expect(detail.sections?.description).toBe('Gateway · Coverage checks');
