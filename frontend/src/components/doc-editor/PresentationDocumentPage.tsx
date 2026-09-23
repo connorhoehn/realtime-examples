@@ -46,6 +46,8 @@ import { useSearchParams } from 'react-router';
 import { Button, ImageLightbox } from '@connorhoehn/ui-components';
 import { EditorShell, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import { useEditorShellBinding } from './editorShellBinding';
+import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
+import { DeckPresenceSource, EMPTY_DECK_PRESENCE, type DeckPresence } from './useDeckPresence';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { PresentationEditorPage } from './PresentationEditorPage';
 import { deckSourceOptions, usePresentationDocument, useSlidePreviews } from './presentationDocument';
@@ -74,6 +76,10 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
     }
   }, [searchParams, setSearchParams]);
   const [slideIndex, setSlideIndex] = useState(1);
+  // Readers are present too: who is on the deck, and on which slide.
+  const gateway = useGatewayOptional();
+  const [deckPresence, setDeckPresence] = useState<DeckPresence>(EMPTY_DECK_PRESENCE);
+  const [followingId, setFollowingId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; alt: string; caption?: string } | null>(null);
 
   // Newest until the reader picks one; a pick that outlives its revision falls
@@ -83,6 +89,23 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
   const previews = useSlidePreviews(documentId, revision, idToken);
 
   useEffect(() => { setSlideIndex(1); }, [revision?.id]);
+
+  const revisionSlides = revision?.slides;
+  const viewedSlideId = revisionSlides?.[slideIndex - 1]?.id ?? null;
+  const slideTitleOf = useCallback((slideId: string) => {
+    const index = revisionSlides?.findIndex((slide) => slide.id === slideId) ?? -1;
+    return index === -1 ? undefined : `Slide ${index + 1} · ${revisionSlides![index]!.title || 'Untitled slide'}`;
+  }, [revisionSlides]);
+  const showViewerSlide = useCallback((slideId: string | undefined) => {
+    const index = slideId ? (revisionSlides?.findIndex((slide) => slide.id === slideId) ?? -1) : -1;
+    if (index !== -1) setSlideIndex(index + 1);
+  }, [revisionSlides]);
+  const jumpToViewer = useCallback((id: string) => {
+    showViewerSlide(deckPresence.viewers.find((viewer) => viewer.id === id)?.slideId);
+  }, [deckPresence.viewers, showViewerSlide]);
+  // Following: their slide changes → ours does.
+  const followedSlideId = followingId ? deckPresence.viewers.find((viewer) => viewer.id === followingId)?.slideId : undefined;
+  useEffect(() => { showViewerSlide(followedSlideId); }, [followedSlideId, showViewerSlide]);
 
   const viewRevisions = useMemo<PresentationRevision[]>(
     () => presentation.revisions.map((candidate) => ({
@@ -216,10 +239,31 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
     </>
   );
 
-  if (!binding) return view;
+  const presenceSource = gateway ? (
+    <DeckPresenceSource
+      documentId={documentId}
+      selectedSlideId={viewedSlideId}
+      slideTitle={slideTitleOf}
+      onChange={setDeckPresence}
+    />
+  ) : null;
+  if (!binding) return <>{presenceSource}{view}</>;
   const { tabs: _tabs, activeTab: _tab, onTabChange: _onTab, ...shell } = binding.shell;
+  const viewers = deckPresence.viewers;
   return (
-    <EditorShell {...shell} title={shell.title || presentation.title} surface="plain" className={className}>
+    <EditorShell
+      {...shell}
+      {...(viewers.length > 0 ? {
+        participants: viewers,
+        onParticipantClick: jumpToViewer,
+        onFollowParticipant: (id: string) => setFollowingId((current) => (current === id ? null : id)),
+        followingParticipantId: followingId,
+      } : {})}
+      title={shell.title || presentation.title}
+      surface="plain"
+      className={className}
+    >
+      {presenceSource}
       {view}
     </EditorShell>
   );
