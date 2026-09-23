@@ -45,7 +45,7 @@ import {
   type PresentationInstructResult,
   type PresentationSourceOption,
 } from '@connorhoehn/ui-components/doc-editor';
-import { fetchRevisionSpec, reviseDeck, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
+import { DeckRevisionConflictError, fetchRevisionSpec, reviseDeck, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
 import { blankDeckSpec } from './useCreatePresentation';
 import type { PresentationRevisionView } from './presentationDocument';
 
@@ -182,7 +182,19 @@ export function PresentationEditorPage({
 
   const save = useCallback(async (next: DeckSpec) => {
     if (!idToken) throw new Error('Not signed in.');
-    const saved = await saveDeckRevision(documentId, next, nextRevisionLabel(revisions), idToken);
+    let saved;
+    try {
+      // The newest revision this page has seen: a save on top of one saved
+      // since (another tab, a teammate, a /deck run) is refused, not stacked.
+      saved = await saveDeckRevision(documentId, next, nextRevisionLabel(revisions), idToken, revisions.at(-1)?.id ?? null);
+    } catch (err) {
+      if (!(err instanceof DeckRevisionConflictError)) throw err;
+      // Keep the open spec: pin the revision being edited so the reload that
+      // brings the new tab in does not swap the person's edits for it.
+      if (active) setRevisionId(active.id);
+      reload();
+      throw new Error(`${err.message} Your edits are still here — open ${err.head?.label ?? 'the newest revision'} to compare, then Save again to file yours on top of it.`);
+    }
     // The saved revision is what is on screen: adopt it without re-fetching
     // the spec that was just posted.
     loadedFor.current = `${documentId} ${saved.id}`;
@@ -190,7 +202,7 @@ export function PresentationEditorPage({
     setSpecError(null);
     reload();
     return saved;
-  }, [documentId, idToken, revisions, reload]);
+  }, [documentId, idToken, revisions, reload, active]);
 
   const selectRevision = useCallback((next: string) => {
     setRevisionId(next);

@@ -182,18 +182,58 @@ export async function reviseDeck(
   return await res.json() as DeckReviseResult;
 }
 
-/** Files the spec as the next revision. The one write in the deck path. */
+/** The revision that landed while this one was being edited. */
+export interface DeckRevisionHead {
+  id: string;
+  label: string;
+  createdAt?: string;
+  createdBy?: string;
+}
+
+/**
+ * Someone else saved first. The server refused to file this spec on top of a
+ * revision the person never saw; nothing was written.
+ */
+export class DeckRevisionConflictError extends Error {
+  readonly head: DeckRevisionHead | null;
+
+  constructor(head: DeckRevisionHead | null) {
+    super(head
+      ? `${head.label || head.id} was saved while you were editing, so this was not saved.`
+      : 'The presentation changed while you were editing, so this was not saved.');
+    this.head = head;
+    this.name = 'DeckRevisionConflictError';
+  }
+}
+
+/**
+ * Files the spec as the next revision. The one write in the deck path.
+ *
+ * `baseRevisionId` is the newest revision the caller knew about (`null` for a
+ * deck with none). Given, a save that would land on top of a revision saved
+ * since answers `DeckRevisionConflictError` instead of quietly becoming the
+ * head. Left out, the save appends wherever the head is now.
+ */
 export async function saveDeckRevision(
   documentId: string,
   spec: DeckSpec,
   label: string | undefined,
   idToken: string,
+  baseRevisionId?: string | null,
 ): Promise<SavedDeckRevision> {
   const res = await fetch(`${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`, {
     method: 'POST',
     headers: authorized(idToken),
-    body: JSON.stringify({ spec, ...(label ? { label } : {}) }),
+    body: JSON.stringify({
+      spec,
+      ...(label ? { label } : {}),
+      ...(baseRevisionId !== undefined ? { baseRevisionId } : {}),
+    }),
   });
+  if (res.status === 409) {
+    const body = await res.json().catch(() => null) as { code?: unknown; head?: DeckRevisionHead | null } | null;
+    if (body?.code === 'revision-conflict') throw new DeckRevisionConflictError(body.head ?? null);
+  }
   if (!res.ok) throw await failure(res, 'The revision could not be saved');
   const body = await res.json() as { revision: SavedDeckRevision };
   return body.revision;
