@@ -1014,3 +1014,97 @@ and the diagram dock at 1280×720 is medium with the ellipsised reason. No conso
 - The column's `working` density has no composer-level equivalent yet.
 - In a hidden or automated tab, ResizeObserver does not deliver, so the size class updates on the
   next render. Foreground tabs are unaffected.
+
+## WS4 as built (2026-09-22 → 23)
+
+Commits (host): `ab5056b4` (useDeckAgent, useDocumentTask, PresentationComposerDock, deckApi, composer
+modes, pipeline-subscription refcount), `a50c1a8f` (draft-from-recording sources), `c59ae675` (scope
+toggle + suggestion chips pinned in the dock), `b6245751` (run-based agent on `POST /api/deck/revise-run`,
+rtm 0.81.0), `07123f21` + `a8b1c1f9` (dock mounted as the editor's `footer`), `359f6b9f` (host polish),
+`8a9c95a5` (Undo derived from history), `f57fdb88` + `82b82a09` (deck presence, pins).
+Library: ui-components 2.369.1 `66ebc0fb` (popover flip + submenu pointer fix), 2.371.0 `d9a6ce9b`
+(`Filmstrip` `slideViewers`, `PresentationEditor` `selectSlideRequest`), 2.371.1 `a064e68c` (composer
+placeholder follows its prop); realtime-modules 0.82.0 `61a1d50d` (one presence entry per socket).
+Platform: `ec52c03` (`changedSlides` key-order-insensitive).
+
+**The dock.** `PresentationComposerDock` is the editor's pinned `footer`: Agent (⌥2) edits the deck, Chat
+(⌥1) talks in the deck's conversation, Terminal (⌥3) is off with a reason. The reference chip follows the
+stage ("audit-deck-2355 · Slide 2"); **Deck actions → Revise one part** narrows it to a field
+("Slide 2 · Bullet 2") and the placeholder says so. Every agent action is a `deck-revise` pipeline run:
+the dock POSTs `{documentId, instruction, requestId, baseRevisionId, spec, slideId?, target?, sources}`,
+follows the run's phases on `pipeline:run:deck-revise:<documentId>` (task strip "Revising slide 2 ·
+bullet 2 · Writing the edit", thumb `Generating…`), reads the run's `write` output once, and opens the
+revision the pipeline wrote. The browser never applies model output. **Open run** in the strip goes to
+`/pipelines/deck-revise/runs/<id>` (the `DeckRevisionOutputCard`).
+
+**Undo is derived from the revision history** (`8a9c95a5`). It used to live in tab state and a remount
+during a platform pod swap dropped it. A revision a run wrote carries `producedBy {pipelineId, runId,
+requestId}` in `GET …/revisions`; when the head is such a revision and is the one on screen, Undo restores
+the revision before it (its base: the write is conditioned on the head, so the predecessor is exactly
+what it was written on, after a rebase too). The restore is a new revision conditioned on the agent's
+(`baseRevisionId = agent revision`), so a second Undo from another tab or a double click gets 409, not a
+stacked restore; an in-flight guard stops the double click locally. With no notice in hand (reload,
+another tab's run) the dock shows "v13 is the agent's edit. Undo restores v12 as a new revision."
+
+**Presence on decks** (`f57fdb88`, `82b82a09`). `useDeckPresence` joins gateway presence on `doc:<id>`
+through realtime-modules `usePresence(channel, { join: true })` and publishes the selected slide as
+metadata `deckSlide {documentId, slideId}`. Editors and readers both publish. The shell byline shows
+the other people (`EditorShell participants`, one per person; my other tabs dropped); clicking one
+jumps to their slide, Follow keeps the stage on it (the editor shows the library `FollowModeBar`, which
+unlocks on any interaction). The filmstrip marks each thumb with who is on it (`Filmstrip slideViewers`,
+16px `PresenceAvatars`, named for screen readers). **Found while building it:** the gateway keeps ONE
+presence entry per socket and every `set` replaces it whole, so the app's chat presence (`general`)
+and the deck's presence removed each other on every frame; peers on a dropped channel were never told.
+realtime-modules 0.82.0 makes the entry a shared, refcounted per-socket object (`presenceEntry.ts`), and
+the host's chat presence hook now sends through it (NFR #44).
+
+**Verified live** at 1280×720 (viewport 577) as connor on `audit-deck-2355`, own tab, with frank in a
+second tab:
+- Field-scoped run: Revise one part → Bullet 2 sent `target: {field:'bullets', index:1}` with
+  `slideId:'transcript'`, `baseRevisionId:'v12'`; strip "Writing the edit", thumb `Generating…`; v13
+  written. Spec diff v12→v13: only slide 2's `bullets`, only bullet 2. Second run (Bullet 3) → v15, spec
+  diff v14→v15 only slide 2's bullet 3.
+- Reload → the dock offered Undo from history; Undo POSTed `baseRevisionId: v13` → v14, whose spec is
+  identical to v12's; the offer then disappeared (v14 has no `producedBy`).
+- Thumb ⋯ on slide 5 with the trigger 50 px above the dock: the menu opened ABOVE the trigger
+  (menu 125–241, dock top 312).
+- Open run → `/pipelines/deck-revise/runs/a7eb07d5…`: "v15 written · from v14", summary, changed
+  slides, Open presentation.
+- A platform pod swap happened mid-run (another agent's deploy): the run shows "Resumed from a previous
+  failure", wrote v15 once, and the dock settled on it. **Found:** its card said "5 slides changed of 6"
+  for a one-bullet edit — `changedSlides` compared key-order-sensitive JSON; fixed `ec52c03` (NFR #46).
+- Presence: frank (reader) saw connor in the byline; frank on slide 3 put an FD marker on connor's
+  thumb 3 ("Frank Davis is on this slide"); clicking frank jumped connor's stage to slide 3; frank
+  followed connor and his reader moved 4 → 5 as connor did.
+- **Found:** the dock placeholder kept "…on slide 1" while slide 3 was on the stage — the composer only
+  redecorated on a mode change; fixed in ui-components 2.371.1.
+Screenshots `ws4-10…16-*.jpg` in the handoff dir (earlier `ws4-01…09`). Tests: host useDeckAgent 18,
+dock 20, useDeckPresence 3, presence 25, doc-editor suite green except the known
+`ReviewModeIdentity.test.tsx`; rtm client 662; ui-components doc-editor 1034 + social 1148;
+`npm run typecheck` clean.
+
+### Data layer and multi-node
+
+- **Writes:** the pipeline writes the revision (conditional on the base, idempotent by `requestId`
+  through `producedBy`); the browser's one write is Undo, conditional on the agent's revision. Nothing
+  about Undo is stored in the tab, so any replica, reload or second tab derives the same answer from the
+  revision list.
+- **Events:** phases ride the Redis pipeline relay only (no last-state replay, #29; not on the MQ-only
+  path, #35); the dock reads the run once at the terminal event or its deadline, so a lost frame or a pod
+  swap costs a read, not a wrong state. Verified across one swap.
+- **Presence:** live state only, nothing persisted. Snapshot on subscribe = the gateway node's map ∪ the
+  cluster presence registry (per-client entry carrying `channels`, so a leave removes it); sets and
+  leaves go over `presence:doc:<id>` on the Redis relay; a dead socket is announced `offline` by its
+  node. **Confirmed in code, not live** — the dev cluster runs one gateway pod (NFR #45). One `set` per
+  slide change (~200 B); no presence on the MQ path.
+- **Preview cost:** unchanged — selecting slides, jump and follow cost 0 requests; a run's new revision
+  costs one reload of the list + one spec read.
+
+**Open items.**
+- 2-replica presence not exercised live (#45).
+- At 1280×720 the editor surface between the toolbar and the dock is ~58 px tall while the Undo
+  banner and the chips row are showing; the dock's message + chips should collapse (library dock).
+- The reader view has jump and follow but no `FollowModeBar` (the byline marks who is followed).
+- The byline hover card still opens to the left and is clipped at the pane edge (WS2 open item).
+- A reader's slide index counts the revision's slides (6 with the Sources slide) while the editor's
+  filmstrip has 5; follow maps by slide id, so it lands correctly, but the numbers differ.

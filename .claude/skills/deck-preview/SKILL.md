@@ -67,9 +67,16 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    slide/field-scoped ones rebase up to 3 times if the edited slide is unchanged) — re-read the head and ask
    again. `propose` fails `model-failed` / 502 / 503 with the reason (stale credentials →
    `tilt trigger claude-creds-extract --port=11350`). Nothing is written on any failure.
+   Only the deck's owner or an editor may start a run (platform `0ad794d`, NFR #41): anyone else gets
+   **403** and nothing starts — seed decks as the identity that will edit them.
 5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `write` row carries the revision card
    (`data-testid="deck-revision-output-card-write"`: "vN written", "from vBase", "n slides changed of N",
    the summary, the changed slides only, Download .pptx, Open presentation).
+6. **Undo (what the editor does):** a revision a run wrote names it in the list
+   (`GET …/revisions` → `producedBy: {pipelineId:'deck-revise', runId, requestId}`). To take it back, read
+   the revision before it (`GET …/revisions/<prev>/spec`) and `POST …/revisions {spec, baseRevisionId:<agent's id>}`
+   — a new revision, conditioned on the agent's one, so a second undo or a newer save gets 409. The editor
+   derives this from the list, so its Undo survives a reload or pod swap.
 
 Grounding is the same as before: the deck's cited sources plus any in `sources`; every slide cites a
 source; `warnings` naming an added bullet that only repeats a kept line means a thin edit, not a success.
