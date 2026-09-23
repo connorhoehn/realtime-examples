@@ -84,10 +84,9 @@ import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
-  ActivityIcon, FolderIcon, CodeIcon, HistoryIcon, UsersIcon, MoreHorizontalIcon,
+  FolderIcon, CodeIcon, HistoryIcon, UsersIcon, MoreHorizontalIcon,
   ConversationShelf, RailSectionHeader, Stack,
   DropdownMenu,
-  SegmentedControl,
   formatCompactAge,
   type ConversationShelfItem,
   Banner,
@@ -250,7 +249,7 @@ export function documentLeafNode(doc: DocumentInfo, parentId: string | null, ctx
     id: doc.id,
     parentId,
     title: doc.title || 'Untitled',
-    icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, ctx.reportedKinds ?? {})} size="sm" />,
+    icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, ctx.reportedKinds ?? {})} size="sm" variant="glyph" />,
     ...(age ? { meta: age } : {}),
     ...(hoverMeta ? { hoverMeta } : {}),
     ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
@@ -323,8 +322,8 @@ export function documentTreeNodes(
       parentId: null,
       isDir: true,
       title: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
-      icon: <FileKindMark kind="folder" size="sm" />,
-      badge: <Chip size="xs" mono tone="neutral">{countByFolder.get(folder) ?? 0}</Chip>,
+      icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
+      badge: <Chip size="md" tone="neutral">{countByFolder.get(folder) ?? 0}</Chip>,
     });
     for (const doc of (rootsByFolder.get(folder) ?? []).slice().sort(byPosition)) walk(doc, folder);
   }
@@ -628,16 +627,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       parentId: parent,
       isDir: true,
       title: node.name,
-      icon: <FileKindMark kind="folder" size="sm" />,
-      badge: <Chip size="xs" mono tone="neutral">{node.count}</Chip>,
+      icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
+      badge: <Chip size="md" tone="neutral">{node.count}</Chip>,
     }),
     unfiled: (count) => ({
       id: UNFILED,
       parentId: null,
       isDir: true,
       title: 'Unfiled',
-      icon: <FileKindMark kind="page" size="sm" />,
-      badge: <Chip size="xs" mono tone="neutral">{count}</Chip>,
+      icon: <FileKindMark kind="page" size="sm" variant="glyph" />,
+      badge: <Chip size="md" tone="neutral">{count}</Chip>,
     }),
   }), [folderStore.tree, folderStore.placements, folderStore.unfiledCount, folderDocuments, query, folderSort, leafContext]);
   // Every folder starts open (the mockup's tree), once, when the list lands;
@@ -900,7 +899,6 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const quickItems: ConversationShelfItem[] = [
     { id: QUICK_RECENT, label: 'Recent', icon: <HistoryIcon /> },
     { id: QUICK_SHARED, label: 'Shared with me', icon: <UsersIcon /> },
-    { id: VIEW_INBOX, label: 'Inbox', icon: <ActivityIcon />, count: counts.inbox },
   ];
   const onQuick = (id: string) => {
     if (id === QUICK_RECENT || id === QUICK_SHARED) {
@@ -921,6 +919,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
 
   const documentsTree = (nodes: TreeNode[], opts: { expanded: string[]; onToggle: (id: string, open: boolean) => void; testId: string; drag?: 'types' | 'folders' }) => (
     <TreeView
+      size="md"
       nodes={nodes}
       selectedId={documentId ?? (opts.testId === 'explorer-folders' ? linkedFolderNode ?? null : null)}
       onSelect={openDocument}
@@ -983,7 +982,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ) : (
         <>
           <Stack gap="none" className="px-3.5 pb-2">
-            <ConversationShelf compact items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
+            <ConversationShelf compact size="md" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
           </Stack>
           {folderBody}
         </>
@@ -1000,8 +999,17 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         label, checked: folderSort === value, onSelect: () => setFolderSort(value),
       })),
     }] : []),
+    // The views the mockup's rail has no strip for (WS-H): group by Folders,
+    // Types or Status, here rather than as a tab row above the search.
+    {
+      label: 'View',
+      items: GROUP_BY_OPTIONS.map(({ value, label }) => ({
+        label, checked: groupBy === value, onSelect: () => { setQuickView(null); setGroupBy(value as RailGroupBy); },
+      })),
+    },
     {
       items: [
+        { label: 'Inbox', ...(counts.inbox ? { trailing: String(counts.inbox) } : {}), onSelect: () => openView(VIEW_INBOX) },
         { label: 'All documents', description: 'The table', trailing: String(documents.length), onSelect: () => openView(VIEW_ALL) },
         { label: 'Notices', trailing: String(counts.notices), onSelect: () => openView(VIEW_NOTICES) },
       ],
@@ -1101,7 +1109,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // comments, activity and details — and carries the activity feed itself.
   const openKind = documentId ? fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds) : 'page';
   // The Run draft pane (WS-F), beside the workbench, for an open document.
-  const runDraftPanel = useRunDraftPanel({ documentId, idToken, always: groupBy === 'status' });
+  // Always for an open file (WS-H): the folded column's branch icon is how a
+  // workflow run on this file is drafted, even before one exists.
+  const runDraftPanel = useRunDraftPanel({ documentId, idToken, always: groupBy === 'status' || !!documentId });
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{
         id: WORKBENCH_PANEL_ID,
@@ -1126,7 +1136,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     : [];
   const panels: ContextColumnPanel[] = [
     ...workbenchPanel,
-    ...runDraftPanel,
+    // The conversation before the Run draft: the mockup's strip is chat, then branch.
     ...pagePanels.map((panel) => ({
       id: panel.id,
       label: panel.label,
@@ -1137,6 +1147,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       // "closed" state to explain and no second button to press.
       content: <div ref={dockRef(panel.id)} className="flex min-h-0 flex-1 flex-col" data-testid={`document-aside-dock-${panel.id}`} />,
     })),
+    ...runDraftPanel,
     ...(!documentId && feed.length > 0
       ? [{
           id: 'activity',
@@ -1196,29 +1207,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             />
           ),
           railWidth: 'lg' as const,
-        } : {})}
-        railHeader={
-          <Stack gap="sm">
-            <SegmentedControl
-              options={GROUP_BY_OPTIONS}
-              value={groupBy}
-              onChange={(value) => { setQuickView(null); setGroupBy(value as RailGroupBy); }}
-              size="sm"
-              fullWidth
-              aria-label="Group documents by"
-              data-testid="explorer-group-by"
-            />
-            {groupBy === 'status' ? null : (
-              <SearchInput value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search all files…" className="w-full" data-testid="explorer-search" />
-            )}
-          </Stack>
-        }
+        } : { railWidth: 'ml' as const })}
+        {...(groupBy === 'status' ? {} : {
+          railHeader: <SearchInput size="md" value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search all files…" className="w-full" data-testid="explorer-search" />,
+        })}
         // The Work column is a list to the bottom edge (the mockup); Templates
         // and Data types stay one switch away, under Folders and Types.
         railFooter={groupBy === 'status' ? undefined :
           <Stack gap="xs">
             <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
-            <ConversationShelf compact items={[
+            <ConversationShelf compact size="md" items={[
               { id: VIEW_TYPES, label: 'Templates', icon: <FolderIcon /> },
               { id: VIEW_DATA_TYPES, label: 'Data types', icon: <CodeIcon /> },
             ]} activeId={activeView} onSelect={openView} data-testid="explorer-manage" />
@@ -1251,6 +1249,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             triggerLabel="More for the documents list"
             triggerTitle="More"
             triggerTestId="explorer-rail-menu"
+            triggerClassName="border-transparent"
             align="end"
             sections={railMenu}
           />

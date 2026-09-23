@@ -27,12 +27,11 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, ActivityIcon, BranchIcon, ChatIcon, DocumentIcon, EyeIcon, HistoryIcon, PeopleIcon, PhoneIcon, UsersIcon, VideoIcon, type NavRailItem } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CollapsedIconStrip, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, ActivityIcon, BranchIcon, ChatIcon, DocumentIcon, EyeIcon, HistoryIcon, PeopleIcon, PhoneIcon, UsersIcon, VideoIcon, type NavRailItem } from '@connorhoehn/ui-components';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
 import { CollapsibleSidebar } from './CollapsibleSidebar';
-import { CollapsedIconStrip } from './CollapsedIconStrip';
 import { documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface, type SurfaceNavEntry } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
@@ -581,7 +580,10 @@ function AppLayoutInner({
   // in the rail it sits over. Operator, looking at it: "there is still weird
   // padding. i need the chat calls, et al moved over to the left."
   const SUBNAV_LEFT = 24;
-  const SIDEBAR_COLLAPSED_WIDTH = 56;
+  // 52: the Folders mockup's strip (WS-H). Collapsed, the strip runs the
+  // window's full height and its menu button sits in the header row
+  // (AppShell `sidebarFullHeight`), so the brand starts beside it.
+  const SIDEBAR_COLLAPSED_WIDTH = 52;
   const SIDEBAR_OPEN_WIDTH = 260;
   const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
   const HEADER_H = 53;
@@ -681,7 +683,8 @@ function AppLayoutInner({
         // the brand, the section tabs and the page all start on one line.
         subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
-        sidebarClassName={sidebarOpen ? 'p-4' : 'py-2'}
+        sidebarClassName={sidebarOpen ? 'p-4' : 'py-0'}
+        sidebarFullHeight={!sidebarOpen}
         // Full-bleed drops the padding and the stack gap: an infinite canvas
         // has no width it wants, so every reserved pixel is drawing surface
         // the user does not get.
@@ -935,6 +938,8 @@ function AppLayoutInner({
           ) : (
             <CollapsedIconStrip
               connectionState={connectionState}
+              headerHeight={HEADER_H}
+              active={activeView === 'pipelines' ? 'pipelines' : activeView === 'doc-editor' ? 'documents' : null}
               onExpand={() => setSidebarOpen(true)}
               onPipelines={() => navigate(withIdentity('/pipelines'))}
               onDocuments={() => navigate(withIdentity('/documents'))}

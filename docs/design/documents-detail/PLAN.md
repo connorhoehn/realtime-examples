@@ -1150,6 +1150,18 @@ B = 3, 4, 5 (header, tabs, toolbar). C = 6 (page, zoom bar, table, fold). D = 7 
 
 **Progress.**
 - A: compare tool committed.
+- A (deltas 1, 2, 8) as built — ui-components 2.386.1 `72b09cb7` + 2.386.3 `26d7298b`:
+  - Left panel: no Folders/Types/Status strip and no Inbox row. View (Folders/Types/Status) and Inbox are in
+    the rail header ⋯ (ghost trigger). Order: Documents N · search (`SearchInput size="md"`, 36px) · Recent,
+    Shared with me (`ConversationShelf size="md"`) · FOLDERS · tree · MANAGE. Rail 320px (`railWidth="ml"`).
+  - Tree: `TreeView size="md"` (15px, 32px rows, 18px indent, selected = `bg-primary-bg` + brand bar +
+    brand ink, row ⋯ laid over the time on hover); `FileKindMark variant="glyph"` (neutral page/folder,
+    three-colour deck bars, brand diagram nodes); counts are `Chip size="md"` pills.
+  - Rails: left strip is the library `CollapsedIconStrip` (menu in the header row via AppShell
+    `sidebarFullHeight`, 52px, Documents active = tinted square + 3px bar). Right strip is 48px: chevron,
+    chat, branch — a page's comments are on its Comments tab, so `workbenchEntries` gives a page no
+    comments icon (ContextColumn `entries: []` = nothing on the strip); Run draft is always offered for an
+    open file and sits after the conversation; its icon is the bare branch glyph.
 
 ### Lane C — page (delta 6)
 

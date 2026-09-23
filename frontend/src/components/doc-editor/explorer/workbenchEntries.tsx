@@ -7,7 +7,7 @@
 // one opens the column to the workbench on that part.
 
 import type { ReactNode } from 'react';
-import { ActivityIcon, CommentIcon, FileKindMark, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
+import { ActivityIcon, BranchIcon, CommentIcon, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
 import type { RunDraftPhase } from '@connorhoehn/realtime-modules/client/documents';
 import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';
 
@@ -43,7 +43,10 @@ export function workbenchEntries({ kind, task, openComments, runDraftLive }: Wor
   // Details has no icon of its own on the folded strip: the editor head's (i)
   // opens it (R3.3), and the Folders mockup's strip carries only the parts
   // with something in them. `kind` stays in the input for callers.
-  void kind;
+  // A page's comments have their own tab in the editor, with the open count
+  // on it (the Folders mockup, WS-H): the folded column shows no second
+  // comments icon for a page. Other kinds keep it — it is their way in.
+  if (kind === 'page') return entries;
   entries.push({
     id: 'comments',
     label: 'Comments',
@@ -78,7 +81,9 @@ export function runDraftEntry({ phase, runLive }: RunDraftEntryInput): { label: 
   // reads in the pane's header and the badge says whether it needs someone.
   return {
     label: 'Run draft',
-    icon: <FileKindMark kind="workflow" size="sm" /> as ReactNode,
+    // The bare branch glyph at the strip's icon size, like the chat icon above
+    // it — not a tinted box (the Folders mockup, WS-H).
+    icon: <BranchIcon size={16} /> as ReactNode,
     ...(badged ? { badge: 1 } : {}),
   };
 }
