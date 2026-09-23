@@ -845,7 +845,7 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     sources picker lists the deck itself as a candidate source; `?as=` drops from the URL after create (identity
     held by the session); the preview card cache is keyed by requester, so two concurrent previews by one person
     could swap cards. `npm run typecheck` clean; 1,088 frontend tests green.
-52. Pane loop pass, 2026-09-22 ~19:50–20:15 (as frank, own tab). **Found first:** the panel read "Shared work is
+53. Pane loop pass, 2026-09-22 ~19:50–20:15 (as frank, own tab). **Found first:** the panel read "Shared work is
     unavailable": `GET …/people/dev-connor/graph` 404 `WORK_GRAPH_UNAVAILABLE` because the seed's sharing grant expires
     after 8 h (`seed-active-now-scenario.mjs` ~739). Data, not code; re-running the seed restores it. Every loop pass more
     than 8 h after the last seed will hit this. **Clicked every card** in the two default efforts (7) and then All
