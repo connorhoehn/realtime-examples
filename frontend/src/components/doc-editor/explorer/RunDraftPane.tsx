@@ -15,7 +15,7 @@
 //               runs. No runs → "No prior runs"; runs with no recorded token
 //               use → "Cost not recorded". Never a number the runs did not
 //               produce (PLAN §4 risk 2).
-//   access      `GET /api/documents/:id/write-policy` (lifecycle lock ∧ grant),
+//   access      `GET /api/documents/:id/lifecycle/write-policy` (lifecycle lock ∧ grant),
 //               with the lifecycle's real Reopen when an approval locked it.
 //               The dispatch route's own 403 is still shown verbatim (risk 7).
 //   live run    `usePipelineRunStatus` for the dispatched run id (the
@@ -237,7 +237,7 @@ function useWritePolicy(documentId: string, idToken: string | null): boolean | u
     setCanWrite(undefined);
     if (!idToken) return;
     const ctl = new AbortController();
-    fetch(`${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/write-policy`, {
+    fetch(`${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/lifecycle/write-policy`, {
       headers: { Authorization: `Bearer ${idToken}` },
       signal: ctl.signal,
     })
