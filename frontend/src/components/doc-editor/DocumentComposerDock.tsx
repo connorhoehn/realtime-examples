@@ -298,6 +298,7 @@ export function DocumentComposerDock({
       composer={(
         <RichChatComposer
           onSend={onSend}
+          collapseWhenIdle
           mode={mode}
           working={busy}
           onModeChange={setMode}

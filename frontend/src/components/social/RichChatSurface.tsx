@@ -329,6 +329,8 @@ export function RichChatSurface({
       <RichChatComposer
         key={channel}
         onSend={handleSend}
+        // One row while idle; the toolbar returns with the caret (ui-components 2.373.0).
+        collapseWhenIdle
         draft={draft}
         onDraftChange={onDraftChange}
         onSearchPeople={allowMentions ? searchPeople : undefined}

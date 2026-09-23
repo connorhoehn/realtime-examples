@@ -480,6 +480,7 @@ export function PresentationComposerDock({
         <RichChatComposer
           onSend={onSend}
           density="compact"
+          collapseWhenIdle
           status={status}
           {...(scopeControl ? { modeRowEnd: scopeControl } : {})}
           suggestions={offeredSuggestions}

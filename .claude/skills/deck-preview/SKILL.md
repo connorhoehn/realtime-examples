@@ -18,6 +18,12 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 | 3b. Edit a saved deck | `POST /api/deck/revise-run {documentId, instruction, requestId, slideId?, target?, sources?, baseRevisionId?}` → 202 `{runId, channels}`; follow the run; read the revision it wrote (below) | yes — the run writes |
 | 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides/<slideId>.svg` | no |
 
+Storage (platform `ebb24ef`, `2564f12`): only the head revision keeps its spec and slide list on the
+row; older ones are `specRef` / `slidesRef` blobs (`deck-spec-*.json`, `deck-slides-*.json`) that the
+read routes resolve — `GET …/revisions` returns every revision's `slides` as before. A save the row
+guard refuses answers 413; a `.pptx` over the durable copy's 350 KB (≈ 40 slides with long notes)
+currently fails 500 — keep audit decks ≤ 32 slides.
+
 ## Auth (local dev)
 
 The platform runs with `SKIP_AUTH=true` and reads `sub` from an unsigned JWT:
@@ -74,17 +80,24 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    the summary, the changed slides only, Download .pptx, Open presentation). A run whose edit changes
    nothing writes no revision: the card reads "Nothing changed from vBase" with the summary and a
    warning ("The agent returned the deck unchanged."), and the editor's status line says the same.
-7. **In the editor (ui-components ≥ 2.372.0):** the dock has no banners. The latest notice, error or
-   the Undo offer is ONE status line inside the composer (`presentation-composer-notice` /
-   `-error` / `-undo-offer`, Undo is `presentation-composer-undo`); the scope switch sits on the
-   composer's mode row; the suggestion chips appear only while the input is empty and focused, above
-   the input. Clicking a chip STARTS A RUN — an audit that only wants to focus the input must not
-   click where the chips appear.
 6. **Undo (what the editor does):** a revision a run wrote names it in the list
    (`GET …/revisions` → `producedBy: {pipelineId:'deck-revise', runId, requestId}`). To take it back, read
    the revision before it (`GET …/revisions/<prev>/spec`) and `POST …/revisions {spec, baseRevisionId:<agent's id>}`
    — a new revision, conditioned on the agent's one, so a second undo or a newer save gets 409. The editor
    derives this from the list, so its Undo survives a reload or pod swap.
+7. **In the editor (ui-components ≥ 2.373.0):** the dock has no banners. The latest notice, error or
+   the Undo offer is ONE status line inside the composer (`presentation-composer-notice` /
+   `-error` / `-undo-offer`, Undo is `presentation-composer-undo`); the scope switch sits on the
+   composer's mode row; the suggestion chips appear only while the input is empty and focused, above
+   the input. Clicking a chip STARTS A RUN — an audit that only wants to focus the input must not
+   click where the chips appear.
+   While the input is empty and unfocused, with no status to show, the composer is ONE row
+   (`data-collapsed="true"`: mode pill, input, Run agent); the toolbar, mode row, scope switch,
+   reference chip and Deck actions come back when the caret enters the input. So an Undo offer keeps
+   the full composer up; dismissing it (×) is local and collapses it. A real click in the idle input
+   expands it (the chips appear above, the toolbar below, under the pointer — nothing fires, the
+   click's target is the composer). In a hidden automation tab rAF/ResizeObserver do not run: dispatch
+   a `resize` before measuring or the explorer frame keeps a stale height.
 
 Grounding is the same as before: the deck's cited sources plus any in `sources`; every slide cites a
 source; `warnings` naming an added bullet that only repeats a kept line means a thin edit, not a success.
