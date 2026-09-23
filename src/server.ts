@@ -10,6 +10,7 @@ import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authoriz
 import './tracing';
 import * as WebSocket from 'ws';
 import * as redis from 'redis';
+import { trackRedisPairReady } from './utils/redis-pair-health';
 import * as http from 'http';
 import * as crypto from 'crypto';
 import * as path from 'path';
@@ -749,11 +750,18 @@ class DistributedWebSocketServer {
 
             this.redisPublisher.on('connect', () => {
                 this.logger.info('Redis Publisher connected');
-                this.redisConnected = true;
             });
 
             this.redisSubscriber.on('connect', () => {
                 this.logger.info('Redis Subscriber connected');
+            });
+
+            // Connected = BOTH clients ready, re-derived on every change
+            // (a subscriber reconnecting after the publisher used to leave
+            // this false for good; see utils/redis-pair-health.ts).
+            trackRedisPairReady(this.redisPublisher, this.redisSubscriber, (ready) => {
+                if (ready && !this.redisConnected) this.logger.info('Redis publisher + subscriber ready');
+                this.redisConnected = ready;
             });
 
             await this.redisPublisher.connect();
@@ -1865,6 +1873,25 @@ class DistributedWebSocketServer {
             if (!(process.env.SERVICE_AUTH_SECRET || '').trim()) {
                 throw new Error('SERVICE_AUTH_SECRET is required for the work graph gateway boundary');
             }
+            const cacheUrl = process.env.REDIS_CACHE_URL?.trim();
+            const viewBaseCache = cacheUrl
+                ? redis.createClient({
+                    url: cacheUrl,
+                    socket: { reconnectStrategy: (retries: number) => Math.min(250 * 2 ** retries, 10_000) },
+                })
+                : null;
+            if (viewBaseCache) {
+                let lastWarn = 0;
+                viewBaseCache.on('error', (err: Error) => {
+                    // A reconnect loop reports every attempt; one line per 30 s is enough.
+                    if (Date.now() - lastWarn < 30_000) return;
+                    lastWarn = Date.now();
+                    this.logger.warn('[work-graph] cache Redis error; view bases read as misses', { error: err.message });
+                });
+                viewBaseCache.connect().catch((err: Error) => {
+                    this.logger.warn('[work-graph] cache Redis connect failed', { error: err.message });
+                });
+            }
             const workGraph = new WorkGraphSubscriptionService({
                 cursorCodec: new WorkGraphCursorCodec({ secret }),
                 enabled: true,
@@ -1879,10 +1906,15 @@ class DistributedWebSocketServer {
                 transport: { send: (clientId, frame) => this.sendToClient(clientId, frame) },
                 // NFR #85: the snapshot's view, published by any platform
                 // replica, read by whichever gateway replica holds the socket.
+                // NFR #88: they live in the allkeys-lru cache Redis when the
+                // chart runs one (REDIS_CACHE_URL); else the main Redis.
                 viewBases: {
-                    get: (key) => (this.redisConnected && this.redisPublisher
-                        ? this.redisPublisher.get(key)
-                        : Promise.resolve(null)),
+                    get: (key) => {
+                        if (viewBaseCache) return viewBaseCache.isReady ? viewBaseCache.get(key) : Promise.resolve(null);
+                        return this.redisConnected && this.redisPublisher
+                            ? this.redisPublisher.get(key)
+                            : Promise.resolve(null);
+                    },
                 },
                 logger: {
                     warn: (message, fields) => this.logger.warn(message, fields),
@@ -1895,6 +1927,7 @@ class DistributedWebSocketServer {
                 shutdown: async () => {
                     clearInterval(revalidation);
                     await workGraph.setEnabled(false);
+                    try { await viewBaseCache?.quit(); } catch (_e) { /* already closed */ }
                 },
             });
             this.services.set('work-graph', service);

@@ -23,6 +23,12 @@ spec:
       targetPort: redis
       protocol: TCP
       name: redis
+    {{- if .Values.redis.cache.enabled }}
+    - port: {{ .Values.redis.cache.port }}
+      targetPort: redis-cache
+      protocol: TCP
+      name: redis-cache
+    {{- end }}
   selector:
     {{- include "realtime-examples.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: redis

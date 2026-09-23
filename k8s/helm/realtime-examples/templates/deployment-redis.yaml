@@ -22,10 +22,28 @@ spec:
       containers:
         - name: redis
           image: {{ .Values.redis.image }}
+          # NFR #88: see values.yaml `redis` for why noeviction here.
+          args:
+            - --port
+            - {{ .Values.redis.port | quote }}
+            - --maxmemory
+            - {{ .Values.redis.maxmemory | quote }}
+            - --maxmemory-policy
+            - noeviction
+            - --client-output-buffer-limit
+            - pubsub 32mb 8mb 60
+            - --save
+            - ""
+            - --appendonly
+            - "no"
           ports:
             - name: redis
               containerPort: {{ .Values.redis.port }}
               protocol: TCP
+          {{- with .Values.redis.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           readinessProbe:
             exec:
               command:
@@ -33,4 +51,32 @@ spec:
                 - ping
             initialDelaySeconds: 5
             periodSeconds: 10
+        {{- if .Values.redis.cache.enabled }}
+        - name: redis-cache
+          image: {{ .Values.redis.image }}
+          args:
+            - --port
+            - {{ .Values.redis.cache.port | quote }}
+            - --maxmemory
+            - {{ .Values.redis.cache.maxmemory | quote }}
+            - --maxmemory-policy
+            - allkeys-lru
+            - --save
+            - ""
+            - --appendonly
+            - "no"
+          ports:
+            - name: redis-cache
+              containerPort: {{ .Values.redis.cache.port }}
+              protocol: TCP
+          {{- with .Values.redis.cache.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "-p", {{ .Values.redis.cache.port | quote }}, "ping"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+        {{- end }}
 {{- end }}

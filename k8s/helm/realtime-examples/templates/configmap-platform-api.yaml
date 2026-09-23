@@ -13,6 +13,10 @@ data:
   {{- end }}
   REDIS_ENDPOINT: {{ include "realtime-examples.fullname" . }}-redis
   REDIS_URL: redis://{{ include "realtime-examples.fullname" . }}-redis:{{ .Values.redis.port }}
+  {{- if and .Values.redis.cache.enabled (not .Values.sharedServices.enabled) }}
+  # NFR #88: the allkeys-lru cache Redis (view bases, feed views).
+  REDIS_CACHE_URL: redis://{{ include "realtime-examples.fullname" . }}-redis:{{ .Values.redis.cache.port }}
+  {{- end }}
   DYNAMODB_ENDPOINT: http://{{ include "realtime-examples.fullname" . }}-dynamodb:{{ .Values.dynamodb.port }}
   DDB_TABLE_PREFIX: ""
 {{- end }}

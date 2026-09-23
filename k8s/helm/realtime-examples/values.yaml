@@ -187,6 +187,37 @@ redis:
   enabled: true
   image: redis:7-alpine
   port: 6379
+  # NFR #88 (2026-09-23): Redis was OOMKilled by the NODE (a global OOM from
+  # ~25 concurrent image-build `npm install`s, 7.4 GB) while holding 5 MB: with
+  # no requests/limits it was BestEffort (oom_score_adj 1000), the kernel's
+  # first victim. requests == limits (cpu and memory) makes the pod
+  # Guaranteed (oom_score_adj -997).
+  #
+  # This Redis holds coordination state, some of it with a TTL that is NOT
+  # re-created on a miss (deck-revise request claims 24 h, idempotency records,
+  # judge budget counters 48 h, sequence counters 1 h, node heartbeats 90 s),
+  # so no volatile-* policy is safe here: `noeviction` + maxmemory — at the cap
+  # writes fail loudly instead of a claim silently vanishing. The headroom
+  # between maxmemory and the limit covers pub/sub client output buffers
+  # (hard 32 MB / soft 8 MB for 60 s per subscriber), client structs and
+  # fragmentation. No RDB snapshots: no volume to keep them, and the fork
+  # doubles memory under the limit.
+  maxmemory: 192mb
+  resources:
+    requests: { cpu: 250m, memory: 256Mi }
+    limits: { cpu: 250m, memory: 256Mi }
+  # Pure cache (work-graph view bases, NFR #85; feed views, loop 13): a second
+  # Redis in the same pod on its own port, `allkeys-lru`, so memory pressure
+  # evicts a cached view (a whole frame, still correct) and never touches
+  # coordination. Consumers read REDIS_CACHE_URL; without it (shared services)
+  # they use the main Redis as before.
+  cache:
+    enabled: true
+    port: 6380
+    maxmemory: 64mb
+    resources:
+      requests: { cpu: 100m, memory: 96Mi }
+      limits: { cpu: 100m, memory: 96Mi }
 
 dynamodb:
   enabled: true
