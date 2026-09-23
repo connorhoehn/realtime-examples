@@ -1,0 +1,422 @@
+# Documents editor handoff — review and work breakdown
+
+Reviewed 2026-09-22 against the Codex handoff at
+`~/Documents/Codex/2026-09-19/goal-image-1-so-there-is/outputs/editor-handoff.md`
+(prototypes `presentation-editor-handoff-preview.html#presentation`,
+`document-editor-handoff-preview.html`; React source in `work/documents-preview/App.tsx`
++ `style.css`). Read-only review; nothing else in any repo was changed.
+
+Screenshots (prototype exercised in Chrome, live app just looked at):
+`/private/tmp/claude-501/-Users-dev-Projects-realtime-examples/4f64f531-77c6-42aa-b833-1be58cb67579/scratchpad/handoff/`
+`01-proto-presentation.jpg` … `08-proto-page-editor.jpg` (prototype: filmstrip, Activity/Details
+tabs, pause/resume, row ⋯ menu, More context, Option-1/2/3, `>` → Terminal, `/run` → Agent),
+`09-live-documents-list.jpg`, `10-live-presentation-editor-audit-deck-2355.jpg`,
+`11-live-page-document-editor.jpg`.
+
+Pins at review time: ui-components **2.361.1** (`6c52b764`), realtime-modules **0.79.2**
+(`e49c531`), platform-api deck routes at `src/routes/deck.ts`.
+
+---
+
+## 1. Verdict
+
+The handoff asks for one Documents workspace with five columns — icon rail, Documents nav,
+project explorer, editor pane, right workbench — where the *editor pane* swaps between a
+page editor and a presentation editor while the explorer, workbench and a floating
+Chat/Agent/Terminal composer stay put. It is a **layout and chrome** handoff: the prototype
+demonstrates selection, tabs, composer modes and pause/resume with no data behind them.
+
+Today's app is roughly **half-way there, unevenly**:
+
+- The **page editor is close**: toolbar, white page on gray, ruler, save state, comments,
+  version history and activity all exist (screenshot 11). It lacks the Editor/Comments/
+  Versions/History tab row, the floating composer + task strip, and the static workbench.
+- The **presentation editor is functionally ahead but visually behind**: it already has a
+  real agent box on `/api/deck/revise` with slide/deck scope, sources chips, revisions and
+  `.pptx` export (screenshot 10) — none of which the prototype has. But its rail is a list
+  of 72×44 rows, the stage is not 16:9, speaker notes are a form field, there is no
+  toolbar, no per-slide `Generating…`, and no Present button.
+- The **shell is the biggest gap**: no shared `EditorShell`, no workbench (task card /
+  comments / activity / details), no task strip, no hover-revealed row metadata, no
+  version/rename/move/details row menu, and the Chat/Agent/Terminal composer with modes
+  exists only on `/social/chat` (`MessagesPage.tsx:2969-3008`).
+
+Nothing here requires new backend capability to reach parity with the prototype; three
+backend items (streaming/`generating` signal, field-level revise target, agent-loop
+pause/resume) are needed to make the prototype's *promises* true rather than faked.
+
+Prototype quality notes (do not copy as-is): filmstrip thumbs have no `onClick`
+(`App.tsx:74`) so selection is not actually demonstrated; the row popover is a `<div>` of
+buttons with no `role="menu"`/keyboard handling (`App.tsx:62`); the composer `role="tablist"`
+has buttons without `role="tab"` (`App.tsx:76`); `Mark` and the slide chart use inline
+`style={{}}` (`App.tsx:20,74`) and 86 lines of hand-rolled CSS. All of that is banned by
+`~/.claude/CLAUDE.md` and `CLAUDE.md:57-62` — the library is the target, not the prototype's
+markup.
+
+---
+
+## 2. Gap table
+
+Paths: **lib** = `/Users/dev/Projects/ui-components/src/components/`,
+**host** = `/Users/dev/Projects/realtime-examples/frontend/src/`,
+**platform** = `/Users/dev/Projects/platform-api/src/`,
+**rtm** = `/Users/dev/Projects/realtime-modules/src/client/`.
+
+| # | Handoff requirement | Current state (evidence) | Gap | Layer |
+|---|---|---|---|---|
+| S1 | Shared shell: keep top nav + Documents nav; editor surface swaps per file kind | `AppLayout` → `AppShell` (host `components/AppLayout.tsx:641`); `DocumentExplorerRoute` frames `/documents/*` (host `app/App.tsx:624-678`); `DocumentEditorRoute` branches on `type==='presentation'` to `PresentationDocumentPage` else `DocumentEditorPage` (`App.tsx:1146-1162`) — two unrelated pages, no shared editor chrome | Need an `EditorShell` (crumb, title row with star/status pill/collaborators/save state, head actions, Editor/Comments/Versions/History tabs, toolbar slot, surface slot, floating footer slot) that both pages render inside | lib (new) + host |
+| S2 | Explorer with hover-only metadata and row ⋯ (version, rename, move, details) | `DocumentExplorer` uses `ExplorerLayout` + `TreeView` (host `doc-editor/explorer/DocumentExplorer.tsx:85-109`); row menu on hover = Open / Open in new tab / Copy link / Share to… (`:554-583`); `TreeView.meta` always visible (lib `shared/TreeView.tsx:273`), row actions only via `renderTrailing` (`:73`); rename is explicitly not offered (host `DocumentListPage.tsx:21-24`); move exists via `updateDocumentMeta` drag (`DocumentExplorer.tsx:456-479`) | `TreeView` needs `hoverMeta` + built-in `rowMenu` (DropdownMenu, keyboard, `role=menu`); explorer needs version (`vN` from revisions), Rename (needs a title-update call — verify platform), Move (reuse `updateDocumentMeta`), View details (opens workbench Details tab) | lib + host (+ platform if no rename route) |
+| S3 | Static right workbench: current agent task, comments, activity, file details | `ContextColumn` exists (lib `layout/ContextColumn.tsx:82`) and the explorer registers page panels + an Activity feed into it (host `DocumentExplorer.tsx:711-761`); no `Workbench`, `TaskCard`, `TaskStrip`, `DetailsPanel` components anywhere in lib; run cards exist for chat (`social/AgentRunCard.tsx:144`); `ProgressBar` exists (`shared/ProgressBar.tsx:51`); `Tabs` exists (`shared/Tabs.tsx:100`) | Need `Workbench` composite (header with kind mark + title + close; `AgentTaskCard`; `Tabs` Comments/Activity/Details; `MoreContext` disclosure; footer actions) rendered inside `ContextColumn`; "static" = open by default at ≥2xl per `ExplorerLayout` rules (lib `layout/ExplorerLayout.tsx:21-25`) | lib (new) + host |
+| S4 | Compact composer with Chat/Agent/Terminal, Option-1/2/3, `>` → Terminal, `/run` → Agent | `RichChatComposer` has `ComposerMode` (lib `social/RichChatComposer.tsx:134`), controlled `mode`/`onModeChange`/`fixedMode` (`:305-329`), `onShellCommand` (`:355`), `sendOptions`, `hints`; mode switch is a segmented `Tabs` (three large tabs — exactly what the brief says not to do); no Alt+digit handling (only `compute/components/ComputeDock.tsx:85`); no `/run` or `>` prefix detection; no model/skill picker; host uses modes only in `pages/MessagesPage.tsx:2969-3008`, deck composer is `fixedMode="agent"` (`presentation/PresentationAgentComposer.tsx`) | Add to `RichChatComposer`: `modeControl="compact"` (label + 1/2/3 + kbd), `modeShortcuts` (Option-1/2/3, scoped to the composer's shell not `window`), `modeTriggers` (`>` and `/run` prefixes), `submitLead` slot (model/skill picker). Host: wire modes on both editors | lib + host |
+| P1 | Page editor: existing title/header + save state | `DocumentHeader` wraps lib `WorkspaceDocumentHeader` (lib `doc-editor/WorkspaceDocumentHeader.tsx:23`), `saveState` wired at host `DocumentEditorPage.tsx:2203-2207`, `DocumentSaveStatus` (lib `doc-editor/DocumentSaveStatus.tsx:4`) | None functionally; header moves inside `EditorShell` and gains the tab row | host |
+| P2 | Formatting toolbar: undo/redo, styles, font, size, inline, lists, links, inserts | `DocumentToolbar` has all of it (lib `doc-editor/DocumentToolbar.tsx:34`; screenshot 11) | None | — |
+| P3 | White page on neutral gray with ruler | `CanvasDocumentView` (lib `doc-editor/CanvasDocumentView.tsx:200-207`), `DocumentRuler` (`doc-editor/DocumentRuler.tsx:45`), used by host `canvas/CanvasDocumentPane.tsx:29-58` | None | — |
+| P4 | Chat/agent composer floats at the bottom of the editor, does not replace the canvas | `DocumentChatPanel` is a side panel with commands only, no modes (host `DocumentChatPanel.tsx:915`); nothing floats over the page | Need `FloatingComposerDock` (task strip + composer overlay, bottom gradient, respects page padding) | lib (new) + host |
+| P5 | Compact task strip immediately above the composer | Nothing; agent progress lives in `ChatLabShell` steps/`DotMeter` (lib `social/ChatLabShell.tsx:98-123`) and `ChatLabPill` (`:580`); no pause/resume anywhere (`onStop` only, `:112,401-406`) | Need `TaskStrip` (label · %, `ProgressBar`, pause/resume, dismiss); a run-status source (rtm `pipelines/usePipelineRunStatus.ts:810` phases; no pause) | lib (new) + host + platform/rtm for pause |
+| D1 | Slide filmstrip on the left | Rail of `SlideRow` (72×44 thumbnail, number, title, uncited/changed markers, up/down/dup/delete) (lib `presentation/PresentationEditor.tsx:665-738`, `SlideRow.tsx:26,125`); selection is slide-level `selectedId` (`:236`); ←/→/Home/End (`:379-409`); DnD reorder via `SortableSlideList` | Restyle as 16:9 numbered thumbs with a dashed "Add slide" at the end; keep reorder/dup/delete behind row hover/menu | lib |
+| D2 | Centered 16:9 canvas with speaker notes below | Stage is `min-h-[14rem]` scaled `<img>` of server SVG (`PresentationEditor.tsx:743`); `PresentationView` already has a real `aspect-[16/9]` frame (lib `doc-editor/PresentationView.tsx:233-240`); notes are a `SlideForm` textarea "Speaker notes" (`presentation/SlideForm.tsx:443-452`) bound to `DeckSlide.notes` (platform `deck/DeckSpec.ts:55`, 2000 chars) | Lift the 16:9 frame into a `SlideStage`; add `SpeakerNotes` pane under it bound to `notes`; `SlideForm` stays inside the "Edit slide details" disclosure | lib |
+| D3 | Toolbar: new slide, layout, theme, formatting, inserts, Present | Add slide + Layout `Select` in rail (`:679-708`), Theme `Select` in title row (`:594-601`), "Open in presentation view" button (`:520-557`); `PresentationDocumentPage` presents via local `reading` state (host `PresentationDocumentPage.tsx:57,150-166`); no `/present` route; no formatting buttons — DeckSpec fields are plain strings, layouts are typed (`DeckSpec.ts:16`) | Need `SlidesToolbar`: New slide (primary), Layout menu, Theme menu, undo/redo, inserts (chart/quote/image/two-column = layout changes), Present → `onOpenPresentationView`. **Inline B/I/font cannot apply** to a DeckSpec (see §3.4) — show layout/theme/inserts only | lib + host |
+| D4 | Agent-generated slides appear in the filmstrip with a restrained `Generating…` state | Only whole-preview `'loading'`/error (`PresentationEditor.tsx:486-499`); `PresentationView.pending` has `generating`/`failed` for the *deck* (`PresentationView.tsx:81,157`); `/api/deck/revise` is request/response, 45 s timeout, no streaming (platform `deck/deckRevise.ts:36`, `routes/deck.ts:105`); no status event for a slide (only pipeline `pipeline:step:deck:produced`, platform `deck/DeckStepHandler.ts:174`) | Add `generatingSlideIds`/placeholder slide to the filmstrip; host marks the targeted slide (or an appended placeholder for "create a slide") pending while `reviseDeck` is in flight; real progress needs a platform signal (§3.1) | lib + host (+ platform for real progress) |
+| D5 | Chat/agents reference the selected slide, create a slide, revise selected elements, generate a whole deck from grounded files | `onInstruct(instruction, {scope:'slide'|'deck', slideId})` (`PresentationEditor.tsx:194`); host `reviseDeck` sends whole spec + `slideId?` + `sources` (host `doc-editor/deckApi.ts:158-183`); `POST /api/deck/revise {spec, instruction, slideId?, sources?}` grounded in cited/named documents and transcripts, result validated, may cite only what it was given (platform `deck/deckRevise.ts:289-368`); whole-deck generation = `POST /api/deck/fixture {from:{documentId|recordingId}}` (platform `routes/deck.ts:59`); **no element ids below the slide** (`DeckSpec.ts:45-57`) | "Reference selected slide" and "revise whole deck" exist. "Create a slide" = deck-scope instruction (works, but no placeholder). "Revise selected elements" needs a `target` field (§3.4). "Generate a complete deck" from the editor needs a host action on `/deck/fixture` + sources picker | host + platform (target field) |
+| D6 | Reuse Button, IconButton, Avatar, SearchInput | Prototype `shared.ts` imports them from lib; lib has them (`ui/Button.tsx:22`, `ui/IconButton.tsx:13`, `shared/Avatar.tsx:94`, `shared/SearchInput.tsx:14`) plus `PresenceAvatars` (`shared/PresenceAvatars.tsx:62`), `Breadcrumbs` (`shared/Breadcrumbs.tsx:36`), `DropdownMenu` (`shared/DropdownMenu.tsx:92`), `SegmentedControl` | None; also use `PresenceAvatars` for the collaborator stack (needs `usePresence('presentation:<id>')`, absent today — NFR §9) | host (+ rtm hook already exists) |
+| D7 | Page and presentation as editor variants under one file model | One `documents` table, `type` field; presentation content is a DeckSpec stored per revision (platform `deck/presentationDocuments.ts:38,251`); page content is a Y.Doc via `useYjsDoc`/`GatewayProvider` (host `hooks/useCollaborativeDoc.ts:16,128`); prototype's "Page / Slides" switch flips the *same* file | Keep two document types; the switch is a conflict (§3.5) | host |
+| D8 | Keyboard access, focus states, labels, roles | Lib primitives are ARIA-complete (`TreeView` WAI-ARIA, `Tabs`, `DropdownMenu`); prototype itself is weaker (see §1) | Verify with the acceptance checks in §4; do not port prototype markup | — |
+
+---
+
+## 3. Conflicts with current decisions and constraints
+
+### 3.1 "Do not introduce backend behavior in this pass" vs the real `/api/deck/revise`
+The brief's prototype fakes a 45 % run. We already have a real agent path (README items
+56–57: `d23a520`, library 2.361.x) that is grounded, validated and returns
+`changedSlideIds`. **Resolution:** wire the UI to the real thing and never render a
+fabricated percentage. In this pass the task strip/task card show *phase* only
+(`Starting → Editing slide 4 → Done/Failed`) from the in-flight `reviseDeck` promise; the
+percentage and `Started 2m ago` arrive only when a run-status source exists (WS5). The
+`Generating…` thumb is optimistic host state keyed on the request, cleared on
+response/timeout (45 s, `deckRevise.ts:36`).
+
+### 3.2 Every slide must cite a source
+`validateSources` requires 1–10 `DeckSource`s per slide (platform `DeckSpec.ts:328-352`);
+preview refuses uncited specs (library 2.360, README item 55). The prototype's `+ New slide`
+and `+ Add slide` create bare slides. **Resolution:** keep the existing "uncited" marker and
+"Add a source to preview this slide" behavior; a hand-added slide is allowed in the editor
+but blocks `Save as vN` until cited (`canSaveDeck`, lib `presentation/deckSpec.ts`). An
+agent-created slide always arrives cited because revise output is validated.
+
+### 3.3 Speaker notes — not a conflict
+`DeckSlide.notes` already exists (platform `DeckSpec.ts:55`, capped 2000 chars, written
+into the `.pptx` notes with sources appended, `deck/renderPptx.ts:37`). Move it from the
+form to a pane under the stage; no schema change.
+
+### 3.4 Element-level selection vs a slide-level, typed-layout spec
+DeckSpec slides have an id; bullets/columns/series/quote are plain strings with no ids
+(`DeckSpec.ts:45-57`); layouts are typed (`:16`), unknown keys rejected (`:88-96`). The
+prototype's inline B/I/font/size buttons and "revise selected elements" assume a freeform
+canvas. **Resolution:** (a) selection stays slide-level in the filmstrip; (b) add an
+optional `target` to revise — `{ field: 'title'|'eyebrow'|'bullets'|'columns'|'chart'|'quote'|'notes', index? }`
+— so "revise the third bullet" is addressable without inventing element ids; (c) the
+slides toolbar exposes layout, theme, inserts (layout changes), undo/redo and Present, and
+**omits** inline formatting until DeckSpec carries rich text. Say so in the UI rather than
+show dead buttons.
+
+### 3.5 The "Page / Slides" switch on one file
+The prototype flips a single title between "Release plan" and "Sprint review". Our deck is
+a separate `presentation` document derived from a page/recording via `/deck/fixture`
+(README items 52–57). **Resolution:** drop the switch. Express derivation as explorer
+**lineage** (the prototype already draws it under "Release plan") and, in the workbench
+Details tab, "Built from: Release plan v2, Planning sync transcript". "Generate a deck from
+this page" becomes an agent action on the page editor, not a toggle.
+
+### 3.6 Static workbench vs the existing collapsible `ContextColumn`
+The explorer already owns a right column with registered panels and persisted state
+(host `DocumentExplorer.tsx:648-761`). **Resolution:** the workbench is *content* inside
+`ContextColumn`, open by default at ≥2xl and stacked below the pane at xl per
+`ExplorerLayout` (lib `layout/ExplorerLayout.tsx:21-25`). Do not add a second right rail.
+
+### 3.7 Pause / resume with no backend
+No route pauses an agent loop; `ChatLabShell` has `onStop` only (lib `ChatLabShell.tsx:112`),
+`usePipelineRunStatus` exposes `awaiting_approval` but no pause (rtm
+`pipelines/usePipelineRunStatus.ts:33`). **Resolution:** ship the strip with **Stop** and
+**Open run** in v1 (same contract as ChatLabShell); add `POST /api/agent-loops/:runId/pause|resume`
+and a `useAgentLoopRun` hook in WS5, then flip the button. Never show a pause control that
+does nothing.
+
+### 3.8 Comments / Activity for presentations
+Page documents have `SectionComments`, `VersionHistoryPanel`, `ActivityFeed` (host
+`DocumentEditorPage.tsx:2726,2801-2817`). Presentations have revisions but no comment store
+and no presence (NFR §9). **Resolution:** Comments tab renders the page's existing comment
+threads for pages and an `EmptyState` for decks; Activity uses `useActivity('document:<id>')`
+(rtm `useActivity.ts:77`); Details = type, revisions (`GET …/revisions`), sources, owner.
+Deck comments are out of scope for this pass.
+
+### 3.9 Terminal mode inside an editor
+On `/social/chat`, terminal mode is only allowed when an instructable loop is running
+(`MessagesPage.tsx:3007`; `sendShellCommand` → `POST /api/agent-loops/:runId/instruct`).
+**Resolution:** same rule in both editors: `>`/Option-3 switch to Terminal only when the
+workbench's current task is an instructable run; otherwise the composer shows the hint
+"Start an agent task first" and stays in Chat.
+
+### 3.10 Concurrent saves and presence (NFR §6 P0, §9 P1)
+A shell that shows collaborator avatars implies co-editing; revision append is
+unconditional today (`v{len+1}`), so two saves lose one. **Resolution:** WS5 does the
+conditional write + idempotency key before WS3 shows other people's avatars on the deck.
+
+### 3.11 Prototype markup vs the library rule
+The prototype is hand-rolled (inline `style={{}}` at `App.tsx:20,74`; 86 lines of CSS with
+`!important`). `CLAUDE.md:57-62` bans this in the host. **Resolution:** every new surface is
+a library composite first (WS0), then consumed; the host adds zero CSS.
+
+---
+
+## 4. Work breakdown
+
+Ordering: **WS0 and WS5 first, in parallel** (no shared files). WS1, WS2, WS3 start once WS0
+has a committed `dist/` + SHA (they can develop against a library branch and re-pin; check
+the four-step ship rule in `CLAUDE.md`). **WS4 last** (needs WS0's composer props and WS5's
+run hook). File ownership below is exclusive; anything not listed is read-only for that
+stream.
+
+### WS0 — Library foundation (ui-components)  ·  no dependencies
+**Goal:** ship every primitive the other streams need, with tests and stories, in one
+minor release (2.362.0).
+
+Add:
+- `layout/Workbench.tsx` (+ `AgentTaskCard.tsx`, `MoreContextDisclosure.tsx`): header
+  (kind mark, title, close `IconButton`), task card (title, status `Badge`, description,
+  `ProgressBar`, started/percent line, actions), `Tabs` (`variant="underline"`,
+  `stretch`) with slot children, footer actions. Export from `layout/index.ts` and root.
+- `shared/TaskStrip.tsx`: label · percent, `ProgressBar`, `onPause/onResume/onStop/onDismiss`
+  (render only the buttons whose handlers are passed), `status` phase. Export from `./shared`.
+- `doc-editor/EditorShell.tsx`: props `breadcrumbs`, `title` (with `InlineEditableText`),
+  `starred/onStar`, `statusPill`, `participants` (`PresenceAvatars`), `saveState`
+  (`DocumentSaveStatus`), `headActions`, `tabs` (Editor/Comments/Versions/History with
+  badges), `toolbar`, `children` (surface), `footer` (dock). Export from `./doc-editor`.
+- `doc-editor/FloatingComposerDock.tsx`: absolutely positioned bottom overlay with the
+  gradient fade, `maxWidth`, slots `strip` + `composer`; sets a `--dock-height` custom
+  property the surface pads by. Export from `./doc-editor`.
+- `shared/TreeView.tsx`: add `hoverMeta?: string` on `TreeNode` (visible on `group-hover`/
+  `focus-within`) and `rowMenu?: (node) => DropdownMenuSection[]` rendering a ⋯
+  `DropdownMenu` with `role="menu"`, opens on `Shift+F10`/context-menu key. Add
+  `shared/FileKindMark.tsx` (page/presentation/recording/diagram glyph with tone tokens).
+- `social/RichChatComposer.tsx`: `modeControl?: 'tabs'|'compact'` (compact = mode label +
+  1/2/3 + `<kbd>⌥n</kbd>`), `modeShortcuts?: boolean` (Option-1/2/3 bound on the composer
+  root, `altKey` + digit, preventDefault), `modeTriggers?: { terminalPrefix?: string;
+  agentPrefix?: string }` (default `>` and `/run`, consumed on match, mode flips, draft
+  cleared), `submitLead?: ReactNode` (model/skill picker slot), per-mode `submitLabel`.
+  Keep `fixedMode` behavior for existing hosts.
+- `doc-editor/presentation/`: **no changes in WS0** (owned by WS3).
+
+**Acceptance:** Storybook stories for Workbench, TaskStrip, EditorShell (both variants),
+FloatingComposerDock, TreeView with hover meta + row menu, RichChatComposer compact.
+Vitest: Option-1/2/3 flips mode and does not fire when focus is outside the composer;
+typing `>` in chat mode yields terminal mode with an empty draft; `/run` yields agent
+mode; row menu is reachable by keyboard and announces `menu`/`menuitem`. `npm run build`,
+commit `dist/`, tag, note in CHANGELOG under 2.362.0. Screenshot of each story matches the
+prototype's proportions (composer ≤ 120px tall, strip 30px).
+
+**Owns:** `ui-components/src/components/{layout/Workbench*.tsx, shared/TaskStrip.tsx,
+shared/TreeView.tsx, shared/FileKindMark.tsx, doc-editor/EditorShell.tsx,
+doc-editor/FloatingComposerDock.tsx, social/RichChatComposer.tsx}`, the barrels
+`layout/index.ts`, `shared/index.ts`, `doc-editor/index.ts`, `src/index.ts`, `CHANGELOG.md`,
+`package.json`, `dist/`.
+**Conflicts:** WS3 also edits `doc-editor/index.ts` (adds exports) — WS3 appends after WS0
+lands. WS4 must not touch `RichChatComposer.tsx`; it consumes props only.
+
+### WS5 — Platform + realtime-modules  ·  no dependencies (runs beside WS0)
+**Goal:** make the three faked behaviors real: a generating signal, field-level revise
+targets, and pause/resume; and close the concurrent-save P0.
+
+- `platform-api/src/deck/DeckSpec.ts` + `deckRevise.ts` + `routes/deck.ts`: accept
+  `target?: { field, index? }` on `/api/deck/revise` (validate field exists on the slide's
+  layout; prompt scopes to that field; response unchanged). Keep `slideId` semantics.
+- `platform-api/src/routes/deck.ts`: emit `deck:revise:started|completed|failed`
+  `{documentId, slideId?, requestId}` on the existing Redis relay
+  (`pipeline/event-redis-relay.ts` pattern) so a second tab / the workbench sees
+  `Generating…`; also `presentation.revision.created` on save (NFR §12).
+- `platform-api/src/routes/documentRevisions.ts`: conditional append
+  (`size(revisions)=:n`) + `Idempotency-Key` header (NFR §6).
+- `platform-api` agent loops: `POST /api/agent-loops/:runId/pause` and `/resume`
+  (phase `paused`), surfaced on the existing run snapshot.
+- `realtime-modules/src/client/useAgentLoopRun.ts` (new; export from `client/index.ts`):
+  `{ status, phase, steps, startedAt, percent?, pause(), resume(), stop() }` over the
+  `pipeline:event` frames + snapshot, reusing `usePipelineRunStatus` internals. Add
+  `useDeckReviseStatus(documentId)` for the relay events above.
+
+**Acceptance:** platform tests in `src/deck/__tests__/deckRevise.test.ts` for `target`
+(bullets index 2 changes only that bullet; invalid field → 400); a revise emits
+started/completed on the relay (test with the fake relay); two concurrent saves → one 409;
+pause then resume → phases `paused → running`. rtm: hook tests with a fake socket. Bump rtm
+to 0.80.0 and note the SHA for WS4.
+
+**Owns:** `platform-api/src/deck/{DeckSpec.ts, deckRevise.ts}`, `src/routes/deck.ts`,
+`src/routes/documentRevisions.ts`, the agent-loops route file, `src/deck/__tests__/*`;
+`realtime-modules/src/client/{useAgentLoopRun.ts, useDeckReviseStatus.ts, index.ts}`,
+`package.json`.
+**Conflicts:** none in the frontend. WS3 mirrors `DeckSpec.ts` into
+`ui-components/src/components/doc-editor/presentation/deckSpec.ts` only *after* WS5 lands
+the `target` type (it's a copy, header lines 1-13).
+
+### WS1 — Shared shell + explorer (host)  ·  depends on WS0
+**Goal:** every `/documents/:id` renders inside `EditorShell` + `Workbench`, and the
+explorer rows behave like the handoff.
+
+- `frontend/src/app/App.tsx` `DocumentEditorRoute` (`:1087-1178`): build the shared
+  props (breadcrumbs from folder/type, title, participants, save state, tabs state in the
+  URL `?tab=editor|comments|versions|history`) and pass them into both pages; register the
+  Workbench into the explorer's `ContextColumn` (replaces the loose Activity feed at
+  `DocumentExplorer.tsx:711-761`).
+- `frontend/src/components/doc-editor/explorer/DocumentExplorer.tsx`: `TreeNode.hoverMeta`
+  = `vN` (from the list's revision chip data, `DocumentListPage.tsx:901-905` pattern —
+  batch it, do not add per-row `GET /revisions`); `rowMenu` = Version (opens Versions tab),
+  Rename (inline via `InlineEditableText`; if no title-update route exists, stub behind a
+  feature flag and file it), Move (reuse `updateDocumentMeta`), View details (Details
+  tab). Remove the hand-rolled `<span>` action wrapper at `:558`.
+- `frontend/src/components/doc-editor/explorer/DocumentWorkbench.tsx` (new): binds
+  `Workbench` to data — task card from `useAgentLoopRun` (WS5) or hidden when none;
+  Comments = page comment threads / `EmptyState` for decks; Activity =
+  `useActivity('document:<id>')`; Details = type, owner, revisions, sources, lineage.
+- `frontend/src/components/doc-editor/DocumentListPage.tsx`: row menu parity (Version /
+  Rename / Move / Details) so the two surfaces agree.
+
+**Acceptance:** Playwright: open a page and a deck — both show breadcrumb, title,
+Editor/Comments/Versions/History tabs, and the workbench with three tabs; hovering
+"audit-deck-2355" reveals `v4` and a ⋯; ⋯ opens a `role=menu` with the four items; `View
+details` switches the workbench to Details showing `4 revisions`. Zero `style=` in touched
+files (`grep -c "style={{"`).
+
+**Owns:** `frontend/src/app/App.tsx` (only `DocumentEditorRoute` + the explorer route),
+`frontend/src/components/doc-editor/explorer/*`, `DocumentListPage.tsx`,
+`DocumentWorkbench.tsx` (new).
+**Conflicts:** WS2 and WS3 receive shell props through a typed `EditorShellBinding` that
+WS1 defines in `frontend/src/components/doc-editor/editorShellBinding.ts` (WS1 creates it
+first, in its first commit, so WS2/WS3 can import it). Neither WS2 nor WS3 edits `App.tsx`.
+
+### WS2 — Page editor variant (host)  ·  depends on WS0, WS1's binding file
+**Goal:** `DocumentEditorPage` renders inside `EditorShell` with the floating composer and
+task strip, keeping `DocumentToolbar`/`CanvasDocumentView`/`DocumentRuler` as they are.
+
+- `frontend/src/components/doc-editor/DocumentEditorPage.tsx`: header → `EditorShell`
+  (keep `WorkspaceDocumentHeader` menu items as `headActions`); tabs: Comments →
+  `SectionComments`/gutter, Versions → `VersionHistoryPanel` (drop the `?history=1`
+  drawer entry at `:634` in favor of the tab), History → `ActivityFeed`; footer →
+  `FloatingComposerDock` with `TaskStrip` + `RichChatComposer` (`modeControl="compact"`,
+  `modeShortcuts`, `modeTriggers`); page surface pads by `--dock-height`.
+- `frontend/src/components/doc-editor/DocumentHeader.tsx`: becomes a thin adapter or is
+  deleted.
+- `frontend/src/components/doc-editor/DocumentChatPanel.tsx`: its commands feed the
+  dock's chat mode (`/agent` via `chat/commands/index.ts:58`); agent mode = "generate a
+  deck from this page" → `POST /api/deck/fixture {from:{documentId}}` then navigate to
+  the new presentation (this is the replacement for the prototype's Page/Slides switch).
+- `frontend/src/components/doc-editor/canvas/CanvasDocumentPane.tsx`: bottom padding only.
+
+**Acceptance:** Playwright on `a3d00891-…?type=page`: toolbar, ruler and white page
+unchanged (pixel-compare against screenshot 11 above the dock); dock visible at the bottom
+with mode label "Chat · ⌥1"; Option-2 → "Agent", typing `>` → "Terminal" only when a run is
+attached, else hint; Comments tab shows existing threads; Versions tab lists versions; no
+regression in `useCollaborativeDoc` (existing tests).
+
+**Owns:** `DocumentEditorPage.tsx`, `DocumentHeader.tsx`, `DocumentChatPanel.tsx`,
+`canvas/CanvasDocumentPane.tsx`, `hooks/useSidebarPanels.ts`.
+**Conflicts:** none with WS3 (different pages). Shares the `editorShellBinding.ts` type
+with WS1 (read-only).
+
+### WS3 — Presentation editor surface (library + host)  ·  depends on WS0
+**Goal:** filmstrip, 16:9 stage, speaker-notes pane, slides toolbar, per-slide
+`Generating…`, Present — inside the same shell.
+
+Library (`ui-components/src/components/doc-editor/presentation/`):
+- `Filmstrip.tsx` (new, replaces the rail at `PresentationEditor.tsx:665-738`): numbered
+  16:9 thumbs from the preview SVGs, `selectedId`, `generatingIds`, `uncitedIds`,
+  `changedIds`, hover ⋯ (duplicate/delete/move via `DropdownMenu`), keyboard as today,
+  DnD via existing `SortableSlideList`, dashed "Add slide" at the end.
+- `SlideStage.tsx` (new): lift `PresentationView`'s `aspect-[16/9]` frame
+  (`PresentationView.tsx:233-240`); shows the selected SVG, `generating` overlay, and
+  the existing "Add a source to preview this slide" state.
+- `SpeakerNotes.tsx` (new): pane under the stage bound to `slide.notes` (2000-char cap,
+  counter), replaces the textarea at `SlideForm.tsx:443-452`.
+- `SlidesToolbar.tsx` (new): New slide (primary), Layout menu, Theme menu, undo/redo
+  (wrap existing `undoSpec`), Inserts (chart/quote/image/two-column → layout change),
+  spacer, Present → `onOpenPresentationView`. No inline formatting (§3.4).
+- `PresentationEditor.tsx`: compose the above; new props `generatingSlideIds?`,
+  `toolbarExtras?`; remove the in-editor title/theme row when hosted in `EditorShell`
+  (`hideHeader` prop) — the shell owns title/subtitle/theme. Keep `onInstruct` contract.
+- `deckSpec.ts`: mirror WS5's `target` type once it lands.
+- Export the new pieces from `presentation/index.ts` and `doc-editor/index.ts`.
+
+Host:
+- `frontend/src/components/doc-editor/PresentationDocumentPage.tsx` and
+  `PresentationEditorPage.tsx`: render inside `EditorShell` (props from WS1's binding);
+  Present = existing `reading` state, now also a `/documents/:id?present=1` URL; wire
+  `usePresence('presentation:<id>')` → `PresenceAvatars` in the shell (only after WS5's
+  conditional save lands); `sources` no longer `[]` at `PresentationDocumentPage.tsx:160`.
+
+**Acceptance:** Vitest for Filmstrip (selection, keyboard, generating state renders the
+label and `aria-busy`), SlideStage aspect ratio, SpeakerNotes cap. Playwright on
+`6cdfcbaf-…`: left filmstrip with five numbered 16:9 thumbs, centered 16:9 stage, notes
+pane below reading the slide's `notes`, toolbar with New slide/Layout/Theme/Present; press
+Present → full presentation view; header shows revisions v1–v4 and Save as v5 still work;
+`.pptx` download unchanged.
+
+**Owns:** `ui-components/src/components/doc-editor/presentation/*` and its
+`index.ts`, the presentation lines of `doc-editor/index.ts` (append only, after WS0);
+host `PresentationDocumentPage.tsx`, `PresentationEditorPage.tsx` (layout and shell only —
+the agent handlers are WS4's), `presentationDocument.ts`.
+**Conflicts:** WS4 also needs `PresentationEditorPage.tsx`. Split: WS3 owns the file; WS4
+delivers a hook `useDeckAgent.ts` and a small `PresentationComposerDock.tsx`, and WS3
+mounts them through the `footer` slot with a one-line integration commit at the end.
+
+### WS4 — Composer modes + agent actions on documents (host)  ·  depends on WS0, WS5, and WS3's footer slot
+**Goal:** the compact Chat/Agent/Terminal composer drives the real deck agent, the task
+strip and workbench task card reflect the real run, and pause/resume/stop are honest.
+
+- `frontend/src/components/doc-editor/useDeckAgent.ts` (new): wraps `reviseDeck`
+  (`deckApi.ts:158-183`) with scope (`slide`/`deck`), `target` (WS5), "create a slide"
+  (deck scope + appended placeholder id → `generatingSlideIds`), "generate deck from
+  files" (`/api/deck/fixture` with the sources picker), undo (existing `undoSpec`
+  semantics — page state only, decided in item 57), and status for the strip.
+- `frontend/src/components/doc-editor/PresentationComposerDock.tsx` (new): `TaskStrip` +
+  `RichChatComposer` (`modeControl="compact"`, `modeShortcuts`, `modeTriggers`,
+  `submitLead` = skill picker: "Presentation skill" / "Cloud project"), `hints` per mode,
+  scope `SegmentedControl` (This slide / Whole deck) kept from
+  `PresentationAgentComposer`; chat mode → `useChat('document:<id>')`; terminal mode →
+  `POST /api/agent-loops/:runId/instruct` only when instructable (rule from
+  `MessagesPage.tsx:3007`).
+- `frontend/src/components/doc-editor/deckApi.ts`: `target` on `reviseDeck`,
+  `generateDeck(from, sources)`.
+- `frontend/src/chat/composerModes.ts`: share the send-option labels with the editors.
+- Workbench task card (via WS1's `DocumentWorkbench.tsx` props — WS4 supplies the data
+  hook `useDocumentTask.ts`, WS1's component accepts it) showing phase, started-ago,
+  percent when known, Pause/Resume from `useAgentLoopRun`, Open run.
+- Retire `ui-components` `PresentationAgentComposer` usage (leave the component in the
+  library; WS3 stops rendering it).
+
+**Acceptance:** Playwright on `6cdfcbaf-…`: type "Tighten the bullets" in Agent mode with
+"This slide" → thumb 2 shows `Generating…`, then "Edited by agent", summary line appears;
+network shows one `POST /api/deck/revise` with `slideId`; "Add a slide about risks" →
+placeholder thumb 6 in generating state, then a real cited slide; Option-3 with a running
+loop → Terminal; Pause → task card `Paused`, strip shows ▶; Stop ends it. Vitest for
+`useDeckAgent` with a mocked `fetch` (45 s timeout clears the generating id and shows the
+`reason`).
+
+**Owns:** `useDeckAgent.ts`, `useDocumentTask.ts`, `PresentationComposerDock.tsx` (new),
+`deckApi.ts`, `chat/composerModes.ts`.
+**Conflicts:** `PresentationEditorPage.tsx` (WS3 owns; WS4 hands over a mount snippet),
+`DocumentWorkbench.tsx` (WS1 owns; WS4 supplies the hook and a prop contract in
+`useDocumentTask.ts`). Does not edit anything under `ui-components`.
+
+---
+
+## 5. Dependency summary
+
+```
+WS0 library foundation ─┬─▶ WS1 shell + explorer ─┐
+                        ├─▶ WS2 page editor        ├─▶ WS4 composer + agent actions
+                        └─▶ WS3 presentation surface┘
+WS5 platform + rtm ─────────────────────────────────┘
+```
+
+WS0 and WS5 start now. WS1/WS2/WS3 start on WS0's SHA. WS4 starts on WS0 + WS5, and lands
+after WS3's footer slot exists. Every stream is screenshot-verified in the real app
+(Tilt, `tilt trigger frontend-dev` after each re-pin — see the four-step ship rule) and
+runs `npm run typecheck` (never `tsc --noEmit`, `CLAUDE.md`).
