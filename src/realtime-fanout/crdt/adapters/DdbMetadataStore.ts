@@ -36,6 +36,7 @@ import {
     GetItemCommand,
     DeleteItemCommand,
     ScanCommand,
+    UpdateItemCommand,
 } from '@aws-sdk/client-dynamodb';
 import type {
     DocumentMeta,
@@ -48,7 +49,7 @@ export interface DdbMetadataStoreOpts {
 }
 
 /** The attributes `_toDocumentMeta` reads — all a list needs. */
-const LIST_FIELDS = ['documentId', 'title', 'status', 'description', 'type', 'createdBy', 'channel', 'parentId', 'position', 'createdAt', 'updatedAt'] as const;
+const LIST_FIELDS = ['documentId', 'title', 'status', 'description', 'type', 'createdBy', 'createdByName', 'channel', 'parentId', 'position', 'createdAt', 'updatedAt'] as const;
 const LIST_ATTRIBUTE_NAMES: Record<string, string> = Object.fromEntries(LIST_FIELDS.map((field, i) => [`#f${i}`, field]));
 const LIST_PROJECTION = Object.keys(LIST_ATTRIBUTE_NAMES).join(', ');
 
@@ -81,6 +82,12 @@ export class DdbMetadataStore implements MetadataStore {
         if (meta.description) {
             item.description = { S: meta.description };
         }
+        // NFR #80: the owner's display name, beside `createdBy`, so every
+        // replica (and this one after a restart) can say "Owned by …".
+        const ownerName = (meta as DocumentMeta & { ownerName?: string }).ownerName;
+        if (typeof ownerName === 'string' && ownerName) {
+            item.createdByName = { S: ownerName };
+        }
         // The conversation this document belongs to. Written only when there
         // is one — a document created from the workspace has no channel, and
         // an empty-string attribute would read as "bound to nothing named
@@ -103,6 +110,29 @@ export class DdbMetadataStore implements MetadataStore {
             Item: item,
             ...(onlyIfAbsent ? { ConditionExpression: 'attribute_not_exists(documentId)' } : {}),
         }));
+    }
+
+    /**
+     * Backfill-on-read (NFR #80): set `createdByName` on ONE row that lacks
+     * it, only while the row still belongs to `ownerId`. A single-attribute
+     * conditional update — no other attribute or row is rewritten, and
+     * `updatedAt` is left alone so the document does not jump in lists.
+     */
+    async setOwnerNameIfAbsent(documentId: string, ownerId: string, ownerName: string): Promise<boolean> {
+        try {
+            await this.ddbClient.send(new UpdateItemCommand({
+                TableName: this.tableName,
+                Key: { documentId: { S: documentId } },
+                UpdateExpression: 'SET #n = :n',
+                ConditionExpression: 'attribute_exists(documentId) AND attribute_not_exists(#n) AND #o = :o',
+                ExpressionAttributeNames: { '#n': 'createdByName', '#o': 'createdBy' },
+                ExpressionAttributeValues: { ':n': { S: ownerName }, ':o': { S: ownerId } },
+            }));
+            return true;
+        } catch (error: any) {
+            if (error?.name === 'ConditionalCheckFailedException') return false;
+            throw error;
+        }
     }
 
     async getDocument(documentId: string): Promise<DocumentMeta | null> {
@@ -177,6 +207,7 @@ export class DdbMetadataStore implements MetadataStore {
             description: item.description ? item.description.S : undefined,
             docType: item.type ? item.type.S : 'custom',
             ownerId: item.createdBy ? item.createdBy.S : undefined,
+            ...(item.createdByName?.S ? { ownerName: item.createdByName.S } : {}),
             channel: item.channel ? item.channel.S : undefined,
             // `null`, not undefined, for a root: the wire distinguishes "a root"
             // from "the store never said", and every row this adapter reads has

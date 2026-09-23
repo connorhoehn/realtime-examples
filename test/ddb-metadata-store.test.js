@@ -358,3 +358,38 @@ describe('DdbMetadataStore channel binding', () => {
         expect(docs.map((d) => d.documentId)).toEqual(['a']);
     });
 });
+
+describe('owner display name (NFR #80)', () => {
+    test('putDocument writes createdByName and reads it back as ownerName', async () => {
+        const ddb = makeDdb();
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 't' });
+        await store.putDocument({ documentId: 'd1', title: 'x', ownerId: 'dev-bob', ownerName: 'Bob', createdAt: 1, updatedAt: 1 });
+        expect(ddb._calls[0].input.Item.createdByName).toEqual({ S: 'Bob' });
+
+        const ddb2 = makeDdb({ GetItemCommand: { Item: { ...ddb._calls[0].input.Item } } });
+        const meta = await new DdbMetadataStore({ ddbClient: ddb2, tableName: 't' }).getDocument('d1');
+        expect(meta).toMatchObject({ ownerId: 'dev-bob', ownerName: 'Bob' });
+    });
+
+    test('a row without a name reads without one', async () => {
+        const ddb = makeDdb({ GetItemCommand: { Item: { documentId: { S: 'd1' }, createdBy: { S: 'dev-bob' } } } });
+        const meta = await new DdbMetadataStore({ ddbClient: ddb, tableName: 't' }).getDocument('d1');
+        expect(meta.ownerName).toBeUndefined();
+    });
+
+    test('setOwnerNameIfAbsent is one conditional attribute update', async () => {
+        const ddb = makeDdb();
+        const store = new DdbMetadataStore({ ddbClient: ddb, tableName: 't' });
+        await expect(store.setOwnerNameIfAbsent('d1', 'dev-bob', 'Bob')).resolves.toBe(true);
+        const input = ddb._calls[0].input;
+        expect(ddb._calls[0].constructor.name).toBe('UpdateItemCommand');
+        expect(input.UpdateExpression).toBe('SET #n = :n');
+        expect(input.ConditionExpression).toContain('attribute_not_exists(#n)');
+        expect(input.ExpressionAttributeValues[':o']).toEqual({ S: 'dev-bob' });
+    });
+
+    test('setOwnerNameIfAbsent resolves false when the row already has one', async () => {
+        const ddb = makeDdb({ UpdateItemCommand: () => { throw Object.assign(new Error('c'), { name: 'ConditionalCheckFailedException' }); } });
+        await expect(new DdbMetadataStore({ ddbClient: ddb, tableName: 't' }).setOwnerNameIfAbsent('d1', 'dev-bob', 'Bob')).resolves.toBe(false);
+    });
+});
