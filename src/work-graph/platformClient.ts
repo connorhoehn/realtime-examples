@@ -214,13 +214,18 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
     };
     const query = { personId: scope.personId, day: scope.day, timezone: scope.timezone };
     const initial = await this.authorize(viewer, query, view);
-    if (initial.decision !== 'allow' || initial.policyRevision !== scope.policyRevision) {
+    if (initial.decision !== 'allow') {
       throw new Error('work graph live barrier authorization changed');
     }
     let watermark = initial.watermark;
     // The platform revision this feed is entitled to. It moves only when a
     // replay proves the new one differs by created entities alone (NFR #22).
-    let accepted = scope.policyRevision;
+    // It starts at the revision read WITH the barrier watermark, which can be
+    // newer than the stream's label when the browser's cursor is behind
+    // (NFR #67): the subscribe replay proves label -> this revision, and the
+    // subscription service refuses any batch whose revision it has not
+    // accepted, so this feed cannot widen what the browser is sent.
+    let accepted = initial.policyRevision;
     let closed = false;
     let polling = false;
     // A signal that arrives while a poll is in flight must not be dropped: the

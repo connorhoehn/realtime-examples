@@ -60,6 +60,19 @@ describe('platform feed: revision moves', () => {
     live.close();
   });
 
+  it('opens behind a stale label (NFR #67): the feed starts at the revision read with its barrier', async () => {
+    const f = feed({ complete: true, policyRevision: 'rev-2', batches: [] });
+    f.move({ policyRevision: 'rev-2', watermark: 11 });
+    const live = await f.client.openLive(scope, 10, () => undefined);
+    expect(live.barrierWatermark).toBe(11);
+    f.move({ policyRevision: 'rev-2', watermark: 12 });
+    live.refresh!();
+    await flush();
+    // Its own replays start at the barrier, so they name the barrier's revision.
+    expect(f.bodies.at(-1)).toMatchObject({ afterWatermark: 11, fromPolicyRevision: 'rev-2' });
+    live.close();
+  });
+
   it('a revision that moved without new data still asks (an ACL change) and invalidates on policyChanged', async () => {
     const f = feed({ complete: false, batches: [], policyChanged: true });
     const events: WorkGraphLiveEvent[] = [];
