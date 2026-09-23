@@ -41,6 +41,7 @@ describe('describePipelineDraftError', () => {
     expect(describePipelineDraftError(Object.assign(new Error('boom'), { status: 500 })).message).toBe('boom');
     expect(describePipelineDraftError(undefined).message).toBe('Could not plan the pipeline.');
     expect(describePipelineDraftError(fail(401)).message).toMatch(/Sign in/);
+    expect(describePipelineDraftError(new TypeError('Failed to fetch')).message).toMatch(/could not be reached/);
   });
   it('builds the editor and run routes', () => {
     expect(pipelineEditorPath('agent-x')).toBe('/pipelines/agent-x');

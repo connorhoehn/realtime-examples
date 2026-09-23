@@ -68,6 +68,11 @@ export function describePipelineDraftError(err: unknown): PipelineDraftError {
   const detail = typeof e.detail === 'string' && e.detail.trim() ? e.detail.trim() : undefined;
   const message = e instanceof Error && e.message ? e.message : undefined;
   const base = { ...(status !== undefined ? { status } : {}), ...(code ? { code } : {}) };
+  // fetch() rejects with a TypeError and no status when the platform is down,
+  // restarting, or the preflight failed — none of which is the person's fault.
+  if (status === undefined && err instanceof TypeError) {
+    return { ...base, inProgress: false, message: 'The platform could not be reached — try again in a moment.' };
+  }
   if (status === 409 || code === 'idempotency_in_progress') {
     return { ...base, inProgress: true, message: 'Still planning your last request — wait for it to finish.' };
   }
