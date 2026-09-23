@@ -189,6 +189,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       since: string;
       limit: number;
       view?: WorkGraphQueryV2;
+      fromPolicyRevision?: string;
     },
   ): Promise<WorkGraphReplayResult> {
     const { view, ...rest } = request;
@@ -217,6 +218,9 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
       throw new Error('work graph live barrier authorization changed');
     }
     let watermark = initial.watermark;
+    // The platform revision this feed is entitled to. It moves only when a
+    // replay proves the new one differs by created entities alone (NFR #22).
+    let accepted = scope.policyRevision;
     let closed = false;
     let polling = false;
     // A signal that arrives while a poll is in flight must not be dropped: the
@@ -236,24 +240,33 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
           closed = true;
           return;
         }
-        if (access.policyRevision !== scope.policyRevision) {
+        const moved = access.policyRevision !== accepted;
+        if (!moved && access.watermark <= watermark) return;
+        // Every replay names the revision this feed holds. A new node on the
+        // day changes the revision (it hashes the disclosed set); the platform
+        // advances the feed past it as an ordinary delta, and answers
+        // `policyChanged` for anything else — a permission that moved,
+        // something withdrawn, a grant or source change.
+        const replay = await this.replay(scope, {
+          afterWatermark: watermark,
+          throughWatermark: Math.max(access.watermark, watermark),
+          since: new Date(Date.now() - 30 * 60_000).toISOString(),
+          limit: 1_001,
+          fromPolicyRevision: accepted,
+          ...(view ? { view } : {}),
+        });
+        if (closed) return;
+        if (replay.policyChanged) {
           onEvent({ kind: 'invalidate', reason: 'policy-changed' });
           closed = true;
           return;
         }
-        if (access.watermark <= watermark) return;
-        const replay = await this.replay(scope, {
-          afterWatermark: watermark,
-          throughWatermark: access.watermark,
-          since: new Date(Date.now() - 30 * 60_000).toISOString(),
-          limit: 1_001,
-          ...(view ? { view } : {}),
-        });
         if (!replay.complete) {
-          // Access was just re-checked above and has not moved: this is a
-          // change the platform will not delta-encode (every change on a
-          // non-UTC day), so the browser refetches. Calling it a policy change
-          // made clients treat each ordinary update as a revocation.
+          // Access has not moved, but the platform cannot express this change
+          // as deltas (a removal, expired delta rows, a cursor from before the
+          // local-day watermark packing), so the browser refetches. Calling it
+          // a policy change made clients treat each ordinary update as a
+          // revocation.
           onEvent({ kind: 'reset', reason: 'replay-unavailable' });
           closed = true;
           return;
@@ -262,6 +275,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
           if (closed) return;
           onEvent({ kind: 'delta', batch });
           watermark = batch.watermark;
+          if (typeof batch.policyRevision === 'string') accepted = batch.policyRevision;
         }
       } catch {
         if (!closed) onEvent({ kind: 'invalidate', reason: 'source-authorization-unavailable' });
@@ -279,6 +293,7 @@ export class PlatformWorkGraphClient implements WorkGraphAuthorization, WorkGrap
     timer.unref?.();
     return {
       barrierWatermark: initial.watermark,
+      refresh() { void poll(); },
       close() {
         closed = true;
         clearInterval(timer);

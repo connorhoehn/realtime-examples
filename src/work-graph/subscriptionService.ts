@@ -77,6 +77,13 @@ export interface StoredWorkGraphDeltaBatch {
   policyRevision: string;
   operations: WorkGraphDeltaOperation[];
   committedAt: string;
+  /**
+   * Set by the platform when this batch moves the stream from an older
+   * authorization revision to `policyRevision`, having proved the difference
+   * is only entities created inside the replay (NFR #22). Without it, a
+   * revision change is a permission change and closes the stream.
+   */
+  policyAdvancedFrom?: string;
   /** Only present when the platform answered a schemaVersion 2 replay. */
   view?: WorkGraphViewV2;
 }
@@ -125,12 +132,21 @@ export interface WorkGraphLiveSubscription {
   /** Mutations through this watermark are supplied by replay. Later ones are live. */
   barrierWatermark: number;
   close(): void | Promise<void>;
+  /**
+   * Re-check now. Revalidation calls it when the platform's revision moved,
+   * so the feed can either advance past new entities or invalidate.
+   */
+  refresh?(): void;
 }
 
 export interface WorkGraphReplayResult {
   batches: StoredWorkGraphDeltaBatch[];
   /** False means retention/compaction prevents a contiguous replay. */
   complete: boolean;
+  /** Echoed when the request carried `fromPolicyRevision`: the revision now in force. */
+  policyRevision?: string;
+  /** `fromPolicyRevision` could not be advanced: access itself changed. */
+  policyChanged?: true;
 }
 
 /**
@@ -154,6 +170,8 @@ export interface WorkGraphReplaySource {
       since: string;
       limit: number;
       view?: WorkGraphQueryV2;
+      /** The revision the stream last accepted; lets the platform advance it past additions. */
+      fromPolicyRevision?: string;
     },
   ): Promise<WorkGraphReplayResult>;
 }
@@ -205,7 +223,14 @@ interface ActiveSubscription {
   generation: string;
   viewer: AuthenticatedWorkGraphViewer;
   query: Omit<WorkGraphQueryScope, 'organizationId' | 'viewerId' | 'policyRevision'>;
+  /** `scope.policyRevision` is the label the browser holds; it never changes mid-stream. */
   scope: WorkGraphQueryScope;
+  /**
+   * The platform's authorization revision this stream is currently entitled
+   * to. It starts equal to the label and moves only through a batch the
+   * platform marked `policyAdvancedFrom` this value (NFR #22).
+   */
+  acceptedPolicyRevision: string;
   watermark: number;
   phase: SubscriptionPhase;
   live?: WorkGraphLiveSubscription;
@@ -412,6 +437,7 @@ export class WorkGraphSubscriptionService {
       viewer,
       query,
       scope,
+      acceptedPolicyRevision: scope.policyRevision,
       watermark: claims.watermark,
       phase: 'opening',
       buffered: [],
@@ -449,9 +475,14 @@ export class WorkGraphSubscriptionService {
         since: new Date(now - WORK_GRAPH_REPLAY_MAX_AGE_MS).toISOString(),
         // Request one extra so the adapter cannot silently truncate at 1,000.
         limit: MAX_REPLAY_BATCHES + 1,
+        fromPolicyRevision: state.acceptedPolicyRevision,
         ...(viewQuery ? { view: viewQuery } : {}),
       });
       if (!this.isCurrent(state)) return;
+      if (replay.policyChanged) {
+        await this.invalidateAndClose(state, 'policy-changed');
+        return;
+      }
       if (!replay.complete || replay.batches.length > MAX_REPLAY_BATCHES) {
         await this.resetAndClose(state, 'replay-unavailable');
         return;
@@ -528,8 +559,12 @@ export class WorkGraphSubscriptionService {
       const now = this.now();
       if (access.decision !== 'allow' || access.grantState !== 'active' || isExpired(access.expiresAt, now)) {
         await this.invalidateAndClose(state, denyReason(access, now));
-      } else if (access.policyRevision !== state.scope.policyRevision) {
-        await this.invalidateAndClose(state, 'policy-changed');
+      } else if (access.policyRevision !== state.acceptedPolicyRevision) {
+        // The feed decides: new entities advance the stream as deltas, any
+        // other difference invalidates it. Without a feed that can re-check,
+        // a moved revision is treated as a permission change, as before.
+        if (state.live?.refresh) state.live.refresh();
+        else await this.invalidateAndClose(state, 'policy-changed');
       } else {
         await this.expireLeases(state, now);
       }
@@ -618,8 +653,17 @@ export class WorkGraphSubscriptionService {
       await this.invalidateAndClose(state, denyReason(access, now));
       return false;
     }
-    if (access.policyRevision !== state.scope.policyRevision
-      || batch.policyRevision !== state.scope.policyRevision) {
+    // A batch under a newer revision is only acceptable when the platform
+    // proved the move from the one this stream holds (created entities only).
+    let accepted = state.acceptedPolicyRevision;
+    if (batch.policyRevision !== accepted) {
+      if (batch.policyAdvancedFrom !== accepted) {
+        await this.invalidateAndClose(state, 'policy-changed');
+        return false;
+      }
+      accepted = batch.policyRevision;
+    }
+    if (access.policyRevision !== accepted) {
       await this.invalidateAndClose(state, 'policy-changed');
       return false;
     }
@@ -658,6 +702,7 @@ export class WorkGraphSubscriptionService {
     await this.options.transport.send(state.clientId, { type: 'work-graph', action: 'stream', payload: message });
     if (!this.isCurrent(state)) return false;
     state.watermark = batch.watermark;
+    state.acceptedPolicyRevision = accepted;
     return true;
   }
 
