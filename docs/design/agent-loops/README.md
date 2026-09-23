@@ -1123,6 +1123,40 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `cardError` on the step; not run live (would post into a real DM). **(4) Skill:** deck-preview now says
     403 for non-editors and how Undo works. Environment: :13001 wedged once (Tilt restarted per the
     runbook); other agents' platform deploys restarted the pod twice during the pass.
+61. Activity-pane loop pass, 2026-09-23 ~00:10–00:50 (hourly; as frank). **Previews authorize only the deck they
+    name (NFR #43, platform `cb3b782`, host `83c229d4`).** Before, each slide image re-authorized the whole day's
+    graph. Now a preview runs the graph's own day pass narrowed to the named decks, the changes that edited them and
+    the runs that produced them (same grants, adapters and `filterForViewer`; narrowing can drop, never allow), then
+    the revision listing and `view-document` as before. `POST /api/work-graph/previews/batch` answers up to 60
+    handles under one pass; the host's `useArtifactPreviews` asks 6 (the card first) then 24 per batch. Single
+    previews carry a sha256 ETag and `private, max-age=86400, immutable` (304 only after re-authorizing) plus
+    `Server-Timing`. `pipeline-runs` has no `runId` index, so every run lookup was a whole-table Scan, twice per
+    preview; `runRowLocator` remembers the immutable runId → pipelineId key per process and reads by key after.
+    Curl as frank against :13001, 45 handles serial, p50 before → after: frank's 09-22 day 274 → 90 ms, connor's
+    09-22 167 → 92 ms, connor's today 151 → 68 ms. 45 handles in 3 concurrent batches: 0.28 s (was 14.6 s serial).
+    Revocation: pausing connor's two shares turned the single and batch routes to 404 at once (the graph's own
+    "unavailable", by design; a source that refuses `view-document` answers 403, covered in jest); resuming restored
+    200. Jest: 6 new route tests + 4 locator tests (platform), 3 new vitest (host). In the headless sweep the pane
+    fetched previews only through `POST …/batch` (11 requests, all 200).
+    **Pane sweep (Connor's activity as frank).** The Chrome tab again did not take clicks (the tab reports 1280 CSS
+    px against a 1568 px screenshot frame and clicks land off the cards), so the panes were swept headless
+    (`pane-audit.mjs`). Today: 4 cards at the default and at All (2 efforts only). 2026-09-22: 7 cards at the
+    default, 14 at All. Every pane has content, its chip agrees with its body, and its actions render: Sprint review
+    (v1–v5, "v5 · Generating", 8-slide outline, previews loaded, Open presentation), the transcript and meeting panes
+    (quotes, Ask, Open in Recordings), the step panes of the failed 06:58 `/deck` run (the failed step plus "Not run —
+    Read the conversation failed first" on the three after it). PROBLEMS:
+    - WORK-144 pane repeats its line: "WORK-144 Gateway · Coverage checks Gateway · Coverage checks".
+    - "Pipeline run · Presentation agent · 2 tools (apply, plan)" has no status in its pane header.
+    - Three old failed runs still read "<uuid>: claude exited 1…" (rows written before `a3fff22`; see item 50).
+    - **NFR #34 is not fixed live** (new row 34b): a fresh `deck-revise` run (`245cf53c`, frank's
+      `audit-deck-1790063881`, run row `completed`) left `Save the new revision` at `running`, and `Read the deck` has
+      no node at all. The `work-graph` partition has no `load` event and no `write:completed`, so the events never
+      reached the projection. Handed to the NFR loop (run persistence / pipeline bus are theirs).
+    **Metrics:** 22 `style=` outside tests, all the `--custom-prop` object form (the 23rd grep hit is a comment); bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 (the hits are comments). Includes every file changed
+    since `0031c1ed`.
+    **Open:** a `runId` GSI on `pipeline-runs` (retires the locator and the remaining Scans); the projection load
+    fence (≈ 60 ms, two partitions × META/query/META) is the next floor; NFR 34b; the two pane nits above.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
