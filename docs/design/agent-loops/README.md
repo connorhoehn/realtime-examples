@@ -1579,6 +1579,32 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+87. Pipeline hot lane loop pass, 2026-09-23 ~18:10–18:40 UTC (hourly; event-catalog + platform + gateway; Playwright's
+    own chromium; checkpoint `scratchpad/state/activity.md`). **NFR #130 — MQ-only mode no longer darkens checkpoints,
+    heartbeats, context patches and LLM token streams.** One lane list, in event-catalog 0.8.0 (`fe5efd6b`, tag
+    `event-catalog-v0.8.0`): `isPipelineMqLaneEvent` is platform-api's MQ relay filter (PA `6d56ada`, same behaviour,
+    `MAX_BODY_BYTES` now the catalog's `PIPELINE_MQ_MAX_BODY_BYTES`), `isPipelineHotLaneEvent` its complement plus
+    bodies over the MQ cap. The gateway (`26faecca`, EC pinned in root + `src/` package.json and locks) always runs its
+    Redis relay: `lane=all` as before with `PIPELINE_USE_REDIS_RELAY=true`, `lane=hot` in MQ-only mode. Relayed events
+    carry a non-enumerable local-delivery tag, so each replica sends them to its own sockets only while MQ copies keep
+    their scope (local with the dc fan-out, cluster without) — once per socket either way; the lanes are disjoint and
+    the bridge's id dedupe covers any overlap. Also: the caption relay no longer starts only in relay mode, and
+    shutdown now stops the pipeline relay (it stored a promise and checked for a function). Tests: EC 5, PA 6,
+    gateway `pipeline-hot-lane.test.ts` 5 (MQ-only ± fan-out on 2 replicas, over-cap body, relay mode unchanged, the
+    pre-fix gap); full gateway jest 3,899 pass, 2 fail in `event-catalog-contract.test.js` (31 vs 27 declarations,
+    fails on main before this change too). **Live** on probe pipeline `audit-hot-lane-llm` (trigger → `llm`
+    claude-haiku-4-5, streaming): relay mode, 1 pod — run `9cfa5002` 23 frames, 2 checkpoints, 11 tokens; MQ-only
+    (`PIPELINE_USE_REDIS_RELAY=false` override 18:25:27–~18:33), 1 pod, run `2bf8f664` started from the editor's Run
+    button — the browser socket got 2 `pipeline.run.checkpoint` and 21 `pipeline.llm.token`, every type once, and the
+    Live output drawer streamed "one, two, three…" (shots read: `l130/live-output-0..2.png`; loop 21 measured 11 of
+    13 frames in this mode, both checkpoints missing); MQ-only, 2 pods (`js4cn`/`stcnh`), run `28f65c5a` — each pod's
+    socket 35 frames, identical sets, 2 checkpoints, 22 tokens, 0 duplicates; relay mode, 2 pods, run `4817368b` —
+    34 each, identical, 0 duplicates. Restored: override removed (pod env `true` from the ConfigMap), replicas 2 → 1,
+    :18080 / :13001 200. Recorded steps: the first 1 → 2 scale at 18:30:58 was scaled back to 1 within 4 s by another
+    client (field manager `Go-http-client`); the retry at 18:31:20 held. Seen, not fixed: the editor's definition
+    storage calls platform without a bearer (it runs as `dev-user`), so a pipeline created with a person's token 404s
+    in the editor — the probe pipeline is `dev-user`'s; the Live output drawer puts a light text box on its dark panel.
+    NFR #131 renumbered from a second #130 (dispatch takeover, `f774df12`).
 86. Shared-viewer disclosure + paused-run loop pass, 2026-09-23 ~17:00–17:30 UTC (hourly; platform only; Playwright's
     own chromium; checkpoint `scratchpad/state/deck-loop.md`). **(1) NFR #125 — a run on a shared deck reaches the
     grant's audience** (platform-api `091bc0b`). Cause: `authorizeWorkGraph` → `selectedTargets` matched the grant's
