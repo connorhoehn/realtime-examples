@@ -32,6 +32,7 @@
 import { withSpan, injectTraceparent } from 'distributed-core';
 import type { AuditLog, AuditAction } from './audit-log';
 import type { ApprovalAuthzPredicate } from './approval-authz';
+import { PIPELINE_ALL_CHANNEL, mayObservePipelineFirehose, pipelineViewerChannel } from '../pipeline-bridge/pipeline-scope';
 
 // Phase 50 — real Prometheus counters per pipeline operation (replaces the
 // previous "synthetic / pre-registered but never incremented" state). Loaded
@@ -80,7 +81,8 @@ const { PipelineWsRouter } = require('@connorhoehn/realtime-modules/pipeline') a
  *
  * Channels:
  *   pipeline:run:{runId}  — all events for one run
- *   pipeline:all          — every pipeline event (observability)
+ *   pipeline:all          — every pipeline event (observers only); an ordinary
+ *                           client is given its viewer slice (NFR #138)
  *   pipeline:approvals    — approval.requested / approval.recorded only
  */
 class PipelineService {
@@ -268,9 +270,9 @@ class PipelineService {
     try {
       switch (action) {
         case 'subscribe':
-          return await this.router.handleSubscribe(clientId, data);
+          return await this.handleSubscribe(clientId, data);
         case 'unsubscribe':
-          return await this.router.handleUnsubscribe(clientId, data);
+          return await this.handleUnsubscribe(clientId, data);
         case 'cancel':
           return await this.handleCancel(clientId, data);
         case 'resolveApproval':
@@ -304,7 +306,49 @@ class PipelineService {
    * directly continue to work.
    */
   async handleSubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    if (data?.channel === PIPELINE_ALL_CHANNEL && !this._mayObserveAll(clientId)) {
+      return this._subscribeViewerScope(clientId);
+    }
     return this.router.handleSubscribe(clientId, data);
+  }
+
+  /**
+   * NFR #138: may this socket have the unfiltered firehose? Observer role or a
+   * verified admin (see pipeline-scope.ts). A router without client data —
+   * unit tests, a bare harness — keeps the old open behaviour.
+   */
+  _mayObserveAll(clientId: string): boolean {
+    if (!this.messageRouter || typeof this.messageRouter.getClientData !== 'function') return true;
+    try {
+      return mayObservePipelineFirehose(this.messageRouter.getClientData(clientId)?.userContext);
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * An ordinary client's `pipeline:all`: its own viewer channel, which carries
+   * the events of runs it started (the bridge sends them with
+   * `channel: 'pipeline:all'`). The ack names `pipeline:all` so clients that
+   * wait for it see what they asked for.
+   */
+  async _subscribeViewerScope(clientId: string): Promise<void> {
+    const userId = this._resolveUserId(clientId);
+    if (!userId) {
+      this.sendError(clientId, 'pipeline:all needs a signed-in user');
+      return;
+    }
+    const channel = pipelineViewerChannel(userId);
+    const ok = await this.messageRouter.subscribeToChannel(clientId, channel);
+    if (ok === false) return;
+    this.router.clientChannels.addSubscription(clientId, channel);
+    this.sendToClient(clientId, {
+      type: 'pipeline',
+      action: 'subscribed',
+      channel: PIPELINE_ALL_CHANNEL,
+      scope: 'viewer',
+      timestamp: new Date().toISOString(),
+    });
   }
 
   /**
@@ -312,6 +356,22 @@ class PipelineService {
    * Thin pass-through to the composed router.
    */
   async handleUnsubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    if (data?.channel === PIPELINE_ALL_CHANNEL) {
+      const userId = this._resolveUserId(clientId);
+      const viewer = userId ? pipelineViewerChannel(userId) : null;
+      if (viewer && this.router.clientChannels.get?.(clientId)?.has?.(viewer)) {
+        await this.messageRouter.unsubscribeFromChannel(clientId, viewer);
+        this.router.clientChannels.removeSubscription(clientId, viewer);
+        this.sendToClient(clientId, {
+          type: 'pipeline',
+          action: 'unsubscribed',
+          channel: PIPELINE_ALL_CHANNEL,
+          scope: 'viewer',
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+    }
     return this.router.handleUnsubscribe(clientId, data);
   }
 
@@ -929,7 +989,7 @@ class PipelineService {
     eventType: string,
     payload: any,
     envelope: any,
-    opts: { scope?: 'cluster' | 'local' } = {},
+    opts: { scope?: 'cluster' | 'local'; wireChannel?: string } = {},
   ): Promise<void> {
     if (!channel || !eventType) {
       this.logger.warn('[pipeline] emitEvent called with missing channel/eventType', { channel, eventType });
@@ -945,7 +1005,8 @@ class PipelineService {
       type: 'pipeline:event',
       eventType,
       payload,
-      channel,
+      // NFR #138: a viewer-channel copy says `pipeline:all`, what the client asked for.
+      channel: opts.wireChannel ?? channel,
       seq: envelope?.seq,
       sourceNodeId: envelope?.sourceNodeId,
       emittedAt: envelope?.emittedAt,

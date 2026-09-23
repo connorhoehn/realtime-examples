@@ -46,7 +46,7 @@ class NoopLogger {
  * `unsubscribeFromChannel`) PLUS the gateway-side `getClientData` used by
  * PipelineService._resolveUserId for Phase 52 audit actor resolution.
  */
-function makeMessageRouter(userMap = {}) {
+function makeMessageRouter(userMap = {}, observers = []) {
     const sent = [];
     return {
         sent,
@@ -57,6 +57,8 @@ function makeMessageRouter(userMap = {}) {
         subscribeToChannel: jest.fn(async () => {}),
         unsubscribeFromChannel: jest.fn(async () => {}),
         getClientData(clientId) {
+            // NFR #138: the raw `pipeline:all` firehose is for observers.
+            if (observers.includes(clientId)) return { clientId, userContext: { userId: clientId, roles: ['pipeline-observer'] } };
             const userId = userMap[clientId];
             if (!userId) return null;
             return { clientId, userContext: { userId } };
@@ -65,7 +67,7 @@ function makeMessageRouter(userMap = {}) {
 }
 
 function makeService(opts = {}) {
-    const messageRouter = opts.messageRouter || makeMessageRouter(opts.userMap);
+    const messageRouter = opts.messageRouter || makeMessageRouter(opts.userMap, opts.observers);
     const eventSource = opts.eventSource || new EventEmitter();
     const svc = new PipelineService(messageRouter, new NoopLogger(), null, {
         eventSource,
@@ -123,7 +125,7 @@ describe('PipelineService × PipelineWsRouter — subscribe routes through route
 
 describe('PipelineService × PipelineWsRouter — unsubscribe symmetry', () => {
     test('subscribe→unsubscribe clears tracker and sends both acks', async () => {
-        const { svc, messageRouter } = makeService();
+        const { svc, messageRouter } = makeService({ observers: ['c-1'] });
 
         await svc.handleAction('c-1', 'subscribe', { channel: 'pipeline:all' });
         await svc.handleAction('c-1', 'unsubscribe', { channel: 'pipeline:all' });
@@ -154,7 +156,7 @@ describe('PipelineService × PipelineWsRouter — unsubscribe symmetry', () => {
 
 describe('PipelineService × PipelineWsRouter — disconnect cleans router state', () => {
     test('handleDisconnect drains all tracked channels for the client', async () => {
-        const { svc, messageRouter } = makeService();
+        const { svc, messageRouter } = makeService({ observers: ['c-1'] });
 
         // Subscribe to three different channels
         await svc.handleAction('c-1', 'subscribe', { channel: 'pipeline:all' });

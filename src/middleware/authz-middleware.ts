@@ -1,6 +1,7 @@
 // middleware/authz-middleware.ts
 
 import { ErrorCodes } from '../utils/error-codes';
+import { pipelineChannelDenial } from '../pipeline-bridge/pipeline-scope';
 
 /**
  * Custom error class for authorization failures
@@ -125,6 +126,16 @@ function checkChannelPermission(
             throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, 'No permission for channel');
         }
         // Shadow: fall through and let the pre-F23 rules decide, exactly as before.
+    }
+
+    // NFR #138: the pipeline firehose and viewer channels, above the admin
+    // shortcut (under SKIP_AUTH every socket is an admin). Reached by a raw
+    // `subscribe` or a session restore; the pipeline service scopes its own.
+    const pipelineDenial = pipelineChannelDenial(userContext, channelId);
+    if (pipelineDenial) {
+        if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
+        if (logger) logger.warn('Authorization denied - pipeline channel', { userId: userContext.userId, channelId, reason: 'pipeline_scope' });
+        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, pipelineDenial);
     }
 
     // Public channels are accessible to all authenticated users. Below the org

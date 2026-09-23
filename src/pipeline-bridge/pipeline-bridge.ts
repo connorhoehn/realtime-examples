@@ -3,6 +3,7 @@ import { DEPRECATED_DUAL_EMIT_ALIASES as EC_DEPRECATED_DUAL_EMIT_ALIASES } from 
 import { trace, context, SpanStatusCode } from '@opentelemetry/api';
 import { RecentEventIds } from './event-dedupe';
 import { PIPELINE_LOCAL_DELIVERY } from '../pipeline-relay';
+import { RunOwnerIndex, pipelineViewerChannel, PIPELINE_ALL_CHANNEL } from './pipeline-scope';
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -33,7 +34,11 @@ const BRIDGE_TRACER = trace.getTracer('realtime-examples');
  *
  * Channel fan-out (see PIPELINES_PLAN.md §14.1):
  *   - `pipeline:run:{runId}`  — when payload.runId is present
- *   - `pipeline:all`          — every event (observability)
+ *   - `pipeline:all`          — every event (observers only, NFR #138)
+ *   - `pipeline:viewer:{userId}` — the events of runs that person started, sent
+ *                                with `channel: 'pipeline:all'` on the wire; an
+ *                                ordinary client's `pipeline:all` subscription
+ *                                lands here (see pipeline-scope.ts)
  *   - `pipeline:approvals`    — events whose type starts with `pipeline.approval.`
  *
  * Frame shape delivered to subscribers is produced by PipelineService.emitEvent
@@ -215,6 +220,8 @@ class PipelineBridge {
   _boundHandler: (evt: any) => void;
   _lastEventAt: number | null;
   _recentEventIds: RecentEventIds;
+  /** NFR #138: run id → who started it, for the viewer copy of each event. */
+  runOwners: RunOwnerIndex = new RunOwnerIndex();
   duplicatesDropped: number;
   /**
    * NFR #58: where this replica delivers a frame. 'cluster' (default) sends
@@ -424,7 +431,14 @@ class PipelineBridge {
       this._emit(`pipeline:run:${runId}`, eventType, safePayload, envelope, scope);
     }
 
-    this._emit('pipeline:all', eventType, safePayload, envelope, scope);
+    // Observers only (NFR #138); ordinary clients get the viewer copy below.
+    this._emit(PIPELINE_ALL_CHANNEL, eventType, safePayload, envelope, scope);
+
+    this.runOwners.observe(eventType, safePayload);
+    const owner = this.runOwners.ownerOf(safePayload);
+    if (owner) {
+      this._emit(pipelineViewerChannel(owner), eventType, safePayload, envelope, scope, PIPELINE_ALL_CHANNEL);
+    }
 
     if (eventType.startsWith('pipeline.approval.')) {
       this._emit('pipeline:approvals', eventType, safePayload, envelope, scope);
@@ -597,7 +611,7 @@ class PipelineBridge {
     );
   }
 
-  _emit(channel: string, eventType: string, payload: object, envelope?: any, scope: 'cluster' | 'local' = this.deliveryScope): void {
+  _emit(channel: string, eventType: string, payload: object, envelope?: any, scope: 'cluster' | 'local' = this.deliveryScope, wireChannel?: string): void {
     // Phase 51: wrap fan-out in a span so the active context (carried into
     // the WS frame via PipelineService.emitEvent → injectTraceparent) has a
     // meaningful traceparent value. When OTel is disabled this is a no-op
@@ -614,9 +628,12 @@ class PipelineBridge {
     try {
       context.with(ctx, () => {
         try {
+          const opts = wireChannel ? { wireChannel } : undefined;
           const maybePromise = scope === 'local'
-            ? this.pipelineService.emitEvent(channel, eventType, payload, envelope, { scope: 'local' })
-            : this.pipelineService.emitEvent(channel, eventType, payload, envelope);
+            ? this.pipelineService.emitEvent(channel, eventType, payload, envelope, { scope: 'local', ...opts })
+            : opts
+              ? this.pipelineService.emitEvent(channel, eventType, payload, envelope, opts)
+              : this.pipelineService.emitEvent(channel, eventType, payload, envelope);
           if (maybePromise && typeof maybePromise.catch === 'function') {
             maybePromise.catch((err: any) => {
               this.logger.error?.(
