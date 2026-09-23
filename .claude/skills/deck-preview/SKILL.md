@@ -80,7 +80,7 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    `POST /api/pipelines/deck-revise/runs/<runId>/breakpoint/<stepId>/resolve {action:'continue'}` → 204; stop it with
    `POST /api/pipelines/<runId>/cancel`; both reach the replica that holds the run; meanwhile the Active Now card and pane say why it waits — "Paused at <stepId>" for a breakpoint, "Needs approval" for an approval gate (the run row's `pause`, realtime-modules ≥ 0.92.0 `detail.pause`) — and "Running" again once resolved)
    (steps `load → propose → check → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
-   `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only).
+   `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only). Any revision written to the document (a `/deck` run, a revise, a save, an Undo) also sends `pipeline.deck.revise.revision-written {documentId, revisionId, slideCount}` on that channel (Redis + MQ); an open presentation page re-reads its list on it, so there is no need to reload a window to see the new version (NFR #15).
 3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, facts?, retried?, rebasedOnto?}`;
    `written:false` / `revisionId:null` means the answer changed nothing and nothing was saved. **The summary is
    verified, not the model's word** (platform `056153d`): the `check` step parses the countable parts of the
