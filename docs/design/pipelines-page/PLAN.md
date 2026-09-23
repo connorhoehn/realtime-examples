@@ -1,0 +1,469 @@
+# Pipelines page rebuild — plan (2026-09-23)
+
+Target: the mockup at
+`~/.codex/generated_images/01a0bcc7-6b6b-7843-9c8f-28fa8a5eba68/exec-49fb66a0-52dd-4b10-b6f7-67484ee9748f.png`.
+User's words: "build this newer version of the pipeline page. Dont hand roll ui. update the
+data model. bring in the chat panel at the bottom etc".
+
+Repos: `RE` = realtime-examples (this repo, gateway + `frontend/`), `PA` = platform-api,
+`UI` = ui-components (2.377.0 pinned, `d9854439`; working tree carries an uncommitted 2.378.0),
+`RM` = realtime-modules (0.87.0 pinned, `23ec5d77`). Line numbers are as of this morning.
+
+Read-only planning pass: no repo edits, no commits.
+
+## 0. What the page is today, in one paragraph
+
+`/pipelines` is the host's own fork of the library list (`RE frontend/src/components/pipelines/PipelinesPage.tsx`,
+1596 lines; the library's `UI src/components/pipelines/PipelinesPage.tsx` is an older card grid nobody routes
+to). It renders a `PageHeader` with five buttons (Metrics, Dead letters, All runs, Templates, + New Pipeline,
+`:1255-1283`), a toolbar of `SearchInput` + trigger/sort `DropdownMenu`s + status and last-run `FilterChip`
+groups (`:1318-1410`), and a flat `Table` with checkbox multi-select and a sticky bulk bar
+(`:1489-1502`, columns Name/Status/Last run/Trigger/Size/Edited). Rows come from one
+`GET /api/pipelines/defs` (`persistence/pipelineStorageRemote.ts:36,190`), which merges the user's
+DynamoDB definitions with the ten code-defined system pipelines (`PA src/routes/pipelineDefinitions.ts:133-166`,
+`PA src/pipeline/systemPipelines.ts:20-30`). Last-run health is assembled in the browser by probing
+`GET /api/pipelines/:id/runs` for at most 20 rows, 5 runs each, 60 s TTL
+(`hooks/usePipelineHealth.ts:43-49`) — the fan-out that once 429-stormed the read budget, now capped, so
+rows past 20 read "not measured". The sub-nav "All pipelines | Pending approvals | Runs" already exists
+(`RE frontend/src/components/AppLayout.tsx:454-465`, rendered through `AppShell subheader` at `:786`).
+There is no composer on the page; `/agent` only exists as a chat command.
+
+## 1. Gap table
+
+| Mockup element | Exists today | Gap | Layer |
+| --- | --- | --- | --- |
+| Top app nav (Previews/Social/Documents/Pipelines/Media, Connected, Call/Transcribe, theme, Sign Out) | `AppLayout.tsx` → `AppShell`/`TopNav` | none | — |
+| Sub-nav "All pipelines · Pending approvals · Runs" with approvals badge | `AppLayout.tsx:454-465` (`pipelineNavItems`), `:786` `subheader={<NavTabs …>}` | none | — |
+| Title "Pipelines" + count chip "12" | `PageHeader` has a `badge` slot (`UI shared/PageHeader.tsx:16-26`); host passes a `description` sentence instead (`PipelinesPage.tsx:1256-1258`) | pass `badge={<Chip>{visibleCount}</Chip>}`, drop the sentence | host |
+| Right: "…" menu, "Templates", "Start from blank" | five buttons (`:1262-1281`); `DropdownMenu` exists (`UI shared/DropdownMenu.tsx:59`) | Metrics / Dead letters / All runs / Import JSON move into "…"; "+ New Pipeline" → "Start from blank" (same `NewPipelineModal`, `:265`) | host |
+| Toolbar: search "Search pipelines…" | `SearchInput` (`:1338-1343`) | placeholder text only | host |
+| Toolbar: "Filter" button with popover | status + health `FilterChip` groups inline (`:1379-1410`), trigger filter as a `DropdownMenu` (`:1350`) | a `FilterPopover` (button + `InlineMenu` holding the existing chip groups); URL state `?status=`/`?health=` kept | ui-components (primitive), host (wiring) |
+| Toolbar: "Group: Work type ▾" | nothing; `Select` exists (`UI forms/Select.tsx:43`) | a `groupBy` URL param (`worktype` default, `status`, `kind`, `none`) | host + data model |
+| Group header: caret, folder mark, name, count, collapsible | `TreeView` has carets + dir rows (`UI shared/TreeView.tsx:43-100`), `FileKindMark kind="folder"` (`:17`), `Chip` | no two-line, pill-bearing row primitive; `TreeView` is a one-line, DnD-capable tree | ui-components: new `GroupedList` |
+| Row: kind icon (document, presentation, diagram, sparkle, flask, mic, phone) | `FileKindMark` kinds `page · presentation · recording · transcript · diagram · folder` (`:17`); host rows carry an emoji `icon` (`PipelinesPage.tsx:229`) | add `agent`, `experiment`, `call`, `conversation`, `media`, `workflow` marks; a `kind` field on the definition | ui-components + platform data model |
+| Row: status pill (green "Published", orange "1 of 5 failed · 29m ago", red "Failed · 10h ago", gray "Draft") | `StatusPill` state/label/icon (`UI shared/StatusPill.tsx:24-32`); health verdict computed client-side by `usePipelineHealth` | a `meta` slot on `StatusPill` ("· 29m ago"); a server-side last-run rollup so every row has one, not 20 | ui-components + platform data model |
+| Row second line: description or step route "/doc → Read → Plan → Approval → Suggestions" | `description` exists on the type (`RE frontend/src/types/pipeline.ts:1095`), never rendered in the list; node labels exist (`data.label`); `canvas/topologicalNodeOrder.ts` orders nodes | a `route` summary (ordered short step labels) derived from the graph; rule: show `route` when the row is current/hovered or has no description, else `description` | platform (derive) + host |
+| Row actions: hover "▶ Open", "View run" link on a failed row, "⋯" menu | `PipelineCard.tsx` row has Open/Run/Publish buttons and a menu (`:119-121`) | hover-reveal trailing actions + `rowMenu` sections; "View run" needs `rollup.lastRunId` | ui-components (`GroupedList` trailing slot) + host |
+| Current row highlight | none (selection is checkbox-based) | `current` row id (last opened / just created), tinted background | ui-components + host |
+| Docked composer card: "✦ Agent ▾" + "⌥2", context chip right, instruction, attach/+/"/ commands", "Draft only ▾", "Create draft →" | `FloatingComposerDock` (`UI doc-editor/FloatingComposerDock.tsx:39-56`) + `RichChatComposer` `modeControl` (`UI social/RichChatComposer.tsx:404`), `sendOptions` (`:385,2385-2406`); the **uncommitted UI 2.378.0** adds `modeControl="menu"` (the `✦ Agent ▾` + `⌥n` chip, references chip on the right, `/ commands` hint) and the card look; host examples `RE frontend/src/components/doc-editor/DocumentComposerDock.tsx` (in flight) | a `PipelinesComposerDock` in the host; depends on 2.378.0 landing | host (after UI 2.378.0) |
+| "Create draft" → a draft pipeline appears in the list | `/agent` is a chat command only: `PA src/chat/agentLoopPlanner.ts:226,298,702` (parse → plan → `buildAgentLoopDefinition`), `agentLoopRunner.ts:200` runs it through the chat command path and never persists a definition; `routes/agentLoops.ts` has no `POST /` | `POST /api/pipelines/defs/generate` that plans and **stores a draft definition** (optionally publishes + runs) | platform + realtime-modules (request helper) + host |
+| Group counts, "12" total | client-side | derived from the filtered list; no server change | host |
+| Light + dark parity | tokens exist; the dark composer/backdrop fixes are the other agent's 2.378.0 | verify at 1640×960 both themes | verification |
+
+## 2. Data model
+
+### 2.1 Definition metadata (stored on the definition JSON)
+
+`PA` stores definitions opaquely (`definitions-repository.ts:43-53`: `{ id, [key]: unknown }` inside
+`{ userId, pipelineId, definition, updatedAt }`, table `pipeline-definitions`, PK `userId`, SK `pipelineId`),
+so new fields are additive with no table change. The host type is `RE frontend/src/types/pipeline.ts:1092-1118`.
+
+```ts
+// shared vocabulary — one source, see 2.5
+export type WorkType = 'documents' | 'agents' | 'conversations' | 'other';
+export const WORK_TYPE_LABEL: Record<WorkType, string> = {
+  documents: 'Documents & presentations',
+  agents: 'Agents & experiments',
+  conversations: 'Conversations & media',
+  other: 'Other',
+};
+export const WORK_TYPE_ORDER: WorkType[] = ['documents', 'agents', 'conversations', 'other'];
+// group header mark is always FileKindMark kind="folder" (the mockup)
+
+export type PipelineKind =
+  | 'document' | 'presentation' | 'diagram'          // → workType documents
+  | 'agent' | 'experiment'                           // → agents
+  | 'recording' | 'call' | 'conversation' | 'media'  // → conversations
+  | 'workflow';                                      // → other
+export const KIND_MARK: Record<PipelineKind, FileKind> = {
+  document: 'page', presentation: 'presentation', diagram: 'diagram',
+  agent: 'agent', experiment: 'experiment',
+  recording: 'recording', call: 'call', conversation: 'conversation', media: 'media',
+  workflow: 'workflow',
+};
+export const KIND_WORK_TYPE: Record<PipelineKind, WorkType> = { /* as the comments above */ };
+
+interface PipelineDefinition {
+  // existing: id, name, description?, tags?, icon?, version, status, publishedVersion?,
+  //           triggerBinding?, nodes, edges, createdAt, updatedAt, createdBy
+  workType?: WorkType;        // group; inferred when absent (2.3)
+  kind?: PipelineKind;        // row mark; inferred when absent
+  route?: string[];           // explicit short step labels; system pipelines set it, users may
+  origin?: {                  // where the definition came from
+    kind: 'system' | 'template' | 'agent' | 'blank' | 'import';
+    templateId?: string;
+    instruction?: string;     // the /agent text, verbatim (≤ 4000 chars, MAX_INSTRUCTION_CHARS)
+    plannerSource?: 'model' | 'fallback';
+    plannedAt?: string;
+  };
+}
+```
+
+`status` stays `'draft' | 'published' | 'archived'` (`types/pipeline.ts:1090`). System pipelines are
+`published` (`PA src/documents/documentAgentPipeline.ts:165,204,230`, `chat/agentLoopPlanner.ts:833`);
+the list route also marks them `readOnly: true` when no stored override exists (today the UI cannot tell
+a seed from a saved copy).
+
+**Route summary** is derived, not a second copy of the graph: `routeSummary(def)` walks nodes from the
+trigger in topological order (`RE frontend/src/components/pipelines/canvas/topologicalNodeOrder.ts` has the
+algorithm; port a tiny pure version to `PA src/pipeline/definition-metadata.ts`), takes
+`data.shortLabel ?? data.label`, shortens the trigger to its command form ("/doc command" → "/doc"),
+maps approval nodes to "Approval", caps at 6 entries with "… +N". System builders set `route` explicitly
+so the mockup's "/doc → Read → Plan → Approval → Suggestions" is exact, not a heuristic.
+
+### 2.2 Last-run rollup (derived read model, its own row)
+
+Not on the definition row: definition writes carry an optimistic lock (`pipelineDefinitions.ts:230-245`)
+and belong to one user, while runs of a system pipeline are triggered by everyone. A run finishing must
+not bump a definition's `version` or fight an editor's save.
+
+New table `pipeline-run-rollups` (PK `pipelineId`), provisioned beside `pipeline-runs` in
+`PA src/lib/dynamo-setup.ts`; repository `PA src/repositories/PipelineRunRollupRepository.ts`:
+
+```ts
+interface PipelineRunRollup {
+  pipelineId: string;
+  lastRunId: string;
+  lastRunAt: string;            // startedAt of the newest run
+  lastRunStatus: RunItemStatus; // running | awaiting_approval | completed | failed | cancelled | interrupted | rejected | stuck
+  recent: Array<{ runId: string; status: RunItemStatus; startedAt: string; completedAt?: string }>; // newest first, ≤ 5
+  failedOfRecent: number;       // recent.filter(failed|interrupted|stuck).length
+  runningCount: number;         // recent rows still running / awaiting approval
+  updatedAt: string;            // the event time that produced this row
+}
+```
+
+The pill reads from it: `failedOfRecent > 0 && lastRunStatus !== 'failed'` → warning "1 of 5 failed · 29m ago";
+`lastRunStatus === 'failed'` → error "Failed · 10h ago"; `running`/`awaiting_approval` → info; otherwise the
+definition status ("Published"/"Draft"). Time is `formatTime.ts` relative.
+
+**Kept fresh by events, not polling.** A new subscriber `PA src/pipeline/run-rollup-subscriber.ts`,
+registered in `bootstrap.ts` next to `executor-audit-subscriber.ts`, listens to the executor's run
+lifecycle events (`pipeline:run:started|completed|failed|cancelled` — the same source the durable catalog
+entries `pipeline.run.started/completed/failed` come from, `PA src/lib/event-catalog.ts:387-424`) plus the
+orphan/stuck transitions (`interrupted`, `stuck`) and applies them with a **conditional write**:
+read → merge by `runId` (dedupe, at-least-once safe) → `PutItem` with `ConditionExpression: attribute_not_exists(pipelineId) OR updatedAt <= :at`.
+A late duplicate or an older event cannot regress the row. This deliberately avoids editing
+`runPersistence.ts` (see §4: the NFR agent is in that projection code).
+
+The browser keeps its copy fresh from the events it already receives: the gateway fans every run event
+out on `pipeline:all` (`RE src/pipeline-bridge/pipeline-bridge.ts:34-35,419-422`; MQ and Redis copies deduped
+by id in `pipeline-bridge/event-dedupe.ts`), and the host already subscribes there
+(`components/pipelines/context/WebSocketEventAdapter.ts:71-106`). The catalog hook (§2.5) applies the same
+merge rule to `rollup` client-side; no refetch, no timer. A reconnect triggers one `refresh()`.
+
+**Read path.** `GET /api/pipelines/defs?include=rollup` → one `BatchGetItem` over the returned ids
+(≤ 100 per call; chunk) → each entry gains `rollup: PipelineRunRollup | null`. Cost: 1 query + ⌈n/100⌉
+batch gets per page load, versus today's up-to-20 run-list GETs.
+
+**Backfill on read, non-destructive.** A definition with no rollup row: the list route computes one
+from `PipelineRunRepository.listByPipeline(id, { limit: 5 })` (`:409`) for at most 10 missing ids per
+request (oldest-updated first), writes it with the same conditional put, and returns it; the rest come
+back `null` and heal on the next request. No migration job; nothing is rewritten. Definitions with no
+runs get a sentinel row `{ recent: [], lastRunId: '' }` so the probe is not repeated every load.
+`workType`/`kind`/`route` are backfilled the same way in the response (`decorateDefinition`) and only
+persisted when the user next saves (the editor round-trips the whole definition) — existing rows are never
+written by a read.
+
+**Two platform replicas.** A run executes on the replica that took the POST (NFR §13,
+`docs/design/nfr/active-now-and-decks.md:380`); its lifecycle events fire there, so that replica writes the
+rollup. The leader's orphan scan may finalise a run on the other replica; the conditional put orders the two
+by event time, and `runId` dedupe makes a replayed durable outbox delivery a no-op. Reads go to DynamoDB, so
+either replica answers the same list. The definitions cache invalidation (`definitions-invalidator.ts`,
+Redis channel `platform-api:pipeline-definitions:invalidate` + 60 s tick) already covers cross-replica
+definition changes for webhooks/schedules; the list route reads the repository directly and needs nothing.
+Known pre-existing hole, out of scope but flagged: `GET /api/pipelines/approvals` reads the bridge's
+in-memory `getPendingApprovals()` (`PA src/routes/pipelineTriggers.ts:877-897`), so its answer depends on which
+replica answers; the sub-nav badge is therefore replica-local today.
+
+### 2.3 Inference for legacy definitions (`PA src/pipeline/definition-metadata.ts`, pure, unit-tested)
+
+- `kind`: explicit field wins; else by node types (`document.*`/`deck.*` → document/presentation,
+  `diagram` → diagram, `agent`/devbox kinds → agent, `recording`/`transcribe`/`captions` → recording,
+  `call` → call, `chat:read-history`+summarise → conversation, `media`/`image` → media); else `workflow`.
+- `workType`: explicit wins; else `KIND_WORK_TYPE[kind]`.
+- `route`: explicit wins; else `routeSummary(def)`.
+- System builders get explicit values (§3, WS-B) and `systemPipelineLint.ts` requires `workType`,
+  `kind`, `route` the way it requires retries and approvers today.
+
+### 2.4 "Create draft" / "Create and run" (the `/agent` planner on the page)
+
+New `POST /api/pipelines/defs/generate` in `PA src/routes/pipelineDefinitions.ts` (auth as every defs route):
+
+```
+body   { instruction: string, hints?: string[], model?: string, contextBudgetTokens?: number,
+         action: 'draft' | 'draft-and-run', context?: { scope: 'all-pipelines' | 'pipeline', pipelineId?: string } }
+200    { pipeline: PipelineDefinition, runId?: string, planner: { source: 'model' | 'fallback', steps: number } }
+422    { error: 'invalid_instruction' | 'planner_failed', detail }
+```
+
+Flow: `parseAgentLoopCommand(instruction, extra)` (`agentLoopPlanner.ts:226`, so `[200k]`/`--model` in the
+text mean the same thing as in chat) → `planAgentLoop` (`:298`) → `buildAgentLoopDefinition(plan, request)`
+(`:702`) → stamp `{ id: 'agent-<slug>-<6 chars>', name: plan.title ?? first 6 words, description: instruction,
+workType: 'agents', kind: 'agent', status: 'draft', version: 1, origin: { kind: 'agent', instruction,
+plannerSource, plannedAt }, createdBy: userId, createdAt, updatedAt }` → `definitionsRepo.put(userId, def)` →
+`publishInvalidate('generate')` → respond. `draft-and-run` additionally sets `status: 'published'`,
+`publishedVersion: 1`, and triggers a run through the existing trigger path (the code behind
+`POST /api/pipelines/:id/runs`, `pipelineTriggers.ts`) and returns `runId`.
+
+The planner is one model call (5–20 s on the CLI-backed client): the response is synchronous but the page
+shows the composer's pending state (`TaskStrip` above the composer) and the row appears as `current`
+on success. A `fallback` plan (planner down → single step) is still a draft, and the row's second line
+says "Planned without the model" via `origin.plannerSource` so it is never hidden (the existing rule).
+
+Risk to verify in WS-B before exposing "Create and run": the generated nodes are the loop's devbox step
+kinds (`LOOP_STEP_KINDS`), which today run with `extra.agentLoop` context supplied by the chat command
+path (`agentLoopRunner.ts:210-214`). If a `/runs` trigger of the stored definition does not carry that
+context, WS-B either passes it in the trigger body or ships "Draft only" first and keeps "Create and run"
+disabled with the reason in the send-option menu.
+
+### 2.5 Where the shared types live
+
+- `RM src/client/pipelines/catalog.ts` (new): `WorkType`, `PipelineKind`, labels, order, `KIND_MARK`,
+  `PipelineRunRollup`, `PipelineCatalogEntry` (= definition + `rollup` + `readOnly`), and
+  `usePipelineCatalog()` — fetch `?include=rollup`, subscribe `pipeline:all` over the gateway socket, merge
+  rollups on run events, expose `{ entries, groups(groupBy), loading, error, refresh }`; plus
+  `generatePipelineDraft(input)` (request helper, same shape as `requestPipelineRun`).
+- `PA` mirrors the enum in `definition-metadata.ts` with a contract test that pins the values (platform-api
+  does not consume the client bundle). Host `types/pipeline.ts` and `types/pipeline-contracts.ts` re-export
+  from `RM`.
+
+## 3. Workstreams
+
+Run A and B first, in parallel. C needs A's kinds only as strings (no build dependency) and can start
+with B. D waits for A + B + C releases. E waits for D and for UI 2.378.0. F last. Each stream owns its
+files outright; nobody edits another stream's file, and every commit stages by path.
+
+### WS-A — Library foundation (`UI`) · no dependencies
+
+Goal: every visual in the mockup exists as a ui-components primitive or composite, in light and dark,
+with stories and tests, released as **2.379.0** (after the other agent's 2.378.0; see §4).
+
+Add first, in this order:
+1. `src/components/shared/FileKindMark.tsx` — kinds `agent` (sparkle), `experiment` (flask), `call` (phone),
+   `conversation` (chat bubble), `media` (image), `workflow` (branch); same three sizes.
+2. `src/components/shared/StatusPill.tsx` — `meta?: string` rendered "· 29m ago" in tertiary; `state: 'neutral'`
+   if not already present (gray dot, "Draft").
+3. `src/components/shared/GroupedList.tsx` (+ `GroupedList.stories.tsx`, `__tests__/GroupedList.test.tsx`) —
+   `groups: [{ id, title, count, icon?, defaultOpen }]`, `rows: [{ id, groupId, icon, title, pill?, subline,
+   hoverSubline?, trailing?, current?, disabled? }]`, `rowMenu(row) → DropdownMenuSection[]` (the
+   `TreeView.tsx:98` pattern), `onOpenRow`, `onToggleGroup`, `storageKey` for collapsed state, roving
+   `role="listbox"`-free semantics (`<ul>` of `<li>` with buttons; groups are `<section>` +
+   `<button aria-expanded>`), hover/focus-revealed `trailing` slot, `current` tint, keyboard: arrows move,
+   Enter opens, `Left/Right` collapse/expand group, `⌘/Ctrl+K`-free. No DnD (that stays `TreeView`).
+4. `src/components/shared/FilterPopover.tsx` — a `Button` ("Filter", funnel icon, count badge when active)
+   opening an `InlineMenu` whose body is caller-provided (`FilterChip` groups); `activeCount` prop.
+5. `src/components/pipelines/list/PipelinesListView.tsx` (presentational, no fetching) — composes
+   `PageHeader` (badge = count `Chip`, actions = "…" `DropdownMenu` + Templates + Start from blank),
+   `Toolbar` (`SearchInput`, `FilterPopover`, `Select` "Group: …"), `GroupedList`, `EmptyState`, `Banner`
+   for load errors, and a `footer` slot for the dock. Props are data + callbacks; export the row/group
+   mapping helpers (`toGroupedRows(entries, groupBy)`) so the host and tests share them.
+6. Barrels: `src/components/shared/index.ts`, `src/components/pipelines/index.ts` (the `./pipelines` subpath).
+
+Do not touch: `RichChatComposer.tsx`, `FloatingComposerDock.tsx`, `ComposerReferences.tsx`, `styles.css`,
+`RippleGridBackground.tsx`, `EditorShell.tsx` (all in the other agent's working tree).
+
+Acceptance: stories render both themes; unit tests for keyboard and menu; `npm run build` from a **clean**
+tree at the released HEAD (never from the dirty shared checkout — a dirty build ships the other agent's
+unreleased composer in `dist/`); commit `src/` + `dist/` + `CHANGELOG.md` entry under `## [2.379.0]`;
+the host's four-step pin ritual (repo `CLAUDE.md`) verified by `shasum` of `dist/pipelines.js`.
+
+Owned files: the six above plus their stories/tests, `CHANGELOG.md` (own section only), `package.json`
+version, `dist/**` at release.
+
+### WS-B — Platform data model (`PA`) · no dependencies (runs beside WS-A)
+
+Goal: the list endpoint returns everything the page needs in one call, the rollup is event-driven, and
+`/generate` stores a draft.
+
+Files:
+- new `src/pipeline/definition-metadata.ts` (§2.1/2.3 enums, inference, `routeSummary`, `decorateDefinition`) +
+  `src/pipeline/__tests__/definition-metadata.test.ts`.
+- new `src/repositories/PipelineRunRollupRepository.ts` (+ test); `src/lib/dynamo-setup.ts` (the
+  `pipeline-run-rollups` table, PK `pipelineId`, on-demand); `DDB_TABLE_PREFIX` respected via `tableName()`.
+- new `src/pipeline/run-rollup-subscriber.ts` (+ test) registered in `src/pipeline/bootstrap.ts` next to
+  the audit subscriber — **one import + one registration line in bootstrap.ts, nothing else there**.
+- `src/routes/pipelineDefinitions.ts`: list `?include=rollup` + decoration + `readOnly`; `POST /generate`;
+  `GET /:id` decoration. Tests in `src/routes/__tests__/pipelineDefinitions.list.test.ts`,
+  `pipelineDefinitions.generate.test.ts`.
+- system builders gain `workType`/`kind`/`route`: `src/documents/documentAgentPipeline.ts` (`:162-230`),
+  `src/documents/conversationSummarizePipeline.ts`, `src/documents/diagramGeneratePipeline.ts`,
+  `src/recordings/recordingPipelines.ts`, `src/recordings/liveCaptions.ts`, `src/media/mediaCatalogPipeline.ts`,
+  `src/deck/deckReviseDefinition.ts`, `src/chat/agentLoopPlanner.ts:826-835` (the `chat-agent-loop` entry;
+  touch only that object literal); `src/pipeline/systemPipelineLint.ts` requires the three fields.
+- `src/pipeline/http/contracts.ts` (response types) if that is where the wire types live; else the route file.
+
+Acceptance (curl against Tilt, as `?as=connor`):
+`GET /api/pipelines/defs?include=rollup` returns 11 system + user rows each with `workType`, `kind`,
+`route`, `rollup|null`, `readOnly`; trigger a `deck-revise` run → within one event the rollup's
+`lastRunStatus` moves `running → completed` with no request from the browser; replay the same completed
+event twice → row unchanged (`updatedAt` equal); `POST /generate {action:'draft'}` → 200 with a definition
+whose `status==='draft'`, `origin.kind==='agent'`, and it appears in the next list; `npm test` green;
+`assertSystemPipelinesLint` names any builder missing the new fields at boot.
+
+Caution: every `PA/src` edit restarts the pod under Tilt `live_update` and kills in-flight runs
+(memory: tilt-forward-wedge). Batch edits; announce before saving while someone is measuring a run.
+
+Owned files: the list above. Not owned: `runPersistence.ts`, `work-graph/**`, `routes/work-graph.ts`,
+`WorkGraphRepository.ts` (NFR agent), `agentLoopRunner.ts`, `routes/agentLoops.ts`.
+
+### WS-C — Shared types + catalog hook (`RM`) · starts with WS-B (needs only the field names from §2)
+
+Goal: the host page reads pipelines through a realtime-modules hook, as the frontend rule requires, and the
+enum has one home.
+
+Files: new `src/client/pipelines/catalog.ts` (types, labels, `KIND_MARK`, merge rule for rollup events),
+new `src/client/pipelines/usePipelineCatalog.ts` (+ `__tests__`), `src/client/pipelines/index.ts`,
+`src/client/index.ts`, `CHANGELOG.md`, `package.json` → **0.88.0**. The transport is the same seam
+`usePipelineRunStatus` uses (`transport` option: fetch + gateway socket send/receive), so the host passes
+its `useWebSocket` handle; the hook sends `{ service: 'pipeline', action: 'subscribe', channel: 'pipeline:all' }`
+and applies `pipeline:run:*` frames.
+
+Acceptance: unit tests for the merge rule (older event ignored, duplicate runId ignored, `recent` capped at
+5, `failedOfRecent` recomputed), `groups()` ordering and counts, reconnect → one refresh. Release commit with
+`dist/` (same trap as ui-components: `prepare` does not rebuild for consumers).
+
+Owned files: only the ones named. Not owned: `useAgentLoopRun.ts`, `usePipelineRunStatus.ts`, work-graph hooks.
+
+### WS-D — Host wiring (`RE frontend/`) · depends on WS-A 2.379.0, WS-B, WS-C 0.88.0
+
+Goal: `/pipelines` is `PipelinesListView` fed by `usePipelineCatalog`, grouped by work type, with the
+mockup's header, toolbar, rows and menus; the old table, checkboxes, bulk bar and client-side health probe
+are gone from this page.
+
+Files:
+- `src/components/pipelines/PipelinesPage.tsx` — rewrite (≈ 300 lines): URL state `?q`, `?group`,
+  `?status`, `?health`, `?trigger` (keep `parseStatusParam`/`parseHealthParam` exports; other files import
+  them — check `grep -rn "from './PipelinesPage'"` first); header "…" menu (Metrics, Dead letters, All runs,
+  Import JSON); Templates → `TemplatesModal`; Start from blank → `NewPipelineModal` (moved to its own file
+  `NewPipelineModal.tsx`); row menu: Open, Run (disabled on draft with reason), Publish (draft), Duplicate,
+  Export JSON, Archive/Unarchive, Delete (confirm); hover "▶ Open"; "View run" → `/pipelines/:id/runs/:lastRunId`;
+  `current` = `?current=<id>` or the row just created; a `footer` prop slot for WS-E.
+- `src/components/pipelines/hooks/usePipelineHealth.ts`, `PipelineCard.tsx`, `BulkActionBar` (inline in the
+  page) — delete once nothing imports them (`PipelineCard.tsx`'s header says it is on a fork-check allowlist;
+  update that list in the same commit if the script exists).
+- `src/components/pipelines/persistence/pipelineStorageRemote.ts` — `listPipelinesFull({ includeRollup })`
+  passes `?include=rollup`; keep the localStorage cache path (`isRateLimited`) working with the extra fields.
+- `src/components/pipelines/persistence/normaliseDefinition.ts:56-71` — client-side fallback for `workType`/
+  `kind`/`route` on definitions that arrived from the local cache or an import (same inference, imported
+  from `RM`), so an offline list still groups.
+- `src/types/pipeline.ts:1092-1118` — add the optional fields (re-exported types from `RM`);
+  `src/types/pipeline-contracts.ts` — the list/generate response types.
+- `src/components/pipelines/__tests__/PipelinesPage.grouping.test.tsx` (new), update the existing page tests.
+- `frontend/e2e/pipelines-list.spec.ts` (new): groups and counts match the API; the pill text of the row
+  for a pipeline with a just-failed run reads "Failed · <rel>"; a `pipeline:run:completed` frame injected on
+  the socket flips a pill without a network request (assert on `page.on('request')`).
+
+Rules: no `style={{}}`, no bare divs with layout classes beyond what `PipelinesListView` exposes; typecheck
+with `npm run typecheck` (never `tsc --noEmit`); after `npm install`, `grep` both pins and `shasum` the
+library bundles.
+
+Owned files: the above. Not owned: `AppLayout.tsx` (sub-nav already right), `doc-editor/**`,
+`workGraphFullPage.css`, `package.json`/lock (pin bumps are one-line commits made by whoever lands a
+release, coordinated in the channel — see §4).
+
+### WS-E — Composer actions (`RE frontend/`) · depends on WS-D's footer slot, WS-B `/generate`, UI ≥ 2.378.0
+
+Goal: the docked agent composer at the bottom of the list, exactly the mockup's card, creating drafts
+or draft-and-run.
+
+Files:
+- new `src/components/pipelines/PipelinesComposerDock.tsx` — `FloatingComposerDock` (pinned placement via
+  `ComposerDockPlacementContext` as the page's last row, the 2.378.0 card look) holding `RichChatComposer`
+  `modeControl="menu"`, mode fixed to Agent (Chat and Terminal present in the menu but off, with the reason
+  "Pipelines have no conversation" / "No running loop on this page"), `⌥2` chip, references chip on the
+  right = "All pipelines" (or the current row's name when one is current — the `context` field of
+  `/generate`), placeholder "Describe a pipeline…", slash commands `/agent`, `/template <name>`, `/blank`
+  (a `/template` opens `TemplatesModal` filtered; `/blank` opens the new-pipeline modal), `sendOptions`
+  `[{ id: 'draft', label: 'Draft only' }, { id: 'draft-and-run', label: 'Create and run' }]` with the
+  primary button reading "Create draft →" / "Create and run →"; a `TaskStrip` above it while the planner
+  runs ("Planning… 8 s"), and the result line ("Draft created · 4 steps · Open") on success.
+- new `src/components/pipelines/hooks/useGeneratePipelineDraft.ts` — thin wrapper over `RM`'s
+  `generatePipelineDraft` + toast + `catalog.refresh()`/optimistic insert; on `draft-and-run` hands the
+  `runId` to `usePipelineRunStatus` for the strip.
+- `PipelinesPage.tsx`: one line — `footer={<PipelinesComposerDock … />}` (WS-D leaves the slot; WS-E adds the
+  import and the line after WS-D's commit).
+- tests: `__tests__/PipelinesComposerDock.test.tsx` (send options, disabled modes' reasons, Enter submits
+  the selected option, nothing is sent while planning); e2e `pipelines-composer.spec.ts` — type the
+  mockup sentence, "Draft only" → a new highlighted row in "Agents & experiments" with pill "Draft",
+  DynamoDB row has `origin.kind==='agent'`.
+
+Owned files: the two new files, the tests, and one line in `PipelinesPage.tsx`. Not owned:
+`DocumentComposerDock.tsx`, `PresentationComposerDock.tsx` (in flight; read them for the pattern only).
+
+### WS-F — Visual verification and seed · depends on everything above
+
+Goal: proof at 1640×960, light and dark, against the mockup; plus the data checks.
+
+- new `scripts/seed-pipelines-scenario.mjs` (or a `--variant pipelines` on
+  `scripts/seed-active-now-scenario.mjs` if its author agrees): produces the mockup's twelve rows against
+  the running stack — the eleven system pipelines already exist; create the user draft "ZZ scratch live
+  output test" (`kind: 'experiment'`), trigger five `deck-revise` runs with one failed (≈ 29 min ago via a
+  forced failure), one failed `chat-agent-loop` run (≈ 10 h ago), idempotent by name.
+- Add a `pipelines-list` (and `pipelines-composer`, focused) surface to `scripts/dev/visual-audit.mjs`
+  **once that script is committed** (it is untracked and being built by another agent today); until then a
+  standalone `frontend/e2e/pipelines-visual.spec.ts` that sets `viewport 1640×960`, runs light then dark
+  (`data-theme` on `<html>`, the way the app's theme toggle sets it), screenshots the page, the composer with
+  the mockup sentence typed (never sent), one row hovered (Open visible), one "⋯" menu open, and the Group
+  select open. Output beside the mockup in a contact sheet; a reviewer checks: group order and counts
+  (5/2/5), pill colours per state, second lines, the card's margin and radius, no horizontal scroll, no
+  console errors.
+- Data checks recorded in the report: list call count on load (exactly one defs request), pill flips on an
+  injected run event without a request, `generate` round-trip time, the DynamoDB rollup row after a run.
+- Update `docs/design/pipelines-page/README.md` with the shipped SHAs and the screenshots' paths (WS-F's
+  only doc write).
+
+Owned files: the seed script, the visual spec, the README. Not owned: `scripts/dev/visual-audit.mjs` until
+it lands, then only the surface entries.
+
+### Dependency summary
+
+```
+WS-A (UI 2.379.0)  ──┐
+WS-B (PA)          ──┼──► WS-D (host list) ──► WS-E (composer) ──► WS-F (visual + seed)
+WS-C (RM 0.88.0)   ──┘                          ▲
+                              UI 2.378.0 (other agent's composer card) ─┘
+```
+
+Parallel from minute one: A, B, C. D starts when all three are released and pinned. E starts when D's
+footer slot exists and the frontend pins UI ≥ 2.378.0. F after E.
+
+## 4. Risks and conflicts with in-flight work
+
+1. **The docked-composer agent (UI working tree, uncommitted 2.378.0).** `git status` in `UI` shows
+   `RichChatComposer.tsx` (+88/−…), `FloatingComposerDock.tsx`, `ComposerReferences.tsx`, `styles.css`,
+   `shared/index.ts`, `RippleGridBackground.tsx`, `CHANGELOG.md`, and deleted/rebuilt `dist/*` chunks. Its
+   changelog text is the mockup's composer ("the docked composer is a card, not a row";
+   `modeControl="menu"` with `✦ Agent ▾`, `⌥n` chip, references on the right, `/ commands` hint). WS-E is
+   built on it; WS-A must not edit those files and must not build `dist/` from that tree. WS-A's changelog
+   entry goes under its own version heading after theirs is committed. Host side, the same agent has
+   uncommitted `frontend/src/components/doc-editor/DocumentComposerDock.tsx`, `PresentationComposerDock.tsx`,
+   `package.json`/`package-lock.json` (a pin bump) and `docs/design/documents-editor-handoff/REVIEW.md`.
+   Nobody else touches those; pin bumps for 2.379.0 / 0.88.0 are made after theirs lands, as one-line
+   commits, and the SHA is re-checked after `npm install`.
+2. **The backdrop-fill agent.** Latest host commit `7ef6d0b8` (work-graph activity backdrop, UI 2.377.0
+   pin) and the uncommitted `frontend/src/work-graph/workGraphFullPage.css`; in `UI`,
+   `RippleGridBackground.tsx` and the 2.378.0 dark-grid entry. Untouched by this plan; WS-F's dark-mode
+   screenshots are taken after their pin lands so a dark-mode regression is attributable.
+3. **The NFR agent on gateway membership signals.** `PA` HEAD `fe85999` "signal gateways when a sharing
+   grant commits" and `RE` `b9631781`/`3dbff1a9` (event-driven access re-checks): the live files are
+   `PA src/routes/work-graph.ts`, `src/repositories/WorkGraphRepository.ts`, `src/work-graph/**`, the
+   work-graph projection inside `src/pipeline/runPersistence.ts`, and `RE src/work-graph/**`,
+   `src/realtime-fanout/**`, `docs/design/nfr/active-now-and-decks.md`. That is why the rollup is a
+   separate subscriber and not a line in `runPersistence.ts`, and why `bootstrap.ts` gets exactly one
+   registration line (announce it; rebase if their commit touches the same import block).
+4. **`scripts/dev/visual-audit.mjs` is untracked and being built.** WS-F writes its own spec until the
+   script is committed, then adds surfaces only.
+5. **Pod restarts on `PA/src` edits** kill in-flight runs and can wedge the `:13001` forward
+   (memory: tilt-forward-wedge). WS-B batches saves and warns before each; WS-F seeds after WS-B is done.
+6. **Library dist and pin traps** (repo `CLAUDE.md`, memory: library-pin-traps): commit `dist/`, re-grep the
+   pin after install, `shasum` the bundle, `tilt trigger frontend-dev` and confirm `updateStatus: ok`.
+7. **`PipelineCard.tsx` is on a fork-check allowlist** (its header, `scripts/check-forks.files.allowlist.txt`;
+   the file was not found today). If the checker exists, deleting the card needs the allowlist edited in the
+   same commit.
+8. **`parseStatusParam`/`parseHealthParam`/`HEALTH_KEYS` are exported from the page** and may be imported
+   by the runs pages; WS-D keeps the exports (or moves them to `utils/listParams.ts` with re-exports).
+9. **Approvals count is replica-local** (§2.2). Not fixed here; noted so a wrong badge during WS-F is not
+   blamed on the new list.
+10. **Planner cost and latency.** `/generate` is a model call per click; rate-limit it per user (reuse the
+    read-budget gate pattern) and never fire it on Enter without a selected send option.
