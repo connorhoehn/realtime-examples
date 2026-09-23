@@ -1441,6 +1441,25 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the row; legacy rows are named on their owner's next list. **#77:** 1,332 expired `WG#` rows reaped (−49 % bytes).
     **Test health (#87):** 17 of 18 gateway failures were a stray `src/node_modules` (jest now refuses it); one real
     regression (`a0bdcce1` contract fingerprint). Found: Redis OOMKilled with no limit (#88).
+74. Activity/scale loop pass, 2026-09-23 ~10:00–10:40 (hourly; frank in my own Chrome tab, Node probes as connor and
+    frank; 1 platform replica, gateway scaled 1 → 2 → 1). **NFR #85: the first frame patches against the snapshot.**
+    The hook fetches a snapshot before every subscribe (reconnects too), so the browser always holds the view the
+    first frame used to repeat. realtime-modules 0.86.0 (`9a49a178`) asks the snapshot with `viewBase: 1`, seeds its
+    patch base from the snapshot when it carries `viewHash`, and subscribes with `baseViewHash`; the strict v2
+    validator accepts only a 43-char base64url there. Platform (`12aca90`, `852d533`) stores the view in the shared
+    Redis under `wg:viewbase:<sha256>` bound to org/viewer/person/day/timezone/watermark (120 s; 57–82 KB a key;
+    ≤ 150 ms or no hash). Gateway (`d4215f79`) reads it after access + cursor checks, recomputes the hash over its
+    own scope, and seeds `sentView`; anything else → whole view. Host (`c63b8dc3`): `viewBase=1` on the snapshot
+    URL, `baseViewHash` on subscribe, pin checked (grep, shasum equal, frontend-dev serving `viewBase: 1`). First
+    frame (deflate on), fresh and reconnect: **connor 74.4 KB JSON / 15.0 KB wire → 3.3 KB / 1.9 KB, frank 51.2 KB /
+    13.9 KB → 2.0 KB / 1.6 KB**; a fresh second gateway replica patched the same (connor 3.3 / 7.6 KB, frank 2.0 KB).
+    Browser: frank's panel loaded with `viewBase=1`, three edits by connor applied with no second snapshot GET (a
+    patch that did not fit would have resynced). Tests: realtime-modules 1492 (2 new), gateway work-graph 125
+    (7 new), platform v2 route + viewBase 30 (3 new), host work-graph 257 (2 extended). **Open:** the first page
+    load's snapshot answered 503 once before its retry succeeded (DynamoDB pod had just restarted — the NFR
+    agent's run, not investigated); `FeedViewCache` (platform → gateway hop) is still per platform pod — with the
+    Redis base store in place it could use the same content-addressed keys; Redis needs #88's `maxmemory` before
+    view bases grow with viewers.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
