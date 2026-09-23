@@ -13,6 +13,7 @@ what shipped, and what still differs. `PLAN.md` §5 (WS-B) and §6 (WS-D) are th
 | Docked agent composer: plan a draft / create and run (WS-E) | `frontend/src/components/pipelines/PipelinesComposerDock.tsx` | `e51d2d31` |
 | Seed (mockup rows + real runs behind the pills) | `scripts/seed-pipelines-scenario.mjs` | `0aed7945`, then this stream |
 | Visual spec + audit surfaces (WS-F) | `frontend/e2e/pipelines-visual.spec.ts`, `scripts/dev/visual-audit.mjs` | this stream |
+| Presence: who has a pipeline open — avatars on the row and in the editor's top bar (NFR #128) | `frontend/src/components/pipelines/hooks/usePipelinePresence.ts` | `cafe19eb`, `c921f371` |
 
 Pins at verification: `@connorhoehn/ui-components` 2.383.0 (`a9e3a773`), `@connorhoehn/realtime-modules`
 0.88.0 (`96657043`). The list is the library's `PipelinesListView`; the composer is the library's
