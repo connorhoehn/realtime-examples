@@ -391,6 +391,14 @@ describe('the pane a run opens', () => {
       ...extra,
     });
 
+  it('says a finished run finished — the pane used to open on "Pipeline run" with no status', () => {
+    const done = { ...running, title: 'Pipeline run', status: 'completed' as const, endedAt: '2026-09-21T13:40:00.000Z' };
+    const detail = runPane(done, { authorized: { nodeId: 'run', lines: ['Presentation agent · 2 tools'] } });
+    expect(detail.banner?.tone).toBe('success');
+    expect(detail.banner?.title).toBe('Presentation agent finished');
+    expect(detail.banner?.description).toMatch(/^Finished \d{2}:\d{2}$/);
+  });
+
   it('names the agent, says what it is doing, and keeps the session time out of it', () => {
     const detail = runPane(running);
     expect(detail.subtitle).toBe('Presentation agent · Running');

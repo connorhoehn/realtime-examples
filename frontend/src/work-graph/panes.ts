@@ -298,6 +298,20 @@ export function workActivityBanner(
         ...(authorized?.summary ? { description: authorized.summary } : {}),
       };
     }
+    // A finished run says so. Without this it fell through to the generic
+    // banner — "Pipeline run" over "Presentation agent · 2 tools" — and the
+    // pane was the one place that did not say whether the run had finished.
+    if (node.status === 'completed') {
+      const ended = timeOfDay(node.endedAt ?? node.updatedAt, timezone);
+      // The card's line ("Presentation agent · 2 tools") is printed below the
+      // banner already; the banner adds what it did and when it finished.
+      const said = authorized?.summary;
+      return {
+        tone: 'success',
+        title: `${agent} finished`,
+        ...(said || ended ? { description: [said, ended ? `Finished ${ended}` : undefined].filter(Boolean).join(' · ') } : {}),
+      };
+    }
     if (isLive(node)) {
       return {
         tone: 'info',
