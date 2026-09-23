@@ -178,6 +178,10 @@ check (`FE/app/App.tsx:1133-1137`).
 revision and agent-run POSTs backed by a TTL row (distributed-core only ships in-memory
 `InMemoryDedupStore`, so this one is a DDB conditional put). **P0 · S** for revisions, **P1 · S** for agent runs.
 
+**2026-09-23 (#92).** The deck-revise request claim moved from Redis `SET NX EX` to a DynamoDB conditional
+put: an idempotency key must not live in a store that evicts TTL'd keys under memory pressure or forgets
+everything on restart. Redis stays for what may be lost (caches, view bases, presence).
+
 ### 7. Durability across restarts
 
 **Today.** `.pptx` bytes are mirrored into DDB `pipeline-images` with a **30-day TTL**
@@ -528,3 +532,5 @@ struck through with the commit SHA.
 | 89 | During a DynamoDB outage the gateway's readiness goes 0/1 (the `/health` probe includes DynamoDB): open sockets are kept (#76) but with one replica the Service refuses NEW connections for the outage plus probe lag | §7 | P3 / XS | Decide: readiness = can serve sockets (Redis + process), DynamoDB degraded reported in `/health` body only. Measure reconnect refusals during a 15 s DDB stop before/after. |
 | 90 | 2 `WGGRANT#` rows past their ttl are not swept (#77 limits the sweep to `WG#`); reads never trust grant ttl, so harmless | §7 | P3 / XS | Include grants in the local sweep if they accumulate; count them per loop. |
 | 91 | `test/fileupload-routes.test.js` fails 2 stream-timing tests (mid-PUT error, 413 cap) under full-suite load and passes alone (2/2 isolated runs) | §11 | P3 / XS | Make the tests wait on the stream's close/finish event rather than timing. |
+| 92 | ~~Deck-revise requestId claims (`deck-revise:request:<user>:<doc>:<requestId>`) were a Redis `SET NX EX 24h`: TTL'd, so evictable under #88's volatile-* `maxmemory` policy, and lost on every Redis restart (no persistence, OOMKilled 6×); a lost claim lets a retried POST start a second edit run~~ — platform `000f21a` | §6, §7 | P2 / S | **Done.** Claims live in DynamoDB `deck-revise-claims` (key `claimKey`, TTL attribute `expiresAt` 24 h, created on first use). A conditional put claims (and takes over an expired row); commit/release are conditioned on the value still being `pending`; reads are strongly consistent. Cost: one conditional put + one update per run (+ one delete if the engine refuses). DynamoDB unreachable → 503 `claim-store-unavailable`, no run started (fails closed). Jest 19/19; not yet exercised live. |
+| 93 | The work-graph v2 artifact detail cannot carry the deck's own heading: `validationV2` `exact()` rejects unknown artifact keys, so the Active Now pane cannot show "Titled “Audit E2E”" without a realtime-modules contract bump (optional `artifact.heading`) and a platform pin to it. The editor byline, Present and the run card show it already (platform `0242644` stores `heading` per revision — no spec-blob read). | contract, §8 | P3 / S | realtime-modules: optional `heading` (≤120 chars) on `ViewerWorkActivityDetail.artifact`; platform pins it and sends `revisionHeading(newest, title)`; host appends it to the pane subtitle. |

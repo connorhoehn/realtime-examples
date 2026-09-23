@@ -1460,6 +1460,36 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     agent's run, not investigated); `FeedViewCache` (platform → gateway hop) is still per platform pod — with the
     Redis base store in place it could use the same content-addressed keys; Redis needs #88's `maxmemory` before
     view bases grow with viewers.
+75. Deck loop pass, 2026-09-23 ~11:00–11:40 (hourly; my own Chrome tab as frank, the deck's owner; the NFR agent
+    restarted Redis and the k8s API timed out for ~10 min, and the Tilt :13001 forward wedged — I restarted the Tilt
+    daemon at 07:23 local, the coordinator again at ~07:40). **(1) Canvas/list overlap at 1280×577:** the accessible
+    list was a 240 px `shrink-0` row under a body that could shrink below the canvas floor, so it drew over the footer
+    and zoom controls. ui-components 2.374.0 `b0d6b085` + 2.374.1 `c4543568`: in a panel under 720 px the list takes
+    the canvas REGION (canvas stays mounted underneath, `inert`, same fit); with a node selected and the fit below the
+    readable zoom the region switches to the list by itself ("Show the graph" returns it, per selection) — including
+    under a host-placed pane (`detailsPlacement: 'none'`, Active Now). Live 1280×577: page 577, region bottom = footer
+    top (489.5), toggle and footer in their own rows, pane open → list + "Show the graph" ✅; 1600×900 (iframe): the
+    2-activity fit is still 0.29× (canvas 510×534), so the list shows there too, region bottom = footer top 828.5 ✅.
+    **(2) Banner echo:** host `8137ce23` drops `description: node.title` from "vN ready"; the lib also drops any banner
+    description that only repeats the pane title/subtitle. Live: "v5 ready" alone ✅. **(3) Deck heading as subtitle:**
+    platform `0242644` stores `heading` (spec title) on each revision and `GET …/revisions` sends it only where it
+    differs from the document title (`revisionHeading`, fold-insensitive); `PresentationView subtitle`; host
+    `deckHeadingSubtitle` → editor byline "Owned by Frank Davis · Titled “Audit E2E”", Present, run card ✅. The
+    Active Now pane cannot show it yet: `validationV2` `exact()` rejects unknown artifact keys (NFR #93). **(4) Walk
+    (beeca980, frank):** slide-2 edit "one word shorter" → v5 in ~4 s (phases Writing the edit → Saving → done; run
+    5.5 s: load 13 ms, revise 4.5 s, write 871 ms); run card "v5 written · from v4 · 1 slide changed of 4", only the
+    changed slide, subtitle ✅; Present focused, → paged ✅; `.pptx` v5 fetch 200, 74,398 B, `PK`, 36 ms ✅; Active
+    Now pane v1–v5 with the v5 preview ✅. **(5) Data layer:** the deck-revise requestId claim was Redis `SET NX EX
+    24h` — evictable under the volatile-* policy and lost on every Redis restart; platform `000f21a` moves it to a
+    DynamoDB conditional put (`deck-revise-claims`, TTL 24 h, 503 when unreachable) — NFR #92. Pin procedure: SHA
+    edited in place, grep after install, `graph-D_m5FrMF.js` shasum equal, `tilt trigger frontend-dev --port=11350`,
+    served chunk has `work-activity-list-region`. Tests: lib graph 176 + PresentationView; host doc-editor/pipelines
+    728 (known `ReviewModeIdentity` only), work-graph 258; platform revisions/presentationDocuments 38, claims 19;
+    `npm run typecheck` clean. **Open:** the run page header still says "Running" after reload although the server
+    record is `completed` at 11:32:37 (304s on `GET /api/v2/pipelines/deck-revise/runs/15655b83…` — probably a cached
+    or locally-held run state winning; not investigated); the accessible list shows every item of all 9 activities
+    (~320) rather than the 2 shown, and does not mark or scroll to the selected node; NFR #93 (pane heading); the
+    claims table has not been exercised live beyond this one run.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
