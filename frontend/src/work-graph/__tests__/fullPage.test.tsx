@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
@@ -69,24 +69,33 @@ describe('standalone Work Graph route', () => {
     expect(captured.panel).toEqual({ kind: 'work-graph', id: 'person:ada', params: {} });
   });
 
-  it('uses panel title and close APIs in the standalone frame', () => {
+  it('draws no header of its own: the panel title names the tab, and close is the panel’s', () => {
     renderPath('/social/work-graph/person%3Aada?day=2026-09-19&timezone=UTC');
     act(() => captured.api?.setTitle('Ada’s active work'));
-    expect(screen.getByText('Ada’s active work')).toBeInTheDocument();
+    expect(document.title).toBe('Ada’s active work');
+    expect(screen.queryByText('Ada’s active work')).toBeNull();
+    expect(screen.queryByRole('button', { name: /close/i })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    act(() => captured.api?.close());
+    expect(screen.getByTestId('chat-route')).toBeInTheDocument();
+  });
+
+  it('closes to chat by default', () => {
+    renderPath('/social/work-graph/person%3Aada?day=2026-09-19&timezone=UTC');
+
+    act(() => captured.api?.close());
     expect(screen.getByTestId('chat-route')).toBeInTheDocument();
   });
 
   it('closes back into the conversation the graph was opened from', () => {
     renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=%2Fsocial%2Fchat%2Fdm%2Fdev-carol');
-    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    act(() => captured.api?.close());
     expect(screen.getByTestId('dm-route')).toBeInTheDocument();
   });
 
   it('refuses an off-site return destination and falls back to the conversation list', () => {
     renderPath('/social/work-graph/dev-carol?day=2026-09-19&timezone=UTC&from=https%3A%2F%2Fevil.test%2Fx');
-    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    act(() => captured.api?.close());
     expect(screen.getByTestId('chat-route')).toBeInTheDocument();
   });
 
