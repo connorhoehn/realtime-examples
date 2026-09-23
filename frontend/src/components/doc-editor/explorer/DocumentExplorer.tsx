@@ -115,7 +115,7 @@ import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainPr
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
-import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindOf } from '../editorShellBinding';
+import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindFor, useReportedFileKinds, type WorkbenchState } from '../editorShellBinding';
 import { useDeckRowSummaries } from '../deckApi';
 import { DocumentWorkbench } from './DocumentWorkbench';
 import { activityForDocument } from './activityForDocument';
@@ -199,6 +199,8 @@ export function documentTreeNodes(
   avatarUrls: Readonly<Record<string, string>> = {},
   /** documentId → its newest revision label (`v4`), for decks whose revisions were read. */
   revisionLabels: Readonly<Record<string, string>> = {},
+  /** documentId → what its open page reported it is (a legacy sectioned doc, an Excalidraw board). */
+  reportedKinds: WorkbenchState['kinds'] = {},
 ): TreeNode[] {
   const byId = new Map(documents.map((d) => [d.id, d]));
   const children = new Map<string, DocumentInfo[]>();
@@ -240,7 +242,7 @@ export function documentTreeNodes(
       id: doc.id,
       parentId,
       title: doc.title || 'Untitled',
-      icon: <FileKindMark kind={fileKindOf(doc.type)} size="sm" />,
+      icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, reportedKinds)} size="sm" />,
       ...(hoverMeta ? { hoverMeta } : {}),
       ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
         id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? avatarUrls[user.userId],
@@ -390,6 +392,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // The workbench's tab and the agent task a page reports — an external store
   // so a page reporting on every render never re-renders the route above it.
   const [workbenchStore] = useState(() => createWorkbenchStore());
+  const reportedKinds = useReportedFileKinds(workbenchStore);
 
   const documentId = selectedDocumentId(location.pathname, params);
   const typeFromUrl = new URLSearchParams(location.search).get('type') ?? undefined;
@@ -501,8 +504,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterDocumentsForQuery(drawn, query), [drawn, query]);
   const tree = useMemo(
-    () => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls, revisionLabels),
-    [shown, presence, status, identity?.userId, avatarUrls, revisionLabels],
+    () => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls, revisionLabels, reportedKinds),
+    [shown, presence, status, identity?.userId, avatarUrls, revisionLabels, reportedKinds],
   );
   // Under a query every folder and every kept parent is open: a match you
   // have to dig for is not a search result.
@@ -792,7 +795,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     ? [{
         id: WORKBENCH_PANEL_ID,
         label: 'Workbench',
-        icon: <FileKindMark kind={fileKindOf(documents.find((d) => d.id === documentId)?.type ?? typeFromUrl)} size="sm" />,
+        icon: <FileKindMark kind={fileKindFor(documentId, documents.find((d) => d.id === documentId)?.type ?? typeFromUrl, reportedKinds)} size="sm" />,
         content: (
           <DocumentWorkbench
             documentId={documentId}

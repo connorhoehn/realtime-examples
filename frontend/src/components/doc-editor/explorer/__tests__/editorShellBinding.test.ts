@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createWorkbenchStore,
   documentBreadcrumbs,
+  fileKindFor,
   fileKindOf,
   parseEditorShellTab,
 } from '../../editorShellBinding';
@@ -26,6 +27,20 @@ describe('editorShellBinding', () => {
     expect(fileKindOf('Bug Report')).toBe('page');
     expect(fileKindOf('Diagram')).toBe('diagram');
     expect(fileKindOf(undefined)).toBe('page');
+  });
+
+  it('a reported kind wins over the list type, for the shell mark and the explorer row', () => {
+    const store = createWorkbenchStore();
+    store.reportFileKind('d', { kind: 'diagram', label: 'Excalidraw diagram' });
+    const kinds = store.get().kinds;
+    expect(fileKindFor('d', '', kinds)).toBe('diagram');
+    expect(fileKindFor('other', '', kinds)).toBe('page');
+    expect(fileKindFor(undefined, 'presentation', kinds)).toBe('presentation');
+    // Only a changed report replaces the map, so kind subscribers do not re-render on repeats.
+    store.reportFileKind('d', { kind: 'diagram', label: 'Excalidraw diagram' });
+    expect(store.get().kinds).toBe(kinds);
+    const row = documentTreeNodes([doc({ id: 'd' })], {}, {}, undefined, {}, {}, kinds).find((n) => n.id === 'd')!;
+    expect((row.icon as { props: { kind: string } }).props.kind).toBe('diagram');
   });
 
   it('builds crumbs through the folder and ancestors, stopping on a cycle', () => {

@@ -22,6 +22,15 @@
 // `/run ` switches to Agent and `>` to Terminal (library `modeTriggers`,
 // refused with the reason while Terminal is off).
 //
+// ## Diagrams
+//
+// An Excalidraw document mounts the same dock (`surface="diagram"`). Chat is
+// the same conversation. Agent is off, with the reason, whenever the host
+// passes `agentUnavailableReason`: the document agent's pipeline edits a
+// page's blocks, and the only diagram pipeline (`diagram-generate`, the
+// chat's `/diagram`) draws a NEW board without reading one — so there is no
+// pipeline that edits a diagram, and the dock does not pretend there is.
+//
 // ## The strip is the run's phase, never a percentage
 //
 // The document agent is a pipeline run; its phase and step label come from
@@ -49,6 +58,13 @@ import {
 } from '../../chat/composerModes';
 import { requestAgentEdit, useAgentRunStatus, type AgentRunStatus } from '../../hooks/useAgentRunStatus';
 import type { DocumentTaskReport } from './editorShellBinding';
+
+/**
+ * Why Agent is off on a diagram. True today: the document agent edits a
+ * page's blocks, and `diagram-generate` only draws a new board from a chat.
+ */
+export const DIAGRAM_AGENT_UNAVAILABLE =
+  'The agent can’t edit diagrams yet — no pipeline changes a board.';
 
 /** A task this tab started on the page. */
 export type PageTask =
@@ -125,6 +141,16 @@ export interface DocumentComposerDockProps {
   runHref?: (pipelineId: string, runId: string) => string;
   /** Called when the current task changes — the page hands it to the workbench. */
   onTaskChange?: (task: DocumentTaskReport | null) => void;
+  /**
+   * What the dock sits under — the words it uses ("Page composer",
+   * "this page’s conversation"). Default `page`.
+   */
+  surface?: 'page' | 'diagram';
+  /**
+   * Set when no pipeline can edit this document: Agent is then off and says
+   * this. The dock never runs a page edit against a surface it cannot change.
+   */
+  agentUnavailableReason?: string;
   /** Stubbable for tests. */
   requestEdit?: typeof requestAgentEdit;
   className?: string;
@@ -140,9 +166,12 @@ export function DocumentComposerDock({
   onOpenRun,
   runHref,
   onTaskChange,
+  surface = 'page',
+  agentUnavailableReason,
   requestEdit = requestAgentEdit,
   className,
 }: DocumentComposerDockProps) {
+  const noun = surface === 'diagram' ? 'diagram' : 'page';
   const [task, setTask] = useState<PageTask | null>(null);
   const [hiddenTaskId, setHiddenTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -164,12 +193,25 @@ export function DocumentComposerDock({
   useEffect(() => () => onTaskChange?.(null), [onTaskChange]);
 
   // ── modes ────────────────────────────────────────────────────────────────
-  const availability = useMemo(
-    () => editorModeAvailability({ hasConversation: !!onChatSend, instructableRunId: null }),
-    [onChatSend],
-  );
+  const availability = useMemo(() => {
+    const base = editorModeAvailability({ hasConversation: !!onChatSend, instructableRunId: null });
+    if (!agentUnavailableReason) return base;
+    return {
+      disabledModes: [...base.disabledModes, 'agent' as const],
+      modeUnavailableReasons: {
+        ...base.modeUnavailableReasons,
+        agent: agentUnavailableReason,
+        // The shared chat reason points at Agent, which is off here too.
+        ...(base.modeUnavailableReasons.chat ? { chat: `This ${noun} has no conversation to post to yet.` } : {}),
+      },
+    };
+  }, [onChatSend, agentUnavailableReason, noun]);
   const [requestedMode, setMode] = useState<ComposerMode>('chat');
   const mode = editorModeFallback(requestedMode, availability);
+  // Every mode off (a diagram with no conversation): the placeholder says why,
+  // and a send is refused with the same sentence. Not `disabled`: a disabled
+  // composer hides its placeholder, and then the reason is nowhere on screen.
+  const nothingSendable = availability.disabledModes.includes(mode);
   const modeHints = useMemo(() => editorModeHints(), []);
 
   const busy = task != null && report != null && (report.status === 'queued' || report.status === 'running');
@@ -177,12 +219,16 @@ export function DocumentComposerDock({
   // ── send ─────────────────────────────────────────────────────────────────
   const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
     setError(null);
+    if (nothingSendable) {
+      setError(availability.modeUnavailableReasons[mode] ?? 'Nothing can be sent from here yet.');
+      return false;
+    }
     if (mode === 'chat') {
       const text = message.text.trim();
       if (!onChatSend || !text) return false;
       return onChatSend(text);
     }
-    if (mode !== 'agent') return false;
+    if (mode !== 'agent' || agentUnavailableReason) return false;
     const instruction = pageAgentInstruction(message);
     if (!instruction) return false;
     if (!idToken) { setError('Sign in to run the document agent.'); return false; }
@@ -194,7 +240,7 @@ export function DocumentComposerDock({
       setError(err instanceof Error && err.message ? err.message : 'The document agent could not be started.');
       return false;
     }
-  }, [mode, onChatSend, idToken, requestEdit, documentId, displayName]);
+  }, [mode, nothingSendable, availability, onChatSend, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
 
   const makeDeck = useCallback(() => {
     if (!onMakeDeck) return;
@@ -240,7 +286,7 @@ export function DocumentComposerDock({
 
   return (
     <FloatingComposerDock
-      label="Page composer"
+      label={surface === 'diagram' ? 'Diagram composer' : 'Page composer'}
       strip={strip}
       above={above}
       // The page ends ABOVE the dock (the canvas fills its parent and the
@@ -261,8 +307,9 @@ export function DocumentComposerDock({
           modeUnavailableReasons={availability.modeUnavailableReasons}
           modeHints={modeHints}
           modePlaceholders={{
-            chat: 'Message this page’s conversation…',
-            agent: `Tell the agent what to change in “${clip(documentTitle || 'this page', 32)}”…`,
+            chat: `Message this ${noun}’s conversation…`,
+            agent: agentUnavailableReason
+              ?? `Tell the agent what to change in “${clip(documentTitle || `this ${noun}`, 32)}”…`,
             terminal: '$ a line for a running agent loop',
           }}
           submitLabel={EDITOR_SUBMIT_LABELS}

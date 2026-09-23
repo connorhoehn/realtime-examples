@@ -6,7 +6,7 @@ import type { ComponentProps } from 'react';
 import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
 import { CHAT_UNAVAILABLE_REASON, TERMINAL_UNAVAILABLE_REASON } from '../../../chat/composerModes';
 import type { AgentRunStatus } from '../../../hooks/useAgentRunStatus';
-import { DocumentComposerDock, pageAgentInstruction, pageTaskReport, taskStatusOfRun } from '../DocumentComposerDock';
+import { DIAGRAM_AGENT_UNAVAILABLE, DocumentComposerDock, pageAgentInstruction, pageTaskReport, taskStatusOfRun } from '../DocumentComposerDock';
 
 type ComposerProps = ComponentProps<typeof RichChatComposer>;
 const h = vi.hoisted(() => ({
@@ -123,5 +123,36 @@ describe('DocumentComposerDock', () => {
     expect(screen.getByTestId('page-task-strip-phase').textContent).toBe('Drafting slides');
     await act(async () => { finish({ ok: false, reason: 'No material to draft from' }); });
     expect(screen.getByTestId('page-task-strip-phase').textContent).toBe('No material to draft from');
+  });
+});
+
+describe('DocumentComposerDock on a diagram', () => {
+  it('keeps Chat on the conversation and turns Agent off with the reason', async () => {
+    const onChatSend = vi.fn(async () => true);
+    const requestEdit = vi.fn();
+    render(<DocumentComposerDock surface="diagram" agentUnavailableReason={DIAGRAM_AGENT_UNAVAILABLE} documentId="d1" documentTitle="Board" idToken="tok" displayName="Connor" onChatSend={onChatSend} requestEdit={requestEdit} />);
+    const p = h.props!;
+    expect(p.mode).toBe('chat');
+    expect(p.disabled).toBeFalsy();
+    expect(p.disabledModes).toEqual(expect.arrayContaining(['agent', 'terminal']));
+    expect(p.modeUnavailableReasons?.agent).toBe(DIAGRAM_AGENT_UNAVAILABLE);
+    expect(p.modePlaceholders?.chat).toMatch(/diagram/);
+    await act(async () => { await p.onSend(message('looks good')); });
+    expect(onChatSend).toHaveBeenCalledWith('looks good');
+    expect(requestEdit).not.toHaveBeenCalled();
+  });
+
+  it('with no conversation nothing is sendable: the placeholder and a refused send say why; no edit is started', async () => {
+    const requestEdit = vi.fn();
+    render(<DocumentComposerDock surface="diagram" agentUnavailableReason={DIAGRAM_AGENT_UNAVAILABLE} documentId="d1" documentTitle="Board" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
+    const p = h.props!;
+    expect(p.disabled).toBeFalsy();
+    expect(p.modePlaceholders?.agent).toBe(DIAGRAM_AGENT_UNAVAILABLE);
+    expect(p.modeUnavailableReasons?.chat).toBe('This diagram has no conversation to post to yet.');
+    let sent: unknown;
+    await act(async () => { sent = await p.onSend(message('add a box')); });
+    expect(sent).toBe(false);
+    expect(requestEdit).not.toHaveBeenCalled();
+    expect(screen.getByTestId('page-composer-error').textContent).toContain(DIAGRAM_AGENT_UNAVAILABLE);
   });
 });

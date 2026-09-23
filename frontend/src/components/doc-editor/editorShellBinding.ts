@@ -228,6 +228,31 @@ export function useWorkbenchState(store: WorkbenchStore | null): WorkbenchState 
   );
 }
 
+const EMPTY_KINDS: WorkbenchState['kinds'] = {};
+
+/**
+ * Only what the open pages reported each file IS. The map is replaced only
+ * when a report changes it, so a subscriber here does not re-render when a
+ * task or the workbench tab changes — the route can read it without being
+ * re-rendered by the page's every task report.
+ */
+export function useReportedFileKinds(store: WorkbenchStore | null): WorkbenchState['kinds'] {
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    () => (store ? store.get().kinds : EMPTY_KINDS),
+    () => (store ? store.get().kinds : EMPTY_KINDS),
+  );
+}
+
+/** The kind to draw for a record: what its open page reported, else its list type. */
+export function fileKindFor(
+  documentId: string | undefined,
+  type: string | null | undefined,
+  reported: WorkbenchState['kinds'],
+): FileKind {
+  return (documentId ? reported[documentId]?.kind : undefined) ?? fileKindOf(type);
+}
+
 // ---------------------------------------------------------------------------
 // The binding
 // ---------------------------------------------------------------------------
@@ -333,7 +358,11 @@ export function useDocumentEditorShellBinding(
   const presence = documentId ? domain?.presence[documentId] : undefined;
   const updateDocumentMeta = domain?.updateDocumentMeta;
   const listed = documentId ? documents?.find((d) => d.id === documentId) : undefined;
-  const kind = fileKindOf(documentType ?? listed?.type);
+  // A legacy sectioned document or an Excalidraw board is only known once
+  // its body loads; the page reports it (`reportFileKind`) and the shell's
+  // mark follows.
+  const reportedKinds = useReportedFileKinds(store);
+  const kind = fileKindFor(documentId, documentType ?? listed?.type, reportedKinds);
 
   const setActiveTab = useCallback((tab: EditorShellTabId) => {
     setSearchParams((prev) => {
@@ -398,8 +427,8 @@ export function useDocumentEditorShellBinding(
       shell: {
         title: listed?.title ?? '',
         kind,
-        titleLabel: kind === 'presentation' ? 'Presentation name' : 'Page name',
-        label: kind === 'presentation' ? 'Presentation editor' : 'Page editor',
+        titleLabel: kind === 'presentation' ? 'Presentation name' : kind === 'diagram' ? 'Diagram name' : 'Page name',
+        label: kind === 'presentation' ? 'Presentation editor' : kind === 'diagram' ? 'Diagram editor' : 'Page editor',
         tabs: DEFAULT_EDITOR_SHELL_TABS,
         activeTab,
         onTabChange: (id: string) => setActiveTab(parseEditorShellTab(id)),

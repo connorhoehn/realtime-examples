@@ -70,7 +70,7 @@ import { ChatIcon, DockedAside, FloatingCard, PinnedSlot, useToastOptional } fro
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
-import DocumentComposerDock from './DocumentComposerDock';
+import DocumentComposerDock, { DIAGRAM_AGENT_UNAVAILABLE } from './DocumentComposerDock';
 import { useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
 import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
 import { runPagePath } from '../../chat/runPanel';
@@ -2021,6 +2021,29 @@ function DocumentEditorPageBody({
   });
   const isEmpty = bodyOffer === 'empty';
 
+  // What this file IS, for the shell's mark, the explorer row and Details:
+  // the list record cannot tell a legacy sectioned document or an Excalidraw
+  // board from a page, only the loaded body can. Reported once per change
+  // (the store ignores a repeat) and withdrawn when the page goes.
+  const reportedKindKey = !ydoc ? null
+    : isDiagramDoc ? 'diagram'
+      : !isCanvas && sections.length > 0 ? 'sectioned'
+        // A canvas page filed under a type that reads as a diagram ("Diagram")
+        // is still a page; say so, or its mark promises a board.
+        : isCanvas ? 'page'
+          : null;
+  const reportFileKindRef = useRef(shell?.reportFileKind);
+  reportFileKindRef.current = shell?.reportFileKind;
+  useEffect(() => {
+    reportFileKindRef.current?.(
+      reportedKindKey === 'diagram' ? { kind: 'diagram', label: 'Excalidraw diagram' }
+        : reportedKindKey === 'sectioned' ? { kind: 'page', label: 'Sectioned document (legacy)' }
+          : reportedKindKey === 'page' ? { kind: 'page' }
+            : null,
+    );
+  }, [reportedKindKey]);
+  useEffect(() => () => reportFileKindRef.current?.(null), []);
+
   // Reviewing is reading plus remarking. Review is deliberately not an editing
   // surface, but hanging commenting off `editable` made it identical to Read.
   // The server's lock still wins: a finalized document is closed to everyone.
@@ -2347,6 +2370,22 @@ function DocumentEditorPageBody({
     );
   };
 
+  // The shell names people by the ROUTE's presence id (the gateway's document
+  // presence), the page's own list by its awareness identity; the two ids are
+  // not the same kind of id for every login, so a miss falls back to the name.
+  const shellPeople = shell?.shell.participants;
+  const participantById = (id: string) => {
+    const direct = participants.find((p) => p.userId === id || p.clientId === id);
+    if (direct) return direct;
+    const name = shellPeople?.find((u) => u.id === id)?.name;
+    return name ? participants.find((p) => p.displayName === name) : undefined;
+  };
+  const followedShellId = followingUserId
+    ? (shellPeople?.find((u) => u.id === followingUserId)?.id
+      ?? shellPeople?.find((u) => u.name === participants.find((p) => (p.userId || p.clientId) === followingUserId)?.displayName)?.id
+      ?? null)
+    : null;
+
   const renderShell = () => {
     if (!shell) return null;
     const { meta: _owner, onTitleChange: renameInList, tabs, ...shared } = shell.shell;
@@ -2370,6 +2409,19 @@ function DocumentEditorPageBody({
         {...(tabs ? { tabs: tabs.map((t) => (t.id === 'comments' ? { ...t, count: openThreads } : t)) } : {})}
         {...(saveState ? { saveState } : {})}
         {...(byline ? { meta: byline } : {})}
+        // The byline's avatars jump to and follow people, as the old header's
+        // did. The shell names people by user id; the page's presence list
+        // has the section they are in. A board has no sections to jump to,
+        // so there a click follows (matches their viewport) instead.
+        {...(isDiagramDoc ? {} : { onParticipantClick: (id: string) => {
+          const person = participantById(id);
+          if (person) handleJumpToUser(person);
+        } })}
+        onFollowParticipant={(id: string) => {
+          const person = participantById(id);
+          if (person) handleFollowUser(person);
+        }}
+        followingParticipantId={followedShellId}
         {...(docLifecycle.lifecycle ? { statusPill: <DocumentLifecyclePill status={docLifecycle.status} /> } : {})}
         headActions={(
           <>
@@ -2379,11 +2431,12 @@ function DocumentEditorPageBody({
         )}
         surface={onEditorTab ? 'workspace' : 'plain'}
         className="min-h-0 flex-1"
-        {...(onEditorTab && isCanvas && !isDiagramDoc ? {
+        {...(onEditorTab && isCanvas ? {
           footer: (
             <DocumentComposerDock
               documentId={documentId}
-              documentTitle={pageTitle}
+              documentTitle={isDiagramDoc ? (meta?.title?.trim() || 'Untitled diagram') : pageTitle}
+              {...(isDiagramDoc ? { surface: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
               idToken={idToken}
               displayName={displayName}
               {...(docRoomChannel ? { onChatSend: sendToConversation } : {})}
@@ -3213,7 +3266,11 @@ function DocumentEditorPageBody({
           section renderers emit. On a canvas those elements do not exist —
           the headings carry the ids instead — so the panel would be a list of
           dead links. */}
-      {!isCanvas && showTOC && !commentSidebarOpen && sections.length > 1 && mode === 'editor' && (
+      {/* Not in the Documents route: there the composer is the column's last
+          row and nothing may float over it, and the sectioned format is
+          deprecated (Convert to page is the way forward), so the outline is
+          not carried into the workbench either. */}
+      {!shell && !isCanvas && showTOC && !commentSidebarOpen && sections.length > 1 && mode === 'editor' && (
         <FloatingCard corner="bottom-right" width={160} maxHeight={280} data-testid="toc-card">
           <TableOfContents sections={sections.map(s => ({ id: s.id, title: s.title }))} focusedSectionId={focusedSectionId} />
         </FloatingCard>
