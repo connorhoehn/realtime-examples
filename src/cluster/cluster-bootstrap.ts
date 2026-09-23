@@ -23,6 +23,7 @@ import {
     ResourceRouter,
 } from 'distributed-core';
 import { RedisPeerRegister } from './redis-peer-register';
+import { startPresenceRegistrySync, type PresenceRegistrySync } from './presence-registry-sync';
 
 /**
  * Returns true unless the WSG_ENABLE_OWNERSHIP_ROUTING flag is explicitly
@@ -484,6 +485,10 @@ async function bootstrapViaFacade({
         });
         presenceRegistry = null;
     }
+    // NFR #45: without this the registry half of a presence snapshot is pod-local.
+    const presenceSync: PresenceRegistrySync | null = presenceRegistry
+        ? await startPresenceRegistrySync({ registry: presenceRegistry, nodeId, logger })
+        : null;
 
     await rebalanceManager.start({ seedOwnership: true });
 
@@ -547,6 +552,11 @@ async function bootstrapViaFacade({
         if (peerMessaging) {
             try { peerMessaging.stop(); } catch (err: any) {
                 logger.warn && logger.warn('peerMessaging.stop() failed', { error: err && err.message });
+            }
+        }
+        if (presenceSync) {
+            try { await presenceSync.stop(); } catch (err: any) {
+                logger.warn && logger.warn('presenceSync.stop() failed', { error: err && err.message });
             }
         }
         if (presenceRegistry) {
@@ -679,6 +689,10 @@ async function bootstrapViaCreateCluster({
             presenceRegistry = null;
         }
     }
+    // NFR #45: replicate the presence registry across pods over Redis.
+    const presenceSync: PresenceRegistrySync | null = presenceRegistry
+        ? await startPresenceRegistrySync({ registry: presenceRegistry, nodeId, logger })
+        : null;
     await rebalanceManager.start({ seedOwnership: true });
 
     // PR-W2.6 — register this node in the Redis peer set AFTER the
@@ -743,6 +757,11 @@ async function bootstrapViaCreateCluster({
         }
         try { await registry.stop(); } catch (err: any) {
             logger.warn && logger.warn('registry.stop() failed', { error: err && err.message });
+        }
+        if (presenceSync) {
+            try { await presenceSync.stop(); } catch (err: any) {
+                logger.warn && logger.warn('presenceSync.stop() failed', { error: err && err.message });
+            }
         }
         if (presenceRegistry) {
             try { await presenceRegistry.stop(); } catch (err: any) {
