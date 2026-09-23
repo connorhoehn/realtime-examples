@@ -23,6 +23,12 @@ export interface GatewayWorkGraphSourcePublisherOptions {
   retryDelaysMs?: readonly number[];
   sleep?: (milliseconds: number) => Promise<void>;
   outbox?: WorkGraphSourceOutbox;
+  /**
+   * NFR #54: when set, `drainOnce` only drains while this returns true (the
+   * replica holds the drainer lease, `outboxDrainLease.ts`). Inline publishes
+   * are never gated.
+   */
+  drainGate?: () => boolean;
 }
 
 export class WorkGraphSourcePublishError extends Error {
@@ -162,9 +168,23 @@ export class GatewayWorkGraphSourcePublisher {
     throw error;
   }
 
-  async drainOnce(limit = 25): Promise<{ delivered: number; retained: number; dropped: number }> {
+  private draining = false;
+
+  async drainOnce(limit = 25): Promise<{ delivered: number; retained: number; dropped: number; skipped?: 'not-drainer' | 'in-flight' }> {
     if (!this.options.outbox) return { delivered: 0, retained: 0, dropped: 0 };
-    const events = await this.options.outbox.list(limit);
+    if (this.options.drainGate && !this.options.drainGate()) return { delivered: 0, retained: 0, dropped: 0, skipped: 'not-drainer' };
+    // A 1 s interval must not stack drains behind a slow platform.
+    if (this.draining) return { delivered: 0, retained: 0, dropped: 0, skipped: 'in-flight' };
+    this.draining = true;
+    try {
+      return await this.drainBatch(limit);
+    } finally {
+      this.draining = false;
+    }
+  }
+
+  private async drainBatch(limit: number): Promise<{ delivered: number; retained: number; dropped: number }> {
+    const events = await this.options.outbox!.list(limit);
     let delivered = 0;
     let retained = 0;
     let dropped = 0;
@@ -172,11 +192,11 @@ export class GatewayWorkGraphSourcePublisher {
       try {
         this.validate(event);
         await this.deliver(event);
-        await this.options.outbox.remove(event.eventId);
+        await this.options.outbox!.remove(event.eventId);
         delivered += 1;
       } catch (error) {
         if (error instanceof WorkGraphSourcePublishError && error.refusal) {
-          await this.options.outbox.remove(event.eventId).catch(() => undefined);
+          await this.options.outbox!.remove(event.eventId).catch(() => undefined);
           dropped += 1;
           continue;
         }

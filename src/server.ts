@@ -209,6 +209,7 @@ import {
     type GatewayWorkGraphIdentity,
 } from './work-graph/sourceHooks';
 import { DdbWorkGraphSourceOutbox } from './work-graph/sourceOutbox';
+import { OutboxDrainLease, createChatTableLeaseStore } from './work-graph/outboxDrainLease';
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1031,7 +1032,14 @@ class DistributedWebSocketServer {
                     const organizations = new Set(matches.map((identity) => identity.organizationId));
                     return organizations.size === 1 ? (matches[0] ?? null) : null;
                 };
+                // NFR #54: one replica drains the outbox (a dc LeasedKVLock on
+                // the chat table); the others only publish inline.
+                const drainLease = new OutboxDrainLease({
+                    store: createChatTableLeaseStore({ ddbClient: this.dynamoClient!, tableName: chatTableName }),
+                    ownerId: `${this.nodeManager.nodeId}@${Date.now()}`,
+                });
                 const sourcePublisher = new GatewayWorkGraphSourcePublisher({
+                        drainGate: () => drainLease.isDrainer(),
                         platformApiUrl: process.env.PLATFORM_API_URL || 'http://platform-api:3001',
                         serviceAuthSecret,
                         credentialId,
@@ -1053,13 +1061,21 @@ class DistributedWebSocketServer {
                     },
                 });
                 sourceHooks.attachChatService(chatService);
-                const sourceDrain = setInterval(() => { void sourcePublisher.drainOnce(); }, 1_000);
+                const drainTick = async () => {
+                    const wasDrainer = drainLease.isDrainer();
+                    if (await drainLease.tick() && !wasDrainer) {
+                        this.logger.info({ owner: drainLease.ownerId }, 'work-graph source outbox: this replica is the drainer');
+                    }
+                    await sourcePublisher.drainOnce();
+                };
+                const sourceDrain = setInterval(() => { void drainTick(); }, 1_000);
                 sourceDrain.unref?.();
-                void sourcePublisher.drainOnce();
+                void drainTick();
                 Object.assign(sourceHooks, {
                     shutdown: async () => {
                         clearInterval(sourceDrain);
                         await sourcePublisher.drainOnce(100);
+                        await drainLease.stop();
                     },
                 });
                 this.services.set('work-graph-source-hooks', sourceHooks);
