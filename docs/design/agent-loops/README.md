@@ -1513,6 +1513,35 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     "Managing release risk" to "Release risk management" (same length) and said "one word fewer" — the check step
     does not verify the claim; the old run `15655b83` keeps its resumed duration (1832 s); the accessible-list items
     from item 75 are unchanged.
+77. Activity/scale loop pass, 2026-09-23 ~12:15–13:05 UTC (hourly; Node probes as connor and frank through my own
+    supervised port-forwards :23001/:28080 — the Tilt forwards dropped on each pod swap; a platform pod swap by another
+    agent at 12:56 voided one 50-viewer run, re-run after it settled). **(1) Accessible list follows the canvas:**
+    ui-components 2.375.0 `a08990c7` — the list shows only the activities the canvas shows (`panel.max`, the kept
+    activity, newest first), grouped under each activity's title; an activity past the cap that holds the selection is
+    still listed; footer "Showing X of N activities" + "Show all N activities" sets the same cap as the header's "All N
+    activities"; the selected item has `aria-current="true"` + a primary ring (token classes) and scrolls into view.
+    Host pin `5f045974`: SHA edited in place, grep after install, `graph-DlHxIrGj.js` shasum equal, `tilt trigger
+    frontend-dev --port=11350`, served chunk has `work-activity-list-more`. Tests: lib graph 177, host work-graph 259,
+    `npm run typecheck` clean. Not checked live in Chrome. **(2) NFR #95 was not a base miss:** the 169 B first frames
+    were `reset-required` — gateway→platform calls on the subscribe path hit the 10 s timeout on a CPU-pinned platform
+    ("The operation was aborted due to timeout", reported as `replay-unavailable`); the probe had counted every
+    non-patch frame as whole. **(3) NFR #94 profile** (CDP `Profiler` on the pod's node via SIGUSR1, 20 s at 25
+    subscribers): `/internal/work-graph/authorize` 675 requests in 3 min — the gateway's 1 s `revalidateAll` sent one per
+    stream and its ticks stacked when calls took > 1 s; each call queried + hydrated the whole day partition (AWS SDK
+    parse ≈ 20 % and GC ≈ 26 % of busy CPU) and re-ran authorization. After a change signal all streams of the person
+    posted the same feed replay at once (25 graph + view builds; 17 of 25 streams reset). Fixes: gateway `dddf6126`
+    (one authorize per (viewer, query) per tick, no stacked ticks; a timed-out/refused platform call is
+    `source-unavailable`, so the browser backs off instead of refetching at once), `b6b538b0` (identical feed replays in
+    flight share one call, each stream gets its own copy); platform `5b28108` (overlapping identical /authorize share a
+    pass), `40d46f6` (the read path reuses a hydrated partition while a consistent META read shows the same revision;
+    writers unaffected; 256 partitions per process), `d64a02e` (the 150 ms view-base deadline is decided after that
+    loop turn's I/O — 1 of 10 snapshots lost its `viewHash` to a blocked loop). **Numbers** (2 viewers alternating,
+    sequential snapshots, one doc edit, then hold): before at 25 — snapshot p50 3.3 s / p95 12.4 s, 13 of 25 streams
+    reset, 12 live streams held the pod at 291m (throttled 8.7 s per 30 s); after — 1: 1/1 patched; 10: 10/10, p50
+    1.6 s / p95 1.9 s; 25: 25/25, p50 1.7 s / p95 2.1 s, 213m (2.9 s throttled); 50: 50/50 patched, p50 1.8 s / p95
+    2.3 s, 249m (4.4 s throttled). Tests: gateway work-graph 129; platform work-graph + repositories 610 (+ single-flight,
+    held-partition, blocked-loop cases). **Open:** the probe has two viewers, so dedupe carries most of the win; N
+    distinct viewers still cost ~1 authorize/s each (~70–90 ms CPU) until NFR #21 (event-driven revalidation) — NFR #101.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
