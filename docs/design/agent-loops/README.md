@@ -1579,6 +1579,45 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
     skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
     test ids, and "read `facts`, not the prose". NFR #104 recorded.
+79. Activity/scale loop pass, 2026-09-23 ~13:15–13:50 UTC (hourly; Node probes through my own port-forwards
+    :23001/:28080 — the supervised :13001 forward restarts itself when its health probe stalls under load, which
+    showed as ECONNREFUSED to the probe mid-run; my own Chrome tab as frank for the list check). **(1) NFR #21/#101
+    — access re-checks are event-driven.** Before, the gateway asked `/authorize` for every open Active Now stream
+    once a second (one per viewer+query after `dddf6126`), ~70–90 ms of platform CPU per distinct viewer per second.
+    Platform `fe85999`: the sharing store is wrapped so every committed grant write (create, edit, pause, resume,
+    stop) publishes a content-free `{organizationId, personId: owner, reason, grantId, expiresAt}` signal on
+    `work-graph.access.changed` — RedisPubSubManager wire format, same channel family as the projection signal;
+    whichever replica commits publishes; a failed publish is logged and never fails the write. Gateway `b9631781`:
+    the 1 s tick (`revalidateDue`) asks only for streams whose safety time has come (60 s + up to 15 s jitter, per
+    stream) or whose grant expiry has passed — the expiry re-check is scheduled from the `expiresAt` that
+    `/authorize` reports, so an expired share is cut with no signal at all; the signal re-checks the streams it names
+    at once on whichever replica holds them (`revalidateMatching`, scoped by org + person or viewer); a signal that
+    lands during a running pass marks the stream and the next tick takes it; a pub/sub subscriber reconnect
+    re-checks everything; a client reconnect already re-authorizes on subscribe. Tests: gateway work-graph 136
+    (safety window, signal scoping, signal during a pass, expiry from `expiresAt`, extended grant, two replicas on
+    one bus where only the pod holding the matching stream asks the platform); platform 4 (wire shape, wrapper,
+    failed publish, two replicas — only the committer publishes). **Numbers** (distinct dev identities with
+    `"custom:orgId":"dev-org"`, each holding one stream on dev-connor; the seed's audience is 9 people + connor, so
+    dev-v10…v24 were registered by one request each and added to both grants' audiences for the 25 run, then the
+    seed restored them; one browser tab open throughout): platform CPU idle 91m → 37m; 10 distinct viewers 386m
+    (throttled 17.6 s per 20 s) → 74m (2.2 s); 25 distinct viewers 441m (21.4 s) → 105m (1.9 s). Revocation
+    (pause both grants → frank's `invalidate`): 746 ms → 88 ms. Expiry (grant `expiresAt` set 70 s ahead → cut):
+    873 ms after expiry, no signal involved. **(2) NFR #102 was the same load:** with 10 streams held, a snapshot
+    is now 227–496 ms (idle 201–596 ms), platform 38m; the 2.2 s p50 the probe still reports is the subscribe
+    ramp (two new subscribers at a time, each a replay + view build), not the held state. **(3) Accessible list
+    live** (ui-components 2.375.0, host `5f045974`, 1280×577 as frank): the list shows the two capped activities
+    (12 items in two title groups), footer "Showing 2 of 10 activities · Newest work first" + "Show all 10
+    activities" (→ 81 items, header "All 10 activities", `panel.max=0`); selecting an item sets
+    `aria-current="true"` with the primary ring, opens the node pane, writes `panel.selectionKind/selectionId`, and
+    the item sits inside the list's scroll viewport (746–804 within 295–804). The toggle reads "Hide accessible
+    list" until a selection opens the pane, then "Show the graph" — by design (the dismissed automatic list). No
+    drift found. **(4) No hand-rolling:** bare `button/input/select/textarea/style` 0/0/0/0/0 (the one `<input`
+    hit is a comment in `PipelineCard.tsx:207`). **Open:** the seed's grant that I shortened to test expiry could
+    not be restored — an expired grant is hidden from `listOwnedGrants` and refuses edits — so the seed recreated
+    it (new ids `f7b727b9` current, `36b4a6a9` history; the old `301c45eb` history grant keeps its restored
+    audience); membership changes have no signal yet (chat membership is written by the gateway's
+    `DdbChatMembershipStore` through realtime-modules) and ride the 60 s safety pass; NFR rows #105–#107.
+
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
