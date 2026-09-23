@@ -1066,6 +1066,46 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     `presentationDocuments.ts` owners). Environment: platform :13001 restarted several times during the pass
     (other agents' `live_update`), and a Vite dep re-optimize blanked open tabs until a hard reload.
 
+59. Pane loop pass, 2026-09-22 ~23:00–23:55 (hourly; as frank, headless Playwright for the panes because the Chrome tab
+    stays backgrounded). **Composer-edit (`deck-revise`) run and step panes now say what was edited and what was
+    written.** Before: the run pane showed the raw `load: deck-revise revision-conflict: …` string, the step panes
+    nothing at all. Fixed at three layers:
+    - Platform `3f5023d`: run and step details read the run's own step outputs (instruction as the quoted excerpt;
+      scope such as `Slide 2 “Transcript” · title`; `v6 → v7`; changed-slide count; model summary). A failure reads
+      `Conflict: v6 was saved after …`. The write step now emits `pipeline:step:deck:produced`, so the revision
+      it saved is projected with the run as producer. Before this there was no `produced` edge and no document
+      node. The run-facts scans are paged: 114 of 122 rows fit the first 1 MB page, and runs past it had blank panes.
+    - Host `0031c1ed`: every run and step offers **Open run** (the server route
+      `/pipelines/deck-revise/runs/<id>`), plus **Open presentation at vN** at the revision the platform names on
+      the run's work item, never the head.
+    - ui-components **2.369.4** (`54471fbd`, pin `889e30c2`, `graph-1mTouvbI.js` shasum `03e10f7d…` = library,
+      Tilt restart, served chunk curled): `WorkNodePane` renders the card's excerpt and lines, skipping lines
+      that repeat the banner.
+    Verified live on a fresh run (`de8bb7ad`, frank's own `audit-deck-check`): the pane reads "Saved v2 of
+    audit-deck-check", “Make the cover title shorter”, Whole deck, v1 → v2, Work item audit-deck-check v2, and has
+    [Open presentation at v2] [Open run]. The conflict run (`c1caab64`) reads "Conflict: v6 was saved after the
+    one this edit started from, so nothing was changed."
+    **Blank slide previews (coordinator F3), two causes, both fixed:** (a) host `0031c1ed`: the preview `<img>` was
+    native `loading="lazy"` inside the pane's scroll container and the canvas transform, so it never loaded. It is
+    `eager` now (the bytes are already a `blob:` URL). (b) host `6e42397d`: `useArtifactPreviews` sorted handles
+    and THEN capped at 60, so a deck's card revision could be cut and sit on a skeleton, never requested. Handles
+    are now capped in priority order (card revision and open slides first). Platform `b5c15e7` scopes a preview's
+    activity build to its deck. Live: the Sprint review pane and its node thumbnail both show `eager`,
+    `complete`, 1280 px.
+    **06:58 `/deck` "Read the conversation" join timeout, root cause** (platform `20246f0`, full trace in NFR
+    §13): the step joined `chat:dm:dev-connor:dev-frank` as `agent:pipeline`. The DM membership gate refused it in
+    about 13 ms with `CHAT_DM_FORBIDDEN`, but the refusal frame has no channel field. The client ignored it, waited
+    4000 ms, and the step retried the same way three times. This does not depend on which replica handles it (the
+    gate is deterministic, and history comes from DynamoDB on every replica). The step now reads history without
+    joining, as the requester, and fails at once on a refusal without retrying it. Live: 27 ms as dev-connor;
+    refused in 11 ms as the pipeline.
+    **Metrics:** 22 `style=` outside tests, all the `--custom-prop` form (the 23rd grep hit is a comment); bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 (the two `<input>` grep hits are comments). This
+    includes the new editor shell, composer and presentation host files.
+    **Open:** NFR #41 (`revise-run` has no edit-ACL: frank wrote v11 on connor's deck), #42 (the pipeline's run
+    card into a DM hits the same gate and is swallowed), and #43 (1.8–2.9 s per preview, from `getGraph` plus the
+    capability check). Steps stuck at `waiting`/`running` are NFR #34 (owned by the NFR loop). Old runs keep no
+    `produced` edge because their revisions were written before the hook.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

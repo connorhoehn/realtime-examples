@@ -309,6 +309,38 @@ browser, writes the revision. Where each piece of state lives, and what two plat
 Timings live (frank, `audit-deck-2355`): stale-base refusal 1.4 s end to end with no model call; a
 field-scoped edit 14.5 s (model ~13 s, render + conditional save 0.75 s).
 
+**Pane facts and the written revision (2026-09-22 ~23:45, PA `3f5023d` + `b5c15e7`).** Where each fact
+lives and how it reaches the pane:
+
+| Fact | State lives in | Published / consumed | 2+ replicas |
+| --- | --- | --- | --- |
+| Instruction, scope, base / written revision, model summary | the run row's `stepsSummary.<step>.output` (DDB `pipeline-runs`) | read on demand by `activityReader.documentEditFacts` when a graph is built; never copied into the projection | Any platform replica builds the same detail from the same row. The run-facts scan is now PAGED: one Scan page stops at 1 MB read before the filter, and 114 of 122 rows fit in it, so runs past it had blank panes. |
+| The written revision as a graph node | presentation row → `pipeline:step:deck:produced` (emitted by the write step on the run's owner) → run persistence → `document-revision` source event with `producedByRunId` → work-graph projection | run-persistence hook on the owning replica only (it holds the run in `runCache`); the projection is idempotent per (document, revision) | A resumed run re-announces harmlessly. Before this the revision a composer edit saved never reached Active Now and the run had no `produced` edge. |
+| "Open presentation at vN" | detail `workItem` = the deck node, `meta` = the revision id (load step: the revision it read) | host `panes.ts` offers it only when that id is in the deck's authorized revision list | Contract unchanged (`ViewerWorkNodeLink`), so older consumers keep validating. |
+
+Preview cost: a revision preview used to build the whole day's activity (every run row, artifact,
+transcript) per handle; it now builds only the named deck, its revision nodes and its producing run.
+Measured per preview is still 1.8–2.9 s on the Tilt pod (dominated by `getGraph` + the capability
+check, not the reader: the reader calls take 3–80 ms against DDB-local), so #43 below.
+
+**Why the `/deck` "Read the conversation" step missed its 4 s join (PA `20246f0`).** Traced across
+repos: the step (platform `chat:read-history`) opened a gateway socket as `agent:pipeline` and sent
+`chat join` for `chat:dm:dev-connor:dev-frank`. realtime-modules `ChatService.handleJoinChannel` runs
+the DM membership gate first (`_checkDmMembership`, a pure parse of the channel name) and refused in
+~13 ms with `CHAT_DM_FORBIDDEN` — the pipeline is not one of the DM's two members. That refusal frame
+carries no `channel`, and the platform client only waited for `joined`/`history` on the channel, so
+it waited out 4000 ms, and the executor retried it twice more (~12 s, then failed). It does NOT depend
+on which gateway replica takes the socket: the gate is deterministic and replica-local, and history
+is served from the DynamoDB chat store (`OwnershipGatedChatStore` gates writes only; `listMessages`
+passes through), merged with the process cache, so every replica answers the same. The join itself
+was also unnecessary: it registers a distributed channel subscription through the message router
+(a Redis/dc round trip, remote when another replica owns the channel) for a one-shot read. Fix:
+`history` only (it is gated and answered on its own), read AS the requester (`kind: 'person'`, so the
+gateway's DM and closed-channel gates judge exactly what that person may read), any chat error on the
+single-purpose socket fails at once as `ChatRefusedError`, and the step's retry policy retries only
+timeouts / connection failures (`retryUnknown: false`). Live: as dev-connor 6 messages in 27 ms; as
+`agent:pipeline` refused in 11 ms (was 3 × 4000 ms).
+
 ## distributed-core fit
 
 The local checkout is v0.46.1; the gateway pins `#52d1bb77` (installed 0.45.5), not the 0.41.0 in
@@ -384,3 +416,6 @@ struck through with the commit SHA.
 | 38 | Find the source of the doubled pipeline bus delivery (#34 made the consumer idempotent): dc `EventBus` has no dedupe, topic is `pipeline.events.<nodeId>`; check whether the Redis pub/sub echoes a node's own publishes and whether other subscribers (relay, work-graph, audit) double-count | §4, §11 | P1 / S | One `pipeline:run:started` per run on `pipeline:all`; `event.received.count` = published count on a single pod. |
 | 39 | Every platform replica persists every run it hears on the bus (full-row puts from each replica's `runCache`), so with 2 replicas two writers race on the same `pipeline-runs` row; only the owner (`ownerNodeId === local`) should write | §4 | P1 / M | Two platform pods: each run row gets puts from one node only (DDB write count per run halves), resume fields never lost. |
 | 40 | Middleware follow-ups from #25: revocation on another replica is not pushed to open streams (next check only); `POST /api/__mock/reset` does not clear the shared registry; Tiltfile does not set the registry env (works via the DDB-local default); probe box `nfr25-probe-box` left registered | §4 | P2 / S | Revoke on B closes A's open stream within 2 s; mock reset leaves no box resolvable. |
+| 41 | `POST /api/deck/revise-run` checks that the document is a presentation, not that the caller may edit it: frank started a run on connor's `audit-deck-2355` and it wrote v11. Gate on the document ACL (creator or channel member with edit) before claiming the requestId | §10 | P1 / S | A viewer without edit rights gets 403 and no run is started; the owner's edit still runs. |
+| 42 | A run card posted into a DM by the pipeline (`postChatMessage` as `agent:pipeline`, when `clientPostsCard` is false) is refused by the same DM gate and swallowed as a 2 s timeout ("could not post the run card"). Post as the requester (`kind: 'person'`) or have the gateway admit a service identity per run, and recognise error frames like `readChatHistory` now does | §4, §10 | P2 / S | A `/summarize` started from a DM with `clientPostsCard:false` leaves its card in the DM; a refused post fails in < 100 ms with the gateway's reason. |
+| 43 | A revision preview costs 1.8–2.9 s even when its activity build is scoped (#13): `getGraph` + `authorizeWorkCapability` per handle. A deck grid asks for 30–60, six at a time. Cache the authorized snapshot per (viewer, scope, watermark) for the preview route, or authorize a batch of handles in one call | §3, §12 | P1 / S | 45 preview handles for one graph resolve in < 3 s total on one pod; the card on screen renders within 1 s of the graph. |
