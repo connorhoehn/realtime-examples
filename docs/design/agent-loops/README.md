@@ -1157,6 +1157,36 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     since `0031c1ed`.
     **Open:** a `runId` GSI on `pipeline-runs` (retires the locator and the remaining Scans); the projection load
     fence (≈ 60 ms, two partitions × META/query/META) is the next floor; NFR 34b; the two pane nits above.
+62. Activity/outbox loop pass, 2026-09-23 ~05:10–05:45 (hourly; as frank). **The platform outbox drains from a
+    sparse index of pending rows, not the table (NFR #56; platform `614a699`, `66310cb`, `7e45530`; local table
+    definitions `1f4b2004`).** Every `social-outbox` writer (publishDurable, publishWithOutbox, the room-join
+    transaction) sets `pendingShard` = P0..P3; the drainer's PROCESSED/FAILED conditional write REMOVEs it, so
+    `pending-index` (pendingShard, outboxId) holds only undrained rows and a poll is four shard Queries in ulid order —
+    the #27 `OUTBOX#0..3` pattern. Boot adds the index with one additive UpdateTable; until DescribeTable says ACTIVE
+    the drainer keeps the resumable walk; rows without a shard (an older pod) are adopted by a one-time walk that
+    switches off after a clean pass; a listed row that is already terminal has its shard dropped so it cannot starve
+    its shard. Lease, row-level conditions and the consumer's per-event marker unchanged. Processed rows already carry
+    a 24 h `ttl` (TTL ENABLED); nothing was bulk-deleted. **Numbers** (9.5k rows, DDB-local `ReturnConsumedCapacity`):
+    idle poll 592.5 RCU (20 × 200-row Scan pages every 2 s) → 4 empty Queries (0 reported locally; 2 RCU on AWS);
+    one full stray lap 1,412 RCU once per process start. Write → PROCESSED, last 15 min before: p50 4.5 s, p90 11.2 s,
+    max 71 s; after (157 rows, 151 of them work-graph lifecycle): p50 2.6 s, p90 4.6 s, max 4.8 s (bursts queue
+    behind the 25-row batch). Jest: a run behind 8,000 processed rows is delivered with zero table reads after the
+    stray check (fails on the old drainer); an unsharded stray is adopted and delivered once; 200 terminal-but-sharded
+    rows do not block a run. **Incident (resolved):** DynamoDB Local left the new index `CREATING` without adding its
+    SQLite column, and every `social-outbox` Put/Update failed `InternalFailure` from ~05:18 to ~05:27Z (the other
+    agent's `pipeline-runs` `runId-index` was stuck the same way). A restart of the DDB-local container (emptyDir kept;
+    backup copied first) made both ACTIVE; events written in that window were refused at the writer, not stranded. →
+    NFR #57. **Pane leftovers:** WORK-144 now shows "Gateway · Coverage checks" once (ui-components `c3290ecb`
+    2.372.2: `WorkNodePane` skips a line equal to, or 8+ chars contained in, banner/description/subtitle/excerpt;
+    pinned in `a27ce007`, shasum of `dist/graph-NkEJgc5T.js` equal, frontend-dev restarted, served chunk curled). The
+    "Pipeline run · Presentation agent · 2 tools" pane had no status because the host banner handled error and live
+    runs only — the projection said `completed` all along; it now reads "Presentation agent finished · Finished 09:39"
+    (`a27ce007`). The three old failures read "claude exited 1: Error: Input must be provided…" — the reader strips a
+    leading run-id prefix at read time (`c991291`); stored rows untouched. Found live: the same panes listed a bare
+    uuid under "Tools in this run" — the reader now uses a step's title or drops a uuid id (`5bdee19`, not yet seen
+    live). **Metrics:** 23 `style=` outside tests, 22 the `--custom-prop` form + 1 comment; bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 outside tests. **Open:** NFR #57; the deck-editor agent's
+    uncommitted work pinned 2.372.1 locally — `a27ce007` pins 2.372.2 (a superset), don't re-pin backwards.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
