@@ -1618,6 +1618,45 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     audience); membership changes have no signal yet (chat membership is written by the gateway's
     `DdbChatMembershipStore` through realtime-modules) and ride the 60 s safety pass; NFR rows #105–#107.
 
+80. Deck loop pass, 2026-09-23 ~13:50–14:35 UTC (hourly; my own Chrome tab as frank, the deck's owner, on
+    `audit-e2e-1790150600` / `beeca980`; Playwright shots 1640×960 both themes). **(1) A refusal is terminal, not
+    "UnknownError" with a Retry button** (open from item 78). Platform `9a1a491`: `classifyPipelineError` reads the
+    step's `<step> <code>: ` token first — `constraint-not-met`, `forbidden`, `revision-conflict`, `invalid-request`
+    → category `Refused`, retryability `terminal` (before, `revision-conflict` read as RegistryConflict,
+    `invalid-request` as ValidationError, the other two as UnknownError; the token is matched only in that position,
+    so a model's "403 Forbidden" mid-sentence stays LLMError). `POST …/resume` and `POST …/retry/<node>` refuse such a
+    run with 400, the stored refusal verbatim and "Change the request and start a new run" — resuming would re-check
+    the same recorded proposal. ui-components `f7b72024` (2.379.1): the `ErrorCategory` union, RunsTable label,
+    ErrorOverlay/errorCategoryTone/attempts tone maps carry `Refused` (caution, not danger: nothing broke). Host
+    `f4d3f54b`: `runRefusal()` (`pipelines/utils/runRefusal.ts`, category first, then the message so pre-change rows
+    read right); the run page header shows "Failed · Refused · Not retryable" and no "Retry from failure"; the
+    failure banner reads "Refused (constraint-not-met):" + the message verbatim + why there is no retry; the step
+    tree gets neither `onRetryFromStep` nor `onResumeFromStep`; the runs table hides "Retry from failed";
+    ErrorOverlay hides its retry. Outages (503 model unavailable, timeouts, network) keep both. Tests: platform
+    classification +2, resume +2, retry +1 (104 in the four suites); host runRefusal 3, run page refused 3 (+ the
+    resume suite still 3), lib pipelines 1053. Live: `1e84ef96` → `errorCategory: Refused, retryability: terminal`
+    from the API; resume and retry both 400 with the message verbatim; run page both themes ✅ (no Retry/Resume,
+    banner verbatim, "Not retryable" chip). **(2) `?as=` takes the first name or the id, never silent.**
+    `normalizeDevIdentityParam` / `resolveDevIdentityOverride` in `utils/devIdentityLink.ts`: `frank`, `dev-frank`,
+    `Dev-Frank`, `dev-e2e-frank-x` all resolve; `useAuth` uses the resolver; every link builder emits the one form
+    (`carryDevIdentity`, `asIdentitySuffix`, the two `workGraphDrilldownPath` callers now go through
+    `devIdentityParam`: a tab opened as `?as=dev-frank` links as `?as=frank`). A value naming nobody keeps the tab's
+    identity and `AppLayout` renders a warning `Banner` ("Unknown dev identity: `?as=dev-frankk` names nobody, so
+    this tab is frank.davis@local.dev. Use a first name — one of alice … hank — or its dev- id"). Tests:
+    devIdentityLink 12 (+3), useAuth dev-bypass 3 (+2). Live: `?as=dev-frank` lands as frank.davis@local.dev ✅;
+    `?as=dev-frankk` shows the notice ✅. **(3) Regression** via `POST /api/deck/revise-run` as frank (the composer
+    dock files are mid-change by another agent, so the composer was not used): slide `gateway-risk` "make this
+    slide's title one word shorter" → run `2bdd325c` completed in 14 s, v9 from v8, check card "Title: 3 → 2 words ·
+    Counted in the instruction: 'one word shorter'", write card "v9 written · from v8 · 1 slide changed of 4" + fact
+    chip + "Shortened title from 'Gateway Change Risk' to 'Gateway Risk' (removed 'Change'). Measured: Title: 3 → 2
+    words." ✅; Frank's Active Now pane, accessible list, newest first: "Presentation edit · make this slide's title
+    one word shorter · v9 available", and the refused run still reads "The edit did not do what was asked: … Nothing
+    was saved." ✅ (the pane shows the run's text, no category — nothing to change there). **(4) Skill:** the
+    `?as=` note rewritten (both spellings, the notice) and a refusal note (category, 400 on resume/retry, the test
+    ids, "start a new run"). Note for the next pass: the ui-components main checkout was another agent's (ahead 1 /
+    behind 1 with an uncommitted CHANGELOG), so 2.379.1 was built and pushed from a detached worktree at origin/main;
+    the lib's own `PipelineRunReplayPage`/`StepThread` still offer retry/resume for a refused run — only this host's
+    page gates them (open; the host renders its own page). NFR #111 recorded.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
