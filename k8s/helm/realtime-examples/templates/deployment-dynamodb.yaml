@@ -9,6 +9,11 @@ metadata:
     app.kubernetes.io/component: dynamodb
 spec:
   replicas: 1
+  # One process owns the SQLite file: never run the old and new pod at once
+  # (a RollingUpdate surge would split writes across two databases behind
+  # one Service for the overlap).
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       {{- include "realtime-examples.selectorLabels" . | nindent 6 }}
@@ -19,6 +24,19 @@ spec:
         {{- include "realtime-examples.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: dynamodb
     spec:
+      {{- if .Values.dynamodb.dataHostPath }}
+      # A hostPath is created root-owned; the image runs as dynamodblocal
+      # (uid 1000). Same image as root, so no extra pull.
+      initContainers:
+        - name: data-owner
+          image: {{ .Values.dynamodb.image }}
+          securityContext:
+            runAsUser: 0
+          command: ["sh", "-c", "chown 1000:1000 /data"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      {{- end }}
       containers:
         - name: dynamodb
           image: {{ .Values.dynamodb.image }}
@@ -40,9 +58,18 @@ spec:
           # ten OOMKilled restarts in five days with no limit set). The heap
           # cap stays under the container limit so the JVM's own overhead
           # (metaspace, threads, SQLite mmap) has room.
+          #
+          # The heap was never what grew (NFR #73, 2026-09-23): 25 min after
+          # the second OOM of the day the process held 401 MB anonymous with a
+          # committed heap of ~112 MB and 53 MB metaspace — the rest was glibc
+          # malloc arenas (SQLite's native allocations spread over one arena
+          # per thread, 63 threads). -Xmx does not bound that; MALLOC_ARENA_MAX
+          # does.
           env:
             - name: JAVA_TOOL_OPTIONS
               value: {{ .Values.dynamodb.javaToolOptions | quote }}
+            - name: MALLOC_ARENA_MAX
+              value: {{ .Values.dynamodb.mallocArenaMax | quote }}
           resources:
             {{- toYaml .Values.dynamodb.resources | nindent 12 }}
           ports:
@@ -53,6 +80,17 @@ spec:
             - name: data
               mountPath: /data
       volumes:
+        # emptyDir survives a container restart but not a pod replacement —
+        # and ANY values change to this Deployment (a heap flag, a limit) is a
+        # replacement that silently wiped every local table (2026-09-21). Tilt
+        # sets dataHostPath to a directory on the node, so the database
+        # outlives the pod; unset (the default) keeps the emptyDir.
         - name: data
+          {{- if .Values.dynamodb.dataHostPath }}
+          hostPath:
+            path: {{ .Values.dynamodb.dataHostPath | quote }}
+            type: DirectoryOrCreate
+          {{- else }}
           emptyDir: {}
+          {{- end }}
 {{- end }}

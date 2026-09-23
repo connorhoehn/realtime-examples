@@ -692,6 +692,14 @@ k8s_yaml(helm(
         # Mirrors the LVS_RECORDINGS_DIR / transcription-worker precedent.
         'platformApi.env.IMAGE_BLOB_STORE=fs',
         'platformApi.env.IMAGE_BLOB_DIR=/var/lib/pipeline-images',
+        # DynamoDB Local never enforces TTL: the outbox drainer deletes
+        # PROCESSED social-outbox rows whose ttl has passed, as AWS would
+        # (every 10 min, counts logged; never in production). NFR #73.
+        'platformApi.env.LOCAL_TTL_SWEEP=true',
+        # The local DynamoDB file lives on the node (in the colima/k3s VM),
+        # so a pod replacement — any chart change to it — keeps every table.
+        # NFR #73; before this a heap-flag change wiped the database.
+        'dynamodb.dataHostPath=/var/lib/realtime-examples/dynamodb-local',
     ],
 ))
 
