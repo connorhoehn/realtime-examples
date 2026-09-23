@@ -162,3 +162,25 @@ export function pipelineDisplayName(name: string | null | undefined, pipelineId:
   const words = id.replace(/[-_.]+/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').trim().toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
+
+/**
+ * Who started a run, as a person reads it: the trigger's `requestedByName`
+ * when it is a real name (not the id echoed back), else the people
+ * directory's display name for `userId` — the same fallback the editor byline
+ * uses — else the id, else the trigger type. Live 2026-09-23 the run header
+ * said "by dev-frank" for a deck edit Frank Davis asked for.
+ */
+export function runRequesterLabel(
+  trigger: Pick<PipelineRun['triggeredBy'], 'userId' | 'triggerType' | 'payload'>,
+  directory: ReadonlyArray<{ userId: string; displayName: string }> = [],
+): string {
+  const userId = trigger.userId?.trim();
+  const named = trigger.payload && typeof trigger.payload.requestedByName === 'string'
+    ? trigger.payload.requestedByName.trim() : '';
+  if (named && named !== userId) return named;
+  if (userId) {
+    const listed = directory.find((person) => person.userId === userId)?.displayName?.trim();
+    return listed || userId;
+  }
+  return trigger.triggerType || 'manual';
+}

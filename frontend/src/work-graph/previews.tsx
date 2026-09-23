@@ -65,7 +65,26 @@ export interface UseArtifactPreviewsOptions {
   api: Pick<WorkGraphApiClient, 'fetchPreview'> & Partial<Pick<WorkGraphApiClient, 'fetchPreviews'>>;
   scope: PreviewScope;
   enabled?: boolean;
+  /**
+   * Whether the source is reachable right now — the graph stream's own
+   * status (`ready`/`partial`). A `failed` preview is retried the moment this
+   * turns true again (a platform restart, a stream reconnect), besides the
+   * bounded backoff below. Omitted: only the backoff and the browser's
+   * `online` event.
+   */
+  reachable?: boolean;
+  /** Backoff between automatic retries of a `failed` preview; its length bounds them. Tests shorten it. */
+  retryDelaysMs?: readonly number[];
 }
+
+/**
+ * A `failed` preview (network/5xx/timeout) is retried on its own: 2 s, 5 s,
+ * 15 s, 30 s, then it waits for Retry or for the source to come back. After a
+ * platform restart a node card used to sit on "Preview could not be loaded"
+ * until someone clicked Retry (NFR #86). A 404 (`absent`) is final and is
+ * never retried.
+ */
+export const PREVIEW_RETRY_DELAYS_MS: readonly number[] = [2_000, 5_000, 15_000, 30_000];
 
 export interface ArtifactPreviews {
   /**
@@ -99,7 +118,7 @@ export interface ArtifactPreviews {
  */
 export function useArtifactPreviews(
   handles: readonly string[],
-  { api, scope, enabled = true }: UseArtifactPreviewsOptions,
+  { api, scope, enabled = true, reachable, retryDelaysMs = PREVIEW_RETRY_DELAYS_MS }: UseArtifactPreviewsOptions,
 ): ArtifactPreviews {
   const scopeKey = `${scope.personId}\u0000${scope.day}\u0000${scope.timezone}`;
   // Capped in the CALLER's order — the caller lists what is on screen first —
@@ -128,6 +147,7 @@ export function useArtifactPreviews(
   // a 404 is a settled fact about the revision, this is a fact about the one
   // attempt that just failed.
   const [failed, setFailed] = useState<Record<string, true>>({});
+  const [failures, setFailures] = useState(0);
   const cache = useRef(new Map<string, string>());
   // Scope and api change identity on nearly every render (see the
   // eslint-disable notes below); `retry` needs the CURRENT one without
@@ -159,6 +179,9 @@ export function useArtifactPreviews(
     }
     if (outcome === 'failed') {
       setFailed((current) => ({ ...current, [handle]: true }));
+      // Counted, so a retry that fails again schedules the next round even
+      // though the set of failed handles did not change.
+      setFailures((count) => count + 1);
       return;
     }
     const url = URL.createObjectURL(outcome);
@@ -233,6 +256,41 @@ export function useArtifactPreviews(
     // fresh attempt rather than a re-read of something already resolved.
     void resolveOne(handle, undefined, () => true);
   }, [resolveOne]);
+
+  // Automatic retries of `failed` handles. One timer for the whole set: the
+  // failures after an outage arrive together, and one round asks for all of
+  // them (bounded by `retryDelaysMs.length` rounds until something resets it).
+  const failedKey = useMemo(() => Object.keys(failed).sort().join('\u0000'), [failed]);
+  const autoRound = useRef(0);
+  const retryFailed = useCallback(() => {
+    for (const handle of failedKey ? failedKey.split('\u0000') : []) retry(handle);
+  }, [failedKey, retry]);
+  const retryFailedRef = useRef(retryFailed);
+  retryFailedRef.current = retryFailed;
+  useEffect(() => {
+    if (!enabled || !failedKey) { if (!failedKey) autoRound.current = 0; return undefined; }
+    const delay = retryDelaysMs[autoRound.current];
+    if (delay === undefined) return undefined;
+    const timer = setTimeout(() => {
+      autoRound.current += 1;
+      retryFailedRef.current();
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [failedKey, failures, enabled, retryDelaysMs]);
+  // The source came back (stream reconnected, platform answered again, the
+  // browser went online): ask again now and restart the backoff.
+  const wasReachable = useRef(reachable);
+  useEffect(() => {
+    const before = wasReachable.current;
+    wasReachable.current = reachable;
+    if (reachable && before === false) { autoRound.current = 0; retryFailedRef.current(); }
+  }, [reachable]);
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const onOnline = () => { autoRound.current = 0; retryFailedRef.current(); };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   return useMemo(() => ({
     url: (handle: string | undefined) => (handle ? urls[handle] : undefined),

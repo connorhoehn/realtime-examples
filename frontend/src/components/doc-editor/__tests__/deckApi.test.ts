@@ -264,6 +264,13 @@ describe('revise-run', () => {
     expect(started.runId).toBe('run-1');
   });
 
+  it('sends the requester’s display name for the run header', async () => {
+    const { startDeckReviseRun } = await import('../deckApi');
+    fetchMock.mockResolvedValueOnce(jsonResponse({ runId: 'run-2', pipelineId: 'deck-revise', documentId: 'd', requestId: 'r', replay: false }, { status: 202 }));
+    await startDeckReviseRun({ documentId: 'd', instruction: 'x', requestId: 'r', baseRevisionId: null, requestedByName: ' Frank Davis ' }, 'tok');
+    expect(JSON.parse((fetchMock.mock.calls[0]![1] as RequestInit).body as string).requestedByName).toBe('Frank Davis');
+  });
+
   it('a refused start throws with the status and sentence', async () => {
     const { startDeckReviseRun } = await import('../deckApi');
     fetchMock.mockResolvedValueOnce(jsonResponse({ error: 'no such presentation' }, { status: 404 }));

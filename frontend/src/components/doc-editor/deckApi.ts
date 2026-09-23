@@ -267,6 +267,8 @@ export interface DeckReviseRunRequest {
   baseRevisionId: string | null;
   /** The editor's spec when it has unsaved edits; the run edits it and writes on top of `baseRevisionId`. */
   spec?: DeckSpec;
+  /** The requester's display name, for the run's "by …" (the route falls back to the user id). */
+  requestedByName?: string;
 }
 
 export interface DeckReviseRunStarted {
@@ -297,6 +299,7 @@ export async function startDeckReviseRun(
       ...(req.target ? { target: req.target } : {}),
       ...(req.sources?.length ? { sources: req.sources } : {}),
       ...(req.spec ? { spec: req.spec } : {}),
+      ...(req.requestedByName?.trim() ? { requestedByName: req.requestedByName.trim() } : {}),
     }),
     ...(signal ? { signal } : {}),
   });

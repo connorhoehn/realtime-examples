@@ -53,6 +53,7 @@ import { deckGenerateSources, useDeckRecordings, type DeckGenerateSource, type D
 import type { DeckAgentScope, UseDeckAgentResult } from './useDeckAgent';
 import { documentTaskReportOf, targetLabel, useDocumentTask, type DocumentTask, type UseDocumentTaskResult } from './useDocumentTask';
 import { useEditorShellBinding } from './editorShellBinding';
+import { useNavigateOptional } from '../../hooks/useNavigateOptional';
 
 /** What the next agent instruction acts on. `null` = the whole deck. */
 export type DeckComposerReference =
@@ -83,7 +84,7 @@ export interface PresentationComposerDockProps {
   /** An agent loop attached to this document (Terminal, Stop, Open run). */
   runId?: string | null;
   onOpenRun?: (runId: string) => void;
-  /** Follows an "Open run" link. Default: a full navigation. */
+  /** Follows an "Open run" link. Default: an in-app navigation that keeps the tab's `?as=`. */
   onNavigate?: (href: string) => void;
   /** Chat mode's destination. Without it Chat is off and says why. */
   onChatSend?: (text: string, reference: DeckComposerReference | null) => void | boolean | Promise<void | boolean>;
@@ -166,7 +167,12 @@ export function agentPlaceholder(reference: DeckComposerReference | null, spec: 
   if (!reference) return 'Tell the agent what to change across the whole deck…';
   if (reference.kind === 'new-slide') return 'Describe the slide to add — the agent cites the deck’s sources…';
   const n = spec ? spec.slides.findIndex((slide) => slide.id === reference.slideId) + 1 : 0;
-  if (reference.kind === 'element') return `Tell the agent how to change the ${targetLabel(reference.target)} on slide ${n || ''}…`.replace(' …', '…');
+  if (reference.kind === 'element') {
+    // "bullet 2" names one part already; "title" / "bullets" / "speaker notes" read with "the".
+    const label = targetLabel(reference.target);
+    const part = /\d$/.test(label) ? label : `the ${label}`;
+    return `Tell the agent how to change ${part} on slide ${n || ''}…`.replace(' …', '…');
+  }
   return `Tell the agent what to change on slide ${n || ''}…`.replace(' …', '…');
 }
 
@@ -211,6 +217,9 @@ export function PresentationComposerDock({
     },
     [spec],
   );
+  // "Open run" keeps the tab's dev identity (`?as=`) like every other link.
+  const navigateInApp = useNavigateOptional();
+  const followRun = onNavigate ?? navigateInApp;
   const ownTask = useDocumentTask({ documentId, idToken, runId: documentTask ? null : runId, agent, slideNumberOf });
   const taskState = documentTask ?? ownTask;
   const { task, instructableRunId } = taskState;
@@ -418,7 +427,7 @@ export function PresentationComposerDock({
       {...(task.percent !== undefined ? { percent: task.percent } : {})}
       {...(task.onStop ? { onStop: task.onStop } : {})}
       {...(task.runHref
-        ? { onOpen: () => (onNavigate ? onNavigate(task.runHref!) : window.location.assign(task.runHref!)) }
+        ? { onOpen: () => followRun(task.runHref!) }
         : task.runId && onOpenRun ? { onOpen: () => onOpenRun(task.runId!) } : {})}
       onDismiss={() => setHiddenTaskId(task.id)}
       data-testid="presentation-task-strip"

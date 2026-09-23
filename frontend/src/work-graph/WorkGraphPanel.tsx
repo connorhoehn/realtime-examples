@@ -204,7 +204,13 @@ function WorkGraphPanelBody({
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],
   );
-  const previews = useArtifactPreviews(previewHandles, { api: graphApi, scope: previewScope });
+  // A failed preview retries itself with backoff and again as soon as the
+  // graph stream is healthy (NFR #86).
+  const previews = useArtifactPreviews(previewHandles, {
+    api: graphApi,
+    scope: previewScope,
+    reachable: graph.status === 'ready' || graph.status === 'partial',
+  });
   const previewFor = previews.render;
 
   const activityDetails = useMemo(

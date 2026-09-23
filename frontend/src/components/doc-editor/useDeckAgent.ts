@@ -187,6 +187,8 @@ export interface UseDeckAgentOptions {
   /** Clock and id source, for tests. */
   now?: () => number;
   newRequestId?: () => string;
+  /** The editor's display name; the run header reads "by <name>", not the user id. */
+  requestedByName?: string;
 }
 
 export interface UseDeckAgentResult {
@@ -319,6 +321,8 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
   const writtenRef = useRef(opts.onRevisionWritten);
   writtenRef.current = opts.onRevisionWritten;
   const sourcesRef = useRef(opts.sources);
+  const requestedByNameRef = useRef(opts.requestedByName);
+  requestedByNameRef.current = opts.requestedByName;
   sourcesRef.current = opts.sources;
   const nowRef = useRef(opts.now ?? Date.now);
   nowRef.current = opts.now ?? Date.now;
@@ -397,6 +401,7 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
         ...(body.slideId ? { slideId: body.slideId } : {}),
         ...(body.target ? { target: body.target } : {}),
         sources: body.sources ?? [...(sourcesRef.current ?? [])],
+        ...(requestedByNameRef.current ? { requestedByName: requestedByNameRef.current } : {}),
       }, idToken);
       runId = started.runId;
     } catch (err) {

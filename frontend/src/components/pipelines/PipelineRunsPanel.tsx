@@ -37,6 +37,8 @@ import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';
 import type { PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
+import { runRequesterLabel } from './runsUtils';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { classifyStepOutput } from './utils/classifyStepOutput';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 
@@ -111,16 +113,13 @@ function statusPillInfo(s: RunStatus): { state: StatusPillState; label: string }
   }
 }
 
-function triggerLabel(run: PipelineRun): string {
-  if (run.triggeredBy.userId) return run.triggeredBy.userId;
-  return run.triggeredBy.triggerType || 'manual';
-}
 
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
 
 export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsPanelProps) {
+  const people = usePeopleDirectory({ includeSelf: true });
   // platform-api's GET /api/images/:id sits under the app's global
   // `requireAuth`, and a bare <img> sends no bearer — so every thumbnail here
   // is a 401 in any deployment that authenticates. It looks fine locally only
@@ -433,7 +432,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                   {formatDuration(selectedRun.durationMs)}
                 </DetailRow>
                 <DetailRow label="Triggered by">
-                  {triggerLabel(selectedRun)}
+                  {runRequesterLabel(selectedRun.triggeredBy, people)}
                 </DetailRow>
                 <DetailRow label="Trigger type">
                   {selectedRun.triggeredBy.triggerType}
@@ -709,7 +708,7 @@ export default function PipelineRunsPanel({ pipelineId, onClose }: PipelineRunsP
                     {run.estimatedCostUsd != null && run.estimatedCostUsd > 1.0 && (
                       <StatusPill state="warning" label="High Cost" size="sm" />
                     )}
-                    <span className="ml-auto">{triggerLabel(run)}</span>
+                    <span className="ml-auto">{runRequesterLabel(run.triggeredBy, people)}</span>
                   </Inline>
                   {run.error && (
                     <div className="mt-1 overflow-hidden text-ellipsis whitespace-nowrap text-[11px] text-danger-fg">

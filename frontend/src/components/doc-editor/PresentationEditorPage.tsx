@@ -74,6 +74,7 @@ import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import { PresentationComposerDock } from './PresentationComposerDock';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
+import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import type { PresentationRevisionView } from './presentationDocument';
 
 export interface PresentationEditorPageProps {
@@ -336,6 +337,7 @@ export function PresentationEditorPage({
 
   // Keyed on the citations alone, so typing a title does not hand the editor a
   // new options list (and re-run its source search) on every keystroke.
+  const identity = useOptionalIdentity();
   const citationKey = JSON.stringify(specSourceOptions(spec));
   const citedOptions = useMemo(
     () => JSON.parse(citationKey) as PresentationSourceOption[],
@@ -366,6 +368,7 @@ export function PresentationEditorPage({
   const agent = useDeckAgent({
     documentId,
     idToken,
+    ...(identity?.displayName ? { requestedByName: identity.displayName } : {}),
     spec,
     baseRevisionId: active?.id ?? null,
     onRevisionWritten: (written) => { reload(); setRevisionId(written); setSpecError(null); },
@@ -442,7 +445,7 @@ export function PresentationEditorPage({
             onBack: () => setPresentingAt(null),
             ...(onDownloadRevision && active && !dirty ? { onDownload: () => onDownloadRevision(active.id) } : {}),
           } : null}
-          deckTitle={spec.title}
+          deckTitle={title || spec.title}
           revisions={revisions}
           activeRevisionId={active?.id}
           onEditRevision={(id) => { selectRevision(id); binding.setActiveTab('editor'); }}
@@ -490,7 +493,7 @@ export function PresentationEditorPage({
         <PresentationComposerDock
           documentId={documentId}
           idToken={idToken}
-          deckTitle={spec.title || title}
+          deckTitle={title || spec.title}
           spec={spec}
           agent={agent}
           {...(ctx.selectedSlide ? { selectedSlideId: ctx.selectedSlide.id } : {})}

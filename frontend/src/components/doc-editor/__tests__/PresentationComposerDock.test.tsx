@@ -8,11 +8,13 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
+import { MemoryRouter, useLocation } from 'react-router';
 import type { DeckSpec } from '@connorhoehn/ui-components/doc-editor';
 import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
 import {
   PresentationComposerDock,
   agentInstruction,
+  agentPlaceholder,
   referenceLabel,
   scopeOfReference,
   slideTargets,
@@ -259,6 +261,19 @@ describe('the task strip', () => {
     expect(onNavigate).toHaveBeenCalledWith('/pipelines/deck-revise/runs/run-1');
   });
 
+  it('without a host navigator, Open run stays in the app and keeps the tab’s ?as=', () => {
+    const task = { id: 'r', source: 'deck-request' as const, title: 'Revising slide 2', status: 'running' as const, slideIds: [], mine: true, runId: 'run-1', runHref: '/pipelines/deck-revise/runs/run-1' };
+    function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; }
+    render(
+      <MemoryRouter initialEntries={['/documents/doc-deck?as=frank']}>
+        <PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agentResult()} documentTask={taskState({ task })} generateSources={[]} />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByTestId('presentation-task-strip-open'));
+    expect(screen.getByTestId('where').textContent).toBe('/pipelines/deck-revise/runs/run-1?as=frank');
+  });
+
   it('hands the task to the workbench only when something visible changed', () => {
     const onTaskChange = vi.fn();
     const task = { id: 'r', source: 'deck-request' as const, title: 'Adding a slide', status: 'queued' as const, slideIds: [], mine: true };
@@ -309,6 +324,8 @@ describe('pure helpers', () => {
     expect(scopeOfReference({ kind: 'new-slide' })).toEqual({ kind: 'deck' });
     expect(agentInstruction({ text: '/agent  make it shorter ' })).toBe('make it shorter');
     expect(agentInstruction({ text: '/agents are fine' })).toBe('/agents are fine');
+    expect(agentPlaceholder({ kind: 'element', slideId: 'decisions', target: { field: 'bullets', index: 1 } }, SPEC)).toBe('Tell the agent how to change bullet 2 on slide 2…');
+    expect(agentPlaceholder({ kind: 'element', slideId: 'decisions', target: { field: 'title' } }, SPEC)).toBe('Tell the agent how to change the title on slide 2…');
     expect(taskSignature(null)).toBe('');
   });
 });

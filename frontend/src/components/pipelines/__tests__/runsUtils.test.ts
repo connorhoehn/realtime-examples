@@ -6,6 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import type { PipelineRun } from '../../../types/pipeline';
 import {
+  runRequesterLabel,
   triggerTypeToKind,
   countTotalRetries,
   filterRuns,
@@ -306,5 +307,18 @@ describe('pipelineDisplayName', () => {
   });
   it('shortens a uuid id instead of printing it whole', () => {
     expect(pipelineDisplayName(undefined, '1a2b3c4d-0000-4000-8000-000000000000')).toBe('Pipeline 1a2b3c4d');
+  });
+});
+
+describe('runRequesterLabel', () => {
+  const people = [{ userId: 'dev-frank', displayName: 'Frank Davis' }];
+  it('uses the directory name when the trigger only carries the id (or echoes it as the name)', () => {
+    expect(runRequesterLabel({ userId: 'dev-frank', triggerType: 'manual', payload: {} }, people)).toBe('Frank Davis');
+    expect(runRequesterLabel({ userId: 'dev-frank', triggerType: 'manual', payload: { requestedByName: 'dev-frank' } }, people)).toBe('Frank Davis');
+  });
+  it('prefers a real requestedByName, then falls back to the id and the trigger type', () => {
+    expect(runRequesterLabel({ userId: 'dev-frank', triggerType: 'manual', payload: { requestedByName: 'Frank D.' } }, people)).toBe('Frank D.');
+    expect(runRequesterLabel({ userId: 'dev-zed', triggerType: 'manual', payload: {} }, people)).toBe('dev-zed');
+    expect(runRequesterLabel({ triggerType: 'schedule', payload: {} })).toBe('schedule');
   });
 });

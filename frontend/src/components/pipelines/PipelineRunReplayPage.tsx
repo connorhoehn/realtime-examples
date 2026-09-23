@@ -57,7 +57,8 @@ import type { NodeType, PipelineRun, RunStatus } from '../../types/pipeline';
 import { useAuthedImageUrl } from '../../hooks/useAuthedAttachmentSrc';
 import { formatDate } from './utils/formatTime';
 import { downloadJSON } from './utils/fileUtils';
-import { pipelineDisplayName } from './runsUtils';
+import { pipelineDisplayName, runRequesterLabel } from './runsUtils';
+import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 // The run-detail step timeline lives in ui-components — this page composes it
 // rather than owning a copy. The local fork it replaced had drifted: it was
 // missing the library's ordering fix (a running step sorted to the Unix epoch
@@ -152,6 +153,8 @@ interface ReplayFrameProps {
 }
 
 function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
+  // "by Frank Davis", not "by dev-frank": the requester through the directory.
+  const people = usePeopleDirectory({ includeSelf: true });
   // Hoisted out of the JSX below: this is a hook, and the provider it feeds is
   // rendered conditionally. platform-api's GET /api/images/:id is behind the
   // app's global requireAuth and a bare <img> carries no bearer, so every step
@@ -494,7 +497,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   }
 
   const statusPill = statusPillInfo(run.status);
-  const triggeredByLabel = run.triggeredBy.userId ?? run.triggeredBy.triggerType;
+  const triggeredByLabel = runRequesterLabel(run.triggeredBy, people);
   const costLabel = formatUsd(runCost);
 
   return (

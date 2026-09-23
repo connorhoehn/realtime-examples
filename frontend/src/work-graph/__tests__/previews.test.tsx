@@ -7,12 +7,19 @@ import { WorkGraphApiError } from '../api';
 const created: string[] = [];
 const revoked: string[] = [];
 
-function Harness({ handles, scope, api }: {
+function Harness({ handles, scope, api, reachable, retryDelaysMs }: {
   handles: string[];
   scope: { personId: string; day: string; timezone: string };
   api: { fetchPreview: ReturnType<typeof vi.fn> };
+  reachable?: boolean;
+  retryDelaysMs?: number[];
 }) {
-  const previews = useArtifactPreviews(handles, { api: api as never, scope });
+  const previews = useArtifactPreviews(handles, {
+    api: api as never,
+    scope,
+    ...(reachable !== undefined ? { reachable } : {}),
+    ...(retryDelaysMs ? { retryDelaysMs } : {}),
+  });
   return (
     <div data-testid="out">
       {handles.map((handle) => (
@@ -184,5 +191,54 @@ describe('batched preview requests', () => {
     await userEvent.click(retry);
     await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
     expect(api.fetchPreview).toHaveBeenCalledWith('deck.v1', scope, undefined);
+  });
+});
+
+describe('automatic retry of a failed preview (NFR #86)', () => {
+  const svg = () => new Blob(['<svg/>'], { type: 'image/svg+xml' });
+  const sleep = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+  it('retries on its own with backoff and draws the preview once the platform answers', async () => {
+    const api = {
+      fetchPreview: vi.fn()
+        .mockRejectedValueOnce(new WorkGraphApiError('source-unavailable', 503))
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(svg()),
+    };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} retryDelaysMs={[10, 10, 10]} />);
+    await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
+    expect(api.fetchPreview).toHaveBeenCalledTimes(3);
+  });
+
+  it('is bounded: after the last delay it stays failed with Retry', async () => {
+    const api = { fetchPreview: vi.fn().mockRejectedValue(new TypeError('Failed to fetch')) };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} retryDelaysMs={[5, 5]} />);
+    await waitFor(() => expect(api.fetchPreview).toHaveBeenCalledTimes(3));
+    await sleep(40);
+    expect(api.fetchPreview).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('work-artifact-preview-retry')).toBeInTheDocument();
+  });
+
+  it('asks again the moment the source is reachable again', async () => {
+    const api = {
+      fetchPreview: vi.fn()
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce(svg()),
+    };
+    const view = render(<Harness handles={['deck.v1']} scope={scope} api={api} reachable={false} retryDelaysMs={[]} />);
+    await screen.findByTestId('work-artifact-preview-failed');
+    await sleep(20);
+    expect(api.fetchPreview).toHaveBeenCalledTimes(1);
+    view.rerender(<Harness handles={['deck.v1']} scope={scope} api={api} reachable retryDelaysMs={[]} />);
+    await waitFor(() => expect(screen.getByTestId('work-artifact-preview')).toBeInTheDocument());
+    expect(api.fetchPreview).toHaveBeenCalledTimes(2);
+  });
+
+  it('never retries a 404', async () => {
+    const api = { fetchPreview: vi.fn().mockRejectedValue(new WorkGraphApiError('not-found', 404)) };
+    render(<Harness handles={['deck.v1']} scope={scope} api={api} retryDelaysMs={[5, 5]} />);
+    await screen.findByTestId('work-artifact-preview-absent');
+    await sleep(30);
+    expect(api.fetchPreview).toHaveBeenCalledTimes(1);
   });
 });
