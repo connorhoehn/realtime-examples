@@ -882,6 +882,28 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     time vs. spoken time; wording only). (d) In a background tab, React Flow never measures its nodes, so they stay
     `visibility: hidden` and real clicks fall through to the pane. Drive clicks through the handlers or keep the tab
     focused; this is not a product bug.
+54. ~~Item 52's three open presentation-path defects~~ — closed 2026-09-22 ~20:30. (1) **Sources picker offered the
+    deck itself.** Sources are what `/api/deck/fixture` drafts from (a document body or a transcript); a presentation
+    has no body, so no presentation is a useful source, least of all the one being edited. Host `95caeba5`:
+    `presentationSourceCandidates` (`useCreatePresentation.ts`) drops the current id and every `presentation` row
+    BEFORE the 8-row cap (decks were crowding real candidates out), and the editor's own merge of prior citations
+    drops self too. Live as connor in `audit-deck-2355`: searching "deck" answers "Nothing matches that" (was 10
+    decks); in the new deck, "audit" lists only Audit Renderers / audit-renderers, none of the four audit decks.
+    (2) **`?as=` dropped after create.** Both create sites (`App.tsx` list route, `AppLayout.tsx`) now open through
+    `presentationOpenPath(id, location.search)`, carrying `as` the way `workGraphDrilldownPath`/`asIdentitySuffix`
+    do. Live: New document → Presentation → Blank created **`audit-as-carry`
+    (`827fc952-670f-427a-b601-337cdc00cd48`, safe to delete)** and landed on
+    `/documents/827fc952-…?type=presentation&as=connor`, editor open as connor. +5 vitest cases (18 in the file).
+    (3) **Concurrent `/deck --preview` could swap cards.** `start` handed its card to `card()` through a module map
+    keyed by `requestedBy`; with an `await` between them a second preview's `start` overwrote the first's entry.
+    Platform `01c9482`: the registry passes `card(input, { runId })` for the invocation, and `/deck` keys the hand-off
+    by its own `deck-preview:<uuid>`. The frontend needed nothing — each `/deck` dispatch reads its own HTTP
+    response. Regression: two previews by one person through `runChatCommand`, both completion orders, each card's
+    `title`/`spec.title`/`recordingId`/`transcriptIds` match its own input — failed 2/2 before the fix, 170 chat jest
+    tests green after. `npm run typecheck` clean; 730 frontend tests green (doc-editor, chat, app). **Left open:** the
+    documents-list row open (`onOpenDocument`) and `onOpenHistory`/`onJumpToUser` in `App.tsx` still drop `?as=`
+    (same pattern, not the create path); a blank deck's preview frame shows "This deck could not be rendered" until
+    a source is cited (the warning banner above it already says why).
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
