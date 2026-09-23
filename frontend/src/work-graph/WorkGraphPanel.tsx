@@ -38,7 +38,7 @@ import { useArtifactPreviews } from './previews';
 import { lightboxImages } from './previewLightbox';
 import { ComputerLabView } from './ComputerLabView';
 import { labViewNote } from './agentLoopFleet';
-import { useAgentLoopFleet } from './agentLoopFleet';
+import { useAgentLoopFleet, useNudgeFleetOnNewProcesses } from './agentLoopFleet';
 import { useNodeCompute } from './useNodeCompute';
 import { useSourceDocuments } from './useSourceDocuments';
 import type { WorkActivityAskAnswer } from './panes';
@@ -601,6 +601,9 @@ function WorkGraphPanelBody({
     timezone: parsed.timezone,
     enabled: !fullPage,
   });
+  // A loop started in another window arrives as a new run node on this
+  // graph's push; re-read the fleet then, not on its 30 s poll (NFR #133).
+  useNudgeFleetOnNewProcesses(nodes, graph.status === 'ready' || graph.status === 'partial');
 
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 

@@ -22,10 +22,11 @@
 // operator that do nothing. They reject with a sentence saying so, and the
 // provider is mounted with `canManage` off so they are not offered at all.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComputeClient, Computer, ComputeStatus } from '@connorhoehn/ui-components/compute';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useRunChannelSignal } from './runChannelSignal';
+import type { ViewerWorkNode } from './contracts';
 
 /** One row of `GET /api/agent-loops`, exactly as `summaryOf` shapes it. */
 export interface AgentLoopSummary {
@@ -336,4 +337,46 @@ export function useAgentLoopFleet({
 
   const computers = useMemo(() => snapshot.loops.map(computerOfLoop), [snapshot.loops]);
   return { loops: snapshot.loops, computers, loading: snapshot.loading, error: snapshot.error, refresh };
+}
+
+const PROCESS_NODE_KINDS: ReadonlySet<ViewerWorkNode['kind']> = new Set(['agent', 'run']);
+
+/**
+ * Process nodes (runs, agents) in `nodes` that are not in `seen`, adding them
+ * to it. Pure apart from `seen`, so the "new run" rule is testable.
+ */
+export function newProcessNodeIds(seen: Set<string>, nodes: readonly Pick<ViewerWorkNode, 'id' | 'kind'>[]): string[] {
+  const fresh: string[] = [];
+  for (const node of nodes) {
+    if (!PROCESS_NODE_KINDS.has(node.kind) || seen.has(node.id)) continue;
+    seen.add(node.id);
+    fresh.push(node.id);
+  }
+  return fresh;
+}
+
+/**
+ * NFR #133: a loop started in ANOTHER tab or window reaches this one on the
+ * person's work-graph push, which is already open on the page — platform run
+ * persistence projects the run → the projection signal reaches every gateway
+ * replica over Redis pub/sub → each replays the viewer streams it holds. A run
+ * or agent node this graph has not shown before nudges the shared fleets once
+ * (debounced), so the header clause and the chat's process list move with the
+ * push, not the 30 s safety poll. No new server event, no extra poll: the
+ * first ready graph only records what is there (the fleet read on mount).
+ */
+export function useNudgeFleetOnNewProcesses(
+  nodes: readonly Pick<ViewerWorkNode, 'id' | 'kind'>[],
+  ready: boolean,
+): void {
+  const seen = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (!ready) return;
+    if (seen.current === null) {
+      seen.current = new Set();
+      newProcessNodeIds(seen.current, nodes);
+      return;
+    }
+    if (newProcessNodeIds(seen.current, nodes).length > 0) refreshAgentLoopFleets();
+  }, [nodes, ready]);
 }

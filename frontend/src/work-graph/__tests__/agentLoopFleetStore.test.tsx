@@ -1,6 +1,6 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { FLEET_POLL_MS, refreshAgentLoopFleets, useAgentLoopFleet } from '../agentLoopFleet';
+import { FLEET_NUDGE_DEBOUNCE_MS, FLEET_POLL_MS, newProcessNodeIds, refreshAgentLoopFleets, useAgentLoopFleet, useNudgeFleetOnNewProcesses } from '../agentLoopFleet';
 import { runIdOfFrame } from '../runChannelSignal';
 
 const options = { idToken: 'tok', personId: 'dev-connor', day: '2026-09-23', timezone: 'America/New_York', enabled: true };
@@ -65,5 +65,33 @@ describe('runIdOfFrame', () => {
     expect(runIdOfFrame({ channel: 'pipeline:run:abc', payload: {} })).toBe('abc');
     expect(runIdOfFrame({ channel: 'pipeline:all', payload: { runId: 'xyz' } })).toBe('xyz');
     expect(runIdOfFrame({ payload: null })).toBeNull();
+  });
+});
+
+describe('a loop started elsewhere arrives on the graph push (NFR #133)', () => {
+  it('names only process nodes it has not seen', () => {
+    const seen = new Set<string>();
+    expect(newProcessNodeIds(seen, [{ id: 'a', kind: 'run' }, { id: 'd', kind: 'document' }])).toEqual(['a']);
+    expect(newProcessNodeIds(seen, [{ id: 'a', kind: 'run' }, { id: 'b', kind: 'agent' }])).toEqual(['b']);
+  });
+
+  it('re-reads the fleet once for a new run node, never for the first graph or a repeat', async () => {
+    const fleet = renderHook(() => useAgentLoopFleet(options));
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    type Nodes = { id: string; kind: 'run' | 'document' }[];
+    const graph = renderHook(({ nodes, ready }: { nodes: Nodes; ready: boolean }) => useNudgeFleetOnNewProcesses(nodes, ready), {
+      initialProps: { nodes: [] as Nodes, ready: false },
+    });
+    graph.rerender({ nodes: [{ id: 'run-1', kind: 'run' }], ready: true });
+    await flush(FLEET_NUDGE_DEBOUNCE_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    graph.rerender({ nodes: [{ id: 'run-1', kind: 'run' }, { id: 'doc', kind: 'document' }], ready: true });
+    await flush(FLEET_NUDGE_DEBOUNCE_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    graph.rerender({ nodes: [{ id: 'run-1', kind: 'run' }, { id: 'run-2', kind: 'run' }], ready: true });
+    await flush(FLEET_NUDGE_DEBOUNCE_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    graph.unmount(); fleet.unmount();
   });
 });
