@@ -1001,6 +1001,48 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     one truncated line, so a warning appended to it is cut off on narrow stages (library `PresentationEditor`); a
     slide-scoped title edit on the cover leaves the footer's deck title unchanged (expected, but reads odd); the
     restatement warning also fires on a deliberate recap slide (it is advisory).
+58. Pane loop pass under LIVE updates, 2026-09-22 ~21:20–22:05 (as frank; first pass since `560b5002` let the
+    stream open). Panes were driven from a focused headless page (the Chrome tab is backgrounded, item 53(d)). Static
+    pass: all 7 cards at the 2-activity default and all 14 at All open a pane with real content, and chips agree with
+    bodies. **Live finding (the real defect):** every live change blanked the canvas. The open pane closed, the
+    cards and efforts dropped to 0 for ~0.5–1 s, and the viewport re-fit on remount (`translate(40.35,24)
+    scale(0.528)` → `(35.05,24) scale(0.548)`). The only stream frame for any change was
+    `invalidate/policy-changed`. Cause, traced with a probe against `/internal/work-graph/{authorize,replay}`: for a
+    non-UTC day, platform `replayGatewayWorkGraph` answers every watermark advance with `complete:false` (by design,
+    since a composite watermark can't be delta-encoded). The policy revision did not move. The gateway's `openLive`
+    reported that as `policy-changed`, and `useWorkGraph` treats every refetch as "start from empty". Fixed at both
+    layers:
+    - Gateway `b65f7f13`: an incomplete replay becomes a new `reset` live event, sent as
+      `reset-required/replay-unavailable`. Access changes still invalidate. +2 jest tests (79 green).
+    - realtime-modules **0.79.1** (`4070fa66`): on a server `reset-required` for `gap`/`replay-unavailable`, the last
+      authorized graph stays on screen until the refetched snapshot lands. A failed refetch still clears it.
+      `scope-changed`, invalidations, malformed frames and socket closes are unchanged. +3 tests; the keep-visible one
+      fails on the old hook. Host pin `dbbed1dc` (useWorkGraph.js shasum `ddcacb80…` = library build; Tilt restart;
+      served chunk curled).
+    **Verified live after the fix:** the Cloud terminal pane was open and its activity was re-observed via a single
+    signed ingest (no grant change, restored afterwards). The frame is now `reset-required`. Within ~2.5 s the pane
+    and the card both read "Coverage report ready" without a reload. Selection and URL were kept, the transform was
+    unchanged, there was no blank frame, and there were still 2 efforts (the `panel.max` cap held). Re-running the seed
+    still blanks once. That is correct: it PATCHes the sharing grant, which is a real policy change.
+    **Also fixed:** (a) every DM open drew two gateway errors, `{"service":"reaction","code":"SERVICE_INTERNAL_ERROR",
+    "message":"Channel name is required"}`, because `useReactions('')` subscribed while the channel resolved.
+    realtime-modules **0.79.2** (`e49c5313`) sends no frame for an empty channel (+1 test, fails before). Host pin
+    `d63ba397` (useReactions.js `7289623b…`). WS errors after: `[]`. (b) `#general`'s card read "from 22:19" while its
+    pane said "Shared work context". Host `8d215817`: the fallback banner is "Shared with you · from 22:19" (+1 test,
+    verified live). (c) The recurring `computeSession.test.tsx` flake was a real 10 ms `setInterval` racing React's
+    first render under load. `954a1d2c` steps a fake clock and asserts the poll count; it passed 10/10 alongside a
+    loaded full suite (3,649 tests). **Metrics:** 22 `style=` outside tests, all the `--custom-prop` form; bare
+    `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0. The newest host code has no hand-rolled UI:
+    PresentationEditorPage renders only library components + `Banner`, `devIdentityLink` is a util, and the
+    work-graph panel's three `div`s are Tailwind layout wrappers. **PROBLEMS:** platform :13001 restarts every ~40 s
+    during this pass (another agent's platform edits under `live_update`). Panels reload through
+    `source-authorization-unavailable` then, and previews fail `net::ERR_CONNECTION_REFUSED`. Each load logs one
+    `WebSocket connection to 'ws://localhost:18080/?sessionToken=…' failed` (the first of two sockets closing early,
+    dev double-mount). `GET /api/pipelines/approvals` 500 once during a restart. **Left open:** the 06:58 `/deck` run's
+    "Read the conversation" step failed with "the chat service did not confirm the join of chat:dm:dev-connor:dev-frank
+    within 4000ms" (a real run; its three stopped steps are named correctly). The three old uuid "Pipeline run" rows
+    (item 50). NFR row 5 (push-driven stream) is in flight in the working tree by the NFR loop. With it, the
+    reset-required path above is what each pushed change will ride.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
