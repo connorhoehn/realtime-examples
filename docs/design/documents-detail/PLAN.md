@@ -861,3 +861,105 @@ realtime-modules 0.91.2 (`useRunDraft`, `useRunEstimate`).
   its signals keep it current. List re-reads never bring it back as the current draft. `startNew()` is
   refused while a dispatch is in flight. The host is **not** re-pinned yet; the documents host streams
   pick it up.
+
+## WS-D as built (2026-09-23)
+
+**Pin** `00081133`: ui-components 2.385.0 (`34165933`, `dist/index.js` sha1 `fa811bcd…`, `ui-components.css`
+`66e66496…`, served CSS carries `uic-composer-single-row`) + realtime-modules 0.91.2 (`c706f1bb`: the 0.90.0
+documents hooks — `useDocumentWork`, `useWorkList`, `useRunDraft`, `useRunEstimate` — and 0.91.2
+`useDocumentFolders`). Later pins by other streams superseded it (2.385.2 in `999df5a0`).
+
+**Code** `1c40bb78` + the footer follow-up. Files: `explorer/DocumentExplorer.tsx`, new
+`explorer/{workListModel.ts, folderTreeModel.ts, WorkListColumn.tsx, ScopeHeaderBinding.tsx}`,
+`AppLayout.tsx` (sidebar region only), `sidebarPreference.ts`.
+
+- **Group by Folders · Types · Status.** A `SegmentedControl` in the rail header, remembered in
+  `documents:rail:groupBy`. Folders is the default. Types is the old type tree, kept as a view (R1.4), so
+  `documentTreeNodes` / `planMove` and their tests are unchanged.
+- **Folders (R2).**
+  - The header reads "Documents 49" (`railCount` = `useDocumentFolders().totalCount`), with `+` (new
+    document), `⋯` and collapse. The `⋯` menu holds New folder…, Sort (Manual · Name · Recently updated), and
+    All documents / Notices, which moved out of the shelf.
+  - The search box says "Search all files…".
+  - The shelf holds Recent, Shared with me and Inbox (with its count). Choosing Recent or Shared with me
+    swaps the tree for a flat list; choosing it again goes back.
+  - Rows are the real tree (`folderTreeNodes`):
+    - Folders show the platform's `count`, which includes sub-folders.
+    - Documents show `FileKindMark` and `formatCompactAge(updatedAt)` as `meta`.
+    - Unfiled comes last. It is a tree group, not a folder record.
+  - Dragging a document goes through `moveDocument` with `positionBetween` (`planFolderMove`). A drop is
+    allowed only into a folder or Unfiled, or beside a document that is already filed.
+  - The row menu's "Move to" lists every folder by path, plus Unfiled.
+  - The folder menu has New folder inside…, Rename… and Delete. Delete appears only for an empty folder.
+  - A failed move or folder write shows the service's `code`/`message` in a rail banner. A pending move
+    draws the row translucent.
+- **Recent and Shared with me.**
+  - Recent is the viewer's own activity-bus events on a document, plus documents they created, newest
+    first (`recentDocuments`).
+  - Shared with me is documents owned by someone else **and** placed for this viewer by the folder
+    service (`sharedWithMe`). The service applies the document policy's `read`; the gateway's
+    `documentList` is not filtered per viewer. With the current policy that is every visible document
+    someone else owns. Nothing counts it, because the mockup shows no count.
+- **Status (PLAN §1.4).** `WorkListColumn` renders `WorkListView` (`chrome="embedded"`) over `useWorkList`.
+  `railWidth: 'lg'` applies, and the Manage footer is hidden.
+  - **Scope** (`workScopeFor`): the open document's parent, else its type. With nothing open, it is the
+    remembered scope (`documents:work:scope`), else the newest usable type. A type with a space, such as
+    "Meeting Notes", cannot be a platform scope (`/^type:[A-Za-z0-9_-]+$/`).
+  - The platform lists only rows written with that `scopeId`. Every other document in the scope is added
+    as an untracked row under **Not planned** (`mergeScopeRows`).
+  - A row shows points and owner (Unassigned when there is none), a type chip (left off in a type scope),
+    and "Agent running" or "Awaiting review" / "Changes requested" (from `activeRun`, then
+    `lifecycleStatus`).
+  - Sort options are Manual (rank), Priority, Updated and Title. Reorder is offered only under Manual.
+  - A tick PATCHes `status: done` (unticking sets `next`). A drag writes `rank` (base-62 `rankBetween`),
+    and `status` when the row changes group, or `null` for Not planned. Both carry `expectedRevision`,
+    and add `scopeId` when the row had none. A refusal shows in the column's error banner and re-reads.
+- **Scope header** (`ExplorerLayout.header`, Status view only). `ScopeHeaderBinding` draws:
+  - breadcrumbs (type › ancestors) and the title (the scope document, or the type);
+  - the scope document's own work status and owner, from `useDocumentWork`;
+  - "x / y points delivered" and `spentUsd`, from the rollup, each only when real;
+  - the scope document's row menu as `⋯`;
+  - tabs Work · Decisions · Agents. Decisions and Agents filter the list, to rows with `decided-by`
+    links and rows with a live run. Budget, the allocation, SMEs and the repo link are left out (§4 risk 1).
+- **Left nav (§1.2).** On `/documents/*` the **expanded** sidebar is a grouped `NavRail` of real routes only
+  (`documentsSurfaceNav`):
+  - Work: Documents, Inbox, Pipelines, Runs;
+  - Social: Chat, Calls, Contacts, Recordings;
+  - Media: Media, Previews;
+  - You: Profile.
+
+  Folded, the surface keeps the 56 px icon strip (R7), and that is still the default. Social and Pipelines
+  keep their sidebars.
+- **R7 "In call".** This was already true: `CallToolbarControls` reads "In call" from `hangoutOpen`. Nothing
+  changed.
+- **Run draft panel.** `useRunDraftPanel` (WS-F) is mounted after the workbench in `panels`.
+
+**Evidence.** Measured with Playwright (`?as=connor`); the numbers:
+- **Screens.** 1640×960 and 1280×720, light and dark, Folders and Status views, list and an open document:
+  16 shots, plus two with the expanded NavRail. None has horizontal overflow or a page scroll, and there were
+  0 console errors.
+- **Folders.** The tree matches the seed: Sprint planning 6 › Meetings 3 / Release assets 3, Auth migration 4,
+  Audit Renderers 10, Research 2, Unfiled, and Documents 49 (later 50).
+- **Status.** Verification rows went on four of connor's audit decks in `type:presentation`. The header read
+  "2 / 18 points delivered", and the groups were Next up 2, In progress 1, Done 1, Not planned 33.
+- **Live tick.** A tick in tab A took the row out of Next up in tab B after **262 ms**.
+- **Reorder.** Alt+↓ on a focused row persisted across a reload. Afterwards the rows were restored to their
+  seeded status and rank.
+- **Tests.** `workListModel.test.ts` (10) and `folderTreeModel.test.ts` (8) are new. The existing explorer,
+  workbench and sidebar suites pass (80 in the folder run). `npm run typecheck` is clean.
+
+**Open items.**
+1. **`⌘K Search` trigger.** ui-components has `CommandPalette` but no `SearchTrigger`, and WS-A did not ship
+   one. The trigger belongs in the library first, then in the header.
+2. **Work filter.** `WorkListView`'s `FilterPopover` (type, owner, priority) is not wired. Sort is wired.
+3. **Folders cannot be dragged.** Folders move only through the service (`moveFolder`); the menu has no
+   "Move folder to…" yet.
+4. **Type-scope "Not planned" can be wrong.** It lists every document of the type without a row in this
+   scope. A document tracked under a parent scope therefore also shows here as untracked. The fix is a
+   platform read of "rows for these ids", or a `scope` filter on the document list.
+5. **Owners show "Unassigned".** Most seeded documents have no lifecycle owner, so the backfill leaves
+   `ownerId` empty. WS-G's `seed-work-scope.mjs` should set owners.
+6. **`visual-audit.mjs` needs a new ready hook.** Its `documents-list` surface waits for
+   `[data-testid="explorer-documents"]`, which is now only the Types tree. Folders renders
+   `explorer-folders`, and Status renders `explorer-work-list`. That file had another stream's uncommitted
+   edit, so WS-G should update the hook.

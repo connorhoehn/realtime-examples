@@ -1189,7 +1189,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             )}
           </Stack>
         }
-        railFooter={
+        // The Work column is a list to the bottom edge (the mockup); Templates
+        // and Data types stay one switch away, under Folders and Types.
+        railFooter={groupBy === 'status' ? undefined :
           <Stack gap="xs">
             <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
             <ConversationShelf compact items={[
