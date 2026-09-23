@@ -10,6 +10,7 @@
  *   node scripts/seed-active-now-scenario.mjs --viewers dev-carol,dev-eve
  *   node scripts/seed-active-now-scenario.mjs --decks
  *   node scripts/seed-active-now-scenario.mjs --decks --force
+ *   node scripts/seed-active-now-scenario.mjs --no-chat   (never sends the DM lines)
  *
  * `--decks` makes the "Sprint review" deck real after the scenario lands, by
  * calling `seed-active-now-decks.mjs`'s `seedDecks()` against the real deck
@@ -82,6 +83,8 @@ const DECKS = process.argv.includes('--decks');
  * `--force` does (drops and re-renders v1/v2 in place when a slide is
  * missing its inline `svg`). Meaningless without `--decks`. */
 const DECKS_FORCE = process.argv.includes('--force');
+/** `--no-chat` leaves the DM thread alone: nothing is sent over the gateway. */
+const NO_CHAT = process.argv.includes('--no-chat');
 
 /**
  * Everyone the browser can sign in as, mirroring `DEV_NAMES` in
@@ -352,6 +355,119 @@ function event(source, serviceId, resourceId, occurredAt, payload, options = {})
     resource: { source, resourceId },
     payload,
   };
+}
+
+/**
+ * A finished agent loop, written the way platform-api stores one — without
+ * starting one (no planner call, no devbox, nothing posted in chat).
+ *
+ * A loop is two rows in `pipeline-runs` (`PA/chat/agentLoopRunner.ts`): the
+ * run itself under the `chat-agent-loop` pipeline, and a pointer row in the
+ * owner's `loops-by-person#<user>#<utc day>` partition, which is how
+ * `GET /api/agent-loops` finds a person's day without a GSI. The run carries
+ * no `lab.sessionId`, so the pane and the Computer Lab say no box is attached
+ * rather than offering a shell into one that never existed. The pipeline
+ * event puts the run on the graph; its `view-run` exchange resolves to
+ * `/pipelines/chat-agent-loop/runs/<id>`, which is what makes the node an
+ * agent-loop node. Re-running rewrites the same run id (one loop, never a
+ * second); the pointer row for a UTC day is written once.
+ */
+async function seedSettledAgentLoop() {
+  const runId = `audit-loop-${localDay}`;
+  // Stamped relative to now and rewritten on every run: a day of probe runs
+  // fills the graph's node cap (250) newest first, and a loop pinned to the
+  // morning fell off it. The event id carries the stamp for the same reason.
+  const startedAt = recent(12);
+  const completedAt = recent(5);
+  const agentStep = {
+    status: 'completed',
+    startedAt,
+    completedAt,
+    output: {
+      stopReason: 'complete',
+      model: 'sonnet',
+      runtime: 'devbox',
+      iterations: 3,
+      turns: 3,
+      tokensIn: 2100,
+      tokensOut: 3400,
+      contextTokens: 61_200,
+      contextBudgetTokens: 200_000,
+      text: 'Checked the release plan against the sprint review deck: rollback and support readiness are covered; reconnect behaviour still has no owner.',
+      toolless: false,
+      toolCalls: [{
+        name: 'Read', ok: true, startedAt, endedAt: startedAt,
+        input: { file_path: 'release-plan.md' },
+        output: 'Scope, readiness and rollback for the sprint release.',
+      }],
+    },
+  };
+  await ddb.send(new PutCommand({ TableName: table('pipeline-runs'), Item: {
+    pipelineId: 'chat-agent-loop',
+    runId,
+    status: 'completed',
+    triggeredBy: OWNER,
+    organizationId: ORG,
+    triggerType: 'manual',
+    startedAt,
+    completedAt,
+    lastEventAt: completedAt,
+    checkpoint: {
+      at: completedAt,
+      sequenceNumber: 2,
+      currentStepIds: [],
+      context: {
+        loopId: runId,
+        instruction: 'Check the release plan against the sprint review deck',
+        model: 'sonnet',
+        organizationId: ORG,
+        chatChannel: CHANNEL,
+        plan: {
+          source: 'planner',
+          steps: [{
+            id: 's1', title: 'Compare the release plan with the deck', kind: 'other', dependsOn: [],
+            prompt: 'Read the release plan and the sprint review deck; list what the deck is missing.',
+            done: 'Every readiness item in the plan is either in the deck or named as missing',
+          }],
+        },
+      },
+    },
+    stepsSummary: { 'agent:s1': agentStep },
+    ttl: Math.floor(Date.now() / 1000) + 90 * 24 * 3600,
+  } }));
+  await putIfAbsent('pipeline-runs', { pipelineId: `loops-by-person#${OWNER}#${startedAt.slice(0, 10)}`, runId }, {
+    pipelineId: `loops-by-person#${OWNER}#${startedAt.slice(0, 10)}`,
+    runId,
+    status: 'index',
+    triggeredBy: OWNER,
+    triggerType: 'agent-loop-index',
+    startedAt,
+    ttl: Math.floor(Date.now() / 1000) + 90 * 24 * 3600,
+  });
+  const loopEvent = event('pipeline', 'platform-api', runId, completedAt, {
+    kind: 'pipeline', lifecycle: 'completed', pipelineId: 'chat-agent-loop',
+    runId, attempt: 1, safeLabel: 'Agent loop',
+  });
+  loopEvent.eventId = `audit-loop-${localDay}-completed-${runStamp}`;
+  loopEvent.idempotencyKey = loopEvent.eventId;
+  return [loopEvent];
+}
+
+/**
+ * The conversation node — the graph's person-facing node (the contract has no
+ * `person` kind; people appear as the conversations they share). A membership
+ * event, exactly what the gateway emits when someone joins a room, so nothing
+ * is posted: the seed already joined both people to `general`.
+ */
+function conversationNodeEvent() {
+  const item = event('conversation', 'websocket-gateway', CHANNEL, localTime('09:04'), {
+    kind: 'conversation', lifecycle: 'membership-added', conversationId: CHANNEL,
+    conversationKind: 'channel', safeLabel: `#${CHANNEL}`,
+  });
+  item.eventId = `audit-conversation-${localDay}-${CHANNEL}`;
+  item.idempotencyKey = item.eventId;
+  item.resource.resourceVersion = `membership:${CHANNEL}:${OWNER}:${localDay}`;
+  return item;
 }
 
 /** The app's DM channel id: sorted ids behind the `chat:dm:` prefix. */
@@ -810,6 +926,7 @@ async function main() {
       safeLabel: 'Cloud terminal',
     }, { perRun: true }),
   ];
+  events.push(...await seedSettledAgentLoop(), conversationNodeEvent());
   for (const item of events) await ingest(item);
   console.log(`Ingested ${events.length} source events for ${localDay} (${timezone}).`);
 
@@ -866,8 +983,12 @@ async function main() {
     + `&windowStart=${encodeURIComponent(windowStart)}`
     + `&windowEnd=${encodeURIComponent(windowEnd)}&mode=live`);
   const snapshot = await snapshotFor(VIEWER);
-  await seedConversation(R.suggestRun);
-  console.log(`Connor's side of ${dmChannel(OWNER, VIEWER)} is in place (4 messages, written once; clear the channel to rewrite them).`);
+  if (NO_CHAT) {
+    console.log('--no-chat: the DM thread was not touched.');
+  } else {
+    await seedConversation(R.suggestRun);
+    console.log(`Connor's side of ${dmChannel(OWNER, VIEWER)} is in place (4 messages, written once; clear the channel to rewrite them).`);
+  }
 
   const withheld = (snapshot.sources || []).filter((item) => item.health !== 'available');
   const missingCompute = !graph.nodes.some((item) => item.kind === 'terminal');

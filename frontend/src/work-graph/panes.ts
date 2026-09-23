@@ -263,6 +263,12 @@ function referenceRow(
  * to act on; a pending one must never read as though the newer revision is
  * already there.
  */
+/** "Shared with you · from 09:04" for a reader someone shared with; "From 09:04" for the owner. */
+function fallbackLine(range: string | null | undefined, sharedWithReader: boolean): string {
+  if (range) return sharedWithReader ? `Shared with you · ${range}` : range.charAt(0).toUpperCase() + range.slice(1);
+  return sharedWithReader ? 'Shared work context' : 'Your work context';
+}
+
 export function workActivityBanner(
   node: ViewerWorkNode,
   artifact: ArtifactState | undefined,
@@ -270,7 +276,14 @@ export function workActivityBanner(
   authorized?: AuthorizedPaneDetail,
   /** The failed step a stopped one was waiting on, named by its title. */
   stoppedBy?: string,
+  /**
+   * Whether the reader owns this activity (see `sharingClause`). The banner
+   * said "Shared with you" on the owner's own graph — "#general · Yours" over
+   * "Shared with you · from 09:04" (loop 24, the seeded conversation node).
+   */
+  ownedByViewer?: boolean,
 ): WorkActivityBanner {
+  const sharedWithReader = sharingClause(node, ownedByViewer) === 'Shared with you';
   const latestReady = artifact?.revisions[artifact.revisions.length - 1];
   const pending = artifact?.pending;
   if (pending?.status === 'failed') {
@@ -361,7 +374,7 @@ export function workActivityBanner(
     return {
       tone: 'info',
       title,
-      ...(started ? { description: `Session started ${started} · Shared with you` } : {}),
+      ...(started ? { description: `Session started ${started}${sharedWithReader ? ' · Shared with you' : ''}` } : {}),
     };
   }
   if (node.kind === 'transcript' || node.kind === 'meeting') {
@@ -392,7 +405,7 @@ export function workActivityBanner(
     title: node.title,
     ...(said
       ? { description: said }
-      : node.description ? {} : { description: range ? `Shared with you · ${range}` : 'Shared work context' }),
+      : node.description ? {} : { description: fallbackLine(range, sharedWithReader) }),
   };
 }
 
@@ -776,7 +789,7 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       }
       : {}),
     ...(footer ? { footer } : {}),
-    banner: workActivityBanner(node, input.artifact, timezone, authorized, stoppedBy),
+    banner: workActivityBanner(node, input.artifact, timezone, authorized, stoppedBy, input.ownedByViewer),
     // A run is named by its agent; everything else by what kind of thing it is.
     subtitle: [
       agentName ?? workActivityKindLabel(node, input.artifact?.mediaKind),

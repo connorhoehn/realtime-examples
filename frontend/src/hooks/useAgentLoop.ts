@@ -268,8 +268,15 @@ interface LoopState {
 export type LoopAction =
   | { kind: 'frames'; frames: TailFrame[] }
   | { kind: 'note'; event: Omit<LabEvent, 'id'> }
-  | { kind: 'iterations'; iterations: number }
+  | { kind: 'iterations'; iterations: number; at?: string }
   | { kind: 'reset' };
+
+/** When a finished loop ended — its start plus its elapsed time — or nothing while it runs. */
+export function settledAt(view: Pick<AgentLoopView, 'status' | 'startedAt' | 'elapsedMs'>): { at?: string } {
+  if (!isTerminalRunStatus(view.status) || !view.startedAt || typeof view.elapsedMs !== 'number') return {};
+  const start = Date.parse(view.startedAt);
+  return Number.isFinite(start) ? { at: new Date(start + view.elapsedMs).toISOString() } : {};
+}
 
 const EMPTY_STATE: LoopState = { events: [], announcedIterations: 0, seq: 0 };
 
@@ -302,7 +309,7 @@ export function agentLoopReducer(state: LoopState, action: LoopAction): LoopStat
       if (action.iterations <= state.announcedIterations) return state;
       const event: LabEvent = {
         id: `i${state.seq}`,
-        at: new Date().toISOString(),
+        at: action.at ?? new Date().toISOString(),
         kind: 'iteration',
         text: `Iteration ${action.iterations}`,
       };
@@ -414,7 +421,10 @@ export function useAgentLoop({ apiBaseUrl, idToken, runId }: UseAgentLoopOptions
         if (cancelled) return;
         setLoop(view);
         setError(null);
-        dispatch({ kind: 'iterations', iterations: view.iterations });
+        // A settled loop's last iteration happened when it finished, not when
+        // this tab read it: a morning loop opened at 18:28 read "18:28
+        // Iteration 3". Only the running case is stamped with the read time.
+        dispatch({ kind: 'iterations', iterations: view.iterations, ...settledAt(view) });
         if (isTerminalRunStatus(view.status)) terminal = true;
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : 'The loop could not be read');

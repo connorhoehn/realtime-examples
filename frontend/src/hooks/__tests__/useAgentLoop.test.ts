@@ -14,6 +14,7 @@ import {
   labStatusOf,
   labStepsOf,
   parseSseChunk,
+  settledAt,
   type AgentLoopView,
 } from '../useAgentLoop';
 
@@ -149,5 +150,19 @@ describe('agentLoopReducer', () => {
   it('starts a new run\'s log empty', () => {
     const state = agentLoopReducer(empty, { kind: 'note', event: { at: 'now', kind: 'status', text: 'x' } });
     expect(agentLoopReducer(state, { kind: 'reset' }).events).toEqual([]);
+  });
+});
+
+describe('settledAt', () => {
+  it('stamps a finished loop at start + elapsed, a running one not at all', () => {
+    expect(settledAt({ status: 'completed', startedAt: '2026-09-23T13:44:00.000Z', elapsedMs: 420_000 }))
+      .toEqual({ at: '2026-09-23T13:51:00.000Z' });
+    expect(settledAt({ status: 'running', startedAt: '2026-09-23T13:44:00.000Z', elapsedMs: 420_000 })).toEqual({});
+    expect(settledAt({ status: 'failed', startedAt: '2026-09-23T13:44:00.000Z' })).toEqual({});
+  });
+
+  it("an iteration announced with a time keeps it", () => {
+    const next = agentLoopReducer({ events: [], announcedIterations: 0, seq: 0 }, { kind: 'iterations', iterations: 3, at: '2026-09-23T13:51:00.000Z' });
+    expect(next.events[0]).toMatchObject({ kind: 'iteration', at: '2026-09-23T13:51:00.000Z', text: 'Iteration 3' });
   });
 });

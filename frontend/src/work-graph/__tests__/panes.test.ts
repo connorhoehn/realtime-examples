@@ -584,12 +584,15 @@ describe('the pane a meeting and a terminal open', () => {
   it('names the terminal’s own state, and warns about observation only when it must', () => {
     const observing = { ...terminal, capabilities: ['observe-terminal' as const] };
     const authorized = { nodeId: 'terminal', badge: 'Tests running', lines: ['Gateway / WORK-144'] };
-    const detail = workActivityPaneDetail({ node: observing, nodesById, edges, timezone: ZONE, authorized });
+    const detail = workActivityPaneDetail({ node: observing, nodesById, edges, timezone: ZONE, authorized, ownedByViewer: false });
     expect(detail.banner).toEqual({
       tone: 'info',
       title: 'Tests running in cloud terminal',
       description: 'Session started 09:15 · Shared with you',
     });
+    // The owner's own terminal was not shared with them.
+    expect(workActivityPaneDetail({ node: observing, nodesById, edges, timezone: ZONE, authorized, ownedByViewer: true }).banner)
+      .toMatchObject({ description: 'Session started 09:15' });
     // Telling someone who CAN look that looking needs a capability is noise.
     expect(detail.note).toBeUndefined();
 
