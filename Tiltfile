@@ -770,7 +770,7 @@ k8s_resource('wsg-realtime-examples-platform-api',
 STABLE_PF_SELECTOR = 'app.kubernetes.io/instance=wsg,app.kubernetes.io/name=realtime-examples,app.kubernetes.io/component='
 local_resource(
     'port-gateway',
-    serve_cmd='scripts/dev/stable-port-forward.sh %s %sgateway %d 8080 /health' % (NAMESPACE, STABLE_PF_SELECTOR, HOST_PORT_GATEWAY),
+    serve_cmd='scripts/dev/stable-port-forward.sh %s %sgateway %d 8080 /ready' % (NAMESPACE, STABLE_PF_SELECTOR, HOST_PORT_GATEWAY),
     links=[link('http://localhost:' + str(HOST_PORT_GATEWAY) + '/health', 'gateway :' + str(HOST_PORT_GATEWAY))],
     labels=['app'],
 )
