@@ -32,12 +32,13 @@
 // revision from before the run, as a new revision.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banner, Button, DropdownMenu, FollowUpChips, Inline, SegmentedControl, Stack, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import { DropdownMenu, SegmentedControl, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
 import { FloatingComposerDock, type DeckSlide, type DeckSpec } from '@connorhoehn/ui-components/doc-editor';
 import {
   RichChatComposer,
   type ComposedMessage,
   type ComposerMode,
+  type ComposerStatus,
   type ComposerReference,
 } from '@connorhoehn/ui-components/social/rich-composer';
 import {
@@ -424,72 +425,65 @@ export function PresentationComposerDock({
     />
   ) : undefined;
 
+  // One status line INSIDE the composer, not a banner stacked on the dock:
+  // the dock is pinned under the slide stage and every row it adds is a row
+  // the stage loses (at 1280×720 the banner + scope + chips left it ~58 px).
   const error = agent.error;
-  const message = error ? (
-    <Banner variant={error.kind === 'conflict' || error.kind === 'timeout' ? 'warning' : 'error'} onDismiss={agent.clearError} data-testid="presentation-composer-error">
-      {error.message}
-    </Banner>
-  ) : notice ? (
-    <Banner variant={notice.tone} onDismiss={() => setNotice(null)} data-testid="presentation-composer-notice">
-      <Inline gap="sm" align="center" wrap>
-        <span className="min-w-0 flex-1">{notice.text}</span>
-        {notice.undo && agent.canUndo && (
-          <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
-        )}
-      </Inline>
-    </Banner>
-  ) : agent.canUndo && agent.undoable && dismissedUndoId !== agent.undoable.revisionId ? (
+  const undoAction = { label: 'Undo', onSelect: undo, 'data-testid': 'presentation-composer-undo' };
+  const status: ComposerStatus | null = error ? {
+    text: error.message,
+    tone: error.kind === 'conflict' || error.kind === 'timeout' ? 'warning' : 'danger',
+    onDismiss: agent.clearError,
+    'data-testid': 'presentation-composer-error',
+  } : notice ? {
+    text: notice.text,
+    tone: notice.tone === 'error' ? 'danger' : notice.tone,
+    ...(notice.undo && agent.canUndo ? { action: undoAction } : {}),
+    onDismiss: () => setNotice(null),
+    'data-testid': 'presentation-composer-notice',
+  } : agent.canUndo && agent.undoable && dismissedUndoId !== agent.undoable.revisionId ? {
     // No notice in hand (a remount, a reload, another tab's run) but the head
     // is still the agent's edit: the history says so, and Undo stays offered.
-    <Banner variant="info" onDismiss={() => setDismissedUndoId(agent.undoable?.revisionId ?? null)} data-testid="presentation-composer-undo-offer">
-      <Inline gap="sm" align="center" wrap>
-        <span className="min-w-0 flex-1">
-          {agent.undoable.label ? `${agent.undoable.label} is the agent’s edit.` : 'The open revision is the agent’s edit.'}
-          {agent.undoable.beforeLabel ? ` Undo restores ${agent.undoable.beforeLabel} as a new revision.` : ''}
-        </span>
-        <Button variant="ghost" size="sm" onClick={undo} data-testid="presentation-composer-undo">Undo</Button>
-      </Inline>
-    </Banner>
-  ) : null;
-  // Scope and one-tap suggestions stay IN the dock, so they are pinned with
-  // the composer rather than scrolling away with the slides.
-  const scopeRow = mode === 'agent' ? (
-    <Inline gap="sm" align="center" wrap data-testid="presentation-composer-scope-row">
-      <SegmentedControl
-        size="sm"
-        aria-label="What the agent edits"
-        options={[
-          { value: 'slide', label: selectedNumber ? `This slide (${selectedNumber})` : 'This slide' },
-          { value: 'deck', label: 'Whole deck' },
-          ...(scopeValue === 'new' ? [{ value: 'new', label: 'New slide' }] : []),
-        ]}
-        value={scopeValue}
-        onChange={onScopeChange}
-        disabled={agent.busy || !selectedSlideId}
-        data-testid="presentation-composer-scope"
-      />
-      {!agent.busy && suggestions.length > 0 && (
-        <FollowUpChips suggestions={[...suggestions]} onSelect={(suggestion) => { void runAgent(suggestion); }} className="py-0" />
-      )}
-    </Inline>
-  ) : null;
-  const above = message || scopeRow ? (
-    <Stack gap="xs">
-      {message}
-      {scopeRow}
-    </Stack>
+    text: `${agent.undoable.label ? `${agent.undoable.label} is the agent’s edit.` : 'The open revision is the agent’s edit.'}${agent.undoable.beforeLabel ? ` Undo restores ${agent.undoable.beforeLabel} as a new revision.` : ''}`,
+    tone: 'info',
+    action: undoAction,
+    onDismiss: () => setDismissedUndoId(agent.undoable?.revisionId ?? null),
+    'data-testid': 'presentation-composer-undo-offer',
+  } : null;
+  // The scope rides the composer's mode row; suggestions show only for an
+  // empty, focused input (or in its `?` menu when narrower) — see
+  // RichChatComposer `density="compact"`, `modeRowEnd`, `suggestions`.
+  const scopeControl = mode === 'agent' ? (
+    <SegmentedControl
+      size="sm"
+      aria-label="What the agent edits"
+      options={[
+        { value: 'slide', label: selectedNumber ? `This slide (${selectedNumber})` : 'This slide' },
+        { value: 'deck', label: 'Whole deck' },
+        ...(scopeValue === 'new' ? [{ value: 'new', label: 'New slide' }] : []),
+      ]}
+      value={scopeValue}
+      onChange={onScopeChange}
+      disabled={agent.busy || !selectedSlideId}
+      data-testid="presentation-composer-scope"
+    />
   ) : undefined;
+  const offeredSuggestions = mode === 'agent' && !agent.busy ? suggestions : [];
 
   return (
     <FloatingComposerDock
       label="Presentation composer"
       strip={strip}
-      above={above}
       className={className}
       data-testid="presentation-composer-dock"
       composer={(
         <RichChatComposer
           onSend={onSend}
+          density="compact"
+          status={status}
+          {...(scopeControl ? { modeRowEnd: scopeControl } : {})}
+          suggestions={offeredSuggestions}
+          onSuggestion={(suggestion) => { void runAgent(suggestion); }}
           mode={mode}
           working={agent.busy}
           onModeChange={setMode}

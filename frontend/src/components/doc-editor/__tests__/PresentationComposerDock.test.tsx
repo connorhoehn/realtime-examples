@@ -27,7 +27,24 @@ import { EditorShellBindingContext, type EditorShellBinding } from '../editorShe
 type ComposerProps = ComponentProps<typeof RichChatComposer>;
 const h = vi.hoisted(() => ({ props: null as ComposerProps | null }));
 vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
-  RichChatComposer: (p: ComposerProps) => { h.props = p; return <div data-testid={p['data-testid']}>{p.submitLead}</div>; },
+  // Renders the slots the dock fills: status line (with its action), the
+  // mode-row end (scope) and the suggestions, as the real composer would.
+  RichChatComposer: (p: ComposerProps) => {
+    h.props = p;
+    return (
+      <div data-testid={p['data-testid']}>
+        {p.status && (
+          <div data-testid={p.status['data-testid']}>
+            {p.status.text}
+            {p.status.action && <button type="button" data-testid={p.status.action['data-testid']} onClick={p.status.action.onSelect}>{p.status.action.label}</button>}
+          </div>
+        )}
+        {p.modeRowEnd}
+        {p.suggestions?.map((suggestion) => <button key={suggestion} type="button" onClick={() => p.onSuggestion?.(suggestion)}>{suggestion}</button>)}
+        {p.submitLead}
+      </div>
+    );
+  },
 }));
 
 const SOURCE = { documentId: 'plan', title: 'Plan' };

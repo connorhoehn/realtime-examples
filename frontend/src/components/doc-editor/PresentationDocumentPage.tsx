@@ -44,7 +44,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { Button, ImageLightbox } from '@connorhoehn/ui-components';
-import { EditorShell, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
+import { EditorShell, FollowModeBar, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import { useEditorShellBinding } from './editorShellBinding';
 import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
 import { DeckPresenceSource, EMPTY_DECK_PRESENCE, type DeckPresence } from './useDeckPresence';
@@ -247,7 +247,19 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
       onChange={setDeckPresence}
     />
   ) : null;
-  if (!binding) return <>{presenceSource}{view}</>;
+  // The same bar the editor and the page editor show while following: who,
+  // and Stop. Following ends here too if they leave (the viewer is gone).
+  const followed = followingId ? deckPresence.viewers.find((viewer) => viewer.id === followingId) : undefined;
+  const followBar = followed ? (
+    <FollowModeBar
+      followingUserId={followed.id}
+      participants={deckPresence.viewers.map((viewer) => ({
+        clientId: viewer.clientId, userId: viewer.id, displayName: viewer.name, color: viewer.color ?? '', mode: 'reader' as const, currentSectionId: null,
+      }))}
+      onStopFollow={() => setFollowingId(null)}
+    />
+  ) : null;
+  if (!binding) return <>{presenceSource}{followBar}{view}</>;
   const { tabs: _tabs, activeTab: _tab, onTabChange: _onTab, ...shell } = binding.shell;
   const viewers = deckPresence.viewers;
   return (
@@ -264,6 +276,7 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
       className={className}
     >
       {presenceSource}
+      {followBar}
       {view}
     </EditorShell>
   );
