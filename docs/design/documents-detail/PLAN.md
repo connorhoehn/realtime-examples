@@ -963,3 +963,95 @@ documents hooks — `useDocumentWork`, `useWorkList`, `useRunDraft`, `useRunEsti
    `[data-testid="explorer-documents"]`, which is now only the Types tree. Folders renders
    `explorer-folders`, and Status renders `explorer-work-list`. That file had another stream's uncommitted
    edit, so WS-G should update the hook.
+
+## WS-E as built (2026-09-23)
+
+**Commits.** RE `74f25021` (host). ui-components **2.385.1** `d52eadf8` (`WorkspaceDocumentHeader`
+`actionsLayout="menu"`, `DOCUMENT_MODE_LABELS`) and **2.385.3** `61d35281` (`DocumentLinkClick`). The frontend is
+pinned to `61d35281`. The installed `dist/{index,doc-editor,diagram}.js` match the build byte for byte, and the dev
+server was restarted and checked to serve the new chunk.
+
+**Editor head (R3).**
+- The title row is: kind mark, title, lifecycle pill, then the folder path inline. The path comes from
+  `useDocumentFolders().pathOf(folderOf(id))` (`EditorShell.path`). Crumbs above the title show only for a document
+  that is not in a folder.
+- Under the title are the `subtitle` (the record's description) and the save state. While nothing is in flight the
+  save state reads "Saved 5 hours ago": the persistence state if one is active, otherwise the last `updatedAt`
+  (`brief/savedAgo.ts`).
+- The right side is Share (icon and label), (i) and ⋯.
+  - (i) toggles the workbench panel and sets `aria-pressed`. Checked live: true, then false.
+  - ⋯ holds "Owned by …", the mode with its reason, My items and the review actions (the library's new `menu`
+    layout). It also has **Track as work item**, which is the first PATCH `{status:'next', scopeId}`.
+- Tabs:
+  - Untracked documents: Editor · Comments n · Versions · History.
+  - Tracked documents: **Brief** (the default, with no `?tab`) · Page · Discussion n · Versions · Activity.
+  - A deck never gets Brief (`resolveEditorShellTab`).
+
+**Work item.**
+- `metaBar` = `WorkMetaBar`, the library `WorkItemMetaBar` over `useDocumentWork`, which the binding owns. It
+  shows status, points, owner (searchable over the people directory) and priority.
+- Non-editors see every field read-only, with the reason "Only the owner and editors can change this work item".
+  This is the same owner-or-editor rule platform-api's `document:edit` uses.
+- The Brief tab (`brief/BriefTab.tsx`) contains:
+  - `OutcomeSection`.
+  - `ChecklistSection` over the typed `criteria`: check, add, edit and remove ops, keyed by client ids.
+  - `LinkedItemsSection`. Each chip is the linked document's **own** row read at request time: "Completed" from
+    its work status, or "Approved" when platform-api backfilled `done` from an approved lifecycle. There is no chip
+    when the linked document has no status.
+  - `CommentList` of the newest unresolved top-level threads. Its "View all" opens Discussion.
+- The composer is the footer on Brief as well as on Page.
+
+**Composer (R6).**
+- The `DocumentComposerDock` `workflows` prop turns on `/workflow <pipeline>`. The argument menu is
+  `usePipelineCatalog` summaries: this file kind first, then agents, then documents, then the rest. Conversation
+  work and archived pipelines are left out.
+- "Workflow ▾" writes the same command line into the controlled draft, so the library's menu-mode chip names the
+  pick.
+- The context chip reads "This work item" on Brief and the title elsewhere, and can be removed. Removing it drops
+  the document from the draft's `sources`.
+- With a workflow in the draft, Send reads **Prepare run** and calls `useRunDraft.save`, then
+  `aside.open('run-draft')`.
+- Measured live on `audit-rollup-probe`: exactly **one** `PUT …/run-drafts/<id>` and **zero** POSTs, triggers or
+  dispatches. WS-F's pane opened on "Draft saved · audit rollup probe".
+- A typed id that is not in the catalog is refused with its reason, and so is a workflow with no instruction.
+
+**Page content (R5).**
+- Tables (header row, bordered cells), checklists and links were already rendered (`TableKit`, `TaskList`, the
+  canvas CSS). Verified by pasting markdown into `audit-ws-e-work-item` (`f784dc26-…`).
+- What was missing: a click on a "Sources:" reference opened a **new browser tab**, from the Link mark's
+  `window.open`.
+  - `DocumentLinkClick` (priority 1001, above Link) sends same-origin `/documents/…` links through the router
+    (`binding.openPath`).
+  - Measured: the URL changes in place, with 0 new tabs. Before the change there was 1.
+
+**Toolbar (R4).** Unchanged `DocumentToolbar`, one row. At 1640 px it shows B, I, U, lists and link, with the rest
+under ⋯. It is not the mockup's full set.
+
+**Checked live.**
+- Playwright ran at 1640×960 and 1280×720, light and dark, on the folders-mockup document (today's Release plan)
+  and the tracked `audit-ws-e-work-item`.
+- Every run had no horizontal or vertical page scroll, the composer pinned at the column bottom, and 0 console
+  errors. One dark run logged a transient WebSocket reconnect.
+- Tests:
+  - `brief/__tests__/brief.test.tsx` (10) and `DocumentComposerDock.workflow.test.tsx` (6).
+  - ui-components `DocumentHeaderMenuLayout` (4) and `documentLinkClick` (4).
+  - The doc-editor and chat suites: 929/930 pass. The one failure, `ReviewModeIdentity` (render count 2 vs 1),
+    fails the same way with the HEAD page.
+
+**Data written for the shots.**
+- Work rows on `f784dc26-6cff-4497-ae4e-7b2583f8157d` (`audit-ws-e-work-item`, created in the UI) and on
+  `active-now-2026-09-22-release-plan`. The latter is a legacy sectioned document, so it has no composer; it was
+  tracked by mistake and left.
+- One run draft on the audit document (`audit-rollup-probe`, not dispatched).
+
+**Open items.**
+1. **WS-D:** a path segment goes to `/documents?folder=<id>`, and the explorer does not read `folder` yet. It
+   should expand and select that folder.
+2. The library pill says "draft" in lower case, where the mockups say "Draft". `lifecycleStatusLabel` is
+   status-cased, and host and library tests pin the lower case.
+3. Menu-mode `/workflow` shows the chip **and** keeps the command text on the first line of the draft. The mockup
+   shows only the chip. Hiding the text would be a library change to `RichChatComposer`.
+4. With no path, the lifecycle pill sits at the right of the title row (the title is `flex-1`). With a path it sits
+   beside the title, as in the mockup.
+5. The toolbar item set is narrower than the mockup's (item 4 above). That set belongs to `DocumentToolbar`.
+6. Planning-note authors show the comment's stored `displayName`, which for older threads is an email.
