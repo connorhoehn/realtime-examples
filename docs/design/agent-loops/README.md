@@ -1542,6 +1542,43 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     2.3 s, 249m (4.4 s throttled). Tests: gateway work-graph 129; platform work-graph + repositories 610 (+ single-flight,
     held-partition, blocked-loop cases). **Open:** the probe has two viewers, so dedupe carries most of the win; N
     distinct viewers still cost ~1 authorize/s each (~70–90 ms CPU) until NFR #21 (event-driven revalidation) — NFR #101.
+78. Deck loop pass, 2026-09-23 ~13:00–13:25 UTC (hourly; my own Chrome tab as frank, the deck's owner, on
+    `audit-e2e-1790150600` / `beeca980`). **(1) The edit's claim is now checked by the run, never taken on the model's
+    word** (open since item 76: "one word shorter" had renamed a 3-word title to another 3-word title and the note said
+    "one word fewer"). Platform `056153d`: `deck-revise` runs `load → propose → check → write`. `check`
+    (`deck:revise-check`, `src/deck/deckConstraints.ts`) parses the instruction with a small deterministic parser — no
+    model — into countable constraints ("shorter", "one word shorter", "10 words or fewer", "under 40 characters",
+    "fewer bullets", "three bullets", "add / remove a bullet or slide", "keep the title", "remove the notes"; 22
+    phrasings under test) scoped to the field, the slide or the deck (a bare "shorter" on a slide is the whole slide's
+    words; the nearest noun before the phrase names the part); measures the proposal before and after; on a miss asks
+    the model ONCE more with the numbers ("Title has 3 words; before it had 3. Make it 2.") against the deck as it was;
+    still missed → `constraint-not-met` (422) with the measurements, nothing written. The summary the run records is
+    the model's sentence(s) minus any the numbers contradict (the summary's own claims are parsed and measured too, so
+    "made it shorter" on an unasked rename is dropped), then `Measured: Title: 3 → 2 words.`; the write output carries
+    `facts[]` and `retried`. The document-edit definition takes an optional check stage; the work graph reads the
+    checked summary over propose's claim. Host `7796acb0`: `DeckCheckOutputCard` on the check row (fact chips, "Asked
+    the model again", the phrases counted, the summary; failed → "Edit not saved" + error verbatim), fact chips on the
+    revision card, and `deckReviseRunOutcomeOf` reads the write step first so the composer status line carries the
+    measured summary. Data layer: the proposal is `propose`'s recorded step output, so a retried check never re-runs
+    the model for a proposal already on the run; at most one extra model call per check attempt; a refusal writes no
+    revision; no new storage. Tests: platform deckConstraints 35, pipeline +5 (retry with numbers, second miss fails and
+    writes nothing, impossible ask, contradicted claim dropped, phases), routes/definition step lists; host stepOutputs +
+    deckApi 65 (+8). Live as frank: API run `dcc46dc5` "make this slide's title one word shorter" → v7, check output
+    `facts ['Title: 3 → 2 words'] retried false`, summary "…Measured: Title: 3 → 2 words." ✅; `1e84ef96` "make the title
+    0 words" → failed at `check`, `constraint-not-met: … Title has 2 words; it must have exactly 0. Measured: Title:
+    2 → 2 words. Nothing was saved. (A second try was not possible: slides[1].title: required.)`, head stayed v7 ✅;
+    composer run `eaf73c9b` → v8, status line "Changed title from 'Risk management' (2 words) to 'Risk' (1 word).
+    Measured: Title: 2 → 1 word." ✅. **(2) Re-audit:** run page `dcc46dc5` — check row card "Title: 3 → 2 words",
+    "Counted in the instruction: 'one word shorter'", write row "v7 written · from v6 · 1 slide changed of 4" + the same
+    fact chip and summary, slide preview ✅; `1e84ef96` — check row "Edit not saved" with the measurements, no write row
+    ✅. Active Now pane (Frank's, accessible list): both runs with a "Check the edit" step; summaries read the measured
+    text, the failed one "The edit did not do what was asked: Title has 2 words; it must have exactly 0. Measured…" ✅.
+    Drift found, open: the failed run's header offers "Retry from failure" / "Resume from here" and an "UnknownError"
+    category for a constraint refusal — resuming re-checks the same recorded proposal and fails the same way; the
+    executor's classification does not know a refusal from an outage. Also: a dev identity in the URL is a first name
+    (`?as=frank`); `?as=dev-frank` lands as the tab's default user and the owner sees the read-only view — noted in the
+    skill. **(3) Skill:** deck-preview documents the check step, `facts`/`retried`, `constraint-not-met`, the check card
+    test ids, and "read `facts`, not the prose". NFR #104 recorded.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

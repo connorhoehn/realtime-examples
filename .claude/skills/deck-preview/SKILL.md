@@ -65,20 +65,33 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    (idempotency key, 24 h, per user+document): a retried POST with the same one answers the same `runId`
    with `replay:true` and starts nothing. Send `baseRevisionId` = the head you read.
 2. **Follow:** poll `GET /api/pipelines/deck-revise/runs/<runId>` until `status` is `completed` or `failed`
-   (steps `load → propose → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
+   (steps `load → propose → check → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
    `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only).
-3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, rebasedOnto?}`;
-   `written:false` / `revisionId:null` means the answer changed nothing and nothing was saved. Then
+3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, facts?, retried?, rebasedOnto?}`;
+   `written:false` / `revisionId:null` means the answer changed nothing and nothing was saved. **The summary is
+   verified, not the model's word** (platform `056153d`): the `check` step parses the countable parts of the
+   instruction with a deterministic parser — "one word shorter", "10 words or fewer", "under 40 characters",
+   "fewer bullets", "three bullets", "add / remove a bullet", "keep the title", "remove the notes", scoped to
+   the field, the slide or the deck — measures the proposal before and after, gives the model ONE more try
+   told the numbers (`retried:true`), and records `facts` ("Title: 3 → 2 words"). The summary is the model's
+   claim with any sentence the numbers contradict dropped, then `Measured: Title: 3 → 2 words.` — a claim
+   about length that the check did not measure never stands (the summary's own claim is measured too). Read
+   `facts`, not the prose, when you report what changed. Then
    `GET /api/documents/<id>/revisions` → the new head, and step 4 below for its slides / .pptx.
 4. **Failures:** `load` fails with `revision-conflict` when the base is stale (deck-scoped edits never rebase;
    slide/field-scoped ones rebase up to 3 times if the edited slide is unchanged) — re-read the head and ask
    again. `propose` fails `model-failed` / 502 / 503 with the reason (stale credentials →
-   `tilt trigger claude-creds-extract --port=11350`). Nothing is written on any failure.
+   `tilt trigger claude-creds-extract --port=11350`). `check` fails **`constraint-not-met` / 422** when the
+   second answer still misses what was counted, with the measurements in the error ("Title has 3 words; before
+   it had 3. Make it 2. Measured: Title: 3 → 3 words. Nothing was saved.") — an impossible ask ("make the title
+   0 words") ends here honestly (live 2026-09-23: run `1e84ef96`, head stayed v7). Nothing is written on any failure.
    Only the deck's owner or an editor may start a run (platform `0ad794d`, NFR #41): anyone else gets
    **403** and nothing starts — seed decks as the identity that will edit them.
-5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `write` row carries the revision card
+5. **See it:** `/pipelines/deck-revise/runs/<runId>` — the `check` row carries the measurement card
+   (`deck-check-output-card-check`: one chip per fact, "Asked the model again", the phrases it counted, the
+   summary; failed → "Edit not saved" and the error verbatim) and the `write` row the revision card
    (`data-testid="deck-revision-output-card-write"`: "vN written", "from vBase", "n slides changed of N",
-   the summary, the changed slides only, Download .pptx, Open presentation). A run whose edit changes
+   the summary, the fact chips (`-fact`, `-retried`), the changed slides only, Download .pptx, Open presentation). A run whose edit changes
    nothing writes no revision: the card reads "Nothing changed from vBase" with the summary and a
    warning ("The agent returned the deck unchanged."), and the editor's status line says the same.
 6. **Undo (what the editor does):** a revision a run wrote names it in the list
@@ -161,5 +174,10 @@ agents must not do that. Without `--preview`, `/deck` needs `documentId`.
   checkpoint put from turning the stored row back to running). A run row that still says running
   after it finished gets "resumed" by the next platform restart — check `resumeCount` before trusting
   a run's duration.
-- Check what the edit claims against the slide: a "one word shorter" run on 2026-09-23 renamed
-  "Managing release risk" to "Release risk management" (same length) and its note said "one word fewer".
+- The edit's claim is checked by the run itself since platform `056153d` (a "one word shorter" run on
+  2026-09-23 had renamed "Managing release risk" to "Release risk management", same length, and its note
+  said "one word fewer"). Still read `facts` on the write output / the fact chips on the cards, and treat a
+  summary without `Measured:` on a countable instruction as a regression. Live evidence: run `dcc46dc5`
+  (3 → 2 words, v7), `eaf73c9b` from the composer (2 → 1 word, v8, status line carries "Measured: …").
+- A dev identity in the URL is a FIRST NAME: `?as=frank` (not `dev-frank`; an unknown name silently lands
+  as the tab's default user, who sees the read-only view of Frank's deck).
