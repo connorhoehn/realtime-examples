@@ -9,7 +9,17 @@
 //
 //   GET  …/revisions/:rev/spec  reopens what a revision was rendered from
 //   POST /api/deck/preview      draws it, debounced, keeping nothing
+//   POST /api/deck/revise       the agent box: an instruction → an edited spec
 //   POST …/revisions            files it as the next revision
+//
+// ## The agent box
+//
+// The editor's composer under the stage posts the current spec, the slide on
+// the stage (when scoped to it) and the deck's sources to `/api/deck/revise`.
+// The answer is applied through the same `setSpec` a keystroke uses, so the
+// preview redraws and Save is still the step that writes a revision. The spec
+// from before the agent's edit is held for one Undo; any hand edit after it
+// drops that snapshot, because undoing would also throw the hand edit away.
 //
 // ## The preview is the generator's
 //
@@ -31,9 +41,11 @@ import {
   nextRevisionLabel,
   type DeckSpec,
   type PresentationEditorRevision,
+  type PresentationInstructContext,
+  type PresentationInstructResult,
   type PresentationSourceOption,
 } from '@connorhoehn/ui-components/doc-editor';
-import { fetchRevisionSpec, saveDeckRevision, useDeckPreview } from './deckApi';
+import { fetchRevisionSpec, reviseDeck, reviseSourceRefs, saveDeckRevision, useDeckPreview } from './deckApi';
 import { blankDeckSpec } from './useCreatePresentation';
 import type { PresentationRevisionView } from './presentationDocument';
 
@@ -52,6 +64,9 @@ export interface PresentationEditorPageProps {
   onOpenPresentationView?: () => void;
   className?: string;
 }
+
+/** One-tap instructions beside the agent box's scope toggle. */
+export const DECK_INSTRUCT_HINTS = ['Make the title shorter', 'Tighten the bullets', 'Add speaker notes'] as const;
 
 /** The newest revision that can actually be reopened. */
 export function newestEditableRevision(
@@ -91,6 +106,10 @@ export function PresentationEditorPage({
   const [spec, setSpec] = useState<DeckSpec | null>(null);
   const [specError, setSpecError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  // The spec from before the agent's last edit — one step of Undo.
+  const [undoSpec, setUndoSpec] = useState<DeckSpec | null>(null);
+  const specRef = useRef<DeckSpec | null>(spec);
+  specRef.current = spec;
   // A spec the person has typed into must not be thrown away by the fetch that
   // follows a save — the saved revision IS what is on screen.
   const loadedFor = useRef<string | null>(null);
@@ -157,6 +176,14 @@ export function PresentationEditorPage({
   const selectRevision = useCallback((next: string) => {
     setRevisionId(next);
     setSpecError(null);
+    setUndoSpec(null);
+  }, []);
+
+  // A hand edit makes the agent's snapshot stale: undoing it now would also
+  // discard what the person just typed.
+  const editByHand = useCallback((next: DeckSpec) => {
+    setSpec(next);
+    setUndoSpec(null);
   }, []);
 
   const pickerSources = useMemo(
@@ -169,6 +196,29 @@ export function PresentationEditorPage({
     },
     [active, sources, documentId],
   );
+
+  const instruct = useCallback(async (
+    instruction: string,
+    ctx: PresentationInstructContext,
+  ): Promise<PresentationInstructResult> => {
+    if (!idToken) throw new Error('Not signed in.');
+    const current = specRef.current;
+    if (!current) throw new Error('The deck is still opening.');
+    const result = await reviseDeck(current, instruction, {
+      ...(ctx.slideId ? { slideId: ctx.slideId } : {}),
+      sources: reviseSourceRefs(pickerSources),
+    }, idToken);
+    setUndoSpec(current);
+    setSpec(result.spec);
+    const said = result.warnings.length ? `${result.summary} ${result.warnings.join(' ')}` : result.summary;
+    return { summary: said, changedSlideIds: result.changedSlideIds };
+  }, [idToken, pickerSources]);
+
+  const undoInstruct = useCallback(() => {
+    if (!undoSpec) return;
+    setSpec(undoSpec);
+    setUndoSpec(null);
+  }, [undoSpec]);
 
   if (!spec) {
     return (
@@ -187,7 +237,7 @@ export function PresentationEditorPage({
   return (
     <PresentationEditor
       spec={spec}
-      onChange={setSpec}
+      onChange={editByHand}
       preview={preview}
       // The editor calls this on every spec change and again when someone
       // presses Retry on a failed render; the 400ms debounce is inside
@@ -201,6 +251,9 @@ export function PresentationEditorPage({
       {...(onSearchSources ? { onSearchSources } : {})}
       {...(onDownloadRevision && active ? { onDownload: () => onDownloadRevision(active.id) } : {})}
       {...(onOpenPresentationView ? { onOpenPresentationView } : {})}
+      onInstruct={instruct}
+      instructHints={DECK_INSTRUCT_HINTS}
+      {...(undoSpec ? { onUndoInstruct: undoInstruct } : {})}
       className={className}
       data-testid="presentation-editor"
       aria-label={`Editing ${title}`}

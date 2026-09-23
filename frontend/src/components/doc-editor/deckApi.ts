@@ -1,9 +1,10 @@
 // frontend/src/components/doc-editor/deckApi.ts
 //
-// The four platform calls the presentation editor is built on.
+// The platform calls the presentation editor is built on.
 //
 //   POST /api/deck/preview            → the slides, as SVG. Writes nothing.
 //   POST /api/deck/fixture            → a DeckSpec drafted from real material.
+//   POST /api/deck/revise             → the spec with the agent's edit. Writes nothing.
 //   POST /api/documents/:id/revisions → the only call that persists anything.
 //   GET  /api/documents/:id/revisions/:rev/spec → what a revision was rendered from.
 //
@@ -122,6 +123,63 @@ export async function fetchDeckFixture(
   });
   if (!res.ok) throw await failure(res, 'The deck could not be drafted');
   return await res.json() as DeckFixtureResult;
+}
+
+/** A source the agent may read and cite, as `/api/deck/revise` names it. */
+export interface DeckReviseSourceRef {
+  kind: 'document' | 'transcript' | 'recording';
+  id: string;
+}
+
+/** What `POST /api/deck/revise` answers. `source` is always the model's. */
+export interface DeckReviseResult {
+  spec: DeckSpec;
+  summary: string;
+  changedSlideIds: string[];
+  warnings: string[];
+  source: 'model';
+}
+
+/**
+ * The deck's sources as the revise route names them. A picker option with no
+ * kind is a document; the server tries a transcript too when a "document"
+ * reads empty (older revisions recorded transcripts that way).
+ */
+export function reviseSourceRefs(
+  options: ReadonlyArray<{ documentId: string; kind?: 'document' | 'transcript' }>,
+): DeckReviseSourceRef[] {
+  const seen = new Set<string>();
+  return options
+    .filter((option) => !seen.has(option.documentId) && !!seen.add(option.documentId))
+    .map((option) => ({ kind: option.kind ?? 'document', id: option.documentId }));
+}
+
+/**
+ * Asks the agent to change one slide (`slideId`) or the whole deck. Nothing
+ * is saved: the caller applies the returned spec and Save stays the explicit
+ * step. A refusal (the model is down, or its edit broke the deck's rules)
+ * throws the server's sentence — the deck is never edited on its behalf.
+ */
+export async function reviseDeck(
+  spec: DeckSpec,
+  instruction: string,
+  opts: { slideId?: string; sources?: DeckReviseSourceRef[] },
+  idToken: string,
+  signal?: AbortSignal,
+): Promise<DeckReviseResult> {
+  const res = await fetch(`${PLATFORM_API_URL}/api/deck/revise`, {
+    method: 'POST',
+    headers: authorized(idToken),
+    body: JSON.stringify({
+      spec,
+      instruction,
+      ...(opts.slideId ? { slideId: opts.slideId } : {}),
+      ...(opts.sources?.length ? { sources: opts.sources } : {}),
+    }),
+    ...(signal ? { signal } : {}),
+  });
+  if (!res.ok) throw await failure(res, 'The agent could not change the deck');
+  return await res.json() as DeckReviseResult;
 }
 
 /** Files the spec as the next revision. The one write in the deck path. */
