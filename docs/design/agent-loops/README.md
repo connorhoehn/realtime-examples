@@ -1106,6 +1106,23 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     card into a DM hits the same gate and is swallowed), and #43 (1.8–2.9 s per preview, from `getGraph` plus the
     capability check). Steps stuck at `waiting`/`running` are NFR #34 (owned by the NFR loop). Old runs keep no
     `produced` edge because their revisions were written before the hook.
+60. Deck loop pass, 2026-09-23 ~00:00–01:30 (hourly; as connor in my own Chrome tab at 1280×720, frank in a
+    second tab). **(1) WS4 verification — pass.** Revise one part → Bullet 2 sent `target {bullets, 1}` and
+    only that bullet changed (v12→v13 spec diff); task strip/workbench phases, thumb `Generating…`; Open
+    run → `/pipelines/deck-revise/runs/a7eb07d5…` with the `DeckRevisionOutputCard`; thumb ⋯ near the dock
+    flips above it; Undo → v14 identical to v12. **Undo now survives a remount** (`8a9c95a5`): derived from the
+    revision list (`producedBy` on the head + the revision before it), conditional on the agent's revision.
+    A platform pod swap mid-run was survived (run resumed, v15 written once); its card over-counted changed
+    slides → platform `ec52c03` (NFR #46). Dock placeholder was stuck on "slide 1" → ui-components 2.371.1
+    `a064e68c`. REVIEW.md "WS4 as built" written. **(2) Presence on decks — pass (1 replica).**
+    `useDeckPresence` on `doc:<id>` via rtm `usePresence({join:true})`, editors and readers; byline
+    participants with jump/follow, filmstrip viewer markers (ui-components 2.371.0 `d9a6ce9b`). Found and fixed
+    the per-socket presence clobber between chat and deck (rtm 0.82.0 `61a1d50d`, NFR #44). 2 replicas
+    confirmed in code only (NFR #45; dev runs 1 gateway pod). **(3) NFR #42 — pass (unit only):** platform
+    `971cb0e` posts a DM run card as the requester, fails in < 100 ms with the gateway reason and puts
+    `cardError` on the step; not run live (would post into a real DM). **(4) Skill:** deck-preview now says
+    403 for non-editors and how Undo works. Environment: :13001 wedged once (Tilt restarted per the
+    runbook); other agents' platform deploys restarted the pod twice during the pass.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
