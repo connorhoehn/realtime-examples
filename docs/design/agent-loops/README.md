@@ -1657,6 +1657,50 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     behind 1 with an uncommitted CHANGELOG), so 2.379.1 was built and pushed from a detached worktree at origin/main;
     the lib's own `PipelineRunReplayPage`/`StepThread` still offer retry/resume for a refused run — only this host's
     page gates them (open; the host renders its own page). NFR #111 recorded.
+81. Activity node-pane loop pass, 2026-09-23 ~14:20–15:20 UTC (hourly; Playwright's own chromium as frank on
+    Connor's activity — every node card at the 2-activity default and at All, 1640×960 light and dark, 1280×720
+    light, panel and full page; pane clips tiled into contact sheets and read; sweep, actions and pause scripts in
+    the loop's scratchpad `activity/`; the colima VM went to low power mid-pass and two other agents' in-flight host
+    edits (an import of a not-yet-released `useDocumentToolbarSize`, then a `PipelinesPage.tsx` syntax error) blanked
+    the app for a few minutes each — waited out, not worked around). **(1) Panes, before → after.** An input chip
+    titled by a deck edit's instruction ran 80 px past the pane's edge (`r2/panel-all-1640x960-light-pane-wg_node_9634821e…png`);
+    the Cloud terminal card's accessible name said "running, updates delayed" while its lines and its pane said
+    "Running"; WORK-144's pane opened on a blue banner reading "WORK-144" under a header reading "WORK-144", Release
+    plan's on "Release plan" over "Release plan · rev 6 · 09:08"; the panel header's "Shared work · newest first"
+    truncated to "Sh…" at 1280; a step with no agent line was subtitled by its own title ("Save the new revision ·
+    Save the new revision · Shared with you") and a run titled "<pipeline> · <instruction>" had the whole title plus
+    "finished" in its banner; a waiting step read "Running" under a banner that said waiting; the probe run
+    "audit nfr72 probe · audit nfr72 probe" was doubled at the source. ui-components 2.381.0 `477887ad` (`WorkNodePane`
+    takes `live` and says "· updates delayed" (`data-delayed`); the card prints "Updates delayed" under host lines;
+    `PaneChip` truncates inside the pane; a banner whose title the header already says promotes its fact or goes;
+    the views row is a `@container` and the note shows from `@lg`); host (this commit): `workActivityAgentName` falls
+    back to the pipeline half of the title, the subtitle to the kind, "Waiting" for a waiting step, the pane gets
+    the view's own liveness; platform `c561375` (`runTitle` names a run once when the instruction is the pipeline's
+    name). After: `r3/sheet-*.png` — chips end in an ellipsis inside the pane, "Cloud terminal · Running · updates
+    delayed", Release plan's banner is the fact line, no "Sh…" (`r3/panel-default-1280x720-light-overview.png`).
+    **(2) Actions** (`a1/`, `a3/`): Open run → the run page; Open presentation → `/documents/…?revision=v2&anchor=slide-N`;
+    Open document, Open in Recordings, Reference in chat (chip in the composer, then removed — nothing sent), Inspect
+    available v2, pane pager ‹ › (Slide 1 → 2 of 12), Open larger preview (2/12 → 3/12, image loaded) all work; paging
+    in the lightbox now moves the pane's pager too (was: pane on slide 2 after the lightbox showed 3; `a3/action-lightbox-next-light.png`).
+    Accessible list at 1280 (`a1/list-1280-light.png`, `-selected-`): hint → list takes the region, 25 items in 2
+    groups, selecting opens the pane over it. Ripple grid reaches all four corners in light (`a1/ripple-light-*.png`) and
+    dark (`r2/panel-default-1640x960-dark-overview.png`). No horizontal overflow; no text under 3:1 contrast in either
+    theme (JS-measured per pane). **(3) Full page:** `/social/work-graph/dev-connor?as=frank` said "This work graph
+    link is invalid" — a bare link is now today in the reader's own zone; with day/timezone the canvas sat at its
+    365 px floor with 96 px of nothing under it (`a1/full-all-light.png`) because `h-full` inside a flex-given row
+    neither resolves nor stretches — the view now stretches, canvas 365 → 610 px at 960 tall. **(4) Live update
+    under event-driven access** (`p1/pause-*.png`): with the pane open, connor pauses his three grants → frank's panel
+    is cut in **680 ms** (second run 214 ms): "Shared work is unavailable · Try again", cards 0, pane closed; +5 s the
+    same. Resume → **no recovery in 15 s**: the gateway closes a denied stream and nothing tells the browser access is
+    back — NFR #109. "Try again" could not be measured (the second run hit the syntax-error overlay). **(5) No
+    hand-rolling:** bare `button/select/textarea` 0/0/0; `<input` 1 (a comment); `style={{` 15, all `--css-var`
+    bridges for cursor/board/popover positions (none in work-graph). **Open:** in both dark All runs 10 of 29 cards
+    left the DOM mid-sweep (never in light) — likely a live re-layout, unexplained; audit-deck-2355's document pane
+    is "Shared work context" + Open document with no revisions though its edits wrote v8…v25 (the projection carries
+    no artifact detail for a pipeline-written document — data layer); after the VM recovery the terminal's "Tests
+    running" badge and WORK-144's description are gone from frank's view (the middleware's registry, as in item 50b —
+    re-seed); "Shared work is unavailable" for a paused share is honest but not specific.
+
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old

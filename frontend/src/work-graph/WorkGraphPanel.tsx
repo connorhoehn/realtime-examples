@@ -31,7 +31,7 @@ import {
   workGraphDrilldownPath,
 } from './drilldowns';
 import { WorkGraphProvider } from './provider';
-import { workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
+import { defaultWorkActivityWindow, workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
 import { useArtifactPreviews } from './previews';
 import { lightboxImages } from './previewLightbox';
@@ -609,6 +609,9 @@ function WorkGraphPanelBody({
         : paneDetailWithSources}
       selection={stored.selection}
       onSelectionChange={select}
+      // The canvas's liveness (the same window the view derives when none is
+      // stored), so a lapsed lease reads "updates delayed" here as on the card.
+      live={(stored.window ?? defaultWorkActivityWindow(workActivityDayBounds(parsed.day, parsed.timezone), Date.now())).following}
       onClose={() => select(null)}
       // Through the ref, which catches: calling `open` directly here left a
       // refused exchange as an unhandled rejection and a dead button.
@@ -705,10 +708,15 @@ function WorkGraphPanelBody({
       <ImageLightbox
         images={lightboxView?.images ?? []}
         openIndex={lightboxView?.images.length ? lightboxView.index : null}
-        onNavigate={(index) => setLightbox((current) => {
+        onNavigate={(index) => {
           const anchorId = lightboxView?.anchorIds[index];
-          return current ? { nodeId: current.nodeId, revisionId: current.revisionId, ...(anchorId ? { anchorId } : {}) } : current;
-        })}
+          setLightbox((current) => (current ? { nodeId: current.nodeId, revisionId: current.revisionId, ...(anchorId ? { anchorId } : {}) } : current));
+          // The pane's pager follows: paging to slide 3 in the lightbox and
+          // closing it left the pane — and "Reference in chat" — on slide 2.
+          if (anchorId && lightbox && stored.selection?.kind === 'node' && stored.selection.id === lightbox.nodeId) {
+            select({ ...stored.selection, revisionId: lightbox.revisionId, anchorId });
+          }
+        }}
         onClose={() => setLightbox(null)}
       />
       {/* THE CONTROLS MUST NOT EAT THE BODY.

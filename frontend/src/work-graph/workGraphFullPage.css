@@ -19,6 +19,14 @@
   width: 100%;
   flex: 1 1 auto;
   min-height: 0;
+  /* Stretched by its row, not sized by its content: the utility `h-full`
+     (height: 100%) cannot resolve against the row's flex-given height, and
+     a percentage that does not resolve is not `auto` for stretching either —
+     measured live, the view sat at its content height (550 px) inside a
+     646 px row and the canvas fell to its floor with 96 px of nothing under
+     it. */
+  height: auto;
+  align-self: stretch;
 }
 
 /* The canvas keeps a floor of its own for when the frame is short (a small

@@ -37,6 +37,20 @@ describe('Work Graph full-page route registration', () => {
   });
 });
 
+describe('a bare standalone link', () => {
+  it('is today in the reader’s own zone, not an invalid link', () => {
+    const parsed = workGraphStateFromFullPage('dev-carol', '');
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    expect(parsed).toEqual({ personId: 'dev-carol', day: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), timezone: zone });
+    expect(parsed?.day).toBe(new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()));
+    // Either given alone is kept; the other defaults.
+    expect(workGraphStateFromFullPage('dev-carol', '?timezone=Europe%2FLondon')?.timezone).toBe('Europe/London');
+    expect(workGraphStateFromFullPage('dev-carol', '?day=2026-09-01')?.day).toBe('2026-09-01');
+    // A half selection is still refused.
+    expect(workGraphStateFromFullPage('dev-carol', '?selectionKind=node')).toBeNull();
+  });
+});
+
 describe('the standalone link round-trips exactly', () => {
   it('carries person, day, timezone and selection back out unchanged', () => {
     const path = workGraphFullPagePath(state);

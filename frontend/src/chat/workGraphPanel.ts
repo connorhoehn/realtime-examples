@@ -198,13 +198,35 @@ export function workGraphFullPageSelectionSearch(
   return params;
 }
 
+/** The reader's own IANA zone, UTC when the runtime cannot say. */
+export function viewerTimezone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** The calendar day it is now in `timezone`, as `YYYY-MM-DD`. */
+export function todayIn(timezone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 export function workGraphStateFromFullPage(personId: string, search: string | URLSearchParams): WorkGraphPanelState | null {
   const params = search instanceof URLSearchParams ? search : new URLSearchParams(search);
-  const day = params.get('day');
-  const timezone = params.get('timezone');
+  // A bare link — `/social/work-graph/<person>` with no day or zone — is the
+  // person's activity today, in the reader's own zone: what the pop-out link
+  // carries explicitly. It used to refuse ("This work graph link is invalid"),
+  // which is no answer to a link typed or pasted by hand.
+  const day = params.get('day') ?? todayIn(viewerTimezone());
+  const timezone = params.get('timezone') ?? viewerTimezone();
   const selectionKind = params.get('selectionKind');
   const selectionId = params.get('selectionId');
-  if (!day || !timezone || ((selectionKind === null) !== (selectionId === null))) return null;
+  if ((selectionKind === null) !== (selectionId === null)) return null;
   if (selectionKind !== null && selectionKind !== 'node' && selectionKind !== 'edge') return null;
   const maxEfforts = parseMaxEfforts(params.get('max') ?? undefined);
   const state: WorkGraphPanelState = {

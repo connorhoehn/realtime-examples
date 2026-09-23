@@ -80,11 +80,24 @@ describe('per-kind detail panes', () => {
     expect(pane(transcript).subtitle).toBe('Meeting transcript · Shared with you');
     expect(pane(meeting).subtitle).toBe('Meeting transcript · Shared with you');
     expect(pane(workItem).subtitle).toBe('Work item · Shared with you');
-    // A run is named by the agent carrying it out, which is who you would ask.
-    expect(pane(agent).subtitle).toBe('Generate Sprint review · Running');
+    // A run is named by the agent carrying it out, which is who you would ask;
+    // with no agent line it is its kind — the header already says the title.
+    expect(pane(agent).subtitle).toBe('Agent · Running');
     expect(pane(agent, { authorized: { nodeId: 'agent', lines: ['Presentation agent · 3 tools'] } }).subtitle)
       .toBe('Presentation agent · Running');
     expect(pane(terminal).subtitle).toBe('Cloud terminal · Running');
+    // A step with no agent line is named by its own title, which the header
+    // already says: the subtitle falls back to the kind, and a waiting step
+    // is "Waiting", never "Running" under a banner that says waiting.
+    const step = { ...agent, id: 'step', title: 'Save the new revision', status: 'completed' as const };
+    expect(pane(step).subtitle).toBe('Agent · Shared with you');
+    expect(pane(step).banner.title).toBe('Save the new revision finished');
+    const waiting = { ...agent, id: 'wait', title: 'Save the new revision', status: 'waiting' as const };
+    expect(pane(waiting).subtitle).toBe('Agent · Waiting');
+    // "<pipeline> · <instruction>": the pipeline runs it, so the pipeline names it.
+    const edit = { ...agent, id: 'edit', title: 'Presentation edit · Make this bullet name who owns the rollback, briefly', status: 'completed' as const };
+    expect(pane(edit).subtitle).toBe('Presentation edit · Shared with you');
+    expect(pane(edit).banner.title).toBe('Presentation edit finished');
   });
 
   it('lists inputs and sources from supplied edges only, never from same-person-same-day', () => {
@@ -206,7 +219,7 @@ describe('pane details reach the presentation through both adapter paths', () =>
   it('describes every v1 effort member without inventing artifact data', () => {
     const data = workActivityData({ nodes, edges, now: NOW, timezone: ZONE });
     const detail = data.details.agent;
-    expect(detail.subtitle).toBe('Generate Sprint review · Running');
+    expect(detail.subtitle).toBe('Agent · Running');
     expect(detail.sections?.inputs).toEqual(['Planning sync transcript', 'Release plan']);
     expect(detail.banner?.title).toBe('Generate Sprint review running');
     expect(detail.artifact).toBeUndefined();
@@ -674,7 +687,7 @@ describe('a stopped step and a conversation pane', () => {
       tone: 'info', title: 'Read the source documents stopped', description: 'Not run — Read the conversation failed first',
     });
     expect(stepPane(render).banner?.description).toBe('Not run — Read the conversation failed first');
-    expect(stepPane(render).subtitle).toBe('Render the deck (.pptx) · Stopped');
+    expect(stepPane(render).subtitle).toBe('Run · Stopped');
   });
 
   it('names the failed step, not the loop run that failed because of it', () => {

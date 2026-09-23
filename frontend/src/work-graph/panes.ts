@@ -125,7 +125,11 @@ export function workActivityAgentName(
 ): string {
   const line = authorized?.lines?.find((candidate) => / agent\b/i.test(candidate));
   const name = line?.split('·')[0]?.trim();
-  return name || node.title;
+  // A run titled "<pipeline> · <instruction>" is run by the pipeline: the
+  // banner said "Presentation edit · Make this bullet name who owns the
+  // rollback, briefly finished" — the whole title again, with a verb.
+  const pipeline = node.title.includes(' · ') ? node.title.split(' · ')[0]?.trim() : undefined;
+  return name || pipeline || node.title;
 }
 
 /**
@@ -665,7 +669,12 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
   }
 
   const isProcess = isRunNode(node) || node.kind === 'terminal';
-  const agentName = isRunNode(node) ? workActivityAgentName(node, authorized) : undefined;
+  // For the subtitle only when it adds a name: a step with no agent line is
+  // named by its own title, and "Save the new revision · Save the new
+  // revision · Shared with you" said it twice under a header that said it.
+  const agentName = isRunNode(node)
+    ? (workActivityAgentName(node, authorized) === node.title ? undefined : workActivityAgentName(node, authorized))
+    : undefined;
   /**
    * The transcript this pane can show.
    *
@@ -759,7 +768,8 @@ export function workActivityPaneDetail(input: WorkActivityPaneInput): WorkActivi
       // "Titled “Audit E2E”": the deck's own heading, which the server sends
       // only when it differs from the document title (NFR #93).
       deckHeadingSubtitle(node.title, authorized?.artifact?.heading),
-      isProcess && isLive(node) ? 'Running'
+      // The banner says "waiting"; the subtitle must not say "Running".
+      isProcess && isLive(node) ? (node.status === 'waiting' ? 'Waiting' : 'Running')
         : node.status === 'error' ? 'Failed'
           : node.status === 'stopped' ? 'Stopped'
             : sharingClause(node, input.ownedByViewer),
