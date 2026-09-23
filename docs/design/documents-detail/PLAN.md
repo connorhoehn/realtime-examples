@@ -825,3 +825,39 @@ realtime-modules 0.91.2 (`useRunDraft`, `useRunEstimate`).
    draft.
 3. **No access-request flow exists.** A view-only grant gets the notice with no action.
 4. **Every catalog run so far is "Cost not recorded".** Costs will show once runs record `tokenUsage`.
+
+**Follow-ups to #1 and #2 (2026-09-23).**
+- **#1 closed: agent steps honour the trigger's model and budget** (platform-api `740d942`, `56ce600`).
+  - **Model.** `triggerPayload.model` must be a model the pricing table prices: `haiku`, `sonnet`, `opus` or
+    a priced model id (`isPricedModel`, `llm-pricing.ts`). The estimate endpoint now enforces the same list.
+    Anything else is a 400: at `POST /api/pipelines/:id/runs`, and at a draft's dispatch
+    (`invalid_run_overrides`, before the draft moves). The draft PUT still takes only `haiku|sonnet|opus`.
+  - **Budget.** `triggerPayload.contextBudgetTokens` must be a positive integer. It is capped at
+    `PIPELINE_MAX_CONTEXT_BUDGET_TOKENS` (default 2 000 000). In each agent step it becomes the lower of
+    itself and the step's own budget, so it can lower a step's cap but never raise it. As before, the
+    budget is enforced only by the devbox runtime.
+  - **Where it lives.** The trigger stamps the validated values into the payload as `runOverrides` and
+    throws away any `runOverrides` the caller sent. Steps read `runOverrides`, never the bare `model` key,
+    because an agent step's output merges `model` into the context. With no override, every step runs on
+    its own config, as before.
+  - **What the run record shows.** The run row, the runs list and the run detail carry top-level
+    `runOverrides`. Each agent step's summary carries `agent: {model, contextBudgetTokens, runtime}`, which
+    is what the step actually ran with. The rollup's `recent[]` entries carry `model`.
+  - **Tests.** 11 new Jest cases (`runOverrides.test.ts` 10, `runDrafts.test.ts` 1). They cover the override
+    applied, an invalid model refused, the budget capped under the step and the platform maximum, no
+    override meaning the step's config, and the row, list and rollup. The pipeline and routes suites
+    passed: 2981 tests, plus one `eventBusCompact` timing flake that passed on its own.
+  - **Live.** Draft `audit-override-1790187281` on `audit-nfr4-1790136724` used `audit-rollup-probe` with
+    `opus` and a 60 000-token budget. It dispatched run `3ee70e74-d44c-4565-968b-5e8652804cf0`, which
+    completed. After a platform restart, both the run detail (read from the row) and the list show
+    `runOverrides: {model: 'opus', contextBudgetTokens: 60000}`. `model: 'gpt-9'` got a 400 at the trigger
+    ("is not a priced model") and at the PUT, and no run was started. The probe has no agent step, so Jest
+    is what shows the per-step effective settings.
+  - **Pane follow-up (not done).** The Model select can be enabled for workflows with agent steps. The
+    budget now applies to them too.
+- **#2 closed in the library: `useRunDraft.startNew()` and `history`** (realtime-modules **0.93.0**,
+  `4e2c3681c7fa99711c797c017ee60dbabdd129dd`, tag `realtime-modules-v0.93.0`). `startNew()` clears the
+  shown draft (phase `none`) and mints a fresh requestId. The dispatched draft moves to `history`, where
+  its signals keep it current. List re-reads never bring it back as the current draft. `startNew()` is
+  refused while a dispatch is in flight. The host is **not** re-pinned yet; the documents host streams
+  pick it up.
