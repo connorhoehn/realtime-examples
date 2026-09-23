@@ -1260,6 +1260,39 @@ open: the page dock passes no `commands` and no attachments, so the mockup's `/ 
 paperclip do not appear until the host wires them; the deck's slide toolbar wraps to 58 px at
 1280 (`toolbar-single-row` FAIL, presentation only — the deck toolbar, not the dock).
 
+**Follow-up (host `82493fd1`; ui-components 2.383.2, host pin `27ec6f63`, 2026-09-23).** The two
+items the paragraph above left open. (a) The page and diagram docks now pass `commands` and, where
+files can land, `allowAttachments`, so the mockup's muted `/ commands` and paperclip render from
+what the host has rather than invented rows. The list is the editor's registry
+(`chat/commands/editorCommands.ts`, the one `/doc` the conversation panel already registered —
+shared, so the two composers cannot disagree), scoped to the open document through the library's
+`chatCommandsToComposer`. Chat mode routes `/doc …` through the panel's own router (the run's
+card lands in the thread); Agent mode drops the prefix and runs it (the same agent); a diagram
+lists it off with the diagram reason and refuses a typed one with it. Attachments follow the
+contract, not the mockup: `POST /api/documents/:id/agent-edit` takes `instruction`,
+`chatChannel`, `requestedByName` and the pipeline reads the page — no field a file could ride
+in — so Agent mode has NO paperclip (the library's `allowAttachments` rule: an affordance for
+what the product cannot do is worse than none), the `?` menu says files go to Chat (⌥1), and a
+file that reaches Agent mode anyway is refused with that sentence. Chat mode with a conversation
+shows the paperclip; files upload on the conversation's channel through
+`useChatAttachmentUpload` — the DM composer's transfer-id-keyed, timeout-guarded, preview-free
+path, extracted from `RichChatSurface` so both use one — and ride the message as
+`metadata.attachments` through the panel's `registerSend`. The seeded audit pages have no
+conversation, so the live shots (`scratchpad/visual-audit/dock-commands-3`, read back: page +
+diagram, light + dark, idle + focused, 1640×960) show Agent mode — `B · I · link · • · / commands
+· ?` — and the paperclip is pinned by the real-composer render test
+(`DocumentComposerDock.strip.test.tsx`) rather than a screenshot; a page read inside a room is
+the way to see it live. (b) `SlidesToolbar` keeps one row at every width (2.383.2): the bar
+measures itself (`useMeasuredWidth`, lifted out of `DocumentToolbar`), `narrow < 600 ≤ medium
+< 900 ≤ wide` px of BAR, and Insert, Theme and the style note fold behind `⋯` at medium,
+Layout and the chart switch join them at narrow; New slide, Undo/Redo and Present never leave
+the bar. Measured (`scratchpad/visual-audit/slides-toolbar`, read back): `toolbar-single-row`
+PASS at 1280×720 light and dark, 28 px tall (572 px wide beside the open workbench — narrow —
+`⋯` and Present on one row) and at 1640×960 (932 px, medium). Still open: the page-editor
+surface reports two `504 Outdated Optimize Dep` console errors after the pin's `npm install`
+(Vite re-optimising; the shots rendered), and `connected-pill` flickers absent while the
+gateway pod is restarting — both environment, neither the dock.
+
 ## Visual audit (2026-09-23)
 
 The coordinator and every loop pass can now see the UI instead of reading about it.
