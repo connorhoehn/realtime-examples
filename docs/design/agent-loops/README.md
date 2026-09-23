@@ -1255,6 +1255,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     run steps "unknown"). **(4) Metrics:** 23 `style=` outside tests (22 custom-property form + 1 comment), bare
     `<button>/<input>/<select>/<textarea>/<style>` 0/0/0/0/0 — unchanged. Jest: gateway pipeline-bridge/service/work-graph
     330, presence 113; frontend `npm run typecheck` clean.
+66. Deck loop pass, 2026-09-23 ~06:55–07:20 (hourly; my own Chrome tab, as frank for the pane/DM/deck and connor for
+    the run page). Closes NFR #62. **(1) Idle composer hid references — fixed in the library (2.373.2 `cfb9d0f2`).**
+    `collapseWhenIdle` kept the reference row out of the one-row composer, so a "Reference in chat" chip only appeared
+    on focus. References now sit in the idle row beside the pill (truncated, removable); an attachment, words or a
+    pending command still expand it. 4 new tests (idle refs with/without modes, attachment, command); the old test had
+    asserted the bug. Live: Active Now → Sprint review → Reference in chat → DM composer stays 42 px, collapsed, chip
+    "Sprint review · v4 · Slide 1" visible (removed after; Send never pressed). Deck editor: its slide chip shows; the
+    Undo offer kept it expanded as designed. **(2) Card accessible name** — `WorkActivityNode` derives it from the
+    rendered state: live `Sprint review, v5 generating` (was `completed`); no green border while generating; 2 tests.
+    **(3) Lightbox "1 / 1"** — host `82b9ad10`: `previewLightbox.ts` builds the images from every slide handle of the
+    shown revision out of the batch-fetched cache (`useArtifactPreviews`, NFR #43 route), opens on the reader's slide,
+    pages via `onNavigate`; the lightbox revision joins the fetched set. Live `1 / 8` → `3 / 8`. 4 vitest.
+    **(4) Seeded run page** — both: the seed's `pipeline-definitions` row had no `definition` (the shape the repo reads),
+    so the run page had no nodes and `StepTree` passed `'unknown'`; and the card's start came from the seed-stamped
+    "started" event. Reader fixes: `StepThread` titles an undefined node by its step id (lib, 3 tests; live
+    `1. Slides / 2. Charts / 3. Files`); platform `378df86` takes the node's `startedAt` from the run record (2 jest).
+    Seed writes `definition {name, nodes}` only when absent — existing rows untouched. **(5) Skill drift:** the idle row
+    now shows the reference chip — updated. Pin procedure: SHA edited in place, grep after install, `shasum` of
+    `social.js`/`graph.js`/`pipelines.js` equal, `tilt trigger frontend-dev` → ok 07:10:48Z, served
+    `RichChatComposer-BFcPTBMC.js` has the new class. Tests: ui-components graph/social/pipelines 2390 green; host
+    work-graph/doc-editor/social/pipelines 2228 green except the known `ReviewModeIdentity`; platform work-graph 190;
+    `npm run typecheck` clean. **Observed, not mine:** a deck-revise run on `audit-deck-1790063881` by dev-frank at
+    07:14:09Z, request id `audit-nfr59-…` (the NFR agent's #59 audit) — my clicks there were on the status ×.
+    **Open:** the reader's page header still shows the raw pipeline id for pre-existing seeded rows (no `definition`);
+    the × on the deck's Undo offer did not visibly dismiss it in this pass (two clicks) — unconfirmed, re-check.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
