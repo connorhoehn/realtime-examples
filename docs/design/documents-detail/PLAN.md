@@ -605,3 +605,149 @@ committed). New subpath `./client/documents`, also re-exported from `./client`. 
 - A `type:` scope channel is not org-prefixed. If PA publishes `doc-work-scope:type:page` across orgs, the
   channel would carry other orgs' ids. Prefix the org, or scope by org, in WS-B.
 - event-catalog does not declare `client.doc-work.*` yet (the inbound validator only warns).
+
+## WS-B as built (2026-09-23)
+
+**platform-api `376d2f1`** (one commit; no event-catalog repo change — PA declares its events in
+`src/lib/event-catalog.ts`). Jest: 25 new (work 10, run drafts 9, estimate 6) plus 150 existing trigger /
+idempotency / app / event-catalog cases, all passing. Both tables are created with their GSI when missing; no
+GSI was added to a populated table.
+
+**Work fields — table `document-work`** (PK `documentId`, GSI `scope-index` on `scopeId`, hash only; the list
+sorts by `rank`, then `documentId`). The row is §2.1's `DocumentWork` plus `scopeId`, `createdAt` and `updatedBy`.
+Criteria entries carry `rev` (the revision that last changed them), links carry `rev`, and `fieldRevisions` also
+versions `scopeId`.
+
+- `GET /api/documents/:id/work` → `{ work }`. `work` is the row plus `tracked` (false = no row) and
+  `backfilled: ('status'|'ownerId')[]`. The backfill is per field: a field that has never been written shows
+  lifecycle's value (`in_review`/`changes_requested` → `in_review`, `approved` → `done`). Nothing is written.
+- `PATCH /api/documents/:id/work` `{ expectedRevision, set?, criteria?, links? }` →
+  - `200 { work, applied, changed }` (`applied: false`, `changed: []` for a replay);
+  - `409 { error: 'work_conflict', fields, work }` where `fields` names what moved on: `status`, `criteria:<id>`,
+    `links:<id>`;
+  - `409 { error: 'work_busy' }` after 3 lost CAS rounds; `400 { code: 'invalid_patch' }`; `403 { code:
+    'forbidden', role }`; `404 { code: 'document-not-found' }`.
+  - `set` scalars: `status | points | ownerId | priority | rank | outcome | scopeId`; `null` clears. `scopeId` is a
+    parent document id without `:` or `type:<type>`.
+  - Ops: criteria `add{id,text,rank?} | check{id,done} | edit{id,text} | move{id,rank} | remove{id}`; links
+    `add{id,documentId,relation} | edit{id,relation} | remove{id}`.
+- `GET /api/document-work?scope=<parentId|type:<type>>` → `{ scope, rows, rollup }`. Each row is the backfilled
+  work plus `lifecycleStatus?` and `activeRun?: { runId, pipelineId, draftId, status, startedAt?, completedAt?,
+  dispatchedAt? }`. The run is the document's latest `dispatched` draft, joined to its pipeline rollup's `recent`
+  entry. The status is `pending` until the rollup has seen the run. A `dispatching` draft gives no `activeRun`,
+  and the Run draft pane reads it from the draft. `rollup` is `{ pointsDone, pointsTotal, decisions, agents,
+  spentUsd? }`:
+  - `decisions` counts `decided-by` links.
+  - `agents` counts drafts in `draft`/`dispatching`, plus active runs whose status is live.
+  - `spentUsd` is `costOfRun` summed over dispatched runs, and absent when no run recorded a cost.
+  - A `type:` scope lists only the caller's org.
+
+**Run drafts — table `document-run-drafts`** (PK `documentId`, SK `draftId`, GSI `runId-index`). The row is
+§2.2's `RunDraft` plus `dispatchStartedAt`, `dispatchError`, `createdAt` and `updatedBy`. A GET adds
+`dispatchStale: true` once a draft has been `dispatching` for more than 60 s. Nothing is written.
+
+- `GET …/run-drafts` → `{ drafts }` (newest first) · `GET …/run-drafts/:draftId` → `{ draft }`.
+- `PUT …/run-drafts/:draftId` `{ pipelineId, instruction, model?, contextBudgetTokens?, hints?, sources?,
+  expectedRevision? }` →
+  - `201 { draft, replayed: false }`;
+  - `200 { draft, replayed: true }` for the same body, in any status;
+  - `409 draft_conflict` when a changed body is sent without the current `expectedRevision`;
+  - `409 draft_not_editable` once the draft has left `draft`.
+- `POST …/run-drafts/:draftId/dispatch` →
+  - `200 { draft, runId, replayed }`;
+  - `409 { error: 'dispatch_in_progress', retryAfterSeconds: 2, claimLeaseSeconds: 120 }` with `Retry-After: 2`;
+  - `409 draft_cancelled`;
+  - a trigger refusal (`400`/`502`/…, `{ error: 'trigger_failed', message }`) puts the draft back to `draft`
+    with `dispatchError`.
+  - The run is triggered through `triggerPipelineRun`, the exported body of `POST /api/pipelines/:id/runs`, under
+    the Idempotency-Key claim `idem:pipeline-trigger:<dispatchedBy>:run-draft:<draftId>` (`runIdempotent`).
+  - `triggerPayload` is `{ documentId, instruction, requestedBy, requestId: draftId, runDraftId, model?,
+    contextBudgetTokens?, hints?, sources? }`. `requestedBy` is pinned to `dispatchedBy`, the verified caller who
+    moved the draft to `dispatching`. A retry by another editor still runs as that person, so both hit the same
+    claim.
+- `POST …/run-drafts/:draftId/cancel` → `200 { draft }` (from `draft` only).
+- **Not built: `pipelineId: null` + `generate: true`.** A PUT needs a `pipelineId` (400 otherwise). Composing it
+  from `POST /api/pipelines/defs/generate { requestId: <draftId>, mode: 'draft' }` does not work for
+  dispatch yet, for two reasons:
+  - A generated definition is stored per user, and `triggerPipelineRun` resolves it as the dispatcher. An
+    editor dispatching the owner's generated draft would not find it.
+  - The run also needs the generator's own `triggerPayload`, which the draft does not keep.
+  This needs its own change (see open items).
+
+**Estimate** — `GET /api/pipelines/:id/estimate?model=` → `{ pipelineId, basis: { runs, costRuns, model?,
+repriced }, costUsd, durationMs, confidence, reason? }`. `reason` is `'no-completed-runs'` or
+`'no-cost-recorded'`. `confidence` is `none` for 0 runs, `low` for 1–3 and `medium` for 4–5. With a model, a run
+that has per-model `tokenUsage` is repriced as all-tokens-at-that-model. A run that recorded only a total keeps its
+own cost, and `repriced` is then false.
+
+**Event contract.** Payloads carry ids and enums only.
+- `doc:work_updated {documentId, revision, fields}` goes on `doc-work:<documentId>`.
+- The scope channel gets the same event plus `status?`, `rank?` and `scopeId?`. When a row moves scope, the old
+  and the new scope both get it.
+  - A parent-id scope uses `doc-work-scope:<parentId>`.
+  - **A type scope uses `doc-work-scope:<orgId>:type:<type>`.** A row with no org publishes no type-scope signal.
+  - **The gateway (`2e9c82c2`) still subscribes `doc-work-scope:type:<type>`. WS-C must subscribe
+    `doc-work-scope:<connection org>:type:<type>` instead.**
+- `doc:run_draft_updated {documentId, draftId, status, revision, runId?}` goes on `doc-work:<documentId>`.
+- The durable `document.work.updated {documentId, organizationId?, revision, fields, updatedBy, status?,
+  scopeId?}` goes through the outbox. Live, it reached the drainer about 0.5 s after the PATCH.
+
+**Auth.** Writes (PATCH, PUT, dispatch, cancel) go through the `document:edit` policy: the `crdt-documents` row's
+`createdBy` or `editors`, or the lifecycle owner when there is no row. A scoped grant that the document-policy
+middleware already checked for `edit` is honoured. Reads need the document to exist and the org to match. This is
+the same bar as comments; viewers read.
+
+**Two replicas.**
+- Every write is conditional and every read is strongly consistent. There is no cache and no leader.
+- Jest runs two routers, each with its own repository, over one fake table, with one shared claim store:
+  - Concurrent PATCHes on different fields both land.
+  - The same field gives 409.
+  - A concurrent double dispatch starts one run.
+  - Replica A crashing after the trigger and before step 3 leads to one run: the retry on B, by another editor,
+    replays `run-1`.
+
+**Dispatch-claim measurement (risk 8).**
+- Case 1: a dispatcher that dies holding the claim, i.e. inside the trigger. Every retry gets 409
+  `dispatch_in_progress` until the claim's `pending` lease lapses. The lease is `PENDING_TTL_SECONDS = 120`, and
+  the condition is `expiresAt < now` at second granularity. Measured live with the real `DynamoClaimStore`
+  against DynamoDB Local, a second client retrying every second: it was taken over after **121.2 s (119
+  refusals)**.
+- Case 2: a dispatcher that dies after the trigger answered. The claim is already committed, so a retry replays
+  the same runId at once.
+- Case 3: a dispatcher that dies before claiming. A retry takes the claim at once.
+- **Residual risk.** A process that dies after `createResource` started the run but before the claim commit (a
+  window of a few ms) leaves a run behind. A takeover after 120 s starts a second run. Jest documents this case.
+- **Retry copy:** "Dispatch not confirmed — Retry" shows after 60 s. Before 120 s the retry may answer "still
+  being dispatched, try again in about 2 minutes".
+
+**Live (dev-connor, `dev-org`).** Platform process restarts: 17:28:05Z (the batch) and 17:31:15Z (the WS-C
+alignment batch). No runs were in flight.
+- Estimates:
+  - `deck-revise` → `runs: 2, costUsd: null, reason: 'no-cost-recorded'`, `durationMs 4 322–205 932`. Its runs
+    record no token usage.
+  - `audit-rollup-probe` → `runs: 5, medium`.
+  - `audit-wsb-new-pipeline` → `null`, `confidence: 'none'`, `reason: 'no-completed-runs'`.
+- Work on `audit-nfr36-1790143756`:
+  - The first PATCH (status, points, priority, rank, outcome, scope `audit-wsb-scope`, two criteria, a
+    depends-on link) went to rev 1.
+  - Check `audit-c1` → rev 2. The same PATCH again → `applied: false`, still rev 2.
+  - A status edit from rev 0 → 409 `['status']`. An `ownerId` edit from rev 0 → 200, rev 3.
+  - `points: 500` → 400.
+- Run draft `audit-wsb-draft-1790184708` on `audit-rollup-probe`:
+  - PUT ×2 → 201 then 200 `replayed`, both rev 1.
+  - Two concurrent dispatches → one 200 (`fc95c675`) and one 409 `dispatch_in_progress`. A third dispatch →
+    200 `replayed`, the same runId.
+  - The pipeline shows exactly one run at 17:31:48.
+  - The scope list shows `activeRun {runId: fc95c675…, status: 'completed'}`.
+- Raw gateway socket (`ws://127.0.0.1:18080`, `service: 'doc-work'` subscribe for the document and
+  `audit-wsb-scope`): the PATCH answered at 1 571 ms. `doc:work_updated` arrived on both channels at
+  1 573–1 574 ms.
+
+**Open items.**
+1. WS-C gateway: subscribe type scopes on the org-qualified channel (above).
+2. `generate: true` on PUT: store the generator's `triggerPayload` on the draft, and resolve the definition as
+   its creator at dispatch.
+3. Close the few-ms duplicate-run window with a `runDraftId` lookup before a takeover. The run row carries
+   `triggerPayload.runDraftId`, but the run table has no index on it.
+4. The work-graph `task` projection from `document.work.updated` stays deferred (deck agent owns `work-graph/**`).
+5. Run drafts do not yet record composer `deck-revise-run` or `/doc` runs (risk 4).
