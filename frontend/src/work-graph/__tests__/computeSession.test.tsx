@@ -51,47 +51,73 @@ describe('compute capability session', () => {
     await waitFor(() => expect(client.useComputeSession).toHaveBeenCalledWith(target, 'control-terminal'));
   });
 
+  // The two polling tests drive the poll interval with fake timers. With a real
+  // 10ms interval, a loaded runner can fire the second (rejecting) poll before
+  // React commits the first `active` render; both updates then batch into one
+  // commit and the capability never appears, so `findByText` times out.
   it('polls server authorization and fails closed after revocation without exposing errors', async () => {
-    const client = api('observe-terminal');
-    vi.mocked(client.getComputeSession)
-      .mockResolvedValueOnce(session('observe-terminal'))
-      .mockRejectedValue(new Error('private source owner response'));
-    const view = render(
-      <ComputeCapabilitySessionView
-        api={client}
-        target={target}
-        onClose={vi.fn()}
-        pollIntervalMs={10}
-      />,
-    );
+    vi.useFakeTimers();
+    try {
+      const client = api('observe-terminal');
+      vi.mocked(client.getComputeSession)
+        .mockResolvedValueOnce(session('observe-terminal'))
+        .mockRejectedValue(new Error('private source owner response'));
+      const view = render(
+        <ComputeCapabilitySessionView
+          api={client}
+          target={target}
+          onClose={vi.fn()}
+          pollIntervalMs={10}
+        />,
+      );
 
-    expect(await screen.findByText('observe-terminal')).toBeInTheDocument();
-    expect(await screen.findByText('This session expired, was revoked, or is no longer available.')).toBeInTheDocument();
-    expect(screen.queryByText(/private source owner/)).not.toBeInTheDocument();
+      // Flush the initial (resolved) poll without letting the interval fire.
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(screen.getByText('observe-terminal')).toBeInTheDocument();
+      expect(client.getComputeSession).toHaveBeenCalledTimes(1);
 
-    view.unmount();
-    await waitFor(() => expect(client.closeComputeSession).toHaveBeenCalledWith(target));
+      // One interval tick: the revoked poll rejects and the view fails closed.
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(client.getComputeSession).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('This session expired, was revoked, or is no longer available.')).toBeInTheDocument();
+      expect(screen.queryByText('observe-terminal')).not.toBeInTheDocument();
+      expect(screen.queryByText(/private source owner/)).not.toBeInTheDocument();
+
+      view.unmount();
+      expect(client.closeComputeSession).toHaveBeenCalledWith(target);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not restore access when a stale poll resolves after a revocation response', async () => {
-    const client = api('observe-terminal');
-    let resolveStale: ((value: ComputeCapabilitySession) => void) | undefined;
-    vi.mocked(client.getComputeSession)
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveStale = resolve; }))
-      .mockRejectedValue(new Error('revoked'));
-    const view = render(
-      <ComputeCapabilitySessionView
-        api={client}
-        target={target}
-        onClose={vi.fn()}
-        pollIntervalMs={10}
-      />,
-    );
+    vi.useFakeTimers();
+    try {
+      const client = api('observe-terminal');
+      let resolveStale: ((value: ComputeCapabilitySession) => void) | undefined;
+      vi.mocked(client.getComputeSession)
+        .mockImplementationOnce(() => new Promise((resolve) => { resolveStale = resolve; }))
+        .mockRejectedValue(new Error('revoked'));
+      const view = render(
+        <ComputeCapabilitySessionView
+          api={client}
+          target={target}
+          onClose={vi.fn()}
+          pollIntervalMs={10}
+        />,
+      );
 
-    expect(await screen.findByText('This session expired, was revoked, or is no longer available.')).toBeInTheDocument();
-    await act(async () => { resolveStale?.(session('observe-terminal')); });
-    expect(screen.queryByText('observe-terminal')).not.toBeInTheDocument();
-    view.unmount();
+      // The first poll is still pending; one interval tick issues the revoking poll.
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      expect(client.getComputeSession).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('This session expired, was revoked, or is no longer available.')).toBeInTheDocument();
+
+      await act(async () => { resolveStale?.(session('observe-terminal')); });
+      expect(screen.queryByText('observe-terminal')).not.toBeInTheDocument();
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('closes the server session before the explicit Close callback', async () => {
