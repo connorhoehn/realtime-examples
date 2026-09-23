@@ -142,9 +142,15 @@ Use it only between steps 2 and 3 on a draft that has no document yet; never to 
 ## Saving as an editable presentation
 
 - Preferred (listed in the explorer, opens in `PresentationEditor`): the UI's
-  New document → Presentation → From a transcript / From a project document.
+  New document → Shape: Presentation → From a transcript / From a project document.
   It runs steps 1 → create row → 3 as `v1` (`useCreatePresentation.ts`). Name
-  audit/test decks with the `audit-` prefix and report the id.
+  audit/test decks with the `audit-` prefix and report the id. Test ids (ui-components
+  ≥ 2.38x, the dialog is "Create New Document" with Shape cards): `new-document-btn`,
+  `doc-shape-presentation` (not `type-option-presentation` any more), `presentation-from`
+  (select: `document` | `transcript`), `presentation-source` (select), `new-doc-title`,
+  `new-doc-submit`; the editor URL lands in ≈ 9 s. A headless Playwright tab as `?as=frank`
+  is the way to do it as the owner — the REST save below stores the revision but the row
+  is not in the Documents list, so `revise-run` answers 403 `forbidden` for everyone.
 - REST only: step 3 on a document id the gateway already created. On an id it
   did not, the revision is stored but the row is not in the Documents list.
 - Edits: open `/documents/<id>` and ask the composer (it starts a `deck-revise` run; the run saves the

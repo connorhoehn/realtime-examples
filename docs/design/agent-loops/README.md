@@ -1618,6 +1618,51 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     audience); membership changes have no signal yet (chat membership is written by the gateway's
     `DdbChatMembershipStore` through realtime-modules) and ride the 60 s safety pass; NFR rows #105–#107.
 
+81. Deck loop pass, 2026-09-23 ~15:05–15:40 UTC (hourly; resumed after the previous agent died on an API limit;
+    headless Playwright as frank, never the user's Chrome; shots 1640×960 both themes in the session scratchpad
+    `shots-r81/`). **(1) Post-outage fixture bug, fixed:** platform `cc7bfcf` — `liftSlideSubtitles` spread the
+    parsed deck and kept a `"subtitle": ""` the model had put on the deck itself, the validator refused it
+    ("deck.subtitle: must be a non-empty string when present") and the reader got the *offline* fixture deck for a
+    draft the model had actually written (twice in a row after the outage). A blank deck subtitle now reads as a
+    missing one (+1 test, 89 in the four deck suites); the running pod carries it (`grep deckRest` in the pod's
+    `src` and `dist`), and `POST /api/deck/fixture` from the release plan answers `source: model`, 5 slides, a real
+    subtitle, no warnings, in 8.8 s. **(2) The library's own run page now gates a refusal** (open from item 80):
+    ui-components `ad9150fe` (2.383.1) — `PipelineRunReplayPage` and `StepThread` render no Retry / Resume for a run
+    or step whose category is `Refused` / retryability `terminal` / message carries `<step> <code>: ` (absent, not
+    disabled), a `Refused (<code>):` banner/section with the message verbatim and the `refused-not-retryable` chip;
+    `runRefusal` / `stepRefusal` / `refusalCodeOf` / `refusalNotRetryableReason` / `REFUSAL_CODES` are exported so
+    hosts gate the same way; `usePendingApprovals` logs the URL it actually fetched (`/api/pipelines/approvals
+    answered 500` / `answered nothing (request failed)`) instead of the observability dashboard URL it never
+    called. Tests: runRefusal 19, StepThread refused 4, approvals log 2, run page refused 5; pipelines suite 1099.
+    Built from a detached worktree (the lib's main checkout is another agent's); **not pinned here yet** — the
+    composer-strip agent owns the host pin; `ad9150fe2217a3dbcae7178c76f31e8a3278a7c6` is ready for the next pin,
+    at which point the host's own `runRefusal.ts` can go. **(3) Regression walk, all green:** fixture → preview (6
+    SVGs, the Sources slide appended, one honest warning) → saved through the UI's redesigned dialog (Shape:
+    Presentation → From a project document → Release plan; `doc-shape-presentation`, the old
+    `type-option-presentation` is gone) as `audit-po-1790176511` = `7fce1fd0-ccff-493d-99e3-53768dad76a0`, v1 in
+    8.8 s → `POST /api/deck/revise-run` slide `rollback-plan` "make this slide's title one word shorter" → run
+    `4a2f176c` completed in 4.3 s, v2 from v1, check card "Title: 2 → 1 word · Counted in the instruction: 'one word
+    shorter'", write card "v2 written · from v1 · 1 slide changed of 5 · Rollback (slide 4)" + fact chip, header
+    Completed, no Retry/Resume, Re-run only ✅ → editor byline "Owned by Frank Davis · Titled “Release plan” · Saved
+    as v2" → Present: the `presentation-presenting` overlay takes focus, "Slide 1 of 4", → advances, slide 4 reads
+    "Rollback" ✅ → v2 `.pptx` 200 (80,777 B, 5 slide XMLs) and all five v2 slide SVGs 200 (fetch only) → Frank's
+    Active Now accessible list, newest first: "Presentation edit · make this slide's title one word shorter · run ·
+    completed" with "Save the new revision → Check the edit" derived-from ✅. `audit-e2e-1790150600` (`beeca980`):
+    no deck-revise run at all between 14:40 and 15:05Z (the last is `cf2341d8` 14:28:39Z, completed; nothing
+    interrupted or duplicated for this deck — the three `audit-nf…` rows sharing `startedAt 12:57:14.322Z`, one
+    `interrupted`, one whose `completedAt` 04:30Z precedes its start, are the NFR agent's synthetic rows); all 36
+    referenced slide SVGs across v1–v9 and the newest `.pptx` (v9, 74,374 B, 4 slide XMLs) answer 200. **Two
+    things a future pass should know:** (a) the first `revise-run` on the new deck answered 403 `forbidden` with
+    `userId: dev-connor, role: stranger` in the platform log — my token file in the *shared* scratchpad had been
+    overwritten by another agent's connor token between two calls; not a bug, but name token files per pass. (b)
+    The Details panel reads "5 slides" (the revision's `slideCount`, Sources slide included) while the editor's
+    pager says "Slide 1 of 4" (spec slides) — same deck, two counts; cosmetic, noted. Also seen: a transient
+    `sidebarSurfaceFor is not defined` pageerror during one dark-theme load (another agent's in-flight
+    `sidebarPreference.ts` edit under HMR; gone on the next load) and, at ~15:30Z, the gateway's Tilt resource
+    fell to `updateStatus: error` and `:18080` stopped answering mid-pass — the image build fails on another
+    agent's in-flight edit (`src/work-graph/subscriptionService.ts(761,88)`: `'access-restored'` is not in the
+    `gap | replay-unavailable | source-unavailable | scope-changed` union), so `tilt trigger port-gateway` cannot
+    help until that compiles; which is why the node-pane screenshot stops at the accessible list.
 80. Deck loop pass, 2026-09-23 ~13:50–14:35 UTC (hourly; my own Chrome tab as frank, the deck's owner, on
     `audit-e2e-1790150600` / `beeca980`; Playwright shots 1640×960 both themes). **(1) A refusal is terminal, not
     "UnknownError" with a Retry button** (open from item 78). Platform `9a1a491`: `classifyPipelineError` reads the
