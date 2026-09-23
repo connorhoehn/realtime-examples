@@ -385,8 +385,8 @@ export function PipelinesComposerDock({
                 sections={insertSections}
               />
             ),
-          toolbar="compact"
           } : {})}
+          toolbar="compact"
           submitLabel={{ agent: PIPELINE_SUBMIT_LABELS[action], chat: PIPELINE_SUBMIT_LABELS[action], terminal: PIPELINE_SUBMIT_LABELS[action] }}
           submitLead={(
             <DropdownMenu
