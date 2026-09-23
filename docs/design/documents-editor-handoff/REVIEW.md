@@ -1241,3 +1241,37 @@ on night 12.8:1, caret the same; tabs, kbd, hints, `/ commands` all ≥ 6.5:1.
 (4) Clicking into the DM composer opened the reactions picker in both my live tab and headless —
 pre-existing, not touched. (5) The red "server could not be reached" banner showed on the page doc
 in headless runs only (transient platform restart), never in the live tab.
+
+## Visual audit (2026-09-23)
+
+The coordinator and every loop pass can now see the UI instead of reading about it.
+`scripts/dev/visual-audit.mjs` drives `frontend/`'s Playwright (its own headless Chromium,
+never the user's Chrome) across the surfaces this handoff touches, in `data-theme` light and
+dark at 1640×960 and 1280×720, and writes every shot plus one contact sheet and a PASS/FAIL
+report with numbers. `/visual-audit` (`.claude/commands/visual-audit.md`) is the slash
+command that runs it and says how to read it.
+
+**Run.** `node scripts/dev/visual-audit.mjs --out <session scratchpad> [--run <name>]
+[--surfaces a,b] [--themes light] [--viewports 1640x960]` from the repo root; :18080, :13001
+and :15174 must answer 200. Output: `<out>/visual-audit/<run>/<surface>-<theme>-<w>x<h>[-focused].png`,
+`contact-sheet.png`, `report.md` (FAIL list first), `report.json` (raw rects, fonts, colours).
+A full pass is ~2 minutes. It never sends, runs or saves anything: the only clicks are into the
+composer (for the focused shot), the DM mode tab (Agent mode) and the first Active Now node.
+
+**Surfaces.** documents list · page editor (the "Audit Renderers" doc, found in the list, first
+page doc otherwise) · presentation editor `beeca980-…` (connor; when connor only gets the reading
+view it opens as frank and says so in `prepared`) · the first Diagram doc · DM `dev-frank` in Chat
+and in Agent mode · frank's Active Now split view with the first node selected · the Social
+Activity pane · the latest `deck-revise` run from platform-api.
+
+**Checks, each PASS/FAIL with the numbers.** horizontal overflow (`scrollWidth` vs
+`clientWidth`); page scroll (`scrollHeight` vs `innerHeight`; INFO on the run page); the
+Connected pill; composer edges vs the editor's status bar (page, diagram) or slide toolbar
+(presentation) within 2 px; dock inside the viewport (gap to the window bottom); any
+`overflow` ancestor cutting the dock; dock/status-bar overlap; font size and weight of the dock
+placeholder, mode label, primary button, status-bar text and toolbar select, with a FAIL when a
+dock text size differs from the status bar's; contrast of the mode label, placeholder and
+primary button measured from the screenshot's pixels (the computed-style ratio beside it — Agent
+mode paints a gradient backdrop computed styles cannot see; a disabled button is INFO); canvases
+smaller than their box; console errors minus WebSocket/fetch/429 noise. One retry per surface;
+a failed surface is recorded and the pass goes on.
