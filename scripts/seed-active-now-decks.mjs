@@ -309,10 +309,17 @@ export async function seedDecks({
   }
   console.log(`  ${fixture.spec.slides.length} slides drafted, citing ${JSON.stringify(fixture.material)}`);
 
+  // No label: the platform labels a revision with its own id. Hard-coding
+  // 'v1'/'v2' here wrote "v1 v1 v2" onto a row that already held a revision
+  // (someone's composer edit on the day's deck) — seen live 2026-09-23.
+  if (anyExisting) {
+    console.log(`  "${title}" already has ${existing.revisions.length} revision(s) without a v1/v2 pair; `
+      + 'appending after them (use --force to rebuild the pair from scratch).');
+  }
   const v1Spec = withProductTheme(fixture.spec);
-  await renderRevision(api, owner, deckId, v1Spec, 'v1');
+  await renderRevision(api, owner, deckId, v1Spec);
   const v2Spec = addReleaseReadinessSlide(v1Spec);
-  await renderRevision(api, owner, deckId, v2Spec, 'v2');
+  await renderRevision(api, owner, deckId, v2Spec);
   console.log('  v2 adds "Release readiness", a real bar chart.');
 
   const summary = await api(owner, `/api/documents/${deckId}/revisions`);
