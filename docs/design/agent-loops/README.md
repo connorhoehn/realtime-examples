@@ -820,6 +820,31 @@ chat composer ──/agent …──▶ POST /api/chat/commands/agent/run   (pla
     the same value controlled; the standalone route carries it unprefixed as `max=<n>`; an unusable value reads as
     the default rather than refusing the link. Console clean (`error|fail`: none); `npm run typecheck` and 603
     tests across `src/chat`, `src/work-graph`, `src/components/social` and `src/pages` green, 10 of them new.
+52. Deck-path audit (standing loop, 2026-09-22 ~20:00, all four steps green after fixes). (1) Run view: run
+    `4ff03bd4` replay as frank — the `deck:s4` row shows the deck card (718 px slide img, `Slide 1 of 4` → `2 of 4`,
+    v1 / 4 slides / 70 KB chips), Open presentation → `/documents/fc5006ee-…`, Download .pptx 200 (71,924 bytes,
+    `Create-presentation-deck-v1.pptx`, intercepted, nothing saved). Active Now Sprint review pane as frank: real slide
+    1 of 8, pager, revision chips v1–v4 + "v5 · Generating", Open presentation → `?revision=v2&anchor=release-risks`.
+    Finding fixed: the card said the displaced-document line twice (host line + the handler's notice) — `7cafa234`
+    drops the repeat. (2) Skill: nothing discoverable existed for agents; `.claude/skills/deck-preview/SKILL.md`
+    (`7cafa234`, force-added like `commands/`) documents fixture → preview → save with seed ids, dev auth and the
+    labelling rules. `POST /api/chat/commands/deck/run` was verified by curl only after reading that `/deck` is
+    `postCard:false` and a preview returns from `start` (nothing posted): `--from recording:<id> Frank Davis · Sep 22,
+    08:30 AM --preview` → `deck-preview`, `persisted:false`, 6 slides, colon title intact. It exposed a platform defect:
+    transcript material was titled with the wire lobby id, so `dm:dev-connor:dev-frank` was a slide title, the deck
+    subtitle and the citation — platform `f100e61` names it from participants ("Call with Connor Hoehn & Frank
+    Davis"), plus a `runChatCommand` regression for the picker path asserting no channel post (38 jest tests green;
+    verified live after the reload). The model path was falling back on stale creds; `tilt trigger
+    claude-creds-extract` restored `source:'model'`. (3) Presentation type as connor: New document → Presentation →
+    From a transcript created **`audit-deck-2355` (`6cdfcbaf-95f6-4205-933a-b0a98f497ea1`, safe to delete)** with 5
+    real slides (drafted before the platform fix, so its v1 still carries the lobby id); subtitle edit → Save as v2
+    201 → slide SVGs 200 → Download .pptx 200 (`audit-deck-2355-v2.pptx`) → presentation view shows the edit, ←/→
+    pages. Editor is `PresentationEditor` with every prop wired, no bare controls. Finding fixed: 18 of 19
+    presentations showed an empty icon slot in the Documents list (icon is per-process gateway state; platform rows
+    never had one) — `7cafa234` defaults it from the type; live 19/19 📊, "v2 · 6 slides" chip present. Open: the
+    sources picker lists the deck itself as a candidate source; `?as=` drops from the URL after create (identity
+    held by the session); the preview card cache is keyed by requester, so two concurrent previews by one person
+    could swap cards. `npm run typecheck` clean; 1,088 frontend tests green.
 50. ~~Pane live check at 10:20 (loop ccdd649b)~~ — closed 10:50: after the platform fixes and an idempotent
     re-seed, the check shows all four panes (artifact, meeting transcript, agent, Cloud terminal), the agent pane's
     chip and body agree, `PROBLEMS []`. The three stale run cards keep their already-stored uuid-prefixed text (old
