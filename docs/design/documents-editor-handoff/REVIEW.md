@@ -585,3 +585,98 @@ WS4 reports one); pause (501, §3.7); Details lineage for pages ("Built from" ex
 | Activity | gateway activity service | the app's single `activity:broadcast` subscription | In-memory feed; a reload starts empty (NFR #31) |
 | Shell tab, workbench tab, reported task | URL `?tab=` / per-tab store | none (local) | Per tab by design; the task a *deck* shows is shared through the relay, not the store |
 | Column open/folded | `localStorage` | — | Per viewer convenience |
+
+---
+
+## Composer edits run as pipelines (2026-09-22)
+
+**Rule:** every composer action that changes a document is a real pipeline run, and the pipeline — not
+the browser — writes the change. The browser starts the run, watches it, and then reads the revision the
+run wrote. It never applies a model's answer to its own state and saves it.
+
+Status: contract first (this section), platform implementation in `platform-api` (SHAs in "As built"
+below). WS4 switches `useDeckAgent.ts` / `useDocumentTask.ts` / `PresentationComposerDock.tsx` to it.
+
+### Start — `POST /api/deck/revise-run`
+
+```ts
+// request
+{
+  documentId: string;          // required; a presentation. [A-Za-z0-9][A-Za-z0-9_-]{0,63}
+  instruction: string;         // required, ≤ 2000 chars
+  slideId?: string;            // slide scope; absent = whole deck
+  target?: { field, index? };  // field scope, same rules as /api/deck/revise (validateReviseTarget)
+  sources?: Array<{ kind: 'document'|'transcript'|'recording'; id: string }>;
+  requestId?: string;          // idempotency key; SEND ONE. [A-Za-z0-9][A-Za-z0-9_-]{0,63}
+  baseRevisionId?: string|null;// the revision the editor is showing (null = none yet)
+  spec?: DeckSpec;             // the editor's UNSAVED spec, if it has local edits; ≤ 512 KB
+}
+// 202
+{ runId, pipelineId: 'deck-revise', documentId, requestId, replay: boolean,
+  channels: { document: 'pipeline:run:deck-revise:<documentId>', run: 'pipeline:run:<runId>' } }
+```
+
+- Answers immediately; nothing about the edit is in the response.
+- **Idempotent by `requestId`** (per user + document, 24 h, shared across replicas through Redis): a
+  retried POST with the same `requestId` answers the same `runId` with `replay: true` and starts nothing.
+  A retry that arrives while the first POST is still starting the run waits up to 5 s for its `runId`.
+- 400 = bad input (same messages as `/revise`); 404 = no such presentation; 503 = pipeline engine down.
+- Without `spec`, the run edits the document's newest saved revision. With `spec`, it edits that spec and
+  writes on top of `baseRevisionId` (so send `baseRevisionId` whenever you send `spec`).
+
+### The run — pipeline `deck-revise` (a `document-edit` shaped pipeline)
+
+`trigger → load ("Read the deck") → revise ("Write the edit") → write ("Save the new revision")`
+
+- `load` (`deck:revise-load`): reads the presentation row; the input spec is `spec` or the head revision's
+  spec; checks `baseRevisionId` is still the head; validates `slideId`/`target` against that spec.
+- `revise` (`deck:revise`): `reviseDeck()` — reads the sources, asks the model, validates. Same grounding
+  and refusal rules as `/revise` (no offline edit; an invalid answer fails the run with the reason).
+- `write` (`deck:revise-write`): renders the .pptx + slide SVGs and appends a revision **conditioned on the
+  base** (`expectedHead`, commit `0c32d20`). An answer that changes nothing writes nothing.
+- Inspect: `GET /api/pipelines/deck-revise/runs/<runId>` (steps, outputs, status). The run shows in
+  Active Now / the work graph like any other run (steps projected, the presentation declared as its artifact).
+
+**Conflict rule (409 on a stale base).** A *slide- or field-scoped* edit rebases: if the revision that landed
+in the meantime has the edited slide (or, for `target.field:'subtitle'`, the subtitle) exactly as the base
+had it, the edit is re-applied to the new head and saved on top of it (up to 3 times; `rebasedOnto` says
+so). Otherwise — and always for a *deck-scoped* edit — the run fails with `code:'revision-conflict'`
+and writes nothing; the person re-asks on the new head. Nobody's save is ever overwritten.
+
+**Retries.** Model step: 2 attempts (only transient errors retry). Write step: 3 attempts, transient only.
+The write is idempotent: the revision records `producedBy: { runId, requestId }`, and a write step that
+finds its `requestId` already in the row returns that revision instead of writing another.
+
+### Events — how the editor learns the outcome
+
+On **`pipeline:run:deck-revise:<documentId>`** (unchanged channel; `useDeckReviseStatus` already listens):
+
+| `eventType` | `payload` adds |
+|---|---|
+| `pipeline.deck.revise.started` | `phase:'started'` |
+| `pipeline.deck.revise.phase` | `phase: 'reading-sources' → 'asking-model' → 'checking' → 'saving'` |
+| `pipeline.deck.revise.completed` | `changedSlideIds`, `revisionId` (null when nothing changed), `rebasedOnto?` |
+| `pipeline.deck.revise.failed` | `status` (400/404/409/502/503/500), `code?` (`revision-conflict`), `reason` |
+
+Every payload now also carries **`pipelineRunId`** (the real run id) besides the existing
+`{runId:'deck-revise:<documentId>', documentId, requestId, userId, scope, slideId?, target?, occurredAt}`.
+Still ids only — no instruction, summary or slide text on the wire.
+
+On **`pipeline:run:<runId>`**: the engine's own step/run frames (`pipeline.step.started|completed|failed`,
+`pipeline.run.completed|failed`), as for every run.
+
+**After `completed`:** read `GET /api/documents/<documentId>/revisions` (or the run's `write` step output:
+`revisionId`, `summary`, `warnings`, `changedSlideIds`) and load the new head. It becomes the editor's
+new `baseRevisionId`. The summary line and warnings come from the run output, not the event.
+
+### `POST /api/deck/revise` (the old path)
+
+Kept for back-compat and marked **internal**: it still returns an edited spec without saving (a preview),
+and answers with `Deprecation: true` + `Link: </api/deck/revise-run>; rel="successor-version"`. Composer
+edits must not use it.
+
+### Page editor and Excalidraw
+
+`document-edit` is the shared shape (`load → propose → write`, one step kind each, conflict + idempotency
+rules as above); `deck-revise` is its first instance. The page editor and Excalidraw register their own
+three kinds later — deferred.
