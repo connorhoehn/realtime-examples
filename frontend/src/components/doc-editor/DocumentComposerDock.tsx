@@ -89,7 +89,7 @@ import {
 import { requestAgentEdit, useAgentRunStatus, type AgentRunStatus } from '../../hooks/useAgentRunStatus';
 import type { DocumentTaskReport } from './editorShellBinding';
 import { usePipelineCatalog, useRunDraft } from '@connorhoehn/realtime-modules/client';
-import { BranchIcon } from '@connorhoehn/ui-components';
+import { ChevronIcon } from '@connorhoehn/ui-components';
 import type { RichChatComposerHandle, RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import {
   WORKFLOW_TRIGGER,
@@ -530,9 +530,10 @@ export function DocumentComposerDock({
           // the document it edits as a chip at the row's end, and the plain
           // themed surface — the console sky only while a run is in progress.
           modeControl="menu"
-          // The strip is the Folders mockup's set (ui-components 2.385.7):
-          // B, I, code, link, list, quote, attach, then Workflow ▾ and
-          // `/ commands`; the rest under `?`.
+          // The strip is the Folders mockup's set (ui-components 2.386.0):
+          // B, I, code, link, list, quote, attach, then Workflow ⌄ and
+          // `/ commands`; no `?` or `⋯` — the folded marks, page actions and
+          // keys are under `Agent ⌄`.
           toolbar="editor"
           backdropTone={busy ? 'auto' : 'none'}
           references={contextChip ? [{ id: documentId, label: referenceLabel || documentTitle || `Untitled ${noun}` }] : []}
@@ -542,7 +543,10 @@ export function DocumentComposerDock({
             onRemoveReference: () => setContextChip(false),
             toolbarExtras: (
               <DropdownMenu
-                trigger={<span className="inline-flex items-center gap-1 text-xs font-medium"><BranchIcon size={12} />Workflow ▾</span>}
+                // The mockup's control: a bordered 36px button, "Workflow ⌄",
+                // the strip's 15px type (ui-components 2.386.0 sizes the rest).
+                trigger={<span className="inline-flex items-center gap-2">Workflow<ChevronIcon size={14} aria-hidden="true" /></span>}
+                triggerClassName="h-9 px-3 text-[15px] font-medium text-text-primary"
                 triggerLabel="Workflow"
                 triggerTestId="page-composer-workflow"
                 align="start"
@@ -564,8 +568,8 @@ export function DocumentComposerDock({
           submitLabel={workflowInDraft ? 'Prepare run' : { ...EDITOR_SUBMIT_LABELS, agent: 'Send' }}
           commands={commands}
           allowAttachments={allowAttachments}
-          // Page actions stay one press away, in the ⋯ before Send (the
-          // mockup's strip ends in Send alone).
+          // Page actions sit under `Agent ⌄` after the modes (2.386.0): the
+          // mockup's strip ends in Send alone.
           {...(actionSections.length > 0 ? { moreActions: actionSections, moreActionsLabel: 'Page actions' } : {})}
           data-testid="page-composer"
         />

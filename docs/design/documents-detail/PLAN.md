@@ -1186,3 +1186,25 @@ Seed already had the mockup's rows and Sources links — no seed change. Dark an
 scrolls, as before). Left: the page's top margin is 48px (mockup ≈ 32px) — it equals pageFlow's
 `DOC_CONTENT_TOP`, so shrinking it is a pagination change, not a style tweak; the Sources line is body
 size (mockup ≈ 14px). **Zoom is not reachable until lane B renders `zoomControl` in the ⋯ overflow.**
+
+### Lane D — composer card (delta 7)
+
+Gated in ui-components on `modeControl="menu"` + `toolbar="editor"` (the "docked" editor card), so the
+chat column, Pipelines and deck composers keep their layouts (screenshotted, unchanged).
+
+- Header: `✦ Agent ⌄` (new `SparkleIcon`, `ChevronIcon`), `⌥2` as a tinted chip, the context chip in a
+  boxed `md` size (`ComposerReferences size="md"`).
+- Input line: the picked `/workflow <pipeline>` chip sits INLINE at the start of the instruction line
+  (`${testId}-input-line`, chip `data-command-chip="inline"`); the command's own editor line stays hidden.
+  15px type (`.uic-composer-docked-input`).
+- Strip: 36px controls with icon glyphs (`CodeIcon`, new `ListIcon`), divider, bordered `Workflow ⌄`
+  (host trigger, `DocumentComposerDock`), `/ commands` at 15px, a 36px Send with an arrow. No `?` or `⋯`:
+  the folded marks (strikethrough, numbered list), page actions ("Make a deck") and keys are under
+  `Agent ⌄` after the modes. Send reads "Prepare run" with a workflow (b3b72956 behaviour kept).
+- Card: 1px edge, `primary/25` (in use `/35`) instead of a 2px ring; rounded-lg.
+
+*As built:* ui-components 2.386.0 `15196d60`, 2.386.2 `409af2b9`, 2.386.4 `47e7d9cc`, 2.386.6
+`6ae0b49a`. Checked light/dark 1672×941 and 1280×720 with a workflow draft typed (never sent).
+**Left:** the attach clip is not shown in Agent mode — files only go to the conversation in Chat mode
+(the dock's no-dead-affordance rule), so the mockup's clip appears only in Chat. Send's colour is the
+theme's primary token (lighter than the mockup's blue) — a token change, not this lane's.
