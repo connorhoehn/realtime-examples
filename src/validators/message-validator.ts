@@ -64,7 +64,7 @@ export class MessageValidator {
         // ever showed its first HTTP snapshot. When the flag is off the
         // service is not registered and the dispatcher answers
         // SERVICE_NOT_AVAILABLE, which is the honest reply.
-        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'pipeline', 'call', 'room', 'subscribe', 'notification', 'fileupload', 'work-graph'];
+        this.allowedServices = ['chat', 'presence', 'cursor', 'reaction', 'social', 'activity', 'crdt', 'document-events', 'doc-work', 'pipeline', 'call', 'room', 'subscribe', 'notification', 'fileupload', 'work-graph'];
 
         // hub#1491 — contract-aware rejection. Services that ARE declared in
         // the client contract (event-catalog bundles + realtime-modules

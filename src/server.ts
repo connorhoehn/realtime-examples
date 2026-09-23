@@ -171,6 +171,7 @@ import {
 import { RoomService, RedisRoomStateStore } from './realtime-fanout/room';
 import { NotificationService, isNotifyRoute, handleNotifyRoute } from './realtime-fanout/notification';
 import { SubscribeService } from './realtime-fanout/subscribe-service';
+import { DocWorkService } from './realtime-fanout/doc-work-service';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
@@ -1863,6 +1864,16 @@ class DistributedWebSocketServer {
         });
         this.services.set('document-events', docEventsService);
         this.logger.info('✅ Document events service initialized');
+
+        // Documents four-pane (PLAN §2.4): `doc-work:<id>` / `doc-work-scope:<scope>`
+        // id-only signals from platform-api. Subscribing needs read access to the
+        // document (the CRDT channels' rule); fan-out rides subscribeToChannel.
+        this.services.set('doc-work', new DocWorkService({
+            messageRouter: this.messageRouter,
+            logger: this.logger,
+            metricsCollector: this.metricsCollector,
+        }));
+        this.logger.info('✅ Doc-work signal service initialized');
 
         if (process.env.ACTIVE_NOW_WORK_GRAPH_ENABLED === 'true') {
             const secret = (process.env.WORK_GRAPH_CURSOR_SECRET || process.env.SERVICE_AUTH_SECRET || '').trim();

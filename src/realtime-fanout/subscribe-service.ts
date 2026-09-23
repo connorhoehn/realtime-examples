@@ -56,6 +56,7 @@
 // `shutdown`/`dispose` pair.
 
 import { enforceChannelPermission } from './authz-interceptor';
+import { isDocWorkChannel } from './doc-work-service';
 import { ErrorCodes } from '../utils/error-codes';
 
 /** Narrow MessageRouter surface this service depends on. */
@@ -163,6 +164,17 @@ export class SubscribeService {
     }
 
     private async handleSubscribe(clientId: string, channel: string): Promise<void> {
+        // Layer 0 — `doc-work:*` / `doc-work-scope:*` need read access to the
+        // document, which only the doc-work service checks; this path checks
+        // the org alone, so it refuses them.
+        if (isDocWorkChannel(channel)) {
+            this.sendError(
+                clientId,
+                'doc-work channels are subscribed through the doc-work service, which checks document access',
+                ErrorCodes.AUTHZ_CHANNEL_DENIED,
+            );
+            return;
+        }
         // Layer 1 — interceptor authz (userContext + checkChannelPermission).
         // On denial it already sent the AUTHZ_CHANNEL_DENIED error frame and
         // returns false → no ack, early return.
