@@ -162,10 +162,12 @@ export function PresentationEditorPage({
   const pickerSources = useMemo(
     () => {
       const seen = new Set<string>();
+      // The deck never cites itself, even if an old revision recorded it.
       return [...revisionSourceOptions(active), ...sources]
-        .filter((option) => !seen.has(option.documentId) && seen.add(option.documentId));
+        .filter((option) => option.documentId !== documentId
+          && !seen.has(option.documentId) && seen.add(option.documentId));
     },
-    [active, sources],
+    [active, sources, documentId],
   );
 
   if (!spec) {

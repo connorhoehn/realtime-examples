@@ -35,7 +35,7 @@ import { CollapsedIconStrip } from './CollapsedIconStrip';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
-import { useCreatePresentation } from './doc-editor/useCreatePresentation';
+import { presentationOpenPath, useCreatePresentation } from './doc-editor/useCreatePresentation';
 import ShortcutsHelp from './shared/ShortcutsHelp';
 import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { ErrorBoundary } from './ErrorBoundary';
@@ -295,7 +295,7 @@ function AppLayoutInner({
     idToken,
     personId: userId,
     createDocument,
-    onOpen: (doc) => navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`),
+    onOpen: (doc) => navigate(presentationOpenPath(doc.id, location.search)),
     notify: (message, tone) => toast(message, { type: tone === 'error' ? 'error' : 'info' }),
   });
 

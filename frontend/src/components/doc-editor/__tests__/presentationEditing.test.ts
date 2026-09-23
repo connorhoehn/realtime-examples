@@ -9,7 +9,7 @@
  */
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { newestEditableRevision, revisionSourceOptions } from '../PresentationEditorPage';
-import { blankDeckSpec, createPresentationFrom, createPresentationRow, fixtureFrom } from '../useCreatePresentation';
+import { blankDeckSpec, createPresentationFrom, createPresentationRow, fixtureFrom, presentationOpenPath, presentationSourceCandidates } from '../useCreatePresentation';
 import type { PresentationRevisionView } from '../presentationDocument';
 
 afterEach(() => vi.restoreAllMocks());
@@ -177,5 +177,47 @@ describe('createPresentationFrom', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(create.mock.calls[0]![0]).toMatchObject({ title: 'Q4 plan' });
     expect(opened).toEqual(['new-1']);
+  });
+});
+
+describe('presentationSourceCandidates', () => {
+  const doc = (id: string, title: string, type: string, updatedAt: string) =>
+    ({ id, title, type, updatedAt, createdAt: updatedAt, createdBy: 'dev-connor' }) as unknown as Parameters<typeof presentationSourceCandidates>[0][number];
+
+  it('never offers the deck being edited, nor any other presentation', () => {
+    const documents = [
+      doc('deck-1', 'Sprint review deck', 'presentation', '2026-09-22T10:00:00Z'),
+      doc('deck-2', 'Another deck', 'presentation', '2026-09-22T09:00:00Z'),
+      doc('plan', 'Release plan', 'custom', '2026-09-22T08:00:00Z'),
+    ];
+    const out = presentationSourceCandidates(documents, [{ id: 'rec-1', title: 'Call with Frank' }], '', 'deck-1');
+    expect(out.map((o) => o.documentId)).toEqual(['plan', 'rec-1']);
+    expect(out.map((o) => o.kind)).toEqual(['document', 'transcript']);
+  });
+
+  it('filters decks out before the cap, so real candidates still fill it', () => {
+    const decks = Array.from({ length: 10 }, (_, i) => doc(`deck-${i}`, `Deck ${i}`, 'presentation', `2026-09-22T1${i % 10}:00:00Z`));
+    const out = presentationSourceCandidates([...decks, doc('plan', 'Release plan', 'custom', '2026-09-01T00:00:00Z')], [], '', 'deck-0');
+    expect(out.map((o) => o.documentId)).toEqual(['plan']);
+  });
+
+  it('matches the query against documents and recordings alike', () => {
+    const out = presentationSourceCandidates(
+      [doc('plan', 'Release plan', 'custom', '2026-09-22T08:00:00Z'), doc('notes', 'Notes', 'custom', '2026-09-22T08:00:00Z')],
+      [{ id: 'rec-1', title: 'Release call' }, { id: 'rec-2', title: 'Standup' }],
+      'release',
+    );
+    expect(out.map((o) => o.documentId)).toEqual(['plan', 'rec-1']);
+  });
+});
+
+describe('presentationOpenPath', () => {
+  it('carries the ?as= dev identity onto the new deck', () => {
+    expect(presentationOpenPath('abc', '?as=connor')).toBe('/documents/abc?type=presentation&as=connor');
+  });
+
+  it('adds nothing when the tab has no ?as=, and drops unrelated params', () => {
+    expect(presentationOpenPath('a b', '?new=1')).toBe('/documents/a%20b?type=presentation');
+    expect(presentationOpenPath('abc')).toBe('/documents/abc?type=presentation');
   });
 });

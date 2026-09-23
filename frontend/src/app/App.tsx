@@ -4,7 +4,7 @@ import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 import { useRef, useState, useCallback, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
 import { Stack, Breadcrumbs, Button, LoadingState, ErrorState, ToastProvider, useToast } from '@connorhoehn/ui-components';
-import { Routes, Route, Navigate, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { Routes, Route, Navigate, useLocation, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
@@ -25,9 +25,8 @@ import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
-import { searchDocuments } from '../chat/commands/deps';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
-import { useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
+import { presentationOpenPath, presentationSourceCandidates, useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
 import { useInboxItems } from '../hooks/useInboxItems';
 import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
@@ -927,6 +926,7 @@ function DocumentListRoute(props: {
   idToken: string | null;
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { toast } = useToast();
   const { documents, presence: docPresence, createDocument, deleteDocument } = useDocuments({
     sendMessage: props.sendMessage,
@@ -958,7 +958,7 @@ function DocumentListRoute(props: {
     idToken: props.idToken,
     personId: props.userId,
     createDocument,
-    onOpen: (doc) => navigate(`/documents/${encodeURIComponent(doc.id)}?type=presentation`),
+    onOpen: (doc) => navigate(presentationOpenPath(doc.id, location.search)),
     notify: (message, tone) => toast(message, { type: tone === 'error' ? 'error' : 'info' }),
   });
 
@@ -1121,23 +1121,8 @@ function DocumentEditorRoute(props: {
   // this search never asked the recordings endpoint at all.
   const deckRecordings = useDeckRecordings(idToken, true, props.personId);
   const searchPresentationSources = useCallback(
-    (query: string) => {
-      const needle = query.trim().toLowerCase();
-      const documentSources = searchDocuments(documents, query).map((doc) => ({
-        documentId: doc.id,
-        title: doc.title || 'Untitled',
-        kind: 'document' as const,
-      }));
-      const recordingSources = deckRecordings
-        .filter((r) => !needle || r.title.toLowerCase().includes(needle))
-        .map((r) => ({
-          documentId: r.id,
-          title: r.title,
-          kind: 'transcript' as const,
-        }));
-      return [...documentSources, ...recordingSources];
-    },
-    [documents, deckRecordings],
+    (query: string) => presentationSourceCandidates(documents, deckRecordings, query, documentId),
+    [documents, deckRecordings, documentId],
   );
 
   if (!documentId) return <Navigate to="/documents" replace />;

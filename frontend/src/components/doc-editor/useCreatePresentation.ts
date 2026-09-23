@@ -28,7 +28,7 @@
 // model wrote, and the person about to present it should know which they have.
 
 import { useCallback } from 'react';
-import type { DeckSpec, NewDocumentModalProps } from '@connorhoehn/ui-components/doc-editor';
+import type { DeckSpec, NewDocumentModalProps, PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import type { CreateDocumentMeta, DocumentInfo } from '../../hooks/useDocuments';
 import { fetchDeckFixture, saveDeckRevision } from './deckApi';
 
@@ -46,6 +46,51 @@ export const PRESENTATION_ICON = '📊';
 
 /** The document type a deck is filed as. Matches the platform's own word. */
 export const PRESENTATION_TYPE = 'presentation';
+
+/**
+ * What a deck may cite, for the editor's source picker.
+ *
+ * Sources are what `POST /api/deck/fixture` drafts FROM: a document's body
+ * text or a recording's transcript. A presentation has neither — it is a
+ * `DeckSpec` with no CRDT body, so the fixture reads it as empty — and the
+ * deck being edited citing itself is circular. So presentations (this one
+ * included, and whatever its row says) are left out here, before the cap,
+ * so eight real candidates still come back when decks crowd the top of the list.
+ */
+export function presentationSourceCandidates(
+  documents: readonly DocumentInfo[],
+  recordings: ReadonlyArray<{ id: string; title: string }>,
+  query: string,
+  currentDocumentId?: string,
+  limit = 8,
+): PresentationSourceOption[] {
+  const needle = query.trim().toLowerCase();
+  const documentSources = [...documents]
+    .filter((doc) => doc.id !== currentDocumentId && doc.type !== PRESENTATION_TYPE)
+    .filter((doc) => !needle || (doc.title ?? '').toLowerCase().includes(needle))
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+    .slice(0, limit)
+    .map((doc) => ({ documentId: doc.id, title: doc.title || 'Untitled', kind: 'document' as const }));
+  const recordingSources = recordings
+    .filter((r) => r.id !== currentDocumentId && (!needle || r.title.toLowerCase().includes(needle)))
+    .map((r) => ({ documentId: r.id, title: r.title, kind: 'transcript' as const }));
+  return [...documentSources, ...recordingSources];
+}
+
+/**
+ * Where a just-created presentation opens.
+ *
+ * Carries the tab's `?as=` dev-identity override the way work-graph
+ * drilldowns and run cards do (`workGraphDrilldownPath`, `asIdentitySuffix`):
+ * identity is per-tab sessionStorage, so the session survives without it, but
+ * the URL is what a reload, a copied link or a new tab reads.
+ */
+export function presentationOpenPath(documentId: string, currentSearch = ''): string {
+  const params = new URLSearchParams({ type: PRESENTATION_TYPE });
+  const as = new URLSearchParams(currentSearch).get('as');
+  if (as) params.set('as', as);
+  return `/documents/${encodeURIComponent(documentId)}?${params.toString()}`;
+}
 
 export interface CreatePresentationDeps {
   idToken: string | null;
