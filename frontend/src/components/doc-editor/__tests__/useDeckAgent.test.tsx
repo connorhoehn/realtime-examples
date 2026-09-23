@@ -221,7 +221,8 @@ describe('useDeckAgent — refusals', () => {
 
   it('no terminal event (a reconnect lost it): one read of the run settles it at the deadline', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { result, written } = renderAgent({ timeoutMs: 30_000 });
+    // The deadline path on its own (the silence watchdog is the next test).
+    const { result, written } = renderAgent({ timeoutMs: 30_000, silenceMs: 60_000 });
     let p!: Promise<unknown>;
     act(() => { p = result.current.agent.revise('x', { kind: 'slide', slideId: 'decisions' }); });
     await waitFor(() => expect(result.current.agent.pending?.runId).toBe('run-1'));
@@ -230,6 +231,24 @@ describe('useDeckAgent — refusals', () => {
     const reads = fetchMock.mock.calls.slice(before).filter(([url]) => String(url).includes('/api/pipelines/deck-revise/runs/run-1'));
     expect(reads).toHaveLength(1);
     expect(written).toEqual(['v5']);
+  });
+
+  it('frames lost mid-run (a gateway rollout): a quiet stretch reads the run once and settles it long before the deadline', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { result, socket, written } = renderAgent({ timeoutMs: 120_000, silenceMs: 15_000 });
+    let p!: Promise<unknown>;
+    act(() => { p = result.current.agent.revise('x', { kind: 'slide', slideId: 'decisions' }); });
+    await waitFor(() => expect(result.current.agent.pending?.runId).toBe('run-1'));
+    socket.emit('phase', { requestId: 'req-1', scope: 'slide', slideId: 'decisions', phase: 'asking-model' });
+    const before = fetchMock.mock.calls.length;
+    // An event re-arms the watchdog: 10 s of quiet after it reads nothing.
+    await act(async () => { vi.advanceTimersByTime(10_000); });
+    const runReads = () => fetchMock.mock.calls.slice(before).filter(([url]) => String(url).includes('/api/pipelines/deck-revise/runs/run-1'));
+    expect(runReads()).toHaveLength(0);
+    await act(async () => { vi.advanceTimersByTime(5_500); await p; });
+    expect(runReads()).toHaveLength(1);
+    expect(written).toEqual(['v5']);
+    expect(result.current.agent.pending).toBeNull();
   });
 
   it('a run still going at the deadline says so and points at the run', async () => {

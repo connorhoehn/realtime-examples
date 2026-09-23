@@ -180,6 +180,8 @@ export interface UseDeckAgentOptions {
   revisions?: readonly DeckAgentRevisionRef[];
   /** How long to follow a run's events before reading it once to settle it. Default 120 s. */
   timeoutMs?: number;
+  /** Quiet stretch before the run is read once (lost frames). Default DECK_AGENT_SILENCE_MS. */
+  silenceMs?: number;
   /** Passed through to `useDeckReviseStatus` (tests inject a fake socket). */
   status?: UseDeckReviseStatusOptions;
   /** Clock and id source, for tests. */
@@ -215,6 +217,14 @@ export interface UseDeckAgentResult {
 
 /** Past the run's worst case: two model attempts (45 s each) plus the render and write. */
 export const DECK_AGENT_TIMEOUT_MS = 120_000;
+/**
+ * How long a run in flight may go without a phase event before the tab reads
+ * it once. Phases arrive every few seconds; a silence this long means the
+ * frames were lost (a gateway rollout or replica switch — live 2026-09-23 the
+ * strip sat on "Checking the edit" for two minutes after the run had finished
+ * in 13 s). Re-armed by every event, so a healthy run never reads early.
+ */
+export const DECK_AGENT_SILENCE_MS = 15_000;
 
 /** Placeholder ids never collide with a real slide id (those are `SLIDE_ID_PATTERN`, no colon). */
 export const PLACEHOLDER_SLIDE_PREFIX = 'generating:';
@@ -291,6 +301,7 @@ type Settled = { phase: 'completed'; activity?: DeckReviseActivity; read?: DeckR
 export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
   const { documentId, idToken, spec, baseRevisionId } = opts;
   const timeoutMs = opts.timeoutMs ?? DECK_AGENT_TIMEOUT_MS;
+  const silenceMs = opts.silenceMs ?? DECK_AGENT_SILENCE_MS;
   const status = useDeckReviseStatus(documentId, opts.status ?? {});
 
   const [pending, setPending] = useState<DeckAgentPending | null>(null);
@@ -322,6 +333,26 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     if (!current || !watched || watched.requestId !== current.requestId) return;
     if (watched.phase === 'completed' || watched.phase === 'failed') current.resolve({ phase: watched.phase, activity: watched });
   }, [watched]);
+
+  // Silence watchdog (see DECK_AGENT_SILENCE_MS): one read after each quiet
+  // stretch, settling the run if the server says it is over. Not a poll — any
+  // event re-arms it, and a read that finds the run still going re-arms once.
+  const pendingRunId = pending?.runId;
+  const [silenceTick, setSilenceTick] = useState(0);
+  useEffect(() => {
+    const current = inFlight.current;
+    if (!pendingRunId || !current || !idToken) return;
+    const timer = setTimeout(() => {
+      void fetchDeckReviseRun(pendingRunId, idToken).then((read) => {
+        if (inFlight.current !== current) return;
+        const s = read?.status;
+        if (s === 'completed' || s === 'succeeded') current.resolve({ phase: 'completed', read });
+        else if (s === 'failed' || s === 'cancelled') current.resolve({ phase: 'failed', read });
+        else setSilenceTick((n) => n + 1);
+      }, () => { if (inFlight.current === current) setSilenceTick((n) => n + 1); });
+    }, silenceMs);
+    return () => clearTimeout(timer);
+  }, [pendingRunId, watched, silenceTick, silenceMs, idToken]);
 
   useEffect(() => () => {
     const current = inFlight.current;
@@ -382,7 +413,9 @@ export function useDeckAgent(opts: UseDeckAgentOptions): UseDeckAgentResult {
     }
     // The run's own read: the summary for a completed run, the outcome for one
     // whose terminal event never arrived. Once, not polled.
-    const read = await fetchDeckReviseRun(runId, idToken).catch(() => null);
+    const read = settled.phase !== 'timeout' && settled.read
+      ? settled.read
+      : await fetchDeckReviseRun(runId, idToken).catch(() => null);
     if (settled.phase === 'timeout') {
       const s = read?.status;
       settled = s === 'completed' || s === 'succeeded' ? { phase: 'completed', read }
