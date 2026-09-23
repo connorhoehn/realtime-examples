@@ -713,10 +713,21 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   };
   const [columnState, setColumnStateRaw] = useState<ContextColumnState>(() => readColumnState(columnPref));
   const columnPrefRef = useRef(columnPref);
+  // "View details" from the list asks for the column AND navigates to the
+  // file; the navigation switches the remembered state to the document one,
+  // which must not fold what was just asked to open. An ask made in the last
+  // moment before the switch wins over the memory (and is remembered).
+  const openAskedAt = useRef(0);
   useEffect(() => {
     if (columnPrefRef.current === columnPref) return;
     columnPrefRef.current = columnPref;
-    setColumnStateRaw(readColumnState(columnPref));
+    const remembered = readColumnState(columnPref);
+    if (remembered === 'collapsed' && Date.now() - openAskedAt.current < 1_500) {
+      try { window.localStorage.setItem(columnPref, 'open'); } catch { /* remembered next time, or not */ }
+      setColumnStateRaw('open');
+    } else {
+      setColumnStateRaw(remembered);
+    }
   }, [columnPref]);
   const setColumnState = useCallback((next: ContextColumnState | ((prev: ContextColumnState) => ContextColumnState)) => {
     setColumnStateRaw((prev) => {
@@ -754,6 +765,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     return () => setPagePanels((prev) => prev.filter((p) => p.id !== panel.id));
   }, []);
   const openColumn = useCallback((panelId?: string) => {
+    openAskedAt.current = Date.now();
     if (panelId) setActivePanelId(panelId);
     setColumnState((prev) => (prev === 'collapsed' ? 'open' : prev));
   }, [setActivePanelId, setColumnState]);
