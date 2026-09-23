@@ -114,6 +114,7 @@ import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainPr
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
+import { WorkbenchStoreContext, createWorkbenchStore } from '../editorShellBinding';
 
 /** Ids the Views tree uses. Prefixed so a document id can never collide. */
 const VIEW_ALL = 'view:all';
@@ -395,6 +396,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
   // The context it returns is forwarded to the Outlet verbatim, or the editor's
   // dock controls would read `undefined` through the new nesting.
   const chrome = useFullBleedRoute();
+  // The workbench's tab and the agent task a page reports — an external store
+  // so a page reporting on every render never re-renders the route above it.
+  const [workbenchStore] = useState(() => createWorkbenchStore());
 
   const documentId = selectedDocumentId(location.pathname, params);
   // The Notices row IS the inbox on its notices lane, so the URL that lane
@@ -797,9 +801,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents }
         className="document-explorer"
         data-testid="document-explorer-frame"
       >
-        <DocumentAsideContext.Provider value={asideApi}>
-          <Outlet context={chrome} />
-        </DocumentAsideContext.Provider>
+        <WorkbenchStoreContext.Provider value={workbenchStore}>
+          <DocumentAsideContext.Provider value={asideApi}>
+            <Outlet context={chrome} />
+          </DocumentAsideContext.Provider>
+        </WorkbenchStoreContext.Provider>
       </ExplorerLayout>
     </ViewportFillRegion>
   );

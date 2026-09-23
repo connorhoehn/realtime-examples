@@ -1,0 +1,390 @@
+// frontend/src/components/doc-editor/editorShellBinding.ts
+//
+// The contract between the Documents route (WS1) and the two editor surfaces
+// that render inside the library `EditorShell`: the page editor (WS2,
+// `DocumentEditorPage`) and the presentation editor (WS3,
+// `PresentationDocumentPage` / `PresentationEditorPage`).
+//
+// ## Who owns what
+//
+// The ROUTE (`DocumentEditorRoute` in app/App.tsx) knows things neither page
+// should re-derive: where the file sits (breadcrumbs), what it is called and
+// how to rename it, what kind of file it is, who is in it, which shell tab the
+// URL names. It publishes them here as `binding.shell`.
+//
+// The PAGE owns its surface and the slots only it can fill — the toolbar, the
+// floating composer dock, head actions, the save state, a status pill — and
+// what each non-Editor tab shows. Adopting the shell is therefore:
+//
+//   const binding = useEditorShellBinding();
+//   ...
+//   <EditorShell
+//     {...binding?.shell}          // crumbs, title, rename, kind, people, tabs
+//     title={binding?.shell.title ?? fallbackTitle}
+//     saveState={saveState}
+//     statusPill={<StatusPill … />}
+//     headActions={…}
+//     toolbar={binding?.activeTab === 'editor' ? <DocumentToolbar … /> : undefined}
+//     footer={binding?.activeTab === 'editor' ? <FloatingComposerDock … /> : undefined}
+//   >
+//     {binding?.activeTab === 'versions' ? <VersionHistoryPanel … /> : surface}
+//   </EditorShell>
+//
+// A page rendered outside the route (a test, an embed) gets `null` and keeps
+// its own chrome.
+//
+// ## The workbench
+//
+// The right-hand `Workbench` is NOT inside `EditorShell`: it lives in the
+// explorer's `ContextColumn`, one level up, so it survives switching between a
+// page and a deck (§3.6 of REVIEW.md — no second right rail). The page talks to
+// it through two calls on the binding:
+//
+//   openWorkbench('details')      open the column on the workbench, on a tab
+//   reportTask(task | null)       the agent task this tab is running on the
+//                                 file (WS4's `useDocumentTask`), shown as the
+//                                 workbench's task card
+//
+// Both go through a tiny external store the explorer owns, NOT React state on
+// the route: a page reporting its task on every render must not re-render the
+// route that renders the page (that is a loop), and the workbench sits in a
+// different subtree anyway.
+//
+// A deck's revise progress does NOT need `reportTask`: the workbench already
+// listens to `pipeline:run:deck-revise:<id>` itself (`useDeckReviseStatus`),
+// which also shows another tab's or another person's revise. `reportTask`
+// wins when both exist, because this tab knows the instruction.
+
+import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
+import { useNavigate, useSearchParams } from 'react-router';
+import { DEFAULT_EDITOR_SHELL_TABS, type EditorShellProps } from '@connorhoehn/ui-components/doc-editor';
+import type { AgentTaskStatus, BreadcrumbItem, FileKind, PresenceUser } from '@connorhoehn/ui-components';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
+import { useOptionalIdentity } from '../../contexts/IdentityContext';
+import { useCarryDevIdentity } from '../../utils/devIdentityLink';
+import { useDocumentAsideOptional } from './explorer/documentAside';
+import type { DocumentInfo } from './DocumentListPage';
+
+// ---------------------------------------------------------------------------
+// Tabs
+// ---------------------------------------------------------------------------
+
+/** The shell's tabs, in the URL as `?tab=`. Absent means `editor`. */
+export type EditorShellTabId = 'editor' | 'comments' | 'versions' | 'history';
+export const EDITOR_SHELL_TAB_IDS: readonly EditorShellTabId[] = ['editor', 'comments', 'versions', 'history'];
+
+export function parseEditorShellTab(value: string | null | undefined): EditorShellTabId {
+  return EDITOR_SHELL_TAB_IDS.includes(value as EditorShellTabId) ? (value as EditorShellTabId) : 'editor';
+}
+
+/** The workbench's tabs. */
+export type WorkbenchTabId = 'comments' | 'activity' | 'details';
+
+/** The `ContextColumn` panel id the workbench is registered under. */
+export const WORKBENCH_PANEL_ID = 'workbench';
+
+// ---------------------------------------------------------------------------
+// File kind
+// ---------------------------------------------------------------------------
+
+/**
+ * What a document record IS, as the explorer, the shell and the workbench
+ * draw it. One `documents` table with a `type` field; only `presentation` is a
+ * different surface (a DeckSpec, not a CRDT page). Every other type — "Bug
+ * Report", "Retrospective", untyped — is a page.
+ */
+export function fileKindOf(type: string | null | undefined): FileKind {
+  return type === 'presentation' ? 'presentation' : 'page';
+}
+
+// ---------------------------------------------------------------------------
+// Agent task (WS4 fills this in)
+// ---------------------------------------------------------------------------
+
+export interface DocumentTaskReport {
+  /** "Tighten the bullets on slide 2". */
+  title: string;
+  status: AgentTaskStatus;
+  /** What it is doing now — "Writing the edit". Phase only; no invented percentage. */
+  phase?: string;
+  /** A REAL percentage when the run reports one (steps done / total). */
+  percent?: number;
+  /** ms since epoch. The workbench formats "Started 2m ago". */
+  startedAt?: number;
+  description?: string;
+  /** Stops the run. Omit when it cannot be stopped — no dead button is drawn. */
+  onStop?: () => void;
+  /** Where "Open run" goes. Omit for none. */
+  runHref?: string;
+}
+
+// ---------------------------------------------------------------------------
+// The workbench store (owned by DocumentExplorer)
+// ---------------------------------------------------------------------------
+
+/** A reported task as the workbench stores it: the handler is kept aside, see `stop`. */
+export type StoredDocumentTask = Omit<DocumentTaskReport, 'onStop'> & { canStop: boolean };
+
+export interface WorkbenchState {
+  tab: WorkbenchTabId;
+  /** documentId → the task a page reported for it. */
+  tasks: Readonly<Record<string, StoredDocumentTask>>;
+}
+
+export interface WorkbenchStore {
+  get(): WorkbenchState;
+  subscribe(listener: () => void): () => void;
+  setTab(tab: WorkbenchTabId): void;
+  reportTask(documentId: string, task: DocumentTaskReport | null): void;
+  /** Calls the NEWEST `onStop` the page reported — never a stale closure. */
+  stop(documentId: string): void;
+}
+
+export function createWorkbenchStore(initialTab: WorkbenchTabId = 'details'): WorkbenchStore {
+  let state: WorkbenchState = { tab: initialTab, tasks: {} };
+  const listeners = new Set<() => void>();
+  // Handlers change identity on every render of the page that reports them;
+  // keeping them out of the snapshot is what lets `sameTask` skip a no-op
+  // report without holding on to an old closure.
+  const stopHandlers = new Map<string, () => void>();
+  const set = (next: WorkbenchState) => {
+    if (next === state) return;
+    state = next;
+    listeners.forEach((listener) => listener());
+  };
+  return {
+    get: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    setTab(tab) {
+      if (state.tab !== tab) set({ ...state, tab });
+    },
+    reportTask(documentId, task) {
+      const current = state.tasks[documentId];
+      if (!task) {
+        stopHandlers.delete(documentId);
+        if (!current) return;
+        const { [documentId]: _gone, ...rest } = state.tasks;
+        set({ ...state, tasks: rest });
+        return;
+      }
+      const { onStop, ...rest } = task;
+      if (onStop) stopHandlers.set(documentId, onStop);
+      else stopHandlers.delete(documentId);
+      const stored: StoredDocumentTask = { ...rest, canStop: !!onStop };
+      if (current && sameTask(current, stored)) return;
+      set({ ...state, tasks: { ...state.tasks, [documentId]: stored } });
+    },
+    stop(documentId) {
+      stopHandlers.get(documentId)?.();
+    },
+  };
+}
+
+/** Field-wise equality, so a page may report on every render without churn. */
+function sameTask(a: StoredDocumentTask, b: StoredDocumentTask): boolean {
+  return a.title === b.title && a.status === b.status && a.phase === b.phase && a.percent === b.percent
+    && a.startedAt === b.startedAt && a.description === b.description && a.runHref === b.runHref
+    && a.canStop === b.canStop;
+}
+
+export const WorkbenchStoreContext = createContext<WorkbenchStore | null>(null);
+
+const EMPTY_STATE: WorkbenchState = { tab: 'details', tasks: {} };
+const noopSubscribe = () => () => {};
+
+/** The workbench state, re-rendering on change. A default when there is no store. */
+export function useWorkbenchState(store: WorkbenchStore | null): WorkbenchState {
+  return useSyncExternalStore(
+    store ? store.subscribe : noopSubscribe,
+    store ? store.get : () => EMPTY_STATE,
+    store ? store.get : () => EMPTY_STATE,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// The binding
+// ---------------------------------------------------------------------------
+
+/** What the route fills in on `EditorShell`. Spread it, then add the page's slots. */
+export type EditorShellSharedProps = Pick<
+  EditorShellProps,
+  'breadcrumbs' | 'title' | 'onTitleChange' | 'titleLabel' | 'kind' | 'participants' | 'meta' | 'tabs' | 'activeTab' | 'onTabChange' | 'label'
+>;
+
+export interface EditorShellBinding {
+  documentId: string;
+  kind: FileKind;
+  /** The record's `type` ("presentation", "Bug Report", …). */
+  documentType?: string;
+  /** Spread onto `<EditorShell>`. `onTitleChange` is present only when a rename can be sent. */
+  shell: EditorShellSharedProps;
+  /** The shell tab the URL names. */
+  activeTab: EditorShellTabId;
+  /** Writes `?tab=` (replace, not push — a tab is not a place to go Back to). */
+  setActiveTab: (tab: EditorShellTabId) => void;
+  /** Opens the right-hand column on the workbench, optionally on a tab. */
+  openWorkbench: (tab?: WorkbenchTabId) => void;
+  /** This tab's agent task on the file, or null when it ends. See `DocumentTaskReport`. */
+  reportTask: (task: DocumentTaskReport | null) => void;
+}
+
+export const EditorShellBindingContext = createContext<EditorShellBinding | null>(null);
+
+/** Null outside the Documents route — the page then keeps its own chrome. */
+export function useEditorShellBinding(): EditorShellBinding | null {
+  return useContext(EditorShellBindingContext);
+}
+
+// ---------------------------------------------------------------------------
+// Building it (the route's half)
+// ---------------------------------------------------------------------------
+
+/** The folder a record is filed under in the explorer — its type, or "Untyped". */
+export function folderLabelOf(doc: Pick<DocumentInfo, 'type'> | undefined): string | null {
+  if (!doc) return null;
+  return doc.type?.trim() || 'Untyped';
+}
+
+/**
+ * The trail above the title: All documents / <type folder> / <ancestors…>.
+ * The title itself is the shell's heading, so it is not repeated as the last
+ * crumb. Ancestors are resolved from the same list the explorer draws, so the
+ * trail and the tree cannot disagree; a cycle (a stale pair) stops the walk.
+ */
+export function documentBreadcrumbs(
+  documents: readonly DocumentInfo[],
+  documentId: string,
+  link: (path: string) => BreadcrumbItem,
+): BreadcrumbItem[] {
+  const byId = new Map(documents.map((d) => [d.id, d]));
+  const doc = byId.get(documentId);
+  const crumbs: BreadcrumbItem[] = [{ ...link('/documents'), label: 'All documents' }];
+  const folder = folderLabelOf(doc);
+  if (folder) crumbs.push({ label: folder });
+  const ancestors: DocumentInfo[] = [];
+  const seen = new Set<string>([documentId]);
+  let cursor = doc?.parentId ? byId.get(doc.parentId) : undefined;
+  while (cursor && !seen.has(cursor.id)) {
+    seen.add(cursor.id);
+    ancestors.unshift(cursor);
+    cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+  }
+  for (const a of ancestors) {
+    const q = a.type ? `?type=${encodeURIComponent(a.type)}` : '';
+    crumbs.push({ ...link(`/documents/${encodeURIComponent(a.id)}${q}`), label: a.title || 'Untitled' });
+  }
+  return crumbs;
+}
+
+/**
+ * The binding `DocumentEditorRoute` provides. Everything comes from state the
+ * app already holds live — the documents list and presence on the gateway's
+ * `crdt` service, the tab in the URL — so it adds no request of its own.
+ */
+export function useDocumentEditorShellBinding(
+  documentId: string | undefined,
+  documentType: string | undefined,
+  /** The stable person id (`cognitoSub`) — `createdBy` holds it. */
+  personId: string,
+): EditorShellBinding | null {
+  const domain = useDocumentsDomainOptional();
+  const aside = useDocumentAsideOptional();
+  const store = useContext(WorkbenchStoreContext);
+  const identity = useOptionalIdentity();
+  const navigate = useNavigate();
+  const withIdentity = useCarryDevIdentity();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseEditorShellTab(searchParams.get('tab'));
+
+  const documents = domain?.documents;
+  const presence = documentId ? domain?.presence[documentId] : undefined;
+  const updateDocumentMeta = domain?.updateDocumentMeta;
+  const listed = documentId ? documents?.find((d) => d.id === documentId) : undefined;
+  const kind = fileKindOf(documentType ?? listed?.type);
+
+  const setActiveTab = useCallback((tab: EditorShellTabId) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (tab === 'editor') next.delete('tab');
+      else next.set('tab', tab);
+      return next;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const link = useCallback((path: string): BreadcrumbItem => {
+    const href = withIdentity(path);
+    return {
+      label: '',
+      href,
+      onClick: (event) => { event.preventDefault(); navigate(href); },
+    };
+  }, [navigate, withIdentity]);
+
+  const breadcrumbs = useMemo(
+    () => (documentId && documents ? documentBreadcrumbs(documents, documentId, link) : undefined),
+    [documents, documentId, link],
+  );
+
+  const participants = useMemo<PresenceUser[] | undefined>(() => {
+    if (!presence) return undefined;
+    const others = new Map(presence
+      .filter((user) => user.userId && user.userId !== identity?.userId)
+      .map((user) => [user.userId, user]));
+    return [...others.values()].map((user) => ({
+      id: user.userId,
+      name: user.displayName,
+      color: user.color,
+      ...(user.idle !== undefined ? { idle: user.idle } : {}),
+      ...(user.avatarUrl ? { avatarUrl: user.avatarUrl } : {}),
+    }));
+  }, [presence, identity?.userId]);
+
+  // Rename is the gateway's `updateDocumentMeta` (title is on its allowlist and
+  // the change is broadcast to every node). Offered only for a record the
+  // viewer can see in the list, and for a deck only to its owner — the same
+  // rule the deck's Save follows.
+  const canRename = !!listed && !!updateDocumentMeta && (kind !== 'presentation' || listed.createdBy === personId);
+  const onTitleChange = useMemo(() => {
+    if (!canRename || !documentId || !updateDocumentMeta) return undefined;
+    return (title: string) => {
+      const next = title.trim();
+      if (next && next !== listed?.title) updateDocumentMeta(documentId, { title: next });
+    };
+  }, [canRename, documentId, updateDocumentMeta, listed?.title]);
+
+  // `createdByName` rides the same `documentList` frame but is not on the
+  // domain's type (it is a per-process wire sidecar, null after a restart).
+  const owner = (listed as { createdByName?: string | null } | undefined)?.createdByName?.trim();
+
+  return useMemo<EditorShellBinding | null>(() => {
+    if (!documentId) return null;
+    return {
+      documentId,
+      kind,
+      ...(documentType ?? listed?.type ? { documentType: documentType ?? listed?.type } : {}),
+      shell: {
+        title: listed?.title ?? '',
+        kind,
+        titleLabel: kind === 'presentation' ? 'Presentation name' : 'Page name',
+        label: kind === 'presentation' ? 'Presentation editor' : 'Page editor',
+        tabs: DEFAULT_EDITOR_SHELL_TABS,
+        activeTab,
+        onTabChange: (id: string) => setActiveTab(parseEditorShellTab(id)),
+        ...(breadcrumbs ? { breadcrumbs } : {}),
+        ...(participants && participants.length > 0 ? { participants } : {}),
+        ...(owner ? { meta: `Owned by ${owner}` } : {}),
+        ...(onTitleChange ? { onTitleChange } : {}),
+      },
+      activeTab,
+      setActiveTab,
+      openWorkbench: (tab) => {
+        if (tab) store?.setTab(tab);
+        aside?.open(WORKBENCH_PANEL_ID);
+      },
+      reportTask: (task) => store?.reportTask(documentId, task),
+    };
+  }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside]);
+}

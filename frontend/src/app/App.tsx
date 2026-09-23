@@ -32,6 +32,7 @@ import { carryDevIdentity, useCarryDevIdentity, useNavigateWithIdentity } from '
 import { useInboxItems } from '../hooks/useInboxItems';
 import { useRooms } from '../hooks/useRooms';
 import { DocumentExplorer } from '../components/doc-editor/explorer/DocumentExplorer';
+import { EditorShellBindingContext, useDocumentEditorShellBinding } from '../components/doc-editor/editorShellBinding';
 import { LVSProvider } from '@connorhoehn/lvs-react';
 import { ThemeProvider } from '../contexts/ThemeContext';
 import { MediaEffectsProvider } from '../contexts/MediaEffectsContext';
@@ -1136,6 +1137,11 @@ function DocumentEditorRoute(props: {
     [documents, deckRecordings, documentId],
   );
 
+  // What both editors put on the library `EditorShell`: crumbs, title and
+  // rename, kind, who is here, the `?tab=` the URL names, and the calls that
+  // reach the workbench beside them. See editorShellBinding.ts.
+  const shellBinding = useDocumentEditorShellBinding(documentId, documentType, props.personId);
+
   if (!documentId) return <Navigate to="/documents" replace />;
 
   // A presentation is a `DeckSpec`, not a CRDT document: there is nothing to
@@ -1145,6 +1151,7 @@ function DocumentEditorRoute(props: {
   // view for everyone else.
   if (documentType === 'presentation') {
     return (
+      <EditorShellBindingContext.Provider value={shellBinding}>
       <div className="flex min-h-0 flex-1 flex-col">
         <PresentationDocumentPage
           documentId={documentId}
@@ -1154,10 +1161,12 @@ function DocumentEditorRoute(props: {
           className="min-h-0 flex-1"
         />
       </div>
+      </EditorShellBindingContext.Provider>
     );
   }
 
   return (
+    <EditorShellBindingContext.Provider value={shellBinding}>
     <div className="min-h-0 flex-1">
       <DocumentEditorPage
         documentId={documentId}
@@ -1174,5 +1183,6 @@ function DocumentEditorRoute(props: {
         onUndockVideo={() => setDockedVideoDocId(null)}
       />
     </div>
+    </EditorShellBindingContext.Provider>
   );
 }
