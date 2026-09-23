@@ -274,6 +274,10 @@ const DM_HOOKS = {
   modeLabel: '[data-testid="rich-chat-surface-modes"] [role="tab"][aria-selected="true"], [data-testid="rich-chat-surface-mode-pill"]', send: '[data-testid="rich-chat-surface-send"]', toolbar: null, status: null,
 };
 
+const PIPELINES_HOOKS = {
+  dock: '[data-testid="pipelines-composer-dock"]', composer: '[data-testid="pipelines-composer"]', input: '[data-testid="pipelines-composer-input"]',
+  modeLabel: '[data-testid="pipelines-composer-modes"] [role="tab"][aria-selected="true"], [data-testid="pipelines-composer-mode-pill"]', send: '[data-testid="pipelines-composer-send"]', toolbar: null, status: null,
+};
 function surfaces(ctx) {
   const today = new Date().toISOString().slice(0, 10);
   return [
@@ -319,6 +323,12 @@ function surfaces(ctx) {
       },
     },
     { id: 'social-activity', url: '/social/chat?as=connor', ready: '[aria-label="Activity"], [data-testid="work-activity-header"]', hooks: {}, editor: false },
+    // The Pipelines directory (docs/design/pipelines-page): the grouped list
+    // with the seeded rollups (scripts/seed-pipelines-scenario.mjs), and the
+    // docked agent composer focused. The mockup docks the composer and scrolls
+    // the list, so `page-scroll` is judged here.
+    { id: 'pipelines-list', url: '/pipelines?as=connor', ready: '[data-testid="pipelines-list-groups"]', hooks: {}, editor: false },
+    { id: 'pipelines-composer', url: '/pipelines?as=connor', ready: '[data-testid="pipelines-list-groups"]', hooks: PIPELINES_HOOKS, editor: true, focus: PIPELINES_HOOKS.input },
     {
       id: 'pipeline-run', editor: false, hooks: {}, ready: 'main', allowPageScroll: true,
       url: async () => {

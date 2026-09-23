@@ -19,7 +19,7 @@
 // ## What a send does
 //
 // The primary button reads what the selected send option will do — "Create
-// draft →" or "Create and run →" — and the option is picked from the
+// draft" or "Create and run" (the library's send button draws the arrow) — and the option is picked from the
 // "Draft only ▾" select beside it (`submitLead`; the library's own
 // `sendOptions` caret cannot show which option is current, and §4 risk 10
 // says the planner never fires on Enter without a chosen option). `/agent`
@@ -77,8 +77,8 @@ export const PIPELINE_SEND_OPTIONS: ReadonlyArray<{ id: PipelineDraftAction; lab
 
 /** The primary button per selected option. */
 export const PIPELINE_SUBMIT_LABELS: Readonly<Record<PipelineDraftAction, string>> = {
-  draft: 'Create draft →',
-  run: 'Create and run →',
+  draft: 'Create draft',
+  run: 'Create and run',
 };
 
 export const PIPELINES_PLACEHOLDER = 'Describe a pipeline…';
@@ -385,6 +385,7 @@ export function PipelinesComposerDock({
                 sections={insertSections}
               />
             ),
+          toolbar="compact"
           } : {})}
           submitLabel={{ agent: PIPELINE_SUBMIT_LABELS[action], chat: PIPELINE_SUBMIT_LABELS[action], terminal: PIPELINE_SUBMIT_LABELS[action] }}
           submitLead={(

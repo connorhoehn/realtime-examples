@@ -643,11 +643,14 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
   // The shell only gives its content a MIN height (`min-h-[calc(100vh-var(--app-shell-chrome-h))]`),
   // so a page grows with its rows. This page is the height of the viewport
   // minus the shell's chrome instead: the list body scrolls inside and the
-  // docked composer stays the last visible row, as in the mockup.
+  // docked composer stays the last visible row, as in the mockup. The 2.5rem
+  // is the shell's content padding (`pt-4 pb-6` on `app-shell-content` at
+  // `contentPadding="md"`), which sits outside `--app-shell-chrome-h`; without
+  // it the page is 40px taller than the viewport and the window scrolls.
   return (
     <div
       data-testid="pipelines-page"
-      className="flex h-[calc(100dvh-var(--app-shell-chrome-h))] min-h-0 flex-col overflow-hidden px-4 pb-4 pt-2"
+      className="flex h-[calc(100dvh-var(--app-shell-chrome-h)-2.5rem)] min-h-0 flex-col overflow-hidden px-4 pb-4 pt-2"
     >
       <PipelinesListView
         entries={listEntries}

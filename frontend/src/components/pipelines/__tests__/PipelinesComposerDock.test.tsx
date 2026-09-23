@@ -117,13 +117,13 @@ describe('PipelinesComposerDock', () => {
     expect(h.props?.references).toEqual([expect.objectContaining({ id: 'deck-revise', label: 'Presentation edit' })]);
   });
 
-  it('"Draft only" is the default and the button reads "Create draft →"; picking "Create and run" flips the label', async () => {
+  it('"Draft only" is the default and the button reads "Create draft" (the arrow is the library icon); picking "Create and run" flips the label', async () => {
     mount();
-    expect(agentLabel()).toBe('Create draft →');
+    expect(agentLabel()).toBe('Create draft');
     expect(screen.getByTestId('pipelines-send-option').textContent).toMatch(/Draft only/);
     fireEvent.click(screen.getByTestId('pipelines-send-option'));
     fireEvent.click(await screen.findByTestId('pipelines-send-option-run'));
-    expect(agentLabel()).toBe('Create and run →');
+    expect(agentLabel()).toBe('Create and run');
     expect(screen.getByTestId('pipelines-send-option').textContent).toMatch(/Create and run/);
   });
 

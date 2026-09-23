@@ -1,5 +1,5 @@
 ---
-description: Screenshot + measure the live UI (documents list, page/presentation/diagram editors, DM chat + agent mode, Active Now split, Activity, a pipeline run) in light/dark at two viewports, then LOOK at the contact sheet. Use before trusting any "it looks fine" report.
+description: Screenshot + measure the live UI (documents list, page/presentation/diagram editors, DM chat + agent mode, Active Now split, Activity, a pipeline run, the Pipelines directory + its docked composer) in light/dark at two viewports, then LOOK at the contact sheet. Use before trusting any "it looks fine" report.
 argument-hint: "[--surfaces a,b] [--themes light] [--viewports 1640x960] [--run name]"
 ---
 
@@ -17,7 +17,7 @@ node scripts/dev/visual-audit.mjs --out <session scratchpad> [--run <name>] $ARG
 - Output lands in `<out>/visual-audit/<run>/` (`--run` defaults to a
   timestamp). Pass the session scratchpad as `--out` so nothing is written
   into the repo.
-- `--surfaces documents-list,page-editor,presentation-editor,diagram-editor,dm-chat,dm-agent,active-now-split,social-activity,pipeline-run`
+- `--surfaces documents-list,page-editor,presentation-editor,diagram-editor,dm-chat,dm-agent,active-now-split,social-activity,pipeline-run,pipelines-list,pipelines-composer`
   narrows the pass; `--themes light` / `--viewports 1640x960` cut it further.
   A full pass is ~2 minutes; the budget stops new surfaces at ~170 s.
 - If a port is dead: `tilt trigger port-gateway --port=11350` /

@@ -18,8 +18,10 @@
 //                              POST /api/pipelines/deck-revise/runs, four that
 //                              complete and one that fails deterministically.
 //   Agents & experiments       the system row "Agent loop" (`chat-agent-loop`)
-//                              with one real failed run, and the draft "ZZ
-//                              scratch live output test" (kind `experiment`).
+//                              with one real failed run — stored as a copy for
+//                              the owner when the pod has not registered it yet
+//                              (it does so on the first /agent run) — and the
+//                              draft "ZZ scratch live output test" (`experiment`).
 //   Conversations & media      the five system rows; nothing to seed.
 //
 // The runs are real: each one is executed by the platform executor and its
@@ -123,6 +125,39 @@ function zzScratchDefinition(now) {
     tags: [SEED_TAG],
     version: 1,
     status: 'draft',
+    nodes,
+    edges: chain(nodes),
+    createdAt: now,
+    updatedAt: now,
+    createdBy: OWNER,
+  };
+}
+
+/**
+ * The mockup's "Agent loop" row, stored only when the platform has not yet
+ * registered its own `chat-agent-loop` (see step 2 in `main`). Same name,
+ * description, group and route the platform's registration shows; plain
+ * transform steps stand in for the devbox loop, since the executor never runs
+ * this stored graph — the seeded run below sends its own inline definition.
+ */
+function agentLoopDefinition(now) {
+  const nodes = [
+    { id: 'trigger', type: 'trigger', position: pos(0), data: { type: 'trigger', triggerType: 'platform', label: '/agent command' } },
+    { id: 'plan', type: 'transform', position: pos(200), data: { type: 'transform', label: 'Plan', transformType: 'passthrough' } },
+    { id: 'loop', type: 'transform', position: pos(400), data: { type: 'transform', label: 'Devbox loop', transformType: 'passthrough' } },
+    { id: 'report', type: 'transform', position: pos(600), data: { type: 'transform', label: 'Report', transformType: 'passthrough' } },
+  ];
+  return {
+    id: AGENT_LOOP_ID,
+    name: 'Agent loop',
+    description: 'Run an agent on a work item',
+    workType: 'agents',
+    kind: 'agent',
+    route: ['/agent', 'Plan', 'Devbox loop', 'Report'],
+    origin: { kind: 'system' },
+    tags: [SEED_TAG],
+    version: 1,
+    status: 'published',
     nodes,
     edges: chain(nodes),
     createdAt: now,
@@ -294,13 +329,24 @@ async function main() {
   }
   report.definitions.push(ZZ_SCRATCH_ID);
 
-  // 2. "Agent loop" is a system row (platform-api registers `chat-agent-loop`
-  //    in systemPipelines.ts from its agentLoopSeed). The seed never stores a
-  //    copy: a stored row with a system id shadows the system row for that
-  //    person, and the page would show an editable copy instead.
-  const agentLoop = dir.get(AGENT_LOOP_ID);
-  if (!agentLoop) throw new Error(`${AGENT_LOOP_ID} is not in the directory; platform-api must register it as a system pipeline (WS-B)`);
-  if (!agentLoop.readOnly) console.warn(`[seed] ${AGENT_LOOP_ID} is a stored copy for ${OWNER}, not the system row; DELETE /api/pipelines/defs/${AGENT_LOOP_ID} restores the system row`);
+  // 2. "Agent loop" is a system row, but platform-api registers `chat-agent-loop`
+  //    LAZILY — inside the first `/agent` chat-command run of a pod process
+  //    (`chatCommandRegistry.ts`, see PLAN.md §5.1) — so a freshly started pod
+  //    does not list it. When the directory lacks it, the seed stores a copy
+  //    for OWNER so the mockup's row exists. The copy is a stored row: not
+  //    `readOnly`, so its "⋯" menu carries Rename/Archive/Delete, and once the
+  //    platform does register the system row this copy shadows it for OWNER.
+  //    `DELETE /api/pipelines/defs/chat-agent-loop` restores the system row.
+  let agentLoop = dir.get(AGENT_LOOP_ID);
+  if (!agentLoop) {
+    await api(`/api/pipelines/defs/${AGENT_LOOP_ID}`, agentLoopDefinition(nowIso), 'PUT');
+    console.warn(`[seed] ${AGENT_LOOP_ID} was not in the directory (platform-api registers it on the first /agent run); stored a copy for ${OWNER}`);
+    agentLoop = (await listDirectory()).get(AGENT_LOOP_ID);
+    if (!agentLoop) throw new Error(`${AGENT_LOOP_ID} is still not in the directory after PUT`);
+    report.definitions.push(AGENT_LOOP_ID);
+  } else if (!agentLoop.readOnly) {
+    console.warn(`[seed] ${AGENT_LOOP_ID} is a stored copy for ${OWNER}, not the system row; DELETE /api/pipelines/defs/${AGENT_LOOP_ID} restores the system row`);
+  }
 
   // 3. "Presentation edit": 1 of 5 failed, newest completed.
   const deck = (await listDirectory()).get(DECK_REVISE_ID);

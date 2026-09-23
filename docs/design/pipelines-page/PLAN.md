@@ -743,3 +743,34 @@ the seeds' descriptions are longer than the mockup's one-liners (platform copy).
   work against a newer ui-components than the pin).
 - `?health` accepts the old `running|ok|never` values but the popover no longer offers them; a shared link
   with one of those is read as "no run filter".
+
+## 7. WS-F findings (visual verification and seed, 2026-09-23)
+
+Seed `scripts/seed-pipelines-scenario.mjs` (`0aed7945` + this stream), spec `frontend/e2e/pipelines-visual.spec.ts`,
+audit surfaces `pipelines-list` / `pipelines-composer` in `scripts/dev/visual-audit.mjs`. How to run them and the
+element-by-element comparison with the mockup: `README.md`. What is not this stream's to fix:
+
+- **`chat-agent-loop` is a system row only after a `/agent` run.** `chatCommandRegistry.ts` registers it inside the
+  first chat-command run of a pod process (§5.1), so a restarted pod lists eleven system rows, not twelve. The seed
+  stores an owner copy when the directory lacks it — not `readOnly`, and it shadows the system row once the pod has
+  registered one (`DELETE /api/pipelines/defs/chat-agent-loop` restores it). Closes when PA seeds it statically
+  (§5.1's open item on the run label).
+- **A definition without `status` is counted but never shown.** `active-now-presentation-agent` (the Active Now
+  seed's row) comes back from `GET /defs?include=rollup` with no `status`; the default status filter hides it while
+  `count={catalog.entries.length}` counts it, so the chip reads 17 over 16 rows. Either PA's `decorateDefinition`
+  defaults `status` (draft), or the host counts the rows shown (the library's default when `count` is omitted) —
+  WS-D's e2e pins the chip to the API total, so that is a deliberate change, not a one-liner.
+- **Library (`ui-components`), noted, not changed:** the Filter popover is clipped — `PipelinesListView` renders it
+  `position: absolute` inside a toolbar row with `overflow: auto`, so it never paints (layout says visible, the
+  shot is empty, `elementFromPoint` at its centre hits a row); portal it or drop the row's overflow. Also: `PipelinesListView` has no card-frame option (the mockup's
+  border + radius around toolbar and groups); `RichChatComposer` has no `toolbar: 'none'` preset (the mockup's strip
+  is attach and "+" only — `compact` is the nearest, four controls); the send button draws its own arrow, so a label
+  must not (fixed on the host: "Create draft", not "Create draft →").
+- **Shell:** the page must subtract the shell's content padding (`pt-4 pb-6`, 2.5rem) as well as
+  `--app-shell-chrome-h` to fill the viewport without scrolling the window. A shell-provided
+  `--app-shell-content-pad` (or an `h-full` content box) would make that a library contract instead of a host constant.
+  The workspace sidebar showed the expanded panel until another stream's `sidebarSurfaceFor` change in
+  `AppLayout` (in flight during this run) gave the route the mockup's rail.
+- **Copy:** the system rows' descriptions are the platform's full sentences; the mockup has one-liners. Platform copy.
+- **Drift:** the seed back-dates once; "29m ago" reads "47m ago" eighteen minutes later. Re-running keeps what is
+  there. A `--rewind` that rewrites the rollup from a new `now` is a 20-line addition if the exact pill matters.
