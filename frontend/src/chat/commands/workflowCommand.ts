@@ -119,5 +119,9 @@ export function withWorkflowLine(html: string, choice: Pick<WorkflowChoice, 'lab
   const line = `<p>${WORKFLOW_TRIGGER} ${escapeHtml(choice.label)}</p>`;
   const body = (html || '').replace(/^<p>\s*\/workflow\b[^<]*<\/p>/i, '');
   const empty = !body || /^<p><\/p>$/.test(body);
-  return empty ? line : line + body;
+  // The command keeps a line of its own, with the instruction on the next
+  // one — the composer then hides the whole line behind the chip and puts
+  // the caret on the instruction line (an inline command with no text after
+  // it would leave the caret at the end of the hidden label).
+  return empty ? `${line}<p></p>` : line + body;
 }

@@ -90,7 +90,7 @@ import { requestAgentEdit, useAgentRunStatus, type AgentRunStatus } from '../../
 import type { DocumentTaskReport } from './editorShellBinding';
 import { usePipelineCatalog, useRunDraft } from '@connorhoehn/realtime-modules/client';
 import { BranchIcon } from '@connorhoehn/ui-components';
-import type { RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
+import type { RichChatComposerHandle, RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import {
   WORKFLOW_TRIGGER,
   parseWorkflowDraft,
@@ -431,7 +431,21 @@ export function DocumentComposerDock({
 
   // "Workflow ▾": choose the pipeline without typing — writes the same command
   // line the /workflow menu would, so the chip and the send path are one.
+  const composerRef = useRef<RichChatComposerHandle | null>(null);
+  const focusAfterPick = useRef(false);
+  // After the composer has applied the new draft (its effect runs before
+  // this one), put the caret at the end — after the hidden command line.
+  useEffect(() => {
+    if (!focusAfterPick.current) return;
+    focusAfterPick.current = false;
+    const handle = composerRef.current;
+    if (handle?.editor && !handle.editor.isDestroyed) handle.editor.commands.focus('end');
+    else handle?.focus();
+  }, [draft]);
   const pickWorkflow = useCallback((choice: WorkflowChoice) => {
+    // The chip is in; the caret goes back to the draft so the instruction can
+    // be typed straight after it (the menu otherwise keeps the focus).
+    focusAfterPick.current = true;
     setDraft((current) => ({
       html: withWorkflowLine(current?.html ?? '', choice),
       files: current?.files ?? [],
@@ -507,6 +521,7 @@ export function DocumentComposerDock({
       data-testid="page-composer-dock"
       composer={(
         <RichChatComposer
+          ref={composerRef}
           onSend={onSend}
           mode={mode}
           working={busy}

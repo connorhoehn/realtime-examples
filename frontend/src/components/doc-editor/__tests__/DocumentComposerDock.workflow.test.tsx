@@ -84,7 +84,7 @@ describe('DocumentComposerDock /workflow', () => {
     renderDock();
     fireEvent.click(screen.getByTestId('page-composer-workflow'));
     fireEvent.click(await screen.findByTestId('page-composer-workflow-presentation-deck'));
-    expect(h.props!.draft?.html).toBe('<p>/workflow presentation-deck</p>');
+    expect(h.props!.draft?.html).toBe('<p>/workflow presentation-deck</p><p></p>');
     expect(h.props!.draft?.command).toMatchObject({ trigger: '/workflow', argument: { id: 'presentation-deck' } });
     expect(h.props!.submitLabel).toBe('Prepare run');
   });
