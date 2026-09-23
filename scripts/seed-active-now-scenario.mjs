@@ -45,7 +45,7 @@
  */
 import WebSocket from 'ws';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { gzippedPageSnapshot } from './seed/pageSnapshot.mjs';
 import { SERVICE_AUTH_HEADER, signEnvelope } from '@connorhoehn/service-runtime';
 
@@ -633,7 +633,29 @@ async function main() {
   }
 
   // The agent's own name, read back by the card as "Presentation agent".
-  await putIfAbsent('pipeline-definitions', { userId: OWNER, pipelineId: R.pipeline }, {
+  //
+  // `definition` is the shape the definitions repository and the run page read
+  // (`item.definition`, with a node per step the seeded runs record). Without
+  // it the run page had no definition, titled its header by the raw id and
+  // listed every step as "unknown". The nodes are labelled for display and
+  // there is deliberately no trigger node: this is a picture of a pipeline,
+  // not one anybody should re-run by accident.
+  const presentationAgentDefinition = {
+    id: R.pipeline,
+    name: 'Presentation agent',
+    description: 'Builds the sprint review deck from the meeting transcript and the release plan.',
+    nodes: [
+      ['plan', 'Plan the edit'], ['apply', 'Apply the edit'],
+      ['Slides', 'Slides'], ['Charts', 'Charts'], ['Files', 'Files'],
+    ].map(([id, label], index) => ({
+      id,
+      type: 'mcp-tool',
+      position: { x: 240 * index, y: 0 },
+      data: { type: 'mcp-tool', label },
+    })),
+    edges: [],
+  };
+  const definitionRow = await putIfAbsent('pipeline-definitions', { userId: OWNER, pipelineId: R.pipeline }, {
     userId: OWNER,
     pipelineId: R.pipeline,
     name: 'Presentation agent',
@@ -642,30 +664,23 @@ async function main() {
     createdAt: T.meetingEnd,
     updatedAt: T.runStart,
     steps: [],
-    // The shape the definitions repository and the run page read
-    // (`item.definition`, with a node per step the seeded runs record). Without
-    // it the run page had no definition, titled its header by the raw id and
-    // listed every step as "unknown". The nodes are labelled for display and
-    // there is deliberately no trigger node: this is a picture of a pipeline,
-    // not one anybody should re-run by accident. Written only when the row is
-    // absent, so an existing seed keeps its row — the run page names such
-    // steps by their ids instead.
-    definition: {
-      id: R.pipeline,
-      name: 'Presentation agent',
-      description: 'Builds the sprint review deck from the meeting transcript and the release plan.',
-      nodes: [
-        ['plan', 'Plan the edit'], ['apply', 'Apply the edit'],
-        ['Slides', 'Slides'], ['Charts', 'Charts'], ['Files', 'Files'],
-      ].map(([id, label], index) => ({
-        id,
-        type: 'mcp-tool',
-        position: { x: 240 * index, y: 0 },
-        data: { type: 'mcp-tool', label },
-      })),
-      edges: [],
-    },
+    definition: presentationAgentDefinition,
   });
+  // A row seeded before `definition` existed is the flat shape above with no
+  // definition at all. platform-api's DefinitionsRepository used to hand such
+  // a row back as `undefined` and every GET /api/pipelines for the owner was a
+  // 500 (NFR #109); it now skips the row and logs its key. Back-fill the one
+  // attribute rather than leaving the seeded run page naming steps by id.
+  if (!definitionRow.definition || typeof definitionRow.definition !== 'object') {
+    await ddb.send(new UpdateCommand({
+      TableName: table('pipeline-definitions'),
+      Key: { userId: OWNER, pipelineId: R.pipeline },
+      UpdateExpression: 'SET #d = :d',
+      ExpressionAttributeNames: { '#d': 'definition' },
+      ExpressionAttributeValues: { ':d': presentationAgentDefinition },
+    }));
+    console.log(`[seed] back-filled definition on pipeline-definitions ${OWNER}/${R.pipeline}`);
+  }
 
   const failed = VARIANT === 'failed';
 
