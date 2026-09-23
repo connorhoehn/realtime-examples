@@ -20,3 +20,14 @@ platformApi:
     - name: host-src
       mountPath: /host-src
       readOnly: true
+    # NFR #70: the file blob store (IMAGE_BLOB_STORE=fs, IMAGE_BLOB_DIR). Its
+    # volume (.tilt-pipeline-images, set in the Tiltfile) was declared but
+    # never mounted, so every .pptx and slide SVG went to the container's
+    # own filesystem and was lost on each pod replacement. On this one-node
+    # cluster the hostPath is shared by every replica; on a multi-node
+    # cluster it would not be, and the DynamoDB mirror stays the durable
+    # copy that readers fall back to. Deployed IaC does not set
+    # IMAGE_BLOB_STORE, so it uses the DynamoDB store directly.
+    - name: pipeline-images
+      mountPath: /var/lib/pipeline-images
+      readOnly: false
