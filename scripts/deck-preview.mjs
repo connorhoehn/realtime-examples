@@ -30,6 +30,16 @@
  *   --deck <documentId> --revise "<instruction>" [--slide <slideId>]
  *                          start a deck-revise run on a saved deck (fresh requestId, base = head),
  *                          follow it to completed/failed, print the write step's facts.
+ *   --check                with a preview: check the draft against the material it was built
+ *                          from (the fixture returns it verbatim with includeMaterial) and list
+ *                          every slide phrase whose number, date or name the material does not
+ *                          contain (`check.flagged`), plus source problems (a slide citing
+ *                          nothing, or an id that is not one of the material's). Exit code 2
+ *                          when anything is flagged. Deterministic; no model call.
+ *                          Also flags a status word (confirmed, verified, assigned, done …)
+ *                          the material does not use.
+ *   --recheck <dir>        re-run the check on a saved --out dir (spec.json + material.txt);
+ *                          no network, no model.
  *   --platform <url>       default http://localhost:13001
  *   --gateway <url>        default ws://localhost:18080
  *
@@ -50,6 +60,7 @@ const PLATFORM = opt('platform', 'http://localhost:13001');
 const GATEWAY = opt('gateway', 'ws://localhost:18080');
 const CHANNEL = opt('channel');
 const POST = args.includes('--post');
+const CHECK = args.includes('--check');
 const FRONTEND = 'http://localhost:15174';
 const AS = (opt('as', 'frank') ?? 'frank').replace(/^dev-/, '');
 const SUB = `dev-${AS}`;
@@ -129,6 +140,97 @@ function writePreview(dir, preview) {
   return join(dir, 'index.html');
 }
 
+const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|q[1-4]|h[12])\b/gi;
+// A status the source does not give: "tracked" drafted as "verified", "needs an owner" as "owner assigned".
+const STATUS = /\b(confirmed|verified|completed?|done|approved|reviewed|signed[ -]off|shipped|finished|resolved|assigned|defined|decided|launched|delivered|fixed|passed|achieved|secured|finali[sz]ed|in place)\b/gi;
+let DICT;
+/** Lower-case English words (macOS/Linux word list) — a capitalised word that is one is not a name. */
+function commonWord(word) {
+  if (!DICT) {
+    DICT = new Set();
+    try {
+      for (const w of readFileSync('/usr/share/dict/words', 'utf8').split('\n')) if (w && w === w.toLowerCase()) DICT.add(w);
+    } catch { /* no word list: every capitalised word absent from the source is flagged */ }
+  }
+  const w = word.toLowerCase();
+  // Inflections the word list leaves out: plans, planned, planning (doubled consonant), reviews, owners.
+  return [w, w.replace(/(es|s|ed|ing|er)$/, ''), w.replace(/s$/, ''), w.replace(/(\w)\1(ing|ed|er)$/, '$1'), w.replace(/(ing|ed)$/, 'e')].some((x) => DICT.has(x));
+}
+
+/**
+ * Deterministic grounding check (loop 33): every number, date word and name on a
+ * slide must appear in the material the draft was built from. The requester's
+ * name and the deck title are allowed too (the prompt carries both).
+ */
+export function checkDeck(spec, materialText, allowed = []) {
+  // Ids are not content: a uuid's digits would excuse any number.
+  const source = `${materialText.replace(/^documentId: .*$/gm, '')}\n${allowed.join('\n')}`.toLowerCase();
+  const sourceNumbers = new Set((source.match(/\d+(?:[.,:]\d+)*/g) ?? []).map((n) => n.replace(/,/g, '')));
+  const sourceWords = new Set(source.match(/[\p{L}][\p{L}'’-]*/gu) ?? []);
+  const flagged = [];
+  const flag = (slideId, field, kind, token, text) => flagged.push({ slideId, field, kind, token, text: text.slice(0, 140) });
+  const texts = [];
+  if (spec.subtitle) texts.push(['(deck)', 'subtitle', spec.subtitle]);
+  for (const s of spec.slides ?? []) {
+    const add = (field, v) => { if (typeof v === 'string' && v.trim()) texts.push([s.id, field, v]); };
+    add('title', s.title); add('eyebrow', s.eyebrow); add('notes', s.notes);
+    (s.bullets ?? []).forEach((b, i) => add(`bullet ${i + 1}`, b));
+    (s.columns ?? []).forEach((col, c) => (col ?? []).forEach((b, i) => add(`column ${c + 1}.${i + 1}`, b)));
+    if (s.quote) { add('quote', s.quote.text); add('quote.by', s.quote.by); }
+    if (s.chart) {
+      (s.chart.labels ?? []).forEach((l, i) => add(`chart label ${i + 1}`, String(l)));
+      for (const series of s.chart.series ?? []) { add('chart series', series.name); (series.values ?? []).forEach((v, i) => add(`chart value ${i + 1}`, String(v))); }
+    }
+  }
+  for (const [slideId, field, text] of texts) {
+    for (const n of text.match(/\d+(?:[.,:]\d+)*/g) ?? []) {
+      if (!sourceNumbers.has(n.replace(/,/g, ''))) flag(slideId, field, 'number', n, text);
+    }
+    for (const m of text.match(STATUS) ?? []) {
+      if (!new RegExp(`\\b${m.toLowerCase()}\\b`).test(source)) flag(slideId, field, 'status', m, text);
+    }
+    for (const m of text.match(MONTHS) ?? []) {
+      if (!source.includes(m.toLowerCase())) flag(slideId, field, 'date', m, text);
+    }
+    // Two capitalised words in a row outside a title ("Sam Patel", "New York") read
+    // as a full name or place: flagged when either is absent from the source, even
+    // when the word list knows it ("Frank" is also an adjective).
+    if (field !== 'title') {
+      for (const pair of text.matchAll(/(?<![\p{L}])([\p{Lu}][\p{L}'’-]+)\s+([\p{Lu}][\p{L}'’-]+)/gu)) {
+        const missing = [pair[1], pair[2]].map((x) => x.replace(/['’]s$/, '')).filter((x) => !sourceWords.has(x.toLowerCase()));
+        if (missing.length) flag(slideId, field, 'name', `${pair[1]} ${pair[2]}`, text);
+      }
+    }
+    // A capitalised word that is not the first of its sentence, not in the source
+    // and not an ordinary English word is taken as a name (person, team, place, product).
+    const words = [...text.matchAll(/(^|[.!?:;]\s+|\s|["“(])([\p{Lu}][\p{L}'’-]+)/gu)];
+    for (const w of words) {
+      const token = w[2].replace(/['’]s$/, '');
+      const sentenceStart = w.index === 0 || /[.!?:;]\s+$|^["“(]$/.test(w[1]);
+      if (sourceWords.has(token.toLowerCase())) continue;
+      if (sentenceStart && commonWord(token)) continue;
+      if (field === 'eyebrow' && w.index === 0 && token === text.trim()) continue; // a one-word label ("Timeline")
+      if (commonWord(token)) continue;
+      // "Pre-release", "Follow-up": a compound of ordinary words is not a name.
+      if (token.includes('-') && token.split('-').every((part) => /^(pre|post|non|re|co|multi|sub|self|cross)$/i.test(part) || sourceWords.has(part.toLowerCase()) || commonWord(part))) continue;
+      flag(slideId, field, 'name', token, text);
+    }
+  }
+  return flagged;
+}
+
+function checkSources(spec, citable) {
+  const ids = new Set(citable);
+  const problems = [];
+  for (const s of spec.slides ?? []) {
+    if (!s.sources?.length) problems.push({ slideId: s.id, problem: 'cites nothing' });
+    for (const src of s.sources ?? []) if (!ids.has(src.documentId)) problems.push({ slideId: s.id, problem: `cites ${src.documentId}, not in the material` });
+  }
+  const cited = new Set((spec.slides ?? []).flatMap((s) => (s.sources ?? []).map((x) => x.documentId)));
+  for (const id of ids) if (!cited.has(id)) problems.push({ slideId: '(deck)', problem: `never cites ${id}` });
+  return problems;
+}
+
 async function revise(documentId, instruction) {
   // The head only: a one-revision page (newest first, no older slide lists —
   // platform 4989ced) instead of the whole history, which grows with every edit.
@@ -158,7 +260,16 @@ async function main() {
   const out = {};
   const deck = opt('deck');
   const instruction = opt('revise');
-  if (deck && instruction) {
+  const recheck = opt('recheck');
+  if (recheck) {
+    const spec = JSON.parse(readFileSync(join(recheck, 'spec.json'), 'utf8'));
+    const material = readFileSync(join(recheck, 'material.txt'), 'utf8');
+    const citable = [...material.matchAll(/^documentId: (.+)$/gm)].map((m) => m[1].trim());
+    const flagged = checkDeck(spec, material, [PERSON.displayName, spec.title ?? '']);
+    const sources = checkSources(spec, citable);
+    out.check = { flagged: flagged.length, sourceProblems: sources.length, items: flagged, sources };
+    if (flagged.length || sources.length) process.exitCode = 2;
+  } else if (deck && instruction) {
     out.revise = await revise(deck, instruction);
     out.editorUrl = `${FRONTEND}/documents/${deck}?as=${AS}`;
   } else {
@@ -168,7 +279,7 @@ async function main() {
     const title = opt('title');
     let draft;
     try {
-      draft = await api('/api/deck/fixture', { from, ...(title ? { title } : {}) });
+      draft = await api('/api/deck/fixture', { from, ...(title ? { title } : {}), ...(CHECK ? { includeMaterial: true } : {}) });
     } catch (err) {
       if (err.status === 400 || err.status === 404) err.message += `\n  → seed the mock material: node scripts/seed-active-now-scenario.mjs --no-chat`;
       throw err;
@@ -184,6 +295,15 @@ async function main() {
       material: draft.material, contactSheet: writePreview(dir, preview),
     };
     writeFileSync(join(dir, 'spec.json'), JSON.stringify(draft.spec, null, 2));
+    if (CHECK) {
+      if (typeof draft.materialText !== 'string') throw new Error('--check: the fixture route did not return materialText (platform-api older than loop 33)');
+      writeFileSync(join(dir, 'material.txt'), draft.materialText);
+      const citable = [draft.material?.document?.documentId, draft.material?.transcript?.transcriptId].filter(Boolean);
+      const flagged = checkDeck(draft.spec, draft.materialText, [PERSON.displayName, title ?? '', draft.material?.document?.title ?? '', draft.material?.transcript?.title ?? '']);
+      const sources = checkSources(draft.spec, citable);
+      out.check = { flagged: flagged.length, sourceProblems: sources.length, items: flagged, sources };
+      if (flagged.length || sources.length) process.exitCode = 2;
+    }
     const saveTitle = opt('save');
     if (saveTitle) {
       const doc = await createGatewayDocument(saveTitle);

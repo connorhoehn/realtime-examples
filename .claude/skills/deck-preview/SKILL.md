@@ -39,6 +39,24 @@ deck's revisions through realtime-modules `usePresentationRevisions` (0.95.3): o
 written while a view is open is prepended with one `GET …/revisions/vN` (a reader saw it +1.1 s after the run
 ended). An instruction that says "the title slide subtitle" now checks the subtitle, not the deck title.
 
+**Check the draft against its source (Loop 33).** `--check` asks the fixture for the text the model read
+(`includeMaterial: true` → `materialText`, platform `f4048a9`), writes it to `<out>/material.txt` beside
+`spec.json`, and prints `check.flagged` / `check.items`: every slide phrase (title, eyebrow, bullets, columns,
+quote, chart, notes, deck subtitle) with a **number**, **date word**, **name** (a capitalised word the source
+and the word list lack, or two capitalised words in a row with one missing) or **status word** (confirmed,
+verified, reviewed, assigned, defined, done …) that the material does not contain — plus `check.sources`
+(a slide citing nothing or an id that is not the material's). Exit code 2 when anything is flagged.
+`--recheck <dir>` re-runs it on a saved `--out` dir with no network. It is deterministic and cheap; treat a
+flag as "read that slide", not as proof — a paraphrase can trip it ("Rollback owner assigned" for "I will take
+the rollback") and an invented claim in ordinary words can pass it.
+Eval 2026-09-24 (one model call each; before → after the prompt fixes in `f4048a9`):
+Release plan **3 flagged → 0** ("tracked" drafted as "reviewed / confirmed / verified"; 7 spec slides incl. 3
+empty dividers → 4), planning call **2 → 0** ("needs an owner" drafted as "Owner assigned", "Mitigation plan
+defined"; now Decisions / Actions / Open items), project brief `audit-l33-offline-sync-brief`
+(`00df6154…`, owners, dates, numbers) **offline fallback → model, 0 flagged** (the model's blank column entry
+had thrown the draft away). 6.5–14 s per preview, the model is all of it. A page is read as plain text
+(`# heading`, `- item`) — before, the edit format's `#1 paragraph:` markers leaked into a deck title.
+
 Everything below is the route-level detail the script wraps — read it when a step fails or you need a route
 the script does not call.
 
