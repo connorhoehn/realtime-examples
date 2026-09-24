@@ -36,6 +36,7 @@
 import * as http from 'http';
 
 import type { CallStateStore } from './CallStateStore';
+import { respondStoreFailure } from '../../utils/http-dependency-failure';
 
 /** Per-client identity surface the message-router already exposes. */
 export interface ResumeMessageRouterLike {
@@ -294,10 +295,11 @@ export async function handleActiveCallsRequest(
         });
         res.end(JSON.stringify(body));
     } catch (err: any) {
-        deps.logger.error?.('[resume-route] active-calls failed', {
-            error: err && err.message,
+        respondStoreFailure(res, err, {
+            logTag: '[resume-route] active-calls failed',
+            internalMessage: 'failed to read active calls',
+            corsHeaders,
+            logger: deps.logger,
         });
-        res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
-        res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read active calls' } }));
     }
 }

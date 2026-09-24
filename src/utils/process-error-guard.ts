@@ -65,25 +65,50 @@ type ErrLike = {
 };
 
 /**
- * True when `err` (or anything in its cause / AggregateError chain) is a
- * failed request to a remote dependency rather than a bug in this process.
+ * Names that are a failed request but NOT the dependency being unreachable:
+ * the service answered and said no. Recoverable for the process guard, but an
+ * HTTP route should not tell its caller "the store is down, retry" for them.
  */
-export function isRecoverableError(err: unknown, depth = 0): boolean {
+const CONFLICT_NAMES = new Set(['TransactionConflictException']);
+
+function matchesFailure(err: unknown, depth: number, acceptServiceAnswer: boolean): boolean {
     if (!err || typeof err !== 'object' || depth > 5) return false;
     const e = err as ErrLike;
     if (typeof e.code === 'string' && RECOVERABLE_CODES.has(e.code)) return true;
-    if (typeof e.name === 'string' && RECOVERABLE_NAMES.has(e.name)) return true;
+    const named = (n: unknown): boolean =>
+        typeof n === 'string' && RECOVERABLE_NAMES.has(n) && (acceptServiceAnswer || !CONFLICT_NAMES.has(n));
+    if (named(e.name)) return true;
     // Some libraries subclass Error without setting `name` (node-redis's
     // SocketClosedUnexpectedlyError reads as name 'Error'); the class says it.
-    const ctor = (err as { constructor?: { name?: unknown } }).constructor?.name;
-    if (typeof ctor === 'string' && RECOVERABLE_NAMES.has(ctor)) return true;
+    if (named((err as { constructor?: { name?: unknown } }).constructor?.name)) return true;
     // Any AWS SDK service exception carries $metadata: the service answered
     // (or the transport failed) for that one request.
-    if (e.$metadata && typeof e.$metadata === 'object') return true;
+    if (acceptServiceAnswer && e.$metadata && typeof e.$metadata === 'object') return true;
     if (typeof e.message === 'string' && RECOVERABLE_MESSAGE.test(e.message)) return true;
-    if (Array.isArray(e.errors) && e.errors.some((x) => isRecoverableError(x, depth + 1))) return true;
-    if (e.cause) return isRecoverableError(e.cause, depth + 1);
+    if (Array.isArray(e.errors) && e.errors.some((x) => matchesFailure(x, depth + 1, acceptServiceAnswer))) return true;
+    if (e.cause) return matchesFailure(e.cause, depth + 1, acceptServiceAnswer);
     return false;
+}
+
+/**
+ * True when `err` (or anything in its cause / AggregateError chain) is a
+ * failed request to a remote dependency rather than a bug in this process.
+ */
+export function isRecoverableError(err: unknown): boolean {
+    return matchesFailure(err, 0, true);
+}
+
+/**
+ * Narrower than isRecoverableError: true only when the dependency could not
+ * serve the request at all — refused / reset / timed-out connection, DNS
+ * failure, or an explicit unavailable / throttled answer. A service exception
+ * that merely carries `$metadata` (ValidationException,
+ * ResourceNotFoundException, ...) is NOT here: that is usually our request
+ * being wrong, and retrying it will not help. HTTP routes use this to choose
+ * 503 + Retry-After over 500 (see src/utils/http-dependency-failure.ts).
+ */
+export function isDependencyUnavailableError(err: unknown): boolean {
+    return matchesFailure(err, 0, false);
 }
 
 interface GuardLogger {

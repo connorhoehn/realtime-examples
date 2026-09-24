@@ -55,6 +55,11 @@ export const ErrorCodes = {
   // Connection Errors (503 Service Unavailable)
   CONNECTION_LIMIT_EXCEEDED: 'CONNECTION_LIMIT_EXCEEDED',
   CONNECTION_IP_LIMIT_EXCEEDED: 'CONNECTION_IP_LIMIT_EXCEEDED',
+
+  // A backing store (DynamoDB, Redis) could not be reached for this request.
+  // 503 + Retry-After: the request was fine, try again shortly. Emitted by
+  // src/utils/http-dependency-failure.ts.
+  DEPENDENCY_UNAVAILABLE: 'DEPENDENCY_UNAVAILABLE',
 } as const;
 
 type ErrorCode = typeof ErrorCodes[keyof typeof ErrorCodes];
@@ -98,6 +103,7 @@ export const ErrorCodeToStatus: Record<ErrorCode, number> = {
   // 503
   CONNECTION_LIMIT_EXCEEDED: 503,
   CONNECTION_IP_LIMIT_EXCEEDED: 503,
+  DEPENDENCY_UNAVAILABLE: 503,
 };
 
 /**

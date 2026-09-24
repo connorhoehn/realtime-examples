@@ -201,6 +201,7 @@ const {
 // Utilities
 import { createDynamoClient } from './utils/dynamo-client';
 import { createProcessErrorGuard } from './utils/process-error-guard';
+import { respondStoreFailure } from './utils/http-dependency-failure';
 import { assertRequiredInProd } from 'distributed-core';
 import { createIdempotencyCache } from './services/idempotency-cache';
 import { GatewayControlPlane } from './control-plane/control-plane-subscriber';
@@ -4222,11 +4223,12 @@ class DistributedWebSocketServer {
                 corsHeaders,
             );
         } catch (err: any) {
-            this.logger.error('[active-calls] handler threw', { error: err && err.message });
-            if (!res.headersSent) {
-                res.writeHead(500, { 'Content-Type': 'application/json', ...corsHeaders });
-                res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read active calls' } }));
-            }
+            respondStoreFailure(res, err, {
+                logTag: '[active-calls] handler threw',
+                internalMessage: 'failed to read active calls',
+                corsHeaders,
+                logger: this.logger,
+            });
         }
     }
 
@@ -4308,9 +4310,12 @@ class DistributedWebSocketServer {
             res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ items }));
         } catch (err: any) {
-            this.logger.error('[chat-conversations] read failed', { error: err && err.message });
-            res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
-            res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read conversations' } }));
+            respondStoreFailure(res, err, {
+                logTag: '[chat-conversations] read failed',
+                internalMessage: 'failed to read conversations',
+                corsHeaders: auth.corsHeaders,
+                logger: this.logger,
+            });
         }
     }
 
@@ -4367,8 +4372,13 @@ class DistributedWebSocketServer {
             res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ conversation }));
         } catch (err: any) {
-            this.logger.error('[chat-conversations] state write failed', { channel, error: err && err.message });
-            fail(500, 'INTERNAL_ERROR', 'failed to update the conversation');
+            respondStoreFailure(res, err, {
+                logTag: '[chat-conversations] state write failed',
+                internalMessage: 'failed to update the conversation',
+                corsHeaders: auth.corsHeaders,
+                logger: this.logger,
+                logContext: { channel },
+            });
         }
     }
 
@@ -4427,8 +4437,13 @@ class DistributedWebSocketServer {
                 res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
                 res.end(JSON.stringify({ channel, pins }));
             } catch (err: any) {
-                this.logger.error('[chat-pins] read failed', { channel, error: err && err.message });
-                fail(500, 'INTERNAL_ERROR', 'failed to read pins');
+                respondStoreFailure(res, err, {
+                    logTag: '[chat-pins] read failed',
+                    internalMessage: 'failed to read pins',
+                    corsHeaders: auth.corsHeaders,
+                    logger: this.logger,
+                    logContext: { channel },
+                });
             }
             return;
         }
@@ -4465,8 +4480,13 @@ class DistributedWebSocketServer {
                 res.end(JSON.stringify({ ok: true }));
             }
         } catch (err: any) {
-            this.logger.error('[chat-pins] write failed', { channel, messageId, error: err && err.message });
-            fail(500, 'INTERNAL_ERROR', 'failed to update pins');
+            respondStoreFailure(res, err, {
+                logTag: '[chat-pins] write failed',
+                internalMessage: 'failed to update pins',
+                corsHeaders: auth.corsHeaders,
+                logger: this.logger,
+                logContext: { channel, messageId },
+            });
         }
     }
 
@@ -4565,9 +4585,13 @@ class DistributedWebSocketServer {
             res.writeHead(200, { 'Content-Type': 'application/json', ...auth.corsHeaders });
             res.end(JSON.stringify({ channel, messages }));
         } catch (err: any) {
-            this.logger.error('[chat-history-snapshot] read failed', { channel, error: err && err.message });
-            res.writeHead(500, { 'Content-Type': 'application/json', ...auth.corsHeaders });
-            res.end(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'failed to read history' } }));
+            respondStoreFailure(res, err, {
+                logTag: '[chat-history-snapshot] read failed',
+                internalMessage: 'failed to read history',
+                corsHeaders: auth.corsHeaders,
+                logger: this.logger,
+                logContext: { channel },
+            });
         }
     }
 
