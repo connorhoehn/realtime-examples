@@ -34,6 +34,7 @@ import {
   latestStepForNode,
 } from './PipelineRunsContext';
 import type { StepExecution } from '../../../types/pipeline';
+import { platformAuthHeaders } from '../../../api/platformAuth';
 
 /**
  * ui-components' StepExecution is `declare`d (not exported) in
@@ -95,6 +96,9 @@ export function NodeRuntimeBridge({ children }: NodeRuntimeBridgeProps) {
     () => ({
       getLatestStepForNode,
       ...(retryFromStep ? { retryFromStep } : {}),
+      // A node panel's own call to a protected route (the adjust-layer
+      // preview) carries the signed-in bearer, read per request.
+      authHeaders: () => platformAuthHeaders(),
     }),
     [getLatestStepForNode, retryFromStep],
   );

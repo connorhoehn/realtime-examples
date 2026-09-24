@@ -146,6 +146,7 @@ import {
 } from '../lib/dmChannel';
 import type { ConnectionState } from '../types/gateway';
 import { ActiveWorkGraphPanel } from '../work-graph/WorkGraphPanel';
+import { WorkNodeViewers } from '../work-graph/WorkNodeViewers';
 import { WorkGraphWorkspaceProvider, useWorkGraphWorkspace } from '../work-graph/workspace';
 import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 import { createWorkGraphApiClient, type WorkGraphPeopleSummary } from '../work-graph/api';
@@ -3859,6 +3860,12 @@ function MessagesPageBody() {
                       onOpenGraph={openOwnWorkGraph}
                       {...(labShell ? { shell: labShell } : {})}
                       {...(labNotice ? { notice: labNotice } : {})}
+                      // Who else is watching this loop (NFR #174): presence on
+                      // `loop:<runId>`, which the gateway admits on the SAME run
+                      // rule as the run channel and the graph (#172) — an owner,
+                      // a document reader, or a viewer the run is shared with
+                      // through a work graph.
+                      headerAccessory={<WorkNodeViewers channel={labRunId ? `loop:${agentLoop.loop?.runId ?? labRunId}` : null} />}
                       data-testid="chat-lab-shell"
                     />
                   ) : (
