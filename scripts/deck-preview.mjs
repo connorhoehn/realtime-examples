@@ -38,6 +38,9 @@
  *                          when anything is flagged. Deterministic; no model call.
  *                          Also flags a status word (confirmed, verified, assigned, done …)
  *                          the material does not use.
+ *   --deck <documentId> --check
+ *                          check a SAVED deck's head revision against the documents it cites
+ *                          (material only, no model call); with --revise, after the run.
  *   --recheck <dir>        re-run the check on a saved --out dir (spec.json + material.txt);
  *                          no network, no model.
  *   --platform <url>       default http://localhost:13001
@@ -231,6 +234,36 @@ function checkSources(spec, citable) {
   return problems;
 }
 
+/**
+ * `--deck <id> --check` (Loop 34): the saved head revision against the text of
+ * what it cites — the documents in its stored `sources`, read with
+ * `materialOnly` (no model call, no draft). A hand edit or a revise run is
+ * checked the same way as a fresh draft. Transcript sources are listed, not read.
+ */
+async function checkSavedDeck(documentId) {
+  const list = await api(`/api/documents/${documentId}/revisions?limit=1`);
+  const head = typeof list.total === 'number' ? list.revisions?.[0] : list.revisions?.at(-1);
+  if (!head) throw new Error(`--check: ${documentId} has no revision to check`);
+  const stored = await api(`/api/documents/${documentId}/revisions/${head.id}/spec`);
+  const cited = [...new Map((stored.sources ?? []).map((src) => [src.documentId, src])).values()];
+  const documents = cited.filter((src) => (src.kind ?? 'document') === 'document');
+  const texts = await Promise.all(documents.map((src) => api('/api/deck/fixture', { from: { documentId: src.documentId }, materialOnly: true })
+    .then((r) => r.materialText).catch((err) => { log(`--check: ${src.documentId} unreadable (${err.status ?? err.message})`); return ''; })));
+  const material = texts.join('\n\n');
+  const dir = opt('out') ?? mkdtempSync(join(tmpdir(), 'deck-check-'));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, 'spec.json'), JSON.stringify(stored.spec, null, 2));
+  writeFileSync(join(dir, 'material.txt'), material);
+  const flagged = checkDeck(stored.spec, material, [PERSON.displayName, stored.spec.title ?? '', ...cited.map((src) => src.title ?? '')]);
+  const sources = checkSources(stored.spec, cited.map((src) => src.documentId));
+  if (flagged.length || sources.length) process.exitCode = 2;
+  return {
+    revisionId: head.id, label: head.label, cites: cited.map((src) => `${src.kind ?? 'document'}:${src.documentId}`),
+    ...(cited.length > documents.length ? { unread: cited.length - documents.length } : {}),
+    dir, flagged: flagged.length, sourceProblems: sources.length, items: flagged, sources,
+  };
+}
+
 async function revise(documentId, instruction) {
   // The head only: a one-revision page (newest first, no older slide lists —
   // platform 4989ced) instead of the whole history, which grows with every edit.
@@ -269,9 +302,10 @@ async function main() {
     const sources = checkSources(spec, citable);
     out.check = { flagged: flagged.length, sourceProblems: sources.length, items: flagged, sources };
     if (flagged.length || sources.length) process.exitCode = 2;
-  } else if (deck && instruction) {
-    out.revise = await revise(deck, instruction);
+  } else if (deck && (instruction || CHECK)) {
+    if (instruction) out.revise = await revise(deck, instruction);
     out.editorUrl = `${FRONTEND}/documents/${deck}?as=${AS}`;
+    if (CHECK) out.check = await checkSavedDeck(deck);
   } else {
     const kind = opt('from', 'doc');
     const id = opt('id', kind === 'recording' ? `active-now-${localDay()}-planning-recording` : `active-now-${localDay()}-release-plan`);

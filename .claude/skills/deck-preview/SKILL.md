@@ -13,6 +13,7 @@ node scripts/deck-preview.mjs --from recording                   # today's plann
 node scripts/deck-preview.mjs --from doc --save audit-<name>     # …and save it as an editable presentation (v1)
 node scripts/deck-preview.mjs --from doc --save audit-<name> --channel general   # …shared with #general's members (e.g. ?as=connor) WITHOUT posting there (meta.announce:false); add --post only if a person asked for the card in chat — loops never post
 node scripts/deck-preview.mjs --deck <documentId> --revise "Remove one bullet" --slide <slideId>   # a deck-revise run, followed to the end
+node scripts/deck-preview.mjs --deck <documentId> --check     # check a SAVED deck's head (hand edits, revise runs) against what it cites; ~1 s, no model
 ```
 
 It builds the dev token, derives today's seeded ids, calls fixture → preview, writes every slide's SVG plus an
@@ -46,7 +47,9 @@ quote, chart, notes, deck subtitle) with a **number**, **date word**, **name** (
 and the word list lack, or two capitalised words in a row with one missing) or **status word** (confirmed,
 verified, reviewed, assigned, defined, done …) that the material does not contain — plus `check.sources`
 (a slide citing nothing or an id that is not the material's). Exit code 2 when anything is flagged.
-`--recheck <dir>` re-runs it on a saved `--out` dir with no network. It is deterministic and cheap; treat a
+`--deck <id> --check` (Loop 34) checks a saved deck's head revision the same way: its stored `sources` are read
+with `POST /api/deck/fixture {materialOnly:true}` (platform `1595654`; the text only, no draft) — 0.9 s instead
+of a 6–14 s model call; add it to `--revise` to check what the run wrote. `--recheck <dir>` re-runs it on a saved `--out` dir with no network. It is deterministic and cheap; treat a
 flag as "read that slide", not as proof — a paraphrase can trip it ("Rollback owner assigned" for "I will take
 the rollback") and an invented claim in ordinary words can pass it.
 Eval 2026-09-24 (one model call each; before → after the prompt fixes in `f4048a9`):
