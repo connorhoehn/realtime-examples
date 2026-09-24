@@ -127,6 +127,7 @@ import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coo
 // bound to gateway infrastructure). See
 // src/realtime-fanout/activity/GatewayActivityService.ts.
 import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
+import { guardActivityService, guardSocialService } from './realtime-fanout/raw-channel-guards';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
@@ -1543,11 +1544,12 @@ class DistributedWebSocketServer {
         }
 
         // Social service is always enabled — WS-side subscription fan-out.
-        const socialService = new SocialService({
+        // NFR #176: the library subscribes any channelId with no authz hook.
+        const socialService = guardSocialService(new SocialService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
-        });
+        }) as any);
         this.services.set('social', socialService);
         this.logger.info('✅ Social service initialized');
 
@@ -1936,12 +1938,13 @@ class DistributedWebSocketServer {
             redisClient: this.redisPublisher,
             logger: this.logger,
         });
-        const activityService = new GatewayActivityService({
+        // NFR #176: subscribe beyond `activity:broadcast` and getHistory are gated.
+        const activityService = guardActivityService(new GatewayActivityService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
             historyStore: activityHistoryStore,
-        });
+        }) as any);
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 

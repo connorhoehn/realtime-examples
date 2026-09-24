@@ -60,6 +60,51 @@ import { isDocWorkChannel } from './doc-work-service';
 import { ErrorCodes } from '../utils/error-codes';
 import { DOC_COMMENTS_PREFIX, DOC_PRESENCE_PREFIX, documentOfPresenceChannel, getDocumentPresenceAccess } from './doc-presence-access';
 
+/** The service surface `gateRawChannelSubscribe` needs (every gateway service has it). */
+export interface ChannelGateHost {
+    messageRouter: { getClientData?(clientId: string): any } | null;
+    logger: any;
+    metricsCollector?: any;
+    sendError(clientId: string, message: string, code?: string): void;
+}
+
+/**
+ * The raw-channel subscribe gate (Loop 29c / NFR #176): any service that puts
+ * a client on an arbitrary channel through `messageRouter.subscribeToChannel`
+ * must pass this first — the `subscribe` multiplexer, and the library's
+ * `social` / `activity` services, which used to subscribe any channel with no
+ * check at all.
+ *
+ *   0  `doc-work:*` / `doc-work-scope:*` — refused (only doc-work checks them)
+ *   0b `doc:<id>` / `doc-comments:<id>` — platform-api `document:read` (NFR #149)
+ *   1  enforceChannelPermission — JWT channels claim, org gate, run channels
+ *
+ * Returns true when allowed; on refusal the error frame has been sent.
+ */
+export async function gateRawChannelSubscribe(host: ChannelGateHost, clientId: string, channel: string): Promise<boolean> {
+    if (isDocWorkChannel(channel)) {
+        host.sendError(
+            clientId,
+            'doc-work channels are subscribed through the doc-work service, which checks document access',
+            ErrorCodes.AUTHZ_CHANNEL_DENIED,
+        );
+        return false;
+    }
+    const access = getDocumentPresenceAccess();
+    const raw = channel.startsWith(DOC_COMMENTS_PREFIX) ? channel.slice(DOC_COMMENTS_PREFIX.length)
+        : channel.startsWith(DOC_PRESENCE_PREFIX) ? channel.slice(DOC_PRESENCE_PREFIX.length) : null;
+    if (access && raw !== null) {
+        const documentId = documentOfPresenceChannel(`${DOC_PRESENCE_PREFIX}${raw}`);
+        let ctx: any = null;
+        try { ctx = host.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+        if (!documentId || !(await access.authorize(ctx, documentId))) {
+            host.sendError(clientId, 'No permission for this document', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+            return false;
+        }
+    }
+    return enforceChannelPermission(host, clientId, channel);
+}
+
 /** Narrow MessageRouter surface this service depends on. */
 export interface SubscribeMessageRouter {
     subscribeToChannel(clientId: string, channel: string): Promise<boolean> | boolean;
@@ -164,42 +209,10 @@ export class SubscribeService {
         }
     }
 
-    /** True when refused (the authz frame has been sent). */
-    private async _refuseUnreadableDocument(clientId: string, channel: string): Promise<boolean> {
-        const access = getDocumentPresenceAccess();
-        if (!access) return false;
-        const raw = channel.startsWith(DOC_COMMENTS_PREFIX) ? channel.slice(DOC_COMMENTS_PREFIX.length)
-            : channel.startsWith(DOC_PRESENCE_PREFIX) ? channel.slice(DOC_PRESENCE_PREFIX.length) : null;
-        if (raw === null) return false;
-        const documentId = documentOfPresenceChannel(`${DOC_PRESENCE_PREFIX}${raw}`);
-        let ctx: any = null;
-        try { ctx = this.messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
-        if (documentId && await access.authorize(ctx, documentId)) return false;
-        this.sendError(clientId, 'No permission for this document', ErrorCodes.AUTHZ_CHANNEL_DENIED);
-        return true;
-    }
-
     private async handleSubscribe(clientId: string, channel: string): Promise<void> {
-        // Layer 0 — `doc-work:*` / `doc-work-scope:*` need read access to the
-        // document, which only the doc-work service checks; this path checks
-        // the org alone, so it refuses them.
-        if (isDocWorkChannel(channel)) {
-            this.sendError(
-                clientId,
-                'doc-work channels are subscribed through the doc-work service, which checks document access',
-                ErrorCodes.AUTHZ_CHANNEL_DENIED,
-            );
-            return;
-        }
-        // Layer 0b — NFR #149: `doc:<id>` and `doc-comments:<id>` are for
-        // readers of the document (platform-api `document:read`, cached).
-        if (await this._refuseUnreadableDocument(clientId, channel)) {
-            return;
-        }
-        // Layer 1 — interceptor authz (userContext + checkChannelPermission).
-        // On denial it already sent the AUTHZ_CHANNEL_DENIED error frame and
-        // returns false → no ack, early return.
-        if (!enforceChannelPermission(this, clientId, channel)) {
+        // Layers 0/0b/1 — doc-work refusal, `document:read` for doc channels,
+        // then the channel interceptor (shared with social/activity, Loop 29c).
+        if (!(await gateRawChannelSubscribe(this, clientId, channel))) {
             return;
         }
 
