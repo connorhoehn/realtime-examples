@@ -41,6 +41,7 @@ import {
   Workbench,
   type AgentTaskStatus,
   type WorkbenchTab,
+  NoAccessState,
 } from '@connorhoehn/ui-components';
 import { CommentThreadNode } from '@connorhoehn/ui-components/doc-editor';
 import {
@@ -171,6 +172,7 @@ function DeckDetails({ doc, documentId, idToken }: { doc: DocumentInfo | undefin
   const deck = usePresentationDocument({ documentId, idToken });
   const newest = deck.revisions[deck.revisions.length - 1];
   if (deck.state === 'loading') return <InlinePlaceholder>Reading revisions…</InlinePlaceholder>;
+  if (deck.state === 'no-access') return <NoAccessState resource="this presentation" ownerName={doc?.createdByName ?? null} size="sm" testId="workbench-details-no-access" />;
   if (deck.state === 'error') return <InlinePlaceholder>{`Revisions could not be read: ${deck.error ?? 'unknown error'}`}</InlinePlaceholder>;
   return (
     <>

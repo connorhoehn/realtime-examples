@@ -66,7 +66,12 @@ export interface UsePresentationOptions {
 export interface PresentationState {
   title: string;
   revisions: PresentationRevisionView[];
-  state: 'loading' | 'ready' | 'empty' | 'error';
+  /**
+   * `no-access`: the revisions answered 403/404. The platform answers a deck
+   * this reader may not open with the same 404 as a missing one (NFR #135), so
+   * both read "You don't have access — ask <owner> to share it", never a code.
+   */
+  state: 'loading' | 'ready' | 'empty' | 'error' | 'no-access';
   error: string | null;
   reload: () => void;
 }
@@ -75,6 +80,7 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
   const [data, setData] = useState<PresentationDocumentResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [noAccess, setNoAccess] = useState(false);
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
 
@@ -89,10 +95,18 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
           `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`,
           { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
         );
-        if (!res.ok) throw new Error(`the revisions answered ${res.status}`);
+        if (res.status === 403 || res.status === 404) {
+          if (!live) return;
+          setData(null);
+          setNoAccess(true);
+          setError(null);
+          return;
+        }
+        if (!res.ok) throw new Error(`The presentation could not be read (the server answered ${res.status}).`);
         const body = await res.json() as PresentationDocumentResponse;
         if (!live) return;
         setData(body);
+        setNoAccess(false);
         setError(null);
       } catch (err) {
         if (!live || controller.signal.aborted) return;
@@ -122,6 +136,7 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
     title: data?.title ?? 'Presentation',
     revisions,
     state: loading && !data ? 'loading'
+      : noAccess && !data ? 'no-access'
       : error && !data ? 'error'
         : revisions.length === 0 ? 'empty' : 'ready',
     error,

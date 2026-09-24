@@ -24,6 +24,7 @@ import { ChatBridge } from '../contexts/ChatContext';
 import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
+import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
 import { useStickyEditOffer } from '../components/doc-editor/presentationDocument';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
@@ -1148,6 +1149,12 @@ function DocumentEditorRoute(props: {
     listedDocument ? listedDocument.createdBy === props.personId : undefined,
   );
 
+  // Who a reader without access is told to ask (the documents list is
+  // org-wide; the deck's revisions answer only its readers).
+  const people = usePeopleDirectory({ includeSelf: true });
+  const deckOwnerId = listedDocument?.createdBy;
+  const deckOwnerName = deckOwnerId ? (people.find((p) => p.userId === deckOwnerId)?.displayName ?? null) : null;
+
   // The deck editor's source picker IS the Documents explorer's search, PLUS
   // this viewer's own recordings — the same `GET /api/recordings` list the
   // "New document → Presentation" modal already offers via `useDeckRecordings`.
@@ -1181,6 +1188,7 @@ function DocumentEditorRoute(props: {
           documentId={documentId}
           idToken={idToken}
           canEdit={canEditPresentation}
+          ownerName={deckOwnerName}
           onSearchSources={searchPresentationSources}
           className="min-h-0 flex-1"
         />

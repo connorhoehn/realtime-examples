@@ -15,8 +15,9 @@
 //                     had 3. Make it 2. Measured: Title: 3 → 3 words.").
 // completed         → one chip per fact ("Title: 3 → 2 words"), "Asked the
 //                     model again" when there was a second try, the asks it
-//                     parsed, and the reconciled summary. No constraint and
-//                     nothing moved → "Nothing to count", plainly.
+//                     parsed, and the reconciled summary. Nothing countable
+//                     → "Changed: slide 1 subtitle" (what moved, from the two
+//                     specs); nothing moved at all → "Nothing to count".
 
 import { Card, Chip, Inline, Stack, Text } from '@connorhoehn/ui-components';
 import type { DeckCheckStepOutput } from '../../../types/pipeline';
@@ -65,6 +66,8 @@ export function DeckCheckOutputCard({
             output.facts.map((fact) => (
               <Chip key={fact} tone="success" size="sm" data-testid={`${testId}-fact`}>{fact}</Chip>
             ))
+          ) : (output.changes?.length ?? 0) > 0 ? (
+            <Chip tone="neutral" size="sm" data-testid={`${testId}-changes`}>{`Changed: ${output.changes!.join(', ')}`}</Chip>
           ) : (
             <Chip tone="neutral" size="sm" data-testid={`${testId}-nothing`}>Nothing to count</Chip>
           )}

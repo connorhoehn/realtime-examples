@@ -43,6 +43,12 @@ describe('DeckCheckOutputCard', () => {
     expect(screen.getByTestId('deck-check-output-card-summary').textContent).toContain('Measured: Title: 3 → 2 words');
   });
 
+  it('names what changed when there was nothing to count (Loop 29 ppt)', () => {
+    render(<DeckCheckOutputCard output={{ ...CHECK, facts: [], changes: ['slide 1 subtitle'], constraints: [], retried: false, summary: 'Updated the subtitle. Changed: slide 1 subtitle.' }} state="completed" />);
+    expect(screen.getByTestId('deck-check-output-card-changes').textContent).toBe('Changed: slide 1 subtitle');
+    expect(screen.queryByTestId('deck-check-output-card-nothing')).toBeNull();
+  });
+
   it('says plainly when there was nothing to count', () => {
     render(<DeckCheckOutputCard output={{ ...CHECK, facts: [], constraints: [], retried: false, summary: 'Renamed the slide.' }} state="completed" />);
     expect(screen.getByTestId('deck-check-output-card-nothing').textContent).toBe('Nothing to count');

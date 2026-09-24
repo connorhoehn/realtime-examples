@@ -29,7 +29,7 @@
 //                     list does not have it (never a guessed slide).
 
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Card, Chip, Inline, SkeletonCard, Stack, Text } from '@connorhoehn/ui-components';
+import { Button, Card, Chip, Inline, NoAccessState, SkeletonCard, Stack, Text } from '@connorhoehn/ui-components';
 import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-components/doc-editor';
 import type { DeckRevisionStepOutput } from '../../../types/pipeline';
 import {
@@ -212,7 +212,10 @@ export function DeckRevisionOutputCard({
             data-testid={`${testId}-view`}
           />
         )}
-        {written && !changed && doc.state !== 'loading' && (
+        {written && doc.state === 'no-access' && (
+          <NoAccessState resource="this presentation" size="sm" testId={`${testId}-no-access`} />
+        )}
+        {written && !changed && doc.state !== 'loading' && doc.state !== 'no-access' && (
           <Text className="text-[11px] leading-[1.5] text-text-secondary" data-testid={`${testId}-missing`}>
             {doc.state === 'error'
               ? `The revision list could not be read (${doc.error ?? 'unknown error'}).`

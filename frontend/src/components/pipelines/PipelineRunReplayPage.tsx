@@ -71,6 +71,8 @@ import {
   PipelineEditorServicesProvider,
   refusalNotRetryableReason,
   runRefusal,
+  runModelAuth,
+  MODEL_AUTH_NOT_RETRYABLE,
 } from '@connorhoehn/ui-components/pipelines';
 
 // ---------------------------------------------------------------------------
@@ -335,6 +337,8 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
   // resuming re-checks the same recorded proposal and refuses again. No
   // retry, no resume — the message, verbatim, and "start a new run".
   const refusal = runRefusal(run);
+  // The model could not sign in: terminal too, but the request was fine.
+  const modelAuth = runModelAuth(run);
 
   const openRetryModal = useCallback((nodeId: string) => {
     if (!run) return;
@@ -542,7 +546,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
             tone="danger"
             title={run.error.message || 'Error details unavailable'}
           >
-            {run.error.errorCategory}
+            {modelAuth ? 'Model sign-in' : run.error.errorCategory}
           </Chip>
         ) : null}
 
@@ -550,12 +554,12 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
         {/* Hub#1288: Retry-from-failed-step. Only shown for failed runs that
             have a known failing nodeId — and never for a refused run. */}
-        {refusal && (
-          <Chip tone="neutral" title={refusalNotRetryableReason(refusal)} data-testid="refused-not-retryable">
+        {(refusal || modelAuth) && (
+          <Chip tone="neutral" title={refusal ? refusalNotRetryableReason(refusal) : MODEL_AUTH_NOT_RETRYABLE} data-testid="refused-not-retryable">
             Not retryable
           </Chip>
         )}
-        {failedNodeId && !refusal && (
+        {failedNodeId && !refusal && !modelAuth && (
           <Button
             onClick={() => openRetryModal(failedNodeId)}
             disabled={retryInFlight}
@@ -722,7 +726,7 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
 
           {run.error && (
             <div className="mb-4" data-testid={refusal ? 'refused-banner' : undefined}>
-              <Banner title={refusal ? `Refused (${refusal.code}):` : 'Run failed:'} layout={refusal ? 'stacked' : 'inline'}>
+              <Banner title={refusal ? `Refused (${refusal.code}):` : modelAuth ? 'Model sign-in failed:' : 'Run failed:'} layout={refusal || modelAuth ? 'stacked' : 'inline'}>
                 {run.error.message}
                 {run.error.nodeId && run.error.nodeId !== 'unknown' && (
                   <span className="ml-2 text-[11px] text-danger-fg">
@@ -734,7 +738,12 @@ function ReplayFrame({ pipelineId, runId }: ReplayFrameProps) {
                     {refusalNotRetryableReason(refusal)}
                   </span>
                 )}
-                {run.status === 'failed' && !refusal && run.error.nodeId && run.error.nodeId !== 'unknown' && (
+                {modelAuth && (
+                  <span className="mt-2 block text-xs text-text-secondary" data-testid="model-auth-reason">
+                    {MODEL_AUTH_NOT_RETRYABLE}
+                  </span>
+                )}
+                {run.status === 'failed' && !refusal && !modelAuth && run.error.nodeId && run.error.nodeId !== 'unknown' && (
                   <div className="mt-2">
                     <Button
                       onClick={() => handleResumeFromHere(run.error!.nodeId)}

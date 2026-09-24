@@ -57,12 +57,14 @@ export interface PresentationDocumentPageProps {
   idToken: string | null;
   /** Whether this viewer may write revisions. Read-only when absent or false. */
   canEdit?: boolean;
+  /** Who to ask for access when this reader may not open the deck. */
+  ownerName?: string | null;
   /** The Documents explorer's search, so a citation names a real document. */
   onSearchSources?: (query: string) => PresentationSourceOption[] | Promise<PresentationSourceOption[]>;
   className?: string;
 }
 
-export function PresentationDocumentPage({ documentId, idToken, canEdit = false, onSearchSources, className }: PresentationDocumentPageProps) {
+export function PresentationDocumentPage({ documentId, idToken, canEdit = false, ownerName, onSearchSources, className }: PresentationDocumentPageProps) {
   const presentation = usePresentationDocument({ documentId, idToken });
   const binding = useEditorShellBinding();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -235,6 +237,7 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
         onDownload={revision ? () => downloadRevision(revision.id) : undefined}
         onOpenPreview={openPreview}
         state={presentation.state}
+        ownerName={ownerName ?? null}
         {...(presentation.error ? { errorMessage: presentation.error } : {})}
         onRetry={presentation.reload}
         {...(notice ? { notice } : {})}

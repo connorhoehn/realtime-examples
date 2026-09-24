@@ -47,6 +47,7 @@ const CATEGORY_TONE: Record<ErrorCategory, ChipTone> = {
   RegistryConflict: 'accent',
   // A refusal is a decision, not a fault: the step said no to the request.
   Refused: 'caution',
+  ModelAuth: 'caution',
   UnknownError: 'neutral',
 };
 
@@ -58,6 +59,7 @@ function categoryLabel(cat: ErrorCategory): string {
     case 'ValidationError':  return 'Validation Error';
     case 'RegistryConflict': return 'Registry Conflict';
     case 'Refused':          return 'Refused';
+    case 'ModelAuth':        return 'Model sign-in';
     case 'UnknownError':     return 'Unknown Error';
     default:                 return String(cat);
   }
@@ -180,7 +182,7 @@ export default function ErrorOverlay({ error, anchor, onDismiss, onRetry }: Erro
         <Button variant="secondary" size="sm" onClick={handleCopy} data-testid="error-copy-btn">
           {copied ? 'Copied!' : 'Copy error details'}
         </Button>
-        {onRetry && category !== 'Refused' && (
+        {onRetry && category !== 'Refused' && category !== 'ModelAuth' && (
           <Button variant="primary" size="sm" onClick={handleRetry} data-testid="error-retry-btn">
             Retry from here
           </Button>

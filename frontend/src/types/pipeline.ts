@@ -349,6 +349,8 @@ export interface DeckRevisionStepOutput {
   rebasedOnto?: string;
   /** The check step's measurements, before the edit → after it: "Title: 3 → 2 words". */
   facts?: string[];
+  /** What the edit changed, named plainly: "slide 1 subtitle", "slide 3 bullets". */
+  changes?: string[];
   /** True when the model was asked a second time to meet what the instruction counted. */
   retried?: boolean;
   artifacts?: Array<{ artifactId: string; kind: 'presentation'; revisionId: string; slideCount: number; title: string }>;
@@ -366,6 +368,8 @@ export interface DeckCheckStepOutput {
   documentId: string;
   /** "Title: 3 → 2 words" — before the edit → after it. */
   facts: string[];
+  /** What the edit changed, named plainly, for an instruction with nothing to count. */
+  changes?: string[];
   /** What the instruction asked in countable terms, as parsed. */
   constraints: Array<{ kind: string; subject: string; metric: string; n?: number; phrase: string }>;
   retried: boolean;
@@ -1387,6 +1391,8 @@ export type ErrorCategory =
   | 'LLMError'
   | 'RegistryConflict'
   | 'Refused'
+  /** The model could not sign in (missing or expired credentials): terminal until an operator refreshes them. */
+  | 'ModelAuth'
   | 'UnknownError';
 
 /** Whether the platform would retry this failure on its own; a `Refused` run is `terminal`. */
