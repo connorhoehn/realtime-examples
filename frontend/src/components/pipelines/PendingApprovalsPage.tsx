@@ -31,6 +31,7 @@ import { getPipelineRun } from '../../api/pipelineRuns';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { Button, Card, Chip, EmptyState, InlineAlert, PageHeader, SkeletonCard, Textarea } from '@connorhoehn/ui-components';
 import type { Approver, PipelineDefinition } from '../../types/pipeline';
+import { platformAuthHeaders } from '../../api/platformAuth';
 
 /** Values longer than this are wrapped in a collapsible <details>. Picked
  *  to comfortably show ~4-6 lines of plain text inline before clipping. */
@@ -535,7 +536,7 @@ export default function PendingApprovalsPage() {
       void fetch(`${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(runId)}/approvals`, {
         method: 'POST',
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
+        headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ stepId, decision, ...(comment ? { comment } : {}) }),
       })
         .then(async (res) => {

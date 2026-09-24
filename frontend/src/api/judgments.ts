@@ -23,6 +23,7 @@ import type {
   FetchAggregatesResult,
   JudgmentApi,
 } from '@connorhoehn/ui-components/pipelines';
+import { platformAuthHeaders } from './platformAuth';
 
 /**
  * Fetches the full rawModelText for a judgment. Returns null on 404
@@ -33,7 +34,7 @@ import type {
 export async function fetchJudgmentRawText(judgmentId: string): Promise<string | null> {
   const url = `/api/judgments/${encodeURIComponent(judgmentId)}/raw-text`;
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
   });
   if (res.status === 404) return null;
@@ -61,7 +62,7 @@ export async function fetchJudgmentAggregates(
 
   const url = `/api/judgments/aggregates${qs.toString() ? `?${qs}` : ''}`;
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
   });
 

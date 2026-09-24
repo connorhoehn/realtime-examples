@@ -20,6 +20,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import { useEventStreamContextOptional } from '../context/EventStreamContext';
 import { PipelineRunsContext, type PipelineRunsValue } from '../context/PipelineRunsContext';
 import { loadPipeline } from '../persistence/pipelineStorage';
+import { platformAuthHeaders } from '../../../api/platformAuth';
 import type {
   ApprovalNodeData,
   Approver,
@@ -246,6 +247,7 @@ export function usePendingApprovalsState(): PendingApprovalsState {
       try {
         const res = await fetch('/api/pipelines/approvals', {
           credentials: 'same-origin',
+          headers: platformAuthHeaders(),
         });
         if (res.status === 404) return null;
         if (!res.ok) {

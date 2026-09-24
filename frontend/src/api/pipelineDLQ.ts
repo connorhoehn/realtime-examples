@@ -14,6 +14,7 @@
 // shape becomes the view model; everything downstream reads `DLQEntry`.
 
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { platformAuthHeaders } from './platformAuth';
 
 // ---------------------------------------------------------------------------
 // Wire shape (what the server sends)
@@ -151,7 +152,7 @@ export async function listDLQEntries(options?: {
   const url = `${PLATFORM_API_URL}/api/pipelines/dlq${params.toString() ? `?${params}` : ''}`;
 
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
   });
 
@@ -179,7 +180,7 @@ export async function redriveDLQEntries(
 ): Promise<DLQRedriveResponse> {
   const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/dlq/redrive`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify({
       ids,
@@ -209,7 +210,7 @@ export async function purgeDLQEntries(
 ): Promise<DLQPurgeResponse> {
   const res = await fetch(`${PLATFORM_API_URL}/api/pipelines/dlq/purge`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify({
       ids,
@@ -238,7 +239,7 @@ export async function purgeDLQEntries(
 export async function getRunRedrivenBy(pipelineId: string, runId: string): Promise<string[]> {
   const url = `${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}`;
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
   });
   if (!res.ok) return [];

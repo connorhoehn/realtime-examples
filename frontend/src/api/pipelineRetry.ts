@@ -3,6 +3,8 @@
 // API client for pipeline retry-from-node endpoint.
 // POST /api/pipelines/:pipelineId/runs/:runId/retry/:nodeId
 
+import { platformAuthHeaders } from './platformAuth';
+
 export interface RetryFromNodeResponse {
   newRunId: string;
   originalRunId: string;
@@ -23,7 +25,7 @@ export async function forceFail(pipelineId: string, runId: string): Promise<Forc
   const url = `/api/pipelines/${pipelineId}/runs/${runId}/force-fail`;
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
   });
   if (!res.ok) {
@@ -44,9 +46,7 @@ export async function retryFromNode(
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ inputs, ...(snapshotInput ? { snapshotInput } : {}) }),
   });
 

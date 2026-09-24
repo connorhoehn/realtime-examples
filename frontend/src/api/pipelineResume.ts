@@ -7,6 +7,8 @@
 // PipelineModule.resumeFromStep (preserving accumulated context and
 // incrementing `replayAttempts`), whereas retry triggers a brand-new run.
 
+import { platformAuthHeaders } from './platformAuth';
+
 export interface ResumeFromStepResponse {
   runId: string;
   fromNodeId: string;
@@ -34,7 +36,7 @@ export async function resumeFromStep(
 
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify(options ?? {}),
   });

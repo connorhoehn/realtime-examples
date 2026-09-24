@@ -9,6 +9,7 @@ import {
   checkResponseForRateLimit,
   throwIfRateLimited,
 } from './rateLimitGate';
+import { platformAuthHeaders } from './platformAuth';
 
 export interface ListRunsResponse {
   runs: PipelineRun[];
@@ -42,9 +43,7 @@ export async function listPipelineRuns(
     // localStorage fallback kicks in via the empty result below).
     throwIfRateLimited();
     const res = await fetch(url, {
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include', // Send cookies for auth
     });
 
@@ -107,7 +106,7 @@ export async function getRunImageLineage(
   const url = `/api/pipeline/runs/${encodeURIComponent(runId)}/image-lineage?pipelineId=${encodeURIComponent(pipelineId)}`;
   try {
     const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
     });
     if (!res.ok) return [];
@@ -136,7 +135,7 @@ export async function getPipelineRun(
 
   try {
     const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json' },
+      headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
     });
     if (res.status === 404) return null;
