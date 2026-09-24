@@ -4,7 +4,9 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({ useDeckReviseStatus: () => ({ lastWritten: null }) }));
+// The paging itself is realtime-modules `usePresentationRevisions` (Loop 31
+// ppt, tested there); this checks the app's wrapper against the real library.
+import { releasePresentationRevisions } from '@connorhoehn/realtime-modules/client';
 
 import { REVISION_PAGE_SIZE, usePresentationDocument } from '../presentationDocument';
 
@@ -14,6 +16,7 @@ const slides = (n: number) => [{ id: 'cover', index: 1, title: `Cover v${n}` }];
 
 const originalFetch = globalThis.fetch;
 beforeEach(() => {
+  releasePresentationRevisions();
   globalThis.fetch = vi.fn(async (input: string) => {
     const url = new URL(String(input));
     const single = /\/revisions\/(v\d+)$/.exec(url.pathname);

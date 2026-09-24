@@ -8,39 +8,20 @@
 // on its own: the markup is turned into object URLs, held per revision in a
 // small shared cache (a revision never changes) and revoked on eviction.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useDeckReviseStatus } from '@connorhoehn/realtime-modules/client';
+import { useEffect, useRef, useState } from 'react';
+import {
+  usePresentationRevisions,
+  type PresentationRevisionSummary,
+  type UsePresentationRevisionsResult,
+} from '@connorhoehn/realtime-modules/client';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 
-/** One revision, as `GET /api/documents/:id/revisions` shapes it. */
-export interface PresentationRevisionView {
-  id: string;
-  label: string;
-  createdAt: string;
-  createdBy: string;
-  slideCount: number;
-  contentType?: string;
-  sizeBytes?: number;
-  /**
-   * Whether the DeckSpec this revision was rendered from was kept. False for
-   * revisions written before specs were stored: they can be read and
-   * downloaded, but not reopened for editing.
-   */
-  hasSpec?: boolean;
-  /** What the revision cited, as the generator recorded it. */
-  sources?: Array<{ documentId: string; title: string; kind?: 'document' | 'transcript' }>;
-  /** A composer edit's revision names the run that wrote it (platform `producedBy`). */
-  producedBy?: { pipelineId: string; runId: string; requestId: string };
-  /** The deck's own title (its spec's), sent only where it differs from the document's. */
-  heading?: string;
-  slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
-  /**
-   * False for a revision a paged list named without its slide list (every one
-   * but the head): `slides` is empty until `focusRevisionId` reads it.
-   * Absent means true (a full list, a test fixture).
-   */
-  slidesLoaded?: boolean;
-}
+/**
+ * One revision, as `GET /api/documents/:id/revisions` shapes it. The paging
+ * and its cache live in realtime-modules (`usePresentationRevisions`, Loop 31
+ * ppt); this is its summary type under the name the views already use.
+ */
+export type PresentationRevisionView = PresentationRevisionSummary;
 
 /**
  * "Titled “Audit E2E”" — the deck's own heading as a subtitle, when it says
@@ -54,220 +35,28 @@ export function deckHeadingSubtitle(documentTitle: string | undefined, heading: 
   return fold(text) === fold(documentTitle ?? '') ? undefined : `Titled “${text.slice(0, 120)}”`;
 }
 
-export interface PresentationDocumentResponse {
-  documentId: string;
-  title: string;
-  type: string;
-  revisions: PresentationRevisionView[];
-}
-
-/** One page of `GET …/revisions?limit=` — newest first, summaries (the head alone with slides). */
-interface PresentationRevisionPage {
-  documentId: string;
-  title: string;
-  type: string;
-  /** Absent from a replica that predates paging: then `revisions` is the whole list, oldest first. */
-  total?: number;
-  revisions: Array<Omit<PresentationRevisionView, 'slides'> & { slides?: PresentationRevisionView['slides'] }>;
-  nextCursor?: string | null;
-}
-
 /** How many slide previews are held at once. A deck, not an image cache. */
 export const MAX_SLIDE_PREVIEWS = 40;
 
-/**
- * Revisions per page of the list (NFR revision paging, Loop 30). A deck keeps
- * every revision (v24+ is common), and the unpaged list grew with each — every
- * revision's slide list, one manifest blob per older revision. A page is the
- * newest ten, summary fields only.
- */
+/** Revisions per page of the list (Loop 30 paging): the newest ten, summaries only. */
 export const REVISION_PAGE_SIZE = 10;
 
 export interface UsePresentationOptions {
   documentId: string;
   idToken: string | null;
-  /**
-   * A revision this view must be able to show even when it is older than the
-   * pages in hand (a `?revision=` link, a run card's written revision, a pick
-   * from the older list): its summary and slide list are read on their own.
-   */
+  /** A revision the view must be able to show even when older than the pages in hand. */
   focusRevisionId?: string | null;
 }
 
-export interface PresentationState {
-  title: string;
-  /** Oldest first, as the unpaged list always was — but only the pages read so far. */
-  revisions: PresentationRevisionView[];
-  /** Every revision the deck has, read or not. */
-  total: number;
-  /** Revisions older than the oldest in hand; `loadOlder` reads the next page of them. */
-  olderCount: number;
-  loadingOlder: boolean;
-  loadOlder: () => void;
-  /**
-   * `no-access`: the revisions answered 403/404. The platform answers a deck
-   * this reader may not open with the same 404 as a missing one (NFR #135), so
-   * both read "You don't have access — ask <owner> to share it", never a code.
-   */
-  state: 'loading' | 'ready' | 'empty' | 'error' | 'no-access';
-  error: string | null;
-  reload: () => void;
-}
+export type PresentationState = UsePresentationRevisionsResult;
 
-/** A page's revision as the views take it: `slides` always an array, `slidesLoaded` saying whether it is real. */
-function viewOf(revision: PresentationRevisionPage['revisions'][number]): PresentationRevisionView {
-  return { ...revision, slides: revision.slides ?? [], slidesLoaded: Array.isArray(revision.slides) };
-}
-
-/** Oldest first, one entry per id; a later copy (with its slides) wins. */
-function mergeRevisions(...lists: PresentationRevisionView[][]): PresentationRevisionView[] {
-  const byId = new Map<string, PresentationRevisionView>();
-  for (const list of lists) {
-    for (const revision of list) {
-      const held = byId.get(revision.id);
-      byId.set(revision.id, held && held.slidesLoaded && !revision.slidesLoaded ? held : revision);
-    }
-  }
-  const number = (id: string) => Number(/^v(\d+)$/.exec(id)?.[1] ?? NaN);
-  return [...byId.values()].sort((a, b) => {
-    const na = number(a.id);
-    const nb = number(b.id);
-    return Number.isNaN(na) || Number.isNaN(nb) ? a.createdAt.localeCompare(b.createdAt) : na - nb;
-  });
-}
-
+/**
+ * The deck's revisions, paged, from the one cache every view of this deck
+ * shares (editor, workbench, a run's deck card): realtime-modules
+ * `usePresentationRevisions` against this app's platform-api.
+ */
 export function usePresentationDocument({ documentId, idToken, focusRevisionId }: UsePresentationOptions): PresentationState {
-  // `paged`: the ids the list pages named, newest back to the oldest read —
-  // what `before=` continues from. A focused revision is held but not paged, so
-  // reading v5 on its own never makes v6…v18 look already read.
-  const [data, setData] = useState<{ title: string; total: number; revisions: PresentationRevisionView[]; paged: string[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [noAccess, setNoAccess] = useState(false);
-  const [generation, setGeneration] = useState(0);
-  const reload = useCallback(() => setGeneration((n) => n + 1), []);
-  const base = `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`;
-
-  useEffect(() => {
-    if (!idToken) return undefined;
-    const controller = new AbortController();
-    let live = true;
-    setLoading(true);
-    void (async () => {
-      try {
-        const res = await fetch(`${base}?limit=${REVISION_PAGE_SIZE}`, { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal });
-        if (res.status === 403 || res.status === 404) {
-          if (!live) return;
-          setData(null);
-          setNoAccess(true);
-          setError(null);
-          return;
-        }
-        if (!res.ok) throw new Error(`The presentation could not be read (the server answered ${res.status}).`);
-        const body = await res.json() as PresentationRevisionPage;
-        if (!live) return;
-        const paged = typeof body.total === 'number';
-        const page = (paged ? [...body.revisions].reverse() : body.revisions).map(viewOf);
-        // A reload (a new revision, a save) re-reads the newest page and keeps
-        // the older ones already read — a revision never changes.
-        setData((held) => ({
-          title: body.title,
-          total: paged ? body.total! : page.length,
-          revisions: mergeRevisions(held?.revisions ?? [], page),
-          paged: [...new Set([...(held?.paged ?? []), ...page.map((revision) => revision.id)])],
-        }));
-        setNoAccess(false);
-        setError(null);
-      } catch (err) {
-        if (!live || controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'The presentation could not be read');
-      } finally {
-        if (live) setLoading(false);
-      }
-    })();
-    return () => { live = false; controller.abort(); };
-  }, [base, idToken, generation]);
-
-  // A new document: nothing of the last one's pages carries over.
-  useEffect(() => { setData(null); }, [documentId]);
-
-  const pagedRevisions = data ? data.revisions.filter((revision) => data.paged.includes(revision.id)) : [];
-  const olderCount = data ? Math.max(0, data.total - pagedRevisions.length) : 0;
-  const cursor = olderCount > 0 ? pagedRevisions[0]?.id ?? null : null;
-  const loadOlder = useCallback(() => {
-    if (!idToken || !cursor || loadingOlder) return;
-    setLoadingOlder(true);
-    void (async () => {
-      try {
-        const res = await fetch(`${base}?limit=${REVISION_PAGE_SIZE}&before=${encodeURIComponent(cursor)}`, { headers: { authorization: `Bearer ${idToken}` } });
-        if (!res.ok) throw new Error(`Older revisions could not be read (the server answered ${res.status}).`);
-        const body = await res.json() as PresentationRevisionPage;
-        const page = [...body.revisions].reverse().map(viewOf);
-        setData((held) => (held ? {
-          ...held,
-          revisions: mergeRevisions(held.revisions, page),
-          paged: [...new Set([...held.paged, ...page.map((revision) => revision.id)])],
-        } : held));
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Older revisions could not be read');
-      } finally {
-        setLoadingOlder(false);
-      }
-    })();
-  }, [base, idToken, cursor, loadingOlder]);
-
-  // The one revision this view must show: read its summary and slide list
-  // (`GET …/revisions/:rev`) when the pages in hand lack it or its slides.
-  const focus = focusRevisionId ? data?.revisions.find((revision) => revision.id === focusRevisionId) : undefined;
-  const needsFocus = !!focusRevisionId && !!data && !focus?.slidesLoaded;
-  useEffect(() => {
-    if (!needsFocus || !idToken || !focusRevisionId) return undefined;
-    let live = true;
-    void (async () => {
-      try {
-        const res = await fetch(`${base}/${encodeURIComponent(focusRevisionId)}`, { headers: { authorization: `Bearer ${idToken}` } });
-        if (!res.ok || !live) return;
-        const body = await res.json() as { revision?: PresentationRevisionPage['revisions'][number] };
-        if (!body.revision || !live) return;
-        const one = viewOf(body.revision);
-        setData((held) => (held ? { ...held, revisions: mergeRevisions(held.revisions, [one]) } : held));
-      } catch {
-        // An unreadable revision stays as the page listed it.
-      }
-    })();
-    return () => { live = false; };
-  }, [base, idToken, focusRevisionId, needsFocus]);
-
-  // NFR #15: a revision written while the page is open — a `/deck` run, a
-  // revise, another tab's save — arrives on `pipeline:run:deck-revise:<id>`
-  // (Redis relay and MQ, one frame per socket whichever gateway replica holds
-  // it) and re-reads the list once. A revision already listed does nothing.
-  const { lastWritten } = useDeckReviseStatus(documentId);
-  const writtenId = lastWritten?.revisionId;
-  const listed = !!writtenId && !!data?.revisions.some((revision) => revision.id === writtenId);
-  useEffect(() => {
-    if (writtenId && !listed) reload();
-    // Only a newly named revision re-reads; the list it brings settles `listed`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [writtenId]);
-
-  const revisions = data?.revisions ?? [];
-  const total = data?.total ?? 0;
-  return {
-    title: data?.title ?? 'Presentation',
-    revisions,
-    total,
-    olderCount,
-    loadingOlder,
-    loadOlder,
-    state: loading && !data ? 'loading'
-      : noAccess && !data ? 'no-access'
-      : error && !data ? 'error'
-        : revisions.length === 0 ? 'empty' : 'ready',
-    error,
-    reload,
-  };
+  return usePresentationRevisions({ apiBaseUrl: PLATFORM_API_URL, documentId, idToken, focusRevisionId, pageSize: REVISION_PAGE_SIZE });
 }
 
 /**
