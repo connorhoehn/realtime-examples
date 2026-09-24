@@ -85,13 +85,48 @@ const PERSON = devPerson(AS);
 const [GIVEN, ...FAMILY] = PERSON.displayName.split(' ');
 const TOKEN = `${b64({ alg: 'none', typ: 'JWT' })}.${b64({ sub: SUB, email: PERSON.email, given_name: GIVEN, family_name: FAMILY.join(' '), 'custom:orgId': 'dev-org' })}.x`;
 
+/**
+ * A platform that is restarting (a dead :13001 with the pod Running, ~40 s, or
+ * a replica leaving the Service) is waited out on calls that are safe to
+ * repeat: every GET, and `/api/deck/revise-run`, which is idempotent by its
+ * requestId (a 409 there is that requestId still starting), and a run's GET
+ * answering 404 just after it started. Anything else fails on the first
+ * error, as before.
+ */
+const RETRY_FOR_MS = 180_000;
+const repeatable = (path, method) => method === 'GET' || path === '/api/deck/revise-run';
+
 async function api(path, body, method = body ? 'POST' : 'GET') {
   const t0 = Date.now();
-  const res = await fetch(`${PLATFORM}${path}`, {
-    method,
-    headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { 'content-type': 'application/json' } : {}) },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
+  let res;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      res = await fetch(`${PLATFORM}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${TOKEN}`, ...(body ? { 'content-type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      // 409 on revise-run: the same requestId is still being started (an
+      // earlier attempt reached the platform). 404 on a run just started: its
+      // row is not written yet, or its pod died and another is resuming it.
+      const waitable = res.status === 502 || res.status === 503
+        || (res.status === 409 && path === '/api/deck/revise-run')
+        || (res.status === 404 && /^\/api\/pipelines\/[^/]+\/runs\//.test(path));
+      // 429: the per-user read limit (twenty helpers polling as one person
+      // share it) — wait the Retry-After it names, then ask again.
+      if (res.status === 429 && repeatable(path, method) && Date.now() - t0 <= RETRY_FOR_MS) {
+        const after = Number(res.headers.get('retry-after')) || 1;
+        await res.text().catch(() => '');
+        await new Promise((r) => setTimeout(r, after * 1000 + Math.floor(Math.random() * 500)));
+        continue;
+      }
+      if (!waitable || !repeatable(path, method) || Date.now() - t0 > RETRY_FOR_MS) break;
+    } catch (err) {
+      if (!repeatable(path, method) || Date.now() - t0 > RETRY_FOR_MS) throw err;
+    }
+    if (attempt === 0) log(`platform unavailable on ${method} ${path.replace(/\?.*/, '')} (${res?.status ?? 'no answer'}); waiting for it (up to ${RETRY_FOR_MS / 1000} s)`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
   const text = await res.text();
   timings[`${method} ${path.replace(/\?.*/, '')}`] = Date.now() - t0;
   let json;
@@ -274,7 +309,9 @@ async function revise(documentId, instruction) {
   const start = await api('/api/deck/revise-run', { documentId, instruction, requestId, ...(head ? { baseRevisionId: head } : {}), ...(slideId ? { slideId } : {}) });
   log(`run ${start.runId} started on ${documentId} (base ${head})`);
   let run;
-  for (let i = 0; i < 120; i += 1) {
+  // Up to 10 minutes: a run may wait its turn for a model slot (platform
+  // DECK_MODEL_SLOT_WAIT_MS, 120 s) and ride out a platform restart.
+  for (const until = Date.now() + 600_000; Date.now() < until;) {
     run = await api(`/api/pipelines/deck-revise/runs/${start.runId}`);
     const status = run.status ?? run.run?.status;
     if (['completed', 'failed', 'cancelled'].includes(status)) break;
