@@ -1329,3 +1329,19 @@ primary button measured from the screenshot's pixels (the computed-style ratio b
 mode paints a gradient backdrop computed styles cannot see; a disabled button is INFO); canvases
 smaller than their box; console errors minus WebSocket/fetch/429 noise. One retry per surface;
 a failed surface is recorded and the pass goes on.
+
+## Margin comments → agent: data layer and multi-node (NFR Loop 35 glance, 2026-09-24)
+
+Landed since this review's last entry (2026-09-23) and not described above: a margin comment can be
+handed to the page composer ("Ask agent" / ⌥2 / `/agent`, `ff5f0165`), the run's suggestion resolves
+the thread on Accept rather than on suggest (`ea9f53d1`), and a margin verdict names one run and
+survives the tab closing (`ad2937cb`, `c9d61b97`; platform-api `7993f2b`, `5168b0d`). The multi-node
+side is tracked in the NFR doc (`docs/design/nfr/active-now-and-decks.md`), not here:
+
+| Gap | Where it stands |
+|---|---|
+| One suggestion key per ten-minute bucket, so a verdict resolved other runs' marks | Fixed (NFR #213): per-run keys; verified on 1 and 2 platform replicas. |
+| A verdict whose tab closed before it reported left the suggestion `suggested` | Fixed (NFR #214): outbox + `keepalive` + server-side resolve, one resolve run per run across replicas. |
+| The verdict outbox is per browser: if its keepalive POST also fails, it is replayed only when that browser reopens the page | Open (NFR #214 "Left"). |
+| Marks written under a legacy shared key (before #213) are refused a server-side resolve (409) and settle in the page only when one run holds the key | Open by design (NFR #213); old pages can keep marks nobody can resolve server-side. |
+| Closed-tab accept/reject and the linked comment's verdict reply | Fixed (NFR #201): exactly one verdict reply, 10/10 on 2 replicas. |
