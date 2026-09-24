@@ -183,6 +183,12 @@ function startEventBusSubscriber({
         continue;
       }
 
+      // Emit the whole batch first, then ack it with parallel DELETEs. Acking
+      // each message before emitting the next put event k of a batch behind
+      // k-1 DELETE round trips (NFR loop 30). A message is still deleted only
+      // after it was emitted; one that fails to delete redelivers after its
+      // visibility timeout and the bridge drops the copy by BusEvent id.
+      const acks: Array<{ receiptHandle: string; messageId: string; emitted: boolean }> = [];
       for (const message of messages) {
         if (stopped) break;
         let busEvent: any;
@@ -201,13 +207,7 @@ function startEventBusSubscriber({
             `[event-bus-subscriber] message body parsed but lacks .type field; skipping`,
             { messageId: message.message_id },
           );
-          try {
-            await deleteMessage(message.receipt_handle);
-          } catch (err: any) {
-            log.warn?.(
-              `[event-bus-subscriber] deleteMessage failed for malformed body: ${err && err.message}`,
-            );
-          }
+          acks.push({ receiptHandle: message.receipt_handle, messageId: message.message_id, emitted: false });
           continue;
         }
 
@@ -219,16 +219,25 @@ function startEventBusSubscriber({
             { type: busEvent.type },
           );
         }
-
-        try {
-          await deleteMessage(message.receipt_handle);
-        } catch (err: any) {
-          log.warn?.(
-            `[event-bus-subscriber] deleteMessage failed; message will redeliver after visibility timeout`,
-            { messageId: message.message_id, error: err && err.message },
-          );
-        }
+        acks.push({ receiptHandle: message.receipt_handle, messageId: message.message_id, emitted: true });
       }
+
+      await Promise.all(acks.map(async (ack) => {
+        try {
+          await deleteMessage(ack.receiptHandle);
+        } catch (err: any) {
+          if (ack.emitted) {
+            log.warn?.(
+              `[event-bus-subscriber] deleteMessage failed; message will redeliver after visibility timeout`,
+              { messageId: ack.messageId, error: err && err.message },
+            );
+          } else {
+            log.warn?.(
+              `[event-bus-subscriber] deleteMessage failed for malformed body: ${err && err.message}`,
+            );
+          }
+        }
+      }));
     }
   }
 

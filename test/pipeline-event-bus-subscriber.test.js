@@ -241,6 +241,36 @@ describe('startEventBusSubscriber', () => {
     expect(calls.deletes).toEqual(['rh-1', 'rh-2']);
   });
 
+  test('emits a whole batch before acking any of it (NFR loop 30)', async () => {
+    const order = [];
+    const eventSource = new EventEmitter();
+    eventSource.on('event', (e) => order.push(`emit:${e.payload.runId}`));
+    const { fakeFetch: inner } = makeFakeFetch({
+      receiveScript: [
+        { messages: ['a', 'b', 'c'].map((id) => ({
+          message_id: `srv-${id}`,
+          body: JSON.stringify({ type: 'pipeline.step.started', payload: { runId: id }, timestamp: 1, version: 1 }),
+          receipt_handle: `rh-${id}`,
+        })) },
+      ],
+    });
+    const fakeFetch = async (url, opts = {}) => {
+      if ((opts.method || '').toUpperCase() === 'DELETE') order.push(`delete:${decodeURIComponent(url.split('/messages/')[1])}`);
+      return inner(url, opts);
+    };
+
+    const sub = startEventBusSubscriber({
+      eventSource,
+      queueServiceUrl: 'http://q',
+      logger: makeLogger(),
+      _fetch: fakeFetch,
+      _setTimeout: makeSyncSetTimeout(),
+    });
+    await drainOnce(sub);
+
+    expect(order).toEqual(['emit:a', 'emit:b', 'emit:c', 'delete:rh-a', 'delete:rh-b', 'delete:rh-c']);
+  });
+
   test('JSON.parse failure on body is logged and loop continues without crash', async () => {
     const eventSource = new EventEmitter();
     const received = [];
