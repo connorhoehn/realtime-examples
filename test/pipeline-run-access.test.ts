@@ -153,6 +153,24 @@ describe('pipeline:run:<id> subscribe authorization (NFR #142)', () => {
     expect(kv.data.get('pipeline:runaccess:dev-alice|pipeline:run:r4')).toBe('1');
   });
 
+  it('a grant change takes back refusals: they stay local and forgetRefusals drops them (NFR #196)', async () => {
+    const store = new RunMetaStore(null);
+    store.remember('r11', { ownerId: 'dev-connor' });
+    let shared = false;
+    const calls: any[] = [];
+    const kv = sharedKv();
+    const a = new RunChannelAuthorizer(store, { authorize: async (b: any) => { calls.push(b); return { allow: shared, ownerId: 'dev-connor' }; } }, kv);
+    await expect(a.authorize(users.frank, 'pipeline:run:r11')).resolves.toMatchObject({ decision: 'deny' });
+    expect(kv.data.has('pipeline:runaccess:dev-frank|pipeline:run:r11')).toBe(false);
+    shared = true; // connor adds the run to frank's grant
+    await expect(a.authorize(users.frank, 'pipeline:run:r11')).resolves.toMatchObject({ decision: 'deny' });
+    expect(calls).toHaveLength(1); // still the cached refusal
+    expect(a.forgetRefusals()).toBe(1);
+    await expect(a.authorize(users.frank, 'pipeline:run:r11')).resolves.toMatchObject({ decision: 'allow' });
+    expect(kv.data.get('pipeline:runaccess:dev-frank|pipeline:run:r11')).toBe('1');
+    expect(a.forgetRefusals()).toBe(0); // allows stay
+  });
+
   it('a platform failure refuses', async () => {
     const store = new RunMetaStore(null);
     store.remember('r5', { ownerId: 'dev-connor', documentId: 'doc-1' });

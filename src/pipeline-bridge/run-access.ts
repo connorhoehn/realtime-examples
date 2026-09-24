@@ -202,8 +202,9 @@ export type RunAccessDecision =
 /**
  * Subscribe-time authorization for `pipeline:run:<id>` (NFR #142).
  * Decisions for non-owners are cached per (user, channel) for `decisionTtlSec`
- * locally and in the cache Redis, so a page that re-subscribes does not ask
- * the platform each time.
+ * locally, and allows also in the cache Redis, so a page that re-subscribes
+ * does not ask the platform each time. Refusals stay local so a grant change
+ * can drop them (NFR #196).
  */
 export class RunChannelAuthorizer {
   private readonly decisions = new Map<string, { allow: boolean; exp: number }>();
@@ -300,10 +301,12 @@ export class RunChannelAuthorizer {
     if (local && local.exp > Date.now()) return local.allow;
     if (!this.kv || this.kv.isReady === false) return null;
     try {
+      // NFR #196: only an allow is shared; a refusal is this replica's own,
+      // so an access signal can take it back (`forgetRefusals`).
       const raw = await this.kv.get(`pipeline:runaccess:${key}`);
-      if (raw === '1' || raw === '0') {
-        this.decisions.set(key, { allow: raw === '1', exp: Date.now() + this.decisionTtlSec * 1000 });
-        return raw === '1';
+      if (raw === '1') {
+        this.decisions.set(key, { allow: true, exp: Date.now() + this.decisionTtlSec * 1000 });
+        return true;
       }
     } catch { /* a slow or absent cache is a miss */ }
     return null;
@@ -315,7 +318,21 @@ export class RunChannelAuthorizer {
       const oldest = this.decisions.keys().next().value;
       if (oldest !== undefined) this.decisions.delete(oldest);
     }
-    this.kv?.set(`pipeline:runaccess:${key}`, allow ? '1' : '0', { EX: this.decisionTtlSec }).catch(() => {});
+    if (allow) this.kv?.set(`pipeline:runaccess:${key}`, '1', { EX: this.decisionTtlSec }).catch(() => {});
+  }
+
+  /**
+   * NFR #196: a sharing grant changed (the platform's `work-graph.access.changed`
+   * signal, heard by every replica). A run it newly shows was refused a moment
+   * ago; drop the refusals so the next subscribe asks again instead of waiting
+   * out the minute. Allows stay: a revocation is bounded by their TTL, as before.
+   */
+  forgetRefusals(): number {
+    let dropped = 0;
+    for (const [key, d] of this.decisions) {
+      if (!d.allow) { this.decisions.delete(key); dropped += 1; }
+    }
+    return dropped;
   }
 }
 

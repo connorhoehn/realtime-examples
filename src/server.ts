@@ -129,6 +129,7 @@ import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coo
 import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
 import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService, webhookSecretMode, browserChannelDenial, guardRoomIdentity } from './realtime-fanout/raw-channel-guards';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
+import { guardPipelineActivity, createOnceClaimer } from './realtime-fanout/activity/pipeline-activity';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
 // import) stays gateway-side under the frontend + platform-api layer.
@@ -1949,12 +1950,13 @@ class DistributedWebSocketServer {
             logger: this.logger,
         });
         // NFR #176: subscribe beyond `activity:broadcast` and getHistory are gated.
-        const activityService = guardActivityService(new GatewayActivityService({
+        // NFR #195: relayed pipeline events are never broadcast; one history entry per person.
+        const activityService = guardPipelineActivity(guardActivityService(new GatewayActivityService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
             historyStore: activityHistoryStore,
-        }) as any);
+        }) as any), { claimOnce: createOnceClaimer(this.redisPublisher as any) });
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 
@@ -2063,7 +2065,12 @@ class DistributedWebSocketServer {
             const revalidation = setInterval(() => { void workGraph.revalidateDue(); }, 1_000);
             revalidation.unref?.();
             const unsubscribeAccess = this.pubSub
-                ? new PubSubAccessChanges(this.pubSub).subscribe((change) => { void workGraph.revalidateMatching(change); })
+                ? new PubSubAccessChanges(this.pubSub).subscribe((change) => {
+                    // NFR #196: a run the change newly shows was refused a moment ago.
+                    (require('./pipeline-bridge/run-access') as typeof import('./pipeline-bridge/run-access'))
+                        .getRunChannelAuthorizer()?.forgetRefusals();
+                    void workGraph.revalidateMatching(change);
+                })
                 : null;
             const onPubSubReady = ({ role }: { role: string }) => {
                 if (role === 'subscriber') void workGraph.revalidateAll();
