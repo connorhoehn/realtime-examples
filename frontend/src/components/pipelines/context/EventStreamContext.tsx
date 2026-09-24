@@ -21,6 +21,7 @@ import type {
   PipelineEventMap,
   PipelineWireEvent,
 } from '../../../types/pipeline';
+import { RunEventSequencer } from './runEventSequencer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -129,6 +130,7 @@ export function EventStreamProvider({
   // counter. Not used for replay semantics — the WS adapter supplies server
   // seqs via `dispatchEnvelope`.
   const localSeqCounter = useRef<number>(0);
+  const sequencer = useRef<RunEventSequencer<PipelineWireEvent> | null>(null);
 
   const subscribe = useCallback(
     <K extends keyof PipelineEventMap>(
@@ -200,10 +202,17 @@ export function EventStreamProvider({
         const oldest = seen.values().next().value;
         if (oldest !== undefined) seen.delete(oldest);
       }
-      fanOut(env.eventType, env.payload);
+      // NFR #170: frames of one run may arrive out of order when several
+      // gateway replicas share the MQ queue; release them in `runSeq` order.
+      sequencer.current ??= new RunEventSequencer<PipelineWireEvent>({
+        deliver: (e) => fanOut(e.eventType, e.payload as never),
+      });
+      sequencer.current.push(env as PipelineWireEvent);
     },
     [fanOut],
   );
+
+  useEffect(() => () => sequencer.current?.flushAll(), []);
 
   const dispatch = useCallback(
     <K extends keyof PipelineEventMap>(

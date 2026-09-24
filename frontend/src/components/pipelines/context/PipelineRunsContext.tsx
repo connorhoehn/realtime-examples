@@ -273,6 +273,7 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
         run.status === 'failed' ||
         run.status === 'cancelled';
       if (!isTerminal) continue;
+      if (!run.pipelineId) continue; // opened by a step frame, start never heard
       if (persistedRef.current.has(run.id)) continue;
       persistedRef.current.add(run.id);
       try {
@@ -552,6 +553,32 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
 // ---------------------------------------------------------------------------
 
 /**
+ * A running run opened by a step frame that beat the run's start (NFR #170).
+ * Only for the run's opening frames as the platform numbered them (`runSeq`,
+ * the start is 1): the start is known to exist and is a frame or two behind.
+ * An unnumbered frame, or a later one for a run this client never heard start
+ * (it joined mid-run), is ignored as before — the runs list's API seed has it.
+ */
+const OPEN_FROM_STEP_MAX_SEQ = 4;
+function openRunFromStep(runId: string, payload: unknown, at: string): PipelineRun | undefined {
+  const runSeq = (payload as { runSeq?: unknown }).runSeq;
+  if (typeof runSeq !== 'number' || runSeq > OPEN_FROM_STEP_MAX_SEQ) return undefined;
+  const pipelineId = (payload as { pipelineId?: unknown }).pipelineId;
+  return {
+    id: runId,
+    pipelineId: typeof pipelineId === 'string' ? pipelineId : '',
+    pipelineVersion: 0,
+    status: 'running',
+    triggeredBy: { triggerType: 'unknown', payload: {} },
+    ownerNodeId: 'local',
+    startedAt: at,
+    currentStepIds: [],
+    steps: {},
+    context: {},
+  };
+}
+
+/**
  * Pure event reducer — folds a single wire event onto the runs map.
  * Exported for unit testing (see __tests__/visionReducer.test.ts).
  * Not part of the public hook API; consumers go through PipelineRunsContext.
@@ -575,6 +602,21 @@ export function reduceEvent(
       const existing = state[ev.runId];
       if (existing && isTerminalRunStatus(existing.status) && existing.completedAt && ev.at <= existing.completedAt) {
         return state;
+      }
+      // NFR #170: a start that arrives after the run's first step frames (two
+      // gateway replicas sharing the MQ queue, or a gap the sequencer gave up
+      // on) fills in the run those frames opened instead of wiping it.
+      if (existing && !isTerminalRunStatus(existing.status)) {
+        return {
+          ...state,
+          [ev.runId]: {
+            ...existing,
+            pipelineId: existing.pipelineId || ev.pipelineId,
+            triggeredBy: ev.triggeredBy ?? existing.triggeredBy,
+            startedAt: existing.startedAt && existing.startedAt < ev.at ? existing.startedAt : ev.at,
+            status: 'running',
+          },
+        };
       }
       const run: PipelineRun = {
         id: ev.runId,
@@ -641,7 +683,9 @@ export function reduceEvent(
     }
     case 'pipeline.step.started': {
       const ev = payload as PipelineEventMap['pipeline.step.started'];
-      const run = state[ev.runId];
+      // NFR #170: a step heard before its run's start opens the run; the
+      // start fills in the rest when it lands.
+      const run = state[ev.runId] ?? openRunFromStep(ev.runId, payload, ev.at);
       if (!run) return state;
       const next = withStep(run, ev.stepId, (prev) => ({
         ...prev,
@@ -661,7 +705,7 @@ export function reduceEvent(
     }
     case 'pipeline.step.completed': {
       const ev = payload as PipelineEventMap['pipeline.step.completed'];
-      const run = state[ev.runId];
+      const run = state[ev.runId] ?? openRunFromStep(ev.runId, payload, ev.at);
       if (!run) return state;
       const next = withStep(run, ev.stepId, (prev) => ({
         ...prev,
