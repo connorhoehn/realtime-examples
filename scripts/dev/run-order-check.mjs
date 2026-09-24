@@ -79,7 +79,7 @@ async function main() {
   await sleep(1000);
 
   const lat = { started: [], step: [], terminal: [] };
-  let bad = 0; let dups = 0; let missingSeq = 0; let rawOut = 0;
+  let bad = 0; let dups = 0; let missingSeq = 0; let rawOut = 0; let gaps = 0; const gapKinds = {};
   for (const c of clients) {
     for (const runId of runIds) {
       const mine = c.frames.filter(({ f }) => f.payload?.runId === runId && kindOf(f.eventType));
@@ -88,6 +88,12 @@ async function main() {
       missingSeq += mine.filter(({ f }) => typeof f.payload?.runSeq !== 'number').length;
       for (const { at, f } of mine) if (typeof f.emittedAt === 'number') lat[kindOf(f.eventType)].push(at - f.emittedAt);
       const raw = mine.map(({ f }) => f.payload?.runSeq);
+      // A number never heard: the frame did not reach this socket at all.
+      const numbered = c.frames.map(({ f }) => f).filter((f) => f.payload?.runId === runId && typeof f.payload?.runSeq === 'number');
+      const heard = new Set(numbered.map((f) => f.payload.runSeq)); const top = Math.max(0, ...heard);
+      for (let n = 1; n <= top; n += 1) if (!heard.has(n)) gaps += 1;
+      const other = clients.flatMap((o) => o.frames).filter(({ f }) => f.payload?.runId === runId && typeof f.payload?.runSeq === 'number' && !heard.has(f.payload.runSeq));
+      for (const { f } of other) gapKinds[f.eventType] = (gapKinds[f.eventType] ?? 0) + 1;
       const rawInOrder = raw.every((n, i) => i === 0 || n > raw[i - 1]);
       if (!rawInOrder) rawOut += 1;
       let seen = mine.map(({ f }) => f);
@@ -99,7 +105,7 @@ async function main() {
     }
   }
   const fmt = (xs) => `p50 ${pct(xs, 0.5)} / p95 ${pct(xs, 0.95)} ms (n=${xs.length})`;
-  console.log(`${LABEL} runs=${runIds.length} clients=${clients.length} ${Seq ? 'after sequencer' : 'raw'}: ${bad} client-runs out of order; raw arrival out of order in ${rawOut}; duplicates ${dups}; frames without runSeq ${missingSeq}`);
+  console.log(`${LABEL} runs=${runIds.length} clients=${clients.length} ${Seq ? 'after sequencer' : 'raw'}: ${bad} client-runs out of order; raw arrival out of order in ${rawOut}; duplicates ${dups}; frames without runSeq ${missingSeq}; numbers never heard ${gaps} ${JSON.stringify(gapKinds)}`);
   console.log(`${LABEL} latency run.started ${fmt(lat.started)} · step ${fmt(lat.step)} · run terminal ${fmt(lat.terminal)}`);
   for (const c of clients) c.close();
 }

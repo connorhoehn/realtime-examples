@@ -202,6 +202,17 @@ describe('the run owner map is shared (NFR #141)', () => {
     expect(b.events('frank')).toHaveLength(0);
   });
 
+  it('a step taken off the queue before the start\'s owner record exists still reaches the owner (NFR #170)', async () => {
+    const kv = sharedKv(); // empty: the replica that took the start has not written it yet
+    const b = replica(users, kv);
+    await b.sub('connor', 'pipeline:all');
+    b.source.emit('event', { eventType: 'pipeline.step.started', payload: { runId: 'r9', stepId: 's1', runSeq: 2, runOwnerId: 'dev-connor' } });
+    b.source.emit('event', { eventType: 'pipeline.step.started', payload: { runId: 'r10', stepId: 's1', runSeq: 2 } });
+    await flush();
+    const viewer = b.events('connor').filter((f) => f.channel === 'pipeline:all').map((f) => f.payload.runId);
+    expect(viewer).toEqual(['r9']); // no owner on the event, no record: no viewer copy, as before
+  });
+
   it('without a shared store a restarted replica still behaves as #138 (no viewer copy)', async () => {
     const store = new RunMetaStore(null);
     expect(store.shared).toBe(false);

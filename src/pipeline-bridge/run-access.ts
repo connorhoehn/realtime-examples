@@ -167,7 +167,10 @@ export class RunMetaStore {
 
 /** Who else gets a run's event on a viewer channel: owner by meta, else what the event itself names. */
 export function ownerOfEvent(meta: RunMeta | null | undefined, payload: Record<string, any>): string | null {
-  return str(meta?.ownerId) ?? str(payload?.triggeredBy?.userId) ?? str(payload?.userId) ?? null;
+  // NFR #170: platform-api puts the run's owner on every progress event
+  // (`runOwnerId`), so a replica that takes a step off the MQ queue before the
+  // start's owner record is written still knows whose viewer copy it is.
+  return str(meta?.ownerId) ?? str(payload?.triggeredBy?.userId) ?? str(payload?.runOwnerId) ?? str(payload?.userId) ?? null;
 }
 
 /** The approval frame's audience: the run's owner, the named approvers, and whoever recorded a decision. */
