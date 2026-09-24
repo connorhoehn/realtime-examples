@@ -110,12 +110,22 @@ export function toAgentRunStatus(
 /** Ask platform-api to run the document-agent-edit pipeline for `documentId`. */
 export function requestAgentEdit(
   idToken: string,
-  input: { documentId: string; instruction: string; chatChannel?: string; requestedByName?: string },
+  input: {
+    documentId: string;
+    instruction: string;
+    chatChannel?: string;
+    requestedByName?: string;
+    /** WS-J lane B: the margin comment this run answers — it gets the run's reply (and resolve). */
+    commentId?: string;
+    /** Resolve that comment when the edit lands. Default true server-side. */
+    resolveOnApply?: boolean;
+  },
 ): Promise<{ runId: string; pipelineId: string; documentId: string; agent: { userId: string; displayName: string } }> {
   return requestPipelineRun(PLATFORM_API_URL, idToken, `/api/documents/${encodeURIComponent(input.documentId)}/agent-edit`, {
     instruction: input.instruction,
     chatChannel: input.chatChannel,
     requestedByName: input.requestedByName,
+    ...(input.commentId ? { commentId: input.commentId, resolveOnApply: input.resolveOnApply !== false } : {}),
   });
 }
 

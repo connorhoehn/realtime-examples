@@ -67,7 +67,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Banner, DropdownMenu, TaskStrip, type AgentTaskStatus, type DropdownMenuSection } from '@connorhoehn/ui-components';
-import { FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
+import { CommentHandoffBar, FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
 import {
   RichChatComposer,
   matchComposerCommand,
@@ -101,6 +101,15 @@ import {
 } from '../../chat/commands/workflowCommand';
 import { useDocumentsTransport } from './brief/useBriefSections';
 import { useDocumentAsideOptional } from './explorer/documentAside';
+import {
+  COMMENT_CHIP_PREFIX,
+  clearCommentHandoff,
+  handoffChipLabel,
+  handoffInstruction,
+  useCommentHandoff,
+} from './canvas/commentAgentHandoff';
+
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** The Run draft pane's `ContextColumn` panel id (WS-F `RunDraftPane`). */
 export const RUN_DRAFT_PANEL_ID = 'run-draft';
@@ -340,6 +349,11 @@ export function DocumentComposerDock({
   const [contextChip, setContextChip] = useState(true);
   useEffect(() => { setContextChip(true); }, [documentId]);
 
+  // ── a margin comment handed over (WS-J lane B: "Ask agent", ⌥2, `/agent`) ─
+  // Agent mode, the comment as a second chip, the instruction prefilled and
+  // the caret at its end. Nothing is sent: the person reviews and presses Send.
+  const handoff = useCommentHandoff(documentId);
+  const [resolveOnApply, setResolveOnApply] = useState(true);
   const commands = useMemo(() => {
     const base = documentDockCommands({
       documentId, displayName, idToken, ...(userId ? { userId } : {}), ...(chatChannel ? { chatChannel } : {}),
@@ -420,14 +434,18 @@ export function DocumentComposerDock({
     if (!instruction) return false;
     if (!idToken) { setError('Sign in to run the document agent.'); return false; }
     try {
-      const run = await requestEdit(idToken, { documentId, instruction, requestedByName: displayName });
+      const run = await requestEdit(idToken, {
+        documentId, instruction, requestedByName: displayName,
+        ...(handoff ? { commentId: handoff.commentId, resolveOnApply } : {}),
+      });
       setTask({ id: run.runId, kind: 'edit', instruction, startedAt: Date.now(), runId: run.runId, pipelineId: run.pipelineId });
+      if (handoff) clearCommentHandoff(documentId, handoff.commentId);
       return true;
     } catch (err) {
       setError(err instanceof Error && err.message ? err.message : 'The document agent could not be started.');
       return false;
     }
-  }, [workflows, prepareRun, mode, nothingSendable, availability, onChatSend, commands, allowAttachments, uploadAll, agentUnavailableReason, idToken, requestEdit, documentId, displayName]);
+  }, [workflows, prepareRun, mode, nothingSendable, availability, onChatSend, commands, allowAttachments, uploadAll, agentUnavailableReason, idToken, requestEdit, documentId, displayName, handoff, resolveOnApply]);
 
   // "Workflow ▾": choose the pipeline without typing — writes the same command
   // line the /workflow menu would, so the chip and the send path are one.
@@ -453,6 +471,26 @@ export function DocumentComposerDock({
       ...(current?.privacy ? { privacy: current.privacy } : {}),
     }));
   }, []);
+  const appliedHandoff = useRef<number | null>(null);
+  useEffect(() => {
+    if (!handoff || appliedHandoff.current === handoff.nonce) return;
+    appliedHandoff.current = handoff.nonce;
+    setError(null);
+    setResolveOnApply(true);
+    setMode('agent');
+    const html = `<p>${escapeHtml(handoffInstruction(handoff))}</p>`;
+    if (workflows) {
+      // Controlled: the draft is the source of truth; the focus effect above
+      // puts the caret at the end once the composer has applied it.
+      focusAfterPick.current = true;
+      setDraft({ html, files: [] });
+      return;
+    }
+    const editor = composerRef.current?.editor;
+    if (editor && !editor.isDestroyed) editor.chain().setContent(html).focus('end').run();
+    else composerRef.current?.focus();
+  }, [handoff, workflows]);
+
   const workflowSections = useMemo<DropdownMenuSection[]>(() => (choices.length > 0 ? [{
     label: 'Pipelines',
     scroll: choices.length > 8,
@@ -503,9 +541,20 @@ export function DocumentComposerDock({
     />
   ) : undefined;
 
-  const above = error ? (
+  const handoffBar = handoff ? (
+    <CommentHandoffBar
+      author={handoff.author}
+      {...(handoff.quote ? { quote: handoff.quote } : {})}
+      resolveOnApply={resolveOnApply}
+      onResolveOnApplyChange={setResolveOnApply}
+      onDismiss={() => clearCommentHandoff(documentId, handoff.commentId)}
+      data-testid="page-composer-comment"
+    />
+  ) : null;
+  const errorBanner = error ? (
     <Banner variant="error" onDismiss={() => setError(null)} data-testid="page-composer-error">{error}</Banner>
-  ) : undefined;
+  ) : null;
+  const above = handoffBar || errorBanner ? <>{errorBanner}{handoffBar}</> : undefined;
 
   return (
     <FloatingComposerDock
@@ -536,11 +585,17 @@ export function DocumentComposerDock({
           // keys are under `Agent ⌄`.
           toolbar="editor"
           backdropTone={busy ? 'auto' : 'none'}
-          references={contextChip ? [{ id: documentId, label: referenceLabel || documentTitle || `Untitled ${noun}` }] : []}
+          references={[
+            ...(contextChip ? [{ id: documentId, label: referenceLabel || documentTitle || `Untitled ${noun}` }] : []),
+            ...(handoff ? [{ id: `${COMMENT_CHIP_PREFIX}${handoff.commentId}`, label: handoffChipLabel(handoff) }] : []),
+          ]}
+          onRemoveReference={(id: string) => {
+            if (id.startsWith(COMMENT_CHIP_PREFIX)) clearCommentHandoff(documentId, id.slice(COMMENT_CHIP_PREFIX.length));
+            else setContextChip(false);
+          }}
           {...(workflows ? {
             draft,
             onDraftChange: (next: RichChatDraft) => setDraft(next),
-            onRemoveReference: () => setContextChip(false),
             toolbarExtras: (
               <DropdownMenu
                 // The mockup's control: a bordered 36px button, "Workflow ⌄",

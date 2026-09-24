@@ -25,7 +25,7 @@
 // track. `micActive` comes straight from the capture hook, where it reads the
 // track's own readyState.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import {
   useVoiceCapture,
@@ -101,7 +101,19 @@ export interface TranscribeControl {
   toggle: () => void;
 }
 
-export function useTranscribeControl(): TranscribeControl {
+export interface TranscribeControlOptions {
+  /**
+   * Where a finished utterance goes INSTEAD of becoming a comment — a text
+   * field's push-to-talk (the comment reply box, WS-J lane B). Same capture,
+   * health check and error reporting as the header's Transcribe; only the sink
+   * differs. Absent: the header's behaviour (attach as a comment).
+   */
+  onText?: (text: string) => void;
+}
+
+export function useTranscribeControl(options: TranscribeControlOptions = {}): TranscribeControl {
+  const onTextRef = useRef(options.onText);
+  onTextRef.current = options.onText;
   const { toast } = useToast();
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const identity = useOptionalIdentity();
@@ -163,6 +175,10 @@ export function useTranscribeControl(): TranscribeControl {
       }
       if (!event.text.trim()) {
         toast('Didn’t hear anything.', { type: 'info' });
+        return;
+      }
+      if (onTextRef.current) {
+        onTextRef.current(event.text.trim());
         return;
       }
 

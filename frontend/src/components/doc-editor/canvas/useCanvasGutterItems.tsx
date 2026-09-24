@@ -68,6 +68,7 @@ import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import type { CommentThread, Participant } from '../../../types/document';
 import { viewDom } from './editorLifecycle';
+import { CommentReplyField } from './CommentReplyField';
 import { UNSECTIONED } from '../../../hooks/useDocumentComments';
 
 /**
@@ -102,6 +103,20 @@ export interface UseCanvasGutterItemsOptions {
   onReply: (sectionId: string, text: string, parentCommentId?: string | null) => void;
   onResolveThread: (sectionId: string, commentId: string) => void;
   onUnresolveThread: (sectionId: string, commentId: string) => void;
+  /**
+   * WS-J lane B: hand a thread to the page's agent composer ("Ask agent", ⌥2,
+   * `/agent <what>` in the reply box). Absent: no agent can edit this page.
+   */
+  onAskAgent?: (ask: CommentAsk, instruction?: string) => void;
+}
+
+/** What "Ask agent" hands over — the thread as the composer shows it. */
+export interface CommentAsk {
+  commentId: string;
+  sectionId: string;
+  author: string;
+  text: string;
+  quote?: string;
 }
 
 export interface CanvasCommentView {
@@ -118,6 +133,11 @@ export interface CanvasCommentView {
    * discoverable once the gutter is switched off.
    */
   ghosts: readonly CommentGhostThread[];
+  /**
+   * WS-J lane B: hand the thread with this id to the agent (⌥2 on a focused
+   * card). False when it is not an open comment thread or no agent is wired.
+   */
+  askAgent: (threadId: string) => boolean;
 }
 
 /** Where the stack of unplaced threads starts when nothing else is positioned. */
@@ -314,6 +334,7 @@ export function useCanvasGutterItems({
   onReply,
   onResolveThread,
   onUnresolveThread,
+  onAskAgent,
 }: UseCanvasGutterItemsOptions): CanvasCommentView {
   const threads = useMemo(() => canvasThreads(comments), [comments]);
 
@@ -414,6 +435,30 @@ export function useCanvasGutterItems({
     return out;
   }, [threads, measurement]);
 
+  // WS-J lane B: the card's "Ask agent" and its composer reply box (dictation,
+  // `/resolve`, `/agent`, `/assign`). `renderReply` reaches the nested replies
+  // too; `/resolve` from any of them resolves the thread.
+  const laneBActions = useCallback((thread: CommentThread, sectionId: string, quote: string | undefined) => {
+    const ask: CommentAsk = {
+      commentId: thread.id, sectionId, author: thread.displayName, text: thread.text,
+      ...(quote?.trim() ? { quote: quote.trim() } : {}),
+    };
+    return {
+      ...(onAskAgent ? { onAskAgent: () => onAskAgent(ask) } : {}),
+      renderReply: ({ submit, close }: { submit: (text: string) => void; close: () => void }) => (
+        <CommentReplyField
+          mentionUsers={mentionUsers}
+          submit={submit}
+          close={close}
+          {...(!thread.resolved ? { onResolve: () => onResolveThread(sectionId, thread.id) } : {})}
+          {...(onAskAgent ? { onAskAgent: (instruction: string) => onAskAgent(ask, instruction) } : {})}
+          onAssign={(user) => onReply(sectionId, `Assigned to @${user.displayName}`, thread.id)}
+          data-testid={`comment-reply-${thread.id}`}
+        />
+      ),
+    };
+  }, [mentionUsers, onAskAgent, onReply, onResolveThread]);
+
   const items = useMemo(() => {
     // The bottom of everything that HAS a position, so the unplaced and the
     // orphaned queue below them instead of colliding with the first paragraph.
@@ -444,6 +489,7 @@ export function useCanvasGutterItems({
           onReply={(parentId, text) => onReply(sectionId, text, parentId)}
           onResolveThread={(commentId) => onResolveThread(sectionId, commentId)}
           onUnresolveThread={(commentId) => onUnresolveThread(sectionId, commentId)}
+          {...laneBActions(thread, sectionId, context?.kind === 'quote' || context?.kind === 'removed' ? context.text : anchor?.quote)}
         />
       );
 
@@ -464,7 +510,7 @@ export function useCanvasGutterItems({
       });
     }
     return out;
-  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread]);
+  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread, laneBActions]);
 
   const highlights = useMemo(() => {
     const out: CommentHighlightRef[] = [];
@@ -507,5 +553,17 @@ export function useCanvasGutterItems({
     return out;
   }, [threads, placements]);
 
-  return { items, highlights, ghosts };
+  const askAgent = useCallback((threadId: string): boolean => {
+    if (!onAskAgent) return false;
+    const entry = threads.find(({ thread }) => thread.id === threadId);
+    if (!entry || entry.thread.resolved) return false;
+    const quote = measurement.quotes.get(threadId) ?? entry.anchor?.quote;
+    onAskAgent({
+      commentId: entry.thread.id, sectionId: entry.sectionId, author: entry.thread.displayName, text: entry.thread.text,
+      ...(quote?.trim() ? { quote: quote.trim() } : {}),
+    });
+    return true;
+  }, [onAskAgent, threads, measurement]);
+
+  return { items, highlights, ghosts, askAgent };
 }

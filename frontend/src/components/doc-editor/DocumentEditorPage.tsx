@@ -2838,6 +2838,7 @@ function DocumentEditorPageBody({
           {isCanvas && !isDiagramDoc && ydoc && (
             <div className={shell ? 'min-h-0 flex-1' : undefined} data-testid="page-canvas-slot">
             <CanvasDocumentPane
+                agentHandoff={!!shell}
                 compact={embedded}
                 fitHeight={shell ? 'parent' : 'viewport'}
               ydoc={ydoc}

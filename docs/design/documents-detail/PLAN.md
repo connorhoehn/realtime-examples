@@ -1377,3 +1377,21 @@ deleted ("Original text was removed"). Resolve the LIVE text with `resolveAnchor
   tree still has them; commit them with `CommentReplyField.tsx`.
 - Verified light/dark × 1672×941 / 1280×720, both click directions, hover, a concurrent edit above the
   anchor, and pod A → pod B (NFR #167).
+
+### Lane B as built (2026-09-24)
+
+- **Card:** `CommentThreadNode.onAskAgent` ("Ask agent" beside Reply / Resolve, open roots only) and
+  `renderReply` (host reply box instead of the textarea); comment text links same-origin
+  `[label](/path)` (ui-components 2.387.2 `15c47462`, 2.387.5 `b8679237`). Lane A's `actions` slot is
+  still free.
+- **Reply box:** `CommentReplyComposer` (RichChatComposer, compact; @mentions; `/resolve [note]`,
+  `/agent <what>`, `/assign @person` → "Assigned to @Name"; `DictationButton` beside Send). The host
+  (`canvas/CommentReplyField.tsx`) binds it to `useTranscribeControl({ onText })` — the header
+  Transcribe's capture with the field as the sink.
+- **Hand-off:** `canvas/commentAgentHandoff.ts` (per-document store). `DocumentComposerDock` switches
+  to Agent, adds the comment chip, prefills "Address <author>’s comment: …", shows
+  `CommentHandoffBar` ("Resolve when applied", default on) and sends `commentId` + `resolveOnApply`
+  with the agent-edit request. ⌥2 with a card open (`CanvasDocumentPane`, `agentHandoff`) does the same.
+- **Resolve on apply:** platform-api `ef93f83` / `43b6f13` — `agentRequest` on the comment row, run
+  link in `idempotency-claims`, `CommentAgentResolver` settles once per run from the terminal event.
+  Data path and gaps: NFR #168.

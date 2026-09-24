@@ -30,6 +30,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import { isEditorLive, viewDom } from './editorLifecycle';
+import { handOffComment } from './commentAgentHandoff';
+import type { CommentAsk } from './useCanvasGutterItems';
 import {
   CanvasDocumentView,
   CommentGhostPopover,
@@ -269,6 +271,11 @@ export interface CanvasDocumentPaneProps {
    * page editor starts.
    */
   onArm?: (armed: boolean) => void;
+  /**
+   * WS-J lane B: the page has a docked agent composer, so a margin comment can
+   * be handed to it ("Ask agent", ⌥2 on a focused card, `/agent` in a reply).
+   */
+  agentHandoff?: boolean;
 }
 
 /**
@@ -293,6 +300,7 @@ async function waitForEditor(
 }
 
 export default function CanvasDocumentPane({
+  agentHandoff = false,
   ydoc,
   provider,
   user,
@@ -353,10 +361,20 @@ export default function CanvasDocumentPane({
 
   const gutter = useGutterPreference();
 
+  const askCommentAgent = useCallback((ask: CommentAsk, instruction?: string) => {
+    if (!meta) return;
+    handOffComment({
+      documentId: meta.id, commentId: ask.commentId, author: ask.author, text: ask.text,
+      ...(ask.quote ? { quote: ask.quote } : {}),
+      ...(instruction ? { instruction } : {}),
+    });
+  }, [meta]);
+
   const {
     items: gutterItems,
     highlights,
     ghosts,
+    askAgent: askCommentThread,
   } = useCanvasGutterItems({
     comments,
     editor,
@@ -368,7 +386,30 @@ export default function CanvasDocumentPane({
     onReply: onAddComment,
     onResolveThread,
     onUnresolveThread,
+    ...(agentHandoff ? { onAskAgent: askCommentAgent } : {}),
   });
+
+  // WS-J lane B: ⌥2 — the composer's Agent shortcut — while a margin card is
+  // the focused one hands that comment to the agent. The dock's own ⌥2 switches
+  // it to Agent; this adds the comment. Opening a card moves the caret to its
+  // range in the page, so "focused" is the card the page has open, not DOM
+  // focus; typing in the composer itself keeps ⌥2 the dock's alone.
+  const askFocusedRef = useRef<() => boolean>(() => false);
+  askFocusedRef.current = () => {
+    if (!focusedThreadId) return false;
+    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    if (active?.closest('[data-testid="page-composer-dock"]')) return false;
+    return askCommentThread(focusedThreadId);
+  };
+  useEffect(() => {
+    if (!agentHandoff) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.metaKey || e.ctrlKey || e.code !== 'Digit2') return;
+      if (askFocusedRef.current()) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [agentHandoff]);
 
   // Proposed changes sit in the same margin as comments, beside the text
   // they change. The side column's Suggestions tab remains the bulk view.
