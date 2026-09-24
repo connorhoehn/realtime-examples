@@ -16,7 +16,7 @@
 //   WS_A=ws://localhost:28081 WS_B=ws://localhost:28082 \
 //     node scripts/dev/run-order-check.mjs --runs 10 [--label mq-only] \
 //     [--sequencer <module exporting RunEventSequencer> [--gap-ms 400]] \
-//     [--idle-ms 8000] [--dump frames.json] [--replay frames.json]
+//     [--idle-ms 8000] [--concurrent] [--dump frames.json] [--replay frames.json]
 //
 // The sequencer replay runs on a virtual clock: a frame is pushed at its
 // arrival time and the sequencer's gap timers fire at their virtual deadline,
@@ -44,6 +44,8 @@ const DUMP = flag('dump', null);
 const REPLAY = flag('replay', null);
 // Quiet time before each run, so its first frame is the first after an idle queue.
 const IDLE_MS = Number(flag('idle-ms', '0'));
+// Trigger all runs at once instead of one after another (load).
+const CONCURRENT = process.argv.includes('--concurrent');
 const PIPELINE = 'audit-rollup-probe';
 
 function token(sub) {
@@ -82,7 +84,23 @@ async function main() {
   await sleep(500);
   console.log(`${LABEL} sockets: ${clients.map((c) => `${c.url} node=${c.node}`).join(' · ')}`);
 
-  for (let i = 0; i < RUNS; i += 1) {
+  const trigger = async () => {
+    const res = await fetch(`${API}/api/pipelines/${PIPELINE}/runs`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token(USER)}` },
+      body: JSON.stringify({ triggerPayload: { source: 'nfr-170-order-check' } }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.runId) throw new Error(`trigger ${res.status} ${JSON.stringify(body).slice(0, 200)}`);
+    runIds.push(body.runId);
+    return body.runId;
+  };
+  if (CONCURRENT) {
+    // NFR #197: all N runs at once (load), then wait for every terminal.
+    const ids = await Promise.all(Array.from({ length: RUNS }, trigger));
+    const deadline = Date.now() + 60_000;
+    while (Date.now() < deadline && !clients.every((c) => ids.every((id) => c.frames.some(({ f }) => f.payload?.runId === id && kindOf(f.eventType) === 'terminal')))) await sleep(50);
+  }
+  for (let i = 0; i < (CONCURRENT ? 0 : RUNS); i += 1) {
     if (IDLE_MS) await sleep(IDLE_MS);
     const res = await fetch(`${API}/api/pipelines/${PIPELINE}/runs`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token(USER)}` },
