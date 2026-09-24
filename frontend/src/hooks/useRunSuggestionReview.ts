@@ -29,10 +29,10 @@
 // nothing in the document's marks names a run — so the reverse index is built
 // here, over the runs this conversation already tracks for its cards.
 //
-// Note it is one-to-MANY in both directions. Every agent run writes its marks as
-// `agent:haiku`, and the date is bucketed to ten minutes, so two runs on the same
-// page minutes apart share one key and their marks merge into one suggestion.
-// Resolving it resolves both runs' changes, so both runs are recorded.
+// Since NFR #213 each run writes its own key (`agent:haiku~<runId>@<ms>`), so
+// the join is one-to-one. Keys written before that (`agent:haiku@<ten-minute
+// bucket>`) could be shared by two runs; such a key is recorded on a run only
+// when exactly one tracked run holds it.
 //
 // WHICH WAY THE DECISION TRAVELS
 //
@@ -45,6 +45,7 @@
 // beside it, or the run's suggestion belongs to some other page.
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { suggestionKeyRunId } from '../editor/suggestions/runSuggestionKey';
 import {
   useSuggestionModeOptional,
   type DocumentSuggestion,
@@ -153,6 +154,10 @@ export function useRunSuggestionReview({
       if (!docId) continue;
       out.push({ runId: run.runId, pipelineId: run.pipelineId, suggestionKey: key, documentId: docId });
     }
+    // NFR #213: a legacy key (before per-run keys) shared by several runs
+    // proves none of them — recording it on all would settle every run's
+    // linked comment. A per-run key matches one run by construction.
+    if (out.length > 1 && !suggestionKeyRunId(suggestionKey)) return [];
     return out;
   }, []);
 

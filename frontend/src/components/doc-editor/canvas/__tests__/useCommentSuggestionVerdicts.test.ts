@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { commentsAwaitingVerdict, hasOpenAgentRequest } from '../useCommentSuggestionVerdicts';
+import { commentsAwaitingVerdict, hasOpenAgentRequest, rowsAwaitingVerdict, verdictSettled } from '../useCommentSuggestionVerdicts';
+import { suggestionKeyRunId } from '../../../../editor/suggestions/runSuggestionKey';
 import type { CommentThread } from '../../../../types/document';
 
 const thread = (id: string, agentRequest?: CommentThread['agentRequest']): CommentThread => ({
@@ -34,5 +35,43 @@ describe('hasOpenAgentRequest', () => {
     expect(hasOpenAgentRequest({ '': [thread('a', req('r', 'pending'))] })).toBe(true);
     expect(hasOpenAgentRequest({ '': [thread('a', req('r', 'suggested', 'k'))] })).toBe(true);
     expect(hasOpenAgentRequest({ '': [thread('a', req('r', 'accepted', 'k')), thread('b')] })).toBe(false);
+  });
+});
+
+// NFR #213 — two "Ask agent" runs in one minute on one page.
+describe('per-run suggestion keys', () => {
+  const A = 'agent:haiku~run-a@1790232612345';
+  const B = 'agent:haiku~run-b@1790232632345';
+  const rows = [
+    { agentRequest: req('run-a', 'suggested', A) },
+    { agentRequest: req('run-b', 'suggested', B) },
+  ];
+
+  it('parses the run out of the key; legacy and person keys name none', () => {
+    expect(suggestionKeyRunId(A)).toBe('run-a');
+    expect(suggestionKeyRunId('agent:haiku~run-a.2@5')).toBe('run-a');
+    expect(suggestionKeyRunId('agent:haiku@1790232600000')).toBeNull();
+    expect(suggestionKeyRunId('u-grace@1790232600000')).toBeNull();
+  });
+
+  it('accepting A reports only run A; rejecting B reports only run B', () => {
+    expect(rowsAwaitingVerdict(rows, A)).toEqual([{ runId: 'run-a', pipelineId: 'document-agent-edit', suggestionKey: A }]);
+    expect(rowsAwaitingVerdict(rows, B)).toEqual([{ runId: 'run-b', pipelineId: 'document-agent-edit', suggestionKey: B }]);
+  });
+
+  it('a run key matches its run while the row still says pending (reviewer beat the terminal event)', () => {
+    expect(rowsAwaitingVerdict([{ agentRequest: req('run-a', 'pending') }, { agentRequest: req('run-b', 'pending') }], A))
+      .toEqual([{ runId: 'run-a', pipelineId: 'document-agent-edit', suggestionKey: A }]);
+  });
+
+  it('a legacy key two runs share proves neither: nothing is settled', () => {
+    const legacy = 'agent:haiku@1790232600000';
+    expect(rowsAwaitingVerdict([{ agentRequest: req('run-a', 'suggested', legacy) }, { agentRequest: req('run-b', 'suggested', legacy) }], legacy)).toEqual([]);
+    expect(rowsAwaitingVerdict([{ agentRequest: req('run-a', 'suggested', legacy) }], legacy)).toHaveLength(1);
+  });
+
+  it('verdictSettled: owed while the run waits, done once it is settled', () => {
+    expect(verdictSettled(rows, A)).toBe(false);
+    expect(verdictSettled([{ agentRequest: req('run-a', 'accepted', A) }, rows[1]!], A)).toBe(true);
   });
 });

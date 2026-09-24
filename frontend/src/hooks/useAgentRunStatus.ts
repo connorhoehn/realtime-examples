@@ -18,7 +18,6 @@ import {
   usePipelineRunStatus,
   requestPipelineRun,
   approvePipelineRun,
-  reviewPipelineRun,
   type PipelineReviewDecision,
   type PipelineRunDecision,
   type PipelineRunRef,
@@ -140,8 +139,25 @@ export function approveRun(idToken: string, input: { runId: string; stepId: stri
  * (as a second run) rather than this client doing it through the CRDT.
  * Rejects with the server's reason; a 409 means someone already reviewed it.
  */
-export function reviewRun(idToken: string, input: ReviewPipelineRunInput): Promise<ReviewPipelineRunResponse> {
-  return reviewPipelineRun(PLATFORM_API_URL, idToken, input);
+export async function reviewRun(idToken: string, input: ReviewPipelineRunInput): Promise<ReviewPipelineRunResponse> {
+  // NFR #214: the same request as realtime-modules' `reviewPipelineRun`, sent
+  // with `keepalive` so a verdict clicked just before the tab closes still
+  // reaches the server (the browser finishes the request after unload).
+  const { pipelineId, runId, ...body } = input;
+  const res = await fetch(
+    `${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(pipelineId)}/runs/${encodeURIComponent(runId)}/review`,
+    {
+      method: 'POST',
+      keepalive: true,
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+      body: JSON.stringify(Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined))),
+    },
+  );
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw Object.assign(new Error(err.error || err.message || `Could not ${input.decision} the suggestions (${res.status})`), { status: res.status });
+  }
+  return (await res.json()) as ReviewPipelineRunResponse;
 }
 
 export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string | null): (runId: string) => AgentRunStatus | undefined {

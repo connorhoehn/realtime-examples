@@ -20,6 +20,10 @@ import { useSuggestionModeOptional } from '../../../editor/suggestions/Suggestio
 import { reviewRun } from '../../../hooks/useAgentRunStatus';
 import type { CommentThread } from '../../../types/document';
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
+import { suggestionKeyRunId } from '../../../editor/suggestions/runSuggestionKey';
+import {
+  addPendingReview, isFinalAnswer, pendingReviewsFor, removePendingReview, type PendingReview,
+} from '../../../hooks/reviewOutbox';
 
 export interface CommentVerdictTarget {
   runId: string;
@@ -29,18 +33,41 @@ export interface CommentVerdictTarget {
 
 type RowWithRequest = Pick<CommentThread, 'agentRequest'>;
 
-/** Rows whose run suggested under `suggestionKey` and still await a verdict, once per run. Pure. */
+/**
+ * Rows whose run wrote `suggestionKey` and still await a verdict, once per run. Pure.
+ *
+ * NFR #213: a per-run key (`agent:haiku~<runId>@…`) names its run, so only that
+ * run's row matches — even while it is still `pending` (the reviewer beat the
+ * terminal event). A LEGACY key (`agent:haiku@<bucket>`) was shared by every
+ * run in its ten-minute bucket; when more than one run claims it we cannot
+ * prove which run the reader meant, and settle nothing.
+ */
 export function rowsAwaitingVerdict(rows: Iterable<RowWithRequest>, suggestionKey: string): CommentVerdictTarget[] {
+  const keyRun = suggestionKeyRunId(suggestionKey);
   const out: CommentVerdictTarget[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
     const req = row.agentRequest;
-    if (!req || req.state !== 'suggested' || req.suggestionKey !== suggestionKey) continue;
-    if (seen.has(req.runId)) continue;
+    if (!req || seen.has(req.runId)) continue;
+    if (keyRun) {
+      if (req.runId !== keyRun || (req.state !== 'suggested' && req.state !== 'pending')) continue;
+    } else if (req.state !== 'suggested' || req.suggestionKey !== suggestionKey) continue;
     seen.add(req.runId);
     out.push({ runId: req.runId, pipelineId: req.pipelineId, suggestionKey });
   }
-  return out;
+  return keyRun || out.length <= 1 ? out : [];
+}
+
+/** Has this key's verdict been settled on the server (or can it never be)? Pure. */
+export function verdictSettled(rows: Iterable<RowWithRequest>, suggestionKey: string): boolean {
+  const keyRun = suggestionKeyRunId(suggestionKey);
+  for (const row of rows) {
+    const req = row.agentRequest;
+    if (!req) continue;
+    const mine = keyRun ? req.runId === keyRun : req.suggestionKey === suggestionKey;
+    if (mine && (req.state === 'pending' || req.state === 'suggested')) return false;
+  }
+  return true;
 }
 
 const roots = (comments: Record<string, CommentThread[]>) => Object.values(comments).flat();
@@ -92,48 +119,74 @@ export function useCommentSuggestionVerdicts({ documentId, comments, idToken, by
   latest.current = { documentId, comments, idToken, byName };
   const sent = useRef(new Set<string>());
 
+  /** Send one owed verdict to every run it names; the outbox entry goes when the server answers for good. */
+  const deliver = useRef((pending: PendingReview, token: string, targets: CommentVerdictTarget[]) => {
+    const { documentId: docId, suggestionKey, decision, byName: name } = pending;
+    if (!targets.length) return;
+    let open = targets.length;
+    const done = () => { if (--open === 0) removePendingReview(docId, suggestionKey); };
+    for (const target of targets) {
+      const guard = `${target.runId}:${decision}`;
+      if (sent.current.has(guard)) { done(); continue; }
+      sent.current.add(guard);
+      void reviewRun(token, {
+        pipelineId: target.pipelineId,
+        runId: target.runId,
+        decision,
+        suggestionKey,
+        documentId: docId,
+        byName: name,
+      }).then(done, (err: unknown) => {
+        // 409: the opposite verdict landed first (another reader, the run
+        // card) — the record that stands is the one the comment reflects.
+        // A network failure or 5xx stays in the outbox for the next open.
+        sent.current.delete(guard);
+        if (isFinalAnswer(err)) done();
+      });
+    }
+  });
+
+  /** Resolve an owed verdict against the server's rows (the page's copy lagged, or this is a replay). */
+  const resolveFromServer = useRef(async (pending: PendingReview, token: string, retry: readonly number[]) => {
+    for (const wait of retry) {
+      if (wait) await new Promise((r) => setTimeout(r, wait));
+      const rows = await fetchRows(pending.documentId, token).catch(() => null);
+      if (!rows) continue;
+      const targets = rowsAwaitingVerdict(rows, pending.suggestionKey);
+      if (targets.length) { deliver.current(pending, token, targets); return; }
+      if (verdictSettled(rows, pending.suggestionKey)) { removePendingReview(pending.documentId, pending.suggestionKey); return; }
+    }
+    // A legacy key several runs share never becomes provable; stop owing it.
+    if (!suggestionKeyRunId(pending.suggestionKey)) removePendingReview(pending.documentId, pending.suggestionKey);
+  });
+
   useEffect(() => {
     if (!ctx) return undefined;
     return ctx.onResolved(({ suggestionKey, decision }) => {
       const { documentId: docId, comments: now, idToken: token, byName: name } = latest.current;
       if (!token) return;
-      const report = (targets: CommentVerdictTarget[]) => {
-        for (const target of targets) {
-          const guard = `${target.runId}:${decision}`;
-          if (sent.current.has(guard)) continue;
-          sent.current.add(guard);
-          void reviewRun(token, {
-            pipelineId: target.pipelineId,
-            runId: target.runId,
-            decision,
-            suggestionKey,
-            documentId: docId,
-            byName: name,
-          }).catch(() => {
-            // 409: the opposite verdict landed first (another reader, the run
-            // card) — the record that stands is the one the comment reflects.
-            sent.current.delete(guard);
-          });
-        }
-      };
       const local = commentsAwaitingVerdict(now, suggestionKey);
-      if (local.length) { report(local); return; }
+      // A plain suggestion (a person's, no run behind it) costs nothing.
+      const mayBeARun = local.length > 0 || suggestionKeyRunId(suggestionKey) !== null || hasOpenAgentRequest(now);
+      if (!mayBeARun) return;
+      // NFR #214: owed from the click — written before anything is sent.
+      const pending: PendingReview = { documentId: docId, suggestionKey, decision, byName: name, at: Date.now() };
+      addPendingReview(pending);
+      if (local.length) { deliver.current(pending, token, local); return; }
       // The page's copy can lag the row: the verdict came before the socket
-      // delivered `suggested` (a quick reviewer), or before the run's terminal
-      // event wrote it at all. Ask the server, a few times, but only while some
-      // thread is waiting on a run — a plain suggestion costs nothing.
-      if (!hasOpenAgentRequest(now)) return;
-      void (async () => {
-        for (const wait of RETRY_MS) {
-          if (wait) await new Promise((r) => setTimeout(r, wait));
-          const rows = await fetchRows(docId, token).catch(() => [] as RowWithRequest[]);
-          const targets = rowsAwaitingVerdict(rows, suggestionKey);
-          if (targets.length) { report(targets); return; }
-          if (!rows.some((r) => r.agentRequest?.state === 'pending')) return;
-        }
-      })();
+      // delivered the request, or before the run's terminal event wrote it.
+      void resolveFromServer.current(pending, token, RETRY_MS);
     });
   }, [ctx]);
+
+  // NFR #214: replay what an earlier page owed this document (closed before
+  // its POST was answered). Idempotent server-side, per run.
+  useEffect(() => {
+    if (!idToken) return;
+    for (const pending of pendingReviewsFor(documentId)) {
+      void resolveFromServer.current(pending, idToken, [0]);
+    }
+  }, [documentId, idToken]);
 }
 
 export default useCommentSuggestionVerdicts;
