@@ -495,6 +495,13 @@ export class GatewayWorkGraphSourceHooks {
       if (!eventType.startsWith('pipeline.run.') && eventType !== 'pipeline.step.completed') return result;
       const runId = payload?.runId;
       if (!text(runId)) return result;
+      // NFR #163: a run started anywhere — a WS trigger on any replica, the
+      // platform's HTTP routes (deck-revise, `/deck`), a retrigger — is
+      // announced by platform-api's `pipeline:run:started` (dc pub-sub, Redis
+      // hot lane or MQ). The requester is `triggeredBy.userId`, set by the
+      // platform from the authenticated caller; a run with no person
+      // (schedule, webhook) stays unattributed.
+      if (eventType === 'pipeline.run.started') void this.registerFromRunStarted(payload).catch(() => {});
       // NFR #161: platform-api stamps the documents a step declared on its
       // completed event, and all of the run's on the run's completed event.
       const artifactIds = stringList(payload?.artifactIds);
@@ -509,6 +516,28 @@ export class GatewayWorkGraphSourceHooks {
       return result;
     };
     pipelineService.__workGraphPipelineBridgeAttached = true;
+  }
+
+  /**
+   * Registers a run from the platform's run-started event (NFR #163), so the
+   * ledger knows runs no gateway replica triggered. Every replica hears the
+   * event and registers it; the shared record is the same on each (the
+   * event's own start time). A run this replica already knows is left as is.
+   */
+  async registerFromRunStarted(payload: any): Promise<boolean> {
+    const runId = payload?.runId;
+    const pipelineId = payload?.pipelineId;
+    const userId = payload?.triggeredBy?.userId;
+    if (!text(runId) || !text(pipelineId) || !text(userId)) return false;
+    if (this.pipelineRuns.get(runId)) return false;
+    const identity = await this.options.identities.resolveUser(userId);
+    if (!identity) {
+      this.fail({ transition: 'pipeline-run', reason: 'source-identity-unmapped', resourceId: runId });
+      return false;
+    }
+    const at = typeof payload?.at === 'string' ? Date.parse(payload.at) : Number.NaN;
+    this.pipelineRuns.register(pipelineId, runId, identity, Number.isFinite(at) ? { startedAt: at } : {});
+    return true;
   }
 
   attachCrdtService(crdtService: any): void {

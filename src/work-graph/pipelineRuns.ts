@@ -96,15 +96,22 @@ export class GatewayPipelineRunLedger {
     return this.storage.getStore();
   }
 
-  register(pipelineId: string, runId: string, identity: GatewayWorkGraphIdentity): GatewayPipelineRun {
+  register(
+    pipelineId: string,
+    runId: string,
+    identity: GatewayWorkGraphIdentity,
+    options: { startedAt?: number } = {},
+  ): GatewayPipelineRun {
     this.evict();
     const existing = this.runs.get(runId);
     if (existing) return existing;
+    const startedAt = typeof options.startedAt === 'number' && Number.isFinite(options.startedAt)
+      && options.startedAt <= this.now() ? options.startedAt : this.now();
     const run: GatewayPipelineRun = {
       pipelineId,
       runId,
       identity,
-      startedAt: this.now(),
+      startedAt,
       artifactIds: new Set(),
       published: new Set(),
       attempt: 0,
