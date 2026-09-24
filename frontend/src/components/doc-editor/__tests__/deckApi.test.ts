@@ -161,20 +161,22 @@ describe('useDeckRecordings — offers only what the generator can read', () => 
   });
 });
 
-describe('useDeckRowSummaries — one request per row, capped, newest revision wins', () => {
-  it('never asks about more than MAX_DECK_ROW_SUMMARIES documents', async () => {
+describe('useDeckRowSummaries — one batched read, capped, unreadable decks absent', () => {
+  it('asks once, about at most MAX_DECK_ROW_SUMMARIES documents', async () => {
     const ids = Array.from({ length: MAX_DECK_ROW_SUMMARIES + 5 }, (_, i) => `doc-${i}`);
-    fetchMock.mockResolvedValue(jsonResponse({ revisions: [{ label: 'v1', slideCount: 3 }] }));
+    fetchMock.mockResolvedValue(jsonResponse({ summaries: {} }));
     renderHook(() => useDeckRowSummaries(ids, 'tok'));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(MAX_DECK_ROW_SUMMARIES));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const url = String(fetchMock.mock.calls[0]![0]);
+    expect(url).toContain('/api/deck/row-summaries?ids=');
+    expect(new URL(url).searchParams.get('ids')!.split(',')).toHaveLength(MAX_DECK_ROW_SUMMARIES);
   });
 
-  it('reads the newest revision, not the first', async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse({
-      revisions: [{ label: 'v1', slideCount: 4 }, { label: 'v2', slideCount: 7 }],
-    }));
-    const { result } = renderHook(() => useDeckRowSummaries(['doc-1'], 'tok'));
+  it('keeps what the server answered and gives a deck it left out no chip', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ summaries: { 'doc-1': { revisionLabel: 'v2', slideCount: 7 } } }));
+    const { result } = renderHook(() => useDeckRowSummaries(['doc-1', 'doc-hidden'], 'tok'));
     await waitFor(() => expect(result.current['doc-1']).toEqual({ revisionLabel: 'v2', slideCount: 7 }));
+    expect(result.current['doc-hidden']).toBeUndefined();
   });
 });
 

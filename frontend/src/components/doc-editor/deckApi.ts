@@ -686,45 +686,43 @@ export const MAX_DECK_ROW_SUMMARIES = 12;
 /**
  * The newest revision label and slide count for each presentation on screen.
  *
- * One request per deck, capped, and only for rows the list is actually
- * showing. There is no batch route, and inventing a count from the document
- * row would be a guess — a deck's length lives in its revisions, not in its
- * metadata. A deck that answers nothing gets no chip rather than "0 slides",
- * which would be a claim about an empty deck.
+ * One capped read (`GET /api/deck/row-summaries?ids=…`) for the rows the list
+ * is actually showing. The list is org-wide but a deck's revisions answer only
+ * its readers (platform NFR #135), so the per-row `/revisions` reads this used
+ * to make logged a 404 for every deck the viewer may not open; the batch leaves
+ * those out instead. A deck that answers nothing gets no chip rather than
+ * "0 slides", which would be a claim about an empty deck.
  */
 export function useDeckRowSummaries(
   documentIds: readonly string[],
   idToken: string | null,
 ): Record<string, DeckRowSummary> {
   const [summaries, setSummaries] = useState<Record<string, DeckRowSummary>>({});
-  const wanted = documentIds.slice(0, MAX_DECK_ROW_SUMMARIES);
-  const key = wanted.join(' ');
+  const key = documentIds.slice(0, MAX_DECK_ROW_SUMMARIES).join(',');
 
   useEffect(() => {
     if (!idToken || !key) return undefined;
     const controller = new AbortController();
     let live = true;
-    void Promise.all(wanted.map(async (documentId) => {
+    void (async () => {
       try {
         const res = await fetch(
-          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`,
+          `${PLATFORM_API_URL}/api/deck/row-summaries?ids=${key.split(',').map(encodeURIComponent).join(',')}`,
           { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
         );
         if (!res.ok) return;
-        const body = await res.json() as { revisions?: Array<{ label?: string; slideCount?: number }> };
-        const newest = (body.revisions ?? [])[(body.revisions ?? []).length - 1];
-        if (!live || !newest?.label) return;
-        setSummaries((current) => ({
-          ...current,
-          [documentId]: { revisionLabel: newest.label!, slideCount: Number(newest.slideCount ?? 0) },
-        }));
+        const body = await res.json() as { summaries?: Record<string, { revisionLabel?: string; slideCount?: number }> };
+        if (!live) return;
+        const next: Record<string, DeckRowSummary> = {};
+        for (const [documentId, summary] of Object.entries(body.summaries ?? {})) {
+          if (summary?.revisionLabel) next[documentId] = { revisionLabel: summary.revisionLabel, slideCount: Number(summary.slideCount ?? 0) };
+        }
+        setSummaries((current) => ({ ...current, ...next }));
       } catch {
-        // A deck that cannot be read keeps its title and says nothing more.
+        // Decks that cannot be read keep their titles and say nothing more.
       }
-    }));
+    })();
     return () => { live = false; controller.abort(); };
-    // `wanted` is a fresh array each render; its joined ids are the identity.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, idToken]);
 
   return summaries;
