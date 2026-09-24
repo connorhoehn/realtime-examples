@@ -6,8 +6,8 @@ NFR #89 (2026-09-23): readiness is /ready — "can this pod serve sockets"
 /health a 15 s DynamoDB stop took the only replica out of the Service and
 refused new sockets although open ones were kept (#76) and the gateway
 serves degraded; DynamoDB/Redis state stays visible in the /health body.
-platform-api has no /livez endpoint — its probes stay on /health (see
-deployment-platform-api.yaml).
+platform-api follows the same split: liveness/startup on /livez, readiness on
+its deep /health (see deployment-platform-api.yaml).
 */}}
 {{/*
 Render-time merge of the init-dynamodb container + its volume (when enabled)

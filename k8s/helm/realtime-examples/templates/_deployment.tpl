@@ -11,8 +11,10 @@ Expected dict keys:
   envFromConfigMap - configmap name suffix resolved to {fullname}-{suffix}
   replicas    - replica count
   resources   - resources dict (passed through toYaml)
-  probes      - dict: { livenessPath, readinessPath, livenessTimeoutSeconds (default 3),
-                livenessFailureThreshold (default 5) }
+  probes      - dict: { livenessPath, readinessPath, startupPath (default readinessPath),
+                livenessTimeoutSeconds (default 3), livenessFailureThreshold (default 5),
+                readinessTimeoutSeconds (default 3), startupTimeoutSeconds
+                (default readinessTimeoutSeconds), startupFailureThreshold (default 30) }
                 (optional; omitted if nil)
   terminationGracePeriodSeconds - optional int (default 30)
   preStopSleepSeconds - optional int (default 10; set to 0 to omit lifecycle)
@@ -137,12 +139,17 @@ spec:
           # A startupProbe suspends liveness until the first success, so slow
           # starts cost restarts only after {{ default 30 .startupFailureThreshold }}×5s
           # ≈ 2.5 minutes of genuinely never listening.
+          #
+          # startupPath defaults to the readiness path (the gateway's /ready is
+          # dependency-free). A service whose readiness calls dependencies must
+          # set it to its liveness path, or a dependency outage at boot is
+          # still a restart — just a slower one.
           startupProbe:
             httpGet:
-              path: {{ .readinessPath }}
+              path: {{ default .readinessPath .startupPath }}
               port: {{ $portName }}
             periodSeconds: 5
-            timeoutSeconds: {{ default 3 .readinessTimeoutSeconds }}
+            timeoutSeconds: {{ default (default 3 .readinessTimeoutSeconds) .startupTimeoutSeconds }}
             failureThreshold: {{ default 30 .startupFailureThreshold }}
           {{- end }}
           resources:

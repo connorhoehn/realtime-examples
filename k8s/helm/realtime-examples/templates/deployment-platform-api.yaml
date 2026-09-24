@@ -1,3 +1,21 @@
+{{/*
+Liveness and startup hit /livez — process-only, no dependency calls.
+Readiness hits /health, which checks DynamoDB, Redis, build freshness and the
+model. Until 2026-09-24 all three probes hit /health, so a DynamoDB Local
+outage 503'd it, kubelet killed both replicas into CrashLoopBackOff, and they
+stayed in backoff for minutes after DynamoDB recovered. Now an outage makes
+the pods NotReady (out of the Service) and they rejoin on the next passing
+readiness probe, with no restart.
+
+readinessTimeoutSeconds 7: /health bounds each check at service-runtime's
+default 5 s (makeHealthHandler DEFAULT_TIMEOUT_MS) and the DynamoDB client has
+no request timeout of its own, so a hung dependency answers 503 at ~5 s. A
+probe timeout under that turns a slow-but-reported failure into a probe
+timeout with no body; 7 s leaves headroom for a CPU-throttled pod.
+
+Needs a platform-api image that serves /livez (platform-api 7895b7e+). On an
+older image /livez 404s and liveness kills the pod — roll the image first.
+*/}}
 {{- if .Values.platformApi.enabled }}
 {{- include "realtime-examples.deployment" (dict
   "root" .
@@ -8,7 +26,12 @@
   "envFromConfigMap" "platform-api-config"
   "replicas" .Values.platformApi.replicaCount
   "resources" .Values.platformApi.resources
-  "probes" (dict "livenessPath" "/health" "readinessPath" "/health")
+  "probes" (dict
+    "livenessPath" "/livez"
+    "startupPath" "/livez"
+    "readinessPath" "/health"
+    "readinessTimeoutSeconds" 7
+    "startupTimeoutSeconds" 3)
   "extraVolumes" .Values.platformApi.extraVolumes
   "extraVolumeMounts" .Values.platformApi.extraVolumeMounts
   "podSecurityContext" .Values.platformApi.podSecurityContext
