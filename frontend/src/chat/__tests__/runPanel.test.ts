@@ -73,7 +73,7 @@ describe('runPanelDataFromSnapshot', () => {
       completedAt: '2026-09-10T10:00:07.000Z',
       channel: 'chat:dm:alice:bob',
     });
-    expect(data.steps.map((s) => s.id)).toEqual(['trigger', 'transcribe', 'publish']);
+    expect(data.steps.map((s) => s.id)).toEqual(['transcribe', 'publish']); // the trigger is not a step
     expect(data.steps.every((s) => s.status === 'completed')).toBe(true);
     // A step the narration tables know reads as narration; one they do not
     // reads as the definition names it; one nobody names keeps its id.
@@ -191,5 +191,24 @@ describe('loadRunPanel', () => {
     const data = await load({ kind: 'run', id: 'p:r' });
     expect(data).toMatchObject({ pipelineId: 'p', runId: 'r', status: 'received', steps: [] });
     await expect(load({ kind: 'run', id: 'broken' })).rejects.toThrow(/Not a run/);
+  });
+});
+
+describe('orderStepsByDefinition', () => {
+  it("lists a deck-revise run's steps in the pipeline's order, without the trigger, when the row has no start times", async () => {
+    const { orderStepsByDefinition } = await import('../runPanel');
+    const steps = ['trigger', 'check', 'load', 'propose', 'write'].map((id) => ({ id }));
+    const definition = {
+      nodes: [
+        { id: 'trigger', type: 'trigger' }, { id: 'load' }, { id: 'propose' }, { id: 'check' }, { id: 'write' },
+      ],
+      edges: [
+        { source: 'trigger', target: 'load' }, { source: 'load', target: 'propose' },
+        { source: 'propose', target: 'check' }, { source: 'check', target: 'write' },
+      ],
+    };
+    expect(orderStepsByDefinition(steps, definition).map((s) => s.id)).toEqual(['load', 'propose', 'check', 'write']);
+    expect(orderStepsByDefinition([...steps, { id: 'extra' }], definition).map((s) => s.id).at(-1)).toBe('extra');
+    expect(orderStepsByDefinition(steps).map((s) => s.id)).toEqual(['check', 'load', 'propose', 'write']);
   });
 });
