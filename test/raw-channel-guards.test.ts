@@ -1,4 +1,4 @@
-import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService } from '../src/realtime-fanout/raw-channel-guards';
+import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService, webhookSecretMode, browserChannelDenial, guardRoomIdentity } from '../src/realtime-fanout/raw-channel-guards';
 
 // Loop 29c / NFR #176: the library's social and activity services subscribed
 // any channelId straight on the router. They now pass the `subscribe`
@@ -84,5 +84,37 @@ describe('channel actions that skipped the library authz hook — NFR #176', () 
     await crdt.handleAction('alice', 'restoreSnapshot', { documentId: 'mine', channel: 'doc:mine', timestamp: 1 });
     await crdt.handleAction('alice', 'clearDocument', { channel: 'doc:mine' });
     expect(f.inner).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('gateway pipeline webhook secret — NFR #176', () => {
+  it('verifies with a secret, is open only in explicit dev mode, and refuses otherwise', () => {
+    expect(webhookSecretMode({ PIPELINE_WEBHOOK_SECRET: 's' })).toBe('verify');
+    expect(webhookSecretMode({ SERVICE_AUTH_DEV_OPEN: 'true' })).toBe('dev-open');
+    expect(webhookSecretMode({ SKIP_AUTH: 'true' })).toBe('dev-open');
+    expect(webhookSecretMode({})).toBe('refuse');
+    expect(webhookSecretMode({ PIPELINE_WEBHOOK_SECRET: '', SKIP_AUTH: 'false' })).toBe('refuse');
+  });
+});
+
+describe('browser HTTP channel routes (chat history, pins, presence snapshot) — NFR #176', () => {
+  it('a granted channel passes; another org channel and no user are refused', () => {
+    expect(browserChannelDenial(users.alice, 'room:team', quiet)).toBeNull();
+    expect(browserChannelDenial(users.alice, 'org:org-b:general', quiet)).toEqual(expect.any(String));
+    expect(browserChannelDenial(undefined, 'room:team', quiet)).toEqual(expect.any(String));
+  });
+});
+
+describe('room.join / room.leave identity — NFR #176', () => {
+  it('with real auth a payload userId is replaced by the socket identity; under SKIP_AUTH the hint stays', async () => {
+    const f = fake(users);
+    const room = guardRoomIdentity(f.service, {});
+    await room.handleAction('alice', 'join', { slug: 's', userId: 'bob', displayName: 'Bob' });
+    await room.handleAction('alice', 'leave', { slug: 's', userId: 'bob' });
+    await room.handleAction('alice', 'join', { slug: 's' });
+    expect(f.inner.mock.calls.map((c: any[]) => c[2].userId)).toEqual(['alice', 'alice', undefined]);
+    const dev = fake(users);
+    await guardRoomIdentity(dev.service, { SKIP_AUTH: 'true' }).handleAction('alice', 'join', { slug: 's', userId: 'hank' });
+    expect((dev.inner.mock.calls[0] as any[])[2].userId).toBe('hank');
   });
 });

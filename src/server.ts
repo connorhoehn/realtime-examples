@@ -127,7 +127,7 @@ import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coo
 // bound to gateway infrastructure). See
 // src/realtime-fanout/activity/GatewayActivityService.ts.
 import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
-import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService } from './realtime-fanout/raw-channel-guards';
+import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService, webhookSecretMode, browserChannelDenial, guardRoomIdentity } from './realtime-fanout/raw-channel-guards';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
@@ -1883,6 +1883,8 @@ class DistributedWebSocketServer {
             nodeId: this.nodeManager?.nodeId,
             config: {},
         });
+        // NFR #176: join/leave act as the socket's identity, not a payload userId.
+        guardRoomIdentity(roomService as any);
         this.services.set('room', roomService);
         // CallService → RoomService bridge: when a participant-state /
         // user-status envelope arrives for a `room:*` lobby, mirror
@@ -3830,6 +3832,19 @@ class DistributedWebSocketServer {
 
             // ─── Signature verification (via distributed-core verifySignature) ──
             const secret = process.env.PIPELINE_WEBHOOK_SECRET;
+            // NFR #176: no secret used to mean "accept unsigned" — anyone could
+            // start a pipeline with the gateway's service credentials. Now it
+            // fails closed unless the process is explicitly dev-open
+            // (SERVICE_AUTH_DEV_OPEN=true, the internal routes' flag, or
+            // SKIP_AUTH=true, the LVS webhook's dev rule).
+            if (webhookSecretMode(process.env) === 'refuse') {
+                this.logger.warn('[pipeline-webhook] refused: PIPELINE_WEBHOOK_SECRET is not set', { webhookPath });
+                res.writeHead(503, { 'Content-Type': 'application/json' });
+                res.end(JSON.stringify({
+                    error: { code: 'WEBHOOK_SECRET_UNSET', message: 'pipeline webhooks are disabled until PIPELINE_WEBHOOK_SECRET is set' },
+                }));
+                return;
+            }
             const sigHeader = (req.headers['x-webhook-signature'] || '') as string;
             let signatureVerified = false;
             if (secret && secret.length > 0) {
@@ -4070,6 +4085,16 @@ class DistributedWebSocketServer {
             res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: 'No permission for this document' } }));
             return;
         }
+        // NFR #176: every other channel takes the rule presence.subscribe runs
+        // (org gate, claims) — before, any room/DM/other-org roster was open.
+        if (!docId && nodeRule === undefined) {
+            const presenceDenial = this._browserChannelDenial(snapshotUser, channel);
+            if (presenceDenial) {
+                res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
+                res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: presenceDenial } }));
+                return;
+            }
+        }
 
         // Service availability check.
         const presenceService = this.services && this.services.get
@@ -4201,7 +4226,17 @@ class DistributedWebSocketServer {
      * Responds and returns null on any failure; returns the authenticated
      * userId on success.
      */
-    private async _authBrowserRoute(req: any, res: any): Promise<{ userId: string; corsHeaders: Record<string, string> } | null> {
+    /**
+     * NFR #176: the channel rule the WS join/subscribe applies
+     * (checkChannelPermission: JWT channels claim, org gate, run channels),
+     * for the browser HTTP routes that read or change one channel. Null when
+     * allowed, else the refusal message.
+     */
+    private _browserChannelDenial(userContext: any, channel: string): string | null {
+        return browserChannelDenial(userContext, channel, this.logger, this.metricsCollector);
+    }
+
+    private async _authBrowserRoute(req: any, res: any): Promise<{ userId: string; userContext: any; corsHeaders: Record<string, string> } | null> {
         const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
         const corsHeaders: Record<string, string> = {
             'Access-Control-Allow-Origin': origin || '*',
@@ -4231,7 +4266,7 @@ class DistributedWebSocketServer {
                 url: req.url,
             };
             const userContext = await this.authMiddleware.validateToken(fakeReq);
-            return { userId: userContext.userId, corsHeaders };
+            return { userId: userContext.userId, userContext, corsHeaders };
         } catch (err: any) {
             const status = (err && err.statusCode) || 401;
             const code = (err && err.code) || 'AUTH_FAILED';
@@ -4365,8 +4400,11 @@ class DistributedWebSocketServer {
 
         // Membership is the same rule chat history uses: a DM is private to
         // the people named in its channel; everything else needs only a login.
+        // NFR #176: plus the channel rule every WS join runs — before, any
+        // non-DM channel (another org's, a closed room's) was open here.
         const authorizedForChannel = (channel: string): boolean =>
-            !channel.startsWith('chat:dm:') || channel.split(':').slice(2).includes(auth.userId);
+            (!channel.startsWith('chat:dm:') || channel.split(':').slice(2).includes(auth.userId))
+            && this._browserChannelDenial(auth.userContext, channel) === null;
 
         if (req.method === 'GET') {
             const channel = new URL(req.url ?? '', 'http://x').searchParams.get('channel') ?? '';
@@ -4492,6 +4530,13 @@ class DistributedWebSocketServer {
                 res.end(JSON.stringify({ error: { code: 'CHAT_DM_FORBIDDEN', message: 'not a member of this conversation' } }));
                 return;
             }
+        }
+        // NFR #176: the channel rule the WS chat.join runs (org gate, claims).
+        const historyDenial = this._browserChannelDenial(auth.userContext, channel);
+        if (historyDenial) {
+            res.writeHead(403, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: historyDenial } }));
+            return;
         }
         const chatService: any = this.services && this.services.get ? this.services.get('chat') : null;
         if (!chatService || typeof chatService.getChannelHistory !== 'function') {

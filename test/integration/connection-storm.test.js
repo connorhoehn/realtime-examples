@@ -130,7 +130,9 @@ function assertSystemDrained({ router, presence, nodeManager }, label = '') {
  * sendToClient to silently drop the confirmation frame.
  */
 async function connectClient(system, clientId) {
-    system.router.registerLocalClient(clientId, makeWs(), { connected: true });
+    // A verified identity, as the server registers every socket with — presence.set
+    // checks each channel against it (NFR #176).
+    system.router.registerLocalClient(clientId, makeWs(), { connected: true, userContext: { userId: clientId, isAdmin: true, channels: [] } });
     await system.presence.onClientConnect(clientId);
 }
 

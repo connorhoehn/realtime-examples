@@ -31,6 +31,10 @@ class MockMessageRouter {
     sendToClient(clientId, message) {
         this.sentMessages.push({ clientId, message });
     }
+    // presence.set checks each channel against the socket's identity (NFR #176).
+    getClientData(clientId) {
+        return { userContext: { userId: clientId, isAdmin: true, channels: [] } };
+    }
 }
 
 class MockNodeManager {

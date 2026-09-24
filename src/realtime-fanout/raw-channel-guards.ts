@@ -20,6 +20,7 @@
 import { gateRawChannelSubscribe, type ChannelGateHost } from './subscribe-service';
 import { ErrorCodes } from '../utils/error-codes';
 import { enforceChannelPermission } from './authz-interceptor';
+import { checkChannelPermission, AuthzError } from '../middleware/authz-middleware';
 
 export const ACTIVITY_BROADCAST_CHANNEL = 'activity:broadcast';
 
@@ -100,6 +101,55 @@ export function guardCrdtChannelBinding<T extends ActionService>(service: T): T 
             && typeof data?.channel === 'string' && data.channel && data.channel !== `doc:${data.documentId}`) {
             service.sendError(clientId, 'channel and documentId name different documents', ErrorCodes.AUTHZ_CHANNEL_DENIED);
             return;
+        }
+        return inner(clientId, action, data);
+    };
+    return service;
+}
+
+/**
+ * NFR #176: POST /hooks/pipeline/:path — `verify` when PIPELINE_WEBHOOK_SECRET
+ * is set; `dev-open` (unsigned accepted) only when the process is explicitly
+ * dev-open; otherwise `refuse` (503). It used to accept unsigned whenever the
+ * secret was unset.
+ */
+export function webhookSecretMode(env: Record<string, string | undefined>): 'verify' | 'dev-open' | 'refuse' {
+    if ((env.PIPELINE_WEBHOOK_SECRET ?? '').length > 0) return 'verify';
+    if (env.SERVICE_AUTH_DEV_OPEN === 'true' || env.SKIP_AUTH === 'true') return 'dev-open';
+    return 'refuse';
+}
+
+/**
+ * NFR #176: the channel rule the WS join/subscribe applies
+ * (checkChannelPermission: JWT channels claim, org gate, run channels), for the
+ * browser HTTP routes that read or change one channel — chat history, pins,
+ * the presence snapshot. Null when allowed, else the refusal message.
+ */
+export function browserChannelDenial(userContext: any, channel: string, logger?: any, metricsCollector?: any): string | null {
+    if (!userContext) return 'User context not found';
+    try {
+        checkChannelPermission(userContext, channel, logger, metricsCollector);
+        return null;
+    } catch (err: any) {
+        if (err instanceof AuthzError) return err.message || 'No permission for this channel';
+        throw err;
+    }
+}
+
+/**
+ * NFR #176: `room.join` / `room.leave` took `userId` from the payload, so a
+ * socket could join a room as someone else, or evict them. With real auth the
+ * socket's verified identity replaces it. Under SKIP_AUTH (one tab acting as
+ * several users via `?as=`) the payload hint still applies — the same rule
+ * the call service's callerId check uses.
+ */
+export function guardRoomIdentity<T extends ActionService>(service: T, env: Record<string, string | undefined> = process.env): T {
+    const inner = service.handleAction.bind(service);
+    service.handleAction = async (clientId: string, action: string, data: any) => {
+        if ((action === 'join' || action === 'leave') && env.SKIP_AUTH !== 'true' && data && typeof data === 'object' && 'userId' in data) {
+            const userId = service.messageRouter?.getClientData?.(clientId)?.userContext?.userId;
+            const { userId: _claimed, ...rest } = data;
+            data = typeof userId === 'string' && userId ? { ...rest, userId } : rest;
         }
         return inner(clientId, action, data);
     };

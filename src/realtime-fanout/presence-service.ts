@@ -516,6 +516,10 @@ class PresenceService extends LibraryPresenceService {
                 const channels: string[] = [];
                 for (const channel of requested) {
                     if (typeof channel === 'string' && (channel.startsWith('doc:') || workNodeRuleOf(channel) !== undefined) && await this._refuseUnreadableDocument(clientId, channel)) continue;
+                    // NFR #176: every other channel takes the rule presence.subscribe
+                    // runs — before, a socket could announce itself into any room,
+                    // chat or other org's roster.
+                    if (typeof channel === 'string' && !enforceChannelPermission(this, clientId, channel)) continue;
                     channels.push(channel);
                 }
 
