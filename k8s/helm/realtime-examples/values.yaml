@@ -224,8 +224,38 @@ redis:
 
 dynamodb:
   enabled: true
-  image: amazon/dynamodb-local:latest
+  # Pinned, never :latest (incident 2026-09-24): with `:latest` +
+  # imagePullPolicy Always, a routine Recreate restart had to reach Docker Hub
+  # before the only DynamoDB could start; the pull failed (ImagePullBackOff),
+  # and the gateway and platform-api 500'd / crash-looped on ECONNREFUSED for
+  # as long as it lasted. Six ReplicaSets all said `:latest`, so none recorded
+  # what had actually run. Tag + index digest: the tag says which release, the
+  # digest makes it immutable (3.3.1's multi-arch index, the same digest the
+  # running pod reported as `:latest`). Bump both together:
+  #   docker buildx imagetools inspect amazon/dynamodb-local:<tag>
+  image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+  # A pinned digest never changes, so a restart must not depend on the
+  # registry being reachable.
+  imagePullPolicy: IfNotPresent
   port: 8000
+  # TCP probes on the DynamoDB port. An HTTP GET would return 400 (unsigned
+  # request) and count as a failure; an exec probe forks a process every few
+  # seconds in a container already under memory pressure. startupProbe gives a
+  # large -dbPath SQLite file up to 2 min to open before liveness applies;
+  # liveness is lenient (1 min of failures) so a long GC pause is not a
+  # restart; readiness drops the Service endpoint quickly.
+  probes:
+    startup:
+      periodSeconds: 2
+      failureThreshold: 60
+    readiness:
+      periodSeconds: 5
+      timeoutSeconds: 2
+      failureThreshold: 2
+    liveness:
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 6
   # Heap cap + container limit; see templates/deployment-dynamodb.yaml.
   # NFR #73 (2026-09-23): the committed heap was ~112 MB of the 640 MB cap
   # with an 84 MB database; the OOMs were native (malloc arenas), so the
@@ -239,14 +269,22 @@ dynamodb:
   # /health). Heap 384 → 768 MB and the limit 1.5 → 2 GiB: budget heap 768 +
   # metaspace 128 + code cache 64 + threads ~32 + SQLite/native ~300 ≈ 1.3 GB,
   # ~700 MB headroom. Revisit when /data passes ~600 MB.
-  javaToolOptions: "-Xmx768m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -Xss512k"
+  # -XX:+ExitOnOutOfMemoryError (2026-09-24): after the NFR #222 heap OOM the
+  # JVM kept its port open while every call timed out — alive to a TCP probe,
+  # useless to callers. Exiting turns that into a container restart; the
+  # database is on /data, so nothing is lost.
+  javaToolOptions: "-Xmx768m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -Xss512k"
   mallocArenaMax: "2"
   # A node directory for the database (Tilt sets one); empty = emptyDir.
   dataHostPath: ""
+  # Request raised 512Mi -> 1Gi (2026-09-24): the pod measured 854 MiB RSS
+  # at steady state, so a 512Mi request under-reserved it and made it the
+  # first candidate for eviction under node memory pressure. The 2Gi limit
+  # still clears the NFR #222 budget (~1.3 GB).
   resources:
     requests:
       cpu: 100m
-      memory: 512Mi
+      memory: 1Gi
     limits:
       memory: 2Gi
 

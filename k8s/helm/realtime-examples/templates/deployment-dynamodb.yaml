@@ -30,6 +30,7 @@ spec:
       initContainers:
         - name: data-owner
           image: {{ .Values.dynamodb.image }}
+          imagePullPolicy: {{ .Values.dynamodb.imagePullPolicy }}
           securityContext:
             runAsUser: 0
           command: ["sh", "-c", "chown 1000:1000 /data"]
@@ -40,6 +41,7 @@ spec:
       containers:
         - name: dynamodb
           image: {{ .Values.dynamodb.image }}
+          imagePullPolicy: {{ .Values.dynamodb.imagePullPolicy }}
           args:
             - "-jar"
             - "DynamoDBLocal.jar"
@@ -76,6 +78,21 @@ spec:
             - name: dynamodb
               containerPort: {{ .Values.dynamodb.port }}
               protocol: TCP
+          # Probes (values.yaml `dynamodb.probes`): without them the pod was
+          # Ready the instant the container started, before the JVM listened,
+          # and nothing restarted a process that had stopped serving.
+          startupProbe:
+            tcpSocket:
+              port: dynamodb
+            {{- toYaml .Values.dynamodb.probes.startup | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: dynamodb
+            {{- toYaml .Values.dynamodb.probes.readiness | nindent 12 }}
+          livenessProbe:
+            tcpSocket:
+              port: dynamodb
+            {{- toYaml .Values.dynamodb.probes.liveness | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data

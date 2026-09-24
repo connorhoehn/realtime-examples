@@ -17,15 +17,29 @@ spec:
     spec:
       containers:
         - name: dynamodb-local
-          image: amazon/dynamodb-local
-          command: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
+          # Same pin as the chart (k8s/helm/realtime-examples/values.yaml
+          # dynamodb.image) — never an untagged/:latest pull.
+          image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+          imagePullPolicy: IfNotPresent
+          # args, not command: the image's ENTRYPOINT is ["java"], and
+          # `command` replaced it, so the container tried to exec "-jar".
+          args: ["-jar", "DynamoDBLocal.jar", "-inMemory", "-sharedDb"]
           ports:
             - containerPort: 8000
+          startupProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 2
+            failureThreshold: 30
           readinessProbe:
             tcpSocket:
               port: 8000
-            initialDelaySeconds: 5
             periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 8000
+            periodSeconds: 10
+            failureThreshold: 6
 ---
 apiVersion: v1
 kind: Service
