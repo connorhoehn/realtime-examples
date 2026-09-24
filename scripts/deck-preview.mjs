@@ -19,10 +19,14 @@
  *   --save <title>         also create the presentation as a real gateway document (WebSocket
  *                          crdt createDocument, the same call the New document dialog makes)
  *                          and save the draft as its v1. Use an `audit-` title for test decks.
- *   --channel <name>       with --save: file the deck in a chat channel (e.g. general) so that
- *                          channel's members can read it — the only way to give a second `?as=`
- *                          viewer access (presence #7): there is no permissions store, and
+ *   --channel <name>       with --save: share the deck with a chat channel's members (e.g.
+ *                          general) — the only way to give a second `?as=` viewer access
+ *                          (presence #7): there is no permissions store, and
  *                          `updateDocumentMeta` does not take a channel or viewers afterwards.
+ *                          Files it in the channel with `meta.announce: false`
+ *                          (realtime-modules 0.95.4): NO chat message is posted.
+ *   --post                 with --channel: also post the "created <title>" card in the
+ *                          channel. Loops and audits must not use it (never post chat).
  *   --deck <documentId> --revise "<instruction>" [--slide <slideId>]
  *                          start a deck-revise run on a saved deck (fresh requestId, base = head),
  *                          follow it to completed/failed, print the write step's facts.
@@ -45,6 +49,7 @@ const opt = (name, fallback) => {
 const PLATFORM = opt('platform', 'http://localhost:13001');
 const GATEWAY = opt('gateway', 'ws://localhost:18080');
 const CHANNEL = opt('channel');
+const POST = args.includes('--post');
 const FRONTEND = 'http://localhost:15174';
 const AS = (opt('as', 'frank') ?? 'frank').replace(/^dev-/, '');
 const SUB = `dev-${AS}`;
@@ -98,7 +103,7 @@ function createGatewayDocument(title) {
     const ws = new WebSocket(GATEWAY, ['bearer-token-v1', TOKEN]);
     const timer = setTimeout(() => { ws.close(); reject(new Error(`gateway did not report "${title}" within 15 s`)); }, 15_000);
     ws.on('open', () => ws.send(JSON.stringify({
-      service: 'crdt', action: 'createDocument', meta: { title, type: 'presentation', icon: '📊', ...(CHANNEL ? { channel: CHANNEL } : {}) },
+      service: 'crdt', action: 'createDocument', meta: { title, type: 'presentation', icon: '📊', ...(CHANNEL ? { channel: CHANNEL, announce: POST } : {}) },
     })));
     ws.on('message', (raw) => {
       let msg;
@@ -185,7 +190,7 @@ async function main() {
       log(`gateway created ${doc.id} "${doc.title}" owner ${doc.createdBy}`);
       const saved = await api(`/api/documents/${doc.id}/revisions`, { spec: draft.spec, label: 'v1', ...(draft.transcriptIds?.length ? { transcriptIds: draft.transcriptIds } : {}) });
       out.saved = {
-        documentId: doc.id, revisionId: saved.revision?.id, slideCount: saved.revision?.slideCount, sizeBytes: saved.revision?.sizeBytes,
+        documentId: doc.id, ...(CHANNEL ? { sharedWith: CHANNEL, postedToChat: POST } : {}), revisionId: saved.revision?.id, slideCount: saved.revision?.slideCount, sizeBytes: saved.revision?.sizeBytes,
         editorUrl: `${FRONTEND}/documents/${doc.id}?as=${AS}`,
         pptx: `${PLATFORM}/api/documents/${doc.id}/revisions/${saved.revision?.id}/file`,
       };
