@@ -87,7 +87,7 @@ describe('RunDraftPane states', () => {
     expect(screen.getByTestId('run-draft-status').textContent).toBe('Draft saved');
     expect(screen.getByTestId('run-draft-target').textContent).toContain('audit rollup probe');
     expect(screen.getByTestId('run-draft-cost').textContent).toContain('No prior runs');
-    expect(screen.getByTestId('run-draft-budget-note').textContent).toBe('This workflow has no agent steps to budget.');
+    expect(screen.getByTestId('run-draft-budget-note').textContent).toBe('No agent step to budget.');
     const dispatch = screen.getByTestId('run-draft-dispatch') as HTMLButtonElement;
     expect(dispatch.disabled).toBe(false);
     fireEvent.click(dispatch);

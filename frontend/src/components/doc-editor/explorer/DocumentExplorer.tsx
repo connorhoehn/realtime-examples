@@ -1112,7 +1112,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   // The Run draft pane (WS-F), beside the workbench, for an open document.
   // Always for an open file (WS-H): the folded column's branch icon is how a
   // workflow run on this file is drafted, even before one exists.
-  const runDraftPanel = useRunDraftPanel({ documentId, idToken, always: groupBy === 'status' || !!documentId });
+  const isWorkItem = !!documentId && work.rows.some((row) => row.documentId === documentId);
+  const runDraftPanel = useRunDraftPanel({
+    documentId, idToken, always: groupBy === 'status' || !!documentId,
+    targetLabel: isWorkItem ? 'For this work item' : 'For this document',
+  });
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{
         id: WORKBENCH_PANEL_ID,
@@ -1188,6 +1192,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       activeId={resolvedActiveId}
       onActivate={onActivate}
       label="Document side column"
+      roomy={groupBy === 'status'}
       data-testid="document-context-column"
     />
   );

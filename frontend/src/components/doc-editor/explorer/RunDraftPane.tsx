@@ -459,7 +459,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
       status={status}
       target={form.pipelineId
         ? {
-            mark: <FileKindMark kind={KIND_MARK[entry?.kind ?? 'workflow'] ?? 'workflow'} size="sm" variant="plain" />,
+            mark: <FileKindMark kind={KIND_MARK[entry?.kind ?? 'workflow'] ?? 'workflow'} size="lg" variant="glyph" />,
             title: entry?.name || form.pipelineId,
             subtitle: targetLabel,
           }
@@ -481,7 +481,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
           options: modelOptions,
           onChange: (value) => setForm((f) => ({ ...f, model: asPriced(value) ?? '' })),
           ...(!form.pipelineId ? { disabledReason: 'Choose a workflow first.' }
-            : !overridable ? { disabledReason: facts.model ? 'Set by this workflow’s steps — it has no agent step to override.' : 'This workflow has no agent step, so it picks its own model.' }
+            : !overridable ? { disabledReason: facts.model ? 'Set by its steps — no agent step to override.' : 'It has no agent step, so it picks its own model.' }
               : locked ? { disabledReason: !editable ? 'Dispatched — start a new draft to change it.' : 'Edit access required.' } : {}),
         },
       ]}
@@ -491,7 +491,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
             tokens: overridable ? form.budget : null,
             onChange: (tokens) => setForm((f) => ({ ...f, budget: tokens })),
             ...(priced ? { usdPerMillionTokens: INPUT_USD_PER_MTOK[priced], priceLabel: MODEL_LABEL[priced] } : {}),
-            ...(facts.agentSteps === 0 ? { disabledReason: 'This workflow has no agent steps to budget.' } : locked ? { disabledReason: 'Edit access required.' } : {}),
+            ...(facts.agentSteps === 0 ? { disabledReason: 'No agent step to budget.' } : locked ? { disabledReason: 'Edit access required.' } : {}),
           }
         : null}
       advanced={advanced}
@@ -517,6 +517,8 @@ export interface UseRunDraftPanelInput {
   idToken: string | null;
   /** Register the pane even with no draft (a work item in the Status view). */
   always?: boolean;
+  /** Where the pane says the work is for: "For this work item" on a tracked item. */
+  targetLabel?: string;
 }
 
 /**
@@ -525,7 +527,7 @@ export interface UseRunDraftPanelInput {
  * strip's badge (an unsent draft, a dispatch in flight, a live run) is right
  * while the pane is not showing.
  */
-export function useRunDraftPanel({ documentId, idToken, always = false }: UseRunDraftPanelInput): ContextColumnPanel[] {
+export function useRunDraftPanel({ documentId, idToken, always = false, targetLabel }: UseRunDraftPanelInput): ContextColumnPanel[] {
   const transport = useTransport();
   const run = useRunDraft(documentId, { apiBaseUrl: PLATFORM_API_URL, idToken, transport, enabled: !!documentId });
   const runId = run.phase === 'dispatched' ? run.draft?.runId : undefined;
@@ -548,6 +550,6 @@ export function useRunDraftPanel({ documentId, idToken, always = false }: UseRun
   return [{
     ...runDraftEntry({ phase: run.phase, runLive }),
     id: RUN_DRAFT_PANEL_ID,
-    content: <RunDraftPane key={documentId} documentId={documentId} idToken={idToken} run={run} runStatus={runStatus} />,
+    content: <RunDraftPane key={documentId} documentId={documentId} idToken={idToken} run={run} runStatus={runStatus} {...(targetLabel ? { targetLabel } : {})} />,
   }];
 }

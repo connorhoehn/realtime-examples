@@ -1252,3 +1252,22 @@ and `final-light-1280x720-compare.png` next to the mockup; no overflow in any.
 Remaining, accepted: the composer shows its placeholder (the mockup shows a drafted instruction; Send is
 dimmed until there is text); the page's 48px top margin (pagination's `DOC_CONTENT_TOP`); an "Archive" row
 under Audit Renderers; the host Comment button at the toolbar's right end.
+
+## WS-I (Work view mockup) — Lane W1 (2026-09-23)
+
+Scope: console errors, the right column's tab strip, the Run draft pane.
+
+- **27 console 404s → 0** (all four shots). Every one was `GET /api/documents/<deck>/revisions` from
+  `useDeckRowSummaries`: the documents list is org-wide, a deck's revisions answer only its readers
+  (NFR #135), so each org deck the viewer may not read logged a 404 (9 per load; the audit loads 3×).
+  Fixed at the source: platform `GET /api/deck/row-summaries?ids=…` (3be9e55) answers the page of deck
+  rows in one read and leaves missing and unreadable decks out alike; the hook makes that one call.
+- **Tab strip**: `ContextColumn` (ui-components 2.386.13) turns a crowded header's inactive tabs into
+  icons named by tooltip/aria-label (the active tab keeps its label); `roomy` opens it 384px at 2xl
+  (Status view only), 320px below 1536px.
+- **Run draft**: 24px workflow glyph in primary ink beside the name; "For this work item" when the open
+  document is a row of the Work list; labels primary 14px; each of cost / duration / budget ruled; rule
+  under the target; Advanced settings 14px (2.386.13, 2.386.15). Disabled reasons shortened to one line.
+- Left, honest: no tab row in the mockup (ours keeps a compact one — Workbench and Conversation are
+  real panels); the model row reads "Set by the pipeline" and cost "Cost not recorded" (the seeded
+  draft's workflow has no agent step); budget is tokens, not $; no access notice (none applies).
