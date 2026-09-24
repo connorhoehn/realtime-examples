@@ -77,50 +77,6 @@ export interface RunPanelDefinition {
   edges?: Array<{ source?: string; target?: string }>;
 }
 
-/**
- * The run's steps in the order the pipeline runs them, without its trigger.
- *
- * The library orders a snapshot's steps by `startedAt` and keeps the rest in
- * the snapshot's own order — and a run row's `stepsSummary` carries no start
- * times, so a deck-revise run listed its steps alphabetically by id ("Check
- * the edit" before "Read the deck") under a "Composer edit" row that is the
- * trigger, not a step (the work-graph pane already drops it). The definition
- * says the order: its edges, then its node order to break ties. Steps the
- * definition does not name keep their place after the ones it does.
- */
-export function orderStepsByDefinition<T extends { id: string }>(steps: T[], definition?: RunPanelDefinition): T[] {
-  const nodes = definition?.nodes ?? [];
-  const triggers = new Set(nodes.filter((n) => n.type === 'trigger' || n.id === 'trigger').map((n) => n.id));
-  triggers.add('trigger');
-  const kept = steps.filter((s) => !triggers.has(s.id));
-  if (!nodes.length) return kept;
-  const position = new Map(nodes.map((n, i) => [n.id, i]));
-  const indegree = new Map(nodes.map((n) => [n.id, 0]));
-  const next = new Map<string, string[]>();
-  for (const e of definition?.edges ?? []) {
-    if (!e.source || !e.target || !position.has(e.source) || !position.has(e.target)) continue;
-    next.set(e.source, [...(next.get(e.source) ?? []), e.target]);
-    indegree.set(e.target, (indegree.get(e.target) ?? 0) + 1);
-  }
-  const rank = new Map<string, number>();
-  const ready = nodes.filter((n) => indegree.get(n.id) === 0).map((n) => n.id);
-  while (ready.length) {
-    ready.sort((a, b) => (position.get(a) ?? 0) - (position.get(b) ?? 0));
-    const id = ready.shift()!;
-    rank.set(id, rank.size);
-    for (const to of next.get(id) ?? []) {
-      indegree.set(to, (indegree.get(to) ?? 0) - 1);
-      if (indegree.get(to) === 0) ready.push(to);
-    }
-  }
-  // A cycle leaves nodes unranked: they follow in node order.
-  for (const n of nodes) if (!rank.has(n.id)) rank.set(n.id, rank.size);
-  return kept
-    .map((s, i) => ({ s, i }))
-    .sort((a, b) => (rank.get(a.s.id) ?? nodes.length + a.i) - (rank.get(b.s.id) ?? nodes.length + b.i))
-    .map(({ s }) => s);
-}
-
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v ? v : undefined;
 }
@@ -190,6 +146,9 @@ export function runPanelStepTables(pipelineId: string, definition?: RunPanelDefi
       ...APP_PIPELINE_STEP_LABELS,
       [pipelineId]: { ...(DEFAULT_PIPELINE_STEP_LABELS[pipelineId] ?? {}), ...fromDefinition, ...(APP_PIPELINE_STEP_LABELS[pipelineId] ?? {}) },
     },
+    // The step order (the library's `stepsFromSnapshot`: edges, node order for
+    // ties, trigger dropped) — a deck-revise row carries no start times.
+    ...(definition?.nodes?.length ? { definitions: { [pipelineId]: definition } } : {}),
   };
 }
 
@@ -255,7 +214,7 @@ export function runPanelDataFromSnapshot(
     ...(details.startedAt ? { startedAt: details.startedAt } : {}),
     ...(details.completedAt ? { completedAt: details.completedAt } : {}),
     ...(error ? { error } : {}),
-    steps: orderStepsByDefinition(details.steps ?? [], definition),
+    steps: details.steps ?? [],
     ...(details.ops ? { ops: details.ops } : {}),
     ...(details.document ? { document: withPresentationRevision(details.document, snap) } : {}),
     ...(result ? { result } : {}),

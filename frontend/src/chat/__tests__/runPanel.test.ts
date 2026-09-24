@@ -194,10 +194,10 @@ describe('loadRunPanel', () => {
   });
 });
 
-describe('orderStepsByDefinition', () => {
+describe('run panel step order (library stepsFromSnapshot, NFR #158)', () => {
   it("lists a deck-revise run's steps in the pipeline's order, without the trigger, when the row has no start times", async () => {
-    const { orderStepsByDefinition } = await import('../runPanel');
-    const steps = ['trigger', 'check', 'load', 'propose', 'write'].map((id) => ({ id }));
+    const { runPanelDataFromSnapshot } = await import('../runPanel');
+    const snap = { status: 'completed', steps: Object.fromEntries(['trigger', 'check', 'load', 'propose', 'write'].map((id) => [id, { status: 'completed' }])) };
     const definition = {
       nodes: [
         { id: 'trigger', type: 'trigger' }, { id: 'load' }, { id: 'propose' }, { id: 'check' }, { id: 'write' },
@@ -207,8 +207,8 @@ describe('orderStepsByDefinition', () => {
         { source: 'propose', target: 'check' }, { source: 'check', target: 'write' },
       ],
     };
-    expect(orderStepsByDefinition(steps, definition).map((s) => s.id)).toEqual(['load', 'propose', 'check', 'write']);
-    expect(orderStepsByDefinition([...steps, { id: 'extra' }], definition).map((s) => s.id).at(-1)).toBe('extra');
-    expect(orderStepsByDefinition(steps).map((s) => s.id)).toEqual(['check', 'load', 'propose', 'write']);
+    const ids = (d?: typeof definition) => runPanelDataFromSnapshot('deck-revise', 'r1', snap, d).steps.map((s) => s.id);
+    expect(ids(definition)).toEqual(['load', 'propose', 'check', 'write']);
+    expect(ids()).toEqual(['check', 'load', 'propose', 'write']);
   });
 });
