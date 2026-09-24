@@ -1328,3 +1328,40 @@ Compare: `node scripts/dev/mockup-compare.mjs … --group-by status --ready '[da
 - **Left, honest:** row order differs from the mockup because Priority really sorts (the seeded Bug is the
   most urgent); "Tune tail sampling" is not "Agent running" (its seeded run finished); one owner avatar,
   Agents 1 — seed data, not layout. Checked light/dark 1672×941 and 1280×720 (no overflow).
+
+## WS-J (comments) — 2026-09-23
+
+Two lanes on the page editor's comment margin. **Lane A** (where a comment was made) owns the
+anchor data, the editor highlight and the card's quote header. **Lane B** (what you can do from a
+comment) owns the card's actions and reaches the card only through the slot below.
+
+### Anchor data shape (lane A, live)
+
+A root comment row (`document-comments`, no new GSI) carries at most one of:
+
+```ts
+anchor?: {            // CanvasAnchor, realtime-modules adapters/tiptap/canvas/anchors.ts
+  v: 1;               // encoding version
+  key: 'body';        // Y root (CANVAS_BODY_KEY)
+  start: string;      // base64 Y.encodeRelativePosition — survives concurrent edits
+  end: string;
+  quote: string;      // the selected text when the anchor was made (≤500 chars, server-truncated)
+}
+scope?: 'document';   // a comment on the whole document (no anchor, no section)
+```
+
+Replies carry neither; they inherit their root's position. `quote` is the snapshot to hand an
+agent ("the user commented on: <quote>"); it is also what the card shows when the range has been
+deleted ("Original text was removed"). Resolve the LIVE text with `resolveAnchor(ydoc, anchor)` →
+`{from,to}` in plain-text offsets, `null` when orphaned.
+
+- Create: `POST /api/documents/:id/comments { text, anchor }` (CanvasCommentComposer, from a selection).
+- Re-anchor: `PATCH /api/documents/:id/comments/:commentId { anchor }` — author or document owner,
+  root comments only; drops `scope`; emits `doc:comment_updated` with the full row.
+
+### Card contract (ui-components `CommentThreadNode`)
+
+- `context` (lane A): `{ kind: 'quote', text }` | `{ kind: 'removed', text }` | `{ kind: 'document' }`
+  → the muted, left-ruled quote header above the body (root only).
+- `actions?: ReactNode` (lane B): rendered in the root card's action row after Reply / Resolve.
+  Lane B reads the quote from the thread's `anchor.quote` in the host (`useCanvasGutterItems`).
