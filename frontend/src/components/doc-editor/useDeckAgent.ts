@@ -287,9 +287,14 @@ export function deckAgentErrorFromStatus(status: number | undefined, reason: str
       : status === 502 ? 'bad-edit'
         : status === 503 ? 'model-unavailable'
           : 'failed';
-  const lead = kind === 'bad-edit' ? 'The agent’s edit broke the deck’s rules, so nothing was saved. '
-    : kind === 'model-unavailable' ? 'The agent is not available, so nothing was changed. '
-      : '';
+  // The platform's reason usually already says it ("The agent's edit broke the
+  // deck's rules, so nothing was changed.") — a lead on top read the same
+  // sentence twice (NFR Loop 28).
+  const said = /nothing was (saved|changed)/i.test(reason);
+  const lead = said ? ''
+    : kind === 'bad-edit' ? 'The agent’s edit broke the deck’s rules, so nothing was saved. '
+      : kind === 'model-unavailable' ? 'The agent is not available, so nothing was changed. '
+        : '';
   return { kind, ...(status !== undefined ? { status } : {}), message: `${lead}${reason || 'The agent could not change the deck.'}` };
 }
 

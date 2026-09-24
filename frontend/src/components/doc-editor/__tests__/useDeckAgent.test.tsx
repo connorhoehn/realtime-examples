@@ -284,6 +284,9 @@ describe('useDeckAgent — refusals', () => {
     // A fetch that never reached the server (pod swap, dropped forward) — live 2026-09-23 showed "Failed to fetch".
     expect(deckAgentErrorOf(new TypeError('Failed to fetch'))).toMatchObject({ kind: 'failed', message: expect.stringMatching(/could not be reached.*instruction is kept/) });
     expect(deckAgentErrorFromStatus(500, '')).toMatchObject({ kind: 'failed', message: 'The agent could not change the deck.' });
+    // The platform's own sentence is not repeated under a lead that says the same.
+    expect(deckAgentErrorFromStatus(502, 'The agent\'s edit broke the deck\'s rules, so nothing was changed.').message)
+      .toBe('The agent\'s edit broke the deck\'s rules, so nothing was changed.');
     expect(deckRunHref('run 1')).toBe('/pipelines/deck-revise/runs/run%201');
   });
 });

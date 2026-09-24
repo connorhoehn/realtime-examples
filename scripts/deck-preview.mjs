@@ -19,6 +19,10 @@
  *   --save <title>         also create the presentation as a real gateway document (WebSocket
  *                          crdt createDocument, the same call the New document dialog makes)
  *                          and save the draft as its v1. Use an `audit-` title for test decks.
+ *   --channel <name>       with --save: file the deck in a chat channel (e.g. general) so that
+ *                          channel's members can read it — the only way to give a second `?as=`
+ *                          viewer access (presence #7): there is no permissions store, and
+ *                          `updateDocumentMeta` does not take a channel or viewers afterwards.
  *   --deck <documentId> --revise "<instruction>" [--slide <slideId>]
  *                          start a deck-revise run on a saved deck (fresh requestId, base = head),
  *                          follow it to completed/failed, print the write step's facts.
@@ -40,6 +44,7 @@ const opt = (name, fallback) => {
 };
 const PLATFORM = opt('platform', 'http://localhost:13001');
 const GATEWAY = opt('gateway', 'ws://localhost:18080');
+const CHANNEL = opt('channel');
 const FRONTEND = 'http://localhost:15174';
 const AS = (opt('as', 'frank') ?? 'frank').replace(/^dev-/, '');
 const SUB = `dev-${AS}`;
@@ -93,7 +98,7 @@ function createGatewayDocument(title) {
     const ws = new WebSocket(GATEWAY, ['bearer-token-v1', TOKEN]);
     const timer = setTimeout(() => { ws.close(); reject(new Error(`gateway did not report "${title}" within 15 s`)); }, 15_000);
     ws.on('open', () => ws.send(JSON.stringify({
-      service: 'crdt', action: 'createDocument', meta: { title, type: 'presentation', icon: '📊' },
+      service: 'crdt', action: 'createDocument', meta: { title, type: 'presentation', icon: '📊', ...(CHANNEL ? { channel: CHANNEL } : {}) },
     })));
     ws.on('message', (raw) => {
       let msg;
