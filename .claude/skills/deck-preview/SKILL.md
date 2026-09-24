@@ -22,8 +22,14 @@ as the owner, then saves v1 — so the deck is in the Documents list, opens in t
 `--revise` sends a fresh `requestId` with `baseRevisionId` = the head and prints the `write` step's output
 (`revisionId`, `facts`, `summary`) or the refusal. Measured 2026-09-23: preview **5.3 s / 1 call** (fixture 5.0 s —
 the model — preview 7 ms); `--save` adds 0.1–0.4 s; `--revise` 6–10 s. Before the script the same path took
-8–10 tool calls and a Playwright session for the save. Identity is `--as frank` (default; `dev-frank`, byline
-"Frank Davis"). The fixture route is rate-limited to 6/min per user. If the fixture answers 400, seed:
+8–10 tool calls and a Playwright session for the save. Re-measured 2026-09-24 on a fresh 8-segment transcript
+(`--from recording --id <any ready recording>`): 9.9 s (fixture 9.9 s, preview 12 ms), `source: model`, 7 slides
+grounded in the transcript. Identity is `--as frank` (default; `dev-frank`, byline
+"Frank Davis"). The fixture route is rate-limited to 6/min per user. Concurrent identical asks (same material,
+title, person) share ONE model call across replicas and get the same draft (platform `9cc9bc4`, NFR #162; the
+answer is kept 15 s, so asking again right away returns the same draft — wait, or change `--title`, for a new one).
+Without `--title` the deck title is the source's title ("Call with Frank Davis & Connor Hoehn"), not the model's
+slide-1 title. If the fixture answers 400, seed:
 `node scripts/seed-active-now-scenario.mjs --no-chat` (the default seed also posts DM lines as seeded people).
 
 Everything below is the route-level detail the script wraps — read it when a step fails or you need a route
