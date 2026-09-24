@@ -920,3 +920,34 @@ export function buildWorkActivityPresentation(
     ...(input.onFeedback ? { onFeedback: input.onFeedback } : {}),
   };
 }
+
+/**
+ * The deck a selected revision belongs to, open at that revision.
+ *
+ * A `change` node is folded into its deck's card (`foldedRevisionNodes`), so
+ * it is never drawn on its own: selecting one — from the list, a deep link, a
+ * relationship row — left a pane that said only "From 18:17" and a canvas
+ * with nothing to focus, which dropped the reader into the list view. The
+ * revision is the deck's own revision whose save time is the change's start
+ * (the platform projects one `change` per saved revision from that record).
+ * Anything else — a change that edits no deck, or two, or a revision the
+ * deck's detail no longer lists — is left as it is.
+ */
+export function revisionSelectionOf(
+  selection: { kind: string; id: string } | null | undefined,
+  nodesById: Readonly<Record<string, ViewerWorkNode>>,
+  edges: readonly ViewerWorkEdge[],
+  details: readonly ViewerWorkActivityDetail[] | undefined,
+): { kind: 'node'; id: string; revisionId: string } | null {
+  if (selection?.kind !== 'node') return null;
+  const change = nodesById[selection.id];
+  if (change?.kind !== 'change') return null;
+  const decks = [...new Set(edges
+    .filter((edge) => edge.relation === 'edited' && edge.fromId === change.id && nodesById[edge.toId]?.kind === 'document')
+    .map((edge) => edge.toId))];
+  if (decks.length !== 1) return null;
+  const savedAt = Date.parse(change.startedAt ?? change.updatedAt);
+  const revision = (details ?? []).find((detail) => detail.nodeId === decks[0])?.artifact?.revisions
+    .find((candidate) => Date.parse(candidate.createdAt) === savedAt);
+  return revision ? { kind: 'node', id: decks[0], revisionId: revision.id } : null;
+}

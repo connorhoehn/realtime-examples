@@ -4,6 +4,7 @@ import {
   buildWorkActivityPresentation,
   defaultWorkActivityWindow,
   followingWorkActivityWindow,
+  revisionSelectionOf,
   workActivityData,
   workActivityDayBounds,
   workGraphQueryWindow,
@@ -776,5 +777,27 @@ describe('newest work first', () => {
       timezone: 'UTC',
     });
     expect(data.efforts.map((effort) => effort.title)).toEqual(['Coverage checks', 'Sprint review']);
+  });
+});
+
+describe('revisionSelectionOf', () => {
+  const deck = node({ id: 'deck', kind: 'document', title: 'Brief' });
+  const v1 = node({ id: 'deck-v1', kind: 'change', title: 'Brief · revision', startedAt: '2026-09-24T22:17:41.634Z' });
+  const v2 = node({ id: 'deck-v2', kind: 'change', title: 'Brief · revision', startedAt: '2026-09-24T22:17:53.198Z' });
+  const nodesById = { deck, 'deck-v1': v1, 'deck-v2': v2 };
+  const edges = [edge({ id: 'e1', fromId: 'deck-v1', toId: 'deck', relation: 'edited' }), edge({ id: 'e2', fromId: 'deck-v2', toId: 'deck', relation: 'edited' })];
+  const details = [{ nodeId: 'deck', artifact: { mediaKind: 'presentation', revisions: [
+    { id: 'v1', label: 'v1', createdAt: '2026-09-24T22:17:41.634Z' }, { id: 'v2', label: 'v2', createdAt: '2026-09-24T22:17:53.198Z' },
+  ] } }] as unknown as Parameters<typeof revisionSelectionOf>[3];
+
+  it('opens the deck at the revision saved when the change started', () => {
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-v1' }, nodesById, edges, details)).toEqual({ kind: 'node', id: 'deck', revisionId: 'v1' });
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-v2' }, nodesById, edges, details)).toEqual({ kind: 'node', id: 'deck', revisionId: 'v2' });
+  });
+  it('leaves anything else alone', () => {
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck' }, nodesById, edges, details)).toBeNull();
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-v1' }, nodesById, [], details)).toBeNull();
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-v1' }, nodesById, edges, [])).toBeNull();
+    expect(revisionSelectionOf(null, nodesById, edges, details)).toBeNull();
   });
 });

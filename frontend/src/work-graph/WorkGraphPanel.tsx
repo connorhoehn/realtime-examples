@@ -32,7 +32,7 @@ import {
   workGraphRunIdOfRoute,
 } from './drilldowns';
 import { WorkGraphProvider } from './provider';
-import { defaultWorkActivityWindow, workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
+import { defaultWorkActivityWindow, revisionSelectionOf, workActivityData, workActivityDayBounds, workGraphQueryWindow } from './activity';
 import { ASK_NO_ANSWER_TEXT } from './panes';
 import { useArtifactPreviews } from './previews';
 import { lightboxImages } from './previewLightbox';
@@ -531,6 +531,14 @@ function WorkGraphPanelBody({
       return params;
     });
   }, [fullPage, parsed, setSearchParams]);
+
+  // A revision is drawn inside its deck's card, so selecting one opens the
+  // deck at that revision instead of a near-empty pane over a canvas with
+  // nothing to focus (Loop 36 (activity)).
+  const revisionTarget = revisionSelectionOf(stored.selection, graph.graph.nodes, edges, activity?.details);
+  useEffect(() => {
+    if (revisionTarget) select(revisionTarget);
+  }, [revisionTarget?.id, revisionTarget?.revisionId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The node whose pane is open. Read here rather than beside the pane because
   // the compute session behind it is a hook, and hooks cannot sit below the
