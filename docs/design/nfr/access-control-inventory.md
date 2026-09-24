@@ -189,7 +189,7 @@ Run rule (`pipeline/runAccess.ts`): owner = `triggeredBy.userId` (live snapshot 
 | `/api/pipelines/inspector/summary`, `/api/pipelines/metrics`, `/health`, `/dashboard-data`, `/api/observability/*` | GET | — | global counts only | OPERATOR-grade data, no per-user content (left open) | yes |
 | `/api/capabilities/pipelines` (+ `/:name`) | GET | path name | `listAll()` (every user's definitions) → caller's + system | FIXED #182 | **fixed** ee9d6e22 (`PipelineDemoPage` capabilities) |
 | `/api/images/:imageId` (+ `/metadata`) | GET | path imageId | none (the UUID was the only protection) → uploader only | FIXED #182 (see OPEN) | yes |
-| `/api/pipeline/preview/adjust-layer`, `/vision` | POST | body imageId | none → uploader only | FIXED #182 | **no** — ui-components `AdjustLayerSliderPanel` (`/preview/adjust-layer`) has no token source; needs a ui-components auth prop (open) |
+| `/api/pipeline/preview/adjust-layer`, `/vision` | POST | body imageId | none → uploader only | FIXED #182 | **fixed** — ui-components `755caad2` (`PipelineNodeRuntimeValue.authHeaders`), frontend `cc366898` passes `platformAuthHeaders()` (NFR #194) |
 | `/internal/pipeline-access/authorize` | POST | body runId, documentId, userId | HMAC envelope (fails closed without `SERVICE_AUTH_SECRET`); a body documentId overrode the run's own document → the run's own document wins | FIXED #181 | — (internal HMAC) |
 | `/internal/work-graph/{authorize,replay,ingest}` | POST | body ids | HMAC envelope, 30 s TTL, fails closed | INTERNAL | — (no client caller) |
 | `/internal/metrics`, `/health`, `/api/health` | GET | — | none | PUBLIC (process counters, liveness) | — (no client caller) |
@@ -260,9 +260,9 @@ ui-components: four more callers sent no bearer and are fixed in `ee9d6e22`
 — `renderers/decisions/approvalSync.ts` (`/api/approvals`),
 `api/pipelineBreakpointPatch.ts` (cookies only), `pages/PipelineDemoPage.tsx`
 (capabilities, trigger) and `useVideoCall`'s tab-close `sendBeacon` to `/end`
-(now a keepalive fetch). One stays open: ui-components'
-`AdjustLayerSliderPanel` posts `/api/pipeline/preview/adjust-layer` with no
-token source (needs an auth prop in ui-components).
+(now a keepalive fetch). The last one, ui-components'
+`AdjustLayerSliderPanel` (`/api/pipeline/preview/adjust-layer`), sends the
+host's bearer since NFR #194 (ui-components `755caad2`, frontend `cc366898`).
 
 | Route group | Caller(s) | Bearer |
 |---|---|---|
