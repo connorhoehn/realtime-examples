@@ -1365,3 +1365,15 @@ deleted ("Original text was removed"). Resolve the LIVE text with `resolveAnchor
   → the muted, left-ruled quote header above the body (root only).
 - `actions?: ReactNode` (lane B): rendered in the root card's action row after Reply / Resolve.
   Lane B reads the quote from the thread's `anchor.quote` in the host (`useCanvasGutterItems`).
+
+### Lane A as built (2026-09-24)
+
+- platform-api `ff7d00e` (PATCH `{ anchor }`); ui-components `a269e6f2` 2.386.23 (`CommentContext` /
+  `CommentContextHeader`, `actions` slot, `DocumentGutter.onHoverItem`, active card scrolls into view);
+  frontend `c758c7a6` (quote header per card, hover → strong highlight, card click scrolls to the range;
+  seed re-anchors Release plan). Live quote = the anchored text NOW, one piece per text run joined " · ".
+- **Lane B note:** `c758c7a6` accidentally swept your uncommitted `onAskAgent` / `CommentReplyField`
+  hunks in `useCanvasGutterItems.tsx`; `03bee1dd` took them back out of the index only — your working
+  tree still has them; commit them with `CommentReplyField.tsx`.
+- Verified light/dark × 1672×941 / 1280×720, both click directions, hover, a concurrent edit above the
+  anchor, and pod A → pod B (NFR #167).
