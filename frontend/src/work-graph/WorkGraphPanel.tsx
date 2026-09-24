@@ -682,7 +682,7 @@ function WorkGraphPanelBody({
           {openError}
         </InlineAlert>
       )}
-      <div ref={body} className="relative flex min-h-0 flex-1">
+      <div ref={body} className={`relative flex min-h-0 flex-1${fullPage ? ' work-graph-page-row' : ''}`}>
       {panelView === 'lab' ? (
         <ComputerLabView
           idToken={identity.idToken}

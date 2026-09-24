@@ -42,6 +42,16 @@
   min-height: clamp(280px, calc(100vh - 340px), 640px);
 }
 
+/* The canvas and the node pane share one first-screen row. Sized by the
+   window, not by its content: as a flex item of a column that only has a
+   min-height, the row grew to the pane's natural height and the pane's footer
+   (Open run, Open presentation) sat under the fold at 1280×720. With a
+   definite height the pane scrolls inside itself and its footer stays put. */
+.work-graph-page-row {
+  flex: 0 0 auto;
+  height: clamp(420px, calc(100vh - 230px), 780px);
+}
+
 .work-graph-page-content [data-testid='work-graph-owner-controls'] {
   margin-top: 20px;
   padding: 20px 0 32px;
