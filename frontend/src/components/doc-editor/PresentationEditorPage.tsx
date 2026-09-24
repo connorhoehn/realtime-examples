@@ -466,7 +466,7 @@ export function PresentationEditorPage({
   const othersEditing = deckPresence.viewers.filter((viewer) => viewer.editing);
   const editingWarning = othersEditing.length > 0
     ? `${othersEditing.length === 1 ? `${othersEditing[0]!.name} is` : `${othersEditing.length} people are`} editing this deck too — `
-    : '';
+    : deckPresence.editingElsewhere ? 'You are editing this deck in another tab too — ' : '';
   const saveState: DocumentSaveState | undefined = !savedSpec
     ? { status: 'pending', detail: `${editingWarning}Not saved yet — Save as ${nextLabel} to keep it` }
     : dirty

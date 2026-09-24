@@ -4,7 +4,7 @@ import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { ReactNode } from 'react';
 import { GatewayContext, resetPresenceEntry, joinPresenceChannel, presenceSetFrame, type PresenceEntry } from '@connorhoehn/realtime-modules/client';
-import { deckViewersOf, useDeckPresence } from '../useDeckPresence';
+import { deckViewersOf, editingInMyOtherTab, useDeckPresence } from '../useDeckPresence';
 
 function entry(clientId: string, metadata: Record<string, unknown>, extra: Partial<PresenceEntry> = {}): PresenceEntry {
   return { clientId, status: 'online', metadata, channels: ['doc:deck-1'], nodeId: 'n1', timestamp: '2026-09-23T00:00:00Z', lastSeen: '2026-09-23T00:00:00Z', lastHeartbeat: 0, ...extra };
@@ -55,6 +55,16 @@ describe('deckViewersOf — editing (NFR #7)', () => {
       ['u-ann', false, 'viewing this deck'],
       ['u-frank', true, 'editing this deck'],
     ]);
+  });
+
+  it('notices my own other tab with unsaved edits (the owner is the one editor today)', () => {
+    const roster = [
+      entry('me-1', { userId: 'u-connor' }),
+      entry('me-2', { userId: 'u-connor', deckEditing: { documentId: 'deck-1' } }),
+    ];
+    expect(editingInMyOtherTab(roster, 'deck-1', 'me-1')).toBe(true);
+    expect(editingInMyOtherTab(roster, 'deck-1', 'me-2')).toBe(false);
+    expect(editingInMyOtherTab(roster, 'other-deck', 'me-1')).toBe(false);
   });
 
   it('says so while this tab has unsaved edits and takes it back after a save', () => {

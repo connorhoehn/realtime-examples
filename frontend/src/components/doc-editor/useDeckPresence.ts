@@ -41,6 +41,8 @@ export interface DeckPresence {
   viewers: DeckPresenceViewer[];
   /** Slide id → the people on it, for the filmstrip. */
   slideViewers: Record<string, DeckPresenceViewer[]>;
+  /** I have unsaved edits to this deck in another tab (only the owner edits a deck today). */
+  editingElsewhere?: boolean;
 }
 
 export const deckPresenceChannel = (documentId: string) => `doc:${documentId}`;
@@ -87,6 +89,16 @@ export function deckViewersOf(
   return [...byPerson.values()].map(({ viewer }) => viewer).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** My other tabs (same user, another socket) with unsaved edits to this deck. */
+export function editingInMyOtherTab(roster: readonly PresenceEntry[], documentId: string, ownClientId: string | null): boolean {
+  const own = roster.find((entry) => entry.clientId === ownClientId);
+  const ownUserId = typeof own?.metadata?.userId === 'string' ? own.metadata.userId : null;
+  if (!ownUserId) return false;
+  return roster.some((entry) => entry.clientId !== ownClientId && entry.status !== 'offline'
+    && entry.metadata?.userId === ownUserId
+    && (entry.metadata?.deckEditing as DeckEditingMeta | undefined)?.documentId === documentId);
+}
+
 export function useDeckPresence(options: {
   documentId: string;
   selectedSlideId: string | null;
@@ -114,7 +126,7 @@ export function useDeckPresence(options: {
     for (const viewer of viewers) {
       if (viewer.slideId) (slideViewers[viewer.slideId] ??= []).push(viewer);
     }
-    return { viewers, slideViewers };
+    return { viewers, slideViewers, ...(editingInMyOtherTab(roster, documentId, clientId ?? null) ? { editingElsewhere: true } : {}) };
   }, [roster, documentId, clientId, slideTitle]);
 }
 
