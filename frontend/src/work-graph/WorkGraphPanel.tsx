@@ -233,6 +233,11 @@ function WorkGraphPanelBody({
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],
   );
+  // NFR #221: pages the nodes the snapshot held back, for the "N more earlier" group.
+  const fetchOmitted = useCallback(
+    (after: string | undefined, limit: number, signal: AbortSignal) => graphApi.getOmitted(previewScope, after, limit, signal),
+    [graphApi, previewScope],
+  );
   // A failed preview retries itself with backoff and again as soon as the
   // graph stream is healthy (NFR #86).
   const previews = useArtifactPreviews(previewHandles, {
@@ -738,6 +743,7 @@ function WorkGraphPanelBody({
         onMaxEffortsChange={setMaxEfforts}
         onActivityWindowChange={(next) => workspace.updateWindow(key, next)}
         onActivityViewChange={(next) => workspace.updateActivityView(key, next)}
+        fetchOmitted={fetchOmitted}
         className={fullPage ? 'work-graph-page-view' : 'min-h-0 flex-1'}
         onSelectionChange={select}
         onViewportChange={(viewport) => workspace.updateViewport(key, viewport)}

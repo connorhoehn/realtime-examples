@@ -74,6 +74,13 @@ function parseAskResult(value: unknown): TranscriptAskResult | null {
   return { answer: value.answer as string | null, grounding: value.grounding, citations };
 }
 
+/** One page of the held-back nodes (NFR #221). */
+export interface WorkGraphOmittedPage {
+  total: number;
+  nodes: ViewerWorkNode[];
+  next?: string;
+}
+
 export interface WorkGraphPeopleSummary {
   personId: string;
   sharing: 'active' | 'historical';
@@ -323,6 +330,24 @@ export function createWorkGraphApiClient({
       }
       return request<WorkGraphSnapshot | WorkGraphSnapshotV2>(
         `/api/work-graph/people/${encodeURIComponent(scope.personId)}/graph?${query.toString()}`,
+        { signal },
+      );
+    },
+    /**
+     * NFR #221: one page of the nodes the snapshot held back under its cap
+     * (`temporal.coverage.omitted`), newest first. `after` is the previous
+     * page's `next`.
+     */
+    getOmitted: (
+      scope: { personId: string; day: string; timezone: string },
+      after: string | undefined,
+      limit: number,
+      signal?: AbortSignal,
+    ) => {
+      const query = new URLSearchParams({ day: scope.day, timezone: scope.timezone, limit: String(limit) });
+      if (after) query.set('after', after);
+      return request<WorkGraphOmittedPage>(
+        `/api/work-graph/people/${encodeURIComponent(scope.personId)}/graph/omitted?${query.toString()}`,
         { signal },
       );
     },

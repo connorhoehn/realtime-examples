@@ -145,6 +145,8 @@ export interface WorkActivityPresentationInput extends WorkActivityDataInput {
   onExpand?(): void;
   onPopOut?(): void;
   onClose?(): void;
+  /** NFR #221: the held-back group, owned by the host (`useOmittedWork`). */
+  omitted?: WorkActivityPresentation['omitted'];
   onWindowChange(window: WorkActivityWindow): void;
   onViewChange(view: WorkActivityView): void;
   onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
@@ -912,6 +914,7 @@ export function buildWorkActivityPresentation(
     temporalMode: data.temporalMode,
     ...(data.events.length > 0 ? { events: data.events } : {}),
     view: input.view ?? EMPTY_WORK_ACTIVITY_VIEW,
+    ...(input.omitted ? { omitted: input.omitted } : {}),
     onWindowChange: input.onWindowChange,
     onViewChange: input.onViewChange,
     ...(input.onFeedback ? { onFeedback: input.onFeedback } : {}),

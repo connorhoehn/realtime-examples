@@ -14,6 +14,7 @@ import type {
   WorkGraphViewport,
 } from './contracts';
 import { useActiveWorkGraph } from './useActiveWorkGraph';
+import { useOmittedWork, type FetchOmittedPage } from './useOmittedWork';
 
 /**
  * How often a following window is advanced. Coarse on purpose: the point is
@@ -68,6 +69,8 @@ export interface WorkGraphViewProps {
   maxEfforts?: number;
   onMaxEffortsChange?(maxEfforts: number): void;
   onActivityWindowChange?(window: WorkActivityWindow): void;
+  /** NFR #221: pages the nodes the snapshot held back; without it no group is drawn. */
+  fetchOmitted?: FetchOmittedPage;
   onActivityViewChange?(view: WorkActivityView): void;
   onFeedback?(selection: Exclude<WorkGraphSelection, null>): void;
   /** Host-owned grounded transcript query, passed on to the transcript pane. */
@@ -112,6 +115,7 @@ export function WorkGraphView({
   onOpenNode,
   onOpenPreview,
   onAskTranscript,
+  fetchOmitted,
   ...props
 }: WorkGraphViewProps) {
   const result = useActiveWorkGraph();
@@ -174,6 +178,7 @@ export function WorkGraphView({
   // copies the server's own efforts and details; when it is not — a v1 host, or
   // a scope with no activity layer — the v1 fallback still renders.
   const v2 = result.graph.activity ?? null;
+  const omitted = useOmittedWork(v2?.temporal?.coverage.omitted, fetchOmitted, `${day}\u0000${timezone}`);
 
   const activity = useMemo(() => buildWorkActivityPresentation({
     nodes,
@@ -197,10 +202,12 @@ export function WorkGraphView({
     ...(onExpand ? { onExpand } : {}),
     ...(onPopOut ? { onPopOut } : {}),
     ...(onClosePanel ? { onClose: onClosePanel } : {}),
+    ...(omitted ? { omitted } : {}),
     onWindowChange: windowChange,
     onViewChange: onActivityViewChange ?? noop,
     ...(onFeedback ? { onFeedback } : {}),
   }), [
+    omitted,
     nodes, edges, v2, now, day, timezone, mode, detailsPlacement, askTranscript, previewFor, onOpenNode, onOpenPreview, onAskTranscript,
     activityTitle, activitySubtitle, expanded, onExpand, onPopOut, onClosePanel,
     timeWindow, activityView, windowChange, onActivityViewChange, onFeedback,
