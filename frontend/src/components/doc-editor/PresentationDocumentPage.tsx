@@ -65,12 +65,19 @@ export interface PresentationDocumentPageProps {
 }
 
 export function PresentationDocumentPage({ documentId, idToken, canEdit = false, ownerName, onSearchSources, className }: PresentationDocumentPageProps) {
-  const presentation = usePresentationDocument({ documentId, idToken });
   const binding = useEditorShellBinding();
   const [searchParams, setSearchParams] = useSearchParams();
   // A deep link (the activity pane's "Open presentation", a reference card)
   // names the revision and slide the reader had open: `?revision=&anchor=`.
   const [revisionId, setRevisionId] = useState<string | null>(() => searchParams.get('revision'));
+  // The picked revision is read on its own when the newest page does not hold it.
+  const presentation = usePresentationDocument({ documentId, idToken, focusRevisionId: revisionId });
+  const olderRevisions = useMemo(
+    () => (presentation.olderCount > 0
+      ? { count: presentation.olderCount, loading: presentation.loadingOlder, onLoad: presentation.loadOlder }
+      : undefined),
+    [presentation.olderCount, presentation.loadingOlder, presentation.loadOlder],
+  );
   const pendingAnchor = useRef<string | null>(searchParams.get('anchor'));
   // An editor who asked for the reading surface — or a `?present=1` link.
   const [reading, setReadingState] = useState(() => searchParams.get('present') === '1');
@@ -213,6 +220,7 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
         initialSlideId={searchParams.get('anchor')}
         title={presentation.title}
         revisions={presentation.revisions}
+        {...(olderRevisions ? { olderRevisions } : {})}
         reload={presentation.reload}
         // What any revision of this deck cited, so the picker offers a source
         // an older revision used even after the current spec dropped it.
@@ -230,13 +238,15 @@ export function PresentationDocumentPage({ documentId, idToken, canEdit = false,
       <PresentationView
         title={presentation.title}
         revisions={viewRevisions}
+        {...(olderRevisions ? { olderRevisions } : {})}
         revisionId={revision?.id ?? ''}
         onRevisionChange={setRevisionId}
         slideIndex={slideIndex}
         onSlideChange={setSlideIndex}
         onDownload={revision ? () => downloadRevision(revision.id) : undefined}
         onOpenPreview={openPreview}
-        state={presentation.state}
+        // A revision picked from the older list shows its slides once they are read.
+        state={presentation.state === 'ready' && revision?.slidesLoaded === false ? 'loading' : presentation.state}
         ownerName={ownerName ?? null}
         {...(presentation.error ? { errorMessage: presentation.error } : {})}
         onRetry={presentation.reload}

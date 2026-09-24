@@ -66,6 +66,8 @@ export function DeckRevisionOutputCard({
   const doc = usePresentationDocument({
     documentId: output?.documentId ?? '',
     idToken: written ? idToken : null,
+    // The revision this run wrote may be older than the list's newest page.
+    focusRevisionId: written ? output?.revisionId ?? null : null,
   });
 
   const title = output?.artifacts?.[0]?.title ?? doc.title;

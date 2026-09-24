@@ -181,7 +181,7 @@ function DeckDetails({ doc, documentId, idToken }: { doc: DocumentInfo | undefin
           size="sm"
           tone="secondary"
           items={[
-            `${deck.revisions.length} revision${deck.revisions.length === 1 ? '' : 's'}`,
+            `${deck.total} revision${deck.total === 1 ? '' : 's'}`,
             newest ? `newest ${newest.label}` : null,
             newest ? `${newest.slideCount} slide${newest.slideCount === 1 ? '' : 's'}` : null,
             newest ? day(newest.createdAt) : null,

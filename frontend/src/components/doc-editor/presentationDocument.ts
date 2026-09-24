@@ -34,6 +34,12 @@ export interface PresentationRevisionView {
   /** The deck's own title (its spec's), sent only where it differs from the document's. */
   heading?: string;
   slides: Array<{ id: string; index: number; title: string; previewHandle?: string }>;
+  /**
+   * False for a revision a paged list named without its slide list (every one
+   * but the head): `slides` is empty until `focusRevisionId` reads it.
+   * Absent means true (a full list, a test fixture).
+   */
+  slidesLoaded?: boolean;
 }
 
 /**
@@ -55,17 +61,49 @@ export interface PresentationDocumentResponse {
   revisions: PresentationRevisionView[];
 }
 
+/** One page of `GET …/revisions?limit=` — newest first, summaries (the head alone with slides). */
+interface PresentationRevisionPage {
+  documentId: string;
+  title: string;
+  type: string;
+  /** Absent from a replica that predates paging: then `revisions` is the whole list, oldest first. */
+  total?: number;
+  revisions: Array<Omit<PresentationRevisionView, 'slides'> & { slides?: PresentationRevisionView['slides'] }>;
+  nextCursor?: string | null;
+}
+
 /** How many slide previews are held at once. A deck, not an image cache. */
 export const MAX_SLIDE_PREVIEWS = 40;
+
+/**
+ * Revisions per page of the list (NFR revision paging, Loop 30). A deck keeps
+ * every revision (v24+ is common), and the unpaged list grew with each — every
+ * revision's slide list, one manifest blob per older revision. A page is the
+ * newest ten, summary fields only.
+ */
+export const REVISION_PAGE_SIZE = 10;
 
 export interface UsePresentationOptions {
   documentId: string;
   idToken: string | null;
+  /**
+   * A revision this view must be able to show even when it is older than the
+   * pages in hand (a `?revision=` link, a run card's written revision, a pick
+   * from the older list): its summary and slide list are read on their own.
+   */
+  focusRevisionId?: string | null;
 }
 
 export interface PresentationState {
   title: string;
+  /** Oldest first, as the unpaged list always was — but only the pages read so far. */
   revisions: PresentationRevisionView[];
+  /** Every revision the deck has, read or not. */
+  total: number;
+  /** Revisions older than the oldest in hand; `loadOlder` reads the next page of them. */
+  olderCount: number;
+  loadingOlder: boolean;
+  loadOlder: () => void;
   /**
    * `no-access`: the revisions answered 403/404. The platform answers a deck
    * this reader may not open with the same 404 as a missing one (NFR #135), so
@@ -76,13 +114,40 @@ export interface PresentationState {
   reload: () => void;
 }
 
-export function usePresentationDocument({ documentId, idToken }: UsePresentationOptions): PresentationState {
-  const [data, setData] = useState<PresentationDocumentResponse | null>(null);
+/** A page's revision as the views take it: `slides` always an array, `slidesLoaded` saying whether it is real. */
+function viewOf(revision: PresentationRevisionPage['revisions'][number]): PresentationRevisionView {
+  return { ...revision, slides: revision.slides ?? [], slidesLoaded: Array.isArray(revision.slides) };
+}
+
+/** Oldest first, one entry per id; a later copy (with its slides) wins. */
+function mergeRevisions(...lists: PresentationRevisionView[][]): PresentationRevisionView[] {
+  const byId = new Map<string, PresentationRevisionView>();
+  for (const list of lists) {
+    for (const revision of list) {
+      const held = byId.get(revision.id);
+      byId.set(revision.id, held && held.slidesLoaded && !revision.slidesLoaded ? held : revision);
+    }
+  }
+  const number = (id: string) => Number(/^v(\d+)$/.exec(id)?.[1] ?? NaN);
+  return [...byId.values()].sort((a, b) => {
+    const na = number(a.id);
+    const nb = number(b.id);
+    return Number.isNaN(na) || Number.isNaN(nb) ? a.createdAt.localeCompare(b.createdAt) : na - nb;
+  });
+}
+
+export function usePresentationDocument({ documentId, idToken, focusRevisionId }: UsePresentationOptions): PresentationState {
+  // `paged`: the ids the list pages named, newest back to the oldest read —
+  // what `before=` continues from. A focused revision is held but not paged, so
+  // reading v5 on its own never makes v6…v18 look already read.
+  const [data, setData] = useState<{ title: string; total: number; revisions: PresentationRevisionView[]; paged: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [noAccess, setNoAccess] = useState(false);
   const [generation, setGeneration] = useState(0);
   const reload = useCallback(() => setGeneration((n) => n + 1), []);
+  const base = `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`;
 
   useEffect(() => {
     if (!idToken) return undefined;
@@ -91,10 +156,7 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
     setLoading(true);
     void (async () => {
       try {
-        const res = await fetch(
-          `${PLATFORM_API_URL}/api/documents/${encodeURIComponent(documentId)}/revisions`,
-          { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal },
-        );
+        const res = await fetch(`${base}?limit=${REVISION_PAGE_SIZE}`, { headers: { authorization: `Bearer ${idToken}` }, signal: controller.signal });
         if (res.status === 403 || res.status === 404) {
           if (!live) return;
           setData(null);
@@ -103,9 +165,18 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
           return;
         }
         if (!res.ok) throw new Error(`The presentation could not be read (the server answered ${res.status}).`);
-        const body = await res.json() as PresentationDocumentResponse;
+        const body = await res.json() as PresentationRevisionPage;
         if (!live) return;
-        setData(body);
+        const paged = typeof body.total === 'number';
+        const page = (paged ? [...body.revisions].reverse() : body.revisions).map(viewOf);
+        // A reload (a new revision, a save) re-reads the newest page and keeps
+        // the older ones already read — a revision never changes.
+        setData((held) => ({
+          title: body.title,
+          total: paged ? body.total! : page.length,
+          revisions: mergeRevisions(held?.revisions ?? [], page),
+          paged: [...new Set([...(held?.paged ?? []), ...page.map((revision) => revision.id)])],
+        }));
         setNoAccess(false);
         setError(null);
       } catch (err) {
@@ -116,7 +187,57 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
       }
     })();
     return () => { live = false; controller.abort(); };
-  }, [documentId, idToken, generation]);
+  }, [base, idToken, generation]);
+
+  // A new document: nothing of the last one's pages carries over.
+  useEffect(() => { setData(null); }, [documentId]);
+
+  const pagedRevisions = data ? data.revisions.filter((revision) => data.paged.includes(revision.id)) : [];
+  const olderCount = data ? Math.max(0, data.total - pagedRevisions.length) : 0;
+  const cursor = olderCount > 0 ? pagedRevisions[0]?.id ?? null : null;
+  const loadOlder = useCallback(() => {
+    if (!idToken || !cursor || loadingOlder) return;
+    setLoadingOlder(true);
+    void (async () => {
+      try {
+        const res = await fetch(`${base}?limit=${REVISION_PAGE_SIZE}&before=${encodeURIComponent(cursor)}`, { headers: { authorization: `Bearer ${idToken}` } });
+        if (!res.ok) throw new Error(`Older revisions could not be read (the server answered ${res.status}).`);
+        const body = await res.json() as PresentationRevisionPage;
+        const page = [...body.revisions].reverse().map(viewOf);
+        setData((held) => (held ? {
+          ...held,
+          revisions: mergeRevisions(held.revisions, page),
+          paged: [...new Set([...held.paged, ...page.map((revision) => revision.id)])],
+        } : held));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Older revisions could not be read');
+      } finally {
+        setLoadingOlder(false);
+      }
+    })();
+  }, [base, idToken, cursor, loadingOlder]);
+
+  // The one revision this view must show: read its summary and slide list
+  // (`GET …/revisions/:rev`) when the pages in hand lack it or its slides.
+  const focus = focusRevisionId ? data?.revisions.find((revision) => revision.id === focusRevisionId) : undefined;
+  const needsFocus = !!focusRevisionId && !!data && !focus?.slidesLoaded;
+  useEffect(() => {
+    if (!needsFocus || !idToken || !focusRevisionId) return undefined;
+    let live = true;
+    void (async () => {
+      try {
+        const res = await fetch(`${base}/${encodeURIComponent(focusRevisionId)}`, { headers: { authorization: `Bearer ${idToken}` } });
+        if (!res.ok || !live) return;
+        const body = await res.json() as { revision?: PresentationRevisionPage['revisions'][number] };
+        if (!body.revision || !live) return;
+        const one = viewOf(body.revision);
+        setData((held) => (held ? { ...held, revisions: mergeRevisions(held.revisions, [one]) } : held));
+      } catch {
+        // An unreadable revision stays as the page listed it.
+      }
+    })();
+    return () => { live = false; };
+  }, [base, idToken, focusRevisionId, needsFocus]);
 
   // NFR #15: a revision written while the page is open — a `/deck` run, a
   // revise, another tab's save — arrives on `pipeline:run:deck-revise:<id>`
@@ -132,9 +253,14 @@ export function usePresentationDocument({ documentId, idToken }: UsePresentation
   }, [writtenId]);
 
   const revisions = data?.revisions ?? [];
+  const total = data?.total ?? 0;
   return {
     title: data?.title ?? 'Presentation',
     revisions,
+    total,
+    olderCount,
+    loadingOlder,
+    loadOlder,
     state: loading && !data ? 'loading'
       : noAccess && !data ? 'no-access'
       : error && !data ? 'error'

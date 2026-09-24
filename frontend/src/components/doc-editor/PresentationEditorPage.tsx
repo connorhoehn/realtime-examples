@@ -70,7 +70,7 @@ import { DeckRevisionConflictError, fetchRevisionSpec, reviseSourceRefs, saveDec
 import { useDeckAgent } from './useDeckAgent';
 import { DeckPresenceSource, EMPTY_DECK_PRESENCE, type DeckPresence } from './useDeckPresence';
 import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
-import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
+import { FollowModeBar, type OlderRevisions } from '@connorhoehn/ui-components/doc-editor';
 import { PresentationComposerDock } from './PresentationComposerDock';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
@@ -82,6 +82,8 @@ export interface PresentationEditorPageProps {
   idToken: string | null;
   title: string;
   revisions: readonly PresentationRevisionView[];
+  /** The list is a page of a longer history: the picker offers the next older page. */
+  olderRevisions?: OlderRevisions;
   /** Re-reads the revision list after a save, so the new tab appears. */
   reload: () => void;
   /** The deck's own inputs, offered before anything is typed. */
@@ -210,6 +212,7 @@ export function PresentationEditorPage({
   idToken,
   title,
   revisions,
+  olderRevisions,
   reload,
   sources,
   onSearchSources,
@@ -525,6 +528,7 @@ export function PresentationEditorPage({
       revisions={editorRevisions}
       activeRevisionId={active?.id ?? ''}
       onSelectRevision={selectRevision}
+      {...(olderRevisions ? { olderRevisions } : {})}
       sources={pickerSources}
       {...(onSearchSources ? { onSearchSources } : {})}
       {...(onDownloadRevision && active ? { onDownload: () => onDownloadRevision(active.id) } : {})}

@@ -50,7 +50,7 @@ beforeEach(() => {
   globalThis.URL.createObjectURL = vi.fn(() => 'blob:slide');
   globalThis.URL.revokeObjectURL = vi.fn();
   globalThis.fetch = vi.fn(async (url: string) => {
-    if (String(url).endsWith('/revisions')) {
+    if (/\/revisions(\?|$)/.test(String(url))) {
       return { ok: true, status: 200, json: async () => REVISIONS };
     }
     // Every slide of the revision in one answer (NFR #6).
