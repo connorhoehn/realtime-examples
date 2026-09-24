@@ -6,7 +6,10 @@ import {
   mergeScopeRows,
   planToggleDone,
   planWorkReorder,
+  priorityTier,
   rankBetween,
+  UNASSIGNED,
+  workFilterOptions,
   typeScopeId,
   workScopeFor,
 } from '../workListModel';
@@ -103,5 +106,62 @@ describe('workScopeFor — remembered scope', () => {
     expect(workScopeFor(docs, null, 'type:presentation')?.scopeId).toBe('type:presentation');
     expect(workScopeFor(docs, null, 'type:bug')?.scopeId).toBe('type:page');
     expect(workScopeFor(docs, 'n', 'type:presentation')?.scopeId).toBe('type:page');
+  });
+});
+
+describe('Work column sort, filter and chips (lane W3)', () => {
+  const docs = [doc('s1', { type: 'story' }), doc('s2', { type: 'story' }), doc('s3', { type: 'story' }), doc('bug', { type: 'bug' })];
+  const rows = [
+    row('s1', { status: 'next', rank: 'a', priority: 'low', ownerId: 'dev-frank' }),
+    row('s2', { status: 'next', rank: 'b', priority: 'high', ownerId: 'dev-carol' }),
+    row('s3', { status: 'next', rank: 'c', priority: 'high' }),
+    row('bug', { status: 'in_progress', rank: 'd', priority: 'urgent', ownerId: 'dev-frank' }),
+  ];
+  const people = { 'dev-frank': { name: 'Frank Davis' }, 'dev-carol': { name: 'Carol Johnson' } };
+
+  it('sorts by priority highest first, keeping rank within a priority', () => {
+    const m = buildWorkListModel({ rows, documents: docs, people, sort: 'priority' });
+    expect(m.items.filter((i) => i.groupId === 'next').map((i) => i.id)).toEqual(['s2', 's3', 's1']);
+  });
+  it('labels only the exception kind: stories go unchipped, the bug keeps its chip', () => {
+    const m = buildWorkListModel({ rows, documents: docs, people });
+    expect(m.items.find((i) => i.id === 's1')?.chips).toBeUndefined();
+    expect(m.items.find((i) => i.id === 'bug')?.chips).toEqual([{ label: 'Bug', tone: 'danger' }]);
+  });
+  it('filters by kind, owner and status (OR within, AND across) without touching the counts', () => {
+    const byOwner = buildWorkListModel({ rows, documents: docs, people, filter: { kind: [], owner: ['dev-frank'], status: [] } });
+    expect(byOwner.items.map((i) => i.id).sort()).toEqual(['bug', 's1']);
+    expect(byOwner.counts.work).toBe(4);
+    const both = buildWorkListModel({ rows, documents: docs, people, filter: { kind: ['story'], owner: ['dev-frank', UNASSIGNED], status: ['next'] } });
+    expect(both.items.map((i) => i.id).sort()).toEqual(['s1', 's3']);
+  });
+  it('offers each facet’s values with counts', () => {
+    const o = workFilterOptions(rows, docs, people);
+    expect(o.kind).toEqual([{ value: 'story', label: 'Story', count: 3 }, { value: 'bug', label: 'Bug', count: 1 }]);
+    expect(o.owner.map((x) => [x.label, x.count])).toEqual([['Carol Johnson', 1], ['Frank Davis', 2], ['Unassigned', 1]]);
+    expect(o.status.map((x) => x.value)).toEqual(['next', 'in_progress']);
+  });
+  it('under Priority, a drag ranks between neighbours of the same priority only', () => {
+    const m = buildWorkListModel({ rows, documents: docs, people, sort: 'priority' });
+    // Drawn Next up: s2(high,b) s3(high,c) s1(low,a). Move s3 to the top: rank below s2's "b".
+    const w = planWorkReorder(m.items, m.rowsById, 's3', 'next', 0, 'scope', priorityTier)!;
+    expect(w.body.set!.rank! < 'b').toBe(true);
+    // Drop s2 after s1 (a low row): the only same-tier neighbour is s3 before it, so rank > "c".
+    const w2 = planWorkReorder(m.items, m.rowsById, 's2', 'next', 2, 'scope', priorityTier)!;
+    expect(w2.body.set!.rank! > 'c').toBe(true);
+  });
+});
+
+describe('scope breadcrumbs (lane W3)', () => {
+  it('reads plural type › folder chain › parent documents, nothing invented', async () => {
+    const { scopeBreadcrumbs, pluralLabel } = await import('../ScopeHeaderBinding');
+    const docs = [doc('scope', { type: 'initiative' })];
+    const folderPath = {
+      folders: [{ id: 'f1', name: 'Observability', parentFolderId: null }],
+      folderOf: (id: string) => (id === 'scope' ? 'f1' : null),
+    };
+    expect(scopeBreadcrumbs(docs, 'scope', null, () => {}, folderPath).map((c) => c.label)).toEqual(['Initiatives', 'Observability']);
+    expect(scopeBreadcrumbs(docs, 'scope', null, () => {}).map((c) => c.label)).toEqual(['Initiatives']);
+    expect([pluralLabel('Story'), pluralLabel('Bug'), pluralLabel('Batch')]).toEqual(['Stories', 'Bugs', 'Batches']);
   });
 });

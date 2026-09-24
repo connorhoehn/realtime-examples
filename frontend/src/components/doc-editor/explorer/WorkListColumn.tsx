@@ -17,16 +17,22 @@ import {
   type WorkListRow,
   type WorkRollup,
 } from '@connorhoehn/realtime-modules/client';
-import { WorkListView, type WorkListItem } from '@connorhoehn/ui-components';
+import { WorkListView, type WorkListFilterFacet, type WorkListItem } from '@connorhoehn/ui-components';
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import type { DocumentInfo } from '../DocumentListPage';
 import {
   buildWorkListModel,
+  DEFAULT_WORK_SORT,
   documentsInScope,
+  EMPTY_WORK_FILTER,
   mergeScopeRows,
   planToggleDone,
   planWorkReorder,
+  priorityTier,
   WORK_SORT_OPTIONS,
+  workFilterCount,
+  workFilterOptions,
+  type WorkFilter,
   type PlannedWorkWrite,
   type WorkListModel,
   type WorkScope,
@@ -47,6 +53,10 @@ export interface WorkColumnState {
   setSort: (sort: WorkSort) => void;
   tab: WorkTab;
   setTab: (tab: WorkTab) => void;
+  filter: WorkFilter;
+  setFilter: (filter: WorkFilter) => void;
+  /** The filter panel's facets (kind, owner, status) over the scope's rows. */
+  facets: WorkListFilterFacet[];
   /** A write the platform refused, until dismissed or the next write. */
   writeError: string | null;
   clearWriteError: () => void;
@@ -68,7 +78,8 @@ export function useWorkColumn({ enabled, scope, documents, idToken, people }: Us
     idToken,
     enabled: enabled && !!scope,
   });
-  const [sort, setSort] = useState<WorkSort>('rank');
+  const [sort, setSort] = useState<WorkSort>(DEFAULT_WORK_SORT);
+  const [filter, setFilter] = useState<WorkFilter>(EMPTY_WORK_FILTER);
   const [tab, setTab] = useState<WorkTab>('work');
   const [pendingDone, setPendingDone] = useState<Record<string, boolean>>({});
   const [writeError, setWriteError] = useState<string | null>(null);
@@ -78,9 +89,20 @@ export function useWorkColumn({ enabled, scope, documents, idToken, people }: Us
     [list.rows, documents, scope],
   );
   const model = useMemo(
-    () => buildWorkListModel({ rows: merged, documents, people, sort, tab, pendingDone, scopeType: scope?.type ?? null }),
-    [merged, documents, people, sort, tab, pendingDone, scope?.type],
+    () => buildWorkListModel({ rows: merged, documents, people, sort, tab, pendingDone, scopeType: scope?.type ?? null, filter }),
+    [merged, documents, people, sort, tab, pendingDone, scope?.type, filter],
   );
+  const facets = useMemo<WorkListFilterFacet[]>(() => {
+    const options = workFilterOptions(merged, documents, people);
+    const facet = (id: keyof WorkFilter, label: string): WorkListFilterFacet => ({
+      id,
+      label,
+      options: options[id],
+      selected: filter[id],
+      onChange: (selected) => setFilter((f) => ({ ...f, [id]: selected })),
+    });
+    return [facet('kind', 'Kind'), facet('owner', 'Owner'), facet('status', 'Status')];
+  }, [merged, documents, people, filter]);
 
   const send = useCallback(async (write: PlannedWorkWrite) => {
     setWriteError(null);
@@ -109,9 +131,9 @@ export function useWorkColumn({ enabled, scope, documents, idToken, people }: Us
 
   const reorder = useCallback((itemId: string, toGroupId: string, index: number) => {
     if (!scope) return;
-    const write = planWorkReorder(model.items, model.rowsById, itemId, toGroupId, index, scope.scopeId);
+    const write = planWorkReorder(model.items, model.rowsById, itemId, toGroupId, index, scope.scopeId, sort === 'priority' ? priorityTier : undefined);
     if (write) void send(write);
-  }, [model.items, model.rowsById, scope, send]);
+  }, [model.items, model.rowsById, scope, send, sort]);
 
   return {
     scope,
@@ -125,6 +147,9 @@ export function useWorkColumn({ enabled, scope, documents, idToken, people }: Us
     setSort,
     tab,
     setTab,
+    filter,
+    setFilter,
+    facets,
     writeError,
     clearWriteError: () => setWriteError(null),
     toggleDone,
@@ -165,14 +190,18 @@ export function WorkListColumn({ work, query, onQueryChange, currentId, onOpen, 
       sort={work.sort}
       sortOptions={WORK_SORT_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
       onSortChange={(value) => work.setSort(value as WorkSort)}
+      filterFacets={work.facets}
+      activeFilterCount={workFilterCount(work.filter)}
+      onClearFilters={() => work.setFilter(EMPTY_WORK_FILTER)}
       groups={work.model.groups}
       items={work.model.items}
       currentId={currentId}
       onOpenItem={(item) => onOpen(item.id)}
       {...(canWrite ? { onToggleDone: work.toggleDone } : {})}
-      // Reorder writes `rank`, which is the Manual order; under another sort
-      // an index into the drawn list is not an index into the ranked one.
-      {...(canWrite && work.sort === 'rank' ? { onReorder: work.reorder } : {})}
+      // Reorder writes `rank`: the Manual order, and under Priority the order
+      // within a priority (`planWorkReorder`'s tier). Updated and Title are
+      // not orders a drag can write.
+      {...(canWrite && (work.sort === 'rank' || work.sort === 'priority') ? { onReorder: work.reorder } : {})}
       loading={work.loading}
       error={work.error ?? work.writeError}
       onRetry={() => { work.clearWriteError(); work.refresh(); }}

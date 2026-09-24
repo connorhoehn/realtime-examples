@@ -1016,8 +1016,12 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ],
     },
   ];
+  const scopeFolderPath = useMemo(() => ({
+    folders: folderStore.folders,
+    folderOf: (id: string) => folderStore.placements[id]?.folderId ?? null,
+  }), [folderStore.folders, folderStore.placements]);
   const railCount = groupBy === 'status'
-    ? work.model.items.length
+    ? work.model.counts.work // the whole scope, as the Work tab; a filter narrows the list, not the count
     : folderListed ? folderStore.totalCount : documents.length;
 
   // The page inside can claim the column — see documentAside.ts. Claimed, the
@@ -1209,7 +1213,13 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
               idToken={idToken}
               people={people}
               onOpen={(id) => openDocument(id)}
-              menu={work.scope?.scopeDocId ? rowMenu({ id: work.scope.scopeDocId, title: '', parentId: null }) : null}
+              // The Work rail has no ⋯ (the mockup): its View switch and the
+              // other views ride on the scope header's ⋯, after the scope's own.
+              menu={[
+                ...(work.scope?.scopeDocId ? rowMenu({ id: work.scope.scopeDocId, title: '', parentId: null }) ?? [] : []),
+                ...railMenu,
+              ]}
+              folderPath={scopeFolderPath}
             />
           ),
           railWidth: 'lg' as const,
@@ -1249,8 +1259,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             icon={<PlusIcon />}
             onClick={chrome.openNewDocument}
             data-testid="new-document-btn"
+            {...(groupBy === 'status' ? { className: 'text-primary' } : {})}
           />
-          <DropdownMenu
+          {groupBy !== 'status' && <DropdownMenu
             trigger={<MoreHorizontalIcon />}
             triggerLabel="More for the documents list"
             triggerTitle="More"
@@ -1258,7 +1269,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             triggerClassName="border-transparent"
             align="end"
             sections={railMenu}
-          />
+          />}
           </>
         }
         className="document-explorer"

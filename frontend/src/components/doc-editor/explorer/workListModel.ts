@@ -178,12 +178,86 @@ const GROUP_EMPTY: Record<WorkGroupKey, string> = {
 
 export type WorkSort = 'rank' | 'priority' | 'updated' | 'title';
 
+/** Priority reads highest first (urgent → low); within a priority, the manual order. */
 export const WORK_SORT_OPTIONS: ReadonlyArray<{ value: WorkSort; label: string }> = [
-  { value: 'rank', label: 'Manual' },
-  { value: 'priority', label: 'Priority' },
-  { value: 'updated', label: 'Updated' },
-  { value: 'title', label: 'Title' },
+  { value: 'priority', label: 'Priority ↓' },
+  { value: 'rank', label: 'Manual order' },
+  { value: 'updated', label: 'Recently updated' },
+  { value: 'title', label: 'Title A–Z' },
 ];
+
+export const DEFAULT_WORK_SORT: WorkSort = 'priority';
+
+/** The priority tier a row sorts in; rows without one sort last. */
+export function priorityTier(row: Pick<WorkListRow, 'priority'>): number {
+  return PRIORITY_ORDER[row.priority ?? ''] ?? 9;
+}
+
+// ---------------------------------------------------------------------------
+// Filter
+// ---------------------------------------------------------------------------
+
+/**
+ * The Work column's filter. Each list is an OR within the facet; facets AND
+ * together; an empty list does not narrow. `kind` is the document type,
+ * `owner` a person id (or `UNASSIGNED`), `status` a group key.
+ *
+ * Client-side over the scope's own read: `GET /api/document-work?scope=`
+ * already returns one scope (a parent document's children or one type), and
+ * the header's numbers must stay the whole scope's — so the filter narrows
+ * only what is drawn, never the read. See the NFR doc row on scope size.
+ */
+export interface WorkFilter {
+  kind: string[];
+  owner: string[];
+  status: string[];
+}
+
+export const EMPTY_WORK_FILTER: WorkFilter = { kind: [], owner: [], status: [] };
+export const UNASSIGNED = '__unassigned__';
+
+export function workFilterCount(filter: WorkFilter): number {
+  return (filter.kind.length ? 1 : 0) + (filter.owner.length ? 1 : 0) + (filter.status.length ? 1 : 0);
+}
+
+function kindOf(row: WorkListRow, byId: ReadonlyMap<string, DocumentInfo>): string {
+  return (byId.get(row.documentId)?.type ?? '').trim();
+}
+
+function passes(row: WorkListRow, filter: WorkFilter, byId: ReadonlyMap<string, DocumentInfo>): boolean {
+  if (filter.kind.length && !filter.kind.includes(kindOf(row, byId))) return false;
+  if (filter.owner.length && !filter.owner.includes(row.ownerId ?? UNASSIGNED)) return false;
+  if (filter.status.length && !filter.status.includes(row.status ?? 'not_planned')) return false;
+  return true;
+}
+
+export interface WorkFilterOption {
+  value: string;
+  label: string;
+  count: number;
+}
+
+/** What each facet can be narrowed to, from the scope's rows (with counts). */
+export function workFilterOptions(
+  rows: readonly WorkListRow[],
+  documents: readonly DocumentInfo[],
+  people: Readonly<Record<string, { name: string }>>,
+): { kind: WorkFilterOption[]; owner: WorkFilterOption[]; status: WorkFilterOption[] } {
+  const byId = new Map(documents.map((d) => [d.id, d]));
+  const tally = (key: (r: WorkListRow) => string, label: (k: string) => string): WorkFilterOption[] => {
+    const counts = new Map<string, number>();
+    for (const r of rows) counts.set(key(r), (counts.get(key(r)) ?? 0) + 1);
+    return [...counts].map(([value, count]) => ({ value, label: label(value), count }));
+  };
+  const kind = tally((r) => kindOf(r, byId), (k) => (k ? k.charAt(0).toUpperCase() + k.slice(1) : 'Untyped'))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+  const owner = tally((r) => r.ownerId ?? UNASSIGNED, (k) => (k === UNASSIGNED ? 'Unassigned' : people[k]?.name ?? k))
+    .sort((a, b) => (a.value === UNASSIGNED ? 1 : b.value === UNASSIGNED ? -1 : a.label.localeCompare(b.label)));
+  const order = ['next', 'in_progress', 'in_review', 'done', 'not_planned'];
+  const status = tally((r) => r.status ?? 'not_planned', (k) => WORK_STATUS_LABEL[k as WorkGroupKey] ?? k)
+    .sort((a, b) => order.indexOf(a.value) - order.indexOf(b.value));
+  return { kind, owner, status };
+}
 
 const PRIORITY_ORDER: Record<string, number> = { urgent: 0, high: 1, medium: 2, low: 3 };
 
@@ -200,6 +274,8 @@ export interface WorkListModelInput {
   pendingDone?: Readonly<Record<string, boolean>>;
   /** A type scope's type: every row is that type, so the chip would say nothing. */
   scopeType?: string | null;
+  /** Narrows the drawn items; counts stay the whole scope's. */
+  filter?: WorkFilter;
 }
 
 export interface WorkListModel {
@@ -238,9 +314,19 @@ export function buildWorkListModel(input: WorkListModelInput): WorkListModel {
     decisions: input.rows.reduce((n, r) => n + decidedBy(r), 0),
     agents: input.rows.filter((r) => r.activeRun && isLiveRun(r.activeRun.status)).length,
   };
+  const filter = input.filter ?? EMPTY_WORK_FILTER;
   const shown = input.rows.filter((r) =>
-    tab === 'decisions' ? decidedBy(r) > 0 : tab === 'agents' ? !!(r.activeRun && isLiveRun(r.activeRun.status)) : true,
+    (tab === 'decisions' ? decidedBy(r) > 0 : tab === 'agents' ? !!(r.activeRun && isLiveRun(r.activeRun.status)) : true)
+    && passes(r, filter, byId),
   );
+  // The chip marks the exception: the scope's most common kind (a story, in
+  // a backlog of stories) goes unlabelled, so a Bug stands out.
+  const kindCounts = new Map<string, number>();
+  for (const r of input.rows) {
+    const k = kindOf(r, byId);
+    if (k) kindCounts.set(k, (kindCounts.get(k) ?? 0) + 1);
+  }
+  const usual = input.scopeType ?? [...kindCounts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   const grouped = groupWorkRows(shown, { includeEmpty: true });
   const sort = input.sort ?? 'rank';
   const titleOf = (r: WorkListRow) => byId.get(r.documentId)?.title || 'Untitled';
@@ -249,7 +335,7 @@ export function buildWorkListModel(input: WorkListModelInput): WorkListModel {
     const copy = [...rows];
     if (sort === 'title') copy.sort((a, b) => titleOf(a).localeCompare(titleOf(b)));
     if (sort === 'updated') copy.sort((a, b) => (byId.get(b.documentId)?.updatedAt ?? b.updatedAt).localeCompare(byId.get(a.documentId)?.updatedAt ?? a.updatedAt));
-    if (sort === 'priority') copy.sort((a, b) => (PRIORITY_ORDER[a.priority ?? ''] ?? 9) - (PRIORITY_ORDER[b.priority ?? ''] ?? 9));
+    if (sort === 'priority') copy.sort((a, b) => priorityTier(a) - priorityTier(b)); // stable: rank within a tier
     return copy;
   };
 
@@ -267,7 +353,7 @@ export function buildWorkListModel(input: WorkListModelInput): WorkListModel {
       const owner: WorkListPerson | null = row.ownerId
         ? { id: row.ownerId, name: person?.name ?? row.ownerId, ...(person?.avatarUrl ? { avatarUrl: person.avatarUrl } : {}) }
         : null;
-      const chip = input.scopeType && (doc?.type ?? '').trim() === input.scopeType ? null : typeChip(doc?.type);
+      const chip = usual && (doc?.type ?? '').trim() === usual ? null : typeChip(doc?.type);
       return {
         id: row.documentId,
         groupId: g.key,
@@ -308,14 +394,29 @@ export function planWorkReorder(
   toGroupId: string,
   index: number,
   scopeId: string,
+  /**
+   * The drawn order's outer key when it is not rank alone (Priority: the
+   * priority tier). Rank then orders only within a tier, so the new rank is
+   * taken between the nearest neighbours that share the moved row's tier.
+   */
+  tierOf?: (row: WorkListRow) => number,
 ): PlannedWorkWrite | null {
   const row = rowsById.get(itemId);
   if (!row) return null;
   const from = items.find((i) => i.id === itemId);
   const siblings = items.filter((i) => i.groupId === toGroupId && i.id !== itemId);
   const clamped = Math.max(0, Math.min(index, siblings.length));
-  const before = clamped > 0 ? rowsById.get(siblings[clamped - 1]!.id)?.rank : undefined;
-  const after = clamped < siblings.length ? rowsById.get(siblings[clamped]!.id)?.rank : undefined;
+  const sameTier = (id: string): boolean => {
+    if (!tierOf) return true;
+    const other = rowsById.get(id);
+    return !!other && tierOf(other) === tierOf(row);
+  };
+  let b = clamped - 1;
+  while (tierOf && b >= 0 && !sameTier(siblings[b]!.id)) b -= 1;
+  let a = clamped;
+  while (tierOf && a < siblings.length && !sameTier(siblings[a]!.id)) a += 1;
+  const before = b >= 0 ? rowsById.get(siblings[b]!.id)?.rank : undefined;
+  const after = a < siblings.length ? rowsById.get(siblings[a]!.id)?.rank : undefined;
   const sameGroup = from?.groupId === toGroupId;
   if (sameGroup) {
     const currentIndex = items.filter((i) => i.groupId === toGroupId).findIndex((i) => i.id === itemId);

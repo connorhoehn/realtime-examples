@@ -1271,3 +1271,29 @@ Scope: console errors, the right column's tab strip, the Run draft pane.
 - Left, honest: no tab row in the mockup (ours keeps a compact one — Workbench and Conversation are
   real panels); the model row reads "Set by the pipeline" and cost "Cost not recorded" (the seeded
   draft's workflow has no agent step); budget is tokens, not $; no access notice (none applies).
+
+## WS-I (Work view mockup) — Lane W3 (2026-09-23)
+
+Scope: the Work list rail and the scope header. ui-components 2.386.14 `6b33d760` + 2.386.17 `9b832bfc`.
+Compare: `node scripts/dev/mockup-compare.mjs … --group-by status --ready '[data-testid="explorer-work-list"]'
+--click '[data-testid="document-context-column-panel-run-draft"]'` (the two flags are new; defaults unchanged).
+
+- **Rail header.** "Work 11" (the whole scope's count, also while filtered), a primary +, the collapse ‹. No ⋯:
+  its View switch (Folders / Types / Status) and Inbox / All documents / Notices moved to the scope header's
+  ⋯, after the scope document's own items.
+- **Toolbar.** 36px search; sort select "Priority ↓" (default; urgent → low, the manual rank within a
+  priority), Manual order, Recently updated, Title A–Z; a 36px square funnel (`FilterPopover trigger="icon"`,
+  primary dot when active) opening Kind / Owner / Status facets (`WorkListView filterFacets` →
+  `WorkListFilters`, FilterChip rows with counts, Clear filters). Filtering is client-side over the scope's
+  own read and never changes the header numbers — NFR #160 records when that stops being enough.
+- **Rows.** `GroupedList size="md"`: 15px group headers and titles, 13px meta, ~57px rows, 16px checkbox,
+  10px signal dots, a 20px grip always visible; current row = tint + 3px primary bar. Drag works under
+  Priority as well as Manual: `planWorkReorder(…, priorityTier)` ranks between same-priority neighbours.
+  Kind chip only for the exception kind (the scope's most common kind — Story — goes unlabelled; Bug shows).
+- **Scope header.** Crumb "Initiatives › Observability" = plural type of the outermost document › the folder
+  it is filed in › parent documents ("Plan" is the mockup app's nav section; nothing here backs it). Status
+  is `StatusPill variant="label"` (soft rectangle + dot); tab counts `Tabs badgeStyle="plain"`. Owner only
+  (no SMEs in the data); spend/allocation/repo still omitted (no data); Budget tab omitted.
+- **Left, honest:** row order differs from the mockup because Priority really sorts (the seeded Bug is the
+  most urgent); "Tune tail sampling" is not "Agent running" (its seeded run finished); one owner avatar,
+  Agents 1 — seed data, not layout. Checked light/dark 1672×941 and 1280×720 (no overflow).

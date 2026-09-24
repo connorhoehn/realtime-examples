@@ -40,19 +40,24 @@ const OUT = args.out ?? path.dirname(args.mockup);
 const NAME = args.name ?? 'folders';
 const READY = args.ready ?? '[data-testid="explorer-folders"]';
 const label = `${NAME}-${THEME}-${W}x${H}`;
+// --group-by status (the Work view) and --click <selector> (clicked once the
+// page is ready, e.g. the Run draft tab) let the Work mockup be compared too.
+const GROUP_BY = args['group-by'] ?? 'folders';
+const CLICK = args.click ?? null;
 
 await mkdir(OUT, { recursive: true });
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: W, height: H } });
-  await page.addInitScript((t) => {
-    try { localStorage.setItem('wsg-theme', t); localStorage.setItem('documents:rail:groupBy', 'folders'); } catch { /* defaults */ }
-  }, THEME);
+  await page.addInitScript(([t, g]) => {
+    try { localStorage.setItem('wsg-theme', t); localStorage.setItem('documents:rail:groupBy', g); } catch { /* defaults */ }
+  }, [THEME, GROUP_BY]);
   await page.goto(BASE + URL_PATH, { waitUntil: 'domcontentloaded', timeout: 30000 });
   await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
   await page.waitForSelector('[data-testid="connected-indicator"]', { timeout: 20000 }).catch(() => {});
   await page.waitForSelector(READY, { timeout: 20000 });
   await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), THEME);
+  if (CLICK) await page.locator(CLICK).first().click({ timeout: 8000 }).catch((e) => console.error(`--click: ${e.message}`));
   await page.waitForTimeout(Number(args.settle ?? 2500));
   // Park the pointer off the page so no hover state is captured.
   await page.mouse.move(W - 2, H - 2);
