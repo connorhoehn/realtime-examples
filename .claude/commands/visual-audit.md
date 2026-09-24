@@ -52,9 +52,11 @@ node scripts/dev/visual-audit.mjs --out <session scratchpad> [--run <name>] $ARG
 | `dock-bottom` | dock fully inside the viewport; value is the gap above the window bottom |
 | `dock-clipped` | no ancestor with `overflow` other than visible cuts the dock box |
 | `dock-status-gap` | dock top is not above the status bar bottom (they do not overlap) |
-| `dock-fonts` | INFO — size/weight of placeholder, mode label, primary button, status-bar text, toolbar select |
-| `dock-text-matches-status-size` | every dock text size equals the status-bar size |
-| `contrast-*` | ≥ 4.5:1 measured from the screenshot's pixels (the computed-style ratio is shown beside it; a disabled button is INFO) |
+| `dock-fonts` | INFO — size/weight of placeholder, mode label, primary button, status-bar text, toolbar select and first toolbar button |
+| `dock-text-matches-toolbar-size` | every dock text size is within one type-scale step (2px) of the toolbar's control text (14px dock vs 12px `size="sm"` controls is the design) |
+| `meta-sizes` | INFO — the status bar and toolbar selects, which are smaller by design |
+| `toolbar-single-row` | the editor toolbar holds one row of controls (counted from the controls' tops, not its height) |
+| `contrast-*` | ≥ 4.5:1 measured from the screenshot's pixels (the computed-style ratio is shown beside it). A disabled primary button is judged on its computed ENABLED colours — the fill and ink it will have once there is a draft |
 | `canvas-fills-section` | no `<canvas>` more than 4 px smaller than the box it sits in |
 | `console-errors` | no console errors after dropping WebSocket / fetch / 429 noise |
 

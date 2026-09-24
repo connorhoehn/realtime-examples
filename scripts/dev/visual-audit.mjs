@@ -154,6 +154,21 @@ function measureInPage(hooks) {
   const modeLabel = q(hooks.modeLabel);
   const send = q(hooks.send);
   const select = toolbar ? toolbar.querySelector('select') : null;
+  // The toolbar's control text: its first button (B, undo, "New slide"). The
+  // dock's text is judged against THIS, not the status bar, which is meta.
+  const toolbarButton = toolbar ? toolbar.querySelector('button') : null;
+  // Rows of controls: the toolbar's visible buttons and selects grouped by
+  // their vertical centre — a new row starts where a centre sits 16px+ below
+  // the last. Height alone misjudges a padded one-row card, and fixed buckets
+  // split controls whose tops differ by a pixel.
+  const toolbarRows = toolbar
+    ? [...toolbar.querySelectorAll('button, select')]
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.width > 0 && r.height > 0)
+        .map((r) => r.top + r.height / 2)
+        .sort((x, y) => x - y)
+        .reduce((acc, c) => { if (acc.last === null || c - acc.last >= 16) acc.rows += 1; acc.last = c; return acc; }, { rows: 0, last: null }).rows
+    : 0;
   const ph = placeholderEl(input);
 
   // Ancestors whose overflow would cut the dock: any overflow != visible whose
@@ -197,9 +212,11 @@ function measureInPage(hooks) {
       primaryButton: font(send),
       statusBar: font(status),
       toolbarSelect: font(select),
+      toolbarControl: font(toolbarButton),
     },
     contrast: { modeLabel: contrast(modeLabel), placeholder: ph ? contrast(ph) : null, primaryButton: contrast(send), statusBar: contrast(status) },
     textRects: { modeLabel: rect(modeLabel), placeholder: rect(ph), primaryButton: rect(send) },
+    toolbarRows,
     primaryButtonDisabled: !!(send && (send.disabled || send.getAttribute('aria-disabled') === 'true')),
     clippers,
     canvases,
@@ -241,10 +258,23 @@ function checks(m, isEditor, opts = {}) {
     const f = m.fonts;
     const sizes = Object.entries(f).filter(([, v]) => v).map(([k, v]) => `${k} ${v.size}px/${v.weight}`);
     add('dock-fonts', 'INFO', sizes.join(', ') || 'none found', 'font-size/weight of dock placeholder, mode label, primary button, status-bar text, toolbar select');
-    if (f.statusBar) {
-      const off = ['placeholder', 'modeLabel', 'primaryButton'].filter((k) => f[k] && Math.abs(f[k].size - f.statusBar.size) > 0.5).map((k) => `${k} ${f[k].size}px`);
-      add('dock-text-matches-status-size', off.length ? 'FAIL' : 'PASS', off.length ? `${off.join(', ')} ≠ status-bar ${f.statusBar.size}px` : `all ${f.statusBar.size}px`, 'every dock text size equals the status-bar size');
+    // The dock's text is UI text on the editor's chrome scale: the composer
+    // input and its primary button are the library's default (14px), the
+    // editor toolbars use compact `size="sm"` controls (12px). One step of
+    // the type scale between them is the design; more is a mismatch. The
+    // status bar is meta (12px by design) and is reported, not judged.
+    const ctl = f.toolbarControl ?? f.toolbarSelect;
+    if (ctl) {
+      const dockSizes = ['placeholder', 'modeLabel', 'primaryButton'].filter((k) => f[k]).map((k) => `${k} ${f[k].size}px`);
+      const off = ['placeholder', 'modeLabel', 'primaryButton'].filter((k) => f[k] && Math.abs(f[k].size - ctl.size) > 2).map((k) => `${k} ${f[k].size}px`);
+      add('dock-text-matches-toolbar-size', off.length ? 'FAIL' : 'PASS', `${off.length ? off.join(', ') + ' vs' : dockSizes.join(', ') + ' vs'} toolbar control ${ctl.size}px`, 'dock text within one type-scale step (2px) of the toolbar control text');
     }
+    const meta = [['statusBar', f.statusBar], ['toolbarSelect', f.toolbarSelect]].filter(([, v]) => v).map(([k, v]) => `${k} ${v.size}px/${v.weight}`);
+    if (meta.length) add('meta-sizes', 'INFO', meta.join(', '), 'meta text — the status bar and toolbar selects are smaller by design');
+    // One row of controls. The page editor's toolbar took three at 1280px.
+    // Counted from the controls' tops, not the height: the Folders mockup's
+    // toolbar is a padded 52px card holding a single row.
+    if (toolbar) add('toolbar-single-row', m.toolbarRows <= 1 ? 'PASS' : 'FAIL', `${m.toolbarRows} row(s), ${r1(toolbar.height)}px tall (${r1(toolbar.width)}px wide)`, 'the editor toolbar holds one row of controls');
     // Contrast is judged on the PIXELS of the screenshot (the composer paints a
     // gradient backdrop in Agent mode that computed styles cannot see); the
     // computed-style ratio rides along for reference.
@@ -256,13 +286,20 @@ function checks(m, isEditor, opts = {}) {
       // the DM composer keeps its placeholder element but does not draw it
       // while idle — so the computed ratio stands in, as INFO.
       const flat = px && px.ratio <= 1.05;
-      const ratio = px && !flat ? px.ratio : c?.ratio ?? px.ratio;
       const disabled = k === 'primaryButton' && m.primaryButtonDisabled;
-      const status = disabled || flat ? 'INFO' : (ratio >= 4.5 ? 'PASS' : 'FAIL');
-      const detail = disabled ? 'button is disabled — WCAG exempts it; reported for the record'
+      // A disabled primary button is painted dimmed (WCAG exempts that
+      // state), but its computed colours are the ENABLED paint — the fill
+      // and ink it will have the moment there is a draft. Those are judged.
+      // The pixels of the dimmed state ride along for the record.
+      const ratio = disabled ? (c?.ratio ?? null) : (px && !flat ? px.ratio : c?.ratio ?? px.ratio);
+      const status = ratio == null || (flat && !disabled) ? 'INFO' : (ratio >= 4.5 ? 'PASS' : 'FAIL');
+      const detail = disabled ? 'button is disabled in the shot; judged on its computed ENABLED colours (WCAG AA ≥ 4.5:1) — the dimmed pixels are for the record'
         : flat ? 'nothing painted at the element rect (flat pixel sample); computed-style ratio shown'
           : 'WCAG AA normal text ≥ 4.5:1, from screenshot pixels';
-      add(`contrast-${k}`, status, `${ratio}:1 ${px && !flat ? `pixels ${px.fg} on ${px.bg}` : ''}${c ? ` (computed ${c.ratio}:1 ${c.fg} on ${c.bg})` : ''}`, detail);
+      const value = disabled
+        ? `${ratio ?? '?'}:1 computed ${c?.fg ?? '?'} on ${c?.bg ?? '?'}${px ? ` (dimmed pixels ${px.ratio}:1 ${px.fg} on ${px.bg})` : ''}`
+        : `${ratio}:1 ${px && !flat ? `pixels ${px.fg} on ${px.bg}` : ''}${c ? ` (computed ${c.ratio}:1 ${c.fg} on ${c.bg})` : ''}`;
+      add(`contrast-${k}`, status, value, detail);
     }
   }
   const small = m.canvases.filter((c) => c.dw > 4 || c.dh > 4);
