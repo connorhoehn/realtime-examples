@@ -1272,6 +1272,37 @@ Scope: console errors, the right column's tab strip, the Run draft pane.
   real panels); the model row reads "Set by the pipeline" and cost "Cost not recorded" (the seeded
   draft's workflow has no agent step); budget is tokens, not $; no access notice (none applies).
 
+## WS-I (Work view mockup) — Lane W2 (2026-09-23)
+
+Scope: the detail column (head, meta row, tabs, Brief, planning notes). ui-components 2.386.15 `cca546d7`
+(restored in `832af575` after W1's `ba98e0fe` undid it), 2.386.18 `c818f512`, 2.386.19 `6c6c4e7e`, 2.386.20
+`6f418fc3` (plain tab counts). Compare: `scratchpad/w2/cmp.mjs` (Status rail, Run draft open, detail column cropped
+beside the mockup's).
+
+- **Head.** `EditorShell variant="work-item"`: a 28px crumb line "› <parent item> / [Story] <key>" with a
+  ghost ⋯ (`WorkspaceDocumentHeader menuTrigger="ghost"`) at its right; 22px title on the subtitle's edge
+  (no kind mark, no Draft pill, no Share / (i)); subtitle 15px. Share…, Show details · <lifecycle>, Open page
+  and Version history are in ⋯. The save receipt is gone from the head; an in-flight or failed save still
+  shows. Plain files keep the Folders head unchanged (separate branch in `renderShell`).
+- **Meta row.** `WorkItemMetaBar appearance="boxed"`: 36px bordered status ("● Next up ⌄") and priority
+  ("Priority: [High] ⌄") boxes over a transparent native select; "5 points" 14px; owner 28px avatar + 15px
+  name; one rule between points and owner. Under 36rem (1280 with both side columns) "Priority:" drops so
+  the row stays one line.
+- **Tabs.** Brief · Discussion n · Activity, plain counts. Page / Versions open from ⋯ and join the row only
+  while showing (`documentShellTabs({ activeTab })`).
+- **Brief.** Sections default to `variant="heading"` (16px sentence-case, 24px heading rows, 14px body, no
+  rules); Edit / Add criterion / Add link / View all appear on hover (always on touch); the add field opens on
+  request. Links: 14px, kind glyph, soft `StatusPill variant="tag"`; relation read out, not printed; a done
+  `decision` reads "Approved". Body aligned with the head (px-5, no centring).
+- **Planning notes.** Newest 3, oldest first, named from the people directory. The seed
+  (`seed-work-scope.mjs` `ensurePlanningNotes`, idempotent by text) posts the mockup's two notes as the named
+  person, falling back to the owner when the route answers 404 — which it does today (Carol and Frank cannot
+  read Connor's unshared item), so both read "Connor Hoehn".
+- **Left, honest:** notes show no role ("PM") — nothing stores one; the key is the id's first block, not
+  "wi-obs-e1-s4"; the parent is the scope (the seed has no epic level); `seed-work-scope.mjs` currently stops
+  at `ensureFolders` ("createFolder Archive: conflict") after the notes step — not this lane's code.
+  Checked light/dark 1672×941 and 1280×720.
+
 ## WS-I (Work view mockup) — Lane W3 (2026-09-23)
 
 Scope: the Work list rail and the scope header. ui-components 2.386.14 `6b33d760` + 2.386.17 `9b832bfc`.

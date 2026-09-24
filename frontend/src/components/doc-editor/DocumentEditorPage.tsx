@@ -2431,6 +2431,82 @@ function DocumentEditorPageBody({
         onTaskChange={reportPageTask}
       />
     ) : undefined;
+    // A tracked work item wears the Work mockup's head (EditorShell
+    // variant="work-item"): "› Parent / Story <key>  ⋯", the title, the
+    // description, the meta row. Share, details (with the lifecycle state),
+    // the page and its versions are in ⋯. A plain file keeps the Folders
+    // head below — mark, title, pill, folder path, Share · (i) · ⋯.
+    const workItemHead = shell.tracked && !!shell.work;
+    if (workItemHead) {
+      const { kind: _kind, ...workShared } = shared;
+      const lifecycleLabel = docLifecycle.lifecycle ? docLifecycle.status.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : null;
+      return (
+        <EditorShell
+          {...workShared}
+          variant="work-item"
+          title={shared.title || pageTitle}
+          {...(canRename ? {
+            onTitleChange: (title: string) => {
+              renameInList?.(title);
+              updateMeta({ title });
+            },
+          } : {})}
+          {...(tabs ? { tabs: tabs.map((t) => (t.id === 'comments' ? { ...t, count: openThreads } : t)) } : {})}
+          {...(shell.workCrumbs ? { breadcrumbs: shell.workCrumbs } : {})}
+          {...(shell.itemType ? { itemType: shell.itemType } : {})}
+          {...(shell.itemKey ? { itemKey: shell.itemKey } : {})}
+          {...(shell.subtitle ? { subtitle: shell.subtitle } : {})}
+          // Only a save in flight or a failed one: the receipt ("Saved 6 hours
+          // ago") is not part of a work item's head.
+          {...(saveState ? { saveState } : {})}
+          metaBar={<WorkMetaBar work={shell.work!} people={shell.people} {...(workReadOnly ? { readOnlyReason: workReadOnly } : {})} />}
+          {...(isDiagramDoc ? {} : { onParticipantClick: (id: string) => {
+            const person = participantById(id);
+            if (person) handleJumpToUser(person);
+          } })}
+          onFollowParticipant={(id: string) => {
+            const person = participantById(id);
+            if (person) handleFollowUser(person);
+          }}
+          followingParticipantId={followedShellId}
+          headActions={renderHeader('actions', {
+            workItem: true,
+            items: [
+              { id: 'work-share', label: 'Share…', onSelect: () => setShareOpen(true) },
+              ...(documentAside ? [{
+                id: 'work-details',
+                label: `${shell.workbenchOpen ? 'Hide details' : 'Show details'}${lifecycleLabel ? ` · ${lifecycleLabel}` : ''}`,
+                onSelect: shell.toggleWorkbench,
+              }] : []),
+              ...(tab !== 'editor' ? [{ id: 'work-open-page', label: isDiagramDoc ? 'Open diagram' : 'Open page', onSelect: () => setShellTab?.('editor') }] : []),
+            ],
+          })}
+          surface={onEditorTab ? 'workspace' : 'plain'}
+          className="min-h-0 flex-1"
+          {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
+        >
+          {onEditorTab ? (
+            <>
+              {followBar}
+              {editorSurface}
+            </>
+          ) : onBriefTab ? (
+            <BriefTab
+              documentId={documentId}
+              work={shell.work!}
+              documents={documentsDomain?.documents ?? []}
+              comments={comments}
+              people={shell.people}
+              {...(workReadOnly ? { readOnlyReason: workReadOnly } : {})}
+              apiBaseUrl={PLATFORM_API_URL}
+              idToken={idToken}
+              onOpenDocument={shell.openDocument}
+              onViewDiscussion={() => setShellTab?.('comments')}
+            />
+          ) : renderShellTab(tab)}
+        </EditorShell>
+      );
+    }
     return (
       <EditorShell
         {...shared}
@@ -2503,6 +2579,7 @@ function DocumentEditorPageBody({
             work={shell.work!}
             documents={documentsDomain?.documents ?? []}
             comments={comments}
+            people={shell.people}
             {...(workReadOnly ? { readOnlyReason: workReadOnly } : {})}
             apiBaseUrl={PLATFORM_API_URL}
             idToken={idToken}
@@ -2513,14 +2590,17 @@ function DocumentEditorPageBody({
       </EditorShell>
     );
   };
-  const renderHeader = (variant: 'bar' | 'actions') => (
+  const renderHeader = (variant: 'bar' | 'actions', head?: { workItem?: boolean; items?: Array<{ id: string; label: string; onSelect: () => void }> }) => (
   <DocumentHeader
           variant={variant}
+          // A work item's ⋯ is a borderless glyph on its crumb line.
+          {...(head?.workItem ? { menuTrigger: 'ghost' as const } : {})}
           // The editor head is Share · (i) · ⋯ (R3.3): owner, mode, My items
           // and the review actions are in ⋯.
           {...(variant === 'actions' ? { actionsLayout: 'menu' as const } : {})}
           saveState={saveState}
           extraMenuItems={[
+            ...(head?.items ?? []),
             // An untracked page becomes a work item (Brief tab, meta bar) by
             // its first work write; the Work column's checkbox does the same.
             ...(shell?.work && !shell.tracked && !shell.work.loading && !shell.work.error

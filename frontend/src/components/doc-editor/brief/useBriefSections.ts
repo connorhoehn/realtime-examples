@@ -94,9 +94,10 @@ export function checklistItemsOf(work: Pick<DocumentWork, 'criteria'> | null | u
  * `done` from an approved lifecycle, else its work status. Read from the
  * linked document's own row at request time, never copied into the link.
  */
-export function linkStatusOf(work: (Pick<DocumentWork, 'status'> & { backfilled?: readonly string[] }) | null | undefined): { label: string; tone: StatusPillTone } | null {
+export function linkStatusOf(work: (Pick<DocumentWork, 'status'> & { backfilled?: readonly string[] }) | null | undefined, type?: string | null): { label: string; tone: StatusPillTone } | null {
   if (!work?.status) return null;
-  const fromLifecycle = Array.isArray(work.backfilled) && work.backfilled.includes('status');
+  // A decision that is done has been approved (the Work mockup's ADR row).
+  const fromLifecycle = (Array.isArray(work.backfilled) && work.backfilled.includes('status')) || type === 'decision';
   switch (work.status) {
     case 'done': return { label: fromLifecycle ? 'Approved' : 'Completed', tone: 'success' };
     case 'in_review': return { label: 'In review', tone: 'warning' };
@@ -123,16 +124,22 @@ export function linkKindOf(doc: Pick<DocumentInfo, 'type'> | undefined): FileKin
  * The newest unresolved top-level threads, newest first. A reply is part of
  * its thread, so only the thread's opening comment is listed.
  */
-export function planningNotesOf(comments: Record<string, readonly CommentThread[]>, max = 3): { items: CommentListItem[]; total: number } {
+export function planningNotesOf(comments: Record<string, readonly CommentThread[]>, max = 3, people: readonly WorkPerson[] = []): { items: CommentListItem[]; total: number } {
+  // The comment row carries the poster's display name as their login sent it
+  // (often an email); the people directory has the name the rest of the page
+  // uses, so prefer it.
+  const nameOf = (t: CommentThread) => people.find((p) => p.id === t.userId)?.name || t.displayName || 'Someone';
+  const avatarOf = (t: CommentThread) => people.find((p) => p.id === t.userId)?.avatarUrl;
   const open = Object.values(comments)
     .flat()
     .filter((t) => !t.resolved && !t.parentCommentId);
   const sorted = open.slice().sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
   return {
     total: open.length,
-    items: sorted.slice(0, max).map((t) => ({
+    // The newest `max`, read top to bottom in the order they were written.
+    items: sorted.slice(0, max).reverse().map((t) => ({
       id: t.id,
-      author: { id: t.userId, name: t.displayName || 'Someone' },
+      author: { id: t.userId, name: nameOf(t), ...(avatarOf(t) ? { avatarUrl: avatarOf(t)! } : {}) },
       createdAt: t.timestamp,
       text: t.text,
     })),
@@ -230,7 +237,7 @@ export function useBriefSections({ documentId, work, documents, readOnlyReason, 
       title: doc?.title || 'A document you cannot see',
       kind: linkKindOf(doc),
       relation: LINK_RELATION_LABEL[link.relation] ?? link.relation,
-      status: linkStatusOf(linkedWork[link.documentId] as (DocumentWork & { backfilled?: string[] }) | null | undefined),
+      status: linkStatusOf(linkedWork[link.documentId] as (DocumentWork & { backfilled?: string[] }) | null | undefined, doc?.type),
       ...(doc ? { onOpen: () => onOpenDocument(doc.id, doc.type) } : {}),
       ...(canEdit ? { onRemove: () => fire(update!({ links: [{ op: 'remove', id: linkId }] })) } : {}),
     };

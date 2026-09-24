@@ -105,19 +105,35 @@ export function resolveEditorShellTab(value: string | null | undefined, opts: { 
  * detail mockup's — Brief · Page · Discussion n · Versions · Activity — where the
  * editor tab is named by kind and Comments/History are the same panes renamed.
  */
-export function documentShellTabs(opts: { tracked: boolean; kind: FileKind; openComments?: number }): EditorShellTab[] {
+export function documentShellTabs(opts: { tracked: boolean; kind: FileKind; openComments?: number; activeTab?: EditorShellTabId }): EditorShellTab[] {
   const count = opts.openComments && opts.openComments > 0 ? { count: opts.openComments } : {};
   if (!opts.tracked || opts.kind === 'presentation') {
     return DEFAULT_EDITOR_SHELL_TABS.map((t) => (t.id === 'comments' ? { ...t, ...count } : { ...t }));
   }
+  // The Work mockup's row is Brief · Discussion n · Activity. The page (or
+  // diagram) and its versions open from ⋯, and their tab joins the row only
+  // while it is the one showing — so the row never highlights a tab that is
+  // not the content below it.
   const editorLabel = opts.kind === 'diagram' ? 'Diagram' : 'Page';
   return [
     { id: 'brief', label: 'Brief' },
-    { id: 'editor', label: editorLabel },
+    ...(opts.activeTab === 'editor' ? [{ id: 'editor', label: editorLabel }] : []),
     { id: 'comments', label: 'Discussion', ...count },
-    { id: 'versions', label: 'Versions' },
+    ...(opts.activeTab === 'versions' ? [{ id: 'versions', label: 'Versions' }] : []),
     { id: 'history', label: 'Activity' },
   ];
+}
+
+/** A work item's type as its crumb-line chip: "story" → "Story". */
+export function workItemTypeLabel(type: string | undefined | null): string | undefined {
+  const t = type?.trim();
+  if (!t) return undefined;
+  return t.replace(/[-_]+/g, ' ').replace(/^./, (c) => c.toUpperCase());
+}
+
+/** A short, copyable key for a work item: the first block of its id ("25c9b3fa"). */
+export function workItemKey(documentId: string): string {
+  return documentId.split('-')[0] || documentId;
 }
 
 /** The workbench's tabs. */
@@ -379,6 +395,12 @@ export interface EditorShellBinding {
   path?: BreadcrumbItem[];
   /** The line under the title — the record's description. */
   subtitle?: string;
+  /** A work item's crumb line: its parent item (the Work scope), when it has one. */
+  workCrumbs?: BreadcrumbItem[];
+  /** A work item's type chip ("Story"). */
+  itemType?: string;
+  /** A work item's short key. */
+  itemKey?: string;
   /** The people directory as the meta bar's owner picker reads it. */
   people: WorkPerson[];
   /** Opens another document in the explorer (a linked item). */
@@ -567,6 +589,13 @@ export function useDocumentEditorShellBinding(
   // row, then the save state) — a type's boilerplate description such as
   // "Project documents" is not the document's subtitle.
   const subtitle = tracked ? listed?.description?.trim() || undefined : undefined;
+  const parentDoc = tracked && listed?.parentId ? documents?.find((d) => d.id === listed.parentId) : undefined;
+  const workCrumbs = useMemo<BreadcrumbItem[] | undefined>(() => {
+    if (!parentDoc) return undefined;
+    const q = parentDoc.type ? `?type=${encodeURIComponent(parentDoc.type)}` : '';
+    return [{ ...link(`/documents/${encodeURIComponent(parentDoc.id)}${q}`), label: parentDoc.title || 'Untitled' }];
+  }, [parentDoc, link]);
+  const itemType = tracked ? workItemTypeLabel(listed?.type) : undefined;
   const people = useMemo<WorkPerson[]>(() => directory.map((person) => ({
     id: person.userId,
     name: person.displayName,
@@ -590,7 +619,7 @@ export function useDocumentEditorShellBinding(
         kind,
         titleLabel: kind === 'presentation' ? 'Presentation name' : kind === 'diagram' ? 'Diagram name' : 'Page name',
         label: kind === 'presentation' ? 'Presentation editor' : kind === 'diagram' ? 'Diagram editor' : 'Page editor',
-        tabs: documentShellTabs({ tracked, kind }),
+        tabs: documentShellTabs({ tracked, kind, activeTab }),
         activeTab,
         onTabChange: (id: string) => setActiveTab(parseEditorShellTab(id)),
         ...(breadcrumbs ? { breadcrumbs } : {}),
@@ -616,9 +645,12 @@ export function useDocumentEditorShellBinding(
       tracked,
       ...(path ? { path } : {}),
       ...(subtitle ? { subtitle } : {}),
+      ...(workCrumbs ? { workCrumbs } : {}),
+      ...(itemType ? { itemType } : {}),
+      ...(tracked ? { itemKey: workItemKey(documentId) } : {}),
       reportTask: (task) => store?.reportTask(documentId, task),
       reportFileKind: (reported) => store?.reportFileKind(documentId, reported),
       reportOpenComments: (count) => store?.reportOpenComments(documentId, count),
     };
-  }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside, workbenchOpen, work, tracked, path, subtitle, people, openDocument, openPath]);
+  }, [documentId, kind, documentType, listed?.type, listed?.title, owner, activeTab, setActiveTab, breadcrumbs, participants, onTitleChange, store, aside, workbenchOpen, work, tracked, path, subtitle, workCrumbs, itemType, people, openDocument, openPath]);
 }

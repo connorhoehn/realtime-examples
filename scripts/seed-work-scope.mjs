@@ -491,6 +491,37 @@ async function ensureReleasePlanContent(gw, documents, docsByKey) {
 
 // ── Main ────────────────────────────────────────────────────────────────────
 
+// The Work mockup's "Planning notes" on the StatsD item: two document-level
+// comments, posted once each through the comments REST route (the same way
+// seed-documents-folders.mjs seeds the Release plan's). The named person posts
+// when they may read the item; the item is the owner's and not shared, so
+// today the route answers them 404 and the owner posts instead.
+// Idempotent by text; never posts chat, deletes nothing.
+const PLANNING_NOTES = [
+  ['dev-carol', 'Start with low-risk services after the collector rollout.'],
+  ['dev-frank', 'Keep the bridge available until dashboard parity is verified.'],
+];
+async function ensurePlanningNotes(doc) {
+  summary.notes = [];
+  if (!doc) return;
+  const listed = await fetch(`${API}/api/documents/${doc.id}/comments`, { headers: { Authorization: `Bearer ${token(OWNER)}` } })
+    .then((r) => (r.ok ? r.json() : { comments: [] })).catch(() => ({ comments: [] }));
+  const have = new Set((listed.comments ?? []).map((c) => c.text));
+  for (const [author, text] of PLANNING_NOTES) {
+    if (have.has(text)) { summary.notes.push(`already: ${text.slice(0, 30)}…`); continue; }
+    if (DRY) { summary.notes.push(`would post (${author}): ${text.slice(0, 30)}…`); continue; }
+    const post = (who) => fetch(`${API}/api/documents/${doc.id}/comments`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token(who)}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, scope: 'document' }),
+    });
+    let who = author;
+    let r = await post(who);
+    if (r.status === 404 && author !== OWNER) { who = OWNER; r = await post(who); }
+    summary.notes.push(`${r.ok ? 'posted' : `refused ${r.status}`} (${who}): ${text.slice(0, 30)}…`);
+  }
+}
+
 async function main() {
   await health('before');
   const gw = await connect(OWNER);
@@ -516,6 +547,7 @@ async function main() {
       if (item.lifecycle === 'in_review') await ensureInReview(doc);
     }
     for (const spec of [SPAN_DRAFT, STATSD_DRAFT]) await ensureRunDraft(docsByKey[spec.itemKey], spec);
+    await ensurePlanningNotes(docsByKey.statsd);
 
     await ensureFolders(gw, docsByKey, documents);
     await ensureReleasePlanContent(gw, documents, docsByKey);

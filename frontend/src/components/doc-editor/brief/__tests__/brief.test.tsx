@@ -47,13 +47,15 @@ describe('pure mappings', () => {
     expect(linkStatusOf({})).toBeNull();
   });
 
-  it('planning notes are the newest unresolved top-level threads', () => {
+  it('planning notes are the newest unresolved top-level threads, oldest first, named from the directory', () => {
     const notes = planningNotesOf({
       s1: [thread('old', '2026-09-20T00:00:00Z'), thread('done', '2026-09-23T00:00:00Z', { resolved: true })],
       s2: [thread('new', '2026-09-22T00:00:00Z'), thread('reply', '2026-09-23T01:00:00Z', { parentCommentId: 'new' })],
     });
     expect(notes.total).toBe(2);
-    expect(notes.items.map((n) => n.id)).toEqual(['new', 'old']);
+    expect(notes.items.map((n) => n.id)).toEqual(['old', 'new']);
+    const capped = planningNotesOf({ s1: [thread('a', '2026-09-20T00:00:00Z'), thread('b', '2026-09-21T00:00:00Z'), thread('c', '2026-09-22T00:00:00Z')] }, 2);
+    expect(capped.items.map((n) => n.id)).toEqual(['b', 'c']);
   });
 
   it('link search skips this document and what is already linked', () => {
@@ -75,8 +77,10 @@ describe('tabs', () => {
       .toEqual([['editor', 'Editor', undefined], ['comments', 'Comments', 3], ['versions', 'Versions', undefined], ['history', 'History', undefined]]);
   });
 
-  it('a tracked page is Brief · Page · Discussion · Versions · Activity, Brief by default', () => {
-    expect(documentShellTabs({ tracked: true, kind: 'page' }).map((t) => t.label)).toEqual(['Brief', 'Page', 'Discussion', 'Versions', 'Activity']);
+  it('a tracked page is Brief · Discussion · Activity (Page / Versions join only while open), Brief by default', () => {
+    expect(documentShellTabs({ tracked: true, kind: 'page' }).map((t) => t.label)).toEqual(['Brief', 'Discussion', 'Activity']);
+    expect(documentShellTabs({ tracked: true, kind: 'page', activeTab: 'editor' }).map((t) => t.label)).toEqual(['Brief', 'Page', 'Discussion', 'Activity']);
+    expect(documentShellTabs({ tracked: true, kind: 'page', activeTab: 'versions' }).map((t) => t.label)).toEqual(['Brief', 'Discussion', 'Versions', 'Activity']);
     expect(resolveEditorShellTab(null, { tracked: true, kind: 'page' })).toBe('brief');
     expect(resolveEditorShellTab('editor', { tracked: true, kind: 'page' })).toBe('editor');
     expect(resolveEditorShellTab(null, { tracked: false, kind: 'page' })).toBe('editor');
@@ -126,9 +130,10 @@ describe('WorkMetaBar', () => {
     const row = work({ status: undefined, points: undefined, priority: undefined, ownerId: undefined });
     const update = vi.fn(async () => row);
     render(<WorkMetaBar work={hook(row, update)} people={[{ id: 'u1', name: 'Layla Hassan' }]} />);
-    expect(screen.getByText('No status')).toBeInTheDocument();
+    expect(screen.getAllByText('No status').length).toBeGreaterThan(0);
     expect(screen.getByText('Unassigned')).toBeInTheDocument();
-    expect(screen.getByText('No priority')).toBeInTheDocument();
+    // Boxed: "Priority: None ⌄".
+    expect(screen.getByText('None')).toBeInTheDocument();
     await act(async () => {});
   });
 });

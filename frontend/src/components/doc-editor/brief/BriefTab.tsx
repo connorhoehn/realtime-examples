@@ -58,6 +58,7 @@ export function WorkMetaBar({ work, people, readOnlyReason }: WorkMetaBarProps) 
   const conflictOn = (field: string) => !!work.conflict?.fields.includes(field);
   return (
     <WorkItemMetaBar
+      appearance="boxed"
       data-testid="document-work-meta-bar"
       status={{
         value: row?.status ?? null,
@@ -98,6 +99,8 @@ export interface BriefTabProps {
   work: UseDocumentWorkResult;
   documents: readonly DocumentInfo[];
   comments: Record<string, readonly CommentThread[]>;
+  /** The people directory — names planning notes the way the meta bar names the owner. */
+  people?: readonly WorkPerson[];
   readOnlyReason?: string;
   apiBaseUrl: string;
   idToken: string | null;
@@ -106,14 +109,14 @@ export interface BriefTabProps {
   onViewDiscussion: () => void;
 }
 
-export function BriefTab({ documentId, work, documents, comments, readOnlyReason, apiBaseUrl, idToken, onOpenDocument, onViewDiscussion }: BriefTabProps) {
+export function BriefTab({ documentId, work, documents, comments, people, readOnlyReason, apiBaseUrl, idToken, onOpenDocument, onViewDiscussion }: BriefTabProps) {
   const sections = useBriefSections({
     documentId, work, documents, apiBaseUrl, idToken, onOpenDocument,
     ...(readOnlyReason ? { readOnlyReason } : {}),
   });
-  const notes = useMemo(() => planningNotesOf(comments), [comments]);
+  const notes = useMemo(() => planningNotesOf(comments, 3, people ?? []), [comments, people]);
   return (
-    <Stack gap="xs" className="mx-auto w-full max-w-3xl px-4 py-3" data-testid="document-brief-tab">
+    <Stack gap="md" className="w-full max-w-3xl px-5 pb-4 pt-3" data-testid="document-brief-tab">
       {work.conflict && (
         <Banner variant="warning" onDismiss={work.clearConflict} data-testid="document-brief-conflict">
           {work.conflict.message || 'Someone else changed this item. It now shows their version.'}
