@@ -209,12 +209,14 @@ export class PlatformApiPipelineClient {
     userId: string;
     runId?: string;
     documentId?: string;
-  }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string }> {
+    /** NFR #172: the work graph the socket has open, so a run it shows is allowed. */
+    graphs?: Array<{ personId: string; day: string; timezone: string }>;
+  }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string; via?: string }> {
     const resp = await this.fetchImpl(`${this.baseUrl}/internal/pipeline-access/authorize`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...buildAuthHeaders(body) },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(body.graphs ? 6000 : 3000),
     });
     if (!resp.ok) {
       const errBody = await resp.text().catch(() => '');
@@ -226,6 +228,7 @@ export class PlatformApiPipelineClient {
       ...(typeof out?.ownerId === 'string' && out.ownerId ? { ownerId: out.ownerId } : {}),
       ...(typeof out?.documentId === 'string' && out.documentId ? { documentId: out.documentId } : {}),
       ...(typeof out?.reason === 'string' ? { reason: out.reason } : {}),
+      ...(out?.via === 'work-graph' ? { via: 'work-graph' } : {}),
     };
   }
 

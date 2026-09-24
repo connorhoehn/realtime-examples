@@ -702,6 +702,17 @@ export class WorkGraphSubscriptionService {
     return !!state && state.phase !== 'closed' && state.query.personId === personId;
   }
 
+  /**
+   * NFR #172: the graph this socket has open (whose, which day, which
+   * timezone), so a run subscribe can be decided on the same graph the
+   * socket is shown — see `RunChannelAuthorizer.graphScopes`.
+   */
+  graphScopesFor(clientId: string): Array<{ personId: string; day: string; timezone: string }> {
+    const state = this.activeByClient.get(clientId);
+    if (!state || state.phase === 'closed') return [];
+    return [{ personId: state.query.personId, day: state.query.day, timezone: state.query.timezone }];
+  }
+
   async unsubscribe(clientId: string, generation: string): Promise<void> {
     if (this.awaitingByClient.get(clientId)?.generation === generation) this.awaitingByClient.delete(clientId);
     const state = this.activeByClient.get(clientId);

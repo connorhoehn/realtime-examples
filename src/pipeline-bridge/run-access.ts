@@ -187,8 +187,11 @@ export function approvalAudience(meta: RunMeta | null | undefined, payload: Reco
   return { users: [...users], roles: [...roles] };
 }
 
+/** A work graph a socket has open (NFR #172): whose, which day, which timezone. */
+export interface RunGraphScope { personId: string; day: string; timezone: string }
+
 export interface PlatformRunAccess {
-  authorize(body: { organizationId: string; userId: string; runId?: string; documentId?: string }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string }>;
+  authorize(body: { organizationId: string; userId: string; runId?: string; documentId?: string; graphs?: RunGraphScope[] }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string }>;
 }
 
 export type RunAccessDecision =
@@ -223,7 +226,7 @@ export class RunChannelAuthorizer {
     return !!d && d.allow && d.exp > Date.now();
   }
 
-  async authorize(ctx: Ctx | null | undefined, channel: string): Promise<RunAccessDecision> {
+  async authorize(ctx: Ctx | null | undefined, channel: string, clientId?: string): Promise<RunAccessDecision> {
     if (!channel.startsWith(RUN_CHANNEL_PREFIX)) return { decision: 'allow', via: 'not a run channel' };
     if (mayObservePipelineFirehose(ctx)) return { decision: 'allow', via: 'observer' };
     const userId = str(ctx?.userId);
@@ -245,11 +248,16 @@ export class RunChannelAuthorizer {
       return meta || deckDocument ? { decision: 'deny', reason: 'not the run owner' } : { decision: 'pending', runId: rest };
     }
     const orgId = str(ctx?.orgId) ?? 'default';
+    // NFR #172: the work graph this socket has open. The platform then also
+    // allows a run the owner's graph shows this user — the graph's own
+    // decision, so a run node you can see is a run you get live, and the
+    // graph and this rule cannot drift apart.
+    const graphs = !deckDocument && clientId && graphScopeProvider ? graphScopeProvider(clientId).slice(0, 4) : [];
     let answer;
     try {
       answer = await this.platform.authorize(deckDocument
         ? { organizationId: orgId, userId, documentId: deckDocument }
-        : { organizationId: orgId, userId, runId: rest, ...(meta?.documentId ? { documentId: meta.documentId } : {}) });
+        : { organizationId: orgId, userId, runId: rest, ...(meta?.documentId ? { documentId: meta.documentId } : {}), ...(graphs.length ? { graphs } : {}) });
     } catch {
       return { decision: 'deny', reason: 'run access could not be checked' };
     }
@@ -258,7 +266,9 @@ export class RunChannelAuthorizer {
     // this replica, or an id that only exists on the client): hold it.
     if (!answer.allow && !deckDocument && !meta && !answer.ownerId && !answer.documentId) return { decision: 'pending', runId: rest };
     this._remember(key, answer.allow);
-    return answer.allow ? { decision: 'allow', via: 'document reader' } : { decision: 'deny', reason: 'not the run owner or a reader of its document' };
+    return answer.allow
+      ? { decision: 'allow', via: (answer as { via?: string }).via === 'work-graph' ? 'work graph' : 'document reader' }
+      : { decision: 'deny', reason: 'not the run owner, a reader of its document, or shown it by a work graph' };
   }
 
   /**
@@ -269,7 +279,7 @@ export class RunChannelAuthorizer {
    * reader's of the run's document (`approve` — the approver allowlist still
    * applies on top). Observers (firehose) pass. A run nobody knows is refused.
    */
-  async mayActOnRun(ctx: Ctx | null | undefined, runId: string, kind: 'read' | 'owner' | 'approve'): Promise<boolean> {
+  async mayActOnRun(ctx: Ctx | null | undefined, runId: string, kind: 'read' | 'owner' | 'approve', clientId?: string): Promise<boolean> {
     if (!runId) return false;
     if (mayObservePipelineFirehose(ctx)) return true;
     const userId = str(ctx?.userId);
@@ -278,7 +288,7 @@ export class RunChannelAuthorizer {
     const before = await this.store.get(runId);
     if (before?.ownerId === userId) return true;
     if (kind === 'approve' && (before?.approverUsers ?? []).includes(userId)) return true;
-    const decision = await this.authorize(ctx, channel);
+    const decision = await this.authorize(ctx, channel, clientId);
     if (decision.decision !== 'allow') return false;
     if (kind === 'read' || kind === 'approve') return true;
     // `authorize` records the owner the platform reported; a document reader is not it.
@@ -316,6 +326,11 @@ export class RunChannelAuthorizer {
  * pre-authorization). Null when not refused.
  */
 let activeAuthorizer: RunChannelAuthorizer | null = null;
+let graphScopeProvider: ((clientId: string) => RunGraphScope[]) | null = null;
+/** NFR #172: which work graph a socket has open (the work-graph service's authorized stream). */
+export function setRunGraphScopes(provider: ((clientId: string) => RunGraphScope[]) | null): void {
+  graphScopeProvider = provider;
+}
 export function setRunChannelAuthorizer(a: RunChannelAuthorizer | null): void {
   activeAuthorizer = a;
 }

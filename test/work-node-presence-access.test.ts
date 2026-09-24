@@ -74,7 +74,7 @@ describe('WorkNodePresenceAccess', () => {
             expect(await a.authorize({ userId: 'mallory' }, ch)).toBe(false);
         }
         await a.authorize({ userId: 'alice' }, RUN);
-        expect(runs.authorize).toHaveBeenCalledWith({ userId: 'alice' }, 'pipeline:run:run-9');
+        expect(runs.authorize).toHaveBeenCalledWith({ userId: 'alice' }, 'pipeline:run:run-9', undefined);
         expect(graph).toHaveBeenCalledTimes(2);
         // A refusal is never remembered (a platform hiccup must not stick).
         expect(a.allowedSync({ userId: 'mallory' }, DOC)).toBe(false);

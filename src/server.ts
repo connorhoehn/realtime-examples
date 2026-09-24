@@ -2050,6 +2050,9 @@ class DistributedWebSocketServer {
             // authorized stream of that person's activity.
             const graphRule = (_ctx: any, personId: string, clientId?: string): boolean =>
                 !!clientId && workGraph.grantsPerson(clientId, personId);
+            // NFR #172: a run subscribe is decided on the graph this socket has open.
+            (require('./pipeline-bridge/run-access') as typeof import('./pipeline-bridge/run-access'))
+                .setRunGraphScopes((clientId: string) => workGraph.graphScopesFor(clientId));
             const nodeAccess = getWorkNodePresenceAccess();
             if (nodeAccess) nodeAccess.deps.graph = graphRule;
             else setWorkNodePresenceAccess(new WorkNodePresenceAccess({ documents: getDocumentPresenceAccess, runs: () => null, graph: graphRule }));

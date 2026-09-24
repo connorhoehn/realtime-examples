@@ -334,7 +334,7 @@ class PipelineService {
       let decision;
       let buffered: any[] = [];
       try {
-        decision = await this.runAccess.authorize(this._userContext(clientId), channel);
+        decision = await this.runAccess.authorize(this._userContext(clientId), channel, clientId);
       } finally {
         if (!already) buffered = this._closeAuthBuffer(channel, clientId);
       }
@@ -374,7 +374,7 @@ class PipelineService {
     if (!this.runAccess) return true;
     let ok = false;
     try {
-      ok = await this.runAccess.mayActOnRun(this._userContext(clientId), String(runId), kind);
+      ok = await this.runAccess.mayActOnRun(this._userContext(clientId), String(runId), kind, clientId);
     } catch (err: any) {
       this.logger?.warn?.('[pipeline] run access check failed — refusing', { runId, action, error: err?.message || err });
       ok = false;

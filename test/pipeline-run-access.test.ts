@@ -5,6 +5,7 @@ import {
   RunMetaStore,
   RunChannelAuthorizer,
   setRunChannelAuthorizer,
+  setRunGraphScopes,
   scopedPipelineChannelDenial,
   preauthorizePipelineChannel,
   type PlatformRunAccess,
@@ -275,5 +276,40 @@ describe('frames during the subscribe decision are not lost (NFR #142)', () => {
     g.source.emit('event', step('r9', 3));
     await flush();
     expect(g.events('alice').map((f) => f.payload.stepId)).toEqual(['s1', 's2', 's3']);
+  });
+});
+
+describe('a run shown by a work graph is a run you get live (NFR #172)', () => {
+  const graph = { personId: 'dev-connor', day: '2026-09-23', timezone: 'America/New_York' };
+  const frank = { userId: 'dev-frank', orgId: 'org' };
+  const alice = { userId: 'dev-alice', orgId: 'org' };
+  afterEach(() => setRunGraphScopes(null));
+
+  it('the subscribe carries the socket\'s open graph, and the graph\'s answer decides', async () => {
+    const asked: any[] = [];
+    const store = new RunMetaStore();
+    store.remember('run-g', { ownerId: 'dev-connor' });
+    const a = new RunChannelAuthorizer(store, {
+      authorize: async (body) => { asked.push(body); return body.graphs?.length ? { allow: true, ownerId: 'dev-connor', via: 'work-graph' } as any : { allow: false, ownerId: 'dev-connor' }; },
+    });
+    setRunGraphScopes((clientId) => (clientId === 'frank-socket' ? [graph] : []));
+    await expect(a.authorize(frank, 'pipeline:run:run-g', 'frank-socket')).resolves.toEqual({ decision: 'allow', via: 'work graph' });
+    expect(asked[0]).toMatchObject({ userId: 'dev-frank', runId: 'run-g', graphs: [graph] });
+    await expect(a.authorize(alice, 'pipeline:run:run-g', 'alice-socket')).resolves.toMatchObject({ decision: 'deny' });
+    expect(asked[1].graphs).toBeUndefined();
+  });
+
+  it('the pipeline service passes the socket through, so its graph is used', async () => {
+    const asked: any[] = [];
+    const r = replica({ ...users, frank }, null);
+    const store = new RunMetaStore();
+    store.remember('run-h', { ownerId: 'dev-connor' });
+    r.service.runAccess = new RunChannelAuthorizer(store, { authorize: async (body) => { asked.push(body); return { allow: !!body.graphs, ownerId: 'dev-connor' }; } });
+    setRunGraphScopes((clientId) => (clientId === 'frank' ? [graph] : []));
+    await r.sub('frank', 'pipeline:run:run-h');
+    await flush();
+    expect(r.errors('frank')).toEqual([]);
+    expect(r.subs.get('pipeline:run:run-h')?.has('frank')).toBe(true);
+    expect(asked[0].graphs).toEqual([graph]);
   });
 });

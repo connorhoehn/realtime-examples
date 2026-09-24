@@ -133,7 +133,7 @@ export class WorkNodePresenceAccess {
     if (rule.kind === 'run') {
       const runs = this.deps.runs();
       // `pending` (a run nobody knows yet) is a refusal here: presence is not held.
-      return !!runs && (await runs.authorize(ctx as any, `pipeline:run:${rule.runId}`)).decision === 'allow';
+      return !!runs && (await runs.authorize(ctx as any, `pipeline:run:${rule.runId}`, clientId)).decision === 'allow';
     }
     // Your own activity is yours; anyone else's needs the work-graph grant.
     if (str(ctx?.userId) === rule.personId) return true;
