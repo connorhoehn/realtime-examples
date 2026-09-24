@@ -49,7 +49,7 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 | 2. Preview | `POST /api/deck/preview {spec}` → `{title, slideCount, slides:[{id,title,svg}], warnings}` | no |
 | 3. Save | `POST /api/documents/<id>/revisions {spec, label?, transcriptIds?}` → 201 `{revision:{id:'vN', slideCount, sizeBytes, slides}}` | yes |
 | 3b. Edit a saved deck | `POST /api/deck/revise-run {documentId, instruction, requestId, slideId?, target?, sources?, baseRevisionId?}` → 202 `{runId, channels}`; follow the run; read the revision it wrote (below) | yes — the run writes |
-| 4. Read back | `GET …/revisions`, `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides` (every slide's SVG in one response, NFR #6; the per-slide `…/slides/<slideId>.svg` still exists). All need `document:read` (#135) | no |
+| 4. Read back | `GET …/revisions?limit=N[&before=vK]` (a page, newest first, summaries — only the head carries `slides`; `total`, `nextCursor`; Loop 30) or the unpaged `GET …/revisions` (every revision, oldest first, with slide lists — grows with the history, avoid on long decks), `…/revisions/vN` (one revision + its slide list), `…/revisions/vN/spec`, `…/revisions/vN/file` (.pptx), `…/revisions/vN/slides` (every slide's SVG in one response, NFR #6; the per-slide `…/slides/<slideId>.svg` still exists). All need `document:read` (#135) | no |
 
 Storage (platform `ebb24ef`, `2564f12`): only the head revision keeps its spec and slide list on the
 row; older ones are `specRef` / `slidesRef` blobs (`deck-spec-*.json`, `deck-slides-*.json`) that the

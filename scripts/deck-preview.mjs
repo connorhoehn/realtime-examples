@@ -125,8 +125,10 @@ function writePreview(dir, preview) {
 }
 
 async function revise(documentId, instruction) {
-  const list = await api(`/api/documents/${documentId}/revisions`);
-  const head = list.revisions?.at(-1)?.id;
+  // The head only: a one-revision page (newest first, no older slide lists —
+  // platform 4989ced) instead of the whole history, which grows with every edit.
+  const list = await api(`/api/documents/${documentId}/revisions?limit=1`);
+  const head = typeof list.total === 'number' ? list.revisions?.[0]?.id : list.revisions?.at(-1)?.id;
   const slideId = opt('slide');
   const requestId = randomUUID();
   const start = await api('/api/deck/revise-run', { documentId, instruction, requestId, ...(head ? { baseRevisionId: head } : {}), ...(slideId ? { slideId } : {}) });
