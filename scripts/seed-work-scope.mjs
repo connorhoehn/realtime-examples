@@ -374,6 +374,13 @@ async function ensureFolders(gw, docsByKey, documents) {
     if (existing) return existing.id;
     if (DRY) { summary.foldersCreated.push(`${name} (dry run)`); return null; }
     const r = await folders(gw, 'createFolder', { requestId: `seed-work-scope:${ORG}:${parentFolderId ?? 'root'}:${name}`, name, parentFolderId });
+    // The id is derived from the requestId: `conflict` with `current` means the
+    // folder an earlier run made here has since moved (seed-documents-folders.mjs
+    // files Sprint planning › Archive under Research). Use it where it is now.
+    if (!r.ok && r.code === 'conflict' && r.current?.name === name) {
+      if (!view.folders.some((f) => f.id === r.current.id)) view.folders.push({ ...r.current, count: 0, directCount: 0 });
+      return r.current.id;
+    }
     if (!r.ok) throw new Error(`createFolder ${name}: ${r.code} ${r.message}`);
     view.folders.push({ ...r.folder, count: 0, directCount: 0 });
     summary.foldersCreated.push(name);

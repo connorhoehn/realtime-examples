@@ -152,7 +152,19 @@ async function main() {
     const existing = view.folders.find((f) => f.name === name && (f.parentFolderId ?? null) === parentFolderId);
     if (existing) { summary.reusedFolders.push(name); return existing.id; }
     if (DRY) { summary.createdFolders.push(`${name} (dry run)`); return `dry:${name}`; }
-    const r = await call(gw, 'createFolder', { requestId: `seed-documents-folders:${ORG}:${parentFolderId ?? 'root'}:${name}`, name, parentFolderId });
+    // The folder id is derived from the requestId, so if the folder an earlier
+    // run made here was since moved or renamed, the same requestId answers
+    // `conflict` with that folder as `current`. Reuse it when it still is this
+    // folder; otherwise make a new one under the next suffix (nothing moved back,
+    // nothing deleted).
+    let r;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const suffix = attempt === 0 ? '' : `:r${attempt}`;
+      r = await call(gw, 'createFolder', { requestId: `seed-documents-folders:${ORG}:${parentFolderId ?? 'root'}:${name}${suffix}`, name, parentFolderId });
+      if (r.ok || r.code !== 'conflict') break;
+      const cur = r.current;
+      if (cur && cur.name === name && (cur.parentFolderId ?? null) === parentFolderId) { r = { ok: true, folder: cur }; break; }
+    }
     if (!r.ok) throw new Error(`createFolder ${name}: ${r.code} ${r.message}`);
     summary.createdFolders.push(name);
     view.folders.push({ ...r.folder, count: 0, directCount: 0 });
