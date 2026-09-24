@@ -317,7 +317,7 @@ if TRANSCRIPTION_POD_REPLICAS != '0':
         resource_deps=['mq-message-queue'],
     )
 
-# --- Replica / relay switch (NFR #170) ---
+# --- Replica / relay switch (NFR #177) ---
 # Tilt re-applies the chart on every image build, so `kubectl scale` and
 # `kubectl set env` overrides are undone within ~15 s. Set these through Tilt
 # instead and every re-apply keeps them:

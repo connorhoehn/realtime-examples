@@ -71,7 +71,7 @@ backlog priorities.
 - **Tilt auto-detects shared-services mode.** When the shared
   `agent-hub-dynamodb-local` + `agent-hub-redis-local` containers are
   running, Tilt skips spinning up its own and uses them.
-- **2 replicas / relay off under Tilt (NFR #170):** `tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off`
+- **2 replicas / relay off under Tilt (NFR #177):** `tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off`
   (also `--platform-replicas=N`); a rebuild keeps it. Back to defaults
   (1 replica, relay on): `tilt args --port=11350 --clear` (a bare `--` opens an editor). Affects every agent —
   note the flip in the NFR doc and restore promptly. Never `kubectl scale`.
