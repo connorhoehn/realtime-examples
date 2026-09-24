@@ -33,6 +33,12 @@ Without `--title` the deck title is the source's title ("Call with Frank Davis &
 slide-1 title. If the fixture answers 400, seed:
 `node scripts/seed-active-now-scenario.mjs --no-chat` (the default seed also posts DM lines as seeded people).
 
+Re-measured 2026-09-24 (Loop 31) on the per-revision `presentation-revisions` storage (NFR #188): preview 10.0 s
+(the model), `--save` 0.18 s, `--revise` 6.4–6.5 s; nothing in the helper changed. In the app every view reads a
+deck's revisions through realtime-modules `usePresentationRevisions` (0.95.3): one cache per deck, and a revision
+written while a view is open is prepended with one `GET …/revisions/vN` (a reader saw it +1.1 s after the run
+ended). An instruction that says "the title slide subtitle" now checks the subtitle, not the deck title.
+
 Everything below is the route-level detail the script wraps — read it when a step fails or you need a route
 the script does not call.
 
