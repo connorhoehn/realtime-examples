@@ -47,7 +47,9 @@ step you need. Routes: `platform-api/src/routes/deck.ts`,
 Storage (platform `ebb24ef`, `2564f12`): only the head revision keeps its spec and slide list on the
 row; older ones are `specRef` / `slidesRef` blobs (`deck-spec-*.json`, `deck-slides-*.json`) that the
 read routes resolve — `GET …/revisions` returns every revision's `slides` as before. A save the row
-guard refuses answers 413; a `.pptx` over the durable copy's 350 KB (≈ 40 slides with long notes)
+guard refuses (row over **300 KB**, was 380 — logged as an error; a warning past 200 KB) answers 413; the
+legacy `revisionSlides` map is gone from every row it could be proven redundant on
+(`platform-api/scripts/backfill-revision-slides.ts`, dry run by default, Loop 26); a `.pptx` over the durable copy's 350 KB (≈ 40 slides with long notes)
 currently fails 500 — keep audit decks ≤ 32 slides.
 
 ## Counting slides (one rule, everywhere)
@@ -121,7 +123,10 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    verified, not the model's word** (platform `056153d`): the `check` step parses the countable parts of the
    instruction with a deterministic parser — "one word shorter", "10 words or fewer", "under 40 characters",
    "fewer bullets", "three bullets", "add / remove a bullet", "keep the title", "remove the notes", scoped to
-   the field, the slide or the deck — measures the proposal before and after, gives the model ONE more try
+   the field, the slide or the deck — and to the part the instruction NAMES: "shorten the title of slide 2"
+   (also "slide 2's title", "the title on the second slide") measures slide 2's title even in a deck-wide run
+   (`Measured: Title: 5 → 3 words`, run `b217a327`, platform `a6779bd`/`0ef3714`/`59f12c0`, NFR #145); a
+   slide-scoped run keeps its own slide; an instruction naming no part measures as before — measures the proposal before and after, gives the model ONE more try
    told the numbers (`retried:true`), and records `facts` ("Title: 3 → 2 words"). The summary is the model's
    claim with any sentence the numbers contradict dropped, then `Measured: Title: 3 → 2 words.` — a claim
    about length that the check did not measure never stands (the summary's own claim is measured too). Read
