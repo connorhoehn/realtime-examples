@@ -96,6 +96,14 @@ interface DocumentAttribution {
 
 /** The gateway-published revisions of a document, newest last. */
 const PUBLISHED_REVISION_HISTORY = 20;
+/** Documents whose newest gateway-published revision no run was credited with yet. */
+const UNCREDITED_REVISION_CAPACITY = 1_000;
+/**
+ * How long before a run's registration a revision it later declares may have
+ * been saved: the trigger reply (and so `register`) can land after the first
+ * step already wrote through the collaboration channel.
+ */
+const LATE_CREDIT_SLACK_MS = 30_000;
 
 function stringList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((item): item is string => text(item)) : [];
@@ -105,6 +113,13 @@ export class GatewayWorkGraphSourceHooks {
   private readonly now: () => Date;
   /** Revisions this gateway has actually published, per document. */
   private readonly publishedRevisions = new Map<string, string[]>();
+  /**
+   * NFR #161: the newest revision this replica published for a document with
+   * no run credited. A step writes its document BEFORE its completed event
+   * declares it, so the declaration usually arrives after the save; it then
+   * credits this revision (`creditDeclaredArtifacts`).
+   */
+  private readonly uncreditedRevisions = new Map<string, DocumentAttribution>();
 
   readonly pipelineRuns: GatewayPipelineRunLedger;
 
@@ -278,6 +293,59 @@ export class GatewayWorkGraphSourceHooks {
     }
     await this.publish(mapped.event as AuthenticatedWorkEvent, 'document-revision', attribution.documentId);
     this.rememberRevision(attribution.documentId, attribution.revisionId);
+    this.uncreditedRevisions.delete(attribution.documentId);
+    if (!text(producedByRunId)) {
+      this.uncreditedRevisions.set(attribution.documentId, { ...attribution, producedByRunId: undefined });
+      if (this.uncreditedRevisions.size > UNCREDITED_REVISION_CAPACITY) {
+        this.uncreditedRevisions.delete(this.uncreditedRevisions.keys().next().value as string);
+      }
+    }
+  }
+
+  /**
+   * NFR #161: a run declared these documents (the `artifactIds` platform-api
+   * stamps on `pipeline:step:completed` / `pipeline:run:completed`). A revision
+   * this replica already published for one of them, saved while the run was
+   * open and credited to no run, is republished once with `producedByRunId` —
+   * same document and revision (the change node is keyed by both), its own
+   * idempotency key. Only a run some replica registered from an authenticated
+   * trigger is credited, as for a revision saved after the declaration.
+   * Returns how many revisions were credited.
+   */
+  async creditDeclaredArtifacts(runId: string, artifactIds: readonly string[]): Promise<number> {
+    const pending = artifactIds.filter((artifactId) => this.uncreditedRevisions.has(artifactId));
+    if (pending.length === 0) return 0;
+    const run = await this.pipelineRuns.resolve(runId);
+    if (!run) return 0;
+    let credited = 0;
+    for (const documentId of pending) {
+      const attribution = this.uncreditedRevisions.get(documentId);
+      if (!attribution) continue;
+      const savedAt = Date.parse(attribution.occurredAt);
+      if (!Number.isFinite(savedAt) || savedAt < run.startedAt - LATE_CREDIT_SLACK_MS) continue;
+      this.uncreditedRevisions.delete(documentId);
+      const mapped = mapDocument({
+        kind: 'revision-saved',
+        documentId,
+        revisionId: attribution.revisionId,
+        sequence: `${attribution.sourceSequence}:produced-by:${runId}`,
+        occurredAt: attribution.occurredAt,
+        attributedSubject: attribution.identity.sourceSubject,
+        attributedActorId: attribution.identity.actorId,
+        producedByRunId: runId,
+      }, this.context(attribution.identity));
+      if (!mapped.supported) {
+        this.fail({ transition: 'document-revision', reason: mapped.reason, resourceId: documentId });
+        continue;
+      }
+      try {
+        await this.publish(mapped.event as AuthenticatedWorkEvent, 'document-revision', documentId);
+        credited += 1;
+      } catch {
+        // The bounded publisher recorded the failure.
+      }
+    }
+    return credited;
   }
 
   async onDocumentDeleted(input: { documentId: string; clientId: string; occurredAt?: string }): Promise<void> {
@@ -423,11 +491,17 @@ export class GatewayWorkGraphSourceHooks {
     const original = pipelineService.emitEvent.bind(pipelineService);
     pipelineService.emitEvent = async (channel: string, eventType: string, payload: any, envelope?: unknown, ...rest: unknown[]): Promise<unknown> => {
       const result = await original(channel, eventType, payload, envelope, ...rest);
-      if (channel !== 'pipeline:all' || !eventType.startsWith('pipeline.run.')) return result;
+      if (channel !== 'pipeline:all') return result;
+      if (!eventType.startsWith('pipeline.run.') && eventType !== 'pipeline.step.completed') return result;
       const runId = payload?.runId;
       if (!text(runId)) return result;
+      // NFR #161: platform-api stamps the documents a step declared on its
+      // completed event, and all of the run's on the run's completed event.
       const artifactIds = stringList(payload?.artifactIds);
-      if (artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
+      if (artifactIds.length > 0) {
+        this.pipelineRuns.declareArtifacts(runId, artifactIds);
+        void this.creditDeclaredArtifacts(runId, artifactIds).catch(() => {});
+      }
       // NFR #14: can this replica attribute the run it heard end? Off the emit path.
       if (/^pipeline\.run\.(completed|failed|cancelled)$/.test(eventType)) {
         void this.pipelineRuns.observeRunEvent(runId).catch(() => {});
