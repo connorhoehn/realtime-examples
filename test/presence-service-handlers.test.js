@@ -33,6 +33,9 @@ class MockRouter {
         this.unsubscribed = [];
         this.channelSent  = [];
     }
+    // NFR #153: the reader is an admin on these rosters; `get {targetClientId}`
+    // answers only through a channel the caller is subscribed to.
+    getClientData() { return { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:room-a', 'presence:room-shared'] }; }
     sendToClient(clientId, msg) { this.sent.push({ clientId, message: msg }); }
     async sendToChannel(ch, msg, excludeClientId) { this.channelSent.push({ channel: ch, message: msg }); }
     async subscribeToChannel(clientId, ch) { this.subscribed.push({ clientId, channel: ch }); }
@@ -171,7 +174,7 @@ describe('PresenceService — handleGetPresence: happy path', () => {
     test('returns presence for a known targetClientId', async () => {
         const { svc, router } = makeService();
         track(svc);
-        await svc.handleSetPresence('c-2', { status: 'online' });
+        await svc.handleSetPresence('c-2', { status: 'online', channels: ['room-shared'] });
         router.sent = [];
 
         await svc.handleGetPresence('c-1', { targetClientId: 'c-2' });

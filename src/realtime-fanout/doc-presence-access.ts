@@ -111,18 +111,27 @@ export function getDocumentPresenceAccess(): DocumentPresenceAccess | null {
   return active;
 }
 
-/** Raw `subscribe` to `presence:doc:<id>`: only after this replica allowed it. Null when not refused. */
+/** NFR #149: `doc-comments:<id>` carries comment bodies (`document-events`). */
+export const DOC_COMMENTS_PREFIX = 'doc-comments:';
+
+/** The document a read-gated raw channel names: `presence:doc:<id>` or `doc-comments:<id>`; null when the channel is not one. */
+function gatedDocumentChannel(channel: string): { documentId: string | null } | null {
+  if (channel.startsWith(`presence:${DOC_PRESENCE_PREFIX}`)) return { documentId: documentOfPresenceChannel(channel) };
+  if (channel.startsWith(DOC_COMMENTS_PREFIX)) return { documentId: documentOfPresenceChannel(`${DOC_PRESENCE_PREFIX}${channel.slice(DOC_COMMENTS_PREFIX.length)}`) };
+  return null;
+}
+
+/** Raw `subscribe` to `presence:doc:<id>` or `doc-comments:<id>`: only after this replica allowed it. Null when not refused. */
 export function documentPresenceChannelDenial(ctx: Ctx, channel: string): string | null {
-  if (!active || !channel.startsWith(`presence:${DOC_PRESENCE_PREFIX}`)) return null;
-  const documentId = documentOfPresenceChannel(channel);
-  if (!documentId) return 'not a document presence channel';
-  return active.allowedSync(ctx, documentId) ? null : 'a document presence channel is for readers of the document; subscribe through the presence service';
+  const gated = active ? gatedDocumentChannel(channel) : null;
+  if (!active || !gated) return null;
+  if (!gated.documentId) return 'not a document channel';
+  return active.allowedSync(ctx, gated.documentId) ? null : 'a document channel is for readers of the document; subscribe through the presence or document-events service';
 }
 
 /** Session restore: decide first so the synchronous check sees the answer. */
 export async function preauthorizeDocumentPresenceChannel(ctx: Ctx, channel: string): Promise<void> {
-  if (!active || !channel.startsWith(`presence:${DOC_PRESENCE_PREFIX}`)) return;
-  const documentId = documentOfPresenceChannel(channel);
-  if (!documentId) return;
-  try { await active.authorize(ctx, documentId); } catch { /* the sync check refuses */ }
+  const gated = active ? gatedDocumentChannel(channel) : null;
+  if (!active || !gated?.documentId) return;
+  try { await active.authorize(ctx, gated.documentId); } catch { /* the sync check refuses */ }
 }

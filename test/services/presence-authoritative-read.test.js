@@ -29,6 +29,9 @@ class MockMessageRouter {
     }
     async subscribeToChannel() {}
     async unsubscribeFromChannel() {}
+    // NFR #153: the reader is an admin on these rosters; `get {targetClientId}`
+    // answers only through a channel the caller is subscribed to.
+    getClientData() { return { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:general', 'presence:room-42', 'presence:x'] }; }
     sendToClient(clientId, message) {
         this.sentMessages.push({ clientId, message });
     }

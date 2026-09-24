@@ -149,7 +149,7 @@ async function restoreSubscriptions(
                 try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
                 await preauthorizePipelineChannel(ctx, channel);
             }
-            if (channel.startsWith('presence:doc:')) {
+            if (channel.startsWith('presence:doc:') || channel.startsWith('doc-comments:')) {
                 let ctx: any = null;
                 try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
                 await preauthorizeDocumentPresenceChannel(ctx, channel);

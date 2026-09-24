@@ -48,6 +48,7 @@
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realtime-modules/presence') as any;
 import { enforceChannelPermission } from './authz-interceptor';
+import { checkChannelPermission } from '../middleware/authz-middleware';
 import { documentOfPresenceChannel, getDocumentPresenceAccess } from './doc-presence-access';
 import { PRESENCE_OWNER_FAILED_EVENT, PRESENCE_OWNER_RESTORED_EVENT } from '../cluster/presence-registry-sync';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
@@ -605,11 +606,57 @@ class PresenceService extends LibraryPresenceService {
         return this._mergedChannelPresence(channel);
     }
 
+    /**
+     * NFR #153: `get {targetClientId}` used to return the target's whole entry
+     * (every channel it is on, and metadata such as `deckSlide`) to anyone.
+     * Now the caller gets the entry only through a channel both of them are on
+     * (the caller announced itself there or subscribed to its roster), that
+     * passes the channel rule and — for `doc:<id>` — `document:read`; the reply
+     * names that one channel. Your own entry is always yours. Anything else,
+     * a missing target included, is `AUTHZ_CHANNEL_DENIED`.
+     */
+    async _answerTargetPresence(clientId: string, targetClientId: string, hint?: string): Promise<void> {
+        let entry: any = null;
+        if (this.presenceRegistry && this.authoritativeReads) entry = this._readClientPresenceFromRegistry(targetClientId);
+        if (!entry) entry = this.clientPresence.get(targetClientId);
+        const reply = (data: any, channel?: string) => this.messageRouter.sendToClient(clientId, {
+            type: 'presence', action: 'presence', ...(channel ? { channel } : {}), data, timestamp: new Date().toISOString(),
+        });
+        if (entry && targetClientId === clientId) { reply(entry); return; }
+        let clientData: any = null;
+        try { clientData = this.messageRouter?.getClientData?.(clientId) ?? null; } catch { clientData = null; }
+        const ctx = clientData?.userContext ?? null;
+        const mine = new Set<string>(this.clientChannels?.get?.(clientId) ?? []);
+        for (const c of (clientData?.channels ?? []) as string[]) {
+            if (typeof c === 'string' && c.startsWith('presence:')) mine.add(c.slice('presence:'.length));
+        }
+        const theirs: string[] = Array.isArray(entry?.channels) ? entry.channels : [];
+        for (const channel of theirs) {
+            if (typeof channel !== 'string' || (hint && channel !== hint) || !mine.has(channel) || !ctx) continue;
+            try { checkChannelPermission(ctx, channel, null, null); } catch { continue; }
+            if (channel.startsWith('doc:')) {
+                const access = getDocumentPresenceAccess();
+                const documentId = documentOfPresenceChannel(channel);
+                if (access && !(documentId && await access.authorize(ctx, documentId))) continue;
+            }
+            reply({ ...entry, channels: [channel] }, channel);
+            return;
+        }
+        if (this.metricsCollector) this.metricsCollector.recordMetric?.('AuthorizationDenials', 1);
+        this.logger.warn('Authorization denied - presence of another client', { userId: ctx?.userId, targetClientId, reason: 'no_shared_channel' });
+        const errorResponse = createErrorResponse(ErrorCodes.AUTHZ_CHANNEL_DENIED, 'No shared channel with this client', { service: 'presence', clientId });
+        this.messageRouter?.sendToClient?.(clientId, { type: 'error', service: 'presence', ...errorResponse, targetClientId });
+    }
+
     async handleGetPresence(
         clientId: string,
         { targetClientId, channel }: { targetClientId?: string; channel?: string },
     ): Promise<void> {
         recordPresenceAction('getPresence');
+        // NFR #153: a client's entry is answered only through a channel the
+        // caller shares with it and may read.
+        if (targetClientId) return this._answerTargetPresence(clientId, targetClientId, channel);
+        if (channel && !enforceChannelPermission(this, clientId, channel)) return;
         if (channel && await this._refuseUnreadableDocument(clientId, channel)) return;
         // Registry is the primary read source only when authoritativeReads is
         // enabled AND a registry is wired.  Flag-OFF (or no registry) delegates

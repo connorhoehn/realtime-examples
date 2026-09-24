@@ -139,3 +139,75 @@ describe('PresenceService on doc:<id>', () => {
         expect(denials('c-stranger')).toHaveLength(2);
     });
 });
+
+describe('presence get {targetClientId} (NFR #153)', () => {
+    let svc: any;
+    let router: MockRouter;
+    beforeEach(() => {
+        users['c-other'] = { userId: 'bob', orgId: 'default', channels: ['doc:d1'] };
+        setDocumentPresenceAccess(new DocumentPresenceAccess(platformReading(['alice', 'bob'])));
+        router = new MockRouter();
+        svc = new PresenceService(router, null, logger, null, {});
+    });
+    afterEach(async () => {
+        delete users['c-other'];
+        setDocumentPresenceAccess(null);
+        await svc.shutdown();
+    });
+    const answers = (clientId: string) => router.sent.filter((s) => s.clientId === clientId && s.message.action === 'presence');
+    const denials = (clientId: string) => router.sent.filter((s) => s.clientId === clientId && s.message.error?.code === 'AUTHZ_CHANNEL_DENIED');
+
+    test('a stranger sharing no channel is refused, a missing target too', async () => {
+        await svc.handleSetPresence('c-reader', { status: 'online', metadata: { deckSlide: 4 }, channels: ['doc:d1', 'room:x'] });
+        await svc.handleGetPresence('c-stranger', { targetClientId: 'c-reader' });
+        await svc.handleGetPresence('c-stranger', { targetClientId: 'c-nobody' });
+        expect(answers('c-stranger')).toHaveLength(0);
+        expect(denials('c-stranger')).toHaveLength(2);
+    });
+
+    test('sharing a document channel is not enough without document:read', async () => {
+        await svc.handleSetPresence('c-reader', { status: 'online', metadata: { deckSlide: 4 }, channels: ['doc:d1'] });
+        svc.clientChannels.set('c-stranger', new Set(['doc:d1'])); // e.g. set before the guard existed
+        await svc.handleGetPresence('c-stranger', { targetClientId: 'c-reader' });
+        expect(answers('c-stranger')).toHaveLength(0);
+    });
+
+    test('a peer on a shared readable channel gets only that channel; you always get your own entry', async () => {
+        await svc.handleSetPresence('c-reader', { status: 'online', metadata: { deckSlide: 4 }, channels: ['room:x', 'doc:d1'] });
+        await svc.handleSetPresence('c-other', { status: 'online', metadata: {}, channels: ['doc:d1'] });
+        await svc.handleGetPresence('c-other', { targetClientId: 'c-reader' });
+        const [answer] = answers('c-other');
+        expect(answer.message.channel).toBe('doc:d1');
+        expect(answer.message.data.channels).toEqual(['doc:d1']);
+        await svc.handleGetPresence('c-reader', { targetClientId: 'c-reader' });
+        expect(answers('c-reader')[0].message.data.channels).toEqual(['room:x', 'doc:d1']);
+    });
+});
+
+describe('document-events subscribe (NFR #149)', () => {
+    const { guardDocumentEvents } = require('../src/realtime-fanout/document-events-access');
+    afterEach(() => setDocumentPresenceAccess(null));
+
+    test('a reader joins; a stranger is refused with AUTHZ_CHANNEL_DENIED naming doc-comments:<id>', async () => {
+        setDocumentPresenceAccess(new DocumentPresenceAccess(platformReading(['alice'])));
+        const router = new MockRouter();
+        const dispatched = jest.fn(async () => {});
+        const svc = guardDocumentEvents({ messageRouter: router, handleAction: dispatched }, logger);
+        await svc.handleAction('c-reader', 'subscribe', { documentId: 'd1' });
+        await svc.handleAction('c-stranger', 'subscribe', { documentId: 'd1' });
+        await svc.handleAction('c-stranger', 'unsubscribe', { documentId: 'd1' });
+        expect(dispatched.mock.calls.map((c: any[]) => [c[0], c[1]])).toEqual([['c-reader', 'subscribe'], ['c-stranger', 'unsubscribe']]);
+        const denied = router.sent.filter((s) => s.clientId === 'c-stranger');
+        expect(denied).toHaveLength(1);
+        expect(denied[0].message).toMatchObject({ type: 'error', service: 'document-events', code: 'AUTHZ_CHANNEL_DENIED', channel: 'doc-comments:d1' });
+    });
+
+    test('raw doc-comments subscribe and restore need a decision made here first', async () => {
+        setDocumentPresenceAccess(new DocumentPresenceAccess(platformReading(['alice'])));
+        expect(documentPresenceChannelDenial({ userId: 'alice' }, 'doc-comments:d1')).not.toBeNull();
+        await preauthorizeDocumentPresenceChannel({ userId: 'alice' }, 'doc-comments:d1');
+        expect(documentPresenceChannelDenial({ userId: 'alice' }, 'doc-comments:d1')).toBeNull();
+        await preauthorizeDocumentPresenceChannel({ userId: 'mallory' }, 'doc-comments:d1');
+        expect(documentPresenceChannelDenial({ userId: 'mallory' }, 'doc-comments:d1')).not.toBeNull();
+    });
+});

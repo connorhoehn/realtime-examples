@@ -58,6 +58,7 @@
 import { enforceChannelPermission } from './authz-interceptor';
 import { isDocWorkChannel } from './doc-work-service';
 import { ErrorCodes } from '../utils/error-codes';
+import { DOC_COMMENTS_PREFIX, DOC_PRESENCE_PREFIX, documentOfPresenceChannel, getDocumentPresenceAccess } from './doc-presence-access';
 
 /** Narrow MessageRouter surface this service depends on. */
 export interface SubscribeMessageRouter {
@@ -163,6 +164,21 @@ export class SubscribeService {
         }
     }
 
+    /** True when refused (the authz frame has been sent). */
+    private async _refuseUnreadableDocument(clientId: string, channel: string): Promise<boolean> {
+        const access = getDocumentPresenceAccess();
+        if (!access) return false;
+        const raw = channel.startsWith(DOC_COMMENTS_PREFIX) ? channel.slice(DOC_COMMENTS_PREFIX.length)
+            : channel.startsWith(DOC_PRESENCE_PREFIX) ? channel.slice(DOC_PRESENCE_PREFIX.length) : null;
+        if (raw === null) return false;
+        const documentId = documentOfPresenceChannel(`${DOC_PRESENCE_PREFIX}${raw}`);
+        let ctx: any = null;
+        try { ctx = this.messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+        if (documentId && await access.authorize(ctx, documentId)) return false;
+        this.sendError(clientId, 'No permission for this document', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+        return true;
+    }
+
     private async handleSubscribe(clientId: string, channel: string): Promise<void> {
         // Layer 0 — `doc-work:*` / `doc-work-scope:*` need read access to the
         // document, which only the doc-work service checks; this path checks
@@ -173,6 +189,11 @@ export class SubscribeService {
                 'doc-work channels are subscribed through the doc-work service, which checks document access',
                 ErrorCodes.AUTHZ_CHANNEL_DENIED,
             );
+            return;
+        }
+        // Layer 0b — NFR #149: `doc:<id>` and `doc-comments:<id>` are for
+        // readers of the document (platform-api `document:read`, cached).
+        if (await this._refuseUnreadableDocument(clientId, channel)) {
             return;
         }
         // Layer 1 — interceptor authz (userContext + checkChannelPermission).

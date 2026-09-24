@@ -1,4 +1,5 @@
 import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
+import { guardDocumentEvents } from './realtime-fanout/document-events-access';
 import { DocumentPresenceAccess, documentOfPresenceChannel, getDocumentPresenceAccess, setDocumentPresenceAccess } from './realtime-fanout/doc-presence-access';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
@@ -1930,11 +1931,12 @@ class DistributedWebSocketServer {
         // Document events service — WS subscribe/unsubscribe surface.
         // Persistence stays gateway-side (frontend wizard, DDB repo,
         // validation, bulk-import).
-        const docEventsService = new DocumentEventsService({
+        // NFR #149: subscribe is decided by platform-api's `document:read` first.
+        const docEventsService = guardDocumentEvents(new DocumentEventsService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
-        });
+        }), this.logger, this.metricsCollector);
         this.services.set('document-events', docEventsService);
         this.logger.info('✅ Document events service initialized');
 
