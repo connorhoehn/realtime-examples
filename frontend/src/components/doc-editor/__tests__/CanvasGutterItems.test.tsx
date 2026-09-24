@@ -182,6 +182,7 @@ function render(
   comments: Record<string, CommentThread[]>,
   editor: Editor | null,
   ydoc: Y.Doc | null = null,
+  hoveredId: string | null = null,
 ) {
   return renderHook(() =>
     useCanvasGutterItems({
@@ -191,6 +192,7 @@ function render(
       fragmentKey: BODY,
       participants: PARTICIPANTS,
       focusedId: null,
+      hoveredId,
       onReply: () => {},
       onResolveThread: () => {},
       onUnresolveThread: () => {},
@@ -341,7 +343,7 @@ describe('useCanvasGutterItems — anchored threads', () => {
     // ...and the reader is TOLD, rather than left with a card that looks like
     // any other one but discusses prose that is not in the document.
     const { getByText } = renderDom(<>{item!.content}</>);
-    expect(getByText(/text this refers to was deleted/i)).toBeTruthy();
+    expect(getByText(/Original text was removed/)).toBeTruthy();
     expect(getByText(/ninety seconds/)).toBeTruthy();
   });
 
@@ -373,5 +375,32 @@ describe('useCanvasGutterItems — anchored threads', () => {
     // which would paint confident nonsense.
     expect(result.current.highlights).toHaveLength(0);
     expect(result.current.items[0]!.top).toBe(40);
+  });
+});
+
+// WS-J: every card says WHERE it was made, and hovering a card lights its range.
+describe('useCanvasGutterItems — where a comment was made', () => {
+  let cleanup = () => {};
+  afterEach(() => cleanup());
+
+  it('quotes the anchored text on the card and paints the hovered one active', () => {
+    const page = mountPage([{ id: '__unknown', top: 40 }]);
+    cleanup = page.cleanup;
+    const doc = makeDoc();
+    const { from, to } = plainOffsetsOf(doc.texts, 'ninety seconds');
+    const anchor = createAnchor(doc.ydoc, BODY, from, to);
+    const { result } = render({ __unknown: [thread('a', anchor)] }, page.editor, doc.ydoc, 'a');
+    expect(result.current.highlights[0]?.state).toBe('active');
+    const { getByTestId } = renderDom(<>{result.current.items[0]!.content}</>);
+    expect(getByTestId('comment-context').getAttribute('data-kind')).toBe('quote');
+    expect(getByTestId('comment-context').textContent).toContain('ninety seconds');
+  });
+
+  it('labels an anchorless, unsectioned root as on the whole document', () => {
+    const page = mountPage([]);
+    cleanup = page.cleanup;
+    const { result } = render({ __unknown: [thread('doc')] }, page.editor);
+    const { getByTestId } = renderDom(<>{result.current.items[0]!.content}</>);
+    expect(getByTestId('comment-context').textContent).toBe('On the whole document');
   });
 });

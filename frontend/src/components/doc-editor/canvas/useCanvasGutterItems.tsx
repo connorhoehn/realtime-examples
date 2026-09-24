@@ -42,8 +42,8 @@
 //              deleted. This IS a failure, and it is the one the reader has to
 //              be told about, because the thread now discusses prose that is
 //              not in the document. It is stacked with the unplaced ones and
-//              carries a banner naming what it used to be about — see
-//              `OrphanedThread`.
+//              carries a quote header naming what it used to be about — see
+//              `threadContext`.
 //
 // Nothing here ever positions a thread at 0 to mean "I don't know". A 0 reads
 // as a confident claim that the comment is about the first paragraph, which is
@@ -52,10 +52,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CommentThreadNode,
+  type CommentContext,
   type CommentGhostThread,
   type GutterItem,
 } from '@connorhoehn/ui-components/doc-editor';
-import { Banner } from '@connorhoehn/ui-components';
 import { useMentionUsers } from '@connorhoehn/ui-components/hooks';
 import {
   isCanvasAnchor,
@@ -68,6 +68,8 @@ import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import type { CommentThread, Participant } from '../../../types/document';
 import { viewDom } from './editorLifecycle';
+import { CommentReplyField } from './CommentReplyField';
+import { UNSECTIONED } from '../../../hooks/useDocumentComments';
 
 /**
  * The live editor from `onEditorReady`.
@@ -93,9 +95,28 @@ export interface UseCanvasGutterItemsOptions {
   fragmentKey: string;
   participants: readonly Participant[];
   focusedId: string | null;
+  /**
+   * The card under the pointer (WS-J). Its range is painted as strongly as the
+   * focused one, so the reader sees WHERE a comment points before clicking.
+   */
+  hoveredId?: string | null;
   onReply: (sectionId: string, text: string, parentCommentId?: string | null) => void;
   onResolveThread: (sectionId: string, commentId: string) => void;
   onUnresolveThread: (sectionId: string, commentId: string) => void;
+  /**
+   * WS-J lane B: hand a thread to the page's agent composer ("Ask agent", ⌥2,
+   * `/agent <what>` in the reply box). Absent: no agent can edit this page.
+   */
+  onAskAgent?: (ask: CommentAsk, instruction?: string) => void;
+}
+
+/** What "Ask agent" hands over — the thread as the composer shows it. */
+export interface CommentAsk {
+  commentId: string;
+  sectionId: string;
+  author: string;
+  text: string;
+  quote?: string;
 }
 
 export interface CanvasCommentView {
@@ -200,7 +221,7 @@ function measureAnchor(
   fragmentKey: string,
   anchor: CanvasAnchor,
   pageTop: number,
-): number | 'orphan' | null {
+): { top: number; text: string } | 'orphan' | null {
   // An anchor naming a different Y root belongs to another document's number
   // line. Mapping it here would paint confident nonsense, so it is reported as
   // an orphan — which is what it is, from this page's point of view.
@@ -217,12 +238,20 @@ function measureAnchor(
   }
   if (!range) return 'orphan';
 
-  const [first] = pmRangesFromPlain(editor.state.doc, range.from, range.to);
+  const ranges = pmRangesFromPlain(editor.state.doc, range.from, range.to);
+  const [first] = ranges;
   if (!first) return null;
 
   try {
     const coords = editor.view.coordsAtPos(first.from);
-    return Math.max(0, Math.round(coords.top - pageTop));
+    // The LIVE text for the card's quote, one piece per text run joined with a
+    // visible separator — a table row reads "Missing telemetry · Frank · …"
+    // rather than the cells run together.
+    const text = ranges
+      .map((r) => editor.state.doc.textBetween(r.from, r.to))
+      .filter(Boolean)
+      .join(' · ');
+    return { top: Math.max(0, Math.round(coords.top - pageTop)), text };
   } catch {
     return null;
   }
@@ -235,12 +264,15 @@ interface Measurement {
   anchored: Map<string, number>;
   /** thread ids whose anchor no longer resolves. */
   orphaned: Set<string>;
+  /** thread id -> the text its anchor covers NOW (the card's quote header). */
+  quotes: Map<string, string>;
 }
 
 const EMPTY_MEASUREMENT: Measurement = {
   headings: new Map(),
   anchored: new Map(),
   orphaned: new Set(),
+  quotes: new Map(),
 };
 
 function sameMeasurement(a: Measurement, b: Measurement): boolean {
@@ -250,34 +282,36 @@ function sameMeasurement(a: Measurement, b: Measurement): boolean {
   for (const [id, top] of a.anchored) if (b.anchored.get(id) !== top) return false;
   if (a.orphaned.size !== b.orphaned.size) return false;
   for (const id of a.orphaned) if (!b.orphaned.has(id)) return false;
+  if (a.quotes.size !== b.quotes.size) return false;
+  for (const [id, text] of a.quotes) if (b.quotes.get(id) !== text) return false;
   return true;
 }
 
 /**
- * An orphaned thread, with the failure stated rather than swallowed.
+ * WHERE a thread was made, for its card's quote header (WS-J).
  *
- * The alternative — rendering it as an ordinary unplaced card — leaves the
- * reader with a comment sitting at the bottom of the margin about a sentence
- * that is not in the document, and no way to tell that from a comment that
- * simply predates anchors. The banner says which one this is, and the stored
- * quote is what the comment was about, which is the only remaining evidence.
- *
- * `anchor.quote` deliberately, not a live re-read: there is nothing left to
- * read. Re-finding the text by fuzzy matching is exactly the confident wrong
- * answer this whole design refuses.
+ *   anchored   the text the anchor covers now (the stored snapshot until the
+ *              first measurement lands, so the header never flickers empty)
+ *   orphaned   "Original text was removed" over the stored snapshot — the only
+ *              remaining evidence; never a fuzzy re-find
+ *   document   a root with no anchor and no section: a document-wide comment
+ *   sectioned  no header; the card already sits beside its heading
  */
-function OrphanedThread({ quote, children }: { quote: string; children: React.ReactNode }) {
-  return (
-    <div className="flex flex-col gap-2">
-      {/* Stacked: the gutter is 280px wide, and an inline banner splits that
-          between the title and the quote — measured, the quote got 68px and
-          wrapped into a tower about six characters wide. */}
-      <Banner variant="warning" layout="stacked" title="The text this refers to was deleted">
-        {quote ? <span className="italic">“{quote}”</span> : 'No quoted text was recorded.'}
-      </Banner>
-      {children}
-    </div>
-  );
+function threadContext(
+  thread: CommentThread,
+  sectionId: string,
+  anchor: CanvasAnchor | null,
+  placement: Placement,
+  liveQuote: string | undefined,
+): CommentContext | null {
+  if (anchor) {
+    if (placement.kind === 'orphaned') return { kind: 'removed', text: anchor.quote || 'No quoted text was recorded.' };
+    const text = liveQuote ?? anchor.quote;
+    return text ? { kind: 'quote', text } : null;
+  }
+  if (thread.parentCommentId) return null;
+  if (sectionId === UNSECTIONED || !sectionId) return { kind: 'document' };
+  return null;
 }
 
 /**
@@ -291,9 +325,11 @@ export function useCanvasGutterItems({
   fragmentKey,
   participants,
   focusedId,
+  hoveredId = null,
   onReply,
   onResolveThread,
   onUnresolveThread,
+  onAskAgent,
 }: UseCanvasGutterItemsOptions): CanvasCommentView {
   const threads = useMemo(() => canvasThreads(comments), [comments]);
 
@@ -311,6 +347,7 @@ export function useCanvasGutterItems({
       headings: readHeadingOffsets(editor, page),
       anchored: new Map<string, number>(),
       orphaned: new Set<string>(),
+      quotes: new Map<string, string>(),
     };
 
     if (editor && ydoc && page) {
@@ -319,7 +356,12 @@ export function useCanvasGutterItems({
         if (!anchor) continue;
         const top = measureAnchor(editor, ydoc, fragmentKey, anchor, pageTop);
         if (top === 'orphan') next.orphaned.add(thread.id);
-        else if (top !== null) next.anchored.set(thread.id, top);
+        else if (top !== null) {
+          next.anchored.set(thread.id, top.top);
+          // The LIVE text, not the snapshot: an edit inside the range shows up
+          // in the card's quote the moment it lands.
+          if (top.text) next.quotes.set(thread.id, top.text);
+        }
       }
     }
 
@@ -388,6 +430,30 @@ export function useCanvasGutterItems({
     return out;
   }, [threads, measurement]);
 
+  // WS-J lane B: the card's "Ask agent" and its composer reply box (dictation,
+  // `/resolve`, `/agent`, `/assign`). `renderReply` reaches the nested replies
+  // too; `/resolve` from any of them resolves the thread.
+  const laneBActions = useCallback((thread: CommentThread, sectionId: string, quote: string | undefined) => {
+    const ask: CommentAsk = {
+      commentId: thread.id, sectionId, author: thread.displayName, text: thread.text,
+      ...(quote?.trim() ? { quote: quote.trim() } : {}),
+    };
+    return {
+      ...(onAskAgent ? { onAskAgent: () => onAskAgent(ask) } : {}),
+      renderReply: ({ submit, close }: { submit: (text: string) => void; close: () => void }) => (
+        <CommentReplyField
+          mentionUsers={mentionUsers}
+          submit={submit}
+          close={close}
+          {...(!thread.resolved ? { onResolve: () => onResolveThread(sectionId, thread.id) } : {})}
+          {...(onAskAgent ? { onAskAgent: (instruction: string) => onAskAgent(ask, instruction) } : {})}
+          onAssign={(user) => onReply(sectionId, `Assigned to @${user.displayName}`, thread.id)}
+          data-testid={`comment-reply-${thread.id}`}
+        />
+      ),
+    };
+  }, [mentionUsers, onAskAgent, onReply, onResolveThread]);
+
   const items = useMemo(() => {
     // The bottom of everything that HAS a position, so the unplaced and the
     // orphaned queue below them instead of colliding with the first paragraph.
@@ -408,14 +474,17 @@ export function useCanvasGutterItems({
     const out: GutterItem[] = [];
     for (const { thread, sectionId, anchor } of threads) {
       const placement = placements.get(thread.id) ?? { kind: 'unplaced' as const };
+      const context = threadContext(thread, sectionId, anchor, placement, measurement.quotes.get(thread.id));
       const card = (
         <CommentThreadNode
           comment={thread}
+          {...(context ? { context } : {})}
           depth={0}
           mentionUsers={mentionUsers}
           onReply={(parentId, text) => onReply(sectionId, text, parentId)}
           onResolveThread={(commentId) => onResolveThread(sectionId, commentId)}
           onUnresolveThread={(commentId) => onUnresolveThread(sectionId, commentId)}
+          {...laneBActions(thread, sectionId, context?.kind === 'quote' || context?.kind === 'removed' ? context.text : anchor?.quote)}
         />
       );
 
@@ -430,14 +499,13 @@ export function useCanvasGutterItems({
           ? placement.top
           : stackTop,
         active: focusedId === thread.id,
-        content:
-          placement.kind === 'orphaned'
-            ? <OrphanedThread quote={anchor?.quote ?? ''}>{card}</OrphanedThread>
-            : card,
+        // An orphan says so in its own quote header ("Original text was
+        // removed" over the stored snapshot) — see `threadContext`.
+        content: card,
       });
     }
     return out;
-  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread]);
+  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread, laneBActions]);
 
   const highlights = useMemo(() => {
     const out: CommentHighlightRef[] = [];
@@ -453,11 +521,11 @@ export function useCanvasGutterItems({
         // `active` outranks `resolved`: the mark the reader is looking at has
         // to be findable from across the page, and a resolved thread they
         // deliberately opened is still the one they are in.
-        state: focusedId === thread.id ? 'active' : thread.resolved ? 'resolved' : 'open',
+        state: focusedId === thread.id || hoveredId === thread.id ? 'active' : thread.resolved ? 'resolved' : 'open',
       });
     }
     return out;
-  }, [threads, placements, focusedId]);
+  }, [threads, placements, focusedId, hoveredId]);
 
   const ghosts = useMemo(() => {
     const out: CommentGhostThread[] = [];

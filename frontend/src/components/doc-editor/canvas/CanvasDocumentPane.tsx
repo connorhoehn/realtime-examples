@@ -29,7 +29,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
-import { isEditorLive } from './editorLifecycle';
+import { isEditorLive, viewDom } from './editorLifecycle';
 import {
   CanvasDocumentView,
   CommentGhostPopover,
@@ -348,6 +348,8 @@ export default function CanvasDocumentPane({
   }, []);
 
   const [focusedThreadId, setFocusedThreadId] = useState<string | null>(null);
+  // WS-J: the card under the pointer paints its range as strongly as a focused one.
+  const [hoveredThreadId, setHoveredThreadId] = useState<string | null>(null);
 
   const gutter = useGutterPreference();
 
@@ -362,6 +364,7 @@ export default function CanvasDocumentPane({
     fragmentKey: CANVAS_BODY_KEY,
     participants,
     focusedId: focusedThreadId,
+    hoveredId: hoveredThreadId,
     onReply: onAddComment,
     onResolveThread,
     onUnresolveThread,
@@ -385,6 +388,13 @@ export default function CanvasDocumentPane({
   const focusGutterItem = useCallback((id: string) => {
     setFocusedThreadId(id);
     suggestionGutter.focus(id);
+    // WS-J: clicking a card takes the page to the text it is about. `nearest`
+    // — a mark already on screen (the usual case, since the card sits beside
+    // it) does not move; one pushed off by a tall stack of cards comes back.
+    const mark = viewDom(editorRef.current)
+      ?.closest('.doc-page')
+      ?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(id)}"]`);
+    mark?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [suggestionGutter]);
 
   // ------------------------------------------------------------------------
@@ -1133,6 +1143,7 @@ export default function CanvasDocumentPane({
       gutterLead={gutterLead}
       showOutline={showOutline}
       onFocusGutterItem={focusGutterItem}
+      onHoverGutterItem={setHoveredThreadId}
       gutterVisible={gutter.visible}
       onToggleGutter={gutter.toggle}
       {...(uploadImage && editable ? { onInsertImage: handleInsertImage } : {})}

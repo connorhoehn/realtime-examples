@@ -37,6 +37,7 @@
 // Env: WS_URL (default ws://localhost:18080), WORK_GRAPH_ORG (default dev-org).
 
 import WebSocket from 'ws';
+import { createRequire } from 'node:module';
 import { pageSnapshotBase64 } from './seed/pageSnapshot.mjs';
 
 const WS = process.env.WS_URL || 'ws://localhost:18080';
@@ -121,6 +122,59 @@ async function listDocuments(gw) {
   const answer = gw.wait((f) => f.type === 'crdt' && f.action === 'documentList');
   gw.send({ service: 'crdt', action: 'listDocuments' });
   return (await answer).documents ?? [];
+}
+
+// WS-J: each seeded Release plan comment points at the text it is about, the
+// way a real one made from a selection does (a Y.js relative-position anchor +
+// the quoted text). Re-anchored in place through PATCH { anchor } as the
+// document's owner — nothing is deleted, and a comment that already carries an
+// anchor is left alone, so a re-run is a no-op.
+const ANCHOR_TARGETS = [
+  { text: 'Can we confirm the staging migration window before Thursday?', quote: 'Validate the migration in staging' },
+  { text: 'Rollback procedure needs an owner — I can take it if nobody has.', quote: 'Publish the rollback procedure' },
+  // The table row: from its first cell to the end of its last.
+  { text: 'Telemetry gap: the dashboard coverage check should land before launch.', quote: 'Missing telemetry', through: 'Compare dashboard coverage' },
+];
+
+async function anchorPlanComments(gw, documentId) {
+  // CJS build, required by FILE: the package's exports map does not list the
+  // canvas subpath. Y is required through the SAME (CJS) yjs it uses: an ESM
+  // import would be a second Yjs instance and its instanceof checks would read
+  // the body as empty.
+  const require = createRequire(import.meta.url);
+  const Y = require('yjs');
+  const { createAnchor, canvasPlainText } = require(new URL('../node_modules/@connorhoehn/realtime-modules/dist/adapters/tiptap/canvas/anchors.js', import.meta.url).pathname);
+  const auth = { Authorization: `Bearer ${token(OWNER)}` };
+  const listed = await fetch(`${API}/api/documents/${documentId}/comments?limit=200`, { headers: auth }).then((r) => (r.ok ? r.json() : { comments: [] }));
+  const byText = new Map((listed.comments ?? []).filter((c) => !c.parentCommentId).map((c) => [c.text, c]));
+  const channel = `doc:${documentId}`;
+  const snap = gw.wait((f) => f.type === 'crdt:snapshot' && f.channel === channel);
+  gw.send({ service: 'crdt', action: 'subscribe', channel });
+  const frame = await snap;
+  gw.send({ service: 'crdt', action: 'unsubscribe', channel });
+  const doc = new Y.Doc();
+  Y.applyUpdate(doc, Buffer.from(frame.snapshot, 'base64'));
+  const plain = canvasPlainText(doc, 'body');
+  const out = [];
+  for (const target of ANCHOR_TARGETS) {
+    const comment = byText.get(target.text);
+    if (!comment) { out.push(`missing comment: ${target.text.slice(0, 30)}…`); continue; }
+    if (comment.anchor) { out.push(`already anchored: ${comment.anchor.quote}`); continue; }
+    const from = plain.indexOf(target.quote);
+    const end = target.through ? plain.indexOf(target.through, from) : from;
+    if (from < 0 || end < 0) { out.push(`text not found: ${target.quote}`); continue; }
+    const to = end + (target.through ?? target.quote).length;
+    const anchor = createAnchor(doc, 'body', from, to);
+    // A cross-cell snapshot runs the cells together; store it the way the card
+    // shows the live text (one piece per cell, " · " between).
+    if (target.through) anchor.quote = plain.slice(from, to).replace(target.quote, `${target.quote} · `).replace(target.through, ` · ${target.through}`).replace(/ · {1,2}· /g, ' · ').trim();
+    if (DRY) { out.push(`would anchor → ${anchor.quote}`); continue; }
+    const r = await fetch(`${API}/api/documents/${documentId}/comments/${comment.id ?? comment.commentId}`, {
+      method: 'PATCH', headers: { ...auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ anchor }),
+    });
+    out.push(`${r.ok ? 'anchored' : `refused ${r.status}`} → ${anchor.quote}`);
+  }
+  return out;
 }
 
 async function main() {
@@ -271,6 +325,7 @@ async function main() {
       });
       summary.comments.push(`${r.ok ? 'posted' : `refused ${r.status}`} (${author}): ${text.slice(0, 30)}…`);
     }
+    summary.anchors = await anchorPlanComments(gw, plan.id);
   }
 
   view = await call(gw, 'list', { requestId: `seed-folders-list-after-${Date.now()}` });
