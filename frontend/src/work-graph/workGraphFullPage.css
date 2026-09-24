@@ -33,9 +33,13 @@
    window, the accessible list open under it) — the ripple grid has to have
    a box worth drawing. `work-activity-canvas` is the library's test id; the
    old `work-graph-canvas` selector matched nothing, which is how the canvas
-   fell to 160 px in the first place. */
+   fell to 160 px in the first place. The window's height less the ~340 px
+   of app bar, panel header and timeline above it (was 38vh, capped at 420 px):
+   at 1640×960 the canvas was a 365 px strip and two efforts of a real day
+   only fit at ~0.4 zoom (Loop 26); this fills the first screen down to its
+   controls, and the sharing controls follow below the fold. */
 .work-graph-page-view [data-testid='work-activity-canvas'] {
-  min-height: clamp(280px, 38vh, 420px);
+  min-height: clamp(280px, calc(100vh - 340px), 640px);
 }
 
 .work-graph-page-content [data-testid='work-graph-owner-controls'] {
