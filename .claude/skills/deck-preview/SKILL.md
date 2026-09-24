@@ -11,6 +11,7 @@ description: Turn mock project or transcript data (the seeded Release plan docum
 node scripts/deck-preview.mjs                                    # today's Release plan → draft → preview (writes nothing)
 node scripts/deck-preview.mjs --from recording                   # today's planning call instead
 node scripts/deck-preview.mjs --from doc --save audit-<name>     # …and save it as an editable presentation (v1)
+node scripts/deck-preview.mjs --from doc --save audit-<name> --channel general   # …filed in #general, so its members (e.g. ?as=connor) can read it
 node scripts/deck-preview.mjs --deck <documentId> --revise "Remove one bullet" --slide <slideId>   # a deck-revise run, followed to the end
 ```
 
