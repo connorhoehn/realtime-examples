@@ -9,7 +9,8 @@
 // `audit-rollup-probe` over platform HTTP, and reports per socket:
 //   * raw arrival order (by the platform's `payload.runSeq`), duplicates;
 //   * the order after the frontend's RunEventSequencer (with --sequencer <ts>);
-//   * latency of run.started / step.* / run.completed (receive − emittedAt;
+//   * latency of run.started / step.* / run.completed (receive − emittedAt, or
+//     delivery − emittedAt after the sequencer;
 //     the VM clock may be skewed — compare modes, not absolutes).
 //
 //   WS_A=ws://localhost:28081 WS_B=ws://localhost:28082 \
@@ -86,7 +87,7 @@ async function main() {
       const ids = mine.map(({ f }) => f.eventId).filter(Boolean);
       dups += ids.length - new Set(ids).size;
       missingSeq += mine.filter(({ f }) => typeof f.payload?.runSeq !== 'number').length;
-      for (const { at, f } of mine) if (typeof f.emittedAt === 'number') lat[kindOf(f.eventType)].push(at - f.emittedAt);
+      if (!Seq) for (const { at, f } of mine) if (typeof f.emittedAt === 'number') lat[kindOf(f.eventType)].push(at - f.emittedAt);
       const raw = mine.map(({ f }) => f.payload?.runSeq);
       // A number never heard: the frame did not reach this socket at all.
       const numbered = c.frames.map(({ f }) => f).filter((f) => f.payload?.runId === runId && typeof f.payload?.runSeq === 'number');
@@ -97,7 +98,18 @@ async function main() {
       const rawInOrder = raw.every((n, i) => i === 0 || n > raw[i - 1]);
       if (!rawInOrder) rawOut += 1;
       let seen = mine.map(({ f }) => f);
-      if (Seq) { const out = []; const s = new Seq({ deliver: (x) => out.push(x), gapMs: 400 }); for (const x of seen) s.push(x); s.flushAll(); seen = out; }
+      if (Seq) {
+        // Replay at arrival times: a frame is delivered when the push that
+        // releases it happens (a gap timeout would add gapMs; counted apart).
+        const out = []; let now = 0;
+        const s = new Seq({ deliver: (x) => out.push({ x, at: now }), gapMs: 400 });
+        // Every frame of the run goes through, as in the browser, not only the counted kinds.
+        for (const { at, f } of c.frames.filter(({ f }) => f.payload?.runId === runId)) { now = at; s.push(f); }
+        now += 400; s.flushAll();
+        const counted = out.filter(({ x }) => kindOf(x.eventType));
+        for (const { x, at } of counted) if (typeof x.emittedAt === 'number') lat[kindOf(x.eventType)].push(at - x.emittedAt);
+        seen = counted.map(({ x }) => x);
+      }
       const kinds = seen.map((f) => kindOf(f.eventType));
       const ok = kinds[0] === 'started' && kinds.at(-1) === 'terminal' && kinds.filter((k) => k === 'started').length === 1 && kinds.filter((k) => k === 'terminal').length === 1
         && seen.every((f, i) => i === 0 || f.payload.runSeq > seen[i - 1].payload.runSeq);
