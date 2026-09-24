@@ -50,6 +50,7 @@ const { PresenceService: LibraryPresenceService } = require('@connorhoehn/realti
 import { enforceChannelPermission } from './authz-interceptor';
 import { checkChannelPermission } from '../middleware/authz-middleware';
 import { documentOfPresenceChannel, getDocumentPresenceAccess } from './doc-presence-access';
+import { getWorkNodePresenceAccess, workNodeRuleOf } from './work-node-presence-access';
 import { PRESENCE_OWNER_FAILED_EVENT, PRESENCE_OWNER_RESTORED_EVENT } from '../cluster/presence-registry-sync';
 import { ErrorCodes, createErrorResponse } from '../utils/error-codes';
 import {
@@ -436,6 +437,7 @@ class PresenceService extends LibraryPresenceService {
      * client has been sent `AUTHZ_CHANNEL_DENIED` naming the channel.
      */
     async _refuseUnreadableDocument(clientId: string, channel: string): Promise<boolean> {
+        if (workNodeRuleOf(channel) !== undefined) return this._refuseUnseenWorkNode(clientId, channel);
         const access = getDocumentPresenceAccess();
         const documentId = access ? documentOfPresenceChannel(channel) : null;
         if (!access || !documentId || !channel.startsWith('doc:')) return false;
@@ -445,6 +447,25 @@ class PresenceService extends LibraryPresenceService {
         if (this.metricsCollector) this.metricsCollector.recordMetric?.('AuthorizationDenials', 1);
         this.logger.warn('Authorization denied - document presence channel', { userId: ctx?.userId, channel, reason: 'document_read' });
         const errorResponse = createErrorResponse(ErrorCodes.AUTHZ_CHANNEL_DENIED, 'No permission for this document', { service: 'presence', clientId });
+        this.messageRouter?.sendToClient?.(clientId, { type: 'error', service: 'presence', ...errorResponse, channel });
+        return true;
+    }
+
+    /**
+     * NFR #153 (presence half): a work-graph node's roster (`wgnode:<node>:…`,
+     * and the agent-loop lab's `loop:<runId>`) is for people who may see the
+     * node — decided by the rule the channel names (work-node-presence-access).
+     * True when refused; the client got `AUTHZ_CHANNEL_DENIED` naming the
+     * channel. Without the access wired the channel is refused, never open.
+     */
+    async _refuseUnseenWorkNode(clientId: string, channel: string): Promise<boolean> {
+        let ctx: any = null;
+        try { ctx = this.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+        const access = getWorkNodePresenceAccess();
+        if (access && await access.authorize(ctx, channel, clientId)) return false;
+        if (this.metricsCollector) this.metricsCollector.recordMetric?.('AuthorizationDenials', 1);
+        this.logger.warn('Authorization denied - work node presence channel', { userId: ctx?.userId, channel, reason: 'work_node' });
+        const errorResponse = createErrorResponse(ErrorCodes.AUTHZ_CHANNEL_DENIED, 'No permission for this node', { service: 'presence', clientId });
         this.messageRouter?.sendToClient?.(clientId, { type: 'error', service: 'presence', ...errorResponse, channel });
         return true;
     }
@@ -494,7 +515,7 @@ class PresenceService extends LibraryPresenceService {
                 // dropped (the other channels in the frame still apply).
                 const channels: string[] = [];
                 for (const channel of requested) {
-                    if (typeof channel === 'string' && channel.startsWith('doc:') && await this._refuseUnreadableDocument(clientId, channel)) continue;
+                    if (typeof channel === 'string' && (channel.startsWith('doc:') || workNodeRuleOf(channel) !== undefined) && await this._refuseUnreadableDocument(clientId, channel)) continue;
                     channels.push(channel);
                 }
 
@@ -638,6 +659,10 @@ class PresenceService extends LibraryPresenceService {
                 const access = getDocumentPresenceAccess();
                 const documentId = documentOfPresenceChannel(channel);
                 if (access && !(documentId && await access.authorize(ctx, documentId))) continue;
+            }
+            if (workNodeRuleOf(channel) !== undefined) {
+                const access = getWorkNodePresenceAccess();
+                if (!access || !(await access.authorize(ctx, channel, clientId))) continue;
             }
             reply({ ...entry, channels: [channel] }, channel);
             return;

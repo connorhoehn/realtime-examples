@@ -692,6 +692,16 @@ export class WorkGraphSubscriptionService {
     }
   }
 
+  /**
+   * NFR #153: this socket holds an open, authorized stream of `personId`'s
+   * activity — the exact rule a node on that graph is shown under, used to
+   * decide the node's presence channel without another platform call.
+   */
+  grantsPerson(clientId: string, personId: string): boolean {
+    const state = this.activeByClient.get(clientId);
+    return !!state && state.phase !== 'closed' && state.query.personId === personId;
+  }
+
   async unsubscribe(clientId: string, generation: string): Promise<void> {
     if (this.awaitingByClient.get(clientId)?.generation === generation) this.awaitingByClient.delete(clientId);
     const state = this.activeByClient.get(clientId);

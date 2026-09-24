@@ -4,6 +4,7 @@ import { ErrorCodes } from '../utils/error-codes';
 import { pipelineChannelDenial } from '../pipeline-bridge/pipeline-scope';
 import { scopedPipelineChannelDenial } from '../pipeline-bridge/run-access';
 import { documentPresenceChannelDenial } from '../realtime-fanout/doc-presence-access';
+import { workNodePresenceChannelDenial } from '../realtime-fanout/work-node-presence-access';
 
 /**
  * Custom error class for authorization failures
@@ -143,7 +144,8 @@ function checkChannelPermission(
 
     // NFR #7: a document's presence roster (`presence:doc:<id>`) is for readers
     // of the document; a raw subscribe or restore needs this replica's decision.
-    const presenceDenial = documentPresenceChannelDenial(userContext, channelId);
+    // NFR #153: a work-graph node's roster likewise (`presence:wgnode:…`, `presence:loop:…`).
+    const presenceDenial = documentPresenceChannelDenial(userContext, channelId) ?? workNodePresenceChannelDenial(userContext, channelId);
     if (presenceDenial) {
         if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
         if (logger) logger.warn('Authorization denied - document presence channel', { userId: userContext.userId, channelId, reason: 'document_read' });

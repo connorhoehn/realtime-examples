@@ -49,6 +49,7 @@ import { WorkGraphView } from './WorkGraphView';
 import { OwnerWorkGraphControls } from './OwnerWorkGraphControls';
 import { workGraphCacheIdentity } from './cacheIdentity';
 import { devIdentityParam } from '../utils/devIdentityLink';
+import { WorkNodeViewers, useWorkNodePresenceChannel } from './WorkNodeViewers';
 
 function scopeKey(personId: string, day: string, timezone: string): string {
   return `${personId}\u0000${day}\u0000${timezone}`;
@@ -550,6 +551,12 @@ function WorkGraphPanelBody({
     owner: computeOwner,
     onOpenLab: openLab,
   });
+  // NFR #153: who else has this node open, on a channel its own rule guards.
+  const nodePresenceChannel = useWorkNodePresenceChannel({
+    api: graphApi,
+    node: selectedNode,
+    personId: parsed.personId,
+  });
 
   /**
    * SOURCES USED, said the way the Documents explorer says it.
@@ -645,6 +652,7 @@ function WorkGraphPanelBody({
       // refused exchange as an unhandled rejection and a dead button.
       onOpen={(selection) => openRef.current?.(selection)}
       onReference={reference}
+      headerAccessory={<WorkNodeViewers channel={nodePresenceChannel} />}
       className={paneAsColumn
         ? 'w-[340px] shrink-0 border-l border-border'
         : 'absolute inset-y-0 right-0 z-10 w-[min(340px,85%)] border-l border-border shadow-lg'}

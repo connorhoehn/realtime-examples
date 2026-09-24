@@ -42,6 +42,9 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {} }),
+  // No gateway here: the pane's who-else-is-here (NFR #153) mounts nothing.
+  useGatewayOptional: () => null,
+  usePresence: () => ({ roster: [] }),
   useWorkGraph: (options: Record<string, unknown>) => {
     h.options = options;
     return { graph: h.graph, status: 'ready' as const, error: null, retry: vi.fn() };

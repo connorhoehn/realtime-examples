@@ -1,6 +1,7 @@
 import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
 import { guardDocumentEvents } from './realtime-fanout/document-events-access';
 import { DocumentPresenceAccess, documentOfPresenceChannel, getDocumentPresenceAccess, setDocumentPresenceAccess } from './realtime-fanout/doc-presence-access';
+import { WorkNodePresenceAccess, getWorkNodePresenceAccess, setWorkNodePresenceAccess, workNodeRuleOf } from './realtime-fanout/work-node-presence-access';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
 // v3 — gateway-side PipelineModule deleted; pipeline-relay installed (task #2200)
 //
@@ -874,6 +875,15 @@ class DistributedWebSocketServer {
         // NFR #7: the same platform question decides who may see a document's
         // presence roster (`doc:<id>`); same cache Redis for the decisions.
         if (platform) setDocumentPresenceAccess(new DocumentPresenceAccess(platform, kv));
+        // NFR #153: a work-graph node's roster — the rule its channel names
+        // (document:read, the run rule above, or the work-graph grant, which
+        // the work graph attaches when it is wired).
+        const nodeAccess = new WorkNodePresenceAccess({
+            documents: getDocumentPresenceAccess,
+            runs: () => authorizer,
+            graph: getWorkNodePresenceAccess()?.deps.graph ?? null,
+        }, kv);
+        setWorkNodePresenceAccess(nodeAccess);
         this.logger.info(`✅ Pipeline run access wired (owner map + work-graph run ledger: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
     }
 
@@ -2022,6 +2032,14 @@ class DistributedWebSocketServer {
                     error: (message, fields) => this.logger.error(message, fields),
                 },
             });
+            // NFR #153: a node presence channel with the `graph` rule is
+            // decided by the graph's own grant — this socket holds an
+            // authorized stream of that person's activity.
+            const graphRule = (_ctx: any, personId: string, clientId?: string): boolean =>
+                !!clientId && workGraph.grantsPerson(clientId, personId);
+            const nodeAccess = getWorkNodePresenceAccess();
+            if (nodeAccess) nodeAccess.deps.graph = graphRule;
+            else setWorkNodePresenceAccess(new WorkNodePresenceAccess({ documents: getDocumentPresenceAccess, runs: () => null, graph: graphRule }));
             // NFR #21: the 1 s tick re-checks only streams whose safety time
             // (60 s + jitter) or grant expiry has come; a platform access
             // signal re-checks the streams it names at once; a pub/sub
@@ -4029,6 +4047,13 @@ class DistributedWebSocketServer {
         // NFR #7: a document's roster is for readers of the document.
         const docAccess = getDocumentPresenceAccess();
         const docId = channel.startsWith('doc:') ? documentOfPresenceChannel(channel) : null;
+        const nodeRule = workNodeRuleOf(channel);
+        const nodeAccess = getWorkNodePresenceAccess();
+        if (nodeRule !== undefined && !(nodeAccess && await nodeAccess.authorize(snapshotUser, channel))) {
+            res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
+            res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: 'No permission for this node' } }));
+            return;
+        }
         if (docAccess && docId && !(await docAccess.authorize(snapshotUser, docId))) {
             res.writeHead(403, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTHZ_CHANNEL_DENIED', message: 'No permission for this document' } }));
