@@ -67,9 +67,24 @@ async function health(url) {
   }
 }
 
-async function latestRun(pipelineId) {
+/** Dev token platform-api's local auth accepts (as seed-pipelines-scenario.mjs mints it). */
+function devToken(sub, org = process.env.WORK_GRAPH_ORG || 'dev-org') {
+  const first = sub.replace(/^dev-/, '');
+  const payload = Buffer.from(JSON.stringify({
+    sub, email: `${first}.local@local.dev`, given_name: first.charAt(0).toUpperCase() + first.slice(1), family_name: 'Local',
+    org_id: org, 'custom:orgId': org, exp: 9999999999,
+  })).toString('base64url');
+  return `eyJhbGciOiJub25lIn0.${payload}.dev`;
+}
+
+// The run page opens as connor, so ask for connor's newest run: since Loop 29c
+// (NFR #173) the list only holds runs the caller owns or may read, and an
+// unsigned request sees none of connor's.
+async function latestRun(pipelineId, as = 'dev-connor') {
   try {
-    const res = await fetch(`${PLATFORM}/api/pipelines/${pipelineId}/runs?limit=1`, { signal: AbortSignal.timeout(6000) });
+    const res = await fetch(`${PLATFORM}/api/pipelines/${pipelineId}/runs?limit=20`, {
+      headers: { Authorization: `Bearer ${devToken(as)}` }, signal: AbortSignal.timeout(6000),
+    });
     if (!res.ok) return null;
     const body = await res.json();
     return body?.runs?.[0]?.runId ?? null;
@@ -290,7 +305,9 @@ function railGroupBy(view) {
   return { script: (v) => { try { localStorage.setItem('documents:rail:groupBy', v); } catch { /* the default then */ } }, arg: view };
 }
 function surfaces(ctx) {
-  const today = new Date().toISOString().slice(0, 10);
+  // The LOCAL day, as seed-active-now-scenario.mjs names it — after 8pm in
+  // New York the UTC date is already tomorrow and no seeded doc matches.
+  const today = new Intl.DateTimeFormat('en-CA').format(new Date());
   return [
     // The rail groups by Folders (the default), Types or Status
     // (`documents:rail:groupBy`); each view renders its own tree.
@@ -299,10 +316,24 @@ function surfaces(ctx) {
     // Release plan open in the page editor, the explorer on Folders.
     {
       id: 'documents-folders', editor: true, hooks: PAGE_HOOKS, focus: PAGE_HOOKS.input,
-      url: `/documents/active-now-${today}-release-plan?as=connor`,
+      // The Release plan filed under Sprint planning / Release assets
+      // (seed-documents-folders.mjs); today's scenario id only when the tree
+      // has none — a day's fresh scenario record has no page body yet.
+      url: async (page) => {
+        await gotoReady(page, '/documents?as=connor', '[data-testid="explorer-folders"]');
+        await page.waitForTimeout(800);
+        const id = await page.evaluate(() => {
+          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"]')]
+            .find((el) => !el.getAttribute('data-testid').includes('folder:') && (el.textContent || '').trim().startsWith('Release plan'));
+          return hit ? hit.getAttribute('data-testid').replace('explorer-folders-row-', '') : null;
+        });
+        return `/documents/${id ?? `active-now-${today}-release-plan`}?as=connor`;
+      },
       ready: '[data-testid="explorer-folders"]',
       init: railGroupBy('folders'),
-      prepare: async (page) => { await page.waitForSelector(PAGE_HOOKS.status, { timeout: 15000 }); },
+      // The page editor has no status bar since ui-components 2.385.10
+      // (391b9fc4); the docked composer is what says the editor mounted.
+      prepare: async (page) => { await page.waitForSelector(PAGE_HOOKS.dock, { timeout: 15000 }); },
     },
     // The Work mockup (docs/design/documents-detail): the explorer grouped by
     // Status with the scope header, a tracked item on its Brief tab, and the
@@ -330,7 +361,7 @@ function surfaces(ctx) {
       },
     },
     {
-      id: 'page-editor', editor: true, hooks: PAGE_HOOKS, ready: PAGE_HOOKS.status, focus: PAGE_HOOKS.input,
+      id: 'page-editor', editor: true, hooks: PAGE_HOOKS, ready: PAGE_HOOKS.dock, focus: PAGE_HOOKS.input,
       url: async (page) => `/documents/${await ctx.findDoc(page, { title: 'Audit Renderers', kind: 'page' })}?as=connor`,
     },
     {
@@ -344,7 +375,8 @@ function surfaces(ctx) {
         const probe = await page.context().browser().newPage({ viewport: VIEWPORTS[0] });
         let as = 'connor';
         try {
-          await gotoReady(probe, `${deck}?as=connor`, '[data-testid="presentation-document"], [data-testid="presentation-composer-dock"]');
+          // `^=`: a reader without access gets `presentation-document-no-access`.
+          await gotoReady(probe, `${deck}?as=connor`, '[data-testid^="presentation-document"], [data-testid="presentation-composer-dock"]');
           const editable = await probe.locator('[data-testid="presentation-composer-dock"]').count();
           if (!editable) { as = 'frank'; out.prepared = { as, reason: 'connor has only the reading view of this deck' }; }
         } finally { await probe.close(); }
