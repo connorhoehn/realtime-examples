@@ -21,8 +21,6 @@ import type { LogEntry } from './TabbedEventLog';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useMissedCallCount } from '../hooks/useCallLog';
-import { useConversations } from '../hooks/useConversations';
-import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
@@ -31,7 +29,6 @@ import { ApiDegradedBanner, AppShell, Banner, CollapsedIconStrip, CallPresenceIn
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
-import { CollapsibleSidebar } from './CollapsibleSidebar';
 import { documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface, type SurfaceNavEntry } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
@@ -39,7 +36,6 @@ import { useDeckRecordings } from './doc-editor/deckApi';
 import { presentationOpenPath, useCreatePresentation } from './doc-editor/useCreatePresentation';
 import { useCarryDevIdentity } from '../utils/devIdentityLink';
 import ShortcutsHelp from './shared/ShortcutsHelp';
-import { HangoutRoomsSection } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import { ErrorBoundary } from './ErrorBoundary';
 import { useTheme } from '../contexts/ThemeContext';
 import { AppMenu, type AppView } from './AppMenu';
@@ -47,7 +43,6 @@ import { CallToolbarControls } from './call/CallToolbarControls';
 import { DevToolsPanel } from './DevToolsPanel';
 import { SocialNotifications } from './notifications/SocialNotifications';
 import { PipelinesDomainProvider, usePipelinesDomain } from '../providers/PipelinesDomainProvider';
-import { channelForLobby } from '@connorhoehn/realtime-modules/call';
 import { HangoutDomainProvider, HangoutDomainOverlays, useHangoutDomain } from '../providers/HangoutDomainProvider';
 import { DocumentsDomainProvider, useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 
@@ -242,7 +237,6 @@ export function AppLayout(props: AppLayoutProps) {
 }
 
 function AppLayoutInner({
-  currentChannel,
   onReconnect,
   activeReactions,
   logEntries,
@@ -255,22 +249,6 @@ function AppLayoutInner({
   const { connectionState, ws, clientId, sessionToken, onMessage } = useWebSocketContext();
   const { userId, displayName, userEmail, onSignOut, idToken } = useIdentityContext();
 
-  // The sidebar's conversation list, from the DM index rather than from who
-  // happens to be online.
-  //
-  // It used to be built from presence, so it was a different list on every
-  // load — the people you actually talk to appeared and disappeared with
-  // their connection, and someone you have never messaged outranked someone
-  // you message daily. Membership is durable; presence only decorates it.
-  const { conversations: dmConversations } = useConversations(idToken);
-  // Names for people who are NOT online. Presence alone left an offline peer
-  // rendered as "dev-dave" — the same id-where-a-person-belongs leak as
-  // "pinned by dev-bob".
-  const people = usePeopleDirectory();
-  const peopleNames = useMemo(
-    () => new Map(people.map((p) => [p.userId, p.displayName])),
-    [people],
-  );
   const { presenceUsers } = usePresenceContext();
   const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
@@ -282,16 +260,12 @@ function AppLayoutInner({
   const isDark = theme === 'dark';
 
   // Domain bridges — thin context reads from the per-domain providers.
-  const { pendingApprovalsCount, pipelineIndex } = usePipelinesDomain();
+  const { pendingApprovalsCount } = usePipelinesDomain();
   const { documents, createDocument } = useDocumentsDomain();
   const {
     hangoutOpen,
     openHangout,
     inCallUserCalls,
-    hangoutRooms,
-    subscribeRoomsIndex,
-    roomParticipantId,
-    joinHangoutRoom,
     callUser,
     callUsers,
   } = useHangoutDomain();
@@ -327,22 +301,6 @@ function AppLayoutInner({
     }
     return summarizeActiveCall(inCallUserCalls, nameByUserId);
   }, [inCallUserCalls, presenceUsers]);
-
-  // Which conversations have a call in them right now.
-  //
-  // The client already knows — it tracks every live call it can see, keyed by
-  // participant — and nothing was turning that into something a reader could
-  // see in the list. `channelForLobby` is the same mapping the gateway uses to
-  // post a call's record into its conversation, so a live badge and the card
-  // that follows it land on the same row.
-  const liveChannels = useMemo(() => {
-    const out = new Set<string>();
-    for (const call of inCallUserCalls.values()) {
-      const channel = channelForLobby(call.lobbyName);
-      if (channel) out.add(channel);
-    }
-    return out;
-  }, [inCallUserCalls]);
 
   // Surface a single, consolidated toast when the WebSocket retry budget is
   // exhausted. The hook silences per-attempt console noise and emits exactly
@@ -553,6 +511,12 @@ function AppLayoutInner({
     [sidebarSurface],
   );
   const sidebarOpen = sidebarBySurface[sidebarSurface] ?? storedSidebarOpen;
+  // Only the Documents surface has an expanded sidebar (its grouped nav). The
+  // old workspace column — rooms, conversations, activity and a documents list,
+  // each duplicated by its own page — is gone; everywhere else the column stays
+  // the icon strip, and opens only to hold a call docked from a document.
+  const sidebarExpandable = sidebarSurface === 'documents' || dockedVideoDocId !== null;
+  const columnOpen = sidebarOpen && sidebarExpandable;
   /** A route's claim: live only. */
   const setSidebarOpenForRoute = useCallback((open: boolean) => {
     setSidebarBySurface((prev) => ({ ...prev, [sidebarSurface]: open }));
@@ -585,7 +549,7 @@ function AppLayoutInner({
   // (AppShell `sidebarFullHeight`), so the brand starts beside it.
   const SIDEBAR_COLLAPSED_WIDTH = 52;
   const SIDEBAR_OPEN_WIDTH = 260;
-  const SIDEBAR_WIDTH = sidebarOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+  const SIDEBAR_WIDTH = columnOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
   const HEADER_H = 53;
   // The band's TOTAL height, border included — measured, not derived. The tabs
   // are `h-9` and the 1px rule sits inside that box, so the whole band is 36px
@@ -610,21 +574,6 @@ function AppLayoutInner({
     return null;
   })();
 
-  /**
-   * The chat page lists conversations itself, so the shell must not.
-   *
-   * `/social/chat` renders its own rail — DMs first, unread badges, recency
-   * order, roving focus — and the shell was drawing a second, poorer copy of
-   * the same threads 260px to its left, plus a third list of the same rooms
-   * above it. Three lists of one thing, in three orders, under two naming
-   * conventions ("Rail Probe" in the shell, `rail-probe` in the rail), so a
-   * reader cannot tell whether those are the same room.
-   *
-   * Scoped to the chat route and not to `activeView === 'social'`: Recordings
-   * is also social and has no rail of its own, so the shell's lists are the
-   * only way to change conversation from there and must stay.
-   */
-  const pageOwnsConversationList = location.pathname.startsWith('/social/chat');
 
 
   // Global `?` → open shortcuts help. Skip when focus is in an input /
@@ -683,8 +632,8 @@ function AppLayoutInner({
         // the brand, the section tabs and the page all start on one line.
         subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
-        sidebarClassName={sidebarOpen ? 'p-4' : 'py-0'}
-        sidebarFullHeight={!sidebarOpen}
+        sidebarClassName={columnOpen ? 'p-4' : 'py-0'}
+        sidebarFullHeight={!columnOpen}
         // Full-bleed drops the padding and the stack gap: an infinite canvas
         // has no width it wants, so every reserved pixel is drawing surface
         // the user does not get.
@@ -838,7 +787,7 @@ function AppLayoutInner({
         ) : undefined}
         sidebar={
           <>
-          {sidebarOpen && sidebarSurface === 'documents' ? (
+          {columnOpen && sidebarSurface === 'documents' ? (
             // The Documents surface's expanded sidebar is the app's grouped
             // navigation (PLAN §1.2), not the Social workspace's lists.
             <NavRail
@@ -862,20 +811,13 @@ function AppLayoutInner({
               aria-label="Workspace"
               data-testid="documents-surface-nav"
             />
-          ) : sidebarOpen ? (
+          ) : columnOpen ? (
+            // A call docked from a document plays here while you work
+            // elsewhere (DocumentEditorPage portals it into this slot).
             <>
-              {/* The column's header: what this column is, and the control
-                  that folds it. The collapse used to be a lone ✕ at the top
-                  right — first in a row of connection controls under ROOMS,
-                  then, with those gone, by itself above the first section,
-                  attached to nothing, and reading as "close" when nothing
-                  closes (the 56px strip stays). A header row gives it a place:
-                  the label is set like the section headers below it
-                  (CHANNELS, ACTIVITY), and the glyph is the fold direction
-                  rather than a dismiss. */}
               <div className="mb-3 flex h-6 items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
-                  Workspace
+                  Call
                 </span>
                 <IconButton
                   aria-label="Collapse sidebar"
@@ -886,63 +828,14 @@ function AppLayoutInner({
                   icon={'\u00AB'}
                 />
               </div>
-              {/* Persistent hangout rooms — sourced from platform-api room
-                  registry via the realtime-modules client hook (now owned by
-                  HangoutDomainProvider). Placed ABOVE Channels so room
-                  presence stays visible on first load without scrolling past
-                  per-channel rosters. The composite renders its own header;
-                  nothing leaks through this slot. */}
-              {!pageOwnsConversationList && (
-              <HangoutRoomsSection
-                rooms={hangoutRooms}
-                occupancyAdapter={subscribeRoomsIndex}
-                participantId={roomParticipantId}
-                onJoinRoom={joinHangoutRoom}
-                // A room's chat channel IS its call lobby: `room:<slug>`. One
-                // name for one place, so the conversation and the call are
-                // the same room rather than two things that happen to share a
-                // label.
-                onOpenConversation={(room) =>
-                  navigate(withIdentity(`/social/chat?channel=${encodeURIComponent(`room:${room.slug}`)}`))
-                }
-              />
-              )}
-              <CollapsibleSidebar
-              // Carries WHO was clicked. Navigating to '/social/chat' alone
-              // was a no-op from that page — the user clicked a name and
-              // nothing happened. The route opens (or creates) the DM named
-              // by `?dm=`.
-              onOpenConversation={(id, kind) =>
-                navigate(withIdentity(
-                  kind === 'channel'
-                    ? `/social/chat?channel=${encodeURIComponent(id)}`
-                    : `/social/chat?dm=${encodeURIComponent(id)}`,
-                ))
-              }
-              presenceUsers={presenceUsers}
-              showConversations={!pageOwnsConversationList}
-              conversations={dmConversations}
-              liveChannels={liveChannels}
-              peopleNames={peopleNames}
-              currentChannel={currentChannel}
-              activityEvents={activityEvents}
-              userId={userId}
-              documents={documents}
-              onOpenDocument={(id: string) => {
-                navigate(withIdentity(`/documents/${id}`));
-              }}
-              pipelines={pipelineIndex}
-              onOpenPipeline={(id: string) => navigate(withIdentity(`/pipelines/${id}`))}
-              onSeeAllPipelines={() => navigate(withIdentity('/pipelines'))}
-              videoSlot={dockedVideoDocId ? <div id="sidebar-video-slot" /> : undefined}
-            />
+              <div id="sidebar-video-slot" />
             </>
           ) : (
             <CollapsedIconStrip
               connectionState={connectionState}
               headerHeight={HEADER_H}
               active={activeView === 'pipelines' ? 'pipelines' : activeView === 'doc-editor' ? 'documents' : null}
-              onExpand={() => setSidebarOpen(true)}
+              {...(sidebarExpandable ? { onExpand: () => setSidebarOpen(true) } : {})}
               onPipelines={() => navigate(withIdentity('/pipelines'))}
               onDocuments={() => navigate(withIdentity('/documents'))}
             />
