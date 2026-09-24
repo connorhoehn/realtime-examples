@@ -741,6 +741,11 @@ k8s_yaml(helm(
         # PROCESSED social-outbox rows whose ttl has passed, as AWS would
         # (every 10 min, counts logged; never in production). NFR #73.
         'platformApi.env.LOCAL_TTL_SWEEP=true',
+        # Dev load probes (audit-rollup-probe etc., ~2.2k runs/day) keep their
+        # run rows and audit rows 6 h instead of 30 d. Unset in production.
+        # NFR #226.
+        'platformApi.env.PIPELINE_PROBE_RUN_PREFIXES=audit-',
+        'platformApi.env.PIPELINE_PROBE_RUN_RETENTION_HOURS=6',
         # The local DynamoDB file lives on the node (in the colima/k3s VM),
         # so a pod replacement — any chart change to it — keeps every table.
         # NFR #73; before this a heap-flag change wiped the database.

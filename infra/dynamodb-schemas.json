@@ -664,6 +664,7 @@
     },
     {
       "tableName": "pipeline-audit",
+      "ttlAttribute": "ttlEpoch",
       "hashKey": {
         "name": "auditId",
         "type": "S"
@@ -710,6 +711,7 @@
     },
     {
       "tableName": "pipeline-dlq",
+      "ttlAttribute": "ttl",
       "hashKey": {
         "name": "messageId",
         "type": "S"

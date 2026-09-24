@@ -63,6 +63,29 @@ add_gsi() {
   fi
 }
 
+# Turn on native TTL for a table whose writers stamp an expiry attribute.
+# create-table cannot set TTL, so without this a new environment keeps every
+# row forever (AWS never reaps a table with TTL off; the local sweep, NFR
+# #227, only covers tables whose own TTL is ENABLED). Idempotent; a missing
+# table is skipped. Safe on a populated table — unlike adding a GSI.
+#   enable_ttl <table> <attribute>
+enable_ttl() {
+  local table="$1" attr="$2" current err
+  current=$($AWS describe-time-to-live --table-name "$table" --query 'TimeToLiveDescription.TimeToLiveStatus' --output text 2>/dev/null) || return 0
+  if [ "$current" = "ENABLED" ] || [ "$current" = "ENABLING" ]; then
+    echo "ℹ️   $table TTL ($current)"
+    return 0
+  fi
+  if err=$($AWS update-time-to-live --table-name "$table" \
+             --time-to-live-specification "Enabled=true,AttributeName=${attr}" 2>&1 >/dev/null); then
+    echo "✅  $table TTL on $attr"
+  else
+    FAILURES=$((FAILURES + 1))
+    echo "❌  $table TTL — update-time-to-live FAILED:" >&2
+    printf '%s\n' "$err" | sed 's/^/      /' >&2
+  fi
+}
+
 echo "Initializing DynamoDB tables at $ENDPOINT..."
 echo ""
 
@@ -684,6 +707,17 @@ create_table call-session-bindings \
       "Projection":{"ProjectionType":"ALL"}
     }
   ]'
+
+# ── TTL ──────────────────────────────────────────────────────────────────────
+# Only tables whose rows carry a real expiry (NFR #226). NOT crdt-snapshots
+# (its 30 d `ttl` would delete the snapshot an idle document loads from) and
+# NOT chat-* (the 90 d `ttl` would delete chat history and conversations).
+
+enable_ttl social-outbox ttl
+enable_ttl document-video-sessions ttl
+enable_ttl pipeline-runs ttl
+enable_ttl pipeline-audit ttlEpoch
+enable_ttl pipeline-dlq ttl
 
 # ── summary ──────────────────────────────────────────────────────────────────
 
