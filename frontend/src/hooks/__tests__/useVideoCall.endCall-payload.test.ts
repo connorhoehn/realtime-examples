@@ -13,6 +13,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useVideoCall } from '../useVideoCall';
+import { setPlatformIdToken } from '../../api/platformAuth';
 
 function makeOptions(over: Partial<Parameters<typeof useVideoCall>[0]> = {}) {
     return {
@@ -81,26 +82,20 @@ describe('useVideoCall — endCall payload contract', () => {
         expect(body.userId).toBe('u-A');
     });
 
-    it('beforeunload sendBeacon Blob also carries participantId', async () => {
+    it('beforeunload ends the session with a keepalive fetch that carries the bearer and participantId', async () => {
+        setPlatformIdToken('id-token-B');
+        const calls: Array<{ url: string; init?: RequestInit }> = [];
         vi.spyOn(globalThis, 'fetch' as any).mockImplementation((async (
             input: RequestInfo | URL,
+            init?: RequestInit,
         ) => {
             const url = String(input);
+            calls.push({ url, init });
             if (url.endsWith('/sessions')) return jsonResponse({ sessionId: 'sess-B' });
             if (url.endsWith('/sessions/sess-B/join'))
                 return jsonResponse({ token: 'tok-B', participantId: 'pid-B', userId: 'u-B' });
             return jsonResponse({});
         }) as typeof fetch);
-
-        const beaconCalls: Array<{ url: string; blob: Blob }> = [];
-        const beaconSpy = vi.fn((url: string | URL, data?: BodyInit | null) => {
-            beaconCalls.push({ url: String(url), blob: data as Blob });
-            return true;
-        });
-        Object.defineProperty(navigator, 'sendBeacon', {
-            configurable: true,
-            value: beaconSpy,
-        });
 
         const opts = makeOptions();
         const { result } = renderHook(() => useVideoCall(opts));
@@ -112,10 +107,14 @@ describe('useVideoCall — endCall payload contract', () => {
         // Simulate tab close — same handler that the hook registers.
         window.dispatchEvent(new Event('beforeunload'));
 
-        expect(beaconCalls).toHaveLength(1);
-        expect(beaconCalls[0].url).toMatch(/\/sessions\/sess-B\/end$/);
-        const parsed = JSON.parse(await beaconCalls[0].blob.text());
+        const end = calls.filter((c) => /\/sessions\/sess-B\/end$/.test(c.url));
+        expect(end).toHaveLength(1);
+        expect(end[0].init?.keepalive).toBe(true);
+        // Loop 29c (NFR #175): /end checks who is asking — a beacon could not say.
+        expect((end[0].init?.headers as Record<string, string>).Authorization).toBe('Bearer id-token-B');
+        const parsed = JSON.parse(String(end[0].init?.body));
         expect(parsed.participantId).toBe('pid-B');
         expect(parsed.userId).toBe('u-B');
+        setPlatformIdToken(null);
     });
 });

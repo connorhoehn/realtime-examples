@@ -19,6 +19,7 @@ import {
   Banner,
   Chip,
 } from '@connorhoehn/ui-components/shared';
+import { platformAuthHeaders } from '../api/platformAuth';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -101,7 +102,7 @@ function PipelineDemoInner() {
   // Fetch pipeline list from platform-api on mount
   useEffect(() => {
     const platformApi = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_PLATFORM_API_URL ?? 'http://localhost:3001';
-    fetch(`${platformApi}/api/capabilities/pipelines`)
+    fetch(`${platformApi}/api/capabilities/pipelines`, { headers: platformAuthHeaders() })
       .then(r => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return r.json() as Promise<{ pipelines?: PipelineEntry[] }>;
@@ -148,7 +149,7 @@ function PipelineDemoInner() {
       const platformApi = (import.meta as unknown as { env: Record<string, string | undefined> }).env.VITE_PLATFORM_API_URL ?? 'http://localhost:3001';
       const res = await fetch(`${platformApi}/api/pipelines/${pipelineName}/runs`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ payload: { hello: 'world' } }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

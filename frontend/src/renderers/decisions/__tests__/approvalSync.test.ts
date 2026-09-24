@@ -2,6 +2,7 @@
 // best-effort POST to /api/approvals.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { setPlatformIdToken } from '../../../api/platformAuth';
 import {
   mapStatusToDecision,
   readDocumentIdFromUrl,
@@ -56,6 +57,19 @@ describe('readDocumentIdFromUrl', () => {
 });
 
 describe('postApproval', () => {
+  it('sends the signed-in bearer when the renderer passes no token (Loop 29c: /api/approvals takes document:read)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal('fetch', fetchMock);
+    setPlatformIdToken('signed-in-token');
+    try {
+      await postApproval({ documentId: 'doc-1', sectionId: 's1', decision: 'approved' });
+      const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect((init.headers as Record<string, string>).Authorization).toBe('Bearer signed-in-token');
+    } finally {
+      setPlatformIdToken(null);
+    }
+  });
+
   it('fires POST /api/approvals with the expected body', async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true });
     vi.stubGlobal('fetch', fetchMock);

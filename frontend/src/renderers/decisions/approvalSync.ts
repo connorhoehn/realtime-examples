@@ -6,6 +6,7 @@
 // stays the source of truth for live editing; this server-side mirror
 // is the audit/query surface and must not block the UX.
 
+import { platformAuthHeaders } from '../../api/platformAuth';
 const TERMINAL_DECISIONS = {
   acked: 'approved',
   done: 'approved',
@@ -47,7 +48,9 @@ export async function postApproval(args: PostApprovalArgs): Promise<{ ok: boolea
   const documentId = args.documentId ?? readDocumentIdFromUrl();
   if (!documentId) return { ok: false, error: 'no documentId in URL' };
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    // The renderer passes no token; since Loop 29c /api/approvals takes
+    // document:read, so fall back to the signed-in user's (platformAuth).
+    const headers: Record<string, string> = platformAuthHeaders({ 'Content-Type': 'application/json' });
     if (args.idToken) headers.Authorization = `Bearer ${args.idToken}`;
     const res = await fetch(`${getBaseUrl()}/api/approvals`, {
       method: 'POST',

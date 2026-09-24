@@ -7,6 +7,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { DocumentMeta } from '../types/document';
 import { PLATFORM_API_URL } from '../utils/platformApi';
+import { platformAuthHeaders } from '../api/platformAuth';
 
 export interface UseVideoCallOptions {
   /**
@@ -114,15 +115,19 @@ export function useVideoCall(options: UseVideoCallOptions): UseVideoCallReturn {
     const handleUnload = () => {
       const sid = sessionIdRef.current;
       if (sid) {
-        navigator.sendBeacon(
-          `${PLATFORM_API_URL}/api/video/sessions/${sid}/end`,
-          new Blob([JSON.stringify({
+        // A keepalive fetch, not sendBeacon: a beacon cannot carry the bearer
+        // `/end` needs since Loop 29c (NFR #175), and it outlives the page too.
+        void fetch(`${PLATFORM_API_URL}/api/video/sessions/${sid}/end`, {
+          method: 'POST',
+          keepalive: true,
+          headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
             lobbyName: documentId,
             documentId, // back-compat
             participantId: participantIdRef.current,
             userId: userIdRef.current, // legacy fallback
-          })], { type: 'application/json' }),
-        );
+          }),
+        }).catch(() => { /* the stale-session reaper still ends it */ });
       }
     };
     window.addEventListener('beforeunload', handleUnload);

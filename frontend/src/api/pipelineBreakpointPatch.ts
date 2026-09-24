@@ -9,6 +9,7 @@
 // The 422 case (validator rejected the patch) is surfaced as a typed thrown
 // `PatchValidationRejectedError` carrying `reason` so the UI can keep edit
 // mode open and display the executor's rejection message.
+import { platformAuthHeaders } from './platformAuth';
 
 export interface ContextPatchMerge {
   mode: 'merge';
@@ -93,7 +94,7 @@ export async function applyPatch(
 ): Promise<PatchResult> {
   const res = await fetch(patchUrl(pipelineId, runId, stepId), {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: platformAuthHeaders({ 'Content-Type': 'application/json' }),
     credentials: 'include',
     body: JSON.stringify({ patch, ...(appliedBy ? { appliedBy } : {}) }),
   });
@@ -147,6 +148,7 @@ export async function revertPatch(
 ): Promise<void> {
   const res = await fetch(patchUrl(pipelineId, runId, stepId, patchId), {
     method: 'DELETE',
+    headers: platformAuthHeaders(),
     credentials: 'include',
   });
 
