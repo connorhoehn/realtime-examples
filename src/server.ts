@@ -882,7 +882,7 @@ class DistributedWebSocketServer {
             documents: getDocumentPresenceAccess,
             runs: () => authorizer,
             graph: getWorkNodePresenceAccess()?.deps.graph ?? null,
-        }, kv);
+        });
         setWorkNodePresenceAccess(nodeAccess);
         this.logger.info(`✅ Pipeline run access wired (owner map + work-graph run ledger: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
     }

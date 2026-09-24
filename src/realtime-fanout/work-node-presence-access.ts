@@ -19,12 +19,13 @@
 // nobody honest is on. To see the node's real viewers they must name the
 // node's real document / run / person, and then they must pass its rule.
 //
-// Decisions are cached per (user, channel) for `ttlSec` here and in the cache
-// Redis (`presence:wgnodeaccess:<user>|<channel>`) so a heartbeat that
-// re-sends the presence entry, and the other replica, do not ask again.
+// No cache of its own: the document and run rules cache their answers (60 s,
+// local + cache Redis) and the graph rule is an in-memory check, so a `set`
+// that re-sends the entry costs no platform call. An allow is remembered
+// locally only for the synchronous raw `presence:` subscribe / restore check.
 
 import type { DocumentPresenceAccess } from './doc-presence-access';
-import type { RunChannelAuthorizer, RunMetaKv } from '../pipeline-bridge/run-access';
+import type { RunChannelAuthorizer } from '../pipeline-bridge/run-access';
 
 type Ctx = { userId?: unknown; orgId?: unknown; isAdmin?: unknown } | null | undefined;
 
@@ -76,12 +77,11 @@ function str(value: unknown): string | undefined {
 
 export class WorkNodePresenceAccess {
   private readonly decisions = new Map<string, { allow: boolean; exp: number }>();
-  /** Rule checks that went past both caches (for the heartbeat-cost measurement). */
+  /** Rule checks made (for the heartbeat-cost measurement). */
   ruleChecks = 0;
 
   constructor(
     readonly deps: WorkNodePresenceDeps,
-    private readonly kv: RunMetaKv | null = null,
     private readonly ttlSec = 60,
   ) {}
 
@@ -96,36 +96,32 @@ export class WorkNodePresenceAccess {
     return !!d && d.allow && d.exp > Date.now();
   }
 
+  /**
+   * Every call asks the rule again: the document and run rules keep their own
+   * 60 s caches (local + cache Redis) and the graph rule is an in-memory look
+   * at this socket's stream, so a cache here would only add staleness — and
+   * would remember a refusal that was really a platform hiccup. The local map
+   * only answers the synchronous raw-subscribe / restore check.
+   */
   async authorize(ctx: Ctx, channel: string, clientId?: string): Promise<boolean> {
     const rule = workNodeRuleOf(channel);
     if (!rule) return false;
     const userId = str(ctx?.userId);
     if (!userId) return false;
-    const key = WorkNodePresenceAccess.key(userId, channel);
-    const local = this.decisions.get(key);
-    if (local && local.exp > Date.now()) return local.allow;
-    if (this.kv && this.kv.isReady !== false) {
-      try {
-        const raw = await this.kv.get(`presence:wgnodeaccess:${key}`);
-        if (raw === '1' || raw === '0') {
-          this.decisions.set(key, { allow: raw === '1', exp: Date.now() + this.ttlSec * 1000 });
-          return raw === '1';
-        }
-      } catch { /* a slow or absent cache is a miss */ }
-    }
     let allow: boolean;
     try {
       this.ruleChecks += 1;
       allow = await this.decide(ctx, rule, clientId);
     } catch {
-      return false; // not remembered: the next attempt asks again
+      return false;
     }
-    this.decisions.set(key, { allow, exp: Date.now() + this.ttlSec * 1000 });
+    const key = WorkNodePresenceAccess.key(userId, channel);
+    if (allow) this.decisions.set(key, { allow, exp: Date.now() + this.ttlSec * 1000 });
+    else this.decisions.delete(key);
     if (this.decisions.size > 20_000) {
       const oldest = this.decisions.keys().next().value;
       if (oldest !== undefined) this.decisions.delete(oldest);
     }
-    this.kv?.set(`presence:wgnodeaccess:${key}`, allow ? '1' : '0', { EX: this.ttlSec }).catch(() => {});
     return allow;
   }
 

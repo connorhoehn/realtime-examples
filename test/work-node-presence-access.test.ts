@@ -67,7 +67,7 @@ describe('workNodeRuleOf', () => {
 });
 
 describe('WorkNodePresenceAccess', () => {
-    test('each rule decides; a stranger is refused; decisions are cached', async () => {
+    test('each rule decides; a stranger is refused', async () => {
         const { a, runs, graph } = access();
         for (const ch of [DOC, RUN, GRAPH, 'loop:run-9']) {
             expect(await a.authorize({ userId: 'alice' }, ch)).toBe(true);
@@ -76,6 +76,9 @@ describe('WorkNodePresenceAccess', () => {
         await a.authorize({ userId: 'alice' }, RUN);
         expect(runs.authorize).toHaveBeenCalledWith({ userId: 'alice' }, 'pipeline:run:run-9');
         expect(graph).toHaveBeenCalledTimes(2);
+        // A refusal is never remembered (a platform hiccup must not stick).
+        expect(a.allowedSync({ userId: 'mallory' }, DOC)).toBe(false);
+        expect(a.allowedSync({ userId: 'alice' }, DOC)).toBe(true);
         expect(await a.authorize({ userId: 'connor' }, 'wgnode:wg_node_ghi:graph:connor')).toBe(true); // your own activity
         expect(await a.authorize(null, DOC)).toBe(false);
     });
