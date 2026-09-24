@@ -39,6 +39,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useNavigate } from 'react-router';
 import {
   AgentTaskCard,
+  Banner,
   Button,
   Chip,
   FileKindMark,
@@ -72,6 +73,7 @@ import {
 import { useWebSocketContextOptional } from '../../../contexts/WebSocketContext';
 import { APP_PIPELINE_STEP_LABELS } from '../../../hooks/useAgentRunStatus';
 import { useDocumentLifecycle } from '../../../hooks/useDocumentLifecycle';
+import { useModelUnavailable } from '../../../hooks/useApiHealth';
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
 import { runPagePath } from '../../../chat/runPanel';
@@ -271,6 +273,7 @@ export interface RunDraftPaneProps {
 }
 
 export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel = 'For this document' }: RunDraftPaneProps) {
+  const modelUnavailable = useModelUnavailable();
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
   const transport = useTransport();
@@ -503,6 +506,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
       {...(dispatchDisabledReason ? { dispatchDisabledReason } : {})}
       error={error}
       {...(live ? { live } : {})}
+      {...(modelUnavailable ? { footnote: <Banner variant="warning" data-testid="run-draft-model-unavailable">{modelUnavailable}</Banner> } : {})}
       data-testid="run-draft-pane"
     />
   );

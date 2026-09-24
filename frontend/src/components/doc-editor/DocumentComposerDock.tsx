@@ -87,6 +87,7 @@ import {
   editorModeHints,
 } from '../../chat/composerModes';
 import { requestAgentEdit, useAgentRunStatus, type AgentRunStatus } from '../../hooks/useAgentRunStatus';
+import { useModelUnavailable } from '../../hooks/useApiHealth';
 import type { DocumentTaskReport } from './editorShellBinding';
 import { usePipelineCatalog, useRunDraft } from '@connorhoehn/realtime-modules/client';
 import { ChevronIcon } from '@connorhoehn/ui-components';
@@ -292,6 +293,7 @@ export function DocumentComposerDock({
   const [task, setTask] = useState<PageTask | null>(null);
   const [hiddenTaskId, setHiddenTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const modelUnavailable = useModelUnavailable();
 
   const runs = useMemo(
     () => (task?.kind === 'edit' ? [{ runId: task.runId, pipelineId: task.pipelineId }] : []),
@@ -554,7 +556,12 @@ export function DocumentComposerDock({
   const errorBanner = error ? (
     <Banner variant="error" onDismiss={() => setError(null)} data-testid="page-composer-error">{error}</Banner>
   ) : null;
-  const above = handoffBar || errorBanner ? <>{errorBanner}{handoffBar}</> : undefined;
+  // NFR #225: the model is unreachable (probe or open breaker) — say so here,
+  // before an edit fails fast or a deck comes back as the offline outline.
+  const modelBanner = modelUnavailable ? (
+    <Banner variant="warning" data-testid="page-composer-model-unavailable">{modelUnavailable}</Banner>
+  ) : null;
+  const above = handoffBar || errorBanner || modelBanner ? <>{modelBanner}{errorBanner}{handoffBar}</> : undefined;
 
   return (
     <FloatingComposerDock

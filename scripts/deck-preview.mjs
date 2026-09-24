@@ -309,25 +309,49 @@ async function revise(documentId, instruction) {
   const start = await api('/api/deck/revise-run', { documentId, instruction, requestId, ...(head ? { baseRevisionId: head } : {}), ...(slideId ? { slideId } : {}) });
   log(`run ${start.runId} started on ${documentId} (base ${head})`);
   let run;
+  const runStarted = Date.now();
   // Up to 10 minutes: a run may wait its turn for a model slot (platform
-  // DECK_MODEL_SLOT_WAIT_MS, 120 s) and ride out a platform restart.
+  // DECK_MODEL_SLOT_WAIT_MS, 120 s) and ride out a platform restart. Polled
+  // every 150 ms for the first 5 s, so a fail-fast (breaker open) reads as one.
   for (const until = Date.now() + 600_000; Date.now() < until;) {
     run = await api(`/api/pipelines/deck-revise/runs/${start.runId}`);
     const status = run.status ?? run.run?.status;
     if (['completed', 'failed', 'cancelled'].includes(status)) break;
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, Date.now() - runStarted < 5000 ? 150 : 1000));
   }
   const r = run.run ?? run;
   const write = r.steps?.write?.output ?? null;
+  const error = r.error ?? r.steps?.propose?.error ?? r.steps?.check?.error ?? null;
+  const unavailable = modelUnavailable(typeof error === 'string' ? error : error?.message);
+  if (unavailable) {
+    log(`MODEL UNAVAILABLE — ${unavailable} (the run failed fast; nothing was changed)`);
+    process.exitCode = 3;
+  }
   return {
-    runId: start.runId, requestId, status: r.status, baseRevisionId: head,
-    error: r.error ?? r.steps?.check?.error ?? null, write,
+    runId: start.runId, requestId, status: r.status, baseRevisionId: head, ms: Date.now() - runStarted,
+    error, ...(unavailable ? { modelUnavailable: unavailable } : {}), write,
     runUrl: `${FRONTEND}/pipelines/deck-revise/runs/${start.runId}?as=${AS}`,
   };
 }
 
+/** "Model unavailable: <reason>" anywhere in an error → the reason (NFR #225). */
+function modelUnavailable(text) {
+  const m = /Model unavailable[:—-]\s*(.+?)(?:\. Nothing was changed\.|$)/s.exec(String(text ?? ''));
+  return m ? m[1].trim() : null;
+}
+
+/** The platform's /health `model` check: say so up front when the model is down. */
+async function modelStatus() {
+  const body = await fetch(`${PLATFORM}/health`).then((r) => r.json()).catch(() => null);
+  const check = body?.checks?.find?.((c) => c.name === 'model');
+  if (check?.degraded) log(`MODEL UNAVAILABLE — ${String(check.details ?? '').replace(/^Model unavailable — /, '')} (from ${PLATFORM}/health; drafts will be the offline fixture, revises fail fast)`);
+  return check ?? null;
+}
+
 async function main() {
   const out = {};
+  const model = await modelStatus();
+  if (model?.degraded) out.modelUnavailable = String(model.details ?? '');
   const deck = opt('deck');
   const instruction = opt('revise');
   const recheck = opt('recheck');
@@ -356,6 +380,7 @@ async function main() {
       throw err;
     }
     log(`draft: source=${draft.source}${draft.reason ? ` reason=${draft.reason}` : ''} "${draft.spec.title}" ${draft.spec.slides.length} spec slides`);
+    if (modelUnavailable(draft.reason)) log(`MODEL UNAVAILABLE — ${modelUnavailable(draft.reason)} (this draft is the offline fixture, not the model's)`);
     const preview = await api('/api/deck/preview', { spec: draft.spec });
     const dir = opt('out') ?? mkdtempSync(join(tmpdir(), 'deck-preview-'));
     out.preview = {
