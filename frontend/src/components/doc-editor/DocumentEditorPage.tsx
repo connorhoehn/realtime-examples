@@ -99,6 +99,7 @@ import { savedAgoLabel } from './brief/savedAgo';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
+import { useCommentSuggestionVerdicts } from './canvas/useCommentSuggestionVerdicts';
 import { accessRoleOf, modeForAccess, modeFromSearch } from './documentAccess';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
@@ -1021,6 +1022,9 @@ function DocumentEditorPageBody({
     onMessage,
     connectionState: ws.connectionState,
   });
+  // Resolve on ACCEPT: a margin Accept / Reject of an agent's suggestion
+  // settles the comment that asked for it (server-side, from the verdict).
+  useCommentSuggestionVerdicts({ documentId, comments, idToken, byName: displayName });
 
   const {
     sectionReviews,

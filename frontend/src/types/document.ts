@@ -196,6 +196,22 @@ export interface CommentData {
   resolved?: boolean;
   resolvedBy?: string;
   resolvedAt?: string;
+  /**
+   * WS-J lane B: the agent run a ROOT comment was handed to. `suggested` means
+   * the run's change is on the page as a suggestion under `suggestionKey`;
+   * Accept / Reject of that suggestion settles it server-side
+   * (useCommentSuggestionVerdicts → POST …/runs/:runId/review).
+   */
+  agentRequest?: CommentAgentRequest;
+}
+
+export interface CommentAgentRequest {
+  runId: string;
+  pipelineId: string;
+  state: 'pending' | 'suggested' | 'accepted' | 'declined' | 'addressed' | 'refused' | 'failed';
+  resolveOnApply: boolean;
+  suggestionKey?: string;
+  reviewedBy?: string;
 }
 
 /** A comment with nested replies, assembled client-side. */

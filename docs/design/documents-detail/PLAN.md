@@ -1395,3 +1395,16 @@ deleted ("Original text was removed"). Resolve the LIVE text with `resolveAnchor
 - **Resolve on apply:** platform-api `ef93f83` / `43b6f13` — `agentRequest` on the comment row, run
   link in `idempotency-claims`, `CommentAgentResolver` settles once per run from the terminal event.
   Data path and gaps: NFR #168.
+
+### Polish (2026-09-24)
+
+- **Resolve on ACCEPT, not on suggest:** a suggesting run leaves the comment `suggested`; the margin's
+  Accept / Reject reports to `POST /pipelines/:id/runs/:runId/review` (`useCommentSuggestionVerdicts`),
+  whose `pipeline:run:reviewed` settles it on the server — Accept resolves (as the accepter) when
+  "Resolve when applied" is on, Reject replies "Suggestion rejected by <name>" and leaves it open.
+  platform-api `65f3893`; data path NFR #168.
+- **Resolved card header:** one row — ✓ "Resolved by <name>" · short time · icon Reopen · chevron; the
+  row toggles the thread; `agent:haiku` reads "Haiku agent" (`ResolvedBanner`, `resolverLabel`).
+- **Reply `/` menu:** a compact composer's menu is sized to its rows and kept inside the composer and
+  the window (`mountSuggestionMenu` horizontal collision). ui-components 2.387.6 / 2.387.7.
+- **Not done:** the Workflow ▾ / Prepare run path does not carry the comment (see NFR #168 gaps).
