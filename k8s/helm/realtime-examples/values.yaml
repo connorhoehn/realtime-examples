@@ -233,7 +233,13 @@ dynamodb:
   # is held to 2 arenas, and the limit rises to 1.5 GiB. Budget: heap 384 +
   # metaspace 128 + code cache 64 + ~63 threads x 512 KB + SQLite/native
   # ~300 ≈ 910 MB, leaving ~600 MB before the kubelet kills it.
-  javaToolOptions: "-Xmx384m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -Xss512k"
+  # NFR #222 (2026-09-24): the database grew to 359 MB and the HEAP ran out
+  # (java.lang.OutOfMemoryError: Java heap space at ~11:12 UTC under a
+  # 20-run load; every call then timed out and both platform pods failed
+  # /health). Heap 384 → 768 MB and the limit 1.5 → 2 GiB: budget heap 768 +
+  # metaspace 128 + code cache 64 + threads ~32 + SQLite/native ~300 ≈ 1.3 GB,
+  # ~700 MB headroom. Revisit when /data passes ~600 MB.
+  javaToolOptions: "-Xmx768m -XX:+UseSerialGC -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=64m -Xss512k"
   mallocArenaMax: "2"
   # A node directory for the database (Tilt sets one); empty = emptyDir.
   dataHostPath: ""
@@ -242,7 +248,7 @@ dynamodb:
       cpu: 100m
       memory: 512Mi
     limits:
-      memory: 1536Mi
+      memory: 2Gi
 
 # ── Cell architecture (Phase 1 — bulkhead stamping) ──────────────────
 # See .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md. A "cell" is one full
