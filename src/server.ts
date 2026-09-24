@@ -857,6 +857,13 @@ class DistributedWebSocketServer {
         }
         const store = new RunMetaStore(kv);
         bridge.runMeta = store;
+        // NFR #14: the work-graph run ledger (trigger identity + declared
+        // outputs, for revision lineage) shares the same cache Redis.
+        const workGraphHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
+        if (workGraphHooks) {
+            workGraphHooks.pipelineRuns.attachShared(kv);
+            workGraphHooks.pipelineRuns.onResolution = (result) => promMetrics.recordRunLedgerResolution?.(result);
+        }
         const module = pipelineService.pipelineModule;
         const platform = module && typeof module.authorizeRunAccess === 'function'
             ? { authorize: (body: any) => module.authorizeRunAccess(body) }
@@ -867,7 +874,7 @@ class DistributedWebSocketServer {
         // NFR #7: the same platform question decides who may see a document's
         // presence roster (`doc:<id>`); same cache Redis for the decisions.
         if (platform) setDocumentPresenceAccess(new DocumentPresenceAccess(platform, kv));
-        this.logger.info(`✅ Pipeline run access wired (owner map: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
+        this.logger.info(`✅ Pipeline run access wired (owner map + work-graph run ledger: ${kv ? 'cache Redis' : 'local'}; document readers: ${platform ? 'platform-api' : 'none'})`);
     }
 
     async initializeServices(): Promise<void> {

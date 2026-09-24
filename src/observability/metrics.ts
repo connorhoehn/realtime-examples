@@ -337,6 +337,26 @@ for (const reason of ALLOWED_CHAT_WRITE_SKIP_REASONS) {
     );
 }
 
+// NFR #14 — where a replica found the run a terminal pipeline event named:
+// its own trigger ('local'), the shared cache-Redis ledger ('shared'), or
+// nowhere ('none': a run no gateway triggered, e.g. a REST or scheduled run).
+const ALLOWED_RUN_LEDGER_RESOLUTIONS: readonly string[] = Object.freeze(['local', 'shared', 'none']);
+const runLedgerCounters = new Map<string, any>();
+for (const result of ALLOWED_RUN_LEDGER_RESOLUTIONS) {
+    runLedgerCounters.set(
+        result,
+        registry.counter(
+            'workgraph_run_ledger_resolutions_total',
+            { ...BASE_LABELS, result },
+            'Terminal pipeline run events and where this replica found the run in the work-graph run ledger.',
+        ),
+    );
+}
+
+function recordRunLedgerResolution(result: string): void {
+    runLedgerCounters.get(result)?.inc();
+}
+
 function recordChatWriteSkipped(reason: string): void {
     if (!ALLOWED_CHAT_WRITE_SKIP_REASONS.includes(reason)) return;
     const counter = chatWriteSkipCounters.get(reason);
@@ -1429,6 +1449,7 @@ export {
     recordCrdtSnapshotSkipped,
     ALLOWED_SNAPSHOT_SKIP_REASONS,
     recordChatWriteSkipped,
+    recordRunLedgerResolution,
     ALLOWED_CHAT_WRITE_SKIP_REASONS,
     recordCrdtHotCacheSkipped,
     ALLOWED_HOTCACHE_SKIP_REASONS,

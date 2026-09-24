@@ -261,7 +261,7 @@ export class GatewayWorkGraphSourceHooks {
     // Provenance, not coincidence: the run id is attached only when a run
     // this gateway started declared this document among its own outputs.
     const producedByRunId = attribution.producedByRunId
-      ?? this.pipelineRuns.runForArtifact(attribution.documentId)?.runId;
+      ?? (await this.pipelineRuns.resolveRunForArtifact(attribution.documentId))?.runId;
     const mapped = mapDocument({
       kind: 'revision-saved',
       documentId: attribution.documentId,
@@ -425,8 +425,13 @@ export class GatewayWorkGraphSourceHooks {
       const result = await original(channel, eventType, payload, envelope, ...rest);
       if (channel !== 'pipeline:all' || !eventType.startsWith('pipeline.run.')) return result;
       const runId = payload?.runId;
+      if (!text(runId)) return result;
       const artifactIds = stringList(payload?.artifactIds);
-      if (text(runId) && artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
+      if (artifactIds.length > 0) this.pipelineRuns.declareArtifacts(runId, artifactIds);
+      // NFR #14: can this replica attribute the run it heard end? Off the emit path.
+      if (/^pipeline\.run\.(completed|failed|cancelled)$/.test(eventType)) {
+        void this.pipelineRuns.observeRunEvent(runId).catch(() => {});
+      }
       return result;
     };
     pipelineService.__workGraphPipelineBridgeAttached = true;
