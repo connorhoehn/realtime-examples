@@ -125,7 +125,7 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    `POST /api/pipelines/<runId>/cancel`; both reach the replica that holds the run; meanwhile the Active Now card and pane say why it waits — "Paused at <stepId>" for a breakpoint, "Needs approval" for an approval gate (the run row's `pause`, realtime-modules ≥ 0.92.0 `detail.pause`) — and "Running" again once resolved)
    (steps `load → propose → check → write`), or listen on `pipeline:run:deck-revise:<documentId>` for
    `pipeline.deck.revise.completed|failed` (ids only; the outcome is also durable on MQ, the phases are Redis-relay only). Any revision written to the document (a `/deck` run, a revise, a save, an Undo) also sends `pipeline.deck.revise.revision-written {documentId, revisionId, slideCount}` on that channel (Redis + MQ); an open presentation page re-reads its list on it, so there is no need to reload a window to see the new version (NFR #15).
-3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, facts?, retried?, rebasedOnto?}`;
+3. **Read what it wrote:** the `write` step output `{written, revisionId, baseRevisionId, changedSlideIds, summary, warnings, facts?, changes?, retried?, rebasedOnto?}`; `changes` names what moved when nothing was countable (`["slide 1 subtitle"]`, summary `… Changed: slide 1 subtitle.`, Loop 29 ppt) — `facts` empty + `changes` empty means the edit changed nothing;
    `written:false` / `revisionId:null` means the answer changed nothing and nothing was saved. **The summary is
    verified, not the model's word** (platform `056153d`): the `check` step parses the countable parts of the
    instruction with a deterministic parser — "one word shorter", "10 words or fewer", "under 40 characters",
@@ -139,6 +139,11 @@ run — not the caller — writes the revision (contract: `docs/design/documents
    about length that the check did not measure never stands (the summary's own claim is measured too). Read
    `facts`, not the prose, when you report what changed. Then
    `GET /api/documents/<id>/revisions` → the new head, and step 4 below for its slides / .pptx.
+   A composer edit's `.pptx` is NOT rendered at write (NFR #178): the first `GET …/revisions/vN/file` builds it
+   (content key `deck-pptx-<sha256>.pptx`, one build across replicas; answer header `x-pptx-source`:
+   built / joined-local / joined-remote / memory / blob / mirror). Expect ~0.1–0.9 s on that first download, ~5–10 ms after.
+   A model login failure fails the run with code `model-auth` (category `ModelAuth`, not retryable): refresh
+   the credentials (`tilt trigger claude-creds-extract`), then start a new run.
 4. **Failures:** `load` fails with `revision-conflict` when the base is stale (deck-scoped edits never rebase;
    slide/field-scoped ones rebase up to 3 times if the edited slide is unchanged) — re-read the head and ask
    again. `propose` fails `model-failed` / 502 / 503 with the reason (stale credentials →
