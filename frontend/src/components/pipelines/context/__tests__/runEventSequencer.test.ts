@@ -50,12 +50,26 @@ describe('RunEventSequencer', () => {
     vi.useRealTimers();
   });
 
-  it('a client that joins mid-run waits at most gapMs, then follows the run', () => {
+  it('a client that joins mid-run waits at most gapMs, gets a stand-in start, then follows the run', () => {
     const { out, seq } = setup(400);
     seq.push(f('step.started', 5));
     vi.advanceTimersByTime(400);
     seq.push(f('step.completed', 6));
-    expect(out).toEqual(['r1:step.started', 'r1:step.completed']);
+    expect(out).toEqual(['r1:pipeline.run.started', 'r1:step.started', 'r1:step.completed']);
+    vi.useRealTimers();
+  });
+
+  it('Loop 30: by default a gap waits at most 150 ms and asks for a resync', () => {
+    vi.useFakeTimers();
+    const out: string[] = []; const gaps: unknown[] = [];
+    const seq = new RunEventSequencer<F>({ deliver: (x) => out.push(x.eventType), onGap: (g) => gaps.push(g) });
+    seq.push(f('run.started', 1));
+    seq.push(f('step.completed', 3));
+    vi.advanceTimersByTime(149);
+    expect(out).toEqual(['run.started']);
+    vi.advanceTimersByTime(1);
+    expect(out).toEqual(['run.started', 'step.completed']);
+    expect(gaps).toEqual([{ runId: 'r1', missing: [2], synthesizedStart: false }]);
     vi.useRealTimers();
   });
 });

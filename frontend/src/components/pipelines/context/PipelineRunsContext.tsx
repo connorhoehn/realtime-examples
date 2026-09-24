@@ -22,11 +22,12 @@ import type {
 } from '../../../types/pipeline';
 import {
   useEventStream,
+  useEventStreamContextOptional,
   type WildcardEvent,
 } from './EventStreamContext';
 import { retryFromNode } from '../../../api/pipelineRetry';
 import { appendRun, listRuns } from '../persistence/runHistory';
-import { listPipelineRuns } from '../../../api/pipelineRuns';
+import { getPipelineRun, listPipelineRuns } from '../../../api/pipelineRuns';
 import { isTerminalRunStatus } from '../runsUtils';
 import { PipelineEditorContext } from './PipelineEditorContext';
 import { useTriggerRun } from '../hooks/useTriggerRun';
@@ -495,6 +496,20 @@ export function PipelineRunsProvider({ children }: PipelineRunsProviderProps) {
       return { ...prev, [run.id]: merged };
     });
   }, []);
+
+  // Loop 30 (#184): a gap the sequencer gave up on means this run's frames
+  // skipped something (a step heard by another replica's socket, a frame lost
+  // in a reconnect) — read the run's durable state instead of waiting longer.
+  const eventStream = useEventStreamContextOptional();
+  useEffect(() => {
+    if (!eventStream?.onRunGap) return undefined;
+    return eventStream.onRunGap((gap) => {
+      if (!gap.pipelineId) return;
+      void getPipelineRun(gap.pipelineId, gap.runId)
+        .then((run) => { if (run) ingestRun(run); })
+        .catch(() => { /* the live frames still tell the story */ });
+    });
+  }, [eventStream, ingestRun]);
 
   const activeRunIds = useMemo(
     () =>

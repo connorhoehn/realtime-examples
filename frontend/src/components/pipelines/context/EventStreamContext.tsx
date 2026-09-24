@@ -21,7 +21,7 @@ import type {
   PipelineEventMap,
   PipelineWireEvent,
 } from '../../../types/pipeline';
-import { RunEventSequencer } from './runEventSequencer';
+import { RunEventSequencer, type RunSequenceGap } from './runEventSequencer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -65,6 +65,13 @@ export interface EventStreamValue {
   subscribeToRun(runId: string): () => void;
   subscribeToAll(): () => void;
   subscribeToApprovals(): () => void;
+  /**
+   * Loop 30 (#184): called when a run's frames had a gap the sequencer gave
+   * up waiting on (its frames were released in order without the missing
+   * ones) — re-read that run's durable state. Optional so test doubles need
+   * not provide it.
+   */
+  onRunGap?(handler: (gap: RunSequenceGap) => void): () => void;
 }
 
 // ---------------------------------------------------------------------------
@@ -131,6 +138,7 @@ export function EventStreamProvider({
   // seqs via `dispatchEnvelope`.
   const localSeqCounter = useRef<number>(0);
   const sequencer = useRef<RunEventSequencer<PipelineWireEvent> | null>(null);
+  const gapHandlers = useRef<Set<(gap: RunSequenceGap) => void>>(new Set());
 
   const subscribe = useCallback(
     <K extends keyof PipelineEventMap>(
@@ -206,6 +214,7 @@ export function EventStreamProvider({
       // gateway replicas share the MQ queue; release them in `runSeq` order.
       sequencer.current ??= new RunEventSequencer<PipelineWireEvent>({
         deliver: (e) => fanOut(e.eventType, e.payload as never),
+        onGap: (gap) => { for (const h of gapHandlers.current) h(gap); },
       });
       sequencer.current.push(env as PipelineWireEvent);
     },
@@ -248,6 +257,11 @@ export function EventStreamProvider({
     return () => {}; // unsubscribe no-op
   }, []);
 
+  const onRunGap = useCallback((handler: (gap: RunSequenceGap) => void): (() => void) => {
+    gapHandlers.current.add(handler);
+    return () => { gapHandlers.current.delete(handler); };
+  }, []);
+
   const value = useMemo<EventStreamValue>(
     () => ({
       subscribe,
@@ -256,6 +270,7 @@ export function EventStreamProvider({
       subscribeToRun,
       subscribeToAll,
       subscribeToApprovals,
+      onRunGap,
     }),
     [
       subscribe,
@@ -264,6 +279,7 @@ export function EventStreamProvider({
       subscribeToRun,
       subscribeToAll,
       subscribeToApprovals,
+      onRunGap,
     ],
   );
 
