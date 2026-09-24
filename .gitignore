@@ -188,3 +188,6 @@ frontend/public/media-effects/
 
 # Playwright screenshots written by e2e/pipelines-list.spec.ts (session artifacts)
 frontend/e2e/__screenshots__/
+
+# Local Tilt replica/relay switch (Tiltfile config.parse)
+tilt_config.json

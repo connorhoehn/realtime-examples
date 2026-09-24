@@ -317,6 +317,29 @@ if TRANSCRIPTION_POD_REPLICAS != '0':
         resource_deps=['mq-message-queue'],
     )
 
+# --- Replica / relay switch (NFR #170) ---
+# Tilt re-applies the chart on every image build, so `kubectl scale` and
+# `kubectl set env` overrides are undone within ~15 s. Set these through Tilt
+# instead and every re-apply keeps them:
+#   tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off
+#   tilt args --port=11350 --                      # back to defaults (1, on)
+# or a git-ignored tilt_config.json {"gateway-replicas": "2"}, or the env vars
+# GATEWAY_REPLICAS / PLATFORM_REPLICAS / PIPELINE_RELAY when starting Tilt.
+# Precedence: tilt args > tilt_config.json > env > default. Changing them
+# reloads the Tiltfile (no image rebuild); the Deployments roll to the new shape.
+config.define_string('gateway-replicas')
+config.define_string('platform-replicas')
+config.define_string('pipeline-relay')
+TILT_CFG = config.parse()
+GATEWAY_REPLICAS = TILT_CFG.get('gateway-replicas', os.getenv('GATEWAY_REPLICAS', '1'))
+PLATFORM_REPLICAS = TILT_CFG.get('platform-replicas', os.getenv('PLATFORM_REPLICAS', '1'))
+PIPELINE_RELAY = TILT_CFG.get('pipeline-relay', os.getenv('PIPELINE_RELAY', 'on')).lower()
+if PIPELINE_RELAY not in ('on', 'off'):
+    fail('pipeline-relay must be on or off, got ' + PIPELINE_RELAY)
+if GATEWAY_REPLICAS != '1' or PLATFORM_REPLICAS != '1' or PIPELINE_RELAY != 'on':
+    print('[tilt] NON-DEFAULT shape: gateway x' + GATEWAY_REPLICAS + ', platform-api x' +
+          PLATFORM_REPLICAS + ', pipeline relay ' + PIPELINE_RELAY + ' (reset: tilt args --port=11350 --)')
+
 # --- Bedrock-mode auto-detect ---
 # Touch ~/.tilt-claude-bedrock on a Bedrock machine to opt the
 # claude-code provider into Bedrock auth (CLAUDE_CODE_USE_BEDROCK=1 +
@@ -624,7 +647,10 @@ k8s_yaml(helm(
         # pipeline-relay alongside MQ, so the events actually reach WS clients.
         # Without it the gateway only polls MQ and the signal events go
         # unread → no live annotations in the pipeline UI.
-        'gateway.env.PIPELINE_USE_REDIS_RELAY=true',
+        # Off only via the replica/relay switch above (MQ-only measurements).
+        'gateway.env.PIPELINE_USE_REDIS_RELAY=' + ('true' if PIPELINE_RELAY == 'on' else 'false'),
+        'gateway.replicaCount=' + GATEWAY_REPLICAS,
+        'platformApi.replicaCount=' + PLATFORM_REPLICAS,
         # Keep the local Active now UI backed by the live work-graph routes.
         # Cursor secrets must be at least 32 bytes; this is a dev-only value.
         'gateway.env.ACTIVE_NOW_WORK_GRAPH_ENABLED=true',
