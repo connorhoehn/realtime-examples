@@ -24,6 +24,7 @@ import { isComputeNode } from './compute';
 import type { ViewerWorkNode } from './contracts';
 import { workGraphRunIdOfRoute } from './drilldowns';
 import { documentIdFromPath } from './sourceDocuments';
+import { exchangeNodeRoute } from './nodeRoutes';
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
@@ -70,8 +71,10 @@ export function useWorkNodePresenceChannel(options: {
   api: Pick<WorkGraphApiClient, 'exchangeAction'>;
   node: ViewerWorkNode | undefined;
   personId: string;
+  /** The reader's bearer: the exchange is held per viewer, across panel mounts. */
+  viewer?: string | null;
 }): string | null {
-  const { api, node, personId } = options;
+  const { api, node, personId, viewer } = options;
   const nodeId = node?.id;
   const placeholder = !node || node.id.startsWith('wg_placeholder_');
   const isDocument = !placeholder && node.kind === 'document';
@@ -82,13 +85,14 @@ export function useWorkNodePresenceChannel(options: {
   useEffect(() => {
     if (!capability || !nodeId) return undefined;
     let live = true;
-    api.exchangeAction({ target: { kind: 'node', id: nodeId }, capability })
-      .then((action) => (action.kind !== 'route' ? null
-        : capability === 'view-document' ? documentIdFromPath(action.path) : workGraphRunIdOfRoute(action.path)))
+    // Shared with the deck pane and the source rows: a reopen asks nothing.
+    exchangeNodeRoute(api, nodeId, capability, viewer)
+      .then((path) => (!path ? null
+        : capability === 'view-document' ? documentIdFromPath(path) : workGraphRunIdOfRoute(path)))
       .catch(() => null)
       .then((id) => { if (live) setResolved({ nodeId, id }); });
     return () => { live = false; };
-  }, [api, nodeId, capability]);
+  }, [api, nodeId, capability, viewer]);
 
   if (placeholder || !nodeId) return null;
   if (isDocument || compute) {

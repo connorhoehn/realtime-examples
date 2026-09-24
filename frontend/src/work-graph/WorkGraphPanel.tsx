@@ -50,6 +50,7 @@ import { OwnerWorkGraphControls } from './OwnerWorkGraphControls';
 import { workGraphCacheIdentity } from './cacheIdentity';
 import { devIdentityParam } from '../utils/devIdentityLink';
 import { WorkNodeViewers, useWorkNodePresenceChannel } from './WorkNodeViewers';
+import { useDeckPane } from './useDeckPane';
 
 function scopeKey(personId: string, day: string, timezone: string): string {
   return `${personId}\u0000${day}\u0000${timezone}`;
@@ -178,34 +179,56 @@ function WorkGraphPanelBody({
   // bare "Preview unavailable" while thirty of those were for revisions nobody
   // was looking at.
   const openRevisionId = stored.selection?.kind === 'node' ? stored.selection.revisionId : undefined;
-  // In priority order, because the preview cache is capped: what a card or
-  // the open pane SHOWS first (each deck's open revision and its slides),
-  // then the older revisions a reader might flip to.
+  const selectedNodeId = stored.selection?.kind === 'node' ? stored.selection.id : undefined;
+  // NFR #207: a deck the viewer may open reads its revisions and the open
+  // revision's slides from the deck's own caches (the editor's, the run
+  // card's), not from this graph's detail and preview route.
+  const deckPane = useDeckPane({
+    api: graphApi,
+    node: selectedNodeId ? graph.graph.nodes[selectedNodeId] : undefined,
+    detail: selectedNodeId
+      ? (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === selectedNodeId)
+      : undefined,
+    openRevisionId,
+    idToken: identity.idToken ?? null,
+  });
+  const activity = useMemo(() => {
+    const source = graph.graph.activity;
+    const replaced = deckPane.detail;
+    if (!source || !replaced) return source;
+    return { ...source, details: (source.details ?? []).map((detail) => (detail.nodeId === replaced.nodeId ? replaced : detail)) };
+  }, [graph.graph.activity, deckPane.detail]);
+  // In priority order, because the preview cache is capped: each deck's card
+  // (its newest revision's cover), then the open pane's revision and every
+  // one of its slides. Older revisions' covers are not prefetched — nothing
+  // draws them until a reader opens that revision (NFR #207: a 28-revision
+  // deck cost 28 covers before anything was looked at). Handles the deck
+  // pane serves from the document routes are left out entirely.
   const previewHandles = useMemo(() => {
-    const shown: string[] = [];
-    const older: string[] = [];
-    for (const detail of graph.graph.activity?.details ?? []) {
+    const cards: string[] = [];
+    const open: string[] = [];
+    for (const detail of activity?.details ?? []) {
       const revisions = detail.artifact?.revisions ?? [];
       revisions.forEach((revision, index) => {
         if (!revision.previewHandle) return;
-        // Per artifact, not across all of them: absent a pick, each deck opens
-        // on its own newest revision.
-        const isOpen = (openRevisionId
-          ? revision.id === openRevisionId
-          : index === revisions.length - 1)
-          // Every page of the revision in the larger preview, too.
+        const selected = detail.nodeId === selectedNodeId
+          && (openRevisionId ? revision.id === openRevisionId : index === revisions.length - 1);
+        // Every page of the revision in the larger preview, too.
+        const isOpen = selected
           || (lightbox?.nodeId === detail.nodeId && lightbox.revisionId === revision.id);
         // A card draws its deck's newest revision whatever the pane has open.
         const onCard = index === revisions.length - 1;
-        if (!isOpen && !onCard) { older.push(revision.previewHandle); return; }
-        if (!isOpen) { shown.push(revision.previewHandle); return; }
-        shown.push(revision.previewHandle, ...(revision.anchors ?? [])
+        if (onCard && !deckPane.owns(revision.previewHandle)) cards.push(revision.previewHandle);
+        if (!isOpen) return;
+        if (!onCard && !deckPane.owns(revision.previewHandle)) open.push(revision.previewHandle);
+        open.push(...(revision.anchors ?? [])
           .filter((anchor) => anchor.kind === 'slide' || anchor.kind === 'page')
-          .map((anchor) => `${revision.previewHandle}.${anchor.id}`));
+          .map((anchor) => `${revision.previewHandle}.${anchor.id}`)
+          .filter((handle) => !deckPane.owns(handle)));
       });
     }
-    return [...shown, ...older];
-  }, [graph.graph.activity, openRevisionId, lightbox?.nodeId, lightbox?.revisionId]);
+    return [...cards, ...open];
+  }, [activity, selectedNodeId, openRevisionId, lightbox?.nodeId, lightbox?.revisionId, deckPane]);
   const previewScope = useMemo(
     () => ({ personId: parsed.personId, day: parsed.day, timezone: parsed.timezone }),
     [parsed.personId, parsed.day, parsed.timezone],
@@ -217,7 +240,14 @@ function WorkGraphPanelBody({
     scope: previewScope,
     reachable: graph.status === 'ready' || graph.status === 'partial',
   });
-  const previewFor = previews.render;
+  const previewFor = useCallback(
+    (handle: string | undefined, alt: string) => (deckPane.owns(handle) ? deckPane.render(handle, alt) : previews.render(handle, alt)),
+    [deckPane, previews],
+  );
+  const previewUrl = useCallback(
+    (handle: string | undefined) => (deckPane.owns(handle) ? deckPane.url(handle) : previews.url(handle)),
+    [deckPane, previews],
+  );
 
   const activityDetails = useMemo(
     () => workActivityData({
@@ -225,7 +255,7 @@ function WorkGraphPanelBody({
       edges,
       // The same authorized layer the canvas draws from, so the pane and a
       // reference chip say what the node card says.
-      v2: graph.graph.activity ?? null,
+      v2: activity ?? null,
       now: Date.now(),
       timezone: parsed.timezone,
       askTranscript,
@@ -238,7 +268,7 @@ function WorkGraphPanelBody({
       // own graph you are reading what you shared, not what was shared with you.
       ownedByViewer: parsed.personId === identity.userId,
     }).details,
-    [nodes, edges, graph.graph.activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, stopRunAction, askInRecordings, parsed.personId, identity.userId],
+    [nodes, edges, activity, parsed.timezone, askTranscript, previewFor, openNode, openPreview, stopRunAction, askInRecordings, parsed.personId, identity.userId],
   );
 
   /**
@@ -396,10 +426,10 @@ function WorkGraphPanelBody({
   };
 
   previewRef.current = (nodeId, revisionId, anchorId) => {
-    const detail = (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === nodeId);
+    const detail = (activity?.details ?? []).find((candidate) => candidate.nodeId === nodeId);
     const revision = detail?.artifact?.revisions?.find((candidate) => candidate.id === revisionId);
     // Every page of the revision, opened on the one the reader has open.
-    const { images } = lightboxImages(revision, anchorId, previews.url, (anchor) => lightboxCaption(nodeId, revisionId, anchor));
+    const { images } = lightboxImages(revision, anchorId, previewUrl, (anchor) => lightboxCaption(nodeId, revisionId, anchor));
     if (!images.length) {
       toastApi?.toast('No preview is available for this revision.', { type: 'info' });
       return;
@@ -413,10 +443,10 @@ function WorkGraphPanelBody({
   ));
   const lightboxView = lightbox
     ? lightboxImages(
-      (graph.graph.activity?.details ?? []).find((candidate) => candidate.nodeId === lightbox.nodeId)
+      (activity?.details ?? []).find((candidate) => candidate.nodeId === lightbox.nodeId)
         ?.artifact?.revisions?.find((candidate) => candidate.id === lightbox.revisionId),
       lightbox.anchorId,
-      previews.url,
+      previewUrl,
       (anchor) => lightboxCaption(lightbox.nodeId, lightbox.revisionId, anchor),
     )
     : null;
@@ -544,6 +574,7 @@ function WorkGraphPanelBody({
     api: graphApi,
     node: selectedNode,
     personId: parsed.personId,
+    viewer: identity.idToken ?? null,
   });
 
   /**
@@ -565,9 +596,15 @@ function WorkGraphPanelBody({
     [paneDetail],
   );
   const nodesById = useMemo(() => new Map(Object.entries(graph.graph.nodes)), [graph.graph.nodes]);
+  // The newest revision's own number: the detail lists only a deck's newest
+  // page of revisions (NFR #207), so its length is not the count.
   const revisionCountOf = useCallback(
-    (nodeId: string) => (graph.graph.activity?.details ?? [])
-      .find((candidate) => candidate.nodeId === nodeId)?.artifact?.revisions?.length,
+    (nodeId: string) => {
+      const revisions = (graph.graph.activity?.details ?? [])
+        .find((candidate) => candidate.nodeId === nodeId)?.artifact?.revisions;
+      const numbered = /^v(\d+)$/.exec(revisions?.[revisions.length - 1]?.id ?? '');
+      return numbered ? Number(numbered[1]) : revisions?.length;
+    },
     [graph.graph.activity],
   );
   const sourceRowOf = useSourceDocuments({
@@ -575,6 +612,7 @@ function WorkGraphPanelBody({
     nodeIds: sourceNodeIds,
     nodesById,
     revisionCountOf,
+    viewer: identity.idToken ?? null,
   });
   const paneDetailWithSources = useMemo(() => {
     if (!paneDetail?.sections?.sources?.length) return paneDetail;

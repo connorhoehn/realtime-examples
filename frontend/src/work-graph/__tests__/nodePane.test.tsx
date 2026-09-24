@@ -41,6 +41,8 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@connorhoehn/realtime-modules/client', () => ({
+  // The deck pane's shared revision cache (NFR #207); nothing to read here.
+  usePresentationRevisions: () => ({ title: '', revisions: [], total: 0, olderCount: 0, loadingOlder: false, loadOlder: () => {}, state: 'loading', error: null, reload: () => {} }),
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {} }),
   // No gateway here: the pane's who-else-is-here (NFR #153) mounts nothing.
   useGatewayOptional: () => null,

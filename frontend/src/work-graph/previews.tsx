@@ -60,6 +60,46 @@ function without<T>(record: Record<string, T>, key: string): Record<string, T> {
 export const FIRST_PREVIEW_BATCH = 6;
 export const PREVIEW_BATCH = 24;
 
+/** A resolved preview as the pane and cards draw it (also the deck pane's slides). */
+export function previewThumbnail(url: string, alt: string): ReactNode {
+  return (
+    <ImageThumbnail
+      src={url}
+      alt={alt}
+      aspectRatio="video"
+      rounded
+      // Eager: the bytes are already in memory (a `blob:` URL this hook
+      // fetched), so there is nothing to defer. Native lazy-loading
+      // never fired inside the pane's scroll container and the canvas's
+      // transformed layer — the image sat at complete=false, 0×0, while
+      // a valid SVG was in hand, and the pane showed a blank slide.
+      loading="eager"
+      // No broken-image glyph: an absent preview looks absent.
+      fallback={null}
+      className="w-full"
+      data-testid="work-artifact-preview"
+    />
+  );
+}
+
+/**
+ * A handle exists, so bytes ARE coming — this is "not yet", not
+ * "unavailable". A skeleton says that; a sentence like "Preview
+ * unavailable" would claim a verdict that has not been reached.
+ */
+export function previewSkeleton(): ReactNode {
+  return (
+    <div
+      role="status"
+      aria-label="Loading preview…"
+      className="aspect-video w-full overflow-hidden rounded-lg"
+      data-testid="work-artifact-preview-loading"
+    >
+      <SkeletonCard width="100%" height="100%" rounded="lg" />
+    </div>
+  );
+}
+
 export interface UseArtifactPreviewsOptions {
   /** `fetchPreviews`, when the client has it, asks for many handles per request. */
   api: Pick<WorkGraphApiClient, 'fetchPreview'> & Partial<Pick<WorkGraphApiClient, 'fetchPreviews'>>;
@@ -303,26 +343,7 @@ export function useArtifactPreviews(
     retry,
     render: (handle: string | undefined, alt: string) => {
       const url = handle ? urls[handle] : undefined;
-      if (url) {
-        return (
-          <ImageThumbnail
-            src={url}
-            alt={alt}
-            aspectRatio="video"
-            rounded
-            // Eager: the bytes are already in memory (a `blob:` URL this hook
-            // fetched), so there is nothing to defer. Native lazy-loading
-            // never fired inside the pane's scroll container and the canvas's
-            // transformed layer — the image sat at complete=false, 0×0, while
-            // a valid SVG was in hand, and the pane showed a blank slide.
-            loading="eager"
-            // No broken-image glyph: an absent preview looks absent.
-            fallback={null}
-            className="w-full"
-            data-testid="work-artifact-preview"
-          />
-        );
-      }
+      if (url) return previewThumbnail(url, alt);
       if (handle && failed[handle]) {
         return (
           <InlinePlaceholder
@@ -350,18 +371,7 @@ export function useArtifactPreviews(
       // A handle exists, so bytes ARE coming — this is "not yet", not
       // "unavailable". A skeleton says that; a sentence like "Preview
       // unavailable" would claim a verdict that has not been reached.
-      if (handle) {
-        return (
-          <div
-            role="status"
-            aria-label="Loading preview…"
-            className="aspect-video w-full overflow-hidden rounded-lg"
-            data-testid="work-artifact-preview-loading"
-          >
-            <SkeletonCard width="100%" height="100%" rounded="lg" />
-          </div>
-        );
-      }
+      if (handle) return previewSkeleton();
       return undefined;
     },
   }), [urls, absent, failed, retry]);

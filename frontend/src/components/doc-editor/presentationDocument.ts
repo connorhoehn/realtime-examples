@@ -84,8 +84,10 @@ interface HeldRevision {
   urls: Record<string, string>;
   /** Views showing it now; an entry in use is never evicted. */
   refs: number;
+  /** The platform answered that it has no slides for it (404): final, a revision never changes. */
+  missing?: boolean;
   /** The one request in flight for it, so two views never ask twice. */
-  loading?: Promise<Record<string, string>>;
+  loading?: Promise<Record<string, string> | null>;
 }
 
 /**
@@ -137,7 +139,7 @@ async function loadRevisionSlides(documentId: string, revisionId: string, slideI
   if (res.status === 404 && !(res.headers?.get?.('content-type') ?? '').includes('json')) {
     return loadSlidesOneByOne(documentId, revisionId, slideIds, idToken);
   }
-  if (!res.ok) throw new Error(`slides ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(`slides ${res.status}`), { status: res.status });
   const body = await res.json() as { slides?: Array<{ id?: unknown; svg?: unknown; contentType?: unknown }> };
   const urls: Record<string, string> = {};
   for (const slide of body.slides ?? []) {
@@ -164,31 +166,50 @@ async function loadSlidesOneByOne(documentId: string, revisionId: string, slideI
   return urls;
 }
 
+/** One revision's slides and where their read stands. */
+export interface SlidePreviewState {
+  urls: Record<string, string>;
+  /** `failed` when the batched read was refused or broke; the next view retries. */
+  status: 'idle' | 'loading' | 'ready' | 'failed';
+}
+
 /**
  * Every slide of ONE revision, as object URLs.
  *
  * One request per revision (`GET …/revisions/:rev/slides`), held in a small
- * module cache keyed by document and revision: the deck card, the editor and a
- * revision switch back all reuse it without a request. Object URLs are revoked
- * when the revision is evicted, or all at once when the signed-in person
- * changes.
+ * module cache keyed by document and revision: the deck card, the editor, the
+ * Activity deck pane and a revision switch back all reuse it without a
+ * request. Object URLs are revoked when the revision is evicted, or all at
+ * once when the signed-in person changes.
  */
 export function useSlidePreviews(
   documentId: string,
-  revision: PresentationRevisionView | undefined,
+  revision: Pick<PresentationRevisionView, 'id' | 'slides'> | undefined,
   idToken: string | null,
 ): Record<string, string> {
+  return useSlidePreviewState(documentId, revision, idToken).urls;
+}
+
+/** `useSlidePreviews`, with the read's status (the Activity pane falls back on `failed`). */
+export function useSlidePreviewState(
+  documentId: string,
+  revision: Pick<PresentationRevisionView, 'id' | 'slides'> | undefined,
+  idToken: string | null,
+): SlidePreviewState {
   const subject = tokenSubject(idToken);
   const revisionId = revision?.id;
   const key = documentId && revisionId ? `${documentId}\u0000${revisionId}` : '';
-  const [urls, setUrls] = useState<Record<string, string>>(() => (key ? heldRevisions.get(key)?.urls ?? {} : {}));
+  const [state, setState] = useState<SlidePreviewState>(() => {
+    const held = key ? heldRevisions.get(key)?.urls : undefined;
+    return held && Object.keys(held).length > 0 ? { urls: held, status: 'ready' } : { urls: {}, status: key ? 'loading' : 'idle' };
+  });
   const slideKey = (revision?.slides ?? []).slice(0, MAX_SLIDE_PREVIEWS).map((slide) => slide.id).join(' ');
 
   useEffect(() => {
     if (!idToken) { if (heldFor) releaseHeldSlidePreviews(); heldFor = null; }
     else if (subject && heldFor && heldFor !== subject) releaseHeldSlidePreviews();
     if (subject) heldFor = subject;
-    if (!key || !idToken || !revisionId) { setUrls({}); return undefined; }
+    if (!key || !idToken || !revisionId) { setState({ urls: {}, status: 'idle' }); return undefined; }
     let entry = heldRevisions.get(key);
     if (!entry) { entry = { urls: {}, refs: 0 }; heldRevisions.set(key, entry); }
     // Most recently used last, so eviction walks the oldest first.
@@ -198,27 +219,34 @@ export function useSlidePreviews(
     const held = entry;
     let live = true;
     if (Object.keys(held.urls).length > 0) {
-      setUrls(held.urls);
+      setState({ urls: held.urls, status: 'ready' });
+    } else if (held.missing) {
+      setState({ urls: {}, status: 'failed' });
     } else {
-      setUrls({});
+      setState({ urls: {}, status: 'loading' });
       held.loading ??= loadRevisionSlides(documentId, revisionId, slideKey ? slideKey.split(' ') : [], idToken)
         .then((loaded) => { held.urls = loaded; return loaded; })
-        .catch(() => ({} as Record<string, string>))
+        .catch((error: unknown) => {
+          if ((error as { status?: unknown })?.status === 404) held.missing = true;
+          return null;
+        })
         .finally(() => { held.loading = undefined; });
-      void held.loading.then((loaded) => { if (live) setUrls(loaded); });
+      void held.loading.then((loaded) => {
+        if (live) setState(loaded ? { urls: loaded, status: 'ready' } : { urls: {}, status: 'failed' });
+      });
     }
     return () => {
       live = false;
       held.refs -= 1;
       // A failed load leaves nothing worth keeping; the next view retries.
-      if (held.refs <= 0 && !held.loading && Object.keys(held.urls).length === 0) heldRevisions.delete(key);
+      if (held.refs <= 0 && !held.loading && !held.missing && Object.keys(held.urls).length === 0) heldRevisions.delete(key);
       evictUnshown();
     };
     // `revision.slides` is a fresh array each render; its ids are the identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, slideKey, idToken, subject]);
 
-  return urls;
+  return state;
 }
 
 

@@ -18,6 +18,7 @@ import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider
 import type { WorkGraphApiClient } from './api';
 import type { ViewerWorkNode } from './contracts';
 import { documentIdFromPath, sourceRowMeta, sourceRowTitle } from './sourceDocuments';
+import { exchangeNodeRoute } from './nodeRoutes';
 
 export interface UseSourceDocumentsOptions {
   api: Pick<WorkGraphApiClient, 'exchangeAction'>;
@@ -26,6 +27,8 @@ export interface UseSourceDocumentsOptions {
   nodesById: ReadonlyMap<string, ViewerWorkNode>;
   /** How many revisions the server disclosed for a source node, when it did. */
   revisionCountOf?: (nodeId: string) => number | undefined;
+  /** The reader's bearer: the exchange is held per viewer, across panel mounts. */
+  viewer?: string | null;
 }
 
 /** What the explorer knows about a resolved source row, over the graph's own words. */
@@ -40,7 +43,7 @@ export interface SourceRowInfo {
 export type SourceRowLookup = (nodeId: string, fallbackLabel: string) => SourceRowInfo | undefined;
 
 export function useSourceDocuments({
-  api, nodeIds, nodesById, revisionCountOf,
+  api, nodeIds, nodesById, revisionCountOf, viewer,
 }: UseSourceDocumentsOptions): SourceRowLookup {
   const documents = useDocumentsDomainOptional()?.documents;
   const [ids, setIds] = useState<Record<string, string | null>>({});
@@ -64,11 +67,8 @@ export function useSourceDocuments({
     void Promise.all(pending.map(async (nodeId) => {
       let found: string | null = null;
       try {
-        const action = await api.exchangeAction({
-          target: { kind: 'node', id: nodeId },
-          capability: 'view-document',
-        });
-        if (action.kind === 'route') found = documentIdFromPath(action.path);
+        const path = await exchangeNodeRoute(api, nodeId, 'view-document', viewer);
+        if (path) found = documentIdFromPath(path);
       } catch {
         // Refused or unavailable. The row keeps the server's own meta.
         found = null;
