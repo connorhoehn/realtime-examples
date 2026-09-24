@@ -127,7 +127,7 @@ import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coo
 // bound to gateway infrastructure). See
 // src/realtime-fanout/activity/GatewayActivityService.ts.
 import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
-import { guardActivityService, guardSocialService } from './realtime-fanout/raw-channel-guards';
+import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService } from './realtime-fanout/raw-channel-guards';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
@@ -1172,6 +1172,8 @@ class DistributedWebSocketServer {
                 });
                 this.services.set('work-graph-source-hooks', sourceHooks);
             }
+            // NFR #176: history/members/receipts/addMembers skip the library's authz hook.
+            guardChannelActions(chatService, ['history', 'members', 'receipts', 'addMembers']);
             this.services.set('chat', chatService);
 
             // Wire ownership cleanup at the adapter layer (gateway-specific).
@@ -1270,6 +1272,8 @@ class DistributedWebSocketServer {
                     error: err && err.message,
                 });
             }
+            // NFR #176: update/get skip the library's authorizeChannel.
+            guardChannelActions(cursorService, ['update', 'get']);
             this.services.set('cursor', cursorService);
             this.logger.info('✅ Cursor service initialized');
         }
@@ -1377,6 +1381,8 @@ class DistributedWebSocketServer {
                     },
                 },
             });
+            // NFR #176: send skips the library's authorizeChannel.
+            guardChannelActions(reactionService, ['send']);
             this.services.set('reaction', reactionService);
 
             // Wire ownership cleanup at the adapter layer (gateway-specific).
@@ -1519,6 +1525,8 @@ class DistributedWebSocketServer {
                     },
                 }));
             }
+            // NFR #176: a documentId and a channel naming different documents are refused.
+            guardCrdtChannelBinding(crdtService as any);
             this.services.set('crdt', crdtService);
             this.logger.info('✅ CRDT service initialized');
 

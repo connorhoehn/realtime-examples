@@ -19,6 +19,7 @@
 
 import { gateRawChannelSubscribe, type ChannelGateHost } from './subscribe-service';
 import { ErrorCodes } from '../utils/error-codes';
+import { enforceChannelPermission } from './authz-interceptor';
 
 export const ACTIVITY_BROADCAST_CHANNEL = 'activity:broadcast';
 
@@ -55,6 +56,50 @@ export function guardActivityService<T extends ActionService>(service: T): T {
                 service.sendError(clientId, 'Activity history is only kept for the broadcast feed', ErrorCodes.AUTHZ_CHANNEL_DENIED);
                 return;
             }
+        }
+        return inner(clientId, action, data);
+    };
+    return service;
+}
+
+/**
+ * Library actions that take a `channel` but skip the service's authz hook
+ * (NFR #176): chat.history / members / receipts / addMembers, cursor.update /
+ * get, reaction.send. Each now runs enforceChannelPermission first — the same
+ * check the service's own subscribe/join runs, so a client that could join
+ * the channel still can. Frames without a channel fall through to the
+ * library's own validation.
+ */
+export function guardChannelActions<T extends ActionService>(service: T, actions: readonly string[]): T {
+    const gated = new Set(actions);
+    const inner = service.handleAction.bind(service);
+    service.handleAction = async (clientId: string, action: string, data: any) => {
+        if (gated.has(action) && typeof data?.channel === 'string' && data.channel) {
+            if (!enforceChannelPermission(service, clientId, data.channel)) return;
+        }
+        return inner(clientId, action, data);
+    };
+    return service;
+}
+
+/** CRDT actions whose policy is checked on `doc:<documentId>` but which act on `data.channel`. */
+export const CRDT_CHANNEL_BOUND_ACTIONS = ['restoreSnapshot', 'clearDocument', 'saveVersion', 'seedDocument'] as const;
+
+/**
+ * NFR #176: `crdt.restoreSnapshot / clearDocument / saveVersion / seedDocument`
+ * authorize `doc:<data.documentId>` when a documentId is sent, then act on
+ * `data.channel` — so permission on document A restored/cleared document B.
+ * When both are sent they must name the same document. (The app sends only
+ * `channel`, which the policy then checks itself.)
+ */
+export function guardCrdtChannelBinding<T extends ActionService>(service: T): T {
+    const bound = new Set<string>(CRDT_CHANNEL_BOUND_ACTIONS);
+    const inner = service.handleAction.bind(service);
+    service.handleAction = async (clientId: string, action: string, data: any) => {
+        if (bound.has(action) && typeof data?.documentId === 'string' && data.documentId
+            && typeof data?.channel === 'string' && data.channel && data.channel !== `doc:${data.documentId}`) {
+            service.sendError(clientId, 'channel and documentId name different documents', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+            return;
         }
         return inner(clientId, action, data);
     };
