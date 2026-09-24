@@ -6,7 +6,7 @@ import {
   WorkNodePane,
   WORK_ACTIVITY_DEFAULT_MAX_EFFORTS,
 } from '@connorhoehn/ui-components/graph';
-import { CollapsibleSection, ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
+import { CanvasPaneLayout, CollapsibleSection, ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
 import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';
@@ -250,18 +250,6 @@ function WorkGraphPanelBody({
    * moving. One never implies another — "Sharing with you" stays true after
    * they close their laptop.
    */
-  // Measured, not guessed from the window: the panel is one column of a page
-  // whose other columns move.
-  const body = useRef<HTMLDivElement | null>(null);
-  const [panelWidth, setPanelWidth] = useState(Number.POSITIVE_INFINITY);
-  useEffect(() => {
-    const element = body.current;
-    if (!element || typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(([entry]) => setPanelWidth(entry.contentRect.width));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
   const people = usePeopleDirectory({ includeSelf: true });
   const person = people.find((candidate) => candidate.userId === parsed.personId);
   const isSelf = parsed.personId === identity.userId;
@@ -614,25 +602,14 @@ function WorkGraphPanelBody({
 
   if (!parsedValue) return <p className="p-4 text-sm text-text-secondary">This work graph link is invalid.</p>;
 
-  /**
-   * Below this, the details pane lies OVER the canvas instead of taking a
-   * column of its own. The one case the design allows an overlay.
-   *
-   * Measured in the activity panel's own width, which is what PANES.md's
-   * window figure works out to once the other two columns have their floors:
-   * a 1180px window is 260 rail + 340 chat (the conversation's floor, see
-   * `CHAT_MIN_PX` in MessagesPage) + 580 here. 820 was the old value and it
-   * put the crossover at a ~1420px window, so every laptop between the two
-   * lost the pane to an overlay the spec says it should have had as a column.
-   */
-  const PANE_COLUMN_MIN_WIDTH = 580;
-
   // The fourth column of the Social grid — rail | chat | graph | pane. The
   // renderer would place it for us, but the host owns this page's layout, so
-  // it asks for `none` and puts the pane in its own grid where the activity
-  // header spans both columns. A node with no authorized detail still opens a
-  // pane: the node's own title and status are the honest minimum.
-  const paneAsColumn = panelWidth >= PANE_COLUMN_MIN_WIDTH;
+  // it asks for `none` and hands the pane to `CanvasPaneLayout`, which gives it
+  // a column only while the canvas keeps its floor beside it, overlays it
+  // below that, and lets the reader fold it to a rail (NFR #173: at 1280×720
+  // the fixed 340 px column left the canvas a 240 px sliver). A node with no
+  // authorized detail still opens a pane: the node's own title and status are
+  // the honest minimum.
   const nodePane = selectedNode && stored.selection?.kind === 'node' ? (
     <WorkNodePane
       node={selectedNode}
@@ -653,11 +630,8 @@ function WorkGraphPanelBody({
       onOpen={(selection) => openRef.current?.(selection)}
       onReference={reference}
       headerAccessory={<WorkNodeViewers channel={nodePresenceChannel} />}
-      className={paneAsColumn
-        ? 'w-[340px] shrink-0 border-l border-border'
-        : 'absolute inset-y-0 right-0 z-10 w-[min(340px,85%)] border-l border-border shadow-lg'}
+      className="h-full w-full"
       data-testid="work-node-pane"
-      data-placement={paneAsColumn ? 'column' : 'overlay'}
     />
   ) : null;
 
@@ -690,7 +664,7 @@ function WorkGraphPanelBody({
           {openError}
         </InlineAlert>
       )}
-      <div ref={body} className={`relative flex min-h-0 flex-1${fullPage ? ' work-graph-page-row' : ''}`}>
+      <div className={`relative flex min-h-0 flex-1${fullPage ? ' work-graph-page-row' : ''}`}>
       {panelView === 'lab' ? (
         <ComputerLabView
           idToken={identity.idToken}
@@ -701,7 +675,7 @@ function WorkGraphPanelBody({
           className="flex min-h-0 flex-1 flex-col"
         />
       ) : (
-      <>
+      <CanvasPaneLayout pane={nodePane} expandKey={selectedNode?.id} paneLabel="node details" data-testid="work-graph-canvas-layout">
       <WorkGraphView
         component={WorkGraph}
         day={parsed.day}
@@ -735,8 +709,7 @@ function WorkGraphPanelBody({
         onReference={reference}
         onRequestCollaboration={(selection, capability) => { void requestCollaboration(selection, capability); }}
       />
-      {nodePane}
-      </>
+      </CanvasPaneLayout>
       )}
       </div>
       {/* The shell's own image viewer, not a new tab: these bytes are a
