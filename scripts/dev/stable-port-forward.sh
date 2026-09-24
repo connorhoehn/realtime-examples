@@ -31,8 +31,25 @@
 #     listener", restart; pod does not answer either => it is load or an
 #     outage, the forward is kept and the streak reset (NFR #107: a restart
 #     here kills every in-flight connection for nothing). A probe timeout
-#     (exit 28, 5 s) is "slow, not wedged" and never counts. Any HTTP status,
-#     503 included, counts as the forward working.
+#     (exit 28, 5 s) is "slow, not wedged" — UNLESS it repeats while the pod
+#     answers in-cluster: kubectl can stay alive with a wedged tunnel whose
+#     every new stream times out ("error creating error stream ... Timeout
+#     occurred"). On 2026-09-24 that held :13001 dead for 11 minutes, because
+#     timeouts never counted and the pod stayed Ready; the loop only moved
+#     when the pod was finally replaced. Now PROBE_TIMEOUTS consecutive
+#     timeouts ask the pod through the API server: pod answers => wedged
+#     forward, restart; pod does not => slow, keep. Any HTTP status, 503
+#     included, counts as the forward working;
+#   - a forward that dies young (< PF_STABLE_S) backs off before the next
+#     kubectl: 1, 2, 4, 8 s, capped at PF_BACKOFF_MAX, reset once a forward
+#     survives. Previously a crash-looping pod meant one kubectl per second
+#     indefinitely. Every reconnect is logged with its reason and delay.
+#
+# Why pod/ and not svc/ or deploy/: `kubectl port-forward svc/X` resolves the
+# Service to ONE pod when it starts and pins it exactly like pod/ does (it
+# does not load-balance or follow endpoints), and it may pick a terminating
+# pod. Choosing the pod here is what lets the loop switch before the old pod
+# dies, and makes the pod it is bound to visible in the log.
 #
 # Usage: stable-port-forward.sh <namespace> <label-selector> <local> <remote> [health-path]
 # Health path: the lightest route the service has (gateway /ready, platform
@@ -43,11 +60,21 @@ set -u
 NS=$1; SEL=$2; LPORT=$3; RPORT=$4; HEALTH=${5:-/health}
 PROBE_TIMEOUT=${PROBE_TIMEOUT:-5}   # seconds per probe (was 2 before #107)
 PROBE_FAILS=${PROBE_FAILS:-10}      # consecutive refused/reset probes before acting (was 5)
-PF_PID=""; CUR=""; FAILS=0; SLOW_LOGGED=0; DOWN_SINCE=""
+PROBE_TIMEOUTS=${PROBE_TIMEOUTS:-3} # consecutive probe timeouts before asking the pod (~15 s)
+PF_STABLE_S=${PF_STABLE_S:-30}      # a forward that lived this long resets the backoff
+PF_BACKOFF_MAX=${PF_BACKOFF_MAX:-8} # seconds; cap on the delay between young reconnects
+PF_PID=""; CUR=""; FAILS=0; TIMEOUTS=0; SLOW_LOGGED=0; DOWN_SINCE=""
+PF_STARTED=0; BACKOFF=0
 
 log() { echo "[$(date -u +%H:%M:%S)] :$LPORT $*"; }
 stop_pf() {
-  if [ -n "$PF_PID" ]; then kill "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null; fi
+  # Bounded: a wedged kubectl that ignores SIGTERM for 3 s gets SIGKILL, so
+  # the loop can never hang in wait.
+  if [ -n "$PF_PID" ]; then
+    kill "$PF_PID" 2>/dev/null
+    for _ in 1 2 3 4 5 6; do kill -0 "$PF_PID" 2>/dev/null || break; sleep 0.5; done
+    kill -9 "$PF_PID" 2>/dev/null; wait "$PF_PID" 2>/dev/null
+  fi
   PF_PID=""
 }
 trap 'stop_pf; exit 0' INT TERM
@@ -84,12 +111,17 @@ while true; do
 
   if [ -n "$PF_PID" ] && ! kill -0 "$PF_PID" 2>/dev/null; then
     wait "$PF_PID" 2>/dev/null; PF_PID=""
+    LIVED=$(( $(date +%s) - PF_STARTED ))
+    if [ "$LIVED" -ge "$PF_STABLE_S" ]; then BACKOFF=0
+    elif [ "$BACKOFF" -eq 0 ]; then BACKOFF=1
+    else BACKOFF=$(( BACKOFF * 2 > PF_BACKOFF_MAX ? PF_BACKOFF_MAX : BACKOFF * 2 )); fi
     STATE=$(pod_state "$CUR")
     if [ "$STATE" = down ]; then
       DOWN_SINCE=$(date +%s)
-      log "forward to $CUR exited: pod refuses :$RPORT (process restarting in place, NFR #108); holding :$LPORT until it answers"
+      log "forward to $CUR exited after ${LIVED}s: pod refuses :$RPORT (process restarting in place, NFR #108); holding :$LPORT until it answers"
     else
-      log "forward to $CUR exited (pod $STATE: a single stream failed); re-forwarding"
+      log "forward to $CUR exited after ${LIVED}s (pod $STATE: a single stream failed); re-forwarding in ${BACKOFF}s"
+      [ "$BACKOFF" -gt 0 ] && sleep "$BACKOFF"
     fi
   fi
   if [ -n "$PF_PID" ] && [ -z "$CUR_OK" ] && [ -n "$BEST" ] && [ "$BEST" != "$CUR" ]; then
@@ -105,7 +137,7 @@ while true; do
     DOWN_SINCE=""
     # Only errors are worth seeing; "Handling connection" is one line per request.
     kubectl -n "$NS" port-forward "pod/$BEST" "$LPORT:$RPORT" >/dev/null &
-    PF_PID=$!; CUR=$BEST; FAILS=0; SLOW_LOGGED=0; log "forwarding -> pod/$BEST:$RPORT (pid $PF_PID)"
+    PF_PID=$!; CUR=$BEST; FAILS=0; TIMEOUTS=0; SLOW_LOGGED=0; PF_STARTED=$(date +%s); log "forwarding -> pod/$BEST:$RPORT (pid $PF_PID)"
     sleep 1; continue
   fi
 
@@ -113,12 +145,22 @@ while true; do
     CODE=$(curl -s -o /dev/null -m "$PROBE_TIMEOUT" -w '%{http_code}' "http://127.0.0.1:$LPORT$HEALTH")
     RC=$?
     if [ "$RC" -eq 0 ] && [ "$CODE" != "000" ]; then
-      FAILS=0; SLOW_LOGGED=0
+      FAILS=0; TIMEOUTS=0; SLOW_LOGGED=0
     elif [ "$RC" -eq 28 ]; then
-      # Slow, not wedged: the listener accepted the connection and the pod
-      # has not answered within the timeout. Load, not a dead forwarder.
-      [ "$SLOW_LOGGED" -eq 0 ] && log "probe timed out (${PROBE_TIMEOUT}s, curl 28); slow, keeping forward"
+      # Slow or wedged: the listener accepted the connection and nothing came
+      # back in time. Repeated, it is settled by asking the pod directly.
+      TIMEOUTS=$((TIMEOUTS + 1))
+      [ "$SLOW_LOGGED" -eq 0 ] && log "probe timed out (${PROBE_TIMEOUT}s, curl 28) $TIMEOUTS/$PROBE_TIMEOUTS"
       SLOW_LOGGED=1
+      if [ "$TIMEOUTS" -ge "$PROBE_TIMEOUTS" ]; then
+        STATE=$(pod_state "$CUR")
+        if [ "$STATE" = up ]; then
+          log "port times out ($TIMEOUTS probes) but pod/$CUR answers $HEALTH in-cluster: wedged tunnel; restarting forward"; stop_pf
+        else
+          log "port times out ($TIMEOUTS probes) and pod/$CUR is $STATE in-cluster too: pod slow, keeping forward"
+        fi
+        TIMEOUTS=0; SLOW_LOGGED=0
+      fi
     else
       case "$RC" in
         7|56|52) FAILS=$((FAILS + 1)); log "probe failed (curl $RC, http $CODE) $FAILS/$PROBE_FAILS" ;;
