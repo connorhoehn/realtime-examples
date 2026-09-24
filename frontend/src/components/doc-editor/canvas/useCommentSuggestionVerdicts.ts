@@ -11,6 +11,10 @@
 // with "Resolve when applied" — resolves the thread. The resolve is the
 // server's, not this tab's: nothing here writes the comment.
 //
+// NFR #213/#214: a per-run key names exactly one run; the verdict is kept in an
+// outbox from the click, sent with keepalive (and applyServerSide, so the marks
+// resolve even if this tab's Yjs update never left), and replayed on reload.
+//
 // The same verdict may also be reported by the conversation's run card
 // (useRunSuggestionReview); the route answers a repeat of the SAME decision
 // with the record that stands, and the comment settle is a compare-and-set.
@@ -136,6 +140,11 @@ export function useCommentSuggestionVerdicts({ documentId, comments, idToken, by
         suggestionKey,
         documentId: docId,
         byName: name,
+        // NFR #214: the editor resolved the marks, but its Yjs update may not
+        // leave before the tab does. A per-run key is safe to resolve again
+        // server-side (only this run's marks; a no-op if already gone; one
+        // resolve run per run however often this is sent). A legacy key is not.
+        ...(suggestionKeyRunId(suggestionKey) ? { applyServerSide: true } : {}),
       }).then(done, (err: unknown) => {
         // 409: the opposite verdict landed first (another reader, the run
         // card) — the record that stands is the one the comment reflects.
