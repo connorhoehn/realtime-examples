@@ -362,6 +362,30 @@ class PipelineService {
     return frames;
   }
 
+  /**
+   * Loop 29c / NFR #176: a frame that names a run (getRun, getHistory,
+   * cancel, resumeFromStep, resolveBreakpoint, resolveApproval) is checked
+   * against the run first — the same RunChannelAuthorizer the run channel's
+   * subscribe uses. Read for snapshots/history; owner for cancel/resume/
+   * breakpoint; owner, named approver or document reader for an approval.
+   * Not wired (tests, no platform) → allowed, as before.
+   */
+  async _mayActOnRun(clientId: string, runId: string, kind: 'read' | 'owner' | 'approve', action: string, correlationId: any): Promise<boolean> {
+    if (!this.runAccess) return true;
+    let ok = false;
+    try {
+      ok = await this.runAccess.mayActOnRun(this._userContext(clientId), String(runId), kind);
+    } catch (err: any) {
+      this.logger?.warn?.('[pipeline] run access check failed — refusing', { runId, action, error: err?.message || err });
+      ok = false;
+    }
+    if (!ok) {
+      this.logger?.warn?.('[pipeline] run action refused', { runId, action, kind, userId: this._resolveUserId(clientId) });
+      this.sendError(clientId, `AUTH_FORBIDDEN: not allowed to ${action} this run`, correlationId);
+    }
+    return ok;
+  }
+
   _userContext(clientId: string): any {
     try {
       return this.messageRouter?.getClientData?.(clientId)?.userContext ?? null;
@@ -718,6 +742,7 @@ class PipelineService {
     if (!runId || !fromNodeId) {
       return this.sendError(clientId, 'resumeFromStep requires runId + fromNodeId', correlationId);
     }
+    if (!(await this._mayActOnRun(clientId, runId, 'owner', 'resume', correlationId))) return;
     return withSpan(
       'pipeline.resume',
       {
@@ -768,6 +793,7 @@ class PipelineService {
     if (!runId) {
       return this.sendError(clientId, 'getRun requires runId', correlationId);
     }
+    if (!(await this._mayActOnRun(clientId, runId, 'read', 'read', correlationId))) return;
     try {
       let run = null;
       if (this.pipelineModule && typeof this.pipelineModule.getRun === 'function') {
@@ -798,6 +824,7 @@ class PipelineService {
     if (!runId) {
       return this.sendError(clientId, 'getHistory requires runId', correlationId);
     }
+    if (!(await this._mayActOnRun(clientId, runId, 'read', 'read', correlationId))) return;
     const from = typeof fromVersion === 'number' ? fromVersion : 0;
     try {
       let events: any[] = [];
@@ -835,6 +862,7 @@ class PipelineService {
     if (!validActions.includes(resolvedAction)) {
       return this.sendError(clientId, `resolveBreakpoint action must be one of: ${validActions.join(', ')}`, correlationId);
     }
+    if (!(await this._mayActOnRun(clientId, runId, 'owner', 'resolve a breakpoint on', correlationId))) return;
     try {
       if (this.pipelineModule && typeof this.pipelineModule.resolveBreakpoint === 'function') {
         this.pipelineModule.resolveBreakpoint(runId, stepId, resolvedAction);
@@ -975,6 +1003,7 @@ class PipelineService {
     if (!runId) {
       return this.sendError(clientId, 'cancel requires runId', correlationId);
     }
+    if (!(await this._mayActOnRun(clientId, runId, 'owner', 'cancel', correlationId))) return;
     const actorUserId = this._resolveUserId(clientId);
 
     try {
@@ -1055,7 +1084,14 @@ class PipelineService {
     // is informational and used only to populate the recorded event payload.
     // When no predicate is wired (e.g. tests), the action is allowed —
     // matches pre-Phase 52 behavior so the existing test surface keeps green.
-    const actorUserId = this._resolveUserId(clientId) || (typeof decidedBy === 'string' ? decidedBy : null);
+    // NFR #176: the socket's identity only — a payload `decidedBy` never
+    // stands in for it (it named anyone), and the run itself is checked.
+    const actorUserId = this._resolveUserId(clientId);
+    if (!actorUserId && this.runAccess) {
+      return this.sendError(clientId, 'AUTH_FORBIDDEN: user is not authorized to resolve approvals', correlationId);
+    }
+    if (!(await this._mayActOnRun(clientId, runId, 'approve', 'resolve an approval on', correlationId))) return;
+    const recordedBy = actorUserId ?? (typeof decidedBy === 'string' ? decidedBy : null);
     if (this.approvalAuthz) {
       let allowed = false;
       try {
@@ -1086,7 +1122,7 @@ class PipelineService {
     try {
       if (this.resolveApprovalHandler) {
         // Phase 4: Map decidedBy (wire field) → userId (module param).
-        await this.resolveApprovalHandler(runId, stepId, decidedBy, decision, comment);
+        await this.resolveApprovalHandler(runId, stepId, recordedBy, decision, comment);
         this.logger.info('[pipeline] resolveApproval dispatched to handler', {
           runId, stepId, decision, correlationId,
         });
@@ -1097,7 +1133,7 @@ class PipelineService {
           payload: {
             runId,
             stepId,
-            userId: decidedBy,
+            userId: recordedBy,
             decision,
             comment,
             at: new Date().toISOString(),

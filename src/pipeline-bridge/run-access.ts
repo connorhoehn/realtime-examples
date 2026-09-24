@@ -261,6 +261,30 @@ export class RunChannelAuthorizer {
     return answer.allow ? { decision: 'allow', via: 'document reader' } : { decision: 'deny', reason: 'not the run owner or a reader of its document' };
   }
 
+  /**
+   * Loop 29c / NFR #176: may this socket ACT on a run it names in a frame
+   * (getRun / getHistory / cancel / resume / breakpoint / approval)? The
+   * subscribe rule above decides `read`; changing a run's course is the
+   * owner's (`owner`); an approval is the owner's, a named approver's, or a
+   * reader's of the run's document (`approve` — the approver allowlist still
+   * applies on top). Observers (firehose) pass. A run nobody knows is refused.
+   */
+  async mayActOnRun(ctx: Ctx | null | undefined, runId: string, kind: 'read' | 'owner' | 'approve'): Promise<boolean> {
+    if (!runId) return false;
+    if (mayObservePipelineFirehose(ctx)) return true;
+    const userId = str(ctx?.userId);
+    if (!userId) return false;
+    const channel = `${RUN_CHANNEL_PREFIX}${runId}`;
+    const before = await this.store.get(runId);
+    if (before?.ownerId === userId) return true;
+    if (kind === 'approve' && (before?.approverUsers ?? []).includes(userId)) return true;
+    const decision = await this.authorize(ctx, channel);
+    if (decision.decision !== 'allow') return false;
+    if (kind === 'read' || kind === 'approve') return true;
+    // `authorize` records the owner the platform reported; a document reader is not it.
+    return (await this.store.get(runId))?.ownerId === userId;
+  }
+
   private async _cached(key: string): Promise<boolean | null> {
     const local = this.decisions.get(key);
     if (local && local.exp > Date.now()) return local.allow;

@@ -240,8 +240,10 @@ describe('PipelineService — approval authorization', () => {
         expect(handler).toHaveBeenCalled();
     });
 
-    test('userId resolution falls back to wire decidedBy when no userContext', async () => {
-        // No user map entry for c1, but decidedBy set on the wire.
+    test('NFR #176: a wire decidedBy never stands in for the socket identity', async () => {
+        // No user map entry for c1; decidedBy names an allowlisted approver.
+        // Before #176 the service fell back to it, so anyone could approve
+        // by naming an approver.
         const router = makeRouter();
         const handler = jest.fn().mockResolvedValue(undefined);
         const authz = createDefaultApprovalAuthz({ approvers: 'wire-bob' });
@@ -258,7 +260,6 @@ describe('PipelineService — approval authorization', () => {
             decidedBy: 'wire-bob',
         });
 
-        // Allowed because wire-bob is on the allowlist + we fell back to it.
-        expect(handler).toHaveBeenCalled();
+        expect(handler).not.toHaveBeenCalled();
     });
 });
