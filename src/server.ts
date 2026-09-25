@@ -1644,7 +1644,7 @@ class DistributedWebSocketServer {
             this.logger.warn(`[CallService] document-call meta store init failed: ${e?.message ?? e} — document calls have no shared meta`);
         }
         // eslint-disable-next-line global-require
-        const { makeIsClientAlive, makeOfflineInviteNotifier } = require('./realtime-fanout/call/documentCallWiring');
+        const { makeIsClientAlive, makeOfflineInviteNotifier, makePlatformDocumentCallReporter } = require('./realtime-fanout/call/documentCallWiring');
         const callService = new CallService({
             messageRouter: callRouterWithUserLookup,
             logger: this.logger,
@@ -1666,6 +1666,13 @@ class DistributedWebSocketServer {
                 catch { /* metric hook must not crash the tick */ }
             },
             ...(documentCallMetaStore ? { metaStore: documentCallMetaStore } : {}),
+            // A tab closed without Leave: after the rejoin grace the person
+            // leaves platform-api's roster, and an empty call ends there too
+            // (otherwise the document offers "Join · 1" into nobody).
+            platformReporter: makePlatformDocumentCallReporter({
+                baseUrl: process.env.PLATFORM_API_URL || 'http://platform-api:3001',
+                logger: this.logger,
+            }),
             // An invitee with no connected client on ANY replica gets an
             // inbox entry with the invite link instead of a ring. The
             // notification service is registered further down, so resolve

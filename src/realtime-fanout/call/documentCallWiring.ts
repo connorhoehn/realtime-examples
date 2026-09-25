@@ -127,3 +127,53 @@ export function makeOfflineInviteNotifier(deps: {
         });
     };
 }
+
+// ---------------------------------------------------------------------------
+// Platform-api roster: a tab closed without Leave never calls PA's
+// /sessions/:id/end, so the row stayed `active` until PA's stale-session
+// reaper (~5 min+) and the document head offered "Join · 1" into an empty
+// call. The gateway saw the socket drop; after RM's rejoin grace it reports
+// the person gone, and when the call empties it reports the call over.
+// ---------------------------------------------------------------------------
+
+export interface DocumentCallPlatformReporter {
+    left(lobbyName: string, sessionId: string, userId: string): Promise<void>;
+    ended(lobbyName: string, sessionId: string, reason: string): Promise<void>;
+}
+
+export function makePlatformDocumentCallReporter(opts: {
+    baseUrl: string;
+    secret?: string;
+    serviceId?: string;
+    fetchImpl?: typeof fetch;
+    logger?: { info?: (m: string, x?: unknown) => void; warn?: (m: string, x?: unknown) => void };
+}): DocumentCallPlatformReporter {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { signEnvelope, SERVICE_AUTH_HEADER } = require('@connorhoehn/service-runtime');
+    const base = opts.baseUrl.replace(/\/+$/, '');
+    const secret = opts.secret ?? (process.env.SERVICE_AUTH_SECRET || '').trim();
+    const serviceId = opts.serviceId ?? ((process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'realtime-examples');
+    const doFetch = opts.fetchImpl ?? fetch;
+    const post = async (path: string, body: Record<string, string>): Promise<void> => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+                if (secret) headers[SERVICE_AUTH_HEADER] = signEnvelope(body, { secret, serviceId });
+                const res = await doFetch(`${base}/internal/video-sessions/${path}`, {
+                    method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(3000),
+                });
+                if (res.ok || (res.status >= 400 && res.status < 500)) {
+                    if (!res.ok) opts.logger?.warn?.(`[document-call] platform ${path} refused ${res.status}`, body);
+                    else opts.logger?.info?.(`[document-call] platform ${path}`, body);
+                    return;
+                }
+            } catch (err: any) {
+                if (attempt === 1) opts.logger?.warn?.(`[document-call] platform ${path} failed: ${err?.message ?? err}`, body);
+            }
+        }
+    };
+    return {
+        left: (lobbyName, sessionId, userId) => post('leave', { lobbyName, sessionId, userId }),
+        ended: (lobbyName, sessionId, reason) => post('end', { lobbyName, sessionId, reason }),
+    };
+}

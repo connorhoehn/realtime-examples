@@ -24,6 +24,10 @@
 //  10  host moderation           frank (B) joins; connor (A, host) `remove-participant` → frank gets
 //                                `remove-participant`, connor gets `user-status left` (reason removed) +
 //                                call-meta with frank `removed`; frank's `accepted` is refused afterwards
+//  11  tabs closed without Leave a real platform-api document call (POST /api/video/sessions, kind
+//                                document-review) with one person on each replica; both sockets are
+//                                dropped hard → within rejoin grace + 10 s GET /api/video/sessions/
+//                                document/<id> lists no active call (PA_URL, default localhost:13001)
 //
 // Sockets on different replicas: port-forward each gateway POD (a Service
 // forward pins one pod), or let the script do it:
@@ -60,6 +64,7 @@ const DOC2 = flag('doc2', `${DOC}-brief`);
 const RUN = Date.now().toString(36).slice(-5);
 const U = (name) => (flag('users', 'unique') === 'dev' ? `dev-${name}` : `dcchk-${RUN}-${name}`);
 const INVITE_TTL_MS = 60_000;
+const PA_URL = (process.env.PA_URL || 'http://localhost:13001').replace(/\/+$/, '');
 const SWEEP_SLACK_MS = 30_000; // sweep every 15 s + one sentinel hand-off
 const REJOIN_GRACE_MS = 30_000;
 
@@ -273,6 +278,44 @@ async function main() {
     if (got) throw new Error('removed participant re-joined without an invite');
     return `frank told +${Math.round(f.at - t0)} ms · left at A +${Math.round(l.at - t0)} ms (reason ${l.frame.data.reason ?? '-'}) · meta +${Math.round(m.at - t0)} ms · re-accept ${wasRefused ? 'refused with error' : 'dropped'}`;
   });
+
+  await step(11, 'tabs closed without Leave → platform-api shows no active call', async () => {
+    const doc = `${DOC}-drop`;
+    const pa = async (method, path, sub, body) => {
+      const res = await fetch(`${PA_URL}${path}`, {
+        method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token(sub)}` },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(10_000),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${JSON.stringify(json)}`);
+      return json;
+    };
+    const active = async () => ((await pa('GET', `/api/video/sessions/document/${encodeURIComponent(doc)}`, U('connor'))).sessions ?? [])
+      .filter((r) => r.status === 'active' && r.documentId === doc);
+    const created = await pa('POST', '/api/video/sessions', U('connor'), {
+      lobbyName: doc, documentId: doc, findOrCreate: true, kind: 'document-review', title: 'Drop check', documentIds: [doc], media: 'audio',
+    });
+    const sid = created.sessionId;
+    if ((await active()).length !== 1) throw new Error('PA did not list the new call as active');
+    const host = await connect(WS_A, U('connor'));
+    const guest = await connect(WS_B, U('alice'));
+    const rang = guest.wait(isCall('invite', (d) => d.callId === sid));
+    host.call('invite', { callId: sid, lobbyName: doc, callerId: U('connor'), callerName: 'Connor', targetUserIds: [U('alice')],
+      kind: 'document-review', documentId: doc, title: 'Drop check', documentIds: [doc], media: 'audio' });
+    await rang;
+    const joined = host.wait(isCall('accepted', (d) => d.callId === sid));
+    guest.call('accepted', { callId: sid, lobbyName: doc, callerId: U('alice'), targetUserIds: [U('connor')] });
+    await joined;
+    await new Promise((r) => setTimeout(r, 300));
+    const t0 = performance.now();
+    host.kill(); guest.kill();
+    const deadline = REJOIN_GRACE_MS + 10_000;
+    while (performance.now() - t0 < deadline) {
+      await new Promise((r) => setTimeout(r, 1000));
+      if ((await active()).length === 0) return `PA call ended +${Math.round((performance.now() - t0) / 1000)} s after both tabs closed`;
+    }
+    throw new Error(`still active in PA ${Math.round(deadline / 1000)} s after both tabs closed (session ${sid})`);
+  }, { skip: has('no-pa') ? '--no-pa' : undefined });
 
   // Tidy: end for everyone so nothing rings or lingers.
   try { connor.call('ended', { callId, lobbyName: DOC, forEveryone: true, targetUserIds: [U('alice'), U('frank')] }); } catch { /* closing */ }
