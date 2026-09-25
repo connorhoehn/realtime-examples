@@ -1466,3 +1466,24 @@ onDragStart={(e) => writePromptContextDrag(e.dataTransfer, [{ id, title, kind }]
 - Left: attach and the list/quote marks (the mockup's strip is B, I, code, link, attach) — attach has no
   destination on this page; the Run draft pane does not list the draft's sources.
 
+### L1 — left rails + Documents panel (as built, 2026-09-24)
+
+- **Workspace rail** (`AppLayout.tsx`, `sidebarPreference.ts`): the grouped `NavRail` is labels only at
+  `size="md"` (ui-components 2.389.2 `5c6d9e59` / 2.389.5 `47f3cf6a`: 15px rows inset under the group
+  caret, hairline between groups, no rule under WORKSPACE), 224px edge to edge. Groups/routes unchanged and
+  all real: WORK Documents `/documents`, Inbox `/documents/inbox`, Pipelines `/pipelines`, Runs
+  `/pipelines/runs`; SOCIAL Chat/Calls/Contacts/Recordings under `/social/*`; MEDIA `/media`, `/previews`;
+  YOU Profile `/social/profile`. One item lights (exact match on a derived href, so Inbox no longer lights
+  Documents too). Group headers fold and remember (`gw:shell:documents-nav`).
+- **Default**: `documentsRailDefaultOpen` — open on `/documents` at ≥ 1440px, folded below and on every
+  other Documents route; a stored fold choice still wins (it is only `readSidebarOpen`'s fallback).
+- **Documents panel** (`DocumentExplorer.tsx`): heading `railHeading="label"` ("DOCUMENTS 140", new
+  WorkspaceRail heading), 300px (`railWidth="md"`), **no rail search** (the `query` state is still there
+  for L2's main-column search to bind if it wants the tree filtered), plain list All documents / Recent /
+  Shared with me (`ConversationShelf plain`: no icons, primary tint + left accent — lit only while no
+  folder or document is picked), FOLDERS with a + (New folder dialog), folder/type counts as plain meta
+  text instead of chips, MANAGE Templates + Data types (both folder glyphs).
+- **Left open**: the mockup's tree shows sub-folders collapsed; ours still opens every folder on first
+  load (kept "as today"). Rails have no tinted background in light (tokens say white).
+- Composites read: `scratchpad/l1/l1b-light-1672x941-compare.png`, `l1-dark-1672x941.png`,
+  `l1-light-1280x720.png` (rail folded to the strip, no horizontal scroll).

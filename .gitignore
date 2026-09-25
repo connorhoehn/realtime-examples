@@ -191,3 +191,6 @@ frontend/e2e/__screenshots__/
 
 # Local Tilt replica/relay switch (Tiltfile config.parse)
 tilt_config.json
+
+# LLVM coverage artifacts
+*.profraw
