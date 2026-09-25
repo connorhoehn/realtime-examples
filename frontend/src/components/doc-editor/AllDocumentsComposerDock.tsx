@@ -149,7 +149,7 @@ export function AllDocumentsComposerDock({
       const doc = await createPresentationRow({ createDocument }, clip(parsed.instruction.split(/[.\n]/)[0]!.trim() || 'Presentation', 80));
       // `provisionalTarget`: the deck was created for this draft, so the
       // platform marks it provisional and the sweep leader reaps it if the
-      // draft is abandoned before its first revision (NFR #233).
+      // draft is abandoned before its first revision (NFR #235).
       const body: RunDraftPutBody & { provisionalTarget: true } = {
         pipelineId: parsed.pipelineId,
         instruction: parsed.instruction.slice(0, 4000),

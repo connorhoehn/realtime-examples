@@ -15,6 +15,7 @@ const lifecycleState = vi.hoisted(() => ({ status: 'draft', can: (_: string) => 
 vi.mock('@connorhoehn/realtime-modules/client/documents', () => ({
   useRunDraft: () => runDraftState.current,
   useRunEstimate: () => estimateState.current,
+  useLinkedDocumentWork: () => ({ work: {}, restricted: new Set<string>(), refresh: () => {} }),
 }));
 vi.mock('@connorhoehn/realtime-modules/client/pipelines', () => ({
   usePipelineCatalog: () => ({ entries: catalogState.entries, summaries: [], groups: () => [], loading: false, refresh: () => {} }),
@@ -24,7 +25,7 @@ vi.mock('../../../../hooks/useAgentRunStatus', () => ({ APP_PIPELINE_STEP_LABELS
 vi.mock('../../../../hooks/useDocumentLifecycle', () => ({ useDocumentLifecycle: () => lifecycleState }));
 vi.mock('../../../../contexts/WebSocketContext', () => ({ useWebSocketContextOptional: () => null }));
 
-import { RunDraftPane, estimateRows, panelStatusOf, pipelineModelFacts, taskStatusOf, useRunDraftPanel, RUN_DRAFT_PANEL_ID } from '../RunDraftPane';
+import { RunDraftPane, sourceItemsOf, estimateRows, panelStatusOf, pipelineModelFacts, taskStatusOf, useRunDraftPanel, RUN_DRAFT_PANEL_ID } from '../RunDraftPane';
 import { runDraftEntry, workbenchEntries } from '../workbenchEntries';
 
 const PROBE = {
@@ -247,5 +248,37 @@ describe('the strip entry and the panel', () => {
     runDraftState.current = run();
     expect(renderHook(() => useRunDraftPanel({ documentId: 'audit-doc', idToken: 'tok' })).result.current).toEqual([]);
     expect(renderHook(() => useRunDraftPanel({ documentId: 'audit-doc', idToken: 'tok', always: true })).result.current).toHaveLength(1);
+  });
+});
+
+describe('sourceItemsOf', () => {
+  const byId = new Map([['a', { id: 'a', title: 'Release plan', type: 'page' }], ['b', { id: 'b', title: '', type: 'presentation' }]]);
+
+  it('shows a readable listed document by its title and opens it', () => {
+    const onOpen = vi.fn();
+    const [item] = sourceItemsOf([{ kind: 'document', id: 'a' }], byId, new Set(), onOpen);
+    expect(item).toMatchObject({ id: 'a', title: 'Release plan' });
+    expect(item!.restricted).toBeUndefined();
+    item!.onOpen!();
+    expect(onOpen).toHaveBeenCalledWith('a');
+  });
+
+  it('falls back to Untitled for a listed document with no title', () => {
+    expect(sourceItemsOf([{ kind: 'document', id: 'b' }], byId, new Set())[0]).toMatchObject({ id: 'b', title: 'Untitled' });
+  });
+
+  it('shows an unlisted document as a Restricted item with no open', () => {
+    const [item] = sourceItemsOf([{ kind: 'document', id: 'zz' }], byId, new Set(), vi.fn());
+    expect(item).toEqual({ id: 'zz', title: 'Restricted item', restricted: true });
+  });
+
+  it('shows a listed document the viewer may not read as a Restricted item', () => {
+    const [item] = sourceItemsOf([{ kind: 'document', id: 'a' }], byId, new Set(['a']), vi.fn());
+    expect(item).toEqual({ id: 'a', title: 'Restricted item', restricted: true });
+  });
+
+  it('skips sources that are not documents, and an absent list', () => {
+    expect(sourceItemsOf([{ kind: 'url', id: 'https://x' } as never, { kind: 'document', id: 'a' }], byId, new Set()).map((i) => i.id)).toEqual(['a']);
+    expect(sourceItemsOf(undefined, byId, new Set())).toEqual([]);
   });
 });
