@@ -38,9 +38,12 @@
  *                          when anything is flagged. Deterministic; no model call.
  *                          Also flags a status word (confirmed, verified, assigned, done …)
  *                          the material does not use.
- *   --deck <documentId> --check
+ *   --deck <documentId> --check [--slides N]
  *                          check a SAVED deck's head revision against the documents it cites
  *                          (material only, no model call); with --revise, after the run.
+ *                          Reports `slides` (content slides; the Sources slide is extra) and,
+ *                          with --slides N, `measured` — a miss exits 2. A status flag
+ *                          carries `sourceSays`: the source's own verb it replaced.
  *   --recheck <dir>        re-run the check on a saved --out dir (spec.json + material.txt);
  *                          no network, no model.
  *   --platform <url>       default http://localhost:13001
@@ -180,7 +183,8 @@ function writePreview(dir, preview) {
 
 const MONTHS = /\b(jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sep(t(ember)?)?|oct(ober)?|nov(ember)?|dec(ember)?|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday|q[1-4]|h[12])\b/gi;
 // A status the source does not give: "tracked" drafted as "verified", "needs an owner" as "owner assigned".
-const STATUS = /\b(confirmed|verified|completed?|done|approved|reviewed|signed[ -]off|shipped|finished|resolved|assigned|defined|decided|launched|delivered|fixed|passed|achieved|secured|finali[sz]ed|in place)\b/gi;
+// Kept in step with STATUS_WORD in platform-api src/deck/draftRequest.ts (the drafter's own check).
+const STATUS = /\b(confirmed|verified|completed?|done|approved|reviewed|signed[ -]off|shipped|finished|resolved|assigned|defined|decided|launched|delivered|released|deployed|landed|fixed|passed|achieved|secured|finali[sz]ed|in place)\b/gi;
 let DICT;
 /** Lower-case English words (macOS/Linux word list) — a capitalised word that is one is not a name. */
 function commonWord(word) {
@@ -207,6 +211,8 @@ export function checkDeck(spec, materialText, allowed = []) {
   const sourceWords = new Set(source.match(/[\p{L}][\p{L}'’-]*/gu) ?? []);
   const flagged = [];
   const flag = (slideId, field, kind, token, text) => flagged.push({ slideId, field, kind, token, text: text.slice(0, 140) });
+  // A substituted status verb names the source's own ("delivered" where the source says "shipped").
+  const sourceStatus = [...new Set((source.match(STATUS) ?? []).map((w) => w.toLowerCase()))];
   const texts = [];
   if (spec.subtitle) texts.push(['(deck)', 'subtitle', spec.subtitle]);
   for (const s of spec.slides ?? []) {
@@ -225,7 +231,10 @@ export function checkDeck(spec, materialText, allowed = []) {
       if (!sourceNumbers.has(n.replace(/,/g, ''))) flag(slideId, field, 'number', n, text);
     }
     for (const m of text.match(STATUS) ?? []) {
-      if (!new RegExp(`\\b${m.toLowerCase()}\\b`).test(source)) flag(slideId, field, 'status', m, text);
+      if (!new RegExp(`\\b${m.toLowerCase()}\\b`).test(source)) {
+        flag(slideId, field, 'status', m, text);
+        if (sourceStatus.length) flagged.at(-1).sourceSays = sourceStatus;
+      }
     }
     for (const m of text.match(MONTHS) ?? []) {
       if (!source.includes(m.toLowerCase())) flag(slideId, field, 'date', m, text);
@@ -291,9 +300,14 @@ async function checkSavedDeck(documentId) {
   writeFileSync(join(dir, 'material.txt'), material);
   const flagged = checkDeck(stored.spec, material, [PERSON.displayName, stored.spec.title ?? '', ...cited.map((src) => src.title ?? '')]);
   const sources = checkSources(stored.spec, cited.map((src) => src.documentId));
-  if (flagged.length || sources.length) process.exitCode = 2;
+  // Content slides (the rendered Sources slide is extra); --slides N measures them against an asked count.
+  const slides = stored.spec.slides?.length ?? 0;
+  const asked = opt('slides') ? Number(opt('slides')) : undefined;
+  const slideMiss = asked !== undefined && slides !== asked;
+  if (flagged.length || sources.length || slideMiss) process.exitCode = 2;
   return {
     revisionId: head.id, label: head.label, cites: cited.map((src) => `${src.kind ?? 'document'}:${src.documentId}`),
+    slides, ...(asked !== undefined ? { measured: `slides ${slides} (asked ${asked})${slideMiss ? ' — MISSED' : ''}` } : {}),
     ...(cited.length > documents.length ? { unread: cited.length - documents.length } : {}),
     dir, flagged: flagged.length, sourceProblems: sources.length, items: flagged, sources,
   };

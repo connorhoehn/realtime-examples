@@ -53,6 +53,7 @@ import {
   type ContextColumnPanel,
   type RunDraftStatus,
   type RunEstimate as PanelEstimate,
+  type RunDraftSourceItem,
   type SelectOption,
 } from '@connorhoehn/ui-components';
 import { KIND_MARK } from '@connorhoehn/ui-components/pipelines';
@@ -63,6 +64,7 @@ import {
   type RunDraftPhase,
   type RunEstimate,
   type UseRunDraftResult,
+  useLinkedDocumentWork,
 } from '@connorhoehn/realtime-modules/client/documents';
 import {
   usePipelineCatalog,
@@ -78,6 +80,7 @@ import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
 import { runPagePath } from '../../../chat/runPanel';
 import { runDraftEntry } from './workbenchEntries';
+import { RESTRICTED_LINK_TITLE, linkKindOf } from '../brief/useBriefSections';
 
 export const RUN_DRAFT_PANEL_ID = 'run-draft';
 
@@ -270,15 +273,52 @@ export interface RunDraftPaneProps {
   runStatus: PipelineRunStatus | undefined;
   /** Where the pane says the work is for ("For this document"). */
   targetLabel?: string;
+  /** The documents the viewer's list holds — the titles the draft's sources are shown by. */
+  documents?: ReadonlyArray<SourceDocument>;
+  /** Opens a source document. */
+  onOpenSource?: (documentId: string) => void;
 }
 
-export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel = 'For this document' }: RunDraftPaneProps) {
+/** What a source chip needs from a listed document. */
+export interface SourceDocument { id: string; title?: string; type?: string }
+
+/**
+ * The draft's document sources as the viewer may see them: a readable one by
+ * its title, and one they cannot read (refused behind their own token, or not
+ * in their list) as a neutral "Restricted item" — the same rule the Brief's
+ * linked items follow. Exported for tests.
+ */
+export function sourceItemsOf(
+  sources: RunDraft['sources'],
+  byId: ReadonlyMap<string, SourceDocument>,
+  restricted: ReadonlySet<string>,
+  onOpen?: (documentId: string) => void,
+): RunDraftSourceItem[] {
+  return (sources ?? []).filter((s) => s.kind === 'document').map((s) => {
+    const doc = byId.get(s.id);
+    if (!doc || restricted.has(s.id)) return { id: s.id, title: RESTRICTED_LINK_TITLE, restricted: true };
+    return {
+      id: s.id,
+      title: doc.title || 'Untitled',
+      mark: <FileKindMark kind={linkKindOf(doc)} size="sm" />,
+      ...(onOpen ? { onOpen: () => onOpen(s.id) } : {}),
+    };
+  });
+}
+
+export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel = 'For this document', documents, onOpenSource }: RunDraftPaneProps) {
   const modelUnavailable = useModelUnavailable();
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
   const transport = useTransport();
   const catalog = usePipelineCatalog({ apiBaseUrl: PLATFORM_API_URL, idToken, transport });
   const { draft, phase } = run;
+
+  // The draft's sources, each read-checked behind the viewer's own token.
+  const sourceIds = useMemo(() => (draft?.sources ?? []).filter((s) => s.kind === 'document').map((s) => s.id), [draft?.sources]);
+  const { restricted } = useLinkedDocumentWork(sourceIds, { apiBaseUrl: PLATFORM_API_URL, idToken, transport });
+  const byId = useMemo(() => new Map((documents ?? []).map((d) => [d.id, d])), [documents]);
+  const sourceItems = useMemo(() => sourceItemsOf(draft?.sources, byId, restricted, onOpenSource), [draft?.sources, byId, restricted, onOpenSource]);
 
   // The form starts from the saved draft and follows it whenever a newer
   // revision arrives (this tab's save, or another editor's).
@@ -460,6 +500,7 @@ export function RunDraftPane({ documentId, idToken, run, runStatus, targetLabel 
   return (
     <RunDraftPanel
       status={status}
+      sources={sourceItems}
       target={form.pipelineId
         ? {
             mark: <FileKindMark kind={KIND_MARK[entry?.kind ?? 'workflow'] ?? 'workflow'} size="lg" variant="glyph" />,
@@ -523,6 +564,9 @@ export interface UseRunDraftPanelInput {
   always?: boolean;
   /** Where the pane says the work is for: "For this work item" on a tracked item. */
   targetLabel?: string;
+  /** The viewer's listed documents, for the source chips' titles. */
+  documents?: ReadonlyArray<SourceDocument>;
+  onOpenSource?: (documentId: string) => void;
 }
 
 /**
@@ -531,7 +575,7 @@ export interface UseRunDraftPanelInput {
  * strip's badge (an unsent draft, a dispatch in flight, a live run) is right
  * while the pane is not showing.
  */
-export function useRunDraftPanel({ documentId, idToken, always = false, targetLabel }: UseRunDraftPanelInput): ContextColumnPanel[] {
+export function useRunDraftPanel({ documentId, idToken, always = false, targetLabel, documents, onOpenSource }: UseRunDraftPanelInput): ContextColumnPanel[] {
   const transport = useTransport();
   const run = useRunDraft(documentId, { apiBaseUrl: PLATFORM_API_URL, idToken, transport, enabled: !!documentId });
   const runId = run.phase === 'dispatched' ? run.draft?.runId : undefined;
@@ -554,6 +598,6 @@ export function useRunDraftPanel({ documentId, idToken, always = false, targetLa
   return [{
     ...runDraftEntry({ phase: run.phase, runLive }),
     id: RUN_DRAFT_PANEL_ID,
-    content: <RunDraftPane key={documentId} documentId={documentId} idToken={idToken} run={run} runStatus={runStatus} {...(targetLabel ? { targetLabel } : {})} />,
+    content: <RunDraftPane key={documentId} documentId={documentId} idToken={idToken} run={run} runStatus={runStatus} {...(targetLabel ? { targetLabel } : {})} {...(documents ? { documents } : {})} {...(onOpenSource ? { onOpenSource } : {})} />,
   }];
 }
