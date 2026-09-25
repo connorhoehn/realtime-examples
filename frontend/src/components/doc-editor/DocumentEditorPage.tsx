@@ -1229,6 +1229,7 @@ function DocumentEditorPageBody({
   }, [followingUserId, participants, mode, sections]);
 
   const stopCallFollow = useRef<() => void>(() => {});
+  const editorScopeRef = useRef<HTMLDivElement | null>(null);
   const handleStopFollow = useCallback(() => {
     setFollowingUserId(null);
     stopCallFollow.current();
@@ -2853,6 +2854,9 @@ function DocumentEditorPageBody({
           participants={followBarParticipants}
           onStopFollow={handleStopFollow}
           appearance="bar"
+          // Stop following only when the reader scrolls or types in the page
+          // itself — not on a click in the dock, the top bar or the side panel.
+          autoStopScope={editorScopeRef}
           {...(callFollow.location && callFollow.userId ? { location: callFollow.location } : {})}
         />
   );
@@ -2870,6 +2874,7 @@ function DocumentEditorPageBody({
           // to a sliver the composer then covers.
           // A canvas page in the shell runs edge to edge: its toolbar card and
           // sheet keep their own gutters on the workspace grey (WS-H).
+          ref={editorScopeRef}
           className={shell ? `flex h-full min-h-[14rem] flex-col ${isCanvas && !isDiagramDoc ? 'p-0' : 'p-4'}` : 'flex-1 overflow-auto p-4'}
           onBlurCapture={(e) => {
             const next = e.relatedTarget as Node | null;
