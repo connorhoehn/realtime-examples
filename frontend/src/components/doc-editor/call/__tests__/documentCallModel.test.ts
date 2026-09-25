@@ -160,10 +160,15 @@ describe('start drawer', () => {
 
 describe('review documents', () => {
   const titles: Record<string, string> = { auth: 'Auth architecture', brief: 'Migration brief', notes: 'Notes' };
-  it('puts the host first and makes it unremovable', () => {
+  it('puts the host first and lets every row, host included, be removed', () => {
     const items = reviewDocumentItems({ documentIds: ['brief', 'auth'], hostDocumentId: 'auth', titleOf: (id) => titles[id] });
-    expect(items.map((i) => [i.id, i.removable])).toEqual([['auth', false], ['brief', true]]);
+    expect(items.map((i) => [i.id, i.removable])).toEqual([['auth', true], ['brief', true]]);
     expect(items[0]!.subline).toBeUndefined();
+  });
+
+  it('drops the host once it is removed, and can end up empty', () => {
+    expect(reviewDocumentItems({ documentIds: ['brief'], hostDocumentId: 'auth', titleOf: (id) => titles[id] }).map((i) => i.id)).toEqual(['brief']);
+    expect(reviewDocumentItems({ documentIds: [], hostDocumentId: 'auth', titleOf: (id) => titles[id] })).toEqual([]);
   });
 
   it('marks the presented row and the one after it', () => {

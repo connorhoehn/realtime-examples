@@ -95,7 +95,8 @@ export function CallDockBinding() {
       participants={participants}
       localParticipantId={selfUserId}
       activeSpeakerId={call.activeSpeakerId}
-      followingUserId={call.following?.userId ?? null}
+      // The ringed tile (mockup 02/06): whom you follow, else who presents, else who speaks.
+      followingUserId={call.following?.userId ?? presenter?.userId ?? call.activeSpeakerId ?? null}
       mic={{
         on: call.self.audioOn,
         onToggle: call.toggleMic,

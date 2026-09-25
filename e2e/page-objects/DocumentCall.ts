@@ -82,7 +82,15 @@ export async function resetDocumentCall(docId: string): Promise<void> {
     redis.on('error', () => {});
     await redis.connect();
     try {
-      const doomed: string[] = Object.values(PEOPLE).map((p) => `call:invites:user:${p.id}`);
+      const doomed: string[] = Object.values(PEOPLE).flatMap((p) => [`call:invites:user:${p.id}`, `call:user:${p.id}`]);
+      // Every call the five people are in (what pops "Reconnect to your call?").
+      const callIds = new Set<string>();
+      for (const p of Object.values(PEOPLE)) for (const id of await redis.sMembers(`call:user:${p.id}`)) callIds.add(id);
+      for (const callId of callIds) {
+        for await (const more of redis.scanIterator({ MATCH: `call:*${callId}*`, COUNT: 1000 })) {
+          doomed.push(...([] as string[]).concat(more as unknown as string[]));
+        }
+      }
       for await (const keys of redis.scanIterator({ MATCH: 'call:meta:*', COUNT: 500 })) {
         for (const key of ([] as string[]).concat(keys as unknown as string[])) {
           const doc = await redis.hGet(key, 'documentId');
@@ -126,6 +134,10 @@ export class DocumentCall {
     }, theme);
     if (media) await installFakeCamera(context, { label: person.as.toUpperCase() });
     const page = await context.newPage();
+    // A leftover call pops the modal "Reconnect to your call?"; dismiss it.
+    await page.addLocatorHandler(page.getByRole('dialog').filter({ hasText: 'Reconnect to your call?' }), async (d) => {
+      await d.getByRole('button', { name: 'Dismiss' }).click().catch(() => {});
+    }, { noWaitAfter: true });
     const dc = new DocumentCall(page, person, context);
     await dc.goto(opts.docId, opts.baseUrl);
     await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
@@ -160,14 +172,15 @@ export class DocumentCall {
     await expect(heading).toContainText(title);
   }
 
+  /** + Add → PickerDialog: an option only selects; "Add" (confirm-dialog-confirm) commits. */
   async addDocument(title: string): Promise<void> {
     const list = this.id('start-call-documents');
     if (await list.getByText(title, { exact: true }).count()) return;
     await this.id('start-call-add-document').click();
-    await this.page.getByRole('option', { name: title })
-      .or(this.page.getByRole('menuitem', { name: title }))
-      .or(this.page.getByRole('button', { name: title }))
-      .first().click();
+    const picker = this.id('start-call-document-picker');
+    await expect(picker).toBeVisible();
+    await picker.locator('[data-testid^="start-call-document-picker-option-"]').filter({ hasText: title }).first().click();
+    await this.id('confirm-dialog-confirm').click();
     await expect(list.getByText(title, { exact: true })).toBeVisible();
   }
 
@@ -245,7 +258,7 @@ export class DocumentCall {
 
   async setMic(on: boolean): Promise<void> { await this.toggleTo('call-dock-mic', on); }
   async setCamera(on: boolean): Promise<void> { await this.toggleTo('call-dock-camera', on); }
-  private async toggleTo(testId: string, on: boolean): Promise<void> {
+  async toggleTo(testId: string, on: boolean): Promise<void> {
     const cur = await this.isPressed(testId);
     if (cur === null || cur !== on) {
       const inner = this.id(testId).locator('[aria-pressed]').first();
@@ -266,8 +279,10 @@ export class DocumentCall {
   // ── incoming (05/05b) ────────────────────────────────────────────────────
   get popover(): Locator { return this.id('incoming-call-popover'); }
 
-  async acceptIncoming(): Promise<void> {
+  /** The popover defaults to camera off (mockup 05); `camera` turns it on before joining. */
+  async acceptIncoming(opts: { camera?: boolean } = {}): Promise<void> {
     await expect(this.popover).toBeVisible({ timeout: 25_000 });
+    if (opts.camera ?? true) await this.toggleTo('incoming-call-camera', true);
     await this.id('incoming-call-join').click();
     await expect(this.dock).toBeVisible({ timeout: 25_000 });
   }
@@ -355,7 +370,7 @@ export async function startFourPersonCall(browser: Browser, opts: OpenOptions): 
   await resetDocumentCall(opts.docId);
   const [connor, alice, frank, bob] = await openPeople(browser, [PEOPLE.connor, PEOPLE.alice, PEOPLE.frank, PEOPLE.bob], opts);
   await connor.startCall({ invite: [PEOPLE.alice.id, PEOPLE.frank.id, PEOPLE.bob.id] });
-  await Promise.all([alice.acceptIncoming(), frank.acceptIncoming(), bob.acceptIncoming()]);
+  for (const u of [alice, frank, bob]) await u.acceptIncoming();
   await connor.waitForTiles([PEOPLE.alice.id, PEOPLE.frank.id, PEOPLE.bob.id]);
   return { connor, alice, frank, bob, all: [connor, alice, frank, bob] };
 }

@@ -206,7 +206,7 @@ export interface ReviewDocumentItemModel {
 }
 
 /**
- * Review-document rows. The host document is first and cannot be removed.
+ * Review-document rows. The host document is first while it is listed; every row is removable.
  * In the call (`trailing:'open'`): the presented one reads "Presenting ·
  * <name>" and is selected; the row after it reads "Up next".
  */
@@ -216,14 +216,18 @@ export function reviewDocumentItems(input: {
   titleOf: (id: string) => string | undefined;
   presenting?: { documentId: string; name: string } | null;
 }): ReviewDocumentItemModel[] {
-  const ids = [input.hostDocumentId, ...input.documentIds.filter((id) => id !== input.hostDocumentId)];
+  // The host document leads when it is in the list; it can be removed like any
+  // other (the mockups draw its ×), and then the call simply has fewer — or no —
+  // review documents. The page stays open and the call goes on.
+  const hasHost = input.documentIds.includes(input.hostDocumentId);
+  const ids = hasHost ? [input.hostDocumentId, ...input.documentIds.filter((id) => id !== input.hostDocumentId)] : [...input.documentIds];
   const unique = [...new Set(ids)];
   const presentedIndex = input.presenting ? unique.indexOf(input.presenting.documentId) : -1;
   return unique.map((id, i) => {
     const item: ReviewDocumentItemModel = {
       id,
       title: input.titleOf(id) || 'Untitled document',
-      removable: id !== input.hostDocumentId,
+      removable: true,
     };
     if (presentedIndex >= 0 && i === presentedIndex && input.presenting) {
       item.subline = `Presenting · ${input.presenting.name}`;

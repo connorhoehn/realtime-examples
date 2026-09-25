@@ -87,12 +87,15 @@ function authNodes() {
   ];
 }
 /** The body as a comparable string (node names lowercased by Yjs toString). */
-function bodySignature(fragment) { return fragment.toString(); }
+// The editor keeps a trailing empty paragraph (Tiptap's trailing node); that
+// is not a difference worth rewriting the body for.
+const trimTrailing = (s) => s.replace(/(<paragraph><\/paragraph>)+$/, '');
+function bodySignature(fragment) { return trimTrailing(fragment.toString()); }
 function targetSignature() {
   const d = new Y.Doc();
   const f = d.getXmlFragment('body');
   f.insert(0, authNodes());
-  const s = f.toString();
+  const s = trimTrailing(f.toString());
   d.destroy();
   return s;
 }
