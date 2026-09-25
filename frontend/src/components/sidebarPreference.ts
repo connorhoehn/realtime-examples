@@ -50,7 +50,11 @@ export interface SidebarStorageWriter { setItem: (key: string, value: string) =>
  * another tab, falls back to the surface's default rather than hiding or
  * forcing the navigation.
  */
-export function readSidebarOpen(storage: SidebarStorageReader | null | undefined, surface: SidebarSurface): boolean {
+export function readSidebarOpen(
+  storage: SidebarStorageReader | null | undefined,
+  surface: SidebarSurface,
+  fallback: boolean = SIDEBAR_DEFAULT_OPEN[surface],
+): boolean {
   try {
     const stored = storage?.getItem(sidebarStorageKey(surface));
     if (stored === 'open') return true;
@@ -58,7 +62,23 @@ export function readSidebarOpen(storage: SidebarStorageReader | null | undefined
   } catch {
     /* fall through to the default */
   }
-  return SIDEBAR_DEFAULT_OPEN[surface];
+  return fallback;
+}
+
+/** The window width from which the All documents page opens the Workspace rail. */
+export const DOCUMENTS_RAIL_OPEN_MIN_PX = 1440;
+
+/**
+ * The Documents surface's default before the user has chosen (WS-K, the All
+ * documents mockup): the All documents page opens the Workspace rail when the
+ * window is wide enough to hold it beside the folders column and the list —
+ * 1440px and up — and folds it below that. Every other Documents route (a
+ * document open in the editor wants the width) keeps it folded. A stored fold
+ * choice still wins over this; it is only the fallback.
+ */
+export function documentsRailDefaultOpen(pathname: string, windowWidth: number): boolean {
+  const path = pathname.replace(/\/+$/, '') || '/';
+  return path === '/documents' && windowWidth >= DOCUMENTS_RAIL_OPEN_MIN_PX;
 }
 
 export function writeSidebarOpen(storage: SidebarStorageWriter | null | undefined, surface: SidebarSurface, open: boolean): void {

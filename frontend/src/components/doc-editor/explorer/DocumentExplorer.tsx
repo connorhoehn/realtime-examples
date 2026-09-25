@@ -84,13 +84,12 @@ import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
-  FolderIcon, CodeIcon, HistoryIcon, UsersIcon, MoreHorizontalIcon,
+  FolderIcon, MoreHorizontalIcon,
   ConversationShelf, RailSectionHeader, Stack,
   DropdownMenu,
   formatCompactAge,
   type ConversationShelfItem,
   Banner,
-  Chip,
   ExplorerLayout,
   IconButton,
   PlusIcon,
@@ -103,7 +102,6 @@ import {
   type ContextColumnPanel,
   InlinePlaceholder,
   RailSection,
-  SearchInput,
   TreeView,
   ViewportFillRegion,
   useToastOptional,
@@ -323,7 +321,7 @@ export function documentTreeNodes(
       isDir: true,
       title: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
       icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
-      badge: <Chip size="md" tone="neutral">{countByFolder.get(folder) ?? 0}</Chip>,
+      meta: String(countByFolder.get(folder) ?? 0),
     });
     for (const doc of (rootsByFolder.get(folder) ?? []).slice().sort(byPosition)) walk(doc, folder);
   }
@@ -628,7 +626,9 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       isDir: true,
       title: node.name,
       icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
-      badge: <Chip size="md" tone="neutral">{node.count}</Chip>,
+      // A plain count at the row's end, like a document's age — the mockup's
+      // tree has no chips (WS-K).
+      meta: String(node.count),
     }),
     unfiled: (count) => ({
       id: UNFILED,
@@ -636,7 +636,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       isDir: true,
       title: 'Unfiled',
       icon: <FileKindMark kind="page" size="sm" variant="glyph" />,
-      badge: <Chip size="md" tone="neutral">{count}</Chip>,
+      meta: String(count),
     }),
   }), [folderStore.tree, folderStore.placements, folderStore.unfiledCount, folderDocuments, query, folderSort, leafContext]);
   // Every folder starts open (the mockup's tree), once, when the list lands;
@@ -897,9 +897,12 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
 
   const QUICK_RECENT = 'quick:recent';
   const QUICK_SHARED = 'quick:shared';
+  // A plain list, no icons (the All documents mockup, WS-K): All documents,
+  // then the two quick views.
   const quickItems: ConversationShelfItem[] = [
-    { id: QUICK_RECENT, label: 'Recent', icon: <HistoryIcon /> },
-    { id: QUICK_SHARED, label: 'Shared with me', icon: <UsersIcon /> },
+    { id: VIEW_ALL, label: 'All documents' },
+    { id: QUICK_RECENT, label: 'Recent' },
+    { id: QUICK_SHARED, label: 'Shared with me' },
   ];
   const onQuick = (id: string) => {
     if (id === QUICK_RECENT || id === QUICK_SHARED) {
@@ -910,7 +913,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     setQuickView(null);
     openView(id);
   };
-  const quickActive = quickView === 'recent' ? QUICK_RECENT : quickView === 'shared' ? QUICK_SHARED : activeView === VIEW_INBOX ? VIEW_INBOX : null;
+  const quickActive = quickView === 'recent' ? QUICK_RECENT : quickView === 'shared' ? QUICK_SHARED
+    : activeView === VIEW_INBOX ? VIEW_INBOX
+    // The whole list, unnarrowed: not while a folder or a document is picked.
+    : activeView === VIEW_ALL && !documentId && !linkedFolderNode ? VIEW_ALL
+    : null;
 
   const failures = [
     share.failure ? { id: 'share', text: share.failure, clear: share.clearFailure } : null,
@@ -944,7 +951,11 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     </Stack>
   ) : groupBy === 'folders' ? (
     <Stack gap="xs" className="px-2 pb-3">
-      <RailSectionHeader label="Folders" presentational={false} />
+      <RailSectionHeader
+        label="Folders"
+        presentational={false}
+        actions={[{ label: 'New folder', icon: <PlusIcon size={16} />, onClick: () => setFolderDialog({ mode: 'new', parentFolderId: null, name: '' }), 'data-testid': 'explorer-new-folder' }]}
+      />
       {folderStore.loading ? (
         <InlinePlaceholder>Loading folders…</InlinePlaceholder>
       ) : folderTree.length === 0 ? (
@@ -983,7 +994,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ) : (
         <>
           <Stack gap="none" className="px-3.5 pb-2">
-            <ConversationShelf compact size="md" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
+            <ConversationShelf compact plain size="md" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
           </Stack>
           {folderBody}
         </>
@@ -1223,10 +1234,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             />
           ),
           railWidth: 'lg' as const,
-        } : { railWidth: 'ml' as const })}
-        {...(groupBy === 'status' ? {} : {
-          railHeader: <SearchInput size="md" value={query} onChange={setQuery} onClear={() => setQuery('')} placeholder="Search all files…" className="w-full" data-testid="explorer-search" />,
-        })}
+        } : { railWidth: 'md' as const })}
+        // No search field here: search lives in the main column (WS-K, lane L2).
         // The Work column is a list to the bottom edge (the mockup); Templates
         // and Data types stay one switch away, under Folders and Types.
         railFooter={groupBy === 'status' ? undefined :
@@ -1234,7 +1243,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
             <ConversationShelf compact size="md" items={[
               { id: VIEW_TYPES, label: 'Templates', icon: <FolderIcon /> },
-              { id: VIEW_DATA_TYPES, label: 'Data types', icon: <CodeIcon /> },
+              { id: VIEW_DATA_TYPES, label: 'Data types', icon: <FolderIcon /> },
             ]} activeId={activeView} onSelect={openView} data-testid="explorer-manage" />
           </Stack>
         }
@@ -1248,7 +1257,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         railLabel="the documents list"
         railTitle={groupBy === 'status' ? 'Work' : 'Documents'}
         railCount={railCount}
-        railHeading="prominent"
+        railHeading={groupBy === 'status' ? 'prominent' : 'label'}
         railActions={
           <>
           <IconButton

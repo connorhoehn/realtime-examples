@@ -25,11 +25,12 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, Banner, CollapsedIconStrip, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, ActivityIcon, BranchIcon, ChatIcon, DocumentIcon, EyeIcon, HistoryIcon, PeopleIcon, PhoneIcon, UsersIcon, VideoIcon, type NavRailItem } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CollapsedIconStrip, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, type NavRailItem } from '@connorhoehn/ui-components';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
-import { documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface, type SurfaceNavEntry } from './sidebarPreference';
+import { useNarrowViewport } from '../hooks/useNarrowViewport';
+import { documentsRailDefaultOpen, DOCUMENTS_RAIL_OPEN_MIN_PX, documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
@@ -475,19 +476,24 @@ function AppLayoutInner({
 
   // The Documents surface's grouped nav (expanded sidebar only).
   const documentsNavItems = useMemo<NavRailItem[]>(() => {
-    const icons: Record<SurfaceNavEntry['icon'], React.ReactNode> = {
-      document: <DocumentIcon />, activity: <ActivityIcon />, branch: <BranchIcon />, history: <HistoryIcon />,
-      chat: <ChatIcon />, phone: <PhoneIcon />, people: <PeopleIcon />, video: <VideoIcon />, eye: <EyeIcon />, users: <UsersIcon />,
-    };
+    // Labels only (the All documents mockup, WS-K): the rail is a list of
+    // places, and the folded strip is where the glyphs live.
     return documentsSurfaceNav({ chat: unreadBadge, calls: missedBadge }).map((entry) => ({
       id: entry.to + entry.label,
       label: entry.label,
       to: entry.to,
       group: entry.group,
-      icon: icons[entry.icon],
       ...(entry.badge ? { badge: entry.badge } : {}),
     }));
   }, [unreadBadge, missedBadge]);
+
+  // One item lit, not two: Inbox sits under /documents and Runs under
+  // /pipelines, so a prefix match would light Documents or Pipelines beside it.
+  const documentsNavActiveHref = location.pathname.startsWith('/documents/inbox') ? '/documents/inbox'
+    : location.pathname.startsWith('/documents') ? '/documents'
+    : location.pathname.startsWith('/pipelines/runs') ? '/pipelines/runs'
+    : location.pathname.startsWith('/pipelines') ? '/pipelines'
+    : location.pathname;
 
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
@@ -506,9 +512,16 @@ function AppLayoutInner({
   // route's claim — sits in `sidebarBySurface` on top of what storage says.
   const sidebarSurface = sidebarSurfaceFor(location.pathname);
   const [sidebarBySurface, setSidebarBySurface] = useState<Partial<Record<SidebarSurface, boolean>>>({});
+  // The All documents page opens the Workspace rail from 1440px (WS-K); the
+  // user's stored fold choice for the surface still wins over that default.
+  const belowDocumentsRailWidth = useNarrowViewport(DOCUMENTS_RAIL_OPEN_MIN_PX - 1);
+  const documentsRailFallback = sidebarSurface === 'documents'
+    && documentsRailDefaultOpen(location.pathname, belowDocumentsRailWidth ? 0 : DOCUMENTS_RAIL_OPEN_MIN_PX);
   const storedSidebarOpen = useMemo(
-    () => readSidebarOpen(shellStorage(), sidebarSurface),
-    [sidebarSurface],
+    () => (sidebarSurface === 'documents'
+      ? readSidebarOpen(shellStorage(), sidebarSurface, documentsRailFallback)
+      : readSidebarOpen(shellStorage(), sidebarSurface)),
+    [sidebarSurface, documentsRailFallback],
   );
   const sidebarOpen = sidebarBySurface[sidebarSurface] ?? storedSidebarOpen;
   // Only the Documents surface has an expanded sidebar (its grouped nav). The
@@ -549,7 +562,10 @@ function AppLayoutInner({
   // (AppShell `sidebarFullHeight`), so the brand starts beside it.
   const SIDEBAR_COLLAPSED_WIDTH = 52;
   const SIDEBAR_OPEN_WIDTH = 260;
-  const SIDEBAR_WIDTH = columnOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+  // The Documents surface's Workspace rail is the mockup's 224px column, edge
+  // to edge (NavRail draws its own insets); a docked call keeps the padded 260.
+  const documentsRailOpen = columnOpen && sidebarSurface === 'documents';
+  const SIDEBAR_WIDTH = documentsRailOpen ? 224 : columnOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
   const HEADER_H = 53;
   // The band's TOTAL height, border included — measured, not derived. The tabs
   // are `h-9` and the 1px rule sits inside that box, so the whole band is 36px
@@ -632,7 +648,7 @@ function AppLayoutInner({
         // the brand, the section tabs and the page all start on one line.
         subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
-        sidebarClassName={columnOpen ? 'p-4' : 'py-0'}
+        sidebarClassName={documentsRailOpen ? 'p-0' : columnOpen ? 'p-4' : 'py-0'}
         sidebarFullHeight={!columnOpen}
         // Full-bleed drops the padding and the stack gap: an infinite canvas
         // has no width it wants, so every reserved pixel is drawing surface
@@ -803,8 +819,9 @@ function AppLayoutInner({
                 />
               }
               items={documentsNavItems}
-              activeHref={location.pathname}
-              match="prefix"
+              activeHref={documentsNavActiveHref}
+              match="exact"
+              size="md"
               width="default"
               storageKey="gw:shell:documents-nav"
               renderLink={(item, props) => (item.to ? renderNavLink({ to: item.to }, props) : null)}

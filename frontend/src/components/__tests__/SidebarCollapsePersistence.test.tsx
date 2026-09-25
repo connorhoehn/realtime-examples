@@ -21,6 +21,7 @@ import { renderHook } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
 import {
+  documentsRailDefaultOpen,
   readSidebarOpen,
   sidebarStorageKey,
   sidebarSurfaceFor,
@@ -181,5 +182,23 @@ describe('useFullBleedRoute and the preference', () => {
     expect(chrome.setSidebarOpen).not.toHaveBeenCalled();
     unmount();
     expect(chrome.setSidebarOpenForRoute).not.toHaveBeenCalled();
+  });
+});
+
+// WS-K (the All documents mockup): the Workspace rail opens on the All
+// documents page from 1440px, folds below it and on every other Documents
+// route, and a stored choice still wins.
+describe('documentsRailDefaultOpen', () => {
+  it('opens on /documents at 1440px and up only', () => {
+    expect(documentsRailDefaultOpen('/documents', 1440)).toBe(true);
+    expect(documentsRailDefaultOpen('/documents/', 1672)).toBe(true);
+    expect(documentsRailDefaultOpen('/documents', 1439)).toBe(false);
+    expect(documentsRailDefaultOpen('/documents/doc-1', 1672)).toBe(false);
+  });
+
+  it('is only the fallback: a stored fold choice wins', () => {
+    const storage = { getItem: () => 'collapsed' };
+    expect(readSidebarOpen(storage, 'documents', documentsRailDefaultOpen('/documents', 1672))).toBe(false);
+    expect(readSidebarOpen(null, 'documents', documentsRailDefaultOpen('/documents', 1672))).toBe(true);
   });
 });

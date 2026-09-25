@@ -87,7 +87,7 @@ describe('documentTreeNodes — nesting', () => {
       'type:T<null', 'root<type:T', 'c1<root', 'c2<root', 'orphan<type:T',
     ]);
     // The folder counts every document of the type, nested or not.
-    expect(nodes[0]!.badge).toBeTruthy();
+    expect(nodes[0]!.meta).toBe('4');
   });
 
   it('carries a row status through', () => {
