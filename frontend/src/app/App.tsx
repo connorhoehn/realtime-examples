@@ -79,6 +79,7 @@ const PanelsView = lazy(() => import('../components/PanelsView'));
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
 const DocumentListPage = lazy(() => import('../components/doc-editor/DocumentListPage'));
+const AllDocumentsComposerDock = lazy(() => import('../components/doc-editor/AllDocumentsComposerDock'));
 const InboxPage = lazy(() => import('../components/inbox/InboxPage'));
 // De-forked 2026-09-07: the app carried its own copy of this page only
 // because ui-components/doc-types was not a build entry and had no import
@@ -974,7 +975,20 @@ function DocumentListRoute(props: {
     notify: (message, tone) => toast(message, { type: tone === 'error' ? 'error' : 'info' }),
   });
 
+  // The "+" chip's search in the composer: every kind of document by title.
+  const searchPromptDocuments = useCallback((query: string) => {
+    const needle = query.trim().toLowerCase();
+    return documents
+      .filter((doc) => !needle || (doc.title || '').toLowerCase().includes(needle))
+      .slice(0, 12)
+      .map((doc) => ({ id: doc.id, title: doc.title || 'Untitled', kind: doc.type === 'presentation' ? 'presentation' : doc.type === 'diagram' ? 'diagram' : 'page' }));
+  }, [documents]);
+
+  // The list scrolls; the composer is pinned at the bottom of the column
+  // with nothing below or over it (PLAN WS-K, lane L3).
   return (
+    <Stack gap="none" className="h-full min-h-0 min-w-0" data-testid="alldocs-column">
+    <Stack gap="none" className="min-h-0 min-w-0 flex-1 overflow-auto">
     <DocumentListPage
       onCreateFromFixture={(request) => { void createPresentation(request); }}
       onSearchDocumentSources={searchDocumentSources}
@@ -1008,6 +1022,15 @@ function DocumentListRoute(props: {
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(carryDevIdentity(`/documents/${docId}`, location.search))}
     />
+    </Stack>
+    <AllDocumentsComposerDock
+      className="shrink-0 bg-surface pt-2 [--dock-inset:1.25rem]"
+      idToken={props.idToken}
+      searchDocuments={searchPromptDocuments}
+      createDocument={createDocument}
+      onOpenDocument={(doc) => navigate(presentationOpenPath(doc.id, location.search))}
+    />
+    </Stack>
   );
 }
 

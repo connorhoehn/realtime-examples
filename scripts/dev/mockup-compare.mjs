@@ -3,7 +3,7 @@
 //
 //   node scripts/dev/mockup-compare.mjs --mockup <png> [--url /documents/...]
 //        [--viewport 1672x941] [--theme light] [--out <dir>] [--name folders]
-//        [--base http://localhost:15174]
+//        [--base http://localhost:15174] [--click <selector>] [--actions <module.mjs>]
 //
 // Writes into --out (default: next to the mockup):
 //   <name>-<theme>-<WxH>.png          the live page
@@ -58,6 +58,12 @@ try {
   await page.waitForSelector(READY, { timeout: 20000 });
   await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), THEME);
   if (CLICK) await page.locator(CLICK).first().click({ timeout: 8000 }).catch((e) => console.error(`--click: ${e.message}`));
+  // --actions <module.mjs>: `export default async (page) => {…}` — drive the UI
+  // into the mockup's state (add chips, type a draft) before the shot.
+  if (args.actions) {
+    const mod = await import(path.resolve(args.actions));
+    await mod.default(page).catch((e) => console.error(`--actions: ${e.message}`));
+  }
   await page.waitForTimeout(Number(args.settle ?? 2500));
   // Park the pointer off the page so no hover state is captured.
   await page.mouse.move(W - 2, H - 2);
