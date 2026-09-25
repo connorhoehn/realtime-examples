@@ -28,10 +28,13 @@ export interface CommentReplyFieldProps {
   onResolve?: () => void;
   onAskAgent?: (instruction: string) => void;
   onAssign?: (user: MentionUser) => void;
+  /** `dock`: the page composer's Reply mode (library `variant="dock"`). Default `card`. */
+  variant?: 'card' | 'dock';
+  placeholder?: string;
   'data-testid'?: string;
 }
 
-export function CommentReplyField({ mentionUsers, submit, close, onResolve, onAskAgent, onAssign, 'data-testid': testId }: CommentReplyFieldProps) {
+export function CommentReplyField({ mentionUsers, submit, close, onResolve, onAskAgent, onAssign, variant, placeholder, 'data-testid': testId }: CommentReplyFieldProps) {
   const composerRef = useRef<CommentReplyComposerHandle | null>(null);
   const onText = useCallback((text: string) => composerRef.current?.insertText(text), []);
   const transcribe = useTranscribeControl({ onText });
@@ -65,6 +68,8 @@ export function CommentReplyField({ mentionUsers, submit, close, onResolve, onAs
       {...(onAssign ? { onAssign: (user: MentionUser) => { onAssign(user); close(); } } : {})}
       onCancel={close}
       dictation={dictation}
+      {...(variant ? { variant } : {})}
+      {...(placeholder ? { placeholder } : {})}
       {...(testId ? { 'data-testid': testId } : {})}
     />
   );

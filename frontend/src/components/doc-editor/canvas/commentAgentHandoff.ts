@@ -9,6 +9,7 @@
 // carries what the dock needs to show and send — nothing is sent from here.
 
 import { useSyncExternalStore } from 'react';
+import type { CommentReplyComposerProps } from '@connorhoehn/ui-components/doc-editor';
 
 export interface CommentAgentHandoff {
   documentId: string;
@@ -34,6 +35,8 @@ function emit() { for (const l of listeners) l(); }
 export function handOffComment(input: Omit<CommentAgentHandoff, 'nonce'>): CommentAgentHandoff {
   const next = { ...input, nonce: ++nonce };
   current.set(input.documentId, next);
+  // "Ask agent" (or `/agent` from a reply) takes the dock over from Reply.
+  replies.delete(input.documentId);
   emit();
   return next;
 }
@@ -83,3 +86,63 @@ export function handoffChipLabel(h: Pick<CommentAgentHandoff, 'author' | 'quote'
 
 /** Chip id prefix, so the dock tells the comment chip from the document chip. */
 export const COMMENT_CHIP_PREFIX = 'comment:';
+
+// ── Reply in the dock ─────────────────────────────────────────────────────
+//
+// A card's Reply no longer opens a box in the card: it puts the page's docked
+// composer into Reply mode for that comment. Same per-document store shape as
+// the agent hand-off above; the target carries the card's own send paths (the
+// same `onReply` / resolve / hand-off the in-card box used), so the dock posts
+// exactly what the card would have.
+
+/** The mention entry `CommentReplyComposer` takes. */
+export type ReplyMentionUser = CommentReplyComposerProps['mentionUsers'][number];
+
+export interface CommentReplyTarget {
+  documentId: string;
+  /** The comment being answered — the root or a nested reply. */
+  commentId: string;
+  /** The card (root thread) it sits in, highlighted while the reply is written. */
+  threadId: string;
+  author: string;
+  quote?: string;
+  mentionUsers: ReplyMentionUser[];
+  /** Posts the reply to `commentId` (the card's `onReply`). */
+  submit: (text: string) => void;
+  /** `/resolve` — absent on a resolved thread. */
+  resolve?: () => void;
+  /** `/agent <what>` — absent when no agent can edit the page. */
+  askAgent?: (instruction: string) => void;
+  /** `/assign @person`. */
+  assign: (user: ReplyMentionUser) => void;
+  nonce: number;
+}
+
+const replies = new Map<string, CommentReplyTarget>();
+
+export function startCommentReply(input: Omit<CommentReplyTarget, 'nonce'>): CommentReplyTarget {
+  const next = { ...input, nonce: ++nonce };
+  replies.set(input.documentId, next);
+  emit();
+  return next;
+}
+
+export function clearCommentReply(documentId: string, nonceOf?: number): void {
+  const now = replies.get(documentId);
+  if (!now || (nonceOf !== undefined && now.nonce !== nonceOf)) return;
+  replies.delete(documentId);
+  emit();
+}
+
+export function commentReplyFor(documentId: string): CommentReplyTarget | null {
+  return replies.get(documentId) ?? null;
+}
+
+export function useCommentReplyTarget(documentId: string | null | undefined): CommentReplyTarget | null {
+  return useSyncExternalStore(subscribe, () => (documentId ? commentReplyFor(documentId) : null), () => null);
+}
+
+/** The dock's placeholder in Reply mode: "Reply to frank…". Pure. */
+export function replyPlaceholder(author: string): string {
+  return `Reply to ${shortAuthor(author)}…`;
+}

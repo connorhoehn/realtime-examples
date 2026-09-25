@@ -22,6 +22,18 @@
 // `/run ` switches to Agent and `>` to Terminal (library `modeTriggers`,
 // refused with the reason while Terminal is off).
 //
+// ## Reply (a margin card's Reply)
+//
+// A card's Reply does not open a box in the card: it puts THIS composer into
+// Reply mode for that comment (`startCommentReply`, the same per-document
+// store as "Ask agent"). The bar above reads "Replying to frank on '…'", the
+// field is the library `CommentReplyComposer` at dock size (via
+// `CommentReplyField`: @mentions, `/resolve`, `/agent`, `/assign`, the
+// dictation mic), its placeholder "Reply to frank…", focused. Send posts the
+// reply to that comment through the card's own `onReply`. Escape or × returns
+// to the mode and draft the composer had — the draft is this dock's
+// controlled state (or a snapshot when uncontrolled), never cleared by a reply.
+//
 // ## Slash commands
 //
 // The strip's muted `/ commands` and the command bar come from the editor's
@@ -105,10 +117,14 @@ import { useDocumentAsideOptional } from './explorer/documentAside';
 import {
   COMMENT_CHIP_PREFIX,
   clearCommentHandoff,
+  clearCommentReply,
   handoffChipLabel,
   handoffInstruction,
+  replyPlaceholder,
   useCommentHandoff,
+  useCommentReplyTarget,
 } from './canvas/commentAgentHandoff';
+import { CommentReplyField } from './canvas/CommentReplyField';
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -356,6 +372,10 @@ export function DocumentComposerDock({
   // the caret at its end. Nothing is sent: the person reviews and presses Send.
   const handoff = useCommentHandoff(documentId);
   const [resolveOnApply, setResolveOnApply] = useState(true);
+  // ── Reply mode: a margin card's Reply, answered from here ────────────────
+  const replyTarget = useCommentReplyTarget(documentId);
+  // The document changed under a reply: it answers the old page's comment.
+  useEffect(() => () => clearCommentReply(documentId), [documentId]);
   const commands = useMemo(() => {
     const base = documentDockCommands({
       documentId, displayName, idToken, ...(userId ? { userId } : {}), ...(chatChannel ? { chatChannel } : {}),
@@ -493,6 +513,28 @@ export function DocumentComposerDock({
     else composerRef.current?.focus();
   }, [handoff, workflows]);
 
+  // Leaving Reply mode puts the caret back in the draft it left. Controlled
+  // (`workflows`), the draft never went anywhere; uncontrolled, it is the
+  // snapshot taken as Reply opened.
+  const uncontrolledDraft = useRef<string | null>(null);
+  const replying = replyTarget != null;
+  const wasReplying = useRef(false);
+  if (replying && !wasReplying.current && !workflows) {
+    const editor = composerRef.current?.editor;
+    uncontrolledDraft.current = editor && !editor.isDestroyed ? editor.getHTML() : null;
+  }
+  useEffect(() => {
+    const was = wasReplying.current;
+    wasReplying.current = replying;
+    if (!was || replying) return;
+    const editor = composerRef.current?.editor;
+    if (!editor || editor.isDestroyed) { composerRef.current?.focus(); return; }
+    const chain = editor.chain();
+    if (!workflows && uncontrolledDraft.current) chain.setContent(uncontrolledDraft.current);
+    uncontrolledDraft.current = null;
+    chain.focus('end').run();
+  }, [replying, workflows]);
+
   const workflowSections = useMemo<DropdownMenuSection[]>(() => (choices.length > 0 ? [{
     label: 'Pipelines',
     scroll: choices.length > 8,
@@ -561,7 +603,18 @@ export function DocumentComposerDock({
   const modelBanner = modelUnavailable ? (
     <Banner variant="warning" data-testid="page-composer-model-unavailable">{modelUnavailable}</Banner>
   ) : null;
-  const above = handoffBar || errorBanner || modelBanner ? <>{modelBanner}{errorBanner}{handoffBar}</> : undefined;
+  const closeReply = useCallback(() => { if (replyTarget) clearCommentReply(documentId, replyTarget.nonce); }, [documentId, replyTarget]);
+  const replyBar = replyTarget ? (
+    <CommentHandoffBar
+      variant="reply"
+      author={replyTarget.author}
+      {...(replyTarget.quote ? { quote: replyTarget.quote } : {})}
+      onDismiss={closeReply}
+      data-testid="page-composer-reply"
+    />
+  ) : null;
+  const commentBar = replyBar ?? handoffBar;
+  const above = commentBar || errorBanner || modelBanner ? <>{modelBanner}{errorBanner}{commentBar}</> : undefined;
 
   return (
     <FloatingComposerDock
@@ -575,7 +628,22 @@ export function DocumentComposerDock({
       // the gutter above it is the wrapper's, and there is nothing below.
       {...(className ? { className } : {})}
       data-testid="page-composer-dock"
-      composer={(
+      composer={replyTarget ? (
+        <CommentReplyField
+          // One field per target: a second card's Reply remounts it focused,
+          // empty, with that card's send paths.
+          key={replyTarget.nonce}
+          variant="dock"
+          placeholder={replyPlaceholder(replyTarget.author)}
+          mentionUsers={replyTarget.mentionUsers}
+          submit={(text) => { replyTarget.submit(text); closeReply(); }}
+          close={closeReply}
+          {...(replyTarget.resolve ? { onResolve: replyTarget.resolve } : {})}
+          {...(replyTarget.askAgent ? { onAskAgent: replyTarget.askAgent } : {})}
+          onAssign={replyTarget.assign}
+          data-testid="page-composer-reply-field"
+        />
+      ) : (
         <RichChatComposer
           ref={composerRef}
           onSend={onSend}

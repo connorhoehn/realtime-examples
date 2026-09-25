@@ -30,7 +30,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import { isEditorLive, viewDom } from './editorLifecycle';
-import { handOffComment } from './commentAgentHandoff';
+import { handOffComment, startCommentReply, useCommentReplyTarget } from './commentAgentHandoff';
+import type { CommentReplyRequest } from './useCanvasGutterItems';
 import type { CommentAsk } from './useCanvasGutterItems';
 import {
   CanvasDocumentView,
@@ -370,6 +371,19 @@ export default function CanvasDocumentPane({
     });
   }, [meta]);
 
+  // A card's Reply puts the docked composer into Reply mode (the dock is
+  // mounted exactly when `agentHandoff` is set); the card being answered
+  // stays highlighted while the reply is written.
+  const replyTarget = useCommentReplyTarget(agentHandoff ? meta?.id : null);
+  const replyingTo = useMemo(
+    () => (replyTarget ? { threadId: replyTarget.threadId, commentId: replyTarget.commentId } : null),
+    [replyTarget],
+  );
+  const requestReply = useCallback((request: CommentReplyRequest) => {
+    if (!meta) return;
+    startCommentReply({ documentId: meta.id, ...request });
+  }, [meta]);
+
   const {
     items: gutterItems,
     highlights,
@@ -386,7 +400,7 @@ export default function CanvasDocumentPane({
     onReply: onAddComment,
     onResolveThread,
     onUnresolveThread,
-    ...(agentHandoff ? { onAskAgent: askCommentAgent } : {}),
+    ...(agentHandoff ? { onAskAgent: askCommentAgent, onReplyRequest: requestReply, replyingTo } : {}),
   });
 
   // WS-J lane B: ⌥2 — the composer's Agent shortcut — while a margin card is

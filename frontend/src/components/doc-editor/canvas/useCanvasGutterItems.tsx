@@ -68,7 +68,7 @@ import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
 import type { CommentThread, Participant } from '../../../types/document';
 import { viewDom } from './editorLifecycle';
-import { CommentReplyField } from './CommentReplyField';
+import { CommentReplyField, type MentionUser } from './CommentReplyField';
 import { UNSECTIONED } from '../../../hooks/useDocumentComments';
 
 /**
@@ -108,6 +108,26 @@ export interface UseCanvasGutterItemsOptions {
    * `/agent <what>` in the reply box). Absent: no agent can edit this page.
    */
   onAskAgent?: (ask: CommentAsk, instruction?: string) => void;
+  /**
+   * Reply goes to the page's docked composer (its Reply mode) instead of a box
+   * in the card. Absent: the card keeps its own reply box (no dock mounted).
+   */
+  onReplyRequest?: (request: CommentReplyRequest) => void;
+  /** The comment whose reply the dock is writing — its card is highlighted. */
+  replyingTo?: { threadId: string; commentId: string } | null;
+}
+
+/** What a card's Reply hands the dock: whose comment, and the card's send paths. */
+export interface CommentReplyRequest {
+  commentId: string;
+  threadId: string;
+  author: string;
+  quote?: string;
+  mentionUsers: MentionUser[];
+  submit: (text: string) => void;
+  resolve?: () => void;
+  askAgent?: (instruction: string) => void;
+  assign: (user: MentionUser) => void;
 }
 
 /** What "Ask agent" hands over — the thread as the composer shows it. */
@@ -335,6 +355,8 @@ export function useCanvasGutterItems({
   onResolveThread,
   onUnresolveThread,
   onAskAgent,
+  onReplyRequest,
+  replyingTo = null,
 }: UseCanvasGutterItemsOptions): CanvasCommentView {
   const threads = useMemo(() => canvasThreads(comments), [comments]);
 
@@ -443,6 +465,23 @@ export function useCanvasGutterItems({
       commentId: thread.id, sectionId, author: thread.displayName, text: thread.text,
       ...(quote?.trim() ? { quote: quote.trim() } : {}),
     };
+    if (onReplyRequest) {
+      return {
+        ...(onAskAgent ? { onAskAgent: () => onAskAgent(ask) } : {}),
+        replyingToId: replyingTo?.threadId === thread.id ? replyingTo.commentId : null,
+        onReplyRequest: ({ commentId, author }: { commentId: string; author: string }) => onReplyRequest({
+          commentId,
+          threadId: thread.id,
+          author,
+          ...(ask.quote ? { quote: ask.quote } : {}),
+          mentionUsers,
+          submit: (text: string) => onReply(sectionId, text, commentId),
+          ...(!thread.resolved ? { resolve: () => onResolveThread(sectionId, thread.id) } : {}),
+          ...(onAskAgent ? { askAgent: (instruction: string) => onAskAgent(ask, instruction) } : {}),
+          assign: (user: MentionUser) => onReply(sectionId, `Assigned to @${user.displayName}`, commentId),
+        }),
+      };
+    }
     return {
       ...(onAskAgent ? { onAskAgent: () => onAskAgent(ask) } : {}),
       renderReply: ({ submit, close }: { submit: (text: string) => void; close: () => void }) => (
@@ -457,7 +496,7 @@ export function useCanvasGutterItems({
         />
       ),
     };
-  }, [mentionUsers, onAskAgent, onReply, onResolveThread]);
+  }, [mentionUsers, onAskAgent, onReply, onResolveThread, onReplyRequest, replyingTo]);
 
   const items = useMemo(() => {
     // The bottom of everything that HAS a position, so the unplaced and the
@@ -503,14 +542,15 @@ export function useCanvasGutterItems({
         top: placement.kind === 'anchored' || placement.kind === 'sectioned'
           ? placement.top
           : stackTop,
-        active: focusedId === thread.id,
+        // Also while the dock is writing a reply to it: the card being answered.
+        active: focusedId === thread.id || replyingTo?.threadId === thread.id,
         // An orphan says so in its own quote header ("Original text was
         // removed" over the stored snapshot) — see `threadContext`.
         content: card,
       });
     }
     return out;
-  }, [threads, placements, measurement, focusedId, mentionUsers, onReply, onResolveThread, onUnresolveThread, laneBActions]);
+  }, [threads, placements, measurement, focusedId, replyingTo, mentionUsers, onReply, onResolveThread, onUnresolveThread, laneBActions]);
 
   const highlights = useMemo(() => {
     const out: CommentHighlightRef[] = [];
@@ -526,11 +566,11 @@ export function useCanvasGutterItems({
         // `active` outranks `resolved`: the mark the reader is looking at has
         // to be findable from across the page, and a resolved thread they
         // deliberately opened is still the one they are in.
-        state: focusedId === thread.id || hoveredId === thread.id ? 'active' : thread.resolved ? 'resolved' : 'open',
+        state: focusedId === thread.id || hoveredId === thread.id || replyingTo?.threadId === thread.id ? 'active' : thread.resolved ? 'resolved' : 'open',
       });
     }
     return out;
-  }, [threads, placements, focusedId, hoveredId]);
+  }, [threads, placements, focusedId, hoveredId, replyingTo]);
 
   const ghosts = useMemo(() => {
     const out: CommentGhostThread[] = [];
