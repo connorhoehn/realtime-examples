@@ -618,14 +618,34 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
   and B 9 ms, `set-documents` → B 13 ms, offline invitee `notified` and its notice replayed on connect,
   `invite-expired {frank}` at 72 s (60 s TTL + sweep; the call survived, frank `missed`), hard socket drop →
   `reconnecting` +11 ms, `left` +30.0 s (the rejoin grace). Against Tilt with its one replica only ring and
-  accept were served. _Tilt two-replica run pending the merge to main._
+  accept were served.
+- **Live on Tilt, 2 gateway replicas (2026-09-25, main `4580b62b`, RM 0.97.0 `91b87236`, EC 0.8.3):
+  10/10 PASS** (`--port-forward`, one socket per pod): ring across replicas 14 ms, accept back 23 ms,
+  `present` → `call-meta` A 50 ms / B 49 ms, `set-documents` 4 ms, offline `notified` + notice on connect,
+  `invite-expired` at 68 s, hard drop → `reconnecting` +23 ms / `left` +30.0 s, host `remove-participant`
+  across replicas (target told +11 ms, `left` reason `removed` +14 ms, re-accept refused). It took three
+  runs and two gateway fixes to get there:
+  1. **Run 1 (04:01Z): 6/10. Every cross-replica ring was dropped.** Tilt's pods have no `POD_IP`, so the
+     Redis peer register ("no advertisedAddr; skipping") and gossip are both off and measure 0 peers;
+     `MessageRouter.isClientLive` then declared every client on the other replica dead and CallService
+     dropped the invite (`dropped N non-OPEN local client(s)`, `planned: 0`), marking the target `notified`.
+     This hit every call ring across replicas, not only document calls. Fix `85dffaf1`: the node manager
+     keeps its per-tick live-heartbeat node count and `isClientLive` counts those peers.
+  2. **Run 2 (04:17Z): 7/10.** Right after a scale-up the OLD pod's tick count was still 0 for up to 30 s,
+     so its sends to the new pod's clients were dropped. Fix `4580b62b`: a remote node that any lookup just
+     proved alive (`getClientsForUsers` already checks its heartbeat) counts as a peer for 90 s.
+  3. **Run 3 (04:29Z): 8/10, then 10/10 with unique users (04:33Z).** Other sessions' browsers are signed
+     in as `dev-alice` / `dev-connor`; an invite rings every connection of the target, so a foreign tab
+     answered this run's call, dropped, and the call ended through the 1:1 rejoin grace. The same pattern
+     reproduced locally (a second same-user tab answering then dropping) does NOT end the call, so this is
+     recorded as interference, not a gateway bug; the script now uses unique people per run
+     (`--users dev` for the shared ids).
+- **Replica flips (Tilt, all restored with `tilt args --port=11350 --clear`):** 04:01:29Z → 04:04:51Z,
+  04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z (2026-09-25).
 - **Two replicas need peer discovery for ringing.** Without the Redis peer register (no `POD_IP`), each
   process measured zero peers and the router's `isClientLive` declared every other-replica client dead, so
   invites were dropped (`dropped 1 non-OPEN local client`, `planned: 0`) and targets were marked `notified`.
   k8s pods get `POD_IP`, so Tilt is not affected; any non-k8s multi-process setup must set it.
-- **Replica flips:** none made by lane C yet. When the live check runs:
-  `tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off`, then restore with
-  `tilt args --port=11350 --clear`, and record both times here.
 
 ## distributed-core fit
 
