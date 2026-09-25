@@ -110,6 +110,15 @@ class PipelineService {
   runAccess: RunChannelAuthorizer | null = null;
   /** NFR #142: run subscribes waiting for a run nobody knows yet to start: runId → clientId → request. */
   _heldRunSubs: Map<string, Map<string, { data: { channel: string }; exp: number }>> = new Map();
+  /**
+   * NFR #28: how many times each connection asked for a channel, by the
+   * channel name it asked for. The router keeps one subscription per
+   * (connection, channel) and one `unsubscribe` dropped it, so two hooks on
+   * one socket following the same run lost frames when either unmounted.
+   * A repeat subscribe is acked and counted; an unsubscribe only reaches the
+   * router when the last reference goes.
+   */
+  _subRefs: Map<string, Map<string, number>> = new Map();
   // Phase 52 — append-only audit log for trigger / approval / cancel.
   auditLog: AuditLog | null;
   // Phase 52 — pluggable predicate that authorizes approval resolutions.
@@ -319,6 +328,65 @@ class PipelineService {
    */
   async handleSubscribe(clientId: string, data: { channel: string }): Promise<void> {
     const channel = data?.channel;
+    if (typeof channel === 'string' && channel) {
+      const refs = this._subRefs.get(clientId);
+      const count = refs?.get(channel) ?? 0;
+      if (count > 0 && this._isSubscribed(clientId, channel)) {
+        // NFR #28: a second consumer on this socket. Already subscribed;
+        // count it and ack so the caller's own state machine settles.
+        refs!.set(channel, count + 1);
+        this.sendToClient(clientId, {
+          type: 'pipeline',
+          action: 'subscribed',
+          channel,
+          refs: count + 1,
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+      await this._subscribeOnce(clientId, data);
+      if (this._isSubscribed(clientId, channel)) {
+        const map = refs ?? new Map<string, number>();
+        map.set(channel, 1);
+        this._subRefs.set(clientId, map);
+      }
+      return;
+    }
+    return this._subscribeOnce(clientId, data);
+  }
+
+  /** NFR #28: whether the router (or a scoped stand-in for `channel`) holds a subscription for this connection. */
+  _isSubscribed(clientId: string, channel: string): boolean {
+    const mine: Set<string> | undefined = this.router.clientChannels.get?.(clientId);
+    if (!mine || mine.size === 0) return false;
+    if (mine.has(channel)) return true;
+    if (channel === PIPELINE_ALL_CHANNEL) {
+      const userId = this._resolveUserId(clientId);
+      return !!userId && mine.has(pipelineViewerChannel(userId));
+    }
+    if (channel === PIPELINE_APPROVALS_CHANNEL) {
+      return this._approvalScopeChannels(clientId).some((c) => mine.has(c));
+    }
+    return false;
+  }
+
+  /** NFR #28: drop one reference; true when the channel should really be unsubscribed now. */
+  _releaseRef(clientId: string, channel: string): boolean {
+    const refs = this._subRefs.get(clientId);
+    const count = refs?.get(channel) ?? 0;
+    if (count > 1) {
+      refs!.set(channel, count - 1);
+      return false;
+    }
+    if (refs) {
+      refs.delete(channel);
+      if (refs.size === 0) this._subRefs.delete(clientId);
+    }
+    return true;
+  }
+
+  async _subscribeOnce(clientId: string, data: { channel: string }): Promise<void> {
+    const channel = data?.channel;
     if (channel === PIPELINE_ALL_CHANNEL && !this._mayObserveAll(clientId)) {
       return this._subscribeViewerScope(clientId);
     }
@@ -521,6 +589,12 @@ class PipelineService {
    * Thin pass-through to the composed router.
    */
   async handleUnsubscribe(clientId: string, data: { channel: string }): Promise<void> {
+    if (typeof data?.channel === 'string' && data.channel && !this._releaseRef(clientId, data.channel)) {
+      // NFR #28: another consumer on this socket still follows the channel;
+      // it stays subscribed, so no `unsubscribed` ack (that would be false).
+      this.logger.debug?.(`[pipeline] ${clientId} released one reference to ${data.channel}; still subscribed`);
+      return;
+    }
     if (typeof data?.channel === 'string' && data.channel.startsWith(RUN_CHANNEL_PREFIX)) {
       const runId = data.channel.slice(RUN_CHANNEL_PREFIX.length);
       const held = this._heldRunSubs.get(runId);
@@ -1269,6 +1343,7 @@ class PipelineService {
    * Thin pass-through to the composed PipelineWsRouter.
    */
   async handleDisconnect(clientId: string): Promise<void> {
+    this._subRefs.delete(clientId);
     for (const [runId, held] of this._heldRunSubs) {
       if (held.delete(clientId) && held.size === 0) this._heldRunSubs.delete(runId);
     }
