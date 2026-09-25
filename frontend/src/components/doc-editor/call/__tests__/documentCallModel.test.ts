@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   callIdFromSearch,
   callPeople,
+  inCallCount as inCallCountOf,
   callInviteLink,
   callMetaLine,
   callSurfaceReducer,
@@ -17,9 +18,6 @@ import {
   incomingCopy,
   isDocumentCallInvite,
   isDocumentCallLobby,
-  mockupBackgrounds,
-  mockupFaceSprites,
-  sentenceCase,
   readResume,
   RESUME_WINDOW_MS,
   lostCallMessage,
@@ -197,6 +195,12 @@ describe('people', () => {
     expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'brief', presenting: null })).toEqual({ label: 'Present this document', next: 'brief' });
   });
 
+  it('keeps an offline invitee as notified (not in the call)', () => {
+    const rows = callPeople([person({ userId: 'connor', isHost: true }), person({ userId: 'carol', state: 'notified' })]);
+    expect(rows.map((r) => [r.userId, r.state])).toEqual([['connor', 'in-call'], ['carol', 'notified']]);
+    expect(inCallCountOf(rows)).toBe(1);
+  });
+
   it('orders people rows host, in call, invitees, left', () => {
     const rows = callPeople([
       person({ userId: 'carol', state: 'ringing' }),
@@ -306,13 +310,3 @@ describe('resume after reload', () => {
   });
 });
 
-describe('effects catalogue (mockup 04)', () => {
-  it('drops Slate and keeps the rest in order', () => {
-    expect(mockupBackgrounds([{ id: 'none' }, { id: 'blur' }, { id: 'slate' }, { id: 'dusk' }]).map((b) => b.id)).toEqual(['none', 'blur', 'dusk']);
-  });
-  it('puts Sunglasses then Dog ears first, sentence case', () => {
-    const out = mockupFaceSprites([{ id: 'dog-ears', label: '🐶 Dog Ears' }, { id: 'sunglasses', label: '🕶️ Sunglasses' }, { id: 'party-hat', label: '🎉 Party' }]);
-    expect(out.map((f) => f.label)).toEqual(['🕶️ Sunglasses', '🐶 Dog ears', '🎉 Party']);
-    expect(sentenceCase('Blur Background')).toBe('Blur background');
-  });
-});
