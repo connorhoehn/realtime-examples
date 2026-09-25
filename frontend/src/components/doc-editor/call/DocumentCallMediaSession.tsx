@@ -1,0 +1,85 @@
+// frontend/src/components/doc-editor/call/DocumentCallMediaSession.tsx
+//
+// The document call's media: one LVS session (WHIP/WHEP via
+// `LVSHangoutSessionProvider`, SPEC §0 — unchanged transport), mounted by the
+// controller beside the app while the call is joined. It renders nothing. It
+// reports the session back up as RM's `DocumentCallMediaBinding` (members with
+// their streams passed through, speaker, mic/camera/share controls), which is
+// what `useDocumentCall` merges into its participants and what the dock draws.
+
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { LVSHangoutSessionProvider, useLVSHangoutShared, type SessionMember } from '@connorhoehn/lvs-react';
+import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
+import type { DocumentCallMediaBinding } from '@connorhoehn/realtime-modules/client/video';
+import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
+import { usePublishCallIdentity } from '../../../hooks/useCallIdentity';
+
+/** What the dock needs beyond RM's binding: the tracks, and the effects swap. */
+export interface DocumentCallMediaReport extends DocumentCallMediaBinding {
+  /** The raw LVS members, by user id — `members[].stream` for tiles. */
+  lvsMembers: SessionMember[];
+  replaceLocalVideoTrack?: (track: MediaStreamTrack) => Promise<boolean>;
+  error: string | null;
+}
+
+export interface DocumentCallMediaSessionProps {
+  stageToken: string;
+  participantId: string;
+  userId: string;
+  sessionId: string | null;
+  onReport: (report: DocumentCallMediaReport | null) => void;
+}
+
+export function DocumentCallMediaSession({ stageToken, participantId, userId, sessionId, onReport }: DocumentCallMediaSessionProps) {
+  // Stable getAuthToken reading the freshest token (hub#1287 pattern — see VideoCallPanel).
+  const tokenRef = useRef(stageToken);
+  useEffect(() => { tokenRef.current = stageToken; }, [stageToken]);
+  const getAuthToken = useCallback(() => tokenRef.current, []);
+  // The shared effects engine processes the outgoing camera, as in the overlay.
+  const effects = useMediaEffectsContextOptional();
+  const effectsRef = useRef(effects);
+  useEffect(() => { effectsRef.current = effects; }, [effects]);
+  const transformVideoTrack = useMemo(() => (track: MediaStreamTrack) => effectsRef.current?.attach(track) ?? track, []);
+  usePublishCallIdentity({ participantId, sessionId });
+  return (
+    <LVSHangoutSessionProvider opts={{ stageToken, userId, participantId, getAuthToken, transformVideoTrack }}>
+      <MediaBridge onReport={onReport} />
+    </LVSHangoutSessionProvider>
+  );
+}
+
+function MediaBridge({ onReport }: { onReport: DocumentCallMediaSessionProps['onReport'] }) {
+  const lvs = useLVSHangoutShared();
+  const { activeSpeakerId } = useActiveSpeaker({ participants: lvs.members });
+  const speakerUserId = lvs.members.find((m) => m.participantId === activeSpeakerId)?.userId ?? null;
+  const { toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack, leave } = lvs;
+
+  useEffect(() => {
+    onReport({
+      connectionState: lvs.connectionState,
+      members: lvs.members.map((m) => ({
+        userId: m.userId ?? m.participantId,
+        participantId: m.participantId,
+        displayName: m.displayName,
+        cameraOn: m.streams.some((s) => s.getVideoTracks().some((t) => t.enabled && t.readyState === 'live')),
+        audioOn: m.streams.some((s) => s.getAudioTracks().some((t) => t.enabled && t.readyState === 'live')),
+        screenSharing: !!m.screenStream,
+        lvs: m,
+      })),
+      lvsMembers: lvs.members,
+      activeSpeakerUserId: speakerUserId,
+      setMicEnabled: (on: boolean) => toggleMute(!on),
+      setCameraEnabled,
+      startScreenShare: () => startScreenShare(),
+      stopScreenShare,
+      replaceLocalVideoTrack,
+      error: lvs.error,
+    });
+  }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack]);
+
+  // Leaving the call unmounts this: release the channel and clear the report.
+  useEffect(() => () => { leave(); onReport(null); }, [leave, onReport]);
+  return null;
+}
+
+export default DocumentCallMediaSession;

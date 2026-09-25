@@ -79,6 +79,7 @@ import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } fr
 import VideoCallPanel from './VideoCallPanel';
 import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
 import DocumentCallAsideHost from './call/DocumentCallAsideHost';
+import { useDocumentCallPage } from './call/useDocumentCallPage';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
 import DocumentChatPanel from './DocumentChatPanel';
@@ -1219,8 +1220,10 @@ function DocumentEditorPageBody({
     }, 100);
   }, [followingUserId, participants, mode, sections]);
 
+  const stopCallFollow = useRef<() => void>(() => {});
   const handleStopFollow = useCallback(() => {
     setFollowingUserId(null);
+    stopCallFollow.current();
   }, []);
 
   // ------ Activity helpers --------------------------------------------------
@@ -2288,6 +2291,31 @@ function DocumentEditorPageBody({
   // and its v1), ending on the new deck.
   const createDocumentInDomain = documentsDomain?.createDocument;
   const pageTitle = meta?.title?.trim() || 'Untitled page';
+
+  // The document call (app-wide controller) learns this page's awareness and
+  // meta writer from here, and drives the page's follow: following someone in
+  // the call scrolls to their section and shows the follow bar with it.
+  const documentTitleOf = useCallback(
+    (id: string) => (id === documentId ? pageTitle : documentsDomain?.documents.find((d) => d.id === id)?.title),
+    [documentId, pageTitle, documentsDomain?.documents],
+  );
+  const callSectionTitleOf = useCallback((sectionId: string) => sections.find((s) => s.id === sectionId)?.title, [sections]);
+  const callFollow = useDocumentCallPage({
+    documentId,
+    title: pageTitle,
+    participants,
+    sectionTitleOf: callSectionTitleOf,
+    updateMeta,
+    titleOf: documentTitleOf,
+    enabled: !embedded,
+  });
+  const callFollowUserId = callFollow.userId;
+  stopCallFollow.current = callFollow.stop;
+  useEffect(() => {
+    if (!callFollowUserId) return;
+    const person = participants.find((p) => p.userId === callFollowUserId);
+    setFollowingUserId(person ? (person.userId || person.clientId) : callFollowUserId);
+  }, [callFollowUserId, participants]);
   const makeDeckFromPage = useMemo(() => {
     if (!createDocumentInDomain || !idToken || !isCanvas || isDiagramDoc) return undefined;
     return async (): Promise<{ ok: true } | { ok: false; reason: string }> => {

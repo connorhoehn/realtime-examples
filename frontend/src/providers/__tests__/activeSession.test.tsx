@@ -19,6 +19,8 @@ vi.mock('../../components/hangout/CallEndedNotice', () => ({ CallEndedNotice: ()
 vi.mock('../../components/hangout/IncomingCallToast', () => ({ IncomingCallToast: () => null }));
 vi.mock('../../components/hangout/ResumeCallController', () => ({ ResumeCallController: () => null }));
 vi.mock('../../components/hangout/ActiveCallDiscoveryController', () => ({ ActiveCallDiscoveryController: () => null }));
+// The document call's controller has its own tests; here it is a pass-through.
+vi.mock('../../components/doc-editor/call/DocumentCallController', () => ({ DocumentCallController: ({ children }: { children: unknown }) => children }));
 vi.mock('../../contexts/PresenceContext', () => ({ usePresenceContextOptional: () => null }));
 
 // Gateway frame handlers registered by the provider, so tests can push

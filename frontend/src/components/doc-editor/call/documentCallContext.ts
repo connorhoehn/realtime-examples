@@ -13,11 +13,32 @@
 import { createContext, useContext, type Dispatch } from 'react';
 import type { ActiveSession } from '../../../contexts/activeSession';
 import type {
+  DocumentCallAwarenessParticipant,
+  UseAudioVideoSettingsResult,
+  UseDocumentCallResult,
+  UseIncomingDocumentCallsResult,
+  UseMediaDevicesResult,
+} from '@connorhoehn/realtime-modules/client/video';
+import type { PersonEntry } from '../../../hooks/usePeopleDirectory';
+import type { DocumentCallMediaReport } from './DocumentCallMediaSession';
+import type {
   CallSurfaceAction,
   CallSurfaceState,
   DocumentCallStateLike,
   HeaderCallAction,
 } from './documentCallModel';
+
+/** What only the open document page knows, reported to the controller. */
+export interface DocumentCallPageReport {
+  documentId: string;
+  title: string;
+  /** The page's Y awareness, for follow locations. */
+  awareness: DocumentCallAwarenessParticipant[];
+  /** Y.Doc meta writer (`activeCallSessionId`). */
+  updateMeta?: (partial: { activeCallSessionId: string }) => void;
+  /** Titles the page can resolve (the documents list), for the review rows. */
+  titleOf: (documentId: string) => string | undefined;
+}
 
 export interface DocumentCallContextValue {
   /** The document the route shows, or null off a document. */
@@ -25,6 +46,17 @@ export interface DocumentCallContextValue {
   selfUserId: string;
   /** The call, joined or not, and where it is (SPEC §5.3 `useDocumentCall`). */
   state: DocumentCallStateLike;
+  /** The full RM hook result. */
+  call: UseDocumentCallResult;
+  av: UseAudioVideoSettingsResult;
+  devices: UseMediaDevicesResult;
+  incoming: UseIncomingDocumentCallsResult;
+  /** The LVS session while joined (tiles' streams). */
+  media: DocumentCallMediaReport | null;
+  /** Everyone the app knows, self included, with presence. */
+  directory: PersonEntry[];
+  reportPage: (report: DocumentCallPageReport | null) => void;
+  page: DocumentCallPageReport | null;
   /** True while this browser is in a document call. */
   inDocumentCall: boolean;
   /** The head's action for the route's document. */
