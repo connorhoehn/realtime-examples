@@ -60,8 +60,10 @@ export interface DocumentCallContextValue {
   /** Hand the call's media to the global overlay (dock / panel ⤢). */
   popOut: () => void;
   poppedOut: boolean;
-  /** This browser was in the call (the dock may show its ended / error line). */
+  /** This browser joined, or tried to join, the call (the dock shows it connecting, ended or failed). */
   hadJoined: boolean;
+  /** This browser was actually in the call (the error banner reads "Lost the call", not "Couldn't join"). */
+  everInCall: boolean;
   dismissDock: () => void;
   /** People on the call: the in-call roster when joined, else the live gateway roster. */
   othersCount: number;

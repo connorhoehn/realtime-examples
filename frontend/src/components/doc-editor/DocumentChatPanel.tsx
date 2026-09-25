@@ -76,7 +76,7 @@ import {
   type ComposerArgumentItem,
 } from '@connorhoehn/ui-components/social';
 import { RichChatSurface } from '../social/RichChatSurface';
-import { approveRun, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
+import { approveRun, useAgentRunRetry, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
 import { useRunSuggestionReview } from '../../hooks/useRunSuggestionReview';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
@@ -599,7 +599,14 @@ function RoomChatThreadBody({
       })),
     [chat.messages],
   );
-  const agentRunStatus = useAgentRunStatus(agentRuns, idToken ?? null);
+  // A retried run is tracked under the card's original run id — see useAgentRunRetry.
+  const [runAliases, setRunAliases] = useState<Record<string, string>>({});
+  const trackedRuns = useMemo(
+    () => [...agentRuns, ...agentRuns.flatMap((run) => (runAliases[run.runId] ? [{ ...run, runId: runAliases[run.runId] }] : []))],
+    [agentRuns, runAliases],
+  );
+  const agentRunStatusRaw = useAgentRunStatus(trackedRuns, idToken ?? null);
+  const agentRunStatus = useCallback((runId: string) => agentRunStatusRaw(runAliases[runId] ?? runId), [agentRunStatusRaw, runAliases]);
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
   const recordingCards = useRecordingCards(recordingIds, { idToken: idToken ?? null });
   const [expiryRecordingId, setExpiryRecordingId] = useState<string | null>(null);
@@ -674,6 +681,9 @@ function RoomChatThreadBody({
     void approveRun(idToken, { runId, stepId, decision })
       .catch((err: unknown) => toastApi?.toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, idToken, toastApi]);
+  // Retry on a failed card: a new run from the failed step, followed by the same card.
+  const retryRun = useAgentRunRetry(agentRuns, idToken ?? null, agentRunStatus, runAliases, setRunAliases,
+    (message, type) => toastApi?.toast(message, { type }));
   // Accept / Reject the suggestions a completed run left in THIS document;
   // the card and the margin take the SAME route, so they cannot end up
   // claiming different things — see useRunSuggestionReview. It also listens for
@@ -879,6 +889,7 @@ function RoomChatThreadBody({
         agentRunStatus={agentRunStatus}
         onDecideRun={decideRun}
         onReviewRun={reviewRunDecision}
+        onRetryRun={retryRun}
         onOpenResult={openRunResult}
         // There is no side pane here, so the run opens beside THIS
         // conversation on the chat page — the condensed run next to the

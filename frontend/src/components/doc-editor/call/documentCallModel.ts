@@ -107,6 +107,38 @@ export function lostCallMessage(reason: string): string {
   return /^lost the call/i.test(r) ? r : `Lost the call — ${r}`;
 }
 
+/** A network failure in plain words; any other reason as it came. */
+export function describeCallError(reason: string): string {
+  const r = reason.trim();
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(r)) return 'the server could not be reached';
+  return r || 'something went wrong';
+}
+
+/**
+ * The dock's error banner (SPEC §2.2 error state). A call this browser was in
+ * reads "Lost the call — …" with Rejoin; a join that never connected (the
+ * popover's Join call, an invite link) reads "Couldn't join the call — …"
+ * with Try again, so a failed join is never silent.
+ */
+export function callErrorBanner(reason: string, everInCall: boolean): { title: string; retryLabel: string } {
+  const r = describeCallError(reason);
+  return everInCall
+    ? { title: lostCallMessage(r), retryLabel: 'Rejoin' }
+    : { title: `Couldn't join the call — ${r}`, retryLabel: 'Try again' };
+}
+
+/**
+ * Whether the dock is drawn: while in the call, and — for a call this browser
+ * joined or tried to join — while it connects (SPEC §2.5: Join call mounts
+ * the dock in `connecting`), after it ended, and when it failed. A failed
+ * *start* stays in the start drawer, which has its own banner.
+ */
+export function dockShown(input: { inCall: boolean; attempted: boolean; phase: DocumentCallPhase }): boolean {
+  if (input.inCall) return true;
+  if (!input.attempted) return false;
+  return input.phase === 'connecting' || input.phase === 'ended' || input.phase === 'error';
+}
+
 /**
  * The top bar's Call button (SPEC §2.1 note): `Start call` on a document with
  * no call, `In call` while in a call, `Call` everywhere else (including a

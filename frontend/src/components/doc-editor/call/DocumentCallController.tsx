@@ -168,11 +168,17 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     wasInCall.current = inDocumentCall;
   }, [inDocumentCall, surface.surface]);
 
-  // Whether the dock may show the call's ended / error line: only after this
-  // browser was in the call, until dismissed (or the call goes idle).
+  // Whether the dock may show the call (connecting, ended or failed): only for
+  // a call this browser joined or tried to join — Join call from the popover
+  // or an invite link mounts it in `connecting` (SPEC §2.5), and a join that
+  // fails before it connects is shown there, not dropped on the floor — until
+  // dismissed (or the call goes idle). A failed start stays in the start
+  // drawer, which has its own banner. `everInCall` picks the banner's copy.
   const [hadJoined, setHadJoined] = useState(false);
-  useEffect(() => { if (inDocumentCall) setHadJoined(true); }, [inDocumentCall]);
-  useEffect(() => { if (call.phase === 'idle') setHadJoined(false); }, [call.phase]);
+  const [everInCall, setEverInCall] = useState(false);
+  useEffect(() => { if (inDocumentCall) { setHadJoined(true); setEverInCall(true); } }, [inDocumentCall]);
+  useEffect(() => { if (call.phase === 'connecting') setHadJoined(true); }, [call.phase]);
+  useEffect(() => { if (call.phase === 'idle') { setHadJoined(false); setEverInCall(false); } }, [call.phase]);
   const dismissDock = useCallback(() => setHadJoined(false), []);
 
   const lastMedia = useRef({ micOn: true, cameraOn: true });
@@ -323,6 +329,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     popOut,
     poppedOut,
     hadJoined,
+    everInCall,
     dismissDock,
     inDocumentCall,
     othersCount,
@@ -335,7 +342,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, othersCount, joinSeq, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, everInCall, dismissDock, inDocumentCall, othersCount, joinSeq, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   const desiredMedia = useMemo(() => ({ audioOn: call.self.audioOn, cameraOn: call.self.cameraOn }), [call.self.audioOn, call.self.cameraOn]);

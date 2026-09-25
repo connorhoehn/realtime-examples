@@ -4,7 +4,10 @@ import {
   callPeople,
   inCallCount as inCallCountOf,
   callInviteLink,
+  callErrorBanner,
   callMetaLine,
+  describeCallError,
+  dockShown,
   callSurfaceReducer,
   collaboratorRows,
   commitCallTitle,
@@ -319,5 +322,32 @@ describe('meterLevel', () => {
     // RMS 0.1 (a fake 440 Hz tone; RM reports ×4 = 0.4) → -20 dBFS → 2/3 → ~6-7 of 10.
     expect(meterLevel(0.4)).toBeCloseTo(2 / 3, 2);
     expect(meterLevel(0.004)).toBe(0);
+  });
+});
+
+describe('a failed join is never silent (SPEC §2.5)', () => {
+  it('dockShown: in the call always; a join this browser attempted while connecting, ended or failed; never for a stale record', () => {
+    expect(dockShown({ inCall: true, attempted: false, phase: 'active' })).toBe(true);
+    expect(dockShown({ inCall: false, attempted: true, phase: 'connecting' })).toBe(true);
+    // A failed start stays in the start drawer (its own banner), never the dock.
+    expect(dockShown({ inCall: false, attempted: false, phase: 'starting' })).toBe(false);
+    expect(dockShown({ inCall: false, attempted: true, phase: 'error' })).toBe(true);
+    expect(dockShown({ inCall: false, attempted: true, phase: 'ended' })).toBe(true);
+    expect(dockShown({ inCall: false, attempted: true, phase: 'idle' })).toBe(false);
+    expect(dockShown({ inCall: false, attempted: false, phase: 'error' })).toBe(false);
+    expect(dockShown({ inCall: false, attempted: false, phase: 'ended' })).toBe(false);
+  });
+
+  it('describeCallError: a fetch failure in plain words, anything else verbatim', () => {
+    expect(describeCallError('Failed to fetch')).toBe('the server could not be reached');
+    expect(describeCallError('NetworkError when attempting to fetch resource.')).toBe('the server could not be reached');
+    expect(describeCallError('Not a participant')).toBe('Not a participant');
+    expect(describeCallError('  ')).toBe('something went wrong');
+  });
+
+  it('callErrorBanner: a join that never connected says so with Try again; a dropped call is Lost the call with Rejoin', () => {
+    expect(callErrorBanner('Failed to fetch', false)).toEqual({ title: "Couldn't join the call — the server could not be reached", retryLabel: 'Try again' });
+    expect(callErrorBanner('the media server stopped answering', true)).toEqual({ title: 'Lost the call — the media server stopped answering', retryLabel: 'Rejoin' });
+    expect(callErrorBanner('Lost the call — the socket closed', true).title).toBe('Lost the call — the socket closed');
   });
 });

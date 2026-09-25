@@ -169,6 +169,15 @@ import {
     channelForCallCard,
     fetchRecordingDecision,
 } from './call/recording-decision';
+import {
+    callCardText,
+    endedCallPatch,
+    findCallCard,
+    liveCallMetadata,
+    makeCallCardIndex,
+    missedCallMetadata,
+    unionParticipants,
+} from './call/call-card';
 // RoomService: slug-addressed room-occupancy WS service. Separate from
 // CallService — `subscribe`/`subscribe-index` surface, plus a thin
 // membership-ingress hook called from CallService for `room:*` lobbies
@@ -1572,6 +1581,31 @@ class DistributedWebSocketServer {
         // multiple identities (via ?as=hank) keeps working.
         const callAuthEnforced = process.env.SKIP_AUTH !== 'true';
         const callMessageRouterRef = this.messageRouter;
+        // Where each call's card is (this node, then Redis, then the thread) —
+        // see src/call/call-card.ts. Redis is optional; without it the index
+        // is per process, which is exactly right for a single-node run.
+        const callCardIndex = makeCallCardIndex(this.redisPublisher ?? null, this.logger);
+        // participantClientIds are CONNECTIONS: the same person on two tabs
+        // is two entries, and a clientId is not a person. Resolve to userIds
+        // and dedupe, because a card showing one person twice is wrong twice
+        // over. Only connections on THIS node resolve; a peer node's people
+        // are named by whoever posts from there.
+        const resolveCallParticipants = (clientIds: string[]): Map<string, { userId: string; displayName?: string }> => {
+            const router: any = callMessageRouterRef;
+            const byUser = new Map<string, { userId: string; displayName?: string }>();
+            for (const cid of clientIds ?? []) {
+                const userId = typeof router?.getUserIdForClient === 'function'
+                    ? router.getUserIdForClient(cid)
+                    : null;
+                if (!userId || byUser.has(userId)) continue;
+                const ctx = router?.localClients?.get?.(cid)?.metadata?.userContext;
+                byUser.set(userId, {
+                    userId,
+                    displayName: typeof ctx?.displayName === 'string' ? ctx.displayName : undefined,
+                });
+            }
+            return byUser;
+        };
         // Lazy import + instantiate the binding repository — only used
         // when recording is wired downstream. Failing to construct
         // (e.g. DDB unreachable at boot) shouldn't crash the gateway.
@@ -1775,20 +1809,98 @@ class DistributedWebSocketServer {
                 // conversation — the same rule documents follow via
                 // onDocumentCreated. Before this, a call left NO trace in the
                 // thread: you could not tell from the transcript that one had
-                // happened, who was in it, or how long it took. The
-                // recordings tab answers some of that afterwards; the thread
-                // is where people actually look.
+                // happened, who was in it, or how long it took.
                 //
-                // Posted when the call ENDS, not when it starts. A stored
-                // message is replayed forever, so a "call in progress" row
-                // would still be advertising a call hours after it finished.
-                // Whether a call is live right now is live state, and the
-                // conversation header already owns it (Join vs Call).
+                // One card per call, posted the moment the call is answered
+                // (`live: true` — an invitation with a Join) and PATCHED in
+                // place when it ends (`live: false` + the duration and roster
+                // — the record). The patch is a `messageUpdated` frame, so
+                // every open tab sees the card change without a reload, and
+                // the stored message is what a reload reads back: a card
+                // never advertises a call that ended while nobody was
+                // watching, because the end is decided here on the server —
+                // a hang-up, a dropped socket after the rejoin grace, or the
+                // sweeper — not by whoever still had the thread open.
+                //
+                // See src/call/call-card.ts for the cross-replica bookkeeping.
+                onCallStarted: async (summary: {
+                    callId: string;
+                    lobbyName: string;
+                    callerId: string;
+                    callerName?: string;
+                    startedAt: number;
+                    participantClientIds: string[];
+                }) => {
+                    const chatService: any = this.services?.get?.('chat');
+                    if (!chatService?.postSystemMessage) return;
+                    const channel = channelForCallCard(summary.lobbyName, channelForLobby);
+                    if (!channel) return;
+                    if (!(await callCardIndex.claim(summary.callId))) return;
+                    const byUser = resolveCallParticipants(summary.participantClientIds);
+                    const starter = summary.callerName || byUser.get(summary.callerId)?.displayName || undefined;
+                    try {
+                        const posted = await chatService.postSystemMessage(
+                            channel,
+                            callCardText('live', starter),
+                            liveCallMetadata({
+                                callId: summary.callId,
+                                lobbyName: summary.lobbyName,
+                                startedAt: summary.startedAt,
+                                participants: Array.from(byUser.values()),
+                                starter,
+                            }),
+                        );
+                        if (posted?.id) {
+                            await callCardIndex.remember(summary.callId, {
+                                channel,
+                                messageId: posted.id,
+                                participants: Array.from(byUser.values()),
+                            });
+                        }
+                    } catch (e: any) {
+                        this.logger.warn(`[call→chat] failed to post live call card for ${summary.callId}: ${e?.message ?? e}`);
+                    }
+                },
+                onCallMissed: async (summary: {
+                    callId: string;
+                    lobbyName: string;
+                    callerId: string;
+                    callerName?: string;
+                    invitedAt?: number;
+                    endedAt: number;
+                    reason: 'cancelled' | 'declined' | 'no-answer';
+                }) => {
+                    const chatService: any = this.services?.get?.('chat');
+                    if (!chatService?.postSystemMessage) return;
+                    const channel = channelForCallCard(summary.lobbyName, channelForLobby);
+                    if (!channel) return;
+                    // The same claim as the live card: a call is one card,
+                    // whichever way it ended.
+                    if (!(await callCardIndex.claim(summary.callId))) return;
+                    const starter = summary.callerName || undefined;
+                    try {
+                        await chatService.postSystemMessage(
+                            channel,
+                            callCardText('missed', starter),
+                            missedCallMetadata({
+                                callId: summary.callId,
+                                lobbyName: summary.lobbyName,
+                                invitedAt: summary.invitedAt,
+                                endedAt: summary.endedAt,
+                                reason: summary.reason,
+                                starter,
+                            }),
+                        );
+                    } catch (e: any) {
+                        this.logger.warn(`[call→chat] failed to post missed call card for ${summary.callId}: ${e?.message ?? e}`);
+                    }
+                },
                 onCallEnded: async (summary: {
                     callId: string;
                     lobbyName: string;
                     callerId: string;
                     callerName?: string;
+                    startedAt?: number;
                     endedAt: number;
                     durationMs?: number;
                     participantClientIds: string[];
@@ -1816,24 +1928,7 @@ class DistributedWebSocketServer {
                         await fetchRecordingDecision(summary.lobbyName),
                     );
 
-                    // participantClientIds are CONNECTIONS: the same person
-                    // on two tabs is two entries, and a clientId is not a
-                    // person. Resolve to userIds and dedupe, because a card
-                    // showing one person twice is wrong twice over.
-                    const router: any = callMessageRouterRef;
-                    const byUser = new Map<string, { userId: string; displayName?: string }>();
-                    for (const cid of summary.participantClientIds ?? []) {
-                        const userId = typeof router?.getUserIdForClient === 'function'
-                            ? router.getUserIdForClient(cid)
-                            : null;
-                        if (!userId || byUser.has(userId)) continue;
-                        const ctx = router?.localClients?.get?.(cid)?.metadata?.userContext;
-                        byUser.set(userId, {
-                            userId,
-                            displayName: typeof ctx?.displayName === 'string' ? ctx.displayName : undefined,
-                        });
-                    }
-                    const participants = Array.from(byUser.values());
+                    const byUser = resolveCallParticipants(summary.participantClientIds);
 
                     // A DM invite carries `callerName`; a room's
                     // participant-state envelope does not, so fall back to the
@@ -1843,26 +1938,56 @@ class DistributedWebSocketServer {
                     const starter = summary.callerName
                         || byUser.get(summary.callerId)?.displayName
                         || undefined;
-                    const who = starter ?? 'Someone';
+                    // The live card, wherever it was posted: this node, a peer
+                    // (Redis), or — when neither remembers — the channel's own
+                    // recent history.
+                    let ref = await callCardIndex.lookup(summary.callId);
+                    if (!ref && typeof chatService.getChannelHistory === 'function') {
+                        try {
+                            const history = await chatService.getChannelHistory(channel, 200);
+                            const messageId = findCallCard(history ?? [], summary.callId);
+                            if (messageId) ref = { channel, messageId };
+                        } catch { /* fall through to a fresh card */ }
+                    }
+                    // Whoever the live card named plus whoever still resolves
+                    // now: a socket that closed before the end no longer maps
+                    // to a person, and the record must not lose them for it.
+                    const participants = unionParticipants(ref?.participants, Array.from(byUser.values()));
+                    const patch = endedCallPatch({
+                        endedAt: summary.endedAt,
+                        durationMs: summary.durationMs,
+                        participants,
+                        recordingFields,
+                    });
                     try {
+                        if (ref && typeof chatService.updateSystemMessage === 'function') {
+                            const updated = await chatService.updateSystemMessage(ref.channel, ref.messageId, {
+                                message: callCardText('live', starter),
+                                metadata: patch,
+                            });
+                            if (updated) {
+                                await callCardIndex.forget(summary.callId);
+                                return;
+                            }
+                            this.logger.warn(`[call→chat] live card ${ref.messageId} for ${summary.callId} could not be updated; posting the record instead`);
+                        }
+                        // No live card (a call answered before this shipped, or a
+                        // start this cluster never saw): the record stands alone.
                         await chatService.postSystemMessage(
                             channel,
-                            `${who} started a call`,
+                            callCardText('live', starter),
                             {
-                                // `kind` is what turns the row into a card
-                                // rather than a line of grey text.
                                 kind: 'call',
                                 callId: summary.callId,
                                 lobbyName: summary.lobbyName,
-                                endedAt: new Date(summary.endedAt).toISOString(),
-                                ...(typeof summary.durationMs === 'number'
-                                    ? { durationMs: summary.durationMs }
+                                ...(typeof summary.startedAt === 'number'
+                                    ? { startedAt: new Date(summary.startedAt).toISOString() }
                                     : {}),
-                                participants,
+                                ...patch,
                                 displayName: starter,
-                                ...recordingFields,
                             },
                         );
+                        await callCardIndex.forget(summary.callId);
                     } catch (e: any) {
                         // Recording a call must never break ending one.
                         this.logger.warn(
