@@ -74,6 +74,7 @@ HOST_PORT_MQ = 13910
 # compute authority — see the agentcore-middleware local_resource below).
 # Confirmed free via `lsof -i tcp:14030` before picking it.
 HOST_PORT_AGENTCORE_MIDDLEWARE = 14030
+HOST_PORT_SPEECH = 14040
 
 # Hostpath that LVS RecordingManager writes per-peer mp4 + transcript.json
 # files to. Referenced both by the lvs-sfu local_resource (further down)
@@ -692,6 +693,13 @@ k8s_yaml(helm(
         # the SFU at loopback:3901 directly (no Tilt port-forward needed).
         'platformApi.env.VIDEO_PUBLIC_URL=http://localhost:3901',
         'platformApi.env.VIDEO_ADMIN_TOKEN=admin',
+        # Speech engine for the call-transcription pipeline's transcribe
+        # step. The pod is Alpine and the engine is a macOS app, so the step
+        # cannot exec it in-pod (every real recording's transcription
+        # dead-lettered on ENOENT and the row sat on "processing" forever).
+        # `speech-host` below wraps the operator's OpenSuperWhisper CLI
+        # behind HTTP on the host. Unset → the step execs SPEECH_CLI itself.
+        'platformApi.env.SPEECH_URL=http://host.docker.internal:' + str(HOST_PORT_SPEECH),
         # LVS recording webhook — shared HMAC secret between LVS
         # (dispatcher) and platform-api (receiver). Dev-only fixed
         # value; rotate via secrets in prod.
@@ -963,6 +971,31 @@ local_resource(
 # 4 TB walk is not something to start on every `tilt up`. Resumable via its
 # state file, so re-triggering continues rather than restarts.
 #   MEDIA_ROOT=/Volumes/nvme/Photos tilt trigger media-walker-host
+# --- Speech engine as host process (OpenSuperWhisper behind HTTP) ---
+#
+# The other end of platform-api's SPEECH_URL (see the helm env above):
+# platform-api/scripts/speech-server.mjs takes the composed recording over
+# HTTP and answers with the CLI's whisper JSON. Same engine and bundle path
+# as transcription-worker-host; that worker's MQ job flow is the pre-pipeline
+# path and platform-api no longer feeds it — this is what the
+# call-transcription pipeline actually uses in dev.
+local_resource(
+    'speech-host',
+    serve_cmd=' '.join([
+        'cd ' + os.getenv('HOME', '/root') + '/Projects/platform-api',
+        '&&', '(lsof -ti tcp:' + str(HOST_PORT_SPEECH) + ' | xargs kill -9 2>/dev/null || true)',
+        '&&',
+        'PORT=' + str(HOST_PORT_SPEECH),
+        'SPEECH_CLI=/Applications/OpenSuperWhisper.app/Contents/MacOS/opensuperwhisper',
+        'node scripts/speech-server.mjs',
+    ]),
+    readiness_probe=probe(
+        http_get=http_get_action(host='localhost', port=HOST_PORT_SPEECH, path='/health'),
+        period_secs=5,
+    ),
+    labels=['app'],
+)
+
 MEDIA_ROOT = os.getenv('MEDIA_ROOT', '')
 local_resource(
     'media-walker-host',
