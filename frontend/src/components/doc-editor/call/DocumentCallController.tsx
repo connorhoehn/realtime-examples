@@ -234,7 +234,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
   const activePhase = call.phase;
   useEffect(() => {
     if (!report) return;
-    if (!inDocumentCall || !callId) { report(null); return; }
+    if (!inDocumentCall || !callId) { report.session(null); return; }
     const session: ActiveSession = {
       inCall: activePhase === 'active',
       phase: activePhase === 'active' ? 'active' : activePhase === 'starting' ? 'creating' : 'connecting',
@@ -245,9 +245,11 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
       participantCount: Math.max(1, count),
       inRoomNotOnCall: false,
     };
-    report(session);
+    report.session(session);
   }, [report, inDocumentCall, callId, lobbyName, count, activePhase]);
-  useEffect(() => () => report?.(null), [report]);
+  useEffect(() => () => { report?.session(null); report?.lobby(null); }, [report]);
+  const knownLobby = call.call ? (call.call.lobbyName || call.call.documentId) : (incoming.current ? (incoming.current.lobbyName || incoming.current.documentId) : null);
+  useEffect(() => { report?.lobby(knownLobby); }, [report, knownLobby]);
 
   const value = useMemo<DocumentCallContextValue>(() => ({
     routeDocumentId,

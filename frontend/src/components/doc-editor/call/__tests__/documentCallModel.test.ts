@@ -10,6 +10,7 @@ import {
   defaultCallTitle,
   documentIdFromPath,
   followBarCopy,
+  firstName,
   formatElapsed,
   headerCallAction,
   incomingCompact,
@@ -60,6 +61,15 @@ const roster = [
   person({ userId: 'frank', displayName: 'Frank Davis' }),
   person({ userId: 'bob', displayName: 'Bob Martinez', cameraOn: false, audioOn: false }),
 ];
+
+describe('names', () => {
+  it('takes the first name for the follow bar', () => {
+    expect(firstName('Alice Chen')).toBe('Alice');
+    expect(firstName('  Bob   Martinez ')).toBe('Bob');
+    expect(firstName('dev-carol')).toBe('dev-carol');
+    expect(firstName('')).toBe('');
+  });
+});
 
 describe('times and counts', () => {
   it('formats elapsed as MM:SS and H:MM:SS', () => {

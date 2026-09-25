@@ -816,6 +816,19 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // `useActiveSession()` reader sees it, and the overlay's own session wins
   // whenever one is in flight — one call per browser.
   const [documentCallSession, setDocumentCallSession] = useState<ActiveSession | null>(null);
+  // The lobby of the document call this browser reads (joined, ringing, or
+  // just discovered). The header's call chip is about overlay calls; a
+  // document call has its own head action (`Call · N` / `Join · N`) and dock,
+  // so its roster is kept out of `inCallUserCalls` (the chip's source).
+  // `inCallUserIds` — the sidebar's in-call dots — still counts them.
+  const [documentCallLobby, setDocumentCallLobby] = useState<string | null>(null);
+  const chipCalls = useMemo(() => {
+    if (!documentCallLobby) return inCallUserIds;
+    const next = new Map(inCallUserIds);
+    for (const [uid, call] of inCallUserIds) if (call.lobbyName === documentCallLobby) next.delete(uid);
+    return next;
+  }, [inCallUserIds, documentCallLobby]);
+  const reportDocumentCall = useMemo(() => ({ session: setDocumentCallSession, lobby: setDocumentCallLobby }), []);
 
   const activeSession = useMemo<ActiveSession>(() => {
     const phase = activeSessionPhaseFor(hangoutPhase);
@@ -879,7 +892,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     hangoutOpen: hangout.open,
     openHangout,
     inCallUserIds: inCallUserIdSet,
-    inCallUserCalls: inCallUserIds,
+    inCallUserCalls: chipCalls,
     hangoutRooms,
     subscribeRoomsIndex: roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,
@@ -902,6 +915,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     openHangout,
     inCallUserIdSet,
     inCallUserIds,
+    chipCalls,
     hangoutRooms,
     roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,
@@ -929,7 +943,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     <HangoutDomainContext.Provider value={bridge}>
       <ActiveSessionContext.Provider value={sessionApi}>
         <HangoutInternalContext.Provider value={internal}>
-          <DocumentCallSessionReportContext.Provider value={setDocumentCallSession}>
+          <DocumentCallSessionReportContext.Provider value={reportDocumentCall}>
             <DocumentCallController inOtherCall={hangout.open}>
               {children}
             </DocumentCallController>
