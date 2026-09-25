@@ -90,7 +90,6 @@ const InboxPage = lazy(() => import('../components/inbox/InboxPage'));
 const DocumentTypesPage = lazy(() => import('@connorhoehn/ui-components/doc-types').then(m => ({ default: m.DocumentTypesPage })));
 const FieldTypesPage = lazy(() => import('../components/field-types/FieldTypesPage'));
 const PipelinesPage = lazy(() => import('../components/pipelines/PipelinesPage'));
-const MediaPhotoEditorPage = lazy(() => import('../pages/MediaPhotoEditorPage'));
 const PipelineEditorPage = lazy(() => import('../components/pipelines/PipelineEditorPage'));
 const PipelineRunReplayPage = lazy(() => import('../components/pipelines/PipelineRunReplayPage'));
 const PipelineRunComparePage = lazy(() => import('../components/pipelines/PipelineRunComparePage'));
@@ -715,12 +714,6 @@ function GatewayDemo({
               <Route path="/media" element={
                 <ErrorBoundary name="MediaCatalog">
                   <MediaCatalogPage />
-                </ErrorBoundary>
-              } />
-              {/* One photo in the editor: its set, before / after, edits as a preview until Keep. */}
-              <Route path="/media/:mediaId/edit" element={
-                <ErrorBoundary name="MediaPhotoEditor">
-                  <MediaPhotoEditorPage />
                 </ErrorBoundary>
               } />
               <Route path="/pipelines/:pipelineId" element={

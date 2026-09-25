@@ -6,7 +6,6 @@ import * as http from 'http';
 import { enforceChannelPermission } from '../realtime-fanout/authz-interceptor';
 import { preauthorizePipelineChannel } from '../pipeline-bridge/run-access';
 import { preauthorizeDocumentPresenceChannel } from '../realtime-fanout/doc-presence-access';
-import { preauthorizePhotoChannel } from '../realtime-fanout/photo-channel-access';
 import { preauthorizeWorkNodePresenceChannel } from '../realtime-fanout/work-node-presence-access';
 import { ErrorCodes } from '../utils/error-codes';
 
@@ -155,11 +154,6 @@ async function restoreSubscriptions(
                 let ctx: any = null;
                 try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
                 await preauthorizeDocumentPresenceChannel(ctx, channel);
-            }
-            if (channel.startsWith('photo:')) {
-                let ctx: any = null;
-                try { ctx = messageRouter.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
-                await preauthorizePhotoChannel(ctx, channel);
             }
             if (channel.startsWith('presence:wgnode:') || channel.startsWith('presence:loop:')) {
                 let ctx: any = null;

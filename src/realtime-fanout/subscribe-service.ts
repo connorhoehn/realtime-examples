@@ -55,7 +55,6 @@
 // through its disconnect loop, a `sendError` envelope, and a
 // `shutdown`/`dispose` pair.
 
-import { PHOTO_CHANNEL_PREFIX, preauthorizePhotoChannel } from './photo-channel-access';
 import { enforceChannelPermission } from './authz-interceptor';
 import { isDocWorkChannel } from './doc-work-service';
 import { ErrorCodes } from '../utils/error-codes';
@@ -100,14 +99,6 @@ export async function gateRawChannelSubscribe(host: ChannelGateHost, clientId: s
         try { ctx = host.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
         if (!documentId || !(await access.authorize(ctx, documentId))) {
             host.sendError(clientId, 'No permission for this document', ErrorCodes.AUTHZ_CHANNEL_DENIED);
-            return false;
-        }
-    }
-    if (channel.startsWith(PHOTO_CHANNEL_PREFIX)) {
-        let ctx: any = null;
-        try { ctx = host.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
-        if (!(await preauthorizePhotoChannel(ctx, channel))) {
-            host.sendError(clientId, 'No permission for this photo', ErrorCodes.AUTHZ_CHANNEL_DENIED);
             return false;
         }
     }

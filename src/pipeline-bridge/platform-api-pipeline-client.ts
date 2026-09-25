@@ -209,8 +209,6 @@ export class PlatformApiPipelineClient {
     userId: string;
     runId?: string;
     documentId?: string;
-    /** Media photo editor: may this user read the catalog photo (its `photo:<id>` channel)? */
-    photoId?: string;
     /** NFR #172: the work graph the socket has open, so a run it shows is allowed. */
     graphs?: Array<{ personId: string; day: string; timezone: string }>;
   }): Promise<{ allow: boolean; ownerId?: string; documentId?: string; reason?: string; via?: string }> {

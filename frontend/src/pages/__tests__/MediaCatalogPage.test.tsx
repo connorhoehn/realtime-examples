@@ -12,11 +12,7 @@ vi.mock('../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedMediaSrc: () => (url: string) => url.includes('missing') ? null : `blob:${url}`,
 }));
 
-import { MemoryRouter } from 'react-router';
-import { MediaCatalogPage as Page } from '../MediaCatalogPage';
-
-/** A card links to its editor, so the page renders inside a router. */
-const MediaCatalogPage = () => <MemoryRouter><Page /></MemoryRouter>;
+import { MediaCatalogPage } from '../MediaCatalogPage';
 
 const ID = (n: number) => n.toString(16).padStart(64, '0');
 const row = (n: number, over: Record<string, unknown> = {}) => ({
@@ -80,14 +76,5 @@ describe('MediaCatalogPage', () => {
     render(<MediaCatalogPage />);
     await waitFor(() => expect(screen.getByTestId('media-walker-hint')).toBeTruthy());
     expect(screen.getByTestId('media-walker-hint').textContent).toContain('media-walker-host');
-  });
-});
-
-describe('MediaCatalogPage → editor', () => {
-  it('links each card to its photo editor', async () => {
-    items = [row(7)];
-    render(<MediaCatalogPage />);
-    const link = await screen.findByRole('link', { name: 'Edit IMG_7.jpg' });
-    expect(link).toHaveAttribute('href', `/media/${ID(7)}/edit`);
   });
 });

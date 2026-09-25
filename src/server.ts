@@ -1,6 +1,5 @@
 import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
 import { guardDocumentEvents } from './realtime-fanout/document-events-access';
-import { PhotoChannelAccess, setPhotoChannelAccess } from './realtime-fanout/photo-channel-access';
 import { DocumentPresenceAccess, documentOfPresenceChannel, getDocumentPresenceAccess, setDocumentPresenceAccess } from './realtime-fanout/doc-presence-access';
 import { WorkNodePresenceAccess, getWorkNodePresenceAccess, setWorkNodePresenceAccess, workNodeRuleOf } from './realtime-fanout/work-node-presence-access';
 // server.ts - Distributed WebSocket Gateway with Node Sharding
@@ -879,8 +878,6 @@ class DistributedWebSocketServer {
         // NFR #7: the same platform question decides who may see a document's
         // presence roster (`doc:<id>`); same cache Redis for the decisions.
         if (platform) setDocumentPresenceAccess(new DocumentPresenceAccess(platform, kv));
-        // Media photo editor: a photo's live-edit channel (`photo:<id>`), same platform route.
-        if (platform) setPhotoChannelAccess(new PhotoChannelAccess(platform, kv));
         // NFR #153: a work-graph node's roster — the rule its channel names
         // (document:read, the run rule above, or the work-graph grant, which
         // the work graph attaches when it is wired).

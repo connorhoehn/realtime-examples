@@ -4,7 +4,6 @@ import { ErrorCodes } from '../utils/error-codes';
 import { pipelineChannelDenial } from '../pipeline-bridge/pipeline-scope';
 import { scopedPipelineChannelDenial } from '../pipeline-bridge/run-access';
 import { documentPresenceChannelDenial } from '../realtime-fanout/doc-presence-access';
-import { photoChannelDecision } from '../realtime-fanout/photo-channel-access';
 import { workNodePresenceChannelDenial } from '../realtime-fanout/work-node-presence-access';
 
 /**
@@ -151,18 +150,6 @@ function checkChannelPermission(
         if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
         if (logger) logger.warn('Authorization denied - document presence channel', { userId: userContext.userId, channelId, reason: 'document_read' });
         throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, presenceDenial);
-    }
-
-    // Media photo editor: `photo:<id>` carries a photo's kept edits; readers of
-    // the photo only (platform-api's rule, decided asynchronously first by the
-    // raw-subscribe gate or the session restore). The read check IS the policy,
-    // so an allowed photo channel needs no JWT channels claim.
-    const photoDecision = photoChannelDecision(userContext, channelId);
-    if (photoDecision === 'allow') return true;
-    if (photoDecision) {
-        if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
-        if (logger) logger.warn('Authorization denied - photo channel', { userId: userContext.userId, channelId, reason: 'photo_read' });
-        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, photoDecision);
     }
 
     // Public channels are accessible to all authenticated users. Below the org

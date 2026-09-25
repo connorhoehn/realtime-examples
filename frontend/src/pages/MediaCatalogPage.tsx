@@ -6,7 +6,6 @@
 // count — because forty frames of one moment is a wall, not a library.
 
 import { useMemo, useState } from 'react';
-import { Link } from 'react-router';
 import { Button, Chip, EmptyState, FilterChip, ImageThumbnail, PageHeader, SearchInput } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useMediaCatalog, type MediaCatalogRow } from '../hooks/useMediaCatalog';
@@ -124,7 +123,6 @@ export function MediaCatalogPage() {
 function MediaCard({ row, src }: { row: MediaCatalogRow; src: string | null | undefined }) {
   const name = basename(row.relPath);
   return (
-    <Link to={`/media/${row.fileId}/edit`} className="block rounded-lg text-inherit no-underline hover:ring-2 hover:ring-accent-border focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" aria-label={`Edit ${name}`}>
     <figure className="m-0 flex flex-col gap-1 rounded-lg border border-border bg-surface p-2" data-testid={`media-card-${row.fileId.slice(0, 12)}`}>
       <div className="relative">
         <ImageThumbnail
@@ -152,7 +150,6 @@ function MediaCard({ row, src }: { row: MediaCatalogRow; src: string | null | un
         </span>
       </figcaption>
     </figure>
-    </Link>
   );
 }
 
