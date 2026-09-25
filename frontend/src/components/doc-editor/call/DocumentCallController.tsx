@@ -35,7 +35,10 @@ import {
   documentIdFromPath,
   headerCallAction,
   NO_CALL_SURFACE,
+  readResume,
+  RESUME_KEY,
   toolbarCallLabel,
+  type ResumeRecord,
 } from './documentCallModel';
 import {
   DocumentCallContext,
@@ -200,6 +203,45 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     toast(m.kind === 'muted' ? `${by} muted you` : `${by} removed you from the call`, { type: m.kind === 'removed' ? 'error' : 'info' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moderationAt]);
+
+  // Resume after a reload (SPEC §4.3, PLAN §6): the tab remembers the call it
+  // is in (sessionStorage, per tab) and rejoins it once on load; leaving
+  // forgets it. The gateway keeps the seat for the rejoin grace.
+  const resumeTried = useRef(false);
+  useEffect(() => {
+    if (resumeTried.current) return;
+    resumeTried.current = true;
+    let rec: ResumeRecord | null = null;
+    try { rec = readResume(window.sessionStorage.getItem(RESUME_KEY), Date.now()); } catch { rec = null; }
+    if (!rec) return;
+    lastMedia.current = { micOn: rec.micOn, cameraOn: rec.cameraOn };
+    void joinRef.current(rec.callId, { micOn: rec.micOn, cameraOn: rec.cameraOn }).catch(() => {
+      try { window.sessionStorage.removeItem(RESUME_KEY); } catch { /* per-tab convenience */ }
+    });
+  }, []);
+  const joinedCallId = inDocumentCall ? call.call?.callId ?? null : null;
+  const joinedDocId = call.call?.documentId ?? null;
+  const selfMic = call.self.audioOn;
+  const selfCam = call.self.cameraOn;
+  useEffect(() => {
+    if (!joinedCallId || !joinedDocId) return;
+    const write = () => {
+      try {
+        window.sessionStorage.setItem(RESUME_KEY, JSON.stringify({ callId: joinedCallId, documentId: joinedDocId, micOn: selfMic, cameraOn: selfCam, at: Date.now() }));
+      } catch { /* per-tab convenience */ }
+    };
+    write();
+    const timer = setInterval(write, 15_000);
+    window.addEventListener('pagehide', write);
+    return () => { clearInterval(timer); window.removeEventListener('pagehide', write); };
+  }, [joinedCallId, joinedDocId, selfMic, selfCam]);
+  const wasJoined = useRef(false);
+  useEffect(() => {
+    if (wasJoined.current && !inDocumentCall) {
+      try { window.sessionStorage.removeItem(RESUME_KEY); } catch { /* per-tab convenience */ }
+    }
+    wasJoined.current = inDocumentCall;
+  }, [inDocumentCall]);
 
   const onHeaderAction = useCallback(() => {
     if (header.intent === 'start') dispatchSurface({ type: 'toggle', surface: 'start' });

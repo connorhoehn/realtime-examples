@@ -368,6 +368,30 @@ export function isDocumentCallInvite(msg: unknown): boolean {
   return !!data && typeof data === 'object' && data.kind === 'document-review';
 }
 
+// ── Resume after a reload ────────────────────────────────────────────────
+
+/** A document call's lobby is its host document id (a UUID) — the rule platform-api uses too. */
+export function isDocumentCallLobby(lobbyName: string | null | undefined): boolean {
+  return !!lobbyName && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lobbyName);
+}
+
+export const RESUME_KEY = 'doc-call:joined';
+/** How long after the last write a reload still resumes (the gateway's rejoin grace is 30 s; PA keeps the session longer). */
+export const RESUME_WINDOW_MS = 120_000;
+
+export interface ResumeRecord { callId: string; documentId: string; micOn: boolean; cameraOn: boolean; at: number }
+
+/** The call this tab was in before a reload, if it is recent enough to rejoin. */
+export function readResume(raw: string | null, now: number): ResumeRecord | null {
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw) as Partial<ResumeRecord>;
+    if (typeof r.callId !== 'string' || typeof r.documentId !== 'string' || typeof r.at !== 'number') return null;
+    if (now - r.at > RESUME_WINDOW_MS) return null;
+    return { callId: r.callId, documentId: r.documentId, micOn: r.micOn !== false, cameraOn: r.cameraOn !== false, at: r.at };
+  } catch { return null; }
+}
+
 // ── Links ────────────────────────────────────────────────────────────────
 
 export function callInviteLink(origin: string, documentId: string, callId: string): string {

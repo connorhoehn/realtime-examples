@@ -17,6 +17,7 @@
 //     "Someone" — raw identifiers never render.
 
 import { ResumeCallDialog } from '@connorhoehn/ui-components';
+import { isDocumentCallLobby } from '../doc-editor/call/documentCallModel';
 import { useActiveCallResume } from '../../hooks/useActiveCallResume';
 import { safeDisplayLabel } from '../../utils/identityDisplay';
 import type { GatewayMessage } from '../../types/gateway';
@@ -86,7 +87,9 @@ export function ResumeCallController({
 
   // Suppress the dialog while the hangout overlay is already open (e.g.
   // the user accepted via toast before the fetch settled).
-  const shouldShow = !!activeCall && !hangoutOpen;
+  // A document call resumes in its own dock (DocumentCallController); the
+  // overlay's reconnect dialog would open a second surface on the same lobby.
+  const shouldShow = !!activeCall && !hangoutOpen && !isDocumentCallLobby(activeCall.lobbyName);
 
   return (
     <ResumeCallDialog
