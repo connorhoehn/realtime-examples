@@ -9,6 +9,9 @@ import {
     PER_USER_RATE_LIMITS,
 } from '../config/constants';
 
+/** Call frames that read or report state — never an invite, answer or hang-up. */
+const CALL_QUERY_ACTIONS: ReadonlySet<string> = new Set(['status', 'meta', 'participant-state', 'user-status']);
+
 interface RateBucket {
     /** Token bucket driving allow/deny — capacity == limit, refill == limit/sec. */
     tb: TokenBucket;
@@ -562,7 +565,11 @@ class RateLimiter {
         }
         // P5 (H1) — call signaling has its own tight cap so a runaway
         // script can't mass-invite. See RATE_LIMITS.call in constants.
-        if (message.service === 'call') return 'call';
+        if (message.service === 'call') {
+            // Queries and live state spend their own budget; invites,
+            // answers, hang-ups and moderation keep the tight anti-abuse cap.
+            return CALL_QUERY_ACTIONS.has(message.action) ? 'call-query' : 'call';
+        }
         return 'general';
     }
 

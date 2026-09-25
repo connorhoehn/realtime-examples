@@ -47,6 +47,13 @@ export const RATE_LIMITS: Record<string, number> = {
     // (one invite per call, one accepted, one ended). A burst above
     // 5/sec is a runaway script or a harassment campaign. Cap hard.
     call: 5,
+    // Call QUERIES and live state (`status`, `meta`, `participant-state`,
+    // `user-status`) get their own bucket so a burst of them can never starve
+    // a signalling edge. Before, all call frames shared the 5/sec above; a
+    // client re-asking `status` in a loop used the budget and the gateway
+    // refused that person's `accepted` — "Frank never joined" (document calls
+    // lane C, 2026-09-25: every 02 scene hit the limit around the accept).
+    'call-query': 30,
 };
 
 /**
@@ -68,6 +75,7 @@ export const PER_USER_RATE_LIMITS: Record<string, number> = {
     call: 10,      // 10/sec/user across all their tabs — accommodates
                    // multi-tab accept-then-end flows without enabling
                    // mass-invite abuse from one account.
+    'call-query': 60, // status / meta / participant-state / user-status
 };
 
 /** Rate limiter cleanup interval — remove stale buckets (ms). */
