@@ -90,6 +90,7 @@ export function CallDockBinding() {
   const panelOpen = ctx.surface.surface === 'panel';
   const openPanel = () => ctx.dispatchSurface({ type: 'toggle', surface: 'panel' });
   const shareReason = screenShareDisabledReason(call.participants, selfUserId);
+  const otherSpeaker = call.activeSpeakerId && call.activeSpeakerId !== selfUserId ? call.activeSpeakerId : null;
   const ended = call.ended;
 
   return (
@@ -101,9 +102,10 @@ export function CallDockBinding() {
       documents={meta.documentIds.map((id) => ({ id, title: titleOf(id), ...(presenter?.documentId === id ? { presenting: true } : {}) }))}
       participants={participants}
       localParticipantId={selfUserId}
-      activeSpeakerId={call.activeSpeakerId}
+      // Your own tile never wears the speaking ring (mockups 02/06).
+      activeSpeakerId={otherSpeaker}
       // The ringed tile (mockup 02/06): whom you follow, else who presents, else who speaks.
-      followingUserId={call.following?.userId ?? presenter?.userId ?? call.activeSpeakerId ?? null}
+      followingUserId={call.following?.userId ?? presenter?.userId ?? otherSpeaker ?? null}
       mic={{
         on: call.self.audioOn,
         onToggle: call.toggleMic,

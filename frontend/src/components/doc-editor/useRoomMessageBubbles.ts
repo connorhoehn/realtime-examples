@@ -26,6 +26,11 @@ export interface RoomMessageBubblesOptions {
   displayName: string;
   /** The room's name for the bubble's caption ("#design"). */
   roomLabel: string | null;
+  /**
+   * Leave call notices ("<who> started a call", recording updates) out of the
+   * bubbles while the reader is in that call — the dock already says so.
+   */
+  hideCallNotices?: boolean;
 }
 
 export interface RoomMessageBubbles {
@@ -35,9 +40,11 @@ export interface RoomMessageBubbles {
 }
 
 const MAX_KEPT = 5;
+/** Server-posted call notices: the call card, recording updates. */
+const CALL_NOTICE_KINDS = new Set(['call', 'recording']);
 
 export function useRoomMessageBubbles(opts: RoomMessageBubblesOptions): RoomMessageBubbles {
-  const { channel, enabled, ws, onMessage, userId, displayName, roomLabel } = opts;
+  const { channel, enabled, ws, onMessage, userId, displayName, roomLabel, hideCallNotices } = opts;
   const listening = enabled && !!channel;
   const chat = useChat({
     sendMessage: ws.sendMessage,
@@ -74,6 +81,7 @@ export function useRoomMessageBubbles(opts: RoomMessageBubblesOptions): RoomMess
       if (seen.current.has(id)) continue;
       seen.current.add(id);
       if (m.userId === userId) continue;
+      if (hideCallNotices && CALL_NOTICE_KINDS.has(String((m.metadata as { kind?: string } | undefined)?.kind))) continue;
       const at = Date.parse(m.timestamp);
       if (!Number.isFinite(at) || at < since.current - SKEW_MS) continue;
       const text = m.content.trim();
@@ -87,7 +95,7 @@ export function useRoomMessageBubbles(opts: RoomMessageBubblesOptions): RoomMess
       });
     }
     if (fresh.length > 0) setBubbles((prev) => [...prev, ...fresh].slice(-MAX_KEPT));
-  }, [chat.messages, listening, userId, roomLabel]);
+  }, [chat.messages, listening, userId, roomLabel, hideCallNotices]);
 
   return useMemo(() => ({
     bubbles,

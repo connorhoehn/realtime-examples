@@ -2326,7 +2326,8 @@ function DocumentEditorPageBody({
     () => (thisDocInfo?.editors ? [thisDocInfo.createdBy, ...thisDocInfo.editors].filter(Boolean) : null),
     [thisDocInfo?.editors, thisDocInfo?.createdBy],
   );
-  const documentCallOwnsHead = useDocumentCallOptional() !== null && !embedded;
+  const documentCallForBubbles = useDocumentCallOptional();
+  const documentCallOwnsHead = documentCallForBubbles !== null && !embedded;
   // The in-call follow bar names people by first name ("Following Alice", mockup 02).
   const followBarParticipants = useMemo(
     () => (callFollow.userId ? participants.map((p) => ((p.userId || p.clientId) === callFollow.userId ? { ...p, displayName: firstName(p.displayName) } : p)) : participants),
@@ -3417,6 +3418,7 @@ function DocumentEditorPageBody({
           userId={userId}
           displayName={displayName}
           roomLabel={docRoomLabel}
+          hideCallNotices={documentCallForBubbles?.inDocumentCall ?? false}
           onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
         />
       )}
