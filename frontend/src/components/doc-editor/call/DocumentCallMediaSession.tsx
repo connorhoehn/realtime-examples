@@ -84,49 +84,52 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
     });
   }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack]);
 
-  // The session publishes mic and camera as it joins; the call may have been
-  // joined with either off (the popover's Camera off, Audio mode). Apply the
-  // call's state once joined and on every change, so what peers receive is
-  // what the controls say.
-  // Only once the join's publish has settled (connected, and LVS lists our
-  // own seat with its stream): toggling earlier made LVS re-acquire and
-  // publish a second camera connection, and effects swaps reached only one.
-  // And only when the state actually differs — no redundant republish.
+  // ONE owner of the camera track. The join publishes mic and camera (through
+  // transformVideoTrack, so the published track is already the effects
+  // output). After that, exactly one operation at a time changes what is on
+  // the wire: turning the camera on/off to match the call's state, or swapping
+  // in a new effects output. Two independent effects used to race each
+  // other's unpublish/publish right after join and left a second camera
+  // publisher behind.
   const selfPublished = lvs.members.some((m) => m.isSelf && m.streams.length > 0);
   const publishSettled = lvs.isJoined && lvs.connectionState === 'connected' && selfPublished;
+  const effects = useMediaEffectsContextOptional();
+  const outputTrack = effects?.outputTrack ?? null;
+  const publishedVideo = lvs.members.find((m) => m.isSelf)?.streams[0]?.getVideoTracks()[0] ?? null;
+  /** The effects output currently on the wire (null until the first one is known). */
+  const swapped = useRef<MediaStreamTrack | null>(null);
+  const busy = useRef(false);
+  const [tick, setTick] = useState(0);
+  const again = useCallback((delayMs = 0) => { setTimeout(() => setTick((n) => n + 1), delayMs); }, []);
   useEffect(() => {
-    if (!publishSettled || lvs.isCameraEnabled === desired.cameraOn) return;
-    void setCameraEnabled(desired.cameraOn);
-  }, [publishSettled, lvs.isCameraEnabled, desired.cameraOn, setCameraEnabled]);
+    if (!publishSettled || busy.current) return;
+    const run = (op: () => Promise<unknown>, retryMs = 0) => {
+      busy.current = true;
+      void op().catch(() => false).then((ok) => { busy.current = false; again(ok === false ? retryMs : 0); });
+    };
+    // 1. Camera state follows the call's controls.
+    if (lvs.isCameraEnabled !== desired.cameraOn) {
+      // Turning it on republishes through transformVideoTrack (the current effects output).
+      if (desired.cameraOn) swapped.current = null;
+      run(() => Promise.resolve(setCameraEnabled(desired.cameraOn)));
+      return;
+    }
+    if (!desired.cameraOn || !outputTrack) return;
+    // 2. The effects output on the wire.
+    if (swapped.current === outputTrack) return;
+    // The first output after a publish is what transformVideoTrack published: already on the wire.
+    if (swapped.current === null && outputTrack === publishedVideo) { swapped.current = outputTrack; return; }
+    const next = outputTrack;
+    run(async () => {
+      const ok = await replaceLocalVideoTrack(next);
+      if (ok) swapped.current = next;
+      return ok;
+    }, 500);
+  }, [publishSettled, lvs.isCameraEnabled, desired.cameraOn, outputTrack, publishedVideo, setCameraEnabled, replaceLocalVideoTrack, again, tick]);
   useEffect(() => {
     if (!publishSettled) return;
     toggleMute(!desired.audioOn);
   }, [publishSettled, desired.audioOn, toggleMute]);
-
-  // An applied effect gives the engine a new output track: publish it (the
-  // same swap the overlay does), so peers see the filter and background.
-  const effects = useMediaEffectsContextOptional();
-  const swapped = useRef<MediaStreamTrack | null>(null);
-  const outputTrack = effects?.outputTrack ?? null;
-  const [swapRetry, setSwapRetry] = useState(0);
-  const publishedVideo = lvs.members.find((m) => m.isSelf)?.streams[0]?.getVideoTracks()[0] ?? null;
-  useEffect(() => {
-    if (!lvs.isJoined || !outputTrack || swapped.current === outputTrack) return;
-    // First output while effects are off: it IS the raw camera that joined —
-    // already on the wire. Republishing it would make LVS stop the previous
-    // track (the camera the pipeline reads). Later outputs always swap: the
-    // self tile shows the new track before the sender does, so "same as the
-    // self stream" is no proof it is published.
-    if (swapped.current === null && outputTrack === publishedVideo) { swapped.current = outputTrack; return; }
-    let cancelled = false;
-    void replaceLocalVideoTrack(outputTrack).then((ok) => {
-      if (cancelled) return;
-      if (ok) { swapped.current = outputTrack; return; }
-      // The sender was not ready (camera just enabled, renegotiating): try again shortly.
-      setTimeout(() => { if (!cancelled) setSwapRetry((n) => n + 1); }, 500);
-    });
-    return () => { cancelled = true; };
-  }, [outputTrack, publishedVideo, lvs.isJoined, lvs.isCameraEnabled, replaceLocalVideoTrack, swapRetry]);
 
   // Leaving the call unmounts this: release the channel and clear the report.
   useEffect(() => () => { leave(); onReport(null); }, [leave, onReport]);
