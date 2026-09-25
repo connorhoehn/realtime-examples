@@ -487,3 +487,13 @@ tests/calls/document-call`. Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced
   Manage access line visible. Off: avatars are initials (no photos; expected).
 - **Cross-cutting.** No horizontal scroll anywhere; no surface forces dark; tile row dark in both themes. No "Call
   transcript" is written into the document (asserted in `document-call.spec.ts`). Two replicas not exercised yet.
+
+### Rechecks after matrix 5
+
+- **Gateway RM 0.97.5 pin (`59af29ba`)**, 05/05b rerun: still "1 person in the call" / "1 in call" (CH only), popover
+  copy spec 0/4. The pin is on this branch; the Tilt gateway likely is not running it yet — rerun when deployed.
+- **UI 2.395.3 (`b3581084`)**, 02/04 rerun (7 of 8 scenes reach state): face-effect icons are now glyphs (04 ✓).
+  The tile ring in 02/04 sits on the **You** tile (active-speaker colour), and Alice — the person followed — shows
+  no distinct 2 px accent ring; mockup rings Alice. 02 dark 1672 missed once: the follow bar read "Following Alice"
+  with no location (awareness section title missing for that run). A "Connor Hoehn started a call" toast sits
+  bottom-right in 02 light 1672 (over the composer's right edge, not the drawer).

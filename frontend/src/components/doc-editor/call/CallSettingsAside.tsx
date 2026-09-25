@@ -10,7 +10,8 @@
 //   - Captions: `CallCaptionsSettings`.
 // `Done` returns to whatever was open before (the controller's reducer).
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { meterLevel } from './documentCallModel';
 import { CallCaptionsSettings, CallSettingsDrawer } from '@connorhoehn/ui-components/video';
 import {
   WrappedAudioVideoSettingsForm,
@@ -31,7 +32,16 @@ export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps
   const effects = useMediaEffectsContextOptional();
   const [tab, setTab] = useState(initialTab);
   const [captionsOn, setCaptionsOn] = useState(false);
-  if (!ctx) return null;
+  // Cancel/Apply end the preview while the Effects tab stays open; start the
+  // next one once the draft has cleared, or the grids stay read-only (disabled).
+  const draftOpen = effects?.draft != null;
+  const beginPreview = effects?.beginPreview;
+  useEffect(() => {
+    if (tab === 'effects' && !draftOpen && beginPreview) beginPreview();
+  }, [tab, draftOpen, beginPreview]);
+  const av = ctx?.av;
+  const avForMeter = useMemo(() => (av ? { ...av, micLevel: meterLevel(av.micLevel) } : null), [av]);
+  if (!ctx || !avForMeter) return null;
   const cameraOn = ctx.inDocumentCall ? ctx.call.self.cameraOn : true;
 
   return (
@@ -44,7 +54,7 @@ export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps
       audioVideo={(
         <WrappedAudioVideoSettingsForm
           devices={ctx.devices}
-          settings={ctx.av}
+          settings={avForMeter}
           cameraOn={cameraOn}
         />
       )}
