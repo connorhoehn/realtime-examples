@@ -54,6 +54,7 @@ function makeRouter(health) {
         },
         _clusterHealthLastRefreshAt: health ? Date.now() : 0,
         _liveHeartbeatPeers: health && 'heartbeatPeers' in health ? health.heartbeatPeers : (health ? 0 : null),
+        _lastRemoteNodeAliveAt: health?.remoteAliveAt ?? 0,
     };
     return new MessageRouter(nodeManager, makeRedis(), makeRedis(), new NoopLogger());
 }
@@ -81,6 +82,13 @@ describe('MessageRouter.isClientLive', () => {
     // invite dropped. The heartbeat set still sees the other replica.
     it('trusts the heartbeat peer count when gossip and the peer register see nobody', () => {
         expect(makeRouter({ gossipPeers: 0, redisPeers: 0, heartbeatPeers: 1 }).isClientLive('peer-client')).toBeNull();
+    });
+
+    // Right after a scale-up the old pod's tick still says 0, but the lookup
+    // that found the new pod's client just saw that pod's heartbeat.
+    it('trusts a peer seen alive by a lookup since the last tick', () => {
+        expect(makeRouter({ gossipPeers: 0, redisPeers: 0, heartbeatPeers: 0, remoteAliveAt: Date.now() - 1000 }).isClientLive('new-pod-client')).toBeNull();
+        expect(makeRouter({ gossipPeers: 0, redisPeers: 0, heartbeatPeers: 0, remoteAliveAt: Date.now() - 120_000 }).isClientLive('old-ghost')).toBe(false);
     });
 
     it('says "cannot tell" until the heartbeat tick has counted', () => {

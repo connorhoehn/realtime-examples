@@ -2068,6 +2068,10 @@ class MessageRouter {
           // `null` (not yet counted) is not evidence of being alone.
           const hb = nm?._liveHeartbeatPeers;
           if (hb === null || hb === undefined) return null;
+          // A peer proved alive within the last 90 s (3 heartbeat ticks) by
+          // any lookup: the tick count may just be stale after a scale-up.
+          const seen = Number(nm?._lastRemoteNodeAliveAt) || 0;
+          if (seen > 0 && Date.now() - seen < 90_000) return null;
           const peers = Math.max(
             Number(snap?.gossipPeers) || 0,
             Number(snap?.redisPeers) || 0,

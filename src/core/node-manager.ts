@@ -87,6 +87,13 @@ class NodeManager {
    * register, which are off when a pod has no POD_IP.
    */
   _liveHeartbeatPeers: number | null;
+  /**
+   * Last time a lookup found ANOTHER node's heartbeat alive (ms epoch; 0 =
+   * never). Fresher than the 30 s tick: right after a scale-up the old pod's
+   * tick count is still 0, but the lookup that found the new pod's client has
+   * just proved the peer is alive.
+   */
+  _lastRemoteNodeAliveAt: number;
 
   constructor(redisClient: any, logger: any) {
     this.redis = redisClient;
@@ -138,6 +145,7 @@ class NodeManager {
     this._clusterHealthSweep = null;
     this._clusterHealthLastRefreshAt = 0;
     this._liveHeartbeatPeers = null;
+    this._lastRemoteNodeAliveAt = 0;
   }
 
   generateNodeId(): string {
@@ -596,6 +604,7 @@ class NodeManager {
       const live = await this._filterLiveNodes(Array.isArray(nodeIds) ? nodeIds : []);
       recordClusterMemberCount(live.length);
       this._liveHeartbeatPeers = live.filter((id) => id !== this.nodeId).length;
+      if (this._liveHeartbeatPeers > 0) this._lastRemoteNodeAliveAt = Date.now();
     } catch (error: any) {
       // Don't escalate — heartbeat catches everything else.
     }
@@ -909,6 +918,7 @@ class NodeManager {
         alive = true; // fail open — a Redis blip must never mass-drop
       }
       aliveByNode.set(nodeId, alive);
+      if (alive) this._lastRemoteNodeAliveAt = Date.now();
       return alive;
     };
     for (const userId of userIds) {
