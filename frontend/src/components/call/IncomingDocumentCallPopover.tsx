@@ -45,15 +45,16 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
   const titles = current.documentTitles ?? {};
   const documents = [current.documentId, ...current.documentIds.filter((id) => id !== current.documentId)]
     .map((id) => ({ id, title: titles[id] || (id === current.documentId ? current.title.replace(/ review$/, '') : 'Document') }));
-  // The invite says who was in when it was SENT; RM's live roster for this
-  // call (inCallUserIds, 0.97.1+) is fresher, for the count and the faces.
+  // The ring's roster is kept live by RM (0.97.5+: server-pushed status
+  // updates `participantUserIds` on a queued ring); the document's call view
+  // is the fallback, then the invite snapshot.
   const sameCall = ctx.call.call?.callId === current.callId;
-  const liveIds = sameCall ? ctx.call.inCallUserIds : [];
+  const liveIds = current.participantUserIds?.length ? current.participantUserIds : sameCall ? ctx.call.inCallUserIds : [];
   const nameOf = (id: string) => ctx.directory.find((p) => p.userId === id);
   const participants = liveIds.length
     ? liveIds.map((id) => { const p = nameOf(id); return { id, name: p?.displayName ?? id, ...(p?.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }; })
     : (current.participants ?? []).map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }));
-  const participantCount = sameCall && ctx.call.inCallCount > 0 ? ctx.call.inCallCount : current.participantCount;
+  const participantCount = liveIds.length || current.participantCount;
   const { devices, av } = ctx;
   const join = () => ctx.incoming.accept({ micOn, cameraOn });
 

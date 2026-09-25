@@ -18,6 +18,7 @@ import {
   incomingCopy,
   isDocumentCallInvite,
   isDocumentCallLobby,
+  meterLevel,
   readResume,
   RESUME_WINDOW_MS,
   lostCallMessage,
@@ -310,3 +311,13 @@ describe('resume after reload', () => {
   });
 });
 
+
+describe('meterLevel', () => {
+  it('maps linear RMS to a dBFS meter', () => {
+    expect(meterLevel(0)).toBe(0);
+    expect(meterLevel(4)).toBe(1);
+    // RMS 0.1 (a fake 440 Hz tone; RM reports ×4 = 0.4) → -20 dBFS → 2/3 → ~6-7 of 10.
+    expect(meterLevel(0.4)).toBeCloseTo(2 / 3, 2);
+    expect(meterLevel(0.004)).toBe(0);
+  });
+});

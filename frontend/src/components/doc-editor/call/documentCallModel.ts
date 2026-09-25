@@ -381,6 +381,21 @@ export function isDocumentCallInvite(msg: unknown): boolean {
   return !!data && typeof data === 'object' && data.kind === 'document-review';
 }
 
+// ── Mic level ────────────────────────────────────────────────────────────
+
+/**
+ * RM's `micLevel` is a linear RMS (×4, clamped). A meter reads loudness, which
+ * is logarithmic: map to dBFS over a 60 dB range so speech-level input lights
+ * about two thirds of the segments (mockup 03b: 6 of 10) instead of one.
+ * 0 stays 0.
+ */
+export function meterLevel(linear: number): number {
+  const rms = Math.max(0, linear) / 4;
+  if (rms <= 0) return 0;
+  const db = 20 * Math.log10(rms);
+  return Math.max(0, Math.min(1, (db + 60) / 60));
+}
+
 // ── Resume after a reload ────────────────────────────────────────────────
 
 /** A document call's lobby is its host document id (a UUID) — the rule platform-api uses too. */

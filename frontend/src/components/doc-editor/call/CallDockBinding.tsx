@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CallDock, StreamVideo, type CallDockParticipant, type CallDockPhase } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { formatElapsed, lostCallMessage, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
+import { formatElapsed, lostCallMessage, meterLevel, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
 
 /** A tile's stream, played at the chosen volume through the chosen speaker. */
 function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream; muted: boolean; volume: number; sinkId?: string | undefined }) {
@@ -46,6 +46,8 @@ export function CallDockBinding() {
   const navigate = useNavigateOptional();
   const compact = useCompactDock();
   const call = ctx?.call;
+  const lastMeta = useRef(call?.call ?? null);
+  if (call?.call) lastMeta.current = call.call;
   const lvsMembers = ctx?.media?.lvsMembers;
   const volume = ctx?.av.settings.volume ?? 1;
   const sinkId = ctx?.av.settings.speakerId;
@@ -75,10 +77,14 @@ export function CallDockBinding() {
   }, [call, lvsMembers, selfUserId, volume, sinkId, joinSeq]);
 
   // Ended / error lines only for a call this browser was in (not a stale record it read).
-  if (!ctx || !call || !call.call || !(ctx.inDocumentCall || (ctx.hadJoined && (call.phase === 'ended' || call.phase === 'error')))) return null;
+  const showEnded = !!ctx && ctx.hadJoined && !!call && (call.phase === 'ended' || call.phase === 'error');
+  if (!ctx || !call || !(ctx.inDocumentCall || showEnded)) return null;
+  // After "End for everyone" the call record can clear before the ended line
+  // shows; keep the last one we drew (SPEC §2.2 ended state).
+  const meta = call.call ?? lastMeta.current;
+  if (!meta) return null;
   const phase = PHASE[call.phase];
   if (!phase) return null;
-  const meta = call.call;
   const presenter = presenterOf(meta, call.participants);
   const titleOf = (id: string) => ctx.page?.titleOf(id) ?? (id === meta.documentId ? meta.title : 'Document');
   const panelOpen = ctx.surface.surface === 'panel';
@@ -105,7 +111,7 @@ export function CallDockBinding() {
         ...(ctx.av.settings.microphoneId ? { selectedDeviceId: ctx.av.settings.microphoneId } : {}),
         onSelectDevice: (id) => ctx.av.update({ microphoneId: id }),
         permission: ctx.devices.permission.microphone,
-        level: ctx.av.micLevel,
+        level: meterLevel(ctx.av.micLevel),
         'data-testid': 'call-dock-mic',
       }}
       camera={{
