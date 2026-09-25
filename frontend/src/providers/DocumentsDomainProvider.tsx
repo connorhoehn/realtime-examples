@@ -34,6 +34,8 @@ export interface DocumentsDomainValue {
   presence: ReturnType<typeof useDocuments>['presence'];
   /** Rename, re-type, or MOVE a document — the explorer's drag lands here. */
   updateDocumentMeta: ReturnType<typeof useDocuments>['updateDocumentMeta'];
+  /** Delete a document. Here so the list page shares THIS instance (see createDocument). */
+  deleteDocument: ReturnType<typeof useDocuments>['deleteDocument'];
   /** The gateway's server-side copy. */
   copyDocument: ReturnType<typeof useDocuments>['copyDocument'];
   /**
@@ -76,7 +78,7 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     [sendMessage, onMessage],
   );
   const folders = useDocumentFolders({ transport: folderTransport, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
-  const { documents: allDocuments, createDocument, presence, updateDocumentMeta, copyDocument } = useDocuments({
+  const { documents: allDocuments, createDocument, deleteDocument, presence, updateDocumentMeta, copyDocument } = useDocuments({
     sendMessage,
     onMessage,
     connectionState,
@@ -127,8 +129,8 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     });
   }, [allDocuments, trashedList]);
   const value = useMemo(
-    () => ({ documents, createDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments }),
-    [documents, createDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments],
+    () => ({ documents, createDocument, deleteDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments }),
+    [documents, createDocument, deleteDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments],
   );
 
   return (

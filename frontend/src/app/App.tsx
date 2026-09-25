@@ -942,11 +942,16 @@ function DocumentListRoute(props: {
   const { toast } = useToast();
   const workbenchStore = useContext(WorkbenchStoreContext);
   const documentAside = useDocumentAsideOptional();
-  const { documents, presence: docPresence, createDocument, deleteDocument, updateDocumentMeta } = useDocuments({
-    sendMessage: props.sendMessage,
-    onMessage: props.onMessage,
-    connectionState: props.connectionState,
-  });
+  // The PROVIDER's instance, not a private `useDocuments` of this route's own.
+  //
+  // `useDocuments` matches the server's `documentCreated` echo to the create
+  // it sent by title, per instance, and only the instance that sent it runs
+  // `onCreatedHere` — which is where the provider navigates to the new
+  // document. A private instance here queued the title where nobody was
+  // listening, so "New → Page" on this list made the document and left you on
+  // the list looking at it (the same modal from the explorer rail, wired to
+  // the provider via AppLayout, opened it). One instance, one echo, one open.
+  const { documents, presence: docPresence, createDocument, deleteDocument, updateDocumentMeta } = useDocumentsDomain();
 
   // "New document → Presentation" from the documents list: the same three
   // starting points the app-wide modal offers, drafted from the same real
