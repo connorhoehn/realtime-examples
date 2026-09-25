@@ -134,6 +134,7 @@ for (const theme of THEMES) {
           }, { timeout: 20_000, message: `a new ${key} entry for the call` }).toBe(true);
           await connor.openPanel();
           await expect(connor.personRow(PEOPLE.carol.id)).not.toContainText('Ringing');
+          await expect(connor.personRow(PEOPLE.carol.id)).toContainText('Offline · notified');
         } finally {
           await connor.dispose();
           await redis.quit();

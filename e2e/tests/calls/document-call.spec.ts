@@ -96,6 +96,9 @@ for (const theme of THEMES) {
           for (const p of [PEOPLE.alice, PEOPLE.frank, PEOPLE.bob]) {
             await expect.poll(() => connor.tileHasFrames(p.id), { timeout: 30_000, message: `${p.name} tile frames` }).toBe(true);
           }
+          // Tiles in join order, as drawn: You · Alice · Frank · Bob.
+          const xs = await Promise.all([PEOPLE.connor, PEOPLE.alice, PEOPLE.frank, PEOPLE.bob].map(async (p) => (await connor.tile(p.id).boundingBox())?.x ?? -1));
+          expect(xs, 'tile order You · Alice · Frank · Bob').toEqual([...xs].sort((a, b) => a - b));
           await expect(connor.id('call-dock-title')).toHaveText('Auth architecture review');
           await expect(connor.id('call-dock-meta')).toHaveText(/^4 people · \d{2}:\d{2}$/);
           const t1 = await connor.id('call-dock-meta').innerText();

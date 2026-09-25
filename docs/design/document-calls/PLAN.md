@@ -405,110 +405,85 @@ Default yes, through the existing `/sessions/:id/end`.
 
 ## 9. Findings (lane E fills this in)
 
-Status as of 2026-09-25 05:50 UTC: matrix 2 against the worktree frontend on `:15184` (D `ac77492a`,
-UI 2.394.0, RM 0.97.x), spec run 3 (44 tests), both read image by image. Matrix 3 on D `720d685f` (with
-`+ Custom` and the presence fix) is running; this section is updated after it. How to rerun:
-`scripts/dev/document-calls/run-matrix.sh --base http://localhost:15184` (reseeds before each shot) and
-`cd e2e && PLAYWRIGHT_BASE_URL=http://localhost:15184 npx playwright test tests/calls/document-call`.
-Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced-41c7315b1974`, Migration brief
+**Current state — 2026-09-25, matrix 5 + spec run 6.** Stack: frontend D `4bd8a064` on `:15184` (UI 2.395.2, RM
+0.97.4), gateway RM 0.97.4 (main `b35979ac`), platform-api with document-call recording off (`c13f4c5`) and ghost
+calls ended (`38d64a7`). Nothing else on the Auth doc; every shot reseeds, ends leftover sessions (platform-api
+entries, gateway call keys, `call:lobby:<docId>`) after the previous scene's sockets are gone, and reloads.
+Every compare and overlay PNG was read. Rerun: `scripts/dev/document-calls/run-matrix.sh --base
+http://localhost:15184`; `cd e2e && PLAYWRIGHT_BASE_URL=http://localhost:15184 npx playwright test
+tests/calls/document-call`. Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced-41c7315b1974`, Migration brief
 `98b5d058-03f4-4f2c-99ea-215cd65a30f9`.
 
-**Drivers.** Matrix 2: 28 of 28 scenes reach their final state (7 mockups × light/dark × 1672×941/1280×720), no
-horizontal overflow in any. Spec run 3: 14 passed, 26 failed, 4 skipped (two-replica ring, Tilt runs one gateway).
-Three of the failure groups were harness bugs, fixed in `68f515b3` (notification list is a zset, the toolbar
-button's accessible name is "In a call — show the call panel", mirror is applied above the `<video>`); the rest are
-below.
+### Scene matrix (driver reaches the mockup's state; no horizontal overflow in any)
 
-### Matrix 3 / spec run 4 update (D `720d685f`, 06:30 UTC)
+| Mockup | light 1672 | light 1280 | dark 1672 | dark 1280 |
+|---|---|---|---|---|
+| 01 start drawer | ✓ | ✓ | ✓ | ✓ |
+| 02 in-call dock | ✓ | ✓ | ✓ | ✓ |
+| 03b settings A/V | ✓ | ✗ Alice never joined (dock shows 3) | ✓ | ✓ |
+| 04 effects | ✓ | ✓ | ✓ | ✓ |
+| 05 incoming | ✓ (count wrong) | ✓ (count wrong) | ✓ (count wrong) | ✓ (count wrong) |
+| 05b compact | ✓ (count wrong) | ✓ (count wrong) | ✓ (count wrong) | ✓ (count wrong) |
+| 06 side panel | ✓ | ✓ | ✓ | ✓ |
 
-Matrix 3: 26 of 28 scenes reach state (misses: 01 light 1280 — start drawer did not open in 15 s; 06 light 1672 —
-Alice's tile never reached Connor's dock in 30 s; both are the intermittent ring/join class, finding 4). Spec run 4:
-19 passed, 21 failed, 4 skipped. Changes since run 3:
+27 of 28 reach state. Compare PNGs are not committed until a run is 28/28.
 
-- **Fixed:** refresh mid-call now resumes the dock (4/4, finding 2 closed). 01 presence reads as drawn — Alice
-  Online, Frank Offline, Bob Online, Carol **Away** (idle via a fake clock past the 2-min timer). `+ Custom`
-  background tile present. Bob's camera-off reaches Connor (avatar BM, "Camera off" in People).
-- **05 count (decision):** the popover counts the people actually in the call, never the viewer. The 05/05b scene
-  now has Connor, Frank and Bob in before Alice's shot, so the target is "3 people in the call" with CH FD BM; the
-  mockup's AC avatar is a mockup inconsistency. Live still reads **"1 person in the call"** / "1 in call" (only CH)
-  — product gap pending lane B's roster fix (accepted participants missing from `status`).
-- **Declined is not shown:** after Alice presses Not now, Connor's People row keeps "Ringing…" (2 of 4 runs).
-- **Offline invitee shows "Ringing…":** Carol has no open page and gets the notification entry, but Connor's row for
-  her reads "Ringing…" (4/4); SPEC §4.3 says she is `notified`, not rung.
-- **Toasts block `Done`:** the recording pipeline's chat bubble (`data-testid="chat-bubble"`, "Pipeline (agent)…")
-  intercepts the click on `settings-done` (finding 6 is now a functional block, not only visual).
-- **Copy:** face effects read "Dog Ears" (emoji-prefixed) where the mockup and SPEC §6 say "Dog ears"; the background
-  grid has 7 tiles (None · Blur · Dusk / Ocean · Forest · Slate / + Custom) where the mockup has 6 (no Slate).
-- **Effects on the wire:** the B&W leg did not run in any viewport this pass (the copy check stops first); rerun once
-  the copy matches.
-- **Joiner dock missing** in 4 runs (`acceptIncoming` → no `call-dock` in 25 s) — finding 4.
+### Specs (44): 23 passed, 17 failed, 4 skipped (two-replica ring; Tilt runs one gateway)
 
-### Product findings (not driver races)
+| Spec | Pass | Fail — cause |
+|---|---|---|
+| `document-call.spec.ts` start drawer ×4, denied mic ×4 | 8/8 | — |
+| `document-call.spec.ts` full flow ×4 | 1/4 | 2 × no "Call ended" line after End for everyone (dock gone, no `call-dock-ended`); 1 × Alice never rung (`incoming-call-popover` missing) |
+| `document-call-incoming` popover copy ×4 | 0/4 | count "1 person in the call" / "1 in call" (P1) |
+| `document-call-incoming` Not now / expiry ×4 | 1/4 | 2 × Connor's row for Alice stays "Ringing…" after Not now (P2); 1 × Bob's popover still up after 75 s (P3) |
+| `document-call-incoming` busy ×4 | 2/4 | 2 × Alice's join to Frank's Migration brief call never mounts a dock (P4) |
+| `document-call-incoming` offline invitee ×4 | 4/4 | — ("Offline · notified", notification entry written) |
+| `document-call-resume` refresh ×4 | 3/4 | dark 1280: dock back but Connor's tile had no frames within 30 s |
+| `document-call-settings` audio & video ×4 | 4/4 | — |
+| `document-call-settings` effects ×4 | 0/4 | after `Cancel` every filter tile is `disabled` (`effects-filter-bw` not enabled for 20 s), so B&W can't be applied (P5) |
 
-1. **Ghost call after the last tab closes.** A browser that closes without `Leave` leaves the platform-api session
-   `active` with its participant until the reaper's ~5 min grace. Evidence: session `e1d66cd4` still `active`,
-   `participantCount: 1` at 04:57, ten minutes after its only tab closed; every page then read **Join · 1** and
-   `page-call-button` joined the ghost instead of opening the start drawer (36 of 44 tests in spec run 2 failed on
-   `start-call-drawer`). Lane C is fixing it (ghost calls; stale document→call index). The harness now ends each
-   participant's entry and deletes `call:lobby:<docId>` after the scene's sockets close.
-2. **Refresh mid-call does not resume** (all four resume runs). Alice reloads; her dock never comes back within
-   30 s and Connor's dock drops to "1 person · 00:31" with only his tile, then the recording pipeline reports
-   "transcript No speech was found". SPEC §4.3 expects `status` → `active-call` and the dock to remount.
-3. **Incoming count is stale.** With Connor and Frank in the call, Alice's popover reads "1 person in the call"
-   (one CH avatar), compact "1 in call"/"2 in call"; mockup "3 people in the call" / "3 in call". D's `ac77492a`
-   reads the count from the live roster; recheck on matrix 3.
-4. **Ring or join lost, intermittently** (dark 1280 in spec run 3): Alice's popover never appeared (`incoming-call-
-   popover` missing after 25 s) in one run, and in another the Declined row never showed on Connor's side. Matrix 1
-   had the same kinds (Frank never rung; Alice joined and got no dock). Some of these were the ghost call in (1);
-   the rest are open until C's fixes land.
-5. **Offline invitee notification**: works. `notif:list:dev-carol` gets a `document-call-invite` entry with title,
-   message, documents and a `?call=` link (the spec had read it as a list).
-6. **Recording-pipeline toasts cover the right column.** "Pipeline (agent) Recording — 25s" and "transcript No
-   speech was found in the recording" sit over the bottom of the settings drawer (hiding `Done`, 03b) and the side
-   panel ("Document access stays unchanged.", 06). They also appear for a document-review call.
-7. **Composer is Agent before a call exists** (01, 05): chat needs a room conversation; a document that is not in
-   a room has none until a call is up, so the composer falls back to Agent with "Tell the agent what to change…".
-   The mockups show Chat, "Message this document's conversation…". In a call (02–06) it reads Chat but the
-   placeholder says "this page's conversation".
+### D's list, checked
 
-### Per mockup (light and dark agree unless noted; 1280 compared for layout and copy)
+- Declined row — **still off**: "Ringing…" after Not now in 2 of 4 runs (P2).
+- Carol "Offline · notified" — **passes** 4/4.
+- Resume after refresh — **3/4** (frames late in dark 1280).
+- 05 "3 people in the call" with CH FD BM — **still off**: "1 person in the call", CH only, all 8 shots (P1). The mockup's AC
+  avatar is a mockup inconsistency (the viewer is never counted); target is CH FD BM.
+- Tile order You · Alice · Frank · Bob — **passes** (dock and People list).
+- 04 catalogue — **passes**: None · B&W · Warm / Cool · Sepia · More…; None · Blur · Dusk / Ocean · Forest · + Custom;
+  Face effects select + Sunglasses · Dog ears · More. Only the face icons differ (letters S / D, not the glyphs).
+- Follow bar under the ruler — **passes** in 02, 03b, 04, 06.
+- Pipeline bubbles clear of the drawer — **passes** (no bubbles; recording is off for document calls), `Done` clickable.
 
-- **01 Start a call.** Layout, copy, chips, "2 people selected", Copy invite link / Start call match. Gaps: every
-  collaborator read **Offline** although Alice, Bob and Carol were on the page (their avatars are in the head) —
-  D's `720d685f` maps awareness by stable id, recheck; Carol never reads **Away** (idle via a fake clock past the
-  2-min idle timer did not show); composer Agent (7). At 1280 the explorer does not fold to the icon strip (SPEC
-  §1), so the page title truncates to "Auth architect…" and the drawer body scrolls past its top half.
-- **02 In-call dock.** Dock above the composer, title, "4 people · MM:SS", doc chips, Share / People 4 /
-  Documents 2 / gear / expand / Leave, Bob's avatar tile + muted icon, **Call · 4**, **In call**, follow bar
-  "Following Alice · Session flow" all present. Gaps: tile order You · Alice · **Bob · Frank** (mockup Frank then
-  Bob) — the row does not keep join order; the follow bar spans the pane above the toolbar (mockup: under the ruler,
-  inside the page column); Alice's followed ring is faint next to the mockup's 2 px accent. Fake-camera frames
-  stand in for the photos (expected). At 1280 the chips collapse and the tiles are 74 px as specified.
-- **03b Settings, Audio & video.** Tabs, selects, Test mic / Test sound as outline buttons, Noise reduction on,
-  mirrored preview with "Your preview", Mirror / Quality / Advanced / Use these devices next time, "Devices update
-  immediately" with no period. Gaps: the input meter lights 1 of 10 segments for the fake 440 Hz tone (mockup 6);
-  the footer is covered by the pipeline toasts (6). Device names are the fake devices' (expected).
-- **04 Settings, Effects.** 3-column grids, Warm and Blur ringed, "2 changes", Cancel / Apply. Gaps (matrix 2, UI
-  2.394.0): filter order **None · B&W · Sepia / Warm · Cool · More…** (mockup None · B&W · Warm / Cool · Sepia ·
-  More…); background tiles end with **Slate**, no **+ Custom** (D added it in `720d685f` — recheck); face effects
-  are an emoji list (Dog Ears, Sunglasses, Disguise, Party, Crown…) under the select instead of three icon buttons
-  **Sunglasses · Dog ears · More**; at 1280 the face-effects section is below the fold.
-- **05 Incoming call.** Full form at 1672: header, caller line, title, links, Mic on / Camera off / gear, Not now /
-  Join call match. Gaps: participant count (3); the close × renders with a focus ring on open (autofocus lands on
-  it); the head shows **Join · 1** beside the popover (mockup: no head call button visible); composer Agent (7).
-- **05b Incoming, compact.** Compact at 1280 as specified ("Connor Hoehn invited you", "+1", "N in call"). Gaps:
-  the count (3); same × focus ring.
-- **06 Call side panel.** Header, title + meta, People 4 + Invite…, Host / Presenting (monitor icon) / Camera off +
-  muted mic, Review documents 2 with "Presenting · Alice" selected and "Up next", Present this document, Copy call
-  link, Manage access. Gaps: people order Connor · Alice · **Bob · Frank** (mockup Frank then Bob); the footer line
-  is under the pipeline toasts (6); avatars are initials (expected without photos).
+### Product findings open
 
-### Cross-cutting
+- **P1 Incoming count.** The popover reads the gateway roster, which has only the caller: accepted participants are
+  missing from `status`/`active-call` (lane B/C).
+- **P2 Declined not shown.** Not now sends `declined`, but the caller's People row keeps "Ringing…" (2/4).
+- **P3 Ring expiry.** One run: Bob's popover still showing 75 s after the ring (SPEC: closes at 60 s, caller's row
+  "Didn't answer").
+- **P4 Lost joins/rings (intermittent).** Alice's join never mounted a dock (03b light 1280, busy ×2) and one ring
+  never arrived (full flow dark 1672). Fewer than before the ghost-call fix, not gone.
+- **P5 Effects stuck after Cancel.** Cancel leaves the whole grid disabled; nothing can be picked or applied until the
+  drawer is reopened. Blocks the "effects reach the wire" check.
+- **P6 No ended line.** After the host's End for everyone, docks unmount without the SPEC §2.2 "Call ended · MM:SS"
+  line (2 runs).
+- **P7 Composer Agent before a call** (01, 05): a document outside a room has no conversation until a call exists;
+  mockups show Chat ("Message this document's conversation…"). In a call it is Chat but says "this page's".
 
-- No horizontal page scroll at either viewport in any scene; no call surface forces `data-theme="dark"` on
-  itself; the tile row is dark in both themes as specified.
-- A call's end used to write "Call transcript *sounds of the sound*" into Auth architecture's body (seen in matrix
-  1); platform-api `5638272` stops it and `document-call.spec.ts` now asserts it never appears within 60 s of the
-  end. The seed also rewrites the body before every shot.
-- Two replicas: not run yet (Tilt at one gateway replica); the spec skips itself below two.
+### Per mockup, what still differs (both themes)
 
+- **01** Matches, including presence (Alice Online, Frank Offline, Bob Online, Carol Away). Off: composer Agent (P7). At 1280
+  the explorer does not fold to the icon strip, so the title truncates ("Auth architect…") and the drawer opens scrolled
+  past its top (header then People).
+- **02** Matches: dock, chips, controls, tiles in order, Bob avatar + muted, Call · 4, In call, follow bar under the ruler.
+  Off: Alice's followed ring is faint next to the mockup's 2 px accent; composer placeholder "this page's".
+- **03b** Matches layout and copy. Off: input meter lights 1 of 10 segments for the fake 440 Hz tone (mockup 6). Device
+  names are the fake devices' (expected).
+- **04** Matches the catalogue and "2 changes". Off: face-effect icons are letters; at 1280 face effects are below the fold.
+- **05** Matches copy and layout; × no longer focus-ringed. Off: count (P1); head shows "Join · 1"; composer Agent (P7).
+- **05b** Compact at 1280 as specified. Off: count (P1).
+- **06** Matches: Host, Presenting + monitor, Camera off + muted, order, review documents, Present / Copy call link,
+  Manage access line visible. Off: avatars are initials (no photos; expected).
+- **Cross-cutting.** No horizontal scroll anywhere; no surface forces dark; tile row dark in both themes. No "Call
+  transcript" is written into the document (asserted in `document-call.spec.ts`). Two replicas not exercised yet.
