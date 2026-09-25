@@ -74,6 +74,37 @@ for (const theme of THEMES) {
         }
       });
 
+      // A join that fails before it connects is never silent (SPEC §2.5): the
+      // dock mounts with "Couldn't join the call — …" and Try again joins.
+      // The failure class seen live on 2026-09-25: the platform-api forward
+      // dropped for one second under Frank's POST …/join.
+      test(`a failed join shows Couldn't join the call; Try again joins (${tag})`, async ({ browser }) => {
+        await resetDocumentCall(docs.authDocId);
+        const [connor, frank] = await openPeople(browser, [PEOPLE.connor, PEOPLE.frank], opts());
+        try {
+          await connor.startCall({ invite: [PEOPLE.frank.id] });
+          let aborted = 0;
+          await frank.page.route(/\/api\/video\/sessions\/[^/]+\/join$/, async (route) => {
+            if (aborted === 0) { aborted += 1; await route.abort('connectionrefused'); return; }
+            await route.continue();
+          });
+          await expect(frank.popover).toBeVisible({ timeout: 25_000 });
+          await frank.id('incoming-call-join').click();
+          const banner = frank.id('call-dock-error');
+          await expect(banner).toBeVisible({ timeout: 25_000 });
+          await expect(banner).toContainText("Couldn't join the call");
+          await expect(banner).not.toContainText('Lost the call');
+          await expect(frank.id('call-dock-rejoin')).toHaveText('Try again');
+          expect(aborted).toBe(1);
+          await frank.id('call-dock-rejoin').click();
+          await expect(frank.dock).toHaveAttribute('data-phase', /active|connecting/, { timeout: 25_000 });
+          await expect(banner).toBeHidden();
+          await connor.waitForTiles([PEOPLE.frank.id]);
+        } finally {
+          await Promise.allSettled([connor, frank].map((u) => u.dispose()));
+        }
+      });
+
       test(`Not now → Declined; expiry → Didn't answer + missed log (${tag})`, async ({ browser }) => {
         await resetDocumentCall(docs.authDocId);
         const [connor, alice, bob] = await openPeople(browser, [PEOPLE.connor, PEOPLE.alice, PEOPLE.bob], opts());

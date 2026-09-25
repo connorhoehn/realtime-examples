@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CallDock, StreamVideo, type CallDockParticipant, type CallDockPhase } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { formatElapsed, lostCallMessage, meterLevel, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
+import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
 
 /** A tile's stream, played at the chosen volume through the chosen speaker. */
 function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream; muted: boolean; volume: number; sinkId?: string | undefined }) {
@@ -76,9 +76,9 @@ export function CallDockBinding() {
     });
   }, [call, lvsMembers, selfUserId, volume, sinkId, joinSeq]);
 
-  // Ended / error lines only for a call this browser was in (not a stale record it read).
-  const showEnded = !!ctx && ctx.hadJoined && !!call && (call.phase === 'ended' || call.phase === 'error');
-  if (!ctx || !call || !(ctx.inDocumentCall || showEnded)) return null;
+  // Connecting / ended / error only for a call this browser joined or tried
+  // to join (not a stale record it read) — a failed join is never silent.
+  if (!ctx || !call || !dockShown({ inCall: ctx.inDocumentCall, attempted: ctx.hadJoined, phase: call.phase })) return null;
   // After "End for everyone" the call record can clear before the ended line
   // shows; keep the last one we drew (SPEC §2.2 ended state).
   const meta = call.call ?? lastMeta.current;
@@ -145,7 +145,7 @@ export function CallDockBinding() {
       onDocumentClick={(id) => navigate(`/documents/${encodeURIComponent(id)}`)}
       {...(ended ? { endedSummary: `Call ended · ${formatElapsed(ended.durationMs)}` } : {})}
       onDismiss={ctx.dismissDock}
-      {...(call.error ? { error: { message: lostCallMessage(call.error.message), onRetry: call.error.retry } } : {})}
+      {...(call.error ? { error: { message: describeCallError(call.error.message), ...callErrorBanner(call.error.message, ctx.everInCall), onRetry: call.error.retry } } : {})}
       compact={compact}
       data-testid="call-dock"
     />

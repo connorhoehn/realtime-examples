@@ -29,7 +29,9 @@ interface DevEditorBridge {
 
 declare global {
   interface Window {
-    __pipelineEditor?: DevEditorBridge;
+    // `unknown`, as ui-components' own bridge declares it: a narrower type
+    // here is a TS2717 conflict with the library's bundled d.ts (2.396.1+).
+    __pipelineEditor?: unknown;
   }
 }
 
