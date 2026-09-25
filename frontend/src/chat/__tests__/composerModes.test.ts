@@ -10,6 +10,8 @@ import {
   MAX_COMPOSER_PROCESSES,
   composerProcessesOf,
   composerSendOptionsFor,
+  CHAT_COMPOSER_MODES,
+  chatComposerMode,
   conversationIsWorking,
   instructableLoop,
 } from '../composerModes';
@@ -74,12 +76,19 @@ describe('instructableLoop', () => {
 });
 
 describe('composerSendOptionsFor', () => {
-  it('always offers Send and the agent task', () => {
-    expect(composerSendOptionsFor(false).map((option) => option.id)).toEqual(['send', 'agent']);
+  it('offers Send and the agent task, never the shell — a conversation has no Terminal', () => {
+    expect(composerSendOptionsFor().map((option) => option.id)).toEqual(['send', 'agent']);
+  });
+});
+
+describe('chat composer modes', () => {
+  it('offers Chat and Agent only', () => {
+    expect(CHAT_COMPOSER_MODES).toEqual(['chat', 'agent']);
   });
 
-  it('offers the shell only where there is one to run in', () => {
-    expect(composerSendOptionsFor(true).map((option) => option.id)).toEqual(['send', 'agent', 'shell']);
+  it('reads a saved terminal mode as Chat', () => {
+    expect(chatComposerMode('terminal')).toBe('chat');
+    expect(chatComposerMode('agent')).toBe('agent');
   });
 });
 

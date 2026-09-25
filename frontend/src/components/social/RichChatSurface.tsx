@@ -121,6 +121,8 @@ export interface RichChatSurfaceProps {
   processes?: readonly ComposerProcess[];
   mode?: ComposerMode;
   onModeChange?: (mode: ComposerMode) => void;
+  /** Which modes the switch offers — a conversation leaves Terminal out. */
+  modes?: readonly ComposerMode[];
   modePlaceholders?: Partial<Record<ComposerMode, string>>;
   hints?: readonly ComposerHint[];
   onQuickOpen?: () => void;
@@ -157,6 +159,7 @@ export function RichChatSurface({
   processes,
   mode,
   onModeChange,
+  modes,
   modePlaceholders,
   hints,
   onQuickOpen,
@@ -283,6 +286,7 @@ export function RichChatSurface({
         processes={processes}
         mode={mode}
         onModeChange={onModeChange}
+        modes={modes}
         modePlaceholders={modePlaceholders}
         hints={hints}
         onQuickOpen={onQuickOpen}
@@ -292,7 +296,7 @@ export function RichChatSurface({
         data-testid={testId}
       />
     ),
-    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, references, onRemoveReference, privacy, onPrivacyChange, disabled, busy, placeholder, testId, commands, onCommand, processes, mode, onModeChange, modePlaceholders, hints, onQuickOpen, sendOptions, onSendOption, onShellCommand],
+    [channel, draft, onDraftChange, handleSend, searchPeople, searchDocs, documents, allowMentions, memberIds, onMentionNonMember, allowAttachments, allowEmoji, toolbarExtras, references, onRemoveReference, privacy, onPrivacyChange, disabled, busy, placeholder, testId, commands, onCommand, processes, mode, onModeChange, modes, modePlaceholders, hints, onQuickOpen, sendOptions, onSendOption, onShellCommand],
   );
 
   return <div className={className}>{composer}</div>;

@@ -54,17 +54,25 @@ export function conversationIsWorking(loops: readonly AgentLoopSummary[]): boole
 }
 
 /**
- * The Send button's own menu.
- *
- * "Run in the cloud shell" is offered only where there IS a shell to run in —
- * a menu row that reports "there is no running loop" after you press it is a
- * row that should not have been there.
+ * The modes a chat conversation (a DM or a channel) offers. Terminal is not
+ * one of them: a shell line has no place in a conversation, and a running
+ * loop's shell lives in its lab (`ChatLabShell`), where there is one.
  */
-export function composerSendOptionsFor(hasRunningLoop: boolean): ComposerSendOption[] {
+export const CHAT_COMPOSER_MODES: readonly ComposerMode[] = ['chat', 'agent'];
+
+/** A saved mode the conversation no longer offers (an old "terminal") reads as Chat. */
+export function chatComposerMode(mode: ComposerMode): ComposerMode {
+  return CHAT_COMPOSER_MODES.includes(mode) ? mode : 'chat';
+}
+
+/**
+ * The Send button's own menu. No "Run in the cloud shell" — the conversation
+ * has no Terminal mode for it to switch to.
+ */
+export function composerSendOptionsFor(): ComposerSendOption[] {
   return [
     { id: 'send', label: 'Send' },
     { id: 'agent', label: 'Send as agent task' },
-    ...(hasRunningLoop ? [{ id: 'shell', label: 'Run in the cloud shell' }] : []),
   ];
 }
 

@@ -74,7 +74,7 @@ import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useAgentLoop } from '../hooks/useAgentLoop';
 import { refreshAgentLoopFleets, useAgentLoopFleet } from '../work-graph/agentLoopFleet';
-import { composerProcessesOf, composerSendOptionsFor, conversationIsWorking, instructableLoop } from '../chat/composerModes';
+import { CHAT_COMPOSER_MODES, chatComposerMode, composerProcessesOf, composerSendOptionsFor, conversationIsWorking } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
 import { ChatColumnSurface } from '../components/social/ChatColumnSurface';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
@@ -2970,7 +2970,8 @@ function MessagesPageBody() {
    * because a terminal prompt addressed to nothing is a prompt that eats what
    * is typed into it.
    */
-  const composerMode = conversationDraft.composerMode;
+  // A saved "terminal" from before the conversation dropped Terminal reads as Chat.
+  const composerMode = chatComposerMode(conversationDraft.composerMode);
   const setComposerMode = useCallback(
     (mode: ComposerMode) => workGraphWorkspace.setComposerMode(activeChannel ?? '', mode),
     [activeChannel, workGraphWorkspace.setComposerMode],
@@ -2998,55 +2999,16 @@ function MessagesPageBody() {
     () => composerProcessesOf(channelLoops),
     [channelLoops],
   );
-  const instructableRunId = instructableLoop(channelLoops)?.runId;
   /**
    * Whether this conversation has a loop mid-flight — planning, starting or
-   * running. The backdrop reads it, not `instructableRunId`: "is anything
+   * running. The backdrop reads it rather than the newest running loop: "is anything
    * working here" is a question about the conversation, and a loop still
    * planning is working even though there is nothing yet to instruct.
    */
   const conversationWorking = useMemo(() => conversationIsWorking(channelLoops), [channelLoops]);
 
-  useEffect(() => {
-    if (composerMode === 'terminal' && !instructableRunId) setComposerMode('chat');
-  }, [composerMode, instructableRunId]);
-
-  /**
-   * A line typed at the terminal prompt goes to the running loop as an
-   * instruction. 409 is the loop saying it is mid-task — a real answer, not a
-   * failure, and the only honest thing to do with it is say so and keep the
-   * line.
-   */
-  const sendShellCommand = useCallback((command: string) => {
-    const runId = instructableRunId;
-    if (!runId) {
-      toastApi?.toast('There is no running loop in this conversation to send that to.', { type: 'info' });
-      return;
-    }
-    void (async () => {
-      try {
-        const res = await fetch(`${PLATFORM_API_URL}/api/agent-loops/${encodeURIComponent(runId)}/instruct`, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            ...(identity.idToken ? { authorization: `Bearer ${identity.idToken}` } : {}),
-          },
-          body: JSON.stringify({ text: command }),
-        });
-        if (res.status === 409) {
-          toastApi?.toast('The agent is mid-task — that will not reach it until the step ends.', { type: 'info' });
-          return;
-        }
-        if (!res.ok) throw new Error(`the loop answered ${res.status}`);
-        toastApi?.toast('Sent to the agent loop.', { type: 'success' });
-      } catch (err) {
-        toastApi?.toast(
-          err instanceof Error && err.message ? err.message : 'That could not be sent to the loop.',
-          { type: 'error' },
-        );
-      }
-    })();
-  }, [instructableRunId, identity.idToken, toastApi]);
+  // No Terminal in a conversation (`CHAT_COMPOSER_MODES`): a running loop's
+  // shell is its lab's (`ChatLabShell`), one press away on the process line.
 
   /**
    * "Send as agent task" is the Send button's own alternative, and it does
@@ -3054,13 +3016,9 @@ function MessagesPageBody() {
    * draft to `/agent <text>` and it lands on the existing command path. So
    * this only has to move the switch.
    */
-  const composerSendOptions = useMemo(
-    () => composerSendOptionsFor(!!instructableRunId),
-    [instructableRunId],
-  );
+  const composerSendOptions = useMemo(() => composerSendOptionsFor(), []);
   const onComposerSendOption = useCallback((id: string) => {
     if (id === 'agent') setComposerMode('agent');
-    else if (id === 'shell') setComposerMode('terminal');
     else setComposerMode('chat');
   }, []);
 
@@ -4127,17 +4085,14 @@ function MessagesPageBody() {
                           // that way rather than adding a second send.
                           mode={composerMode}
                           onModeChange={setComposerMode}
+                          modes={CHAT_COMPOSER_MODES}
                           processes={composerProcesses}
                           modePlaceholders={{
                             agent: 'Tell the agent what to do… (budget and model in the status line)',
-                            terminal: instructableRunId
-                              ? '$ command in the cloud shell'
-                              : '$ no running loop in this conversation',
                           }}
                           onQuickOpen={quickOpen?.open}
                           sendOptions={composerSendOptions}
                           onSendOption={onComposerSendOption}
-                          onShellCommand={sendShellCommand}
                           toolbarExtras={(docsDomain || labLoopPill) ? (
                             <>
                               {labLoopPill}
