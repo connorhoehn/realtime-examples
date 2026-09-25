@@ -17,6 +17,8 @@
 //      whole draft naming any it cannot read,
 //   3. opens that deck with its Run draft pane, where the estimate shows and
 //      Dispatch starts the run (the draft path every page uses).
+// The deck is PROVISIONAL until its first revision: abandoned, it is reaped
+// by the platform's sweep leader after its TTL (platform provisionalDecks.ts).
 // The `presentation-deck` pipeline (platform-api) re-checks each source as
 // the requester, reads them all, drafts one deck through the model gate's
 // deck pool and cites every source on its Sources slide.
@@ -26,6 +28,7 @@ import { Banner, DropdownMenu, ChevronIcon, PromptContextPicker, usePromptContex
 import { ComposerDockPlacementContext, FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
 import { RichChatComposer, type ComposedMessage, type RichChatComposerHandle, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import { usePipelineCatalog, putRunDraft } from '@connorhoehn/realtime-modules/client';
+import type { RunDraftPutBody } from '@connorhoehn/realtime-modules/client/documents';
 import { Text } from '@connorhoehn/ui-components';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import {
@@ -144,11 +147,16 @@ export function AllDocumentsComposerDock({
     setBusy(true);
     try {
       const doc = await createPresentationRow({ createDocument }, clip(parsed.instruction.split(/[.\n]/)[0]!.trim() || 'Presentation', 80));
-      await putRunDraft(apiBaseUrl, idToken, doc.id, newDraftId(), {
+      // `provisionalTarget`: the deck was created for this draft, so the
+      // platform marks it provisional and the sweep leader reaps it if the
+      // draft is abandoned before its first revision (NFR #235).
+      const body: RunDraftPutBody & { provisionalTarget: true } = {
         pipelineId: parsed.pipelineId,
         instruction: parsed.instruction.slice(0, 4000),
         sources: sources.map((s) => ({ kind: 'document' as const, id: s.id })),
-      });
+        provisionalTarget: true,
+      };
+      await putRunDraft(apiBaseUrl, idToken, doc.id, newDraftId(), body);
       setDraft({ html: '', files: [] });
       aside?.open(RUN_DRAFT_PANEL_ID);
       onOpenDocument(doc);

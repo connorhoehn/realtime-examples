@@ -49,7 +49,10 @@ verified, reviewed, assigned, defined, done …) that the material does not cont
 (a slide citing nothing or an id that is not the material's). Exit code 2 when anything is flagged.
 `--deck <id> --check` (Loop 34) checks a saved deck's head revision the same way: its stored `sources` are read
 with `POST /api/deck/fixture {materialOnly:true}` (platform `1595654`; the text only, no draft) — 0.9 s instead
-of a 6–14 s model call; add it to `--revise` to check what the run wrote. `--recheck <dir>` re-runs it on a saved `--out` dir with no network. It is deterministic and cheap; treat a
+of a 6–14 s model call; add it to `--revise` to check what the run wrote. `--recheck <dir>` re-runs it on a saved `--out` dir with no network.
+`--deck <id> --check --slides N` (Loop 38) also reports `slides` (content slides; the Sources slide is extra)
+and `measured` against the asked N — a miss exits 2. A status flag carries `sourceSays` (the source's own
+verb it replaced); the status list is kept in step with platform `draftRequest.ts` STATUS_WORD. It is deterministic and cheap; treat a
 flag as "read that slide", not as proof — a paraphrase can trip it ("Rollback owner assigned" for "I will take
 the rollback") and an invented claim in ordinary words can pass it.
 Eval 2026-09-24 (one model call each; before → after the prompt fixes in `f4048a9`):

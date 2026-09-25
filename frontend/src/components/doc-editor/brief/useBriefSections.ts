@@ -124,7 +124,7 @@ export const LINK_RELATION_LABEL: Record<WorkLinkRelation, string> = {
 };
 
 /** The file kind the explorer would draw for a listed record. */
-export function linkKindOf(doc: Pick<DocumentInfo, 'type'> | undefined): FileKind {
+export function linkKindOf(doc: { type?: string | undefined } | undefined): FileKind {
   const type = (doc?.type ?? '').toLowerCase();
   if (type === 'presentation') return 'presentation';
   if (type === 'diagram') return 'diagram';

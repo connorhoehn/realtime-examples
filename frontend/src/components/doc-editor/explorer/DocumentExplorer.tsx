@@ -1180,6 +1180,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const runDraftPanel = useRunDraftPanel({
     documentId, idToken, always: groupBy === 'status' || !!documentId,
     targetLabel: isWorkItem ? 'For this work item' : 'For this document',
+    documents,
+    onOpenSource: (id: string) => openDocument(id),
   });
   const workbenchPanel: ContextColumnPanel[] = documentId
     ? [{

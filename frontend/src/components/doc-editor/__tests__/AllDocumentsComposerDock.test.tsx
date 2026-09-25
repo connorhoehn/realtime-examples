@@ -72,7 +72,7 @@ describe('AllDocumentsComposerDock', () => {
     expect(createDocument).toHaveBeenCalledTimes(1);
     expect(puts).toHaveLength(1);
     expect(puts[0]!.url).toContain('/documents/new1/run-drafts/');
-    expect(puts[0]!.body).toMatchObject({ pipelineId: 'presentation-deck', sources: [{ kind: 'document', id: 'a' }, { kind: 'document', id: 'b' }] });
+    expect(puts[0]!.body).toMatchObject({ pipelineId: 'presentation-deck', sources: [{ kind: 'document', id: 'a' }, { kind: 'document', id: 'b' }], provisionalTarget: true });
     expect(open).toHaveBeenCalledWith('run-draft');
     expect(onOpenDocument).toHaveBeenCalled();
   });
