@@ -1627,6 +1627,24 @@ class DistributedWebSocketServer {
                 this.logger.warn(`[CallService] RedisCallStateStore init failed: ${e?.message ?? e} — falling back to in-memory only`);
             }
         }
+        // In-document calls (docs/design/document-calls SPEC §4.2-4.3): the
+        // shared live meta (title, review documents, presenter, per-person
+        // ring state) is a Redis hash every replica reads — no call owner.
+        // Without Redis (single-process dev) it lives in this process.
+        let documentCallMetaStore: any = null;
+        try {
+            // eslint-disable-next-line global-require
+            const rmCall = require('@connorhoehn/realtime-modules/call');
+            // eslint-disable-next-line global-require
+            const { adaptMetaRedis } = require('./realtime-fanout/call/documentCallWiring');
+            documentCallMetaStore = this.redisPublisher
+                ? new rmCall.RedisDocumentCallMetaStore(adaptMetaRedis(this.redisPublisher))
+                : new rmCall.InMemoryDocumentCallMetaStore();
+        } catch (e: any) {
+            this.logger.warn(`[CallService] document-call meta store init failed: ${e?.message ?? e} — document calls have no shared meta`);
+        }
+        // eslint-disable-next-line global-require
+        const { makeIsClientAlive, makeOfflineInviteNotifier } = require('./realtime-fanout/call/documentCallWiring');
         const callService = new CallService({
             messageRouter: callRouterWithUserLookup,
             logger: this.logger,
@@ -1647,6 +1665,22 @@ class DistributedWebSocketServer {
                 try { promMetrics.recordCleanupSkipped('call_invite', reason); }
                 catch { /* metric hook must not crash the tick */ }
             },
+            ...(documentCallMetaStore ? { metaStore: documentCallMetaStore } : {}),
+            // An invitee with no connected client on ANY replica gets an
+            // inbox entry with the invite link instead of a ring. The
+            // notification service is registered further down, so resolve
+            // it at call time.
+            onOfflineInvite: makeOfflineInviteNotifier({
+                getNotificationService: () => this.services.get('notification') ?? null,
+                logger: this.logger,
+            }),
+            // Sweep-leader roster prune: a client whose replica died (its
+            // heartbeat expired) is dropped and announced `left`.
+            isClientAlive: makeIsClientAlive({
+                redis: this.redisPublisher,
+                nodeId: this.nodeManager.nodeId,
+                isLocalClient: (clientId: string) => !!(this.messageRouter as any)?.localClients?.has?.(clientId),
+            }),
             config: {
                 // Prevent callerId-spoofing: the caller in the envelope
                 // must match the authenticated userContext.userId of the

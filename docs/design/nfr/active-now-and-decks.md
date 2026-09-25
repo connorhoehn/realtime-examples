@@ -575,6 +575,47 @@ Scan on the JVM. Heap (`jcmd GC.heap_info`, `-Xmx768m`): ~106 MB used before,
 71 MB after the first leased pass, 137 MB used (758 MB committed) right after
 8 rounds of 20 runs.
 
+### 15. Document calls (lane C, 2026-09-24)
+
+Design: `docs/design/document-calls/SPEC.md` §4.3. No call owner: each replica serves its own sockets and
+writes through to Redis; the live meta (title, review documents, presenter, per-person ring state) is the hash
+`call:meta:<callId>` (TTL 4 h, one field per invitee so two replicas marking two people never overwrite each
+other); the durable record (title, `documentIds`, host, media) is the PA `document-video-sessions` row.
+
+- **Captions doubled with N gateway replicas — fixed.** Every replica's `caption-relay` psubscribes
+  `captions:*`, and it handed each line to `messageRouter.sendToChannel`, which is cluster-wide (Redis fan-out
+  to every node with a subscriber). So each subscriber got each line once per replica: 2× at 2 replicas. The
+  relay now delivers to its own replica's sockets only (`broadcastToLocalChannel`), the same fix the pipeline
+  relay made (NFR #58). `test/caption-relay.test.js` models an N-node cluster: the old code fails at 2 and 3
+  replicas, the new code delivers exactly once at 1, 2 and 3. No sweep-leader gate needed.
+- **Ringing across replicas** rides the existing `getClientsByUserId` → `sendToClient` relay. A target with no
+  connected client on any replica is marked `notified` and gets a `document-call-invite` notification
+  (`notif:list:<uid>`, 30 d) whose action links to `/documents/<id>?call=<callId>`, replayed as
+  `notification:bulk-update` on the next connect.
+- **Ring timeout** is per person (60 s), swept every 15 s by the `__leader:call-sweep` holder; an unanswered
+  invite becomes `missed` and the caller gets `invite-expired`. An answered call is never forgotten by the sweep.
+- **Replica loss.** Media keeps flowing (SFU). A dropped socket shows `reconnecting` for the 30 s rejoin grace,
+  then `left`. A roster entry whose replica died without running the disconnect path is pruned by the sweep
+  leader when `websocket:client:<c>:node` names a node with no `websocket:node:<id>:heartbeat` (90 s); any Redis
+  error answers "alive" so a blip never prunes a live roster.
+- **PA.** `GET /api/video/sessions/document/:id` also lists active reviews hosted on another document that
+  include this one: a filtered Scan (`kind = document-review AND contains(documentIds, :doc)`), no GSI (the
+  DDB-Local GSI trap). Cost is O(table) per list-row lookup; the table is TTL-bounded (7 d after end). Watch it
+  if the documents list starts asking per row. `participantCount` is distinct users in the join mirror, which
+  can run high after a crash until the stale-session reaper ends the row; the live dock uses the gateway roster.
+- **Gateway ↔ RM glue.** RM's `RedisDocumentCallMetaStore` calls lowercase `hgetall/hset`; the gateway's
+  node-redis v4 client only has camelCase, so the gateway passes it through `adaptMetaRedis`
+  (`src/realtime-fanout/call/documentCallWiring.ts`).
+- **POST /api/video/sessions 500 (reported earlier today).** Not reproducible at 2 platform-api replicas: both
+  pods probed directly returned 200/201 for document, fresh and `global` lobbies, and a `findOrCreate` on pod B
+  reused the row pod A wrote (no per-pod state on this path). The pods had been rebuilt about 7 minutes before.
+- **Measured two-replica behaviour:** `scripts/dev/document-calls-two-replica-check.mjs --port-forward`
+  (one socket per gateway pod). Against the one-replica stack before lanes B/C were served: ring and accept
+  PASS; the new frames were not yet served. _Live two-replica numbers pending the merge._
+- **Replica flips:** none made by lane C yet. When the live check runs:
+  `tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off`, then restore with
+  `tilt args --port=11350 --clear`, and record both times here.
+
 ## distributed-core fit
 
 The local checkout is v0.46.1; the gateway pins `#52d1bb77` (installed 0.45.5), not the 0.41.0 in
