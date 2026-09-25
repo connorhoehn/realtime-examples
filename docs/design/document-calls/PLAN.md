@@ -497,3 +497,28 @@ tests/calls/document-call`. Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced
   no distinct 2 px accent ring; mockup rings Alice. 02 dark 1672 missed once: the follow bar read "Following Alice"
   with no location (awareness section title missing for that run). A "Connor Hoehn started a call" toast sits
   bottom-right in 02 light 1672 (over the composer's right edge, not the drawer).
+
+### Recheck on gateway RM 0.97.5 (main `dcf3b01d`), run alone on the Auth doc
+
+- **05/05b matrix:** 7 of 8 scenes reach state. The count is fixed: "3 people in the call" with **CH FD BM** and
+  "Join · 3" (05 dark 1672 and others; P1 closed). Two runs still off: 05 light 1672 — Alice's popover never appeared
+  although her head read "Join · 3" (a lost ring, P4); 05b light 1280 — shot read "2 in call" / "Join · 2", i.e. the
+  capture landed before Bob's accept reached Alice (the scene waits for Bob's dock, not for Alice's count).
+- **Incoming spec:** 13 passed, 3 failed. Popover copy 4/4 (count included), busy 4/4, offline invitee 4/4. Not now →
+  Declined 1/4: Connor's row for Alice stays "Ringing…" after she declines (P2, 3 of 4 runs).
+
+### Recheck on D `1d426681` (effects retry, no own speaking ring, call notices out of bubbles)
+
+- **Full-flow spec 4/4** (start drawer 4/4, denied mic 4/4): start → ring → join → tiles with frames → mute / camera off
+  → present → follow → leave → End for everyone → "Call ended", and no "Call transcript" appears in the document within
+  60 s. P6 (no ended line) did not reproduce.
+- **02:** no speaking ring on the You tile any more; Alice (followed) now carries the accent ring (light and dark); no
+  call notice bubble. 02 light 1672 and light 1280 missed: Frank's / Bob's tile never reached Connor's dock in 30 s. The page shows
+  "Connecting…" with 3 people and Alice's "Ringing…" row still offered — lost joins (P4) are the most frequent
+  remaining failure.
+- **04:** 4/4 reach state (catalogue unchanged, correct).
+- **05b:** 4/4 reach state; 3 read "3 in call", light 1280 still read "2 in call" / "Join · 2" after the driver's 10 s
+  wait for the count — Bob's accept did not reach Alice's roster in time (count lag, not the old stale count).
+- **Effects on the wire, 0/4:** two runs never turned gray at Alice (spread 118.7 after Apply B&W — the swap didn't
+  reach the sender), two turned gray but did not return to colour after None + Apply (spread 0 for 20 s). P5 is now
+  "applied effects neither arrive reliably nor revert".
