@@ -51,6 +51,22 @@
 
 import WebSocket from 'ws';
 import { spawn, execFileSync } from 'node:child_process';
+import net from 'node:net';
+
+/** Minimal RESP client for the `reset` ending of step 12 (REDIS_URL, default the stack's localhost:16379). */
+function redisCmds(cmds) {
+  const url = new URL(process.env.REDIS_URL ?? 'redis://localhost:16379');
+  return new Promise((resolve) => {
+    const sock = net.connect(Number(url.port || 6379), url.hostname);
+    let buf = '';
+    const enc = (a) => `*${a.length}\r\n${a.map((x) => `$${Buffer.byteLength(String(x))}\r\n${x}\r\n`).join('')}`;
+    sock.on('connect', () => sock.write(cmds.map(enc).join('')));
+    sock.on('data', (d) => { buf += d.toString(); });
+    sock.on('error', () => resolve(''));
+    setTimeout(() => { sock.destroy(); resolve(buf); }, 500);
+  });
+}
+const bulk = (reply) => [...reply.matchAll(/\$\d+\r\n([^\r]*)\r\n/g)].map((m) => m[1]);
 
 const flag = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : fallback; };
 const has = (name) => process.argv.includes(`--${name}`);
@@ -343,14 +359,22 @@ async function main() {
     const callA = `reuse-a-${RUN}`; const callB = `reuse-b-${RUN}`;
     // How call A ends: --reuse-end everyone (host ends it for everyone, default)
     // | leave (each person leaves on their own) | kill (both tabs close without
-    // Leave; the empty call ends after the rejoin grace).
+    // Leave; the empty call ends after the rejoin grace) | reset (A's sockets stay
+    // OPEN while its Redis state is deleted, as the e2e harness reset does; B is
+    // started from new tabs — the case that answered A before RM 0.97.2).
     const how = flag('reuse-end', 'everyone');
     let h = host; let g = guest;
+    const firstTabs = [host, guest];
     try {
       await run(callA);
       if (how === 'kill') {
         h.kill(); g.kill();
         await new Promise((r) => setTimeout(r, REJOIN_GRACE_MS + 5000));
+        h = await connect(WS_A, U('connor')); g = await connect(WS_B, U('alice'));
+      } else if (how === 'reset') {
+        const keys = bulk(await redisCmds([['SCAN', '0', 'MATCH', `call:*${callA}*`, 'COUNT', '100000']])).filter((k) => k.startsWith('call:'));
+        keys.push(`call:user:${U('connor')}`, `call:user:${U('alice')}`, `call:invites:user:${U('alice')}`);
+        await redisCmds([['DEL', ...keys]]);
         h = await connect(WS_A, U('connor')); g = await connect(WS_B, U('alice'));
       } else if (how === 'leave') {
         for (const [s, other] of [[g, U('connor')], [h, U('alice')]]) {
@@ -380,7 +404,7 @@ async function main() {
     } finally {
       try { host.call('ended', { callId: callB, lobbyName: doc, forEveryone: true, targetUserIds: [U('alice')] }); } catch { /* closing */ }
       await new Promise((r) => setTimeout(r, 200));
-      for (const s of [host, guest, ...lookers]) { try { s.close(); } catch { /* closed */ } }
+      for (const s of [host, guest, ...firstTabs, ...lookers]) { try { s.close(); } catch { /* closed */ } }
     }
   });
 
