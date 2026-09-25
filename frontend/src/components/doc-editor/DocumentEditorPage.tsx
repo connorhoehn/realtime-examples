@@ -2544,7 +2544,7 @@ function DocumentEditorPageBody({
         >
           {onEditorTab ? (
             <>
-              {followBar}
+              {!followBelowRuler && followBar}
               {editorSurface}
             </>
           ) : onBriefTab ? (
@@ -2628,7 +2628,7 @@ function DocumentEditorPageBody({
       >
         {onEditorTab ? (
           <>
-            {followBar}
+            {!followBelowRuler && followBar}
             {editorSurface}
           </>
         ) : onBriefTab ? (
@@ -2819,6 +2819,9 @@ function DocumentEditorPageBody({
         />
   );
 
+  // On a canvas page in the shell, the follow bar sits between the ruler and
+  // the page (mockups 02/03b/04/06), inside the editor column.
+  const followBelowRuler = !!shell && isCanvas && !isDiagramDoc;
   const followBar = (
         <FollowModeBar
           followingUserId={followingUserId}
@@ -2907,6 +2910,7 @@ function DocumentEditorPageBody({
           {isCanvas && !isDiagramDoc && ydoc && (
             <div className={shell ? 'min-h-0 flex-1' : undefined} data-testid="page-canvas-slot">
             <CanvasDocumentPane
+                {...(followBelowRuler ? { belowRuler: followBar } : {})}
                 agentHandoff={!!shell}
                 compact={embedded}
                 fitHeight={shell ? 'parent' : 'viewport'}
