@@ -8,6 +8,7 @@
 
 import type { ReactNode } from 'react';
 import { ActivityIcon, BranchIcon, CommentIcon, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
+import { PhoneIcon } from '@connorhoehn/ui-components/shared';
 import type { RunDraftPhase } from '@connorhoehn/realtime-modules/client/documents';
 import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';
 
@@ -85,5 +86,27 @@ export function runDraftEntry({ phase, runLive }: RunDraftEntryInput): { label: 
     // it — not a tinted box (the Folders mockup, WS-H).
     icon: <BranchIcon size={16} /> as ReactNode,
     ...(badged ? { badge: 1 } : {}),
+  };
+}
+
+export interface CallEntryInput {
+  /** Which call surface the slot holds. */
+  surface: 'start' | 'settings' | 'panel' | null;
+  /** In the call: the strip shows how many people are on it. */
+  inCall: boolean;
+  participantCount: number;
+}
+
+/**
+ * The document call's tab and strip icon. Its label is the surface's own
+ * title ("Start a call", "Call settings", "Call"), and the in-call count rides
+ * as the badge so a folded column still says the call is going.
+ */
+export function callEntry({ surface, inCall, participantCount }: CallEntryInput): { label: string; icon: ReactNode; badge?: number } {
+  const label = surface === 'start' ? 'Start a call' : surface === 'settings' ? 'Call settings' : 'Call';
+  return {
+    label,
+    icon: <PhoneIcon size={16} /> as ReactNode,
+    ...(inCall && participantCount > 0 ? { badge: participantCount } : {}),
   };
 }

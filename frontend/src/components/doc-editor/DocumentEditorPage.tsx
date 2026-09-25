@@ -77,6 +77,8 @@ import { runPagePath } from '../../chat/runPanel';
 import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
 import VideoCallPanel from './VideoCallPanel';
+import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
+import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
 import DocumentChatPanel from './DocumentChatPanel';
@@ -2553,6 +2555,7 @@ function DocumentEditorPageBody({
             <UIButton size="md" variant="ghost" className="h-10 bg-surface font-medium" onClick={() => setShareOpen(true)} data-testid="page-share">
               <Inline as="span" gap="sm" wrap={false}><PeopleIcon size={18} aria-hidden="true" />Share</Inline>
             </UIButton>
+            {!embedded && <DocumentCallHeaderButton />}
             {documentAside && (
               <IconButton
                 aria-label={shell.workbenchOpen ? 'Hide details' : 'Show details'}
@@ -3351,6 +3354,7 @@ function DocumentEditorPageBody({
           onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
         />
       )}
+      {!embedded && documentAside && <DocumentCallAsideHost documentId={documentId} documentTitle={pageTitle} />}
       {documentAside?.hosts.suggestions && createPortal(
         <DocumentSuggestionsPane canResolve={!isFinalized} variant="pane" />,
         documentAside.hosts.suggestions,

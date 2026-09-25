@@ -1,0 +1,63 @@
+// frontend/src/components/doc-editor/call/documentCallContext.ts
+//
+// The document call as the rest of the app reads it. `DocumentCallController`
+// (mounted once, app-wide, inside `HangoutDomainProvider`) owns the one
+// `useDocumentCall` and publishes it here, so the toolbar's Call button, the
+// document head's `Call · N` / `Join · N`, the dock, the drawers and the
+// incoming popover all read one answer — and the call survives moving between
+// documents (PLAN §8 risk 5).
+//
+// Kept apart from the controller so `HangoutDomainProvider` can import the
+// report channel without importing the controller's own dependencies.
+
+import { createContext, useContext, type Dispatch } from 'react';
+import type { ActiveSession } from '../../../contexts/activeSession';
+import type {
+  CallSurfaceAction,
+  CallSurfaceState,
+  DocumentCallStateLike,
+  HeaderCallAction,
+} from './documentCallModel';
+
+export interface DocumentCallContextValue {
+  /** The document the route shows, or null off a document. */
+  routeDocumentId: string | null;
+  selfUserId: string;
+  /** The call, joined or not, and where it is (SPEC §5.3 `useDocumentCall`). */
+  state: DocumentCallStateLike;
+  /** True while this browser is in a document call. */
+  inDocumentCall: boolean;
+  /** The head's action for the route's document. */
+  header: HeaderCallAction;
+  /** The top bar's label ("Start call" / "In call" / "Call"). */
+  toolbarLabel: string;
+  /** Which right-column drawer is showing. */
+  surface: CallSurfaceState;
+  dispatchSurface: Dispatch<CallSurfaceAction>;
+  /** The head's button was pressed: start, open the panel, or join. */
+  onHeaderAction: () => void;
+  /**
+   * The top bar's button was pressed. Returns false when there is nothing
+   * document-shaped to do (off a document, no document call) so the toolbar
+   * falls back to its own picker.
+   */
+  onToolbarAction: () => boolean;
+  /** The top bar's Call button, for the incoming popover's anchor. */
+  setToolbarAnchor: (el: HTMLElement | null) => void;
+  toolbarAnchor: HTMLElement | null;
+}
+
+export const DocumentCallContext = createContext<DocumentCallContextValue | null>(null);
+
+/** Null outside the app shell (component tests, embeds): callers keep their old behaviour. */
+export function useDocumentCallOptional(): DocumentCallContextValue | null {
+  return useContext(DocumentCallContext);
+}
+
+/**
+ * The controller reports the document call up to `HangoutDomainProvider`, so
+ * `useActiveSession()` — and with it the global discovery / resume / presence
+ * paths — sees a document call exactly like an overlay call, and the app keeps
+ * one call per browser.
+ */
+export const DocumentCallSessionReportContext = createContext<((session: ActiveSession | null) => void) | null>(null);

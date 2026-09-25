@@ -19,6 +19,7 @@ import { PhoneIcon, TranscribeIcon } from '@connorhoehn/ui-components/shared';
 import { CallPickerPopover } from './CallPickerPopover';
 import { matchToolbarShortcut, shortcutLabels } from './toolbarShortcuts';
 import { useTranscribeControl } from '../../hooks/useTranscribeControl';
+import { useDocumentCallOptional } from '../doc-editor/call/documentCallContext';
 
 export interface CallToolbarControlsProps {
   /** True while the hangout overlay is up — the Call button is the way IN,
@@ -45,6 +46,22 @@ export function CallToolbarControls({
   const anchorRef = useRef<HTMLSpanElement | null>(null);
   const transcribe = useTranscribeControl();
   const keys = useMemo(shortcutLabels, []);
+  // On a document the button is about THAT document's call (SPEC §2.1 note):
+  // `Start call` opens the start drawer, `In call` the call's side panel.
+  // Anywhere else — or when a room/DM call holds the overlay — it is the
+  // picker, as before.
+  const documentCall = useDocumentCallOptional();
+  const setToolbarAnchor = documentCall?.setToolbarAnchor;
+  const setAnchor = useCallback((el: HTMLSpanElement | null) => {
+    anchorRef.current = el;
+    setToolbarAnchor?.(el);
+  }, [setToolbarAnchor]);
+  const inDocumentCall = documentCall?.inDocumentCall ?? false;
+  const onDocumentAction = documentCall?.onToolbarAction;
+  const pressCall = useCallback(() => {
+    if (onDocumentAction?.()) { setPickerOpen(false); return; }
+    setPickerOpen((v) => !v);
+  }, [onDocumentAction]);
 
   const closePicker = useCallback(() => setPickerOpen(false), []);
 
@@ -61,7 +78,7 @@ export function CallToolbarControls({
       if (which === 'call') {
         if (inCall) return;
         e.preventDefault();
-        setPickerOpen((v) => !v);
+        pressCall();
         return;
       }
       e.preventDefault();
@@ -69,11 +86,14 @@ export function CallToolbarControls({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [inCall, transcribe]);
+  }, [inCall, transcribe, pressCall]);
 
-  const callTitle = inCall
-    ? 'You’re in a call — use the call’s People tab to add someone'
-    : `Start a call (${keys.call})`;
+  const callLabel = documentCall?.toolbarLabel ?? (inCall ? 'In call' : 'Call');
+  const callTitle = inDocumentCall
+    ? 'In a call — show the call panel'
+    : inCall
+      ? 'You’re in a call — use the call’s People tab to add someone'
+      : `Start a call (${keys.call})`;
 
   // The title is the one place the button can be honest about WHY it won't
   // work, so it distinguishes "this browser can't" from "not connected right
@@ -88,12 +108,12 @@ export function CallToolbarControls({
 
   return (
     <>
-      <span ref={anchorRef} className="inline-flex">
+      <span ref={setAnchor} className="inline-flex">
         <Button
           variant={pickerOpen ? 'secondary' : 'ghost'}
           size="sm"
-          disabled={inCall}
-          onClick={() => setPickerOpen((v) => !v)}
+          disabled={inCall && !inDocumentCall}
+          onClick={pressCall}
           title={callTitle}
           aria-label={callTitle}
           aria-haspopup="dialog"
@@ -102,7 +122,7 @@ export function CallToolbarControls({
         >
           <span className="inline-flex items-center gap-1.5">
             <PhoneIcon />
-            <span>{inCall ? 'In call' : 'Call'}</span>
+            <span>{callLabel}</span>
           </span>
         </Button>
       </span>

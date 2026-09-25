@@ -1,0 +1,236 @@
+import { describe, expect, it } from 'vitest';
+import {
+  callIdFromSearch,
+  callInviteLink,
+  callMetaLine,
+  callSurfaceReducer,
+  collaboratorRows,
+  commitCallTitle,
+  defaultCallTitle,
+  documentIdFromPath,
+  followBarCopy,
+  formatElapsed,
+  headerCallAction,
+  incomingCompact,
+  incomingCopy,
+  inviteTargets,
+  NO_CALL_SURFACE,
+  peopleSelectedLabel,
+  presentControl,
+  presenterOf,
+  reviewDocumentItems,
+  screenShareDisabledReason,
+  startDisabledReason,
+  tileName,
+  tileOrder,
+  toolbarCallLabel,
+  type CallMetaLike,
+  type CallParticipantLike,
+} from '../documentCallModel';
+
+const person = (over: Partial<CallParticipantLike> & { userId: string }): CallParticipantLike => ({
+  displayName: over.userId,
+  state: 'in-call',
+  audioOn: true,
+  cameraOn: true,
+  screenSharing: false,
+  presenting: false,
+  isHost: false,
+  ...over,
+});
+
+const meta = (over: Partial<CallMetaLike> = {}): CallMetaLike => ({
+  callId: 'c1',
+  documentId: 'auth',
+  title: 'Auth architecture review',
+  documentIds: ['auth', 'brief'],
+  hostUserId: 'connor',
+  media: 'video',
+  startedAt: 0,
+  presenting: null,
+  ...over,
+});
+
+const roster = [
+  person({ userId: 'connor', displayName: 'Connor Hoehn', isHost: true }),
+  person({ userId: 'alice', displayName: 'Alice Chen', presenting: true }),
+  person({ userId: 'frank', displayName: 'Frank Davis' }),
+  person({ userId: 'bob', displayName: 'Bob Martinez', cameraOn: false, audioOn: false }),
+];
+
+describe('times and counts', () => {
+  it('formats elapsed as MM:SS and H:MM:SS', () => {
+    expect(formatElapsed(581_000)).toBe('09:41');
+    expect(formatElapsed(3_725_000)).toBe('1:02:05');
+    expect(formatElapsed(null)).toBe('00:00');
+    expect(formatElapsed(-5)).toBe('00:00');
+  });
+
+  it('reads the meta line per phase', () => {
+    expect(callMetaLine('active', 4, 581_000)).toEqual({ text: '4 people · 09:41', tone: 'default' });
+    expect(callMetaLine('active', 1, 0).text).toBe('1 person · 00:00');
+    expect(callMetaLine('connecting', 4, 0).text).toBe('Connecting…');
+    expect(callMetaLine('reconnecting', 4, 0)).toEqual({ text: 'Reconnecting…', tone: 'warning' });
+  });
+});
+
+describe('header action and toolbar', () => {
+  it('is Call with no call, Call · N in it, Join · N outside it', () => {
+    expect(headerCallAction({ call: null, joined: false, phase: 'idle', participants: [] })).toEqual({ intent: 'start', label: 'Call', live: false });
+    expect(headerCallAction({ call: meta(), joined: true, phase: 'active', participants: roster }).label).toBe('Call · 4');
+    const join = headerCallAction({ call: meta(), joined: false, phase: 'idle', participants: roster.slice(0, 3) });
+    expect(join).toEqual({ intent: 'join', label: 'Join · 3', live: true });
+  });
+
+  it('does not count invitees and leavers', () => {
+    const withInvitees = [...roster, person({ userId: 'carol', state: 'ringing' }), person({ userId: 'dan', state: 'left' })];
+    expect(headerCallAction({ call: meta(), joined: true, phase: 'active', participants: withInvitees }).label).toBe('Call · 4');
+  });
+
+  it('takes a known count when the roster is not loaded yet', () => {
+    expect(headerCallAction({ call: meta(), joined: false, phase: 'idle', participants: [] }, 3).label).toBe('Join · 3');
+  });
+
+  it('labels the toolbar Start call on a document, In call in one, Call elsewhere', () => {
+    expect(toolbarCallLabel({ onDocument: true, documentCallLive: false, inDocumentCall: false, inOtherCall: false })).toBe('Start call');
+    expect(toolbarCallLabel({ onDocument: true, documentCallLive: true, inDocumentCall: false, inOtherCall: false })).toBe('Call');
+    expect(toolbarCallLabel({ onDocument: true, documentCallLive: true, inDocumentCall: true, inOtherCall: false })).toBe('In call');
+    expect(toolbarCallLabel({ onDocument: false, documentCallLive: false, inDocumentCall: false, inOtherCall: false })).toBe('Call');
+    expect(toolbarCallLabel({ onDocument: false, documentCallLive: false, inDocumentCall: false, inOtherCall: true })).toBe('In call');
+  });
+});
+
+describe('start drawer', () => {
+  it('defaults the title and reverts an emptied one', () => {
+    expect(defaultCallTitle('Auth architecture')).toBe('Auth architecture review');
+    expect(defaultCallTitle('  ')).toBe('Document review');
+    expect(commitCallTitle('  ', 'Auth architecture')).toBe('Auth architecture review');
+    expect(commitCallTitle(' Kickoff ', 'Auth architecture')).toBe('Kickoff');
+  });
+
+  it('counts people selected', () => {
+    expect(peopleSelectedLabel(0)).toBe('No one selected');
+    expect(peopleSelectedLabel(1)).toBe('1 person selected');
+    expect(peopleSelectedLabel(2)).toBe('2 people selected');
+  });
+
+  it('builds collaborator rows without self and without duplicates', () => {
+    const rows = collaboratorRows([
+      { userId: 'connor', displayName: 'Connor', presence: 'online' },
+      { userId: 'alice', displayName: 'Alice Chen', presence: 'online' },
+      { userId: 'frank', displayName: 'Frank Davis', presence: 'offline' },
+      { userId: 'alice', displayName: 'Alice again', presence: 'away' },
+      { userId: 'carol', displayName: 'Carol Johnson', presence: 'away' },
+    ], 'connor');
+    expect(rows.map((r) => [r.userId, r.statusLabel])).toEqual([['alice', 'Online'], ['frank', 'Offline'], ['carol', 'Away']]);
+  });
+
+  it('rings the selected people only when ring is on', () => {
+    expect(inviteTargets(['alice', 'frank', 'alice'], true)).toEqual(['alice', 'frank']);
+    expect(inviteTargets(['alice'], false)).toEqual([]);
+  });
+
+  it('gives a reason when Start call is disabled', () => {
+    expect(startDisabledReason({ title: '', permission: 'granted', micOn: true, cameraOn: true, starting: false })).toBe('Give the call a title');
+    expect(startDisabledReason({ title: 'x', permission: 'prompt', micOn: true, cameraOn: false, starting: false })).toMatch(/permission/);
+    expect(startDisabledReason({ title: 'x', permission: 'prompt', micOn: false, cameraOn: false, starting: false })).toBeNull();
+    expect(startDisabledReason({ title: 'x', permission: 'denied', micOn: true, cameraOn: true, starting: false })).toBeNull();
+  });
+});
+
+describe('review documents', () => {
+  const titles: Record<string, string> = { auth: 'Auth architecture', brief: 'Migration brief', notes: 'Notes' };
+  it('puts the host first and makes it unremovable', () => {
+    const items = reviewDocumentItems({ documentIds: ['brief', 'auth'], hostDocumentId: 'auth', titleOf: (id) => titles[id] });
+    expect(items.map((i) => [i.id, i.removable])).toEqual([['auth', false], ['brief', true]]);
+    expect(items[0]!.subline).toBeUndefined();
+  });
+
+  it('marks the presented row and the one after it', () => {
+    const items = reviewDocumentItems({ documentIds: ['auth', 'brief', 'notes'], hostDocumentId: 'auth', titleOf: (id) => titles[id], presenting: { documentId: 'auth', name: 'Alice' } });
+    expect(items.map((i) => i.subline)).toEqual(['Presenting · Alice', 'Up next', undefined]);
+    expect(items[0]!.selected).toBe(true);
+  });
+});
+
+describe('people', () => {
+  it('names the presenter by first name', () => {
+    expect(presenterOf(meta({ presenting: { documentId: 'auth', userId: 'alice', since: 1 } }), roster)).toEqual({ documentId: 'auth', userId: 'alice', name: 'Alice' });
+    expect(presenterOf(meta(), roster)).toBeNull();
+  });
+
+  it('switches present to stop, and blocks non-hosts while someone else presents', () => {
+    expect(presentControl({ selfUserId: 'alice', isHost: false, currentDocumentId: 'auth', presenting: { userId: 'alice', name: 'Alice' } })).toEqual({ label: 'Stop presenting', next: null });
+    expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'auth', presenting: { userId: 'alice', name: 'Alice' } }).disabledReason).toBe('Alice is presenting');
+    expect(presentControl({ selfUserId: 'connor', isHost: true, currentDocumentId: 'auth', presenting: { userId: 'alice', name: 'Alice' } }).disabledReason).toBeUndefined();
+    expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'brief', presenting: null })).toEqual({ label: 'Present this document', next: 'brief' });
+  });
+
+  it('orders tiles self first and drops people not on the call', () => {
+    const list = [person({ userId: 'alice' }), person({ userId: 'carol', state: 'ringing' }), person({ userId: 'connor' }), person({ userId: 'bob', state: 'reconnecting' })];
+    expect(tileOrder(list, 'connor').map((p) => p.userId)).toEqual(['connor', 'alice', 'bob']);
+    expect(tileName({ userId: 'connor', displayName: 'Connor Hoehn' }, 'connor')).toBe('You');
+  });
+
+  it('disables share while someone else shares', () => {
+    const sharing = [person({ userId: 'alice', displayName: 'Alice Chen', screenSharing: true }), person({ userId: 'connor' })];
+    expect(screenShareDisabledReason(sharing, 'connor')).toBe('Alice is sharing');
+    expect(screenShareDisabledReason(sharing, 'alice')).toBeUndefined();
+  });
+
+  it('reads the follow bar with the section', () => {
+    const loc = { documentId: 'auth', sectionId: 's1', sectionTitle: 'Session flow' };
+    expect(followBarCopy({ userId: 'alice', location: loc }, roster)).toEqual({ name: 'Alice', location: 'Session flow' });
+    expect(followBarCopy({ userId: 'alice', location: null }, roster)).toEqual({ name: 'Alice' });
+    expect(followBarCopy(null, roster)).toBeNull();
+  });
+});
+
+describe('incoming', () => {
+  it('goes compact below 1440, with a queue, or in a call', () => {
+    expect(incomingCompact({ viewportWidth: 1672, queueLength: 1, inCall: false })).toBe(false);
+    expect(incomingCompact({ viewportWidth: 1280, queueLength: 1, inCall: false })).toBe(true);
+    expect(incomingCompact({ viewportWidth: 1672, queueLength: 2, inCall: false })).toBe(true);
+    expect(incomingCompact({ viewportWidth: 1672, queueLength: 1, inCall: true })).toBe(true);
+  });
+
+  it('uses the mockup copy in both forms', () => {
+    expect(incomingCopy({ compact: false, documentCount: 2, participantCount: 3 })).toEqual({ invited: 'invited you to a review', moreDocuments: '+1 document', inCall: '3 people in the call' });
+    expect(incomingCopy({ compact: true, documentCount: 2, participantCount: 3 })).toEqual({ invited: 'invited you', moreDocuments: '+1', inCall: '3 in call' });
+    expect(incomingCopy({ compact: false, documentCount: 1, participantCount: 0 })).toEqual({ invited: 'invited you to a review', moreDocuments: null, inCall: 'Nobody has joined yet' });
+  });
+});
+
+describe('links and routes', () => {
+  it('builds and reads the invite link', () => {
+    expect(callInviteLink('http://localhost:15184/', 'auth', 'c 1')).toBe('http://localhost:15184/documents/auth?call=c%201');
+    expect(callIdFromSearch('?call=c1&as=alice')).toBe('c1');
+    expect(callIdFromSearch('?as=alice')).toBeNull();
+  });
+
+  it('reads a document id from the route, not the explorer views', () => {
+    expect(documentIdFromPath('/documents/abc')).toBe('abc');
+    expect(documentIdFromPath('/documents/templates')).toBeNull();
+    expect(documentIdFromPath('/documents')).toBeNull();
+    expect(documentIdFromPath('/social/chat')).toBeNull();
+  });
+});
+
+describe('right-column surface', () => {
+  it('returns from settings to what was open', () => {
+    let s = callSurfaceReducer(NO_CALL_SURFACE, { type: 'open', surface: 'panel' });
+    s = callSurfaceReducer(s, { type: 'settings', tab: 'effects' });
+    expect(s).toEqual({ surface: 'settings', returnTo: 'panel', settingsTab: 'effects' });
+    s = callSurfaceReducer(s, { type: 'settings', tab: 'audio-video' });
+    expect(s.returnTo).toBe('panel');
+    s = callSurfaceReducer(s, { type: 'settings-done' });
+    expect(s.surface).toBe('panel');
+  });
+
+  it('toggles and closes', () => {
+    const open = callSurfaceReducer(NO_CALL_SURFACE, { type: 'toggle', surface: 'start' });
+    expect(open.surface).toBe('start');
+    expect(callSurfaceReducer(open, { type: 'toggle', surface: 'start' }).surface).toBeNull();
+    expect(callSurfaceReducer(open, { type: 'close' }).surface).toBeNull();
+  });
+});

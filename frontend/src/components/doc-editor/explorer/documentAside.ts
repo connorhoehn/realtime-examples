@@ -44,6 +44,12 @@ export interface DocumentAsideApi {
   open: (panelId?: string) => void;
 }
 
+/**
+ * The document call's panel id (SPEC §2.1, §2.3, §2.6): the start drawer, the
+ * call settings and the call side panel take turns in this one slot.
+ */
+export const CALL_ASIDE_PANEL_ID = 'call';
+
 export const DocumentAsideContext = createContext<DocumentAsideApi | null>(null);
 
 /** Null outside the explorer — a bare page has no column to offer. */
