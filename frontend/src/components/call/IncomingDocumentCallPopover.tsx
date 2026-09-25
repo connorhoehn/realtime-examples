@@ -13,6 +13,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { IncomingCallPopover } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
+import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import { useDocumentCallOptional } from '../doc-editor/call/documentCallContext';
 import { incomingCompact } from '../doc-editor/call/documentCallModel';
 
@@ -28,6 +29,7 @@ function useViewportWidth(): number {
 
 export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: boolean }) {
   const ctx = useDocumentCallOptional();
+  const hangout = useHangoutDomainOptional();
   const navigate = useNavigateOptional();
   const width = useViewportWidth();
   const current = ctx?.incoming.current ?? null;
@@ -54,7 +56,8 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
   const participants = live.length > fromInvite.length
     ? live.map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }))
     : fromInvite;
-  const participantCount = Math.max(current.participantCount, live.length, ctx.call.call?.callId === current.callId ? ctx.call.inCallCount : 0);
+  const roster = hangout ? hangout.lobbyRoster(current.lobbyName || current.documentId, current.callId) : [];
+  const participantCount = Math.max(current.participantCount, live.length, roster.length);
   const { devices, av } = ctx;
   const join = () => ctx.incoming.accept({ micOn, cameraOn });
 

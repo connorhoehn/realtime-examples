@@ -63,6 +63,8 @@ export interface DocumentCallContextValue {
   /** This browser was in the call (the dock may show its ended / error line). */
   hadJoined: boolean;
   dismissDock: () => void;
+  /** People on the call: the in-call roster when joined, else the live gateway roster. */
+  othersCount: number;
   /** True while this browser is in a document call. */
   inDocumentCall: boolean;
   /** The head's action for the route's document. */
