@@ -16,11 +16,20 @@ export default async (page) => {
   const want = { [USERS.alice.id]: 'online', [USERS.bob.id]: 'online', [USERS.frank.id]: 'offline', [USERS.carol.id]: 'away' };
   const deadline = Date.now() + 15_000;
   let got = {};
+  // Back to the top of the drawer for the shot (filling it scrolled the body
+  // down to Message at 1280).
+  const top = () => page.evaluate(() => {
+    const d = document.querySelector('[data-testid="start-call-drawer"]');
+    if (!d) return;
+    for (const el of [d, ...d.querySelectorAll('*')]) if (el.scrollTop > 0) el.scrollTop = 0;
+  });
+  await top();
   do {
     got = {};
     for (const id of Object.keys(want)) got[id] = await page.locator(`[data-testid="start-call-collaborator-${id}"]`).getAttribute('data-presence').catch(() => null);
-    if (Object.keys(want).every((id) => got[id] === want[id])) return;
+    if (Object.keys(want).every((id) => got[id] === want[id])) { await top(); return; }
     await page.waitForTimeout(500);
   } while (Date.now() < deadline);
+  await top();
   console.error(`01 presence: drawer reads ${JSON.stringify(got)}, mockup ${JSON.stringify(want)}`);
 };

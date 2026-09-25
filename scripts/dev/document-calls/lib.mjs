@@ -112,23 +112,19 @@ export async function foldExplorer(page, keepOpen = ['Auth migration']) {
 }
 
 /**
- * Give the compare page fake media and reload it (after resetDocumentCall), so
- * nothing loaded before the reset still offers the old call.
+ * Give the compare page fake media and reload it after resetDocumentCall, so
+ * nothing loaded before the reset still offers the old call (header "Join · N").
  */
 export async function armMedia(page, label = 'CONNOR') {
   await dismissResume(page);
   const ctx = page.context();
   await ctx.grantPermissions(['camera', 'microphone'], { origin: origin(page) }).catch(() => {});
   await installFakeCamera(ctx, { label });
-  // Reload after the reset: a page loaded before it keeps offering the old call
-  // (header "Join · N") for up to ~20 s, and page-call-button would join it.
-  // (Re-navigation is fine on the worktree frontend; main's :15174 once stuck
-  // on "Loading folders…" — retried below.)
   const theme = await themeOf(page);
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.goto(page.url(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    try { await waitReady(page, 15_000); lastErr = null; break; } catch (e) { lastErr = e; }
+    try { await waitReady(page, 20_000); lastErr = null; break; } catch (e) { lastErr = e; }
   }
   if (lastErr) throw new Error(`compare page not ready after reload: ${lastErr.message.split('\n')[0]}`);
   await applyTheme(page, theme);

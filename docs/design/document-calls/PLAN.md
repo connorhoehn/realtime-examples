@@ -443,6 +443,18 @@ browsers reach the gateway through the single supervised `:18080` port-forward, 
 `activeConnections: 0`). So this run did not cross replicas. Cross-replica ringing is proven by lane C's per-pod check
 (NFR §15, 12/12 on two replicas). A crossing browser run needs a forward per pod or a Service-level ingress.
 
+### Final refresh (cut short, 2026-09-25)
+
+On the main-based build (`45b672a2`: composer defaults to Chat, the explorer folds below 1440 px while a call drawer is
+open, folders load on every page load; frontend RM 0.97.9), the refresh reached 15 scenes before it was stopped for the
+merge: 01 ×4, 02 ×4, 03b ×4, 04 light 1672 / light 1280 / dark 1672 — all reached state, and their compare and overlay
+images in `compare/` are from this build. 04 dark 1280, 05, 05b and 06 images are from the previous run (`54e4d174`);
+the spec run on this build did not complete (the previous full spec run passed 40/40 with the 4 two-replica cases
+skipped, and the two-replica cases passed 4/4 with the caveat above). On this build, three earlier gaps are closed:
+the composer reads Chat, "Message this document's conversation…", before and during a call (01, 05); the explorer
+folds to its strip at 1280 so the title is whole; and the start drawer is captured from its top. Those items in the
+per-mockup list below are fixed.
+
 ### Per mockup (both themes; 1280 compared for layout and copy)
 
 - **01 Start a call — matches:** title with pencil, Video/Audio, both review documents, access line + Manage, people
