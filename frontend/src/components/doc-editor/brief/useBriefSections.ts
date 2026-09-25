@@ -10,7 +10,7 @@
 // server-readable list so a pipeline can read them (PLAN §1.5). The mappings
 // are pure and exported for tests; the hooks only wire them to live data.
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type {
   ChecklistItem,
   CommentListItem,
@@ -22,10 +22,10 @@ import type {
   WorkPerson,
 } from '@connorhoehn/ui-components';
 import {
-  fetchDocumentWork,
   newWorkItemId,
   orderedCriteria,
   rankAfter,
+  useLinkedDocumentWork,
   type DocumentWork,
   type PipelineRunTransport,
   type UseDocumentWorkResult,
@@ -106,6 +106,9 @@ export function linkStatusOf(work: (Pick<DocumentWork, 'status'> & { backfilled?
     default: return null;
   }
 }
+
+/** A linked item the viewer may not read: no title, no status, no link. */
+export const RESTRICTED_LINK_TITLE = 'Restricted item';
 
 export const LINK_RELATION_LABEL: Record<WorkLinkRelation, string> = {
   'depends-on': 'Depends on',
@@ -201,20 +204,15 @@ export function useBriefSections({ documentId, work, documents, readOnlyReason, 
   const update = work?.update;
   const canEdit = !!update && !readOnlyReason;
 
-  // The linked documents' own rows, for the chips. Re-read whenever the set of
-  // linked ids changes; each is one GET behind the viewer's own grant.
-  const linkIds = useMemo(() => Object.values(row?.links ?? {}).map((l) => l.documentId).sort().join(','), [row?.links]);
-  const [linkedWork, setLinkedWork] = useState<Record<string, DocumentWork | null>>({});
-  useEffect(() => {
-    if (!linkIds || !idToken) { setLinkedWork({}); return; }
-    const controller = new AbortController();
-    const ids = linkIds.split(',');
-    void Promise.all(ids.map((id) => fetchDocumentWork(apiBaseUrl, idToken, id, { signal: controller.signal })
-      .then((w) => [id, w] as const)
-      .catch(() => [id, null] as const)))
-      .then((pairs) => { if (!controller.signal.aborted) setLinkedWork(Object.fromEntries(pairs)); });
-    return () => controller.abort();
-  }, [linkIds, apiBaseUrl, idToken]);
+  // The linked documents' own rows, for the chips: each read behind the
+  // viewer's own token and kept live on its `doc-work:<id>` channel, so a
+  // status change on a linked item reaches this Brief (NFR #137). A linked
+  // item the viewer may not read is `restricted`: never subscribed, and drawn
+  // as a neutral "Restricted item" — the org-wide list may still carry its
+  // title, so the list is not what decides.
+  const transport = useDocumentsTransport();
+  const linkIds = useMemo(() => Object.values(row?.links ?? {}).map((l) => l.documentId), [row?.links]);
+  const { work: linkedWork, restricted } = useLinkedDocumentWork(linkIds, { apiBaseUrl, idToken, transport });
 
   const byId = useMemo(() => new Map(documents.map((d) => [d.id, d])), [documents]);
 
@@ -232,14 +230,17 @@ export function useBriefSections({ documentId, work, documents, readOnlyReason, 
 
   const linkedItems: LinkedItem[] = Object.entries(row?.links ?? {}).map(([linkId, link]) => {
     const doc = byId.get(link.documentId);
+    const remove = canEdit ? { onRemove: () => fire(update!({ links: [{ op: 'remove', id: linkId }] })) } : {};
+    const relation = LINK_RELATION_LABEL[link.relation] ?? link.relation;
+    if (!doc || restricted.has(link.documentId)) return { id: linkId, title: RESTRICTED_LINK_TITLE, relation, status: null, ...remove };
     return {
       id: linkId,
-      title: doc?.title || 'A document you cannot see',
+      title: doc.title || 'Untitled',
       kind: linkKindOf(doc),
-      relation: LINK_RELATION_LABEL[link.relation] ?? link.relation,
-      status: linkStatusOf(linkedWork[link.documentId] as (DocumentWork & { backfilled?: string[] }) | null | undefined, doc?.type),
-      ...(doc ? { onOpen: () => onOpenDocument(doc.id, doc.type) } : {}),
-      ...(canEdit ? { onRemove: () => fire(update!({ links: [{ op: 'remove', id: linkId }] })) } : {}),
+      relation,
+      status: linkStatusOf(linkedWork[link.documentId] as (DocumentWork & { backfilled?: string[] }) | undefined, doc.type),
+      onOpen: () => onOpenDocument(doc.id, doc.type),
+      ...remove,
     };
   });
   const linkedDocIds = useMemo(() => new Set([documentId, ...Object.values(row?.links ?? {}).map((l) => l.documentId)]), [documentId, row?.links]);
