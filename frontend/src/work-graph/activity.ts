@@ -704,6 +704,12 @@ function v2Data(
   // Nodes a v2 snapshot said nothing about still get their lifecycle emphasis
   // and their pane chrome; they get no artifact, tools, feedback or freshness.
   for (const effort of draftEfforts) for (const id of effort.nodeIds) describe(id);
+  // A node outside every drawn effort can still be selected — from the
+  // accessible list or a shared link — and without chrome its pane read "No
+  // further detail is shared with you." with no way to open it: the #general
+  // conversation lost its "Open conversation" (Loop 37 activity). Every node the
+  // snapshot sent gets the same chrome; a snapshot is capped, so this is cheap.
+  for (const node of input.nodes) describe(node.id);
 
   const reversed = reversedIds;
 

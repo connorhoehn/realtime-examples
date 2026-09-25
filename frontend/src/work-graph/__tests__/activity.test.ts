@@ -289,6 +289,14 @@ describe('v2 snapshots are copied, not inferred', () => {
     }).temporalMode).toBe('as-of');
   });
 
+  it('gives a node outside every effort its pane chrome — #general keeps "Open conversation" (Loop 37 activity)', () => {
+    const general = node({ id: 'general', kind: 'conversation', title: '#general', capabilities: ['message', 'join-conversation'] });
+    const onOpenNode = vi.fn();
+    const data = workActivityData({ nodes: [...nodes, general], edges, v2, now: NOW, onOpenNode });
+    const action = data.details.general?.actions?.find((candidate) => candidate.id === 'open-conversation');
+    expect(action?.label).toBe('Open conversation');
+  });
+
   it('uses the snapshot event buckets and ignores malformed ones', () => {
     expect(workActivityData({ nodes, edges, v2, now: NOW }).events)
       .toEqual([{ at: Date.parse('2026-09-21T14:40:00.000Z'), count: 3 }]);
