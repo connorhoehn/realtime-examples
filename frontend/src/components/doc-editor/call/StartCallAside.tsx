@@ -5,7 +5,7 @@
 // documents (host first, `+ Add` through the document picker), the device
 // pre-check (`useMediaDevices`) and `useDocumentCall().start`.
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { PickerDialog, useToastOptional } from '@connorhoehn/ui-components';
 import { StartCallDrawer } from '@connorhoehn/ui-components/video';
 import type { Participant } from '../../../types/document';
@@ -72,6 +72,16 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
   const nameOf = (id: string) => allRows.find((r) => r.userId === id)?.name ?? id;
 
   const permission = ctx?.devices.permission ?? { microphone: 'prompt' as const, camera: 'prompt' as const };
+  // Nothing else asks the browser, and "prompt" keeps Start call disabled:
+  // ask once when the drawer opens (the browser shows its own prompt).
+  const requestPermission = ctx?.devices.requestPermission;
+  const needsAsk = permission.microphone === 'prompt' || permission.camera === 'prompt';
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!needsAsk || asked.current || !requestPermission) return;
+    asked.current = true;
+    void requestPermission(['audio', 'video']).catch(() => { /* denied: the pre-check row says so */ });
+  }, [needsAsk, requestPermission]);
   const effectiveCamera = media === 'video' && cameraOn;
   const disabledReason = startDisabledReason({
     title,

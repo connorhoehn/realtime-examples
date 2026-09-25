@@ -16,6 +16,9 @@ import {
   incomingCompact,
   incomingCopy,
   isDocumentCallInvite,
+  isDocumentCallLobby,
+  readResume,
+  RESUME_WINDOW_MS,
   lostCallMessage,
   inviteTargets,
   NO_CALL_SURFACE,
@@ -278,5 +281,20 @@ describe('right-column surface', () => {
     expect(open.surface).toBe('start');
     expect(callSurfaceReducer(open, { type: 'toggle', surface: 'start' }).surface).toBeNull();
     expect(callSurfaceReducer(open, { type: 'close' }).surface).toBeNull();
+  });
+});
+
+describe('resume after reload', () => {
+  it('reads a recent record and refuses an old or broken one', () => {
+    const rec = { callId: 'c1', documentId: 'd1', micOn: true, cameraOn: false, at: 1000 };
+    expect(readResume(JSON.stringify(rec), 2000)).toEqual(rec);
+    expect(readResume(JSON.stringify(rec), 1000 + RESUME_WINDOW_MS + 1)).toBeNull();
+    expect(readResume('{nope', 2000)).toBeNull();
+    expect(readResume(null, 2000)).toBeNull();
+  });
+  it('knows a document-call lobby', () => {
+    expect(isDocumentCallLobby('3a6e5bd5-feff-46ad-9ced-41c7315b1974')).toBe(true);
+    expect(isDocumentCallLobby('room:design')).toBe(false);
+    expect(isDocumentCallLobby('global-hangout')).toBe(false);
   });
 });
