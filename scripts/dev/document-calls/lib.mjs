@@ -1,0 +1,290 @@
+// scripts/dev/document-calls/lib.mjs
+//
+// Shared drivers for the in-document call action modules (actions/*.mjs),
+// which `scripts/dev/mockup-compare.mjs --actions` loads. Everything is keyed
+// on the test-ID contract in docs/design/document-calls/PLAN.md §7.
+//
+// A surface that is not live yet fails with
+//   missing test id [data-testid="page-call-button"] (start drawer): …
+// — never with a harness error — so a red run says which surface is missing.
+//
+// mockup-compare launches chromium WITHOUT the fake-media flags, so media is
+// faked per context: `installFakeCamera` (e2e/fixtures/fakeCamera.ts, loaded
+// through Node's type stripping) replaces getUserMedia/enumerateDevices with a
+// canvas + 440 Hz oscillator stream before the app loads. The compare page
+// itself was loaded before the action ran, so `armMedia` installs it and
+// reloads.
+import net from 'node:net';
+import { installFakeCamera } from '../../../e2e/fixtures/fakeCamera.ts';
+
+export const USERS = {
+  connor: { as: 'connor', id: 'dev-connor', name: 'Connor Hoehn' },
+  alice: { as: 'alice', id: 'dev-alice', name: 'Alice Chen' },
+  frank: { as: 'frank', id: 'dev-frank', name: 'Frank Davis' },
+  bob: { as: 'bob', id: 'dev-bob', name: 'Bob Martinez' },
+  carol: { as: 'carol', id: 'dev-carol', name: 'Carol Johnson' },
+};
+export const CALL_TITLE = 'Auth architecture review';
+export const CALL_MESSAGE = 'Review the sign-in flow and migration plan.';
+export const BRIEF_TITLE = 'Migration brief';
+const READY = '[data-testid="explorer-folders"]';
+
+export const sel = (id) => `[data-testid="${id}"]`;
+
+/** Wait for a §7 test id to be visible; a miss names the id and the surface. */
+export async function need(page, id, { surface = 'surface', timeout = 15_000, state = 'visible' } = {}) {
+  const loc = page.locator(sel(id)).first();
+  try {
+    await loc.waitFor({ state, timeout });
+  } catch {
+    const who = await page.evaluate(() => new URLSearchParams(location.search).get('as') ?? '?').catch(() => '?');
+    throw new Error(`missing test id ${sel(id)} (${surface}, as=${who}) after ${timeout} ms — lane D surface not live?`);
+  }
+  return loc;
+}
+export async function click(page, id, opts = {}) { await (await need(page, id, opts)).click(); }
+
+/** Poll a locator's innerText (its own text included) until it matches. */
+export async function waitText(loc, re, what, timeout = 10_000) {
+  const deadline = Date.now() + timeout;
+  let last = '';
+  while (Date.now() < deadline) {
+    last = (await loc.innerText().catch(() => '')).replace(/\s+/g, ' ').trim();
+    if (re.test(last)) return last;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error(`${what}: reads "${last}", want ${re}`);
+}
+
+export function docIdOf(page) {
+  const m = new URL(page.url()).pathname.match(/\/documents\/([^/?#]+)/);
+  if (!m) throw new Error(`not on a document page: ${page.url()}`);
+  return decodeURIComponent(m[1]);
+}
+const origin = (page) => new URL(page.url()).origin;
+async function themeOf(page) {
+  return page.evaluate(() => { try { return localStorage.getItem('wsg-theme') || 'light'; } catch { return 'light'; } });
+}
+async function applyTheme(page, theme) {
+  await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+}
+async function waitReady(page, timeout = 25_000) {
+  await page.waitForSelector('[data-testid="connected-indicator"]', { timeout: 20_000 }).catch(() => {});
+  await page.waitForSelector(READY, { timeout });
+}
+
+/**
+ * Give the compare page (already loaded) fake media. Re-navigating a page in
+ * the same context leaves the explorer on "Loading folders…" for good (seen
+ * 2026-09-24 on main's frontend, every time), so instead of reloading, the
+ * fake-camera script is evaluated in the live page (the app only calls
+ * getUserMedia when a call starts) and registered for later navigations too.
+ */
+export async function armMedia(page, label = 'CONNOR') {
+  const ctx = page.context();
+  await ctx.grantPermissions(['camera', 'microphone'], { origin: origin(page) }).catch(() => {});
+  await installFakeCamera({ addInitScript: (fn, arg) => page.evaluate(fn, arg) }, { label });
+  await installFakeCamera(ctx, { label });
+}
+
+/**
+ * Open another person in their own context (own storage, own fake camera),
+ * same theme and viewport as the compare page, on `docId` (default: the
+ * compare page's document).
+ */
+export async function openAs(page, user, { docId = docIdOf(page), camera = true } = {}) {
+  const theme = await themeOf(page);
+  const vp = page.viewportSize() ?? { width: 1672, height: 941 };
+  const browser = page.context().browser();
+  const ctx = await browser.newContext({ viewport: vp, permissions: camera ? ['camera', 'microphone'] : [] });
+  // The same storage mockup-compare seeds (theme + the explorer's Folders view,
+  // whose [data-testid="explorer-folders"] is the ready marker).
+  const groupBy = await page.evaluate(() => { try { return localStorage.getItem('documents:rail:groupBy') || 'folders'; } catch { return 'folders'; } });
+  await ctx.addInitScript(([t, g]) => {
+    try { localStorage.setItem('wsg-theme', t); localStorage.setItem('documents:rail:groupBy', g); } catch { /* default */ }
+  }, [theme, groupBy]);
+  if (camera) await installFakeCamera(ctx, { label: user.as.toUpperCase() });
+  const p = await ctx.newPage();
+  await p.goto(`${origin(page)}/documents/${encodeURIComponent(docId)}?as=${user.as}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  await waitReady(p);
+  await applyTheme(p, theme);
+  return p;
+}
+
+// ── Start drawer (mockup 01) ────────────────────────────────────────────────
+const START = 'start drawer';
+
+export async function openStartDrawer(page) {
+  await click(page, 'page-call-button', { surface: START });
+  return need(page, 'start-call-drawer', { surface: START });
+}
+
+/** Commit a title through the EditableHeading (click → input → Enter). */
+export async function setCallTitle(page, title) {
+  const heading = await need(page, 'start-call-title', { surface: START });
+  const input = heading.locator('input');
+  if (!(await input.count())) await heading.click();
+  const field = (await input.count()) ? input.first() : page.locator(`${sel('start-call-title')} input, input${sel('start-call-title')}`).first();
+  await field.fill(title);
+  await field.press('Enter');
+}
+
+/** + Add → pick a document by its title in the picker that opens. */
+export async function addReviewDocument(page, title) {
+  const list = await need(page, 'start-call-documents', { surface: START });
+  if (await list.getByText(title, { exact: true }).count()) return;
+  await click(page, 'start-call-add-document', { surface: START });
+  const option = page.getByRole('option', { name: title }).or(page.getByRole('menuitem', { name: title }))
+    .or(page.getByRole('button', { name: title })).first();
+  const search = page.getByPlaceholder(/search|find/i).last();
+  if (await search.isVisible().catch(() => false)) await search.fill(title).catch(() => {});
+  try { await option.click({ timeout: 8_000 }); } catch {
+    throw new Error(`start-call-add-document opened no pickable "${title}" (start drawer document picker)`);
+  }
+  await list.getByText(title, { exact: true }).waitFor({ timeout: 5_000 });
+}
+
+export async function setCollaborator(page, userId, checked) {
+  const row = await need(page, `start-call-collaborator-${userId}`, { surface: START });
+  const box = row.getByRole('checkbox').first();
+  const target = (await box.count()) ? box : row;
+  if ((await target.isChecked().catch(() => null)) !== checked) await target.click();
+}
+
+export async function fillStartDrawer(page, { title = CALL_TITLE, docs = [BRIEF_TITLE], invite = [], message = CALL_MESSAGE, ring = true } = {}) {
+  await openStartDrawer(page);
+  await setCallTitle(page, title);
+  for (const d of docs) await addReviewDocument(page, d);
+  for (const u of invite) await setCollaborator(page, u, true);
+  if (message != null) {
+    const m = await need(page, 'start-call-message', { surface: START });
+    const area = (await m.locator('textarea').count()) ? m.locator('textarea').first() : m;
+    await area.fill(message);
+  }
+  const ringBox = await need(page, 'start-call-ring', { surface: START });
+  const rb = (await ringBox.getByRole('checkbox').count()) ? ringBox.getByRole('checkbox').first() : ringBox;
+  if ((await rb.isChecked().catch(() => ring)) !== ring) await rb.click();
+}
+
+/** Start a call from the drawer; resolves once the dock is mounted. */
+export async function startCall(page, opts) {
+  await fillStartDrawer(page, opts);
+  await click(page, 'start-call-submit', { surface: START });
+  return need(page, 'call-dock', { surface: 'in-call dock (caller)', timeout: 25_000 });
+}
+
+// ── Incoming (05/05b) and joining ───────────────────────────────────────────
+export async function acceptIncoming(page) {
+  await need(page, 'incoming-call-popover', { surface: 'incoming popover', timeout: 25_000 });
+  await click(page, 'incoming-call-join', { surface: 'incoming popover' });
+  return need(page, 'call-dock', { surface: 'in-call dock (joiner)', timeout: 25_000 });
+}
+
+/** Wait until the caller's dock shows a tile per userId. */
+export async function waitForTiles(page, userIds, timeout = 30_000) {
+  for (const id of userIds) await need(page, `call-tile-${id}`, { surface: 'dock tiles', timeout });
+}
+
+/** Toggle a dock control to the wanted pressed state (aria-pressed when present). */
+export async function setDockToggle(page, id, on) {
+  const btn = await need(page, id, { surface: 'in-call dock' });
+  const pressedEl = (await btn.getAttribute('aria-pressed')) != null ? btn : btn.locator('[aria-pressed]').first();
+  const pressed = await pressedEl.getAttribute('aria-pressed').catch(() => null);
+  if (pressed == null || (pressed === 'true') !== on) await (await pressedEl.count() ? pressedEl : btn).click();
+}
+
+// ── Side panel (06) and following ───────────────────────────────────────────
+export async function openPeoplePanel(page) {
+  await click(page, 'call-dock-people', { surface: 'in-call dock' });
+  return need(page, 'document-call-panel', { surface: 'call side panel' });
+}
+export async function closePanel(page) {
+  const close = page.locator(sel('call-panel-close'));
+  if (await close.isVisible().catch(() => false)) await close.click();
+}
+/** Follow a person through their row's ⋯ menu in the side panel. */
+export async function follow(page, userId, { keepPanel = false } = {}) {
+  await openPeoplePanel(page);
+  await click(page, `call-person-menu-${userId}`, { surface: 'call side panel' });
+  const item = page.getByRole('menuitem', { name: /^follow$/i }).first();
+  try { await item.click({ timeout: 8_000 }); } catch {
+    throw new Error(`call-person-menu-${userId} has no "Follow" menuitem (call side panel)`);
+  }
+  await need(page, 'follow-bar', { surface: 'follow bar' });
+  if (!keepPanel) await closePanel(page);
+}
+
+/** Put a person's caret at the end of an editor heading (awareness location). */
+export async function caretInHeading(page, headingText) {
+  const h = page.locator('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3').filter({ hasText: headingText }).first();
+  await h.waitFor({ timeout: 15_000 });
+  await h.click();
+  await page.keyboard.press('End');
+}
+
+/**
+ * The 02 scene: connor starts with Alice + Frank + Bob rung; the three accept;
+ * Bob turns his camera off and mutes; connor follows Alice; Alice's caret sits
+ * in "Session flow". Returns the other pages (kept open for the screenshot).
+ */
+export async function inCallScene(page) {
+  await resetDocumentCall(docIdOf(page));
+  await armMedia(page, 'CONNOR');
+  const [alice, frank, bob] = await Promise.all([openAs(page, USERS.alice), openAs(page, USERS.frank), openAs(page, USERS.bob)]);
+  await startCall(page, { invite: [USERS.alice.id, USERS.frank.id, USERS.bob.id] });
+  await Promise.all([acceptIncoming(alice), acceptIncoming(frank), acceptIncoming(bob)]);
+  await setDockToggle(bob, 'call-dock-camera', false);
+  await setDockToggle(bob, 'call-dock-mic', false);
+  await waitForTiles(page, [USERS.alice.id, USERS.frank.id, USERS.bob.id]);
+  await caretInHeading(alice, 'Session flow');
+  await follow(page, USERS.alice.id);
+  await waitText(page.locator(sel('follow-bar')).first(), /Following Alice.*Session flow/, 'follow-bar (awareness location)');
+  return { alice, frank, bob };
+}
+
+// ── Clean slate between runs ────────────────────────────────────────────────
+// The screenshot is taken after the action returns, so nothing can hang up at
+// the end; every scene starts by ending whatever the previous run left.
+function redis(cmds) {
+  const url = new URL(process.env.REDIS_URL ?? 'redis://localhost:16379');
+  return new Promise((resolve) => {
+    const sock = net.connect(Number(url.port || 6379), url.hostname);
+    let buf = '';
+    const enc = (args) => `*${args.length}\r\n${args.map((a) => `$${Buffer.byteLength(String(a))}\r\n${a}\r\n`).join('')}`;
+    sock.on('connect', () => sock.write(cmds.map(enc).join('')));
+    sock.on('data', (d) => { buf += d.toString(); });
+    sock.on('error', () => resolve(''));
+    setTimeout(() => { sock.destroy(); resolve(buf); }, 400);
+  });
+}
+const bulk = (reply) => [...reply.matchAll(/\$\d+\r\n([^\r]*)\r\n/g)].map((m) => m[1]);
+
+export async function resetDocumentCall(docId) {
+  const sfu = process.env.SFU_BASE_URL ?? 'http://localhost:3901';
+  const admin = process.env.SFU_ADMIN_TOKEN ?? 'admin';
+  for (const lobby of [docId, `doc:${docId}`]) {
+    try {
+      const res = await fetch(`${sfu}/api/sessions/by-lobby/${encodeURIComponent(lobby)}`, { headers: { Authorization: `Bearer ${admin}` } });
+      const body = res.ok ? await res.json() : {};
+      if (body.sessionId) {
+        await fetch(`${sfu}/api/sessions/${encodeURIComponent(body.sessionId)}/end`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${admin}` },
+          body: JSON.stringify({ hard: true, reason: 'document-calls harness reset' }),
+        });
+      }
+    } catch { /* SFU unreachable: the scene will fail on its own */ }
+  }
+  // Gateway call state for calls on this document (call:meta:<callId>.documentId),
+  // plus the five people's pending invites.
+  const metaKeys = bulk(await redis([['SCAN', '0', 'MATCH', 'call:meta:*', 'COUNT', '5000']])).filter((k) => k.startsWith('call:meta:'));
+  const doomed = [];
+  for (const key of metaKeys) {
+    const doc = bulk(await redis([['HGET', key, 'documentId']]))[0];
+    if (doc === docId || (doc && doc.includes(docId))) {
+      const callId = key.slice('call:meta:'.length);
+      doomed.push(...bulk(await redis([['SCAN', '0', 'MATCH', `call:*${callId}*`, 'COUNT', '5000']])).filter((k) => k.startsWith('call:')));
+    }
+  }
+  for (const u of Object.values(USERS)) doomed.push(`call:invites:user:${u.id}`);
+  if (doomed.length) await redis([['DEL', ...doomed]]);
+}
