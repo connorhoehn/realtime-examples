@@ -166,9 +166,6 @@ export interface HangoutDomainValue {
   /** The widget's free-drag, as reported by the overlay; docks show their ghosts while true. */
   dockDragging: boolean;
   setDockDragging: (dragging: boolean) => void;
-  /** Who is on a lobby's call right now, from the gateway roster (`active-call`
-   *  replies and `user-status` frames) — unfiltered, unlike `inCallUserCalls`. */
-  lobbyRoster: (lobbyName: string, callId?: string | null) => string[];
   /** Where this person's calls go (profile `callForwarding`); applied by
    *  the incoming-call toast, edited from the Calls page. */
   callForwarding: CallForwarding;
@@ -831,11 +828,6 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     for (const [uid, call] of inCallUserIds) if (call.lobbyName === documentCallLobby) next.delete(uid);
     return next;
   }, [inCallUserIds, documentCallLobby]);
-  const lobbyRoster = useCallback((lobbyName: string, callId?: string | null) => {
-    const out: string[] = [];
-    for (const [uid, call] of inCallUserIds) if (call.lobbyName === lobbyName && (!callId || call.callId === callId)) out.push(uid);
-    return out;
-  }, [inCallUserIds]);
   const reportDocumentCall = useMemo(() => ({ session: setDocumentCallSession, lobby: setDocumentCallLobby }), []);
 
   const activeSession = useMemo<ActiveSession>(() => {
@@ -901,7 +893,6 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     openHangout,
     inCallUserIds: inCallUserIdSet,
     inCallUserCalls: chipCalls,
-    lobbyRoster,
     hangoutRooms,
     subscribeRoomsIndex: roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,
@@ -925,7 +916,6 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     inCallUserIdSet,
     inCallUserIds,
     chipCalls,
-    lobbyRoster,
     hangoutRooms,
     roomsSubscription.subscribeRoomsIndex,
     roomParticipantId,

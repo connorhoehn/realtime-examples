@@ -13,7 +13,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { IncomingCallPopover } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import { useDocumentCallOptional } from '../doc-editor/call/documentCallContext';
 import { incomingCompact } from '../doc-editor/call/documentCallModel';
 
@@ -29,7 +28,6 @@ function useViewportWidth(): number {
 
 export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: boolean }) {
   const ctx = useDocumentCallOptional();
-  const hangout = useHangoutDomainOptional();
   const navigate = useNavigateOptional();
   const width = useViewportWidth();
   const current = ctx?.incoming.current ?? null;
@@ -47,17 +45,15 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
   const titles = current.documentTitles ?? {};
   const documents = [current.documentId, ...current.documentIds.filter((id) => id !== current.documentId)]
     .map((id) => ({ id, title: titles[id] || (id === current.documentId ? current.title.replace(/ review$/, '') : 'Document') }));
-  // The invite carries who was in the call when it was SENT; the call's live
-  // roster (this browser reads the document's call too) is fresher.
-  const live = ctx.call.call?.callId === current.callId
-    ? ctx.call.participants.filter((p) => p.state === 'in-call' || p.state === 'reconnecting')
-    : [];
-  const fromInvite = (current.participants ?? []).map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }));
-  const participants = live.length > fromInvite.length
-    ? live.map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }))
-    : fromInvite;
-  const roster = hangout ? hangout.lobbyRoster(current.lobbyName || current.documentId, current.callId) : [];
-  const participantCount = Math.max(current.participantCount, live.length, roster.length);
+  // The invite says who was in when it was SENT; RM's live roster for this
+  // call (inCallUserIds, 0.97.1+) is fresher, for the count and the faces.
+  const sameCall = ctx.call.call?.callId === current.callId;
+  const liveIds = sameCall ? ctx.call.inCallUserIds : [];
+  const nameOf = (id: string) => ctx.directory.find((p) => p.userId === id);
+  const participants = liveIds.length
+    ? liveIds.map((id) => { const p = nameOf(id); return { id, name: p?.displayName ?? id, ...(p?.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }; })
+    : (current.participants ?? []).map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }));
+  const participantCount = sameCall && ctx.call.inCallCount > 0 ? ctx.call.inCallCount : current.participantCount;
   const { devices, av } = ctx;
   const join = () => ctx.incoming.accept({ micOn, cameraOn });
 
