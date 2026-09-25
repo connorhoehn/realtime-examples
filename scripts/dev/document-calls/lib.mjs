@@ -68,6 +68,17 @@ async function themeOf(page) {
 async function applyTheme(page, theme) {
   await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
 }
+/**
+ * A call left over from an earlier run (or another lane using the same dev
+ * identities) pops the modal "Reconnect to your call?" and swallows every
+ * click. Dismiss it whenever it appears; the finding is recorded in PLAN §9.
+ */
+export async function dismissResume(page) {
+  await page.addLocatorHandler(page.getByRole('dialog').filter({ hasText: 'Reconnect to your call?' }), async (d) => {
+    await d.getByRole('button', { name: 'Dismiss' }).click().catch(() => {});
+  }, { noWaitAfter: true }).catch(() => {});
+}
+
 async function waitReady(page, timeout = 25_000) {
   await page.waitForSelector('[data-testid="connected-indicator"]', { timeout: 20_000 }).catch(() => {});
   await page.waitForSelector(READY, { timeout });
@@ -81,6 +92,7 @@ async function waitReady(page, timeout = 25_000) {
  * getUserMedia when a call starts) and registered for later navigations too.
  */
 export async function armMedia(page, label = 'CONNOR') {
+  await dismissResume(page);
   const ctx = page.context();
   await ctx.grantPermissions(['camera', 'microphone'], { origin: origin(page) }).catch(() => {});
   await installFakeCamera({ addInitScript: (fn, arg) => page.evaluate(fn, arg) }, { label });
@@ -92,7 +104,7 @@ export async function armMedia(page, label = 'CONNOR') {
  * same theme and viewport as the compare page, on `docId` (default: the
  * compare page's document).
  */
-export async function openAs(page, user, { docId = docIdOf(page), camera = true } = {}) {
+export async function openAs(page, user, { docId = docIdOf(page), camera = true, away = false } = {}) {
   const theme = await themeOf(page);
   const vp = page.viewportSize() ?? { width: 1672, height: 941 };
   const browser = page.context().browser();
@@ -104,10 +116,19 @@ export async function openAs(page, user, { docId = docIdOf(page), camera = true 
     try { localStorage.setItem('wsg-theme', t); localStorage.setItem('documents:rail:groupBy', g); } catch { /* default */ }
   }, [theme, groupBy]);
   if (camera) await installFakeCamera(ctx, { label: user.as.toUpperCase() });
+  // Away = idle awareness: RM's useIdleDetector flips after 2 min without
+  // input. A fake clock lets the scene fast-forward past it.
+  if (away) await ctx.clock.install();
   const p = await ctx.newPage();
+  await dismissResume(p);
   await p.goto(`${origin(page)}/documents/${encodeURIComponent(docId)}?as=${user.as}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitReady(p);
   await applyTheme(p, theme);
+  if (away) {
+    await p.clock.runFor(2_000);
+    await p.clock.fastForward('02:30');
+    await p.clock.resume();
+  }
   return p;
 }
 
@@ -130,17 +151,23 @@ export async function setCallTitle(page, title) {
 }
 
 /** + Add → pick a document by its title in the picker that opens. */
+/**
+ * + Add opens a PickerDialog (`start-call-document-picker`); an option
+ * (role=option, `start-call-document-picker-option-<docId>`) only selects,
+ * and `confirm-dialog-confirm` ("Add") commits.
+ */
 export async function addReviewDocument(page, title) {
   const list = await need(page, 'start-call-documents', { surface: START });
   if (await list.getByText(title, { exact: true }).count()) return;
   await click(page, 'start-call-add-document', { surface: START });
-  const option = page.getByRole('option', { name: title }).or(page.getByRole('menuitem', { name: title }))
-    .or(page.getByRole('button', { name: title })).first();
-  const search = page.getByPlaceholder(/search|find/i).last();
+  const picker = await need(page, 'start-call-document-picker', { surface: 'start drawer document picker' });
+  const search = picker.getByRole('searchbox').or(picker.getByRole('textbox')).first();
   if (await search.isVisible().catch(() => false)) await search.fill(title).catch(() => {});
+  const option = picker.locator('[data-testid^="start-call-document-picker-option-"]').filter({ hasText: title }).first();
   try { await option.click({ timeout: 8_000 }); } catch {
-    throw new Error(`start-call-add-document opened no pickable "${title}" (start drawer document picker)`);
+    throw new Error(`start-call-document-picker has no option "${title}"`);
   }
+  await click(page, 'confirm-dialog-confirm', { surface: 'start drawer document picker' });
   await list.getByText(title, { exact: true }).waitFor({ timeout: 5_000 });
 }
 
@@ -174,8 +201,13 @@ export async function startCall(page, opts) {
 }
 
 // ── Incoming (05/05b) and joining ───────────────────────────────────────────
-export async function acceptIncoming(page) {
+/**
+ * Join from the popover. It defaults to camera off (mockup 05); `camera: true`
+ * turns `incoming-call-camera` on first so the tiles carry video (02/06).
+ */
+export async function acceptIncoming(page, { camera = true } = {}) {
   await need(page, 'incoming-call-popover', { surface: 'incoming popover', timeout: 25_000 });
+  if (camera) await setDockToggle(page, 'incoming-call-camera', true);
   await click(page, 'incoming-call-join', { surface: 'incoming popover' });
   return need(page, 'call-dock', { surface: 'in-call dock (joiner)', timeout: 25_000 });
 }
@@ -232,7 +264,8 @@ export async function inCallScene(page) {
   await armMedia(page, 'CONNOR');
   const [alice, frank, bob] = await Promise.all([openAs(page, USERS.alice), openAs(page, USERS.frank), openAs(page, USERS.bob)]);
   await startCall(page, { invite: [USERS.alice.id, USERS.frank.id, USERS.bob.id] });
-  await Promise.all([acceptIncoming(alice), acceptIncoming(frank), acceptIncoming(bob)]);
+  // One at a time, so the tile row reads You · Alice · Frank · Bob as drawn.
+  for (const p of [alice, frank, bob]) await acceptIncoming(p);
   await setDockToggle(bob, 'call-dock-camera', false);
   await setDockToggle(bob, 'call-dock-mic', false);
   await waitForTiles(page, [USERS.alice.id, USERS.frank.id, USERS.bob.id]);
@@ -274,17 +307,22 @@ export async function resetDocumentCall(docId) {
       }
     } catch { /* SFU unreachable: the scene will fail on its own */ }
   }
-  // Gateway call state for calls on this document (call:meta:<callId>.documentId),
-  // plus the five people's pending invites.
+  // Gateway call state: every call the five people are in (call:user:<uid> is
+  // a set of callIds — what pops "Reconnect to your call?" on the next load),
+  // calls on this document by meta, and their pending invites.
+  const callIds = new Set();
+  for (const u of Object.values(USERS)) {
+    for (const id of bulk(await redis([['SMEMBERS', `call:user:${u.id}`]]))) callIds.add(id);
+  }
   const metaKeys = bulk(await redis([['SCAN', '0', 'MATCH', 'call:meta:*', 'COUNT', '5000']])).filter((k) => k.startsWith('call:meta:'));
-  const doomed = [];
   for (const key of metaKeys) {
     const doc = bulk(await redis([['HGET', key, 'documentId']]))[0];
-    if (doc === docId || (doc && doc.includes(docId))) {
-      const callId = key.slice('call:meta:'.length);
-      doomed.push(...bulk(await redis([['SCAN', '0', 'MATCH', `call:*${callId}*`, 'COUNT', '5000']])).filter((k) => k.startsWith('call:')));
-    }
+    if (doc === docId) callIds.add(key.slice('call:meta:'.length));
   }
-  for (const u of Object.values(USERS)) doomed.push(`call:invites:user:${u.id}`);
+  const doomed = [];
+  for (const callId of callIds) {
+    doomed.push(...bulk(await redis([['SCAN', '0', 'MATCH', `call:*${callId}*`, 'COUNT', '10000']])).filter((k) => k.startsWith('call:')));
+  }
+  for (const u of Object.values(USERS)) doomed.push(`call:invites:user:${u.id}`, `call:user:${u.id}`);
   if (doomed.length) await redis([['DEL', ...doomed]]);
 }
