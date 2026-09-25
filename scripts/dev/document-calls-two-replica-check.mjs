@@ -52,6 +52,13 @@ const NS = process.env.K8S_NAMESPACE || 'realtime-examples';
 const FAST = has('fast');
 const DOC = flag('doc', `doc-calls-check-${Date.now().toString(36)}`);
 const DOC2 = flag('doc2', `${DOC}-brief`);
+// Unique people per run. The dev stack's browsers (other sessions, e2e specs)
+// are signed in as dev-connor / dev-alice / …, and an invite rings EVERY
+// connection of the target — a foreign tab answering or dropping out of this
+// run's call changes what the run measures (seen live 2026-09-25 04:29Z).
+// --users dev reuses the shared dev-* identities on purpose.
+const RUN = Date.now().toString(36).slice(-5);
+const U = (name) => (flag('users', 'unique') === 'dev' ? `dev-${name}` : `dcchk-${RUN}-${name}`);
 const INVITE_TTL_MS = 60_000;
 const SWEEP_SLACK_MS = 30_000; // sweep every 15 s + one sentinel hand-off
 const REJOIN_GRACE_MS = 30_000;
@@ -143,9 +150,9 @@ async function main() {
   if (has('port-forward') || !WS_A) await portForward();
   WS_B = WS_B || WS_A;
 
-  const connor = await connect(WS_A, 'dev-connor');
-  const alice = await connect(WS_B, 'dev-alice');
-  const frank = await connect(WS_B, 'dev-frank');
+  const connor = await connect(WS_A, U('connor'));
+  const alice = await connect(WS_B, U('alice'));
+  const frank = await connect(WS_B, U('frank'));
   const crossReplica = connor.node && alice.node && connor.node !== alice.node;
   console.log(`connor@${connor.node ?? '?'}  alice@${alice.node ?? '?'}  frank@${frank.node ?? '?'}  bob offline`);
   if (!crossReplica) console.log('  NOTE  both sockets are on ONE node — cross-replica delivery is not proven by this run');
@@ -153,7 +160,7 @@ async function main() {
   const callId = `doc-call-check-${Date.now().toString(36)}`;
   const title = 'Two-replica check review';
   const invite = {
-    callId, lobbyName: DOC, callerId: 'dev-connor', callerName: 'Connor', targetUserIds: ['dev-alice', 'dev-frank', 'dev-bob'],
+    callId, lobbyName: DOC, callerId: U('connor'), callerName: 'Connor', targetUserIds: [U('alice'), U('frank'), U('bob')],
     kind: 'document-review', documentId: DOC, title, documentIds: [DOC, DOC2], media: 'video',
     message: 'Two-replica check', participantCount: 1,
   };
@@ -170,7 +177,7 @@ async function main() {
 
   await step(2, 'accept across replicas (alice → connor on A)', async () => {
     const got = connor.wait(isCall('accepted', (d) => d.callId === callId));
-    alice.call('accepted', { callId, lobbyName: DOC, callerId: 'dev-alice', targetUserIds: ['dev-connor'] });
+    alice.call('accepted', { callId, lobbyName: DOC, callerId: U('alice'), targetUserIds: [U('connor')] });
     await got;
     for (const s of [connor, alice]) s.call('participant-state', { callId, lobbyName: DOC, audioOn: true, cameraOn: true, screenSharing: false, status: 'in-call', displayName: s.sub });
   });
@@ -182,18 +189,18 @@ async function main() {
     meta = (await got).frame.data;
     if (meta.title !== title) throw new Error(`title ${JSON.stringify(meta.title)}`);
     if (JSON.stringify(meta.documentIds) !== JSON.stringify([DOC, DOC2])) throw new Error(`documentIds ${JSON.stringify(meta.documentIds)}`);
-    if (meta.hostUserId !== 'dev-connor') throw new Error(`hostUserId ${meta.hostUserId}`);
-    return `invites ${JSON.stringify(Object.fromEntries(Object.entries(meta.invites ?? {}).map(([u, v]) => [u, v.state])))}`;
+    if (meta.hostUserId !== U('connor')) throw new Error(`hostUserId ${meta.hostUserId}`);
+    return `invites ${JSON.stringify(Object.fromEntries(Object.entries(meta.invites ?? {}).map(([u, v]) => [u.replace(`dcchk-${RUN}-`, ''), v.state])))}`;
   });
 
   await step(4, "offline invitee is 'notified'", async () => {
-    const state = meta?.invites?.['dev-bob']?.state;
+    const state = meta?.invites?.[U('bob')]?.state;
     if (state !== 'notified') throw new Error(`invites.dev-bob.state = ${state}`);
   }, { skip: meta ? undefined : 'no call-meta (step 3 failed)' });
 
   await step(5, 'present → call-meta on A and B', async () => {
-    const onA = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.presenting?.userId === 'dev-alice'));
-    const onB = alice.wait(isCall('call-meta', (d) => d.callId === callId && d.presenting?.userId === 'dev-alice'));
+    const onA = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.presenting?.userId === U('alice')));
+    const onB = alice.wait(isCall('call-meta', (d) => d.callId === callId && d.presenting?.userId === U('alice')));
     const t0 = performance.now();
     alice.call('present', { callId, documentId: DOC });
     const [a, b] = await Promise.all([onA, onB]);
@@ -208,21 +215,21 @@ async function main() {
   });
 
   await step(7, 'ring timeout → invite-expired {frank} at connor', async () => {
-    const { frame } = await connor.wait(isCall('invite-expired', (d) => d.callId === callId && d.userId === 'dev-frank'),
+    const { frame } = await connor.wait(isCall('invite-expired', (d) => d.callId === callId && d.userId === U('frank')),
       INVITE_TTL_MS + SWEEP_SLACK_MS, { past: true });
     // The call must survive frank's expiry (lane B per-target expiry).
     const still = connor.wait(isCall('call-meta', (d) => d.callId === callId));
     connor.call('meta', { callId });
     const m = (await still).frame.data;
-    const st = m.invites?.['dev-frank']?.state;
+    const st = m.invites?.[U('frank')]?.state;
     if (st !== 'missed') throw new Error(`invites.dev-frank.state = ${st} after expiry`);
     return `expired frame ${JSON.stringify(frame.data)}`;
   }, { skip: FAST ? '--fast' : undefined });
 
   await step(8, "drop alice hard → 'reconnecting' then 'left' at connor", async () => {
     const t0 = performance.now();
-    const reconnecting = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === 'dev-alice' && d.status === 'reconnecting'), 10_000);
-    const left = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === 'dev-alice' && d.status === 'left'), REJOIN_GRACE_MS + SWEEP_SLACK_MS + 10_000);
+    const reconnecting = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === U('alice') && d.status === 'reconnecting'), 10_000);
+    const left = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === U('alice') && d.status === 'left'), REJOIN_GRACE_MS + SWEEP_SLACK_MS + 10_000);
     alice.kill();
     const r = await reconnecting;
     const l = await left;
@@ -230,7 +237,7 @@ async function main() {
   }, { skip: FAST ? '--fast' : undefined });
 
   await step(9, 'offline invitee gets the notice on connect', async () => {
-    const bob = await connect(WS_B, 'dev-bob');
+    const bob = await connect(WS_B, U('bob'));
     try {
       const { frame } = await bob.wait((f) => f.type === 'notification:bulk-update'
         && (f.payload?.notifications ?? []).some((n) => n.type === 'document-call-invite' && n.payload?.callId === callId), 5000, { past: true });
@@ -242,33 +249,33 @@ async function main() {
   });
 
   await step(10, 'host removes a participant across replicas', async () => {
-    const reinvite = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.['dev-frank']?.state === 'ringing'), 5000);
+    const reinvite = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.[U('frank')]?.state === 'ringing'), 5000);
     const rung = frank.wait(isCall('invite', (d) => d.callId === callId), 5000);
-    connor.call('invite', { ...invite, targetUserIds: ['dev-frank'] });
+    connor.call('invite', { ...invite, targetUserIds: [U('frank')] });
     await Promise.all([rung, reinvite]);
     const joined = connor.wait(isCall('accepted', (d) => d.callId === callId), 5000);
-    frank.call('accepted', { callId, lobbyName: DOC, callerId: 'dev-frank', targetUserIds: ['dev-connor'] });
+    frank.call('accepted', { callId, lobbyName: DOC, callerId: U('frank'), targetUserIds: [U('connor')] });
     await joined;
-    frank.call('participant-state', { callId, lobbyName: DOC, audioOn: true, cameraOn: false, screenSharing: false, status: 'in-call', displayName: 'dev-frank' });
+    frank.call('participant-state', { callId, lobbyName: DOC, audioOn: true, cameraOn: false, screenSharing: false, status: 'in-call', displayName: U('frank') });
     await new Promise((r) => setTimeout(r, 300));
 
     const t0 = performance.now();
-    const toFrank = frank.wait(isCall('remove-participant', (d) => d.callId === callId && d.userId === 'dev-frank'));
-    const leftAtA = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === 'dev-frank' && d.status === 'left'));
-    const metaAtA = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.['dev-frank']?.state === 'removed'));
-    connor.call('remove-participant', { callId, userId: 'dev-frank' });
+    const toFrank = frank.wait(isCall('remove-participant', (d) => d.callId === callId && d.userId === U('frank')));
+    const leftAtA = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === U('frank') && d.status === 'left'));
+    const metaAtA = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.[U('frank')]?.state === 'removed'));
+    connor.call('remove-participant', { callId, userId: U('frank') });
     const [f, l, m] = await Promise.all([toFrank, leftAtA, metaAtA]);
     // A removed person cannot walk back in without a new invite.
     const refused = frank.wait((x) => x.type === 'error' && x.service === 'call', 3000).then(() => true, () => false);
     const sneaked = connor.wait(isCall('accepted', (d) => d.callId === callId), 2000).then(() => true, () => false);
-    frank.call('accepted', { callId, lobbyName: DOC, callerId: 'dev-frank', targetUserIds: ['dev-connor'] });
+    frank.call('accepted', { callId, lobbyName: DOC, callerId: U('frank'), targetUserIds: [U('connor')] });
     const [wasRefused, got] = await Promise.all([refused, sneaked]);
     if (got) throw new Error('removed participant re-joined without an invite');
     return `frank told +${Math.round(f.at - t0)} ms · left at A +${Math.round(l.at - t0)} ms (reason ${l.frame.data.reason ?? '-'}) · meta +${Math.round(m.at - t0)} ms · re-accept ${wasRefused ? 'refused with error' : 'dropped'}`;
   });
 
   // Tidy: end for everyone so nothing rings or lingers.
-  try { connor.call('ended', { callId, lobbyName: DOC, forEveryone: true, targetUserIds: ['dev-alice', 'dev-frank'] }); } catch { /* closing */ }
+  try { connor.call('ended', { callId, lobbyName: DOC, forEveryone: true, targetUserIds: [U('alice'), U('frank')] }); } catch { /* closing */ }
   await new Promise((r) => setTimeout(r, 300));
   for (const s of [connor, alice, frank]) { try { s.close(); } catch { /* closed */ } }
 
