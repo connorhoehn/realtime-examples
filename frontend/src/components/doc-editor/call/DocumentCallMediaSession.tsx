@@ -27,10 +27,12 @@ export interface DocumentCallMediaSessionProps {
   participantId: string;
   userId: string;
   sessionId: string | null;
+  /** The call's own mic/camera state (RM `self`): the LVS session is made to match it. */
+  desired: { audioOn: boolean; cameraOn: boolean };
   onReport: (report: DocumentCallMediaReport | null) => void;
 }
 
-export function DocumentCallMediaSession({ stageToken, participantId, userId, sessionId, onReport }: DocumentCallMediaSessionProps) {
+export function DocumentCallMediaSession({ stageToken, participantId, userId, sessionId, desired, onReport }: DocumentCallMediaSessionProps) {
   // Stable getAuthToken reading the freshest token (hub#1287 pattern — see VideoCallPanel).
   const tokenRef = useRef(stageToken);
   useEffect(() => { tokenRef.current = stageToken; }, [stageToken]);
@@ -43,12 +45,12 @@ export function DocumentCallMediaSession({ stageToken, participantId, userId, se
   usePublishCallIdentity({ participantId, sessionId });
   return (
     <LVSHangoutSessionProvider opts={{ stageToken, userId, participantId, getAuthToken, transformVideoTrack }}>
-      <MediaBridge onReport={onReport} />
+      <MediaBridge onReport={onReport} desired={desired} />
     </LVSHangoutSessionProvider>
   );
 }
 
-function MediaBridge({ onReport }: { onReport: DocumentCallMediaSessionProps['onReport'] }) {
+function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSessionProps['onReport']; desired: DocumentCallMediaSessionProps['desired'] }) {
   const lvs = useLVSHangoutShared();
   const { activeSpeakerId } = useActiveSpeaker({ participants: lvs.members });
   const speakerUserId = lvs.members.find((m) => m.participantId === activeSpeakerId)?.userId ?? null;
@@ -61,8 +63,13 @@ function MediaBridge({ onReport }: { onReport: DocumentCallMediaSessionProps['on
         userId: m.userId ?? m.participantId,
         participantId: m.participantId,
         displayName: m.displayName,
-        cameraOn: m.streams.some((s) => s.getVideoTracks().some((t) => t.enabled && t.readyState === 'live')),
-        audioOn: m.streams.some((s) => s.getAudioTracks().some((t) => t.enabled && t.readyState === 'live')),
+        // Only our own tracks say whether mic/camera are on; a remote's
+        // received track stays "live" when they turn it off, so their state
+        // comes from call signalling (participant-state), not from here.
+        ...(m.isSelf ? {
+          cameraOn: m.streams.some((s) => s.getVideoTracks().some((t) => t.enabled && t.readyState === 'live')),
+          audioOn: m.streams.some((s) => s.getAudioTracks().some((t) => t.enabled && t.readyState === 'live')),
+        } : {}),
         screenSharing: !!m.screenStream,
         lvs: m,
       })),
@@ -76,6 +83,19 @@ function MediaBridge({ onReport }: { onReport: DocumentCallMediaSessionProps['on
       error: lvs.error,
     });
   }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack]);
+
+  // The session publishes mic and camera as it joins; the call may have been
+  // joined with either off (the popover's Camera off, Audio mode). Apply the
+  // call's state once joined and on every change, so what peers receive is
+  // what the controls say.
+  useEffect(() => {
+    if (!lvs.isJoined) return;
+    void setCameraEnabled(desired.cameraOn);
+  }, [lvs.isJoined, desired.cameraOn, setCameraEnabled]);
+  useEffect(() => {
+    if (!lvs.isJoined) return;
+    toggleMute(!desired.audioOn);
+  }, [lvs.isJoined, desired.audioOn, toggleMute]);
 
   // An applied effect gives the engine a new output track: publish it (the
   // same swap the overlay does), so peers see the filter and background.

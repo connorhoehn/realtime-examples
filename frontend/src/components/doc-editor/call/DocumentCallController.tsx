@@ -270,6 +270,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
   }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
+  const desiredMedia = useMemo(() => ({ audioOn: call.self.audioOn, cameraOn: call.self.cameraOn }), [call.self.audioOn, call.self.cameraOn]);
   return (
     <DocumentCallContext.Provider value={value}>
       {children}
@@ -281,6 +282,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
           participantId={lvs.participantId}
           userId={userId}
           sessionId={lvs.sessionId}
+          desired={desiredMedia}
           onReport={setMedia}
         />
       )}
