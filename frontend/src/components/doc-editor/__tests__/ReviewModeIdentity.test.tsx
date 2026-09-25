@@ -232,11 +232,21 @@ describe('review-mode identity wiring', () => {
   it('hands ReviewMode the stable identity, not the per-connection CRDT id', () => {
     renderPage();
 
-    expect(reviewModeCalls).toHaveLength(1);
+    // ReviewMode renders twice on mount, on purpose: the sectioned-format
+    // deprecation notice (2f581151) hands the page its Convert-to-page slot
+    // through a callback ref into state (`setDeprecationSlotEl`), and that
+    // state change re-renders the page once the slot exists. The count is not
+    // the contract — every render must carry the stable identity.
+    expect(reviewModeCalls.length).toBeGreaterThan(0);
     // This is the regression: it used to be `CONNECTION_ID` (the `userId`
     // prop), which never equals a review's `userId` because the server
     // stamps reviews with the stable identity instead.
-    expect(reviewModeCalls[0].userId).toBe(IDENTITY_USER_ID);
-    expect(reviewModeCalls[0].userId).not.toBe(CONNECTION_ID);
+    for (const call of reviewModeCalls) {
+      expect(call.userId).toBe(IDENTITY_USER_ID);
+      expect(call.userId).not.toBe(CONNECTION_ID);
+    }
+    expect(
+      document.querySelector('[data-testid="review-mode-stub"]')?.getAttribute('data-user-id'),
+    ).toBe(IDENTITY_USER_ID);
   });
 });
