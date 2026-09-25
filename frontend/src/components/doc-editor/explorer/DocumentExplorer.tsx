@@ -1191,6 +1191,30 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     pagePanels.find((p) => p.id === id)?.onOpen?.();
   }, [setActivePanelId, pagePanels, workbenchStore]);
 
+  // A narrow window with a drawer-width panel open (the call's drawers) folds
+  // the rail to its strip for as long as that lasts (PLAN §8 risk 8): the page
+  // keeps its width instead of the title truncating. Temporary — the reader's
+  // remembered choice is untouched, and unfolding by hand wins until the panel
+  // closes.
+  const [narrow, setNarrow] = useState(() => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1439px)').matches);
+  useEffect(() => {
+    const mq = typeof window !== 'undefined' ? window.matchMedia?.('(max-width: 1439px)') : undefined;
+    if (!mq) return;
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  const activePagePanel = pagePanels.find((p) => p.id === resolvedActiveId);
+  const drawerOpen = columnState !== 'collapsed' && !!activePagePanel?.width && activePagePanel.width !== 'default';
+  const autoFold = narrow && drawerOpen;
+  const [autoFoldOverridden, setAutoFoldOverridden] = useState(false);
+  useEffect(() => { if (!autoFold) setAutoFoldOverridden(false); }, [autoFold]);
+  const railShownCollapsed = railCollapsed || (autoFold && !autoFoldOverridden);
+  const toggleRailShown = useCallback(() => {
+    if (autoFold && !railCollapsed) { setAutoFoldOverridden((v) => !v); return; }
+    toggleRail();
+  }, [autoFold, railCollapsed, toggleRail]);
+
   const asideApi = useMemo<DocumentAsideApi>(() => ({
     host: columnState !== 'collapsed' && resolvedActiveId === 'conversation' ? (asideHosts['conversation'] ?? null) : null,
     hosts: Object.fromEntries(pagePanels.map((p) => [p.id, columnState !== 'collapsed' && resolvedActiveId === p.id ? (asideHosts[p.id] ?? null) : null])),
@@ -1254,8 +1278,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         // Beside at every width: the editor's composer is the window's last
         // row, so nothing may stack below the pane (library 2.365.0).
         asidePlacement="beside"
-        railCollapsed={railCollapsed}
-        onToggleRail={toggleRail}
+        railCollapsed={railShownCollapsed}
+        onToggleRail={toggleRailShown}
         railLabel="the documents list"
         railTitle={groupBy === 'status' ? 'Work' : 'Documents'}
         railCount={railCount}
