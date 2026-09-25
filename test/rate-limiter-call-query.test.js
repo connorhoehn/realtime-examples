@@ -19,7 +19,8 @@ describe('call rate buckets', () => {
     afterEach(() => { rl.destroy?.(); });
 
     it('classifies queries and live state apart from invites, answers and hang-ups', () => {
-        for (const action of ['status', 'meta', 'participant-state', 'user-status']) {
+        expect(rl.detectMessageType({ service: 'call', action: 'status' })).toBe('call-status');
+        for (const action of ['meta', 'participant-state', 'user-status']) {
             expect(rl.detectMessageType({ service: 'call', action })).toBe('call-query');
         }
         for (const action of ['invite', 'accepted', 'declined', 'cancelled', 'ended', 'present', 'set-documents', 'remove-participant']) {
@@ -42,5 +43,9 @@ describe('call rate buckets', () => {
         for (let i = 0; i < RATE_LIMITS['call-query'] + 1; i++) queries.push((await rl.checkLimit('c-y', 'call-query')).allowed);
         expect(queries.filter((a) => !a)).toHaveLength(1);
         expect(PER_USER_RATE_LIMITS['call-query']).toBeGreaterThan(RATE_LIMITS['call-query']);
+        // status stays tight so a non-converging status echo is cut off.
+        const statuses = [];
+        for (let i = 0; i < RATE_LIMITS['call-status'] + 1; i++) statuses.push((await rl.checkLimit('c-z', 'call-status')).allowed);
+        expect(statuses.filter((a) => !a)).toHaveLength(1);
     });
 });

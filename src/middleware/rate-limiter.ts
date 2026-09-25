@@ -10,7 +10,7 @@ import {
 } from '../config/constants';
 
 /** Call frames that read or report state — never an invite, answer or hang-up. */
-const CALL_QUERY_ACTIONS: ReadonlySet<string> = new Set(['status', 'meta', 'participant-state', 'user-status']);
+const CALL_QUERY_ACTIONS: ReadonlySet<string> = new Set(['meta', 'participant-state', 'user-status']);
 
 interface RateBucket {
     /** Token bucket driving allow/deny — capacity == limit, refill == limit/sec. */
@@ -568,6 +568,7 @@ class RateLimiter {
         if (message.service === 'call') {
             // Queries and live state spend their own budget; invites,
             // answers, hang-ups and moderation keep the tight anti-abuse cap.
+            if (message.action === 'status') return 'call-status';
             return CALL_QUERY_ACTIONS.has(message.action) ? 'call-query' : 'call';
         }
         return 'general';
