@@ -77,6 +77,12 @@ import { runPagePath } from '../../chat/runPanel';
 import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
 import VideoCallPanel from './VideoCallPanel';
+import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
+import DocumentCallAsideHost from './call/DocumentCallAsideHost';
+import { useDocumentCallPage } from './call/useDocumentCallPage';
+import { useCallLocation } from './call/useCallLocation';
+import { useDocumentCallOptional } from './call/documentCallContext';
+import CallDockBinding from './call/CallDockBinding';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
 import DocumentChatPanel from './DocumentChatPanel';
@@ -1221,8 +1227,10 @@ function DocumentEditorPageBody({
     }, 100);
   }, [followingUserId, participants, mode, sections]);
 
+  const stopCallFollow = useRef<() => void>(() => {});
   const handleStopFollow = useCallback(() => {
     setFollowingUserId(null);
+    stopCallFollow.current();
   }, []);
 
   // ------ Activity helpers --------------------------------------------------
@@ -2292,6 +2300,42 @@ function DocumentEditorPageBody({
   // and its v1), ending on the new deck.
   const createDocumentInDomain = documentsDomain?.createDocument;
   const pageTitle = meta?.title?.trim() || 'Untitled page';
+
+  // The document call (app-wide controller) learns this page's awareness and
+  // meta writer from here, and drives the page's follow: following someone in
+  // the call scrolls to their section and shows the follow bar with it.
+  const documentTitleOf = useCallback(
+    (id: string) => (id === documentId ? pageTitle : documentsDomain?.documents.find((d) => d.id === id)?.title),
+    [documentId, pageTitle, documentsDomain?.documents],
+  );
+  const callLocations = useCallLocation(provider, !embedded);
+  const callLocationOf = useCallback((clientId: string) => callLocations.get(clientId), [callLocations]);
+  const callSectionTitleOf = useCallback((sectionId: string) => sections.find((s) => s.id === sectionId)?.title, [sections]);
+  const callFollow = useDocumentCallPage({
+    documentId,
+    title: pageTitle,
+    participants,
+    sectionTitleOf: callSectionTitleOf,
+    locationOf: callLocationOf,
+    updateMeta,
+    titleOf: documentTitleOf,
+    enabled: !embedded,
+  });
+  const callReviewCandidates = useMemo(
+    () => (documentsDomain?.documents ?? []).map((d) => ({ id: d.id, title: d.title })),
+    [documentsDomain?.documents],
+  );
+  const thisDocInfo = documentsDomain?.documents.find((d) => d.id === documentId);
+  const callCollaboratorIds = useMemo(
+    () => (thisDocInfo?.editors ? [thisDocInfo.createdBy, ...thisDocInfo.editors].filter(Boolean) : null),
+    [thisDocInfo?.editors, thisDocInfo?.createdBy],
+  );
+  const documentCallOwnsHead = useDocumentCallOptional() !== null && !embedded;
+  const callFollowUserId = callFollow.userId;
+  stopCallFollow.current = callFollow.stop;
+  useEffect(() => {
+    if (callFollowUserId) setFollowingUserId(callFollowUserId);
+  }, [callFollowUserId]);
   const makeDeckFromPage = useMemo(() => {
     if (!createDocumentInDomain || !idToken || !isCanvas || isDiagramDoc) return undefined;
     return async (): Promise<{ ok: true } | { ok: false; reason: string }> => {
@@ -2444,6 +2488,8 @@ function DocumentEditorPageBody({
     const workReadOnly = workRole === 'owner' || workRole === 'editor'
       ? undefined
       : 'Only the owner and editors can change this work item.';
+    // The call's dock sits above the composer (SPEC §2.2): the composer keeps the bottom edge.
+    const callDock = embedded ? null : <CallDockBinding />;
     const composer = isCanvas ? (
       <DocumentComposerDock
         documentId={documentId}
@@ -2515,7 +2561,7 @@ function DocumentEditorPageBody({
           })}
           surface={onEditorTab ? 'workspace' : 'plain'}
           className="min-h-0 flex-1"
-          {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
+          {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
         >
           {onEditorTab ? (
             <>
@@ -2581,6 +2627,7 @@ function DocumentEditorPageBody({
             <UIButton size="md" variant="ghost" className="h-10 bg-surface font-medium" onClick={() => setShareOpen(true)} data-testid="page-share">
               <Inline as="span" gap="sm" wrap={false}><PeopleIcon size={18} aria-hidden="true" />Share</Inline>
             </UIButton>
+            {!embedded && <DocumentCallHeaderButton />}
             {documentAside && (
               <IconButton
                 aria-label={shell.workbenchOpen ? 'Hide details' : 'Show details'}
@@ -2598,7 +2645,7 @@ function DocumentEditorPageBody({
         )}
         surface={onEditorTab ? 'workspace' : 'plain'}
         className="min-h-0 flex-1"
-        {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
+        {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
       >
         {onEditorTab ? (
           <>
@@ -2716,11 +2763,16 @@ function DocumentEditorPageBody({
           // Only a legacy document has anything to offer here; on a canvas the
           // slot would be an empty div costing a gap in the action row.
           formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
-          callVariant={callAffordance.affordance.active
-            ? 'active'
-            : callAffordance.affordance.available ? 'available' : 'idle'}
-          callLabel={callAffordance.affordance.label}
-          onToggleVideoCall={callAffordance.onClick}
+          // Inside the app the document call owns the head's call action
+          // (`page-call-button`, SPEC §2.2 row 15); the header's own call
+          // chip is for pages rendered without the call controller.
+          {...(documentCallOwnsHead ? {} : {
+            callVariant: callAffordance.affordance.active
+              ? 'active' as const
+              : callAffordance.affordance.available ? 'available' as const : 'idle' as const,
+            callLabel: callAffordance.affordance.label,
+            onToggleVideoCall: callAffordance.onClick,
+          })}
           meta={headerMeta}
           mode={mode}
           suggesting={suggestionMode?.enabled ?? false}
@@ -2794,6 +2846,8 @@ function DocumentEditorPageBody({
           followingUserId={followingUserId}
           participants={participants}
           onStopFollow={handleStopFollow}
+          appearance="bar"
+          {...(callFollow.location && callFollow.userId ? { location: callFollow.location } : {})}
         />
   );
   // onBlurCapture with no surviving relatedTarget inside this subtree
@@ -3379,6 +3433,16 @@ function DocumentEditorPageBody({
           displayName={displayName}
           roomLabel={docRoomLabel}
           onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
+        />
+      )}
+      {!embedded && documentAside && (
+        <DocumentCallAsideHost
+          documentId={documentId}
+          documentTitle={pageTitle}
+          participants={participants}
+          documents={callReviewCandidates}
+          collaboratorIds={callCollaboratorIds}
+          onManageAccess={() => setShareOpen(true)}
         />
       )}
       {documentAside?.hosts.suggestions && createPortal(

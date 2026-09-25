@@ -28,6 +28,12 @@ export interface DocumentInfo {
   description?: string;
   activeCallSessionId?: string;
   /**
+   * Who the document is shared with (user ids), from the gateway's
+   * `documentList` (RM 0.96.1+). The owner is `createdBy`, not in this list.
+   * The start-a-call drawer's "Document collaborators" is owner + editors.
+   */
+  editors?: string[];
+  /**
    * The conversation this document was created in, when it was created in
    * one. Server-persisted (crdt-documents.channel), so it survives a restart
    * and is the same answer on every node — unlike `icon`, which lives in the

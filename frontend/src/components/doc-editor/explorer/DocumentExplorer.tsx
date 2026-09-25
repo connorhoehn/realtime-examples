@@ -1211,6 +1211,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       label: panel.label,
       icon: panel.icon,
       ...(panel.badge ? { badge: panel.badge } : {}),
+      ...(panel.chrome ? { chrome: panel.chrome } : {}),
+      ...(panel.width ? { width: panel.width } : {}),
       // Only the dock: the page opens its content into it the moment this
       // tab is the one showing (see DocumentEditorPage), so there is no
       // "closed" state to explain and no second button to press.

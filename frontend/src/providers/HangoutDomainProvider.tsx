@@ -30,6 +30,8 @@ import {
   type ActiveSessionPhase,
   type VideoDockTarget,
 } from '../contexts/activeSession';
+import { DocumentCallController } from '../components/doc-editor/call/DocumentCallController';
+import { DocumentCallSessionReportContext } from '../components/doc-editor/call/documentCallContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContextOptional } from '../contexts/PresenceContext';
@@ -809,8 +811,15 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     [roomSlug, hangoutRooms.rooms],
   );
 
+  // A document call (DocumentCallController) runs without the overlay: its
+  // media sits in the document's dock. It reports itself here so every
+  // `useActiveSession()` reader sees it, and the overlay's own session wins
+  // whenever one is in flight — one call per browser.
+  const [documentCallSession, setDocumentCallSession] = useState<ActiveSession | null>(null);
+
   const activeSession = useMemo<ActiveSession>(() => {
     const phase = activeSessionPhaseFor(hangoutPhase);
+    if (phase === 'idle' && documentCallSession) return documentCallSession;
     const inCall = phase === 'active';
     return {
       inCall,
@@ -825,7 +834,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
       participantCount: sessionLobby ? peerCount + 1 : 0,
       inRoomNotOnCall: roomSlug !== null && !inCall,
     };
-  }, [hangoutPhase, sessionLobby, roomSlug, roomName, rosterCallId, peerCount]);
+  }, [hangoutPhase, sessionLobby, roomSlug, roomName, rosterCallId, peerCount, documentCallSession]);
 
   // ── Video dock registry ────────────────────────────────────────────
   //
@@ -920,7 +929,11 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     <HangoutDomainContext.Provider value={bridge}>
       <ActiveSessionContext.Provider value={sessionApi}>
         <HangoutInternalContext.Provider value={internal}>
-          {children}
+          <DocumentCallSessionReportContext.Provider value={setDocumentCallSession}>
+            <DocumentCallController inOtherCall={hangout.open}>
+              {children}
+            </DocumentCallController>
+          </DocumentCallSessionReportContext.Provider>
         </HangoutInternalContext.Provider>
       </ActiveSessionContext.Provider>
     </HangoutDomainContext.Provider>

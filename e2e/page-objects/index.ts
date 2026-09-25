@@ -9,3 +9,17 @@ export {
   type RoomBadge,
   type CreateRoomOptions,
 } from './RoomsSidebar';
+export {
+  DocumentCall,
+  PEOPLE,
+  THEMES,
+  VIEWPORTS,
+  vpName,
+  seedDocumentCalls,
+  resetDocumentCall,
+  openPeople,
+  startFourPersonCall,
+  type Person,
+  type Theme,
+  type Viewport,
+} from './DocumentCall';

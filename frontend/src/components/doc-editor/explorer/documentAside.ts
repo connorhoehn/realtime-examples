@@ -16,6 +16,13 @@ export interface DocumentAsidePanel {
   label: string;
   icon: ReactNode;
   badge?: number;
+  /**
+   * `bare`: the column draws no tab row for this panel — its content brings
+   * its own header and close (the call drawers). Default `tabs`.
+   */
+  chrome?: 'tabs' | 'bare';
+  /** The open column's width while this panel shows: the call drawers' 380 / 400 px. */
+  width?: 'default' | 'drawer' | 'drawer-wide';
   /** Chosen on the strip or the tab: the page should show this panel. */
   onOpen?: () => void;
 }
@@ -43,6 +50,12 @@ export interface DocumentAsideApi {
   /** Open the column to a panel (a bubble was clicked, the page opened its panel). */
   open: (panelId?: string) => void;
 }
+
+/**
+ * The document call's panel id (SPEC §2.1, §2.3, §2.6): the start drawer, the
+ * call settings and the call side panel take turns in this one slot.
+ */
+export const CALL_ASIDE_PANEL_ID = 'call';
 
 export const DocumentAsideContext = createContext<DocumentAsideApi | null>(null);
 
