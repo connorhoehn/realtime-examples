@@ -15,6 +15,7 @@ import {
   incomingCompact,
   incomingCopy,
   isDocumentCallInvite,
+  lostCallMessage,
   inviteTargets,
   NO_CALL_SURFACE,
   peopleSelectedLabel,
@@ -87,6 +88,13 @@ describe('header action and toolbar', () => {
   it('does not count invitees and leavers', () => {
     const withInvitees = [...roster, person({ userId: 'carol', state: 'ringing' }), person({ userId: 'dan', state: 'left' })];
     expect(headerCallAction({ call: meta(), joined: true, phase: 'active', participants: withInvitees }).label).toBe('Call · 4');
+  });
+
+  it('offers Call, not Join · 0, for an ended or empty call', () => {
+    expect(headerCallAction({ call: { ...meta(), endedAt: 5 } as CallMetaLike, joined: false, phase: 'idle', participants: roster }).label).toBe('Call');
+    expect(headerCallAction({ call: meta(), joined: false, phase: 'error', participants: [] }).label).toBe('Call');
+    expect(lostCallMessage('Lost the call — session ended')).toBe('Lost the call — session ended');
+    expect(lostCallMessage('session ended')).toBe('Lost the call — session ended');
   });
 
   it('takes a known count when the roster is not loaded yet', () => {

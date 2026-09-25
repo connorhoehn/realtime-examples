@@ -60,6 +60,9 @@ export interface DocumentCallContextValue {
   /** Hand the call's media to the global overlay (dock / panel ⤢). */
   popOut: () => void;
   poppedOut: boolean;
+  /** This browser was in the call (the dock may show its ended / error line). */
+  hadJoined: boolean;
+  dismissDock: () => void;
   /** True while this browser is in a document call. */
   inDocumentCall: boolean;
   /** The head's action for the route's document. */

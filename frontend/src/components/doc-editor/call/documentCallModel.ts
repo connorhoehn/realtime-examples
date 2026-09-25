@@ -92,11 +92,19 @@ export interface HeaderCallAction {
  * call, `Call · N` while you are in it, `Join · N` while one runs without you.
  */
 export function headerCallAction(state: Pick<DocumentCallStateLike, 'call' | 'joined' | 'phase' | 'participants'>, knownCount?: number): HeaderCallAction {
-  const live = state.call !== null && state.phase !== 'ended';
-  if (!live) return { intent: 'start', label: 'Call', live: false };
+  const ended = !state.call || state.phase === 'ended' || (state.call as { endedAt?: number }).endedAt != null;
+  if (ended && !state.joined) return { intent: 'start', label: 'Call', live: false };
   const count = Math.max(inCallCount(state.participants), knownCount ?? 0, state.joined ? 1 : 0);
   if (state.joined) return { intent: 'toggle-panel', label: `Call · ${count}`, live: true };
+  // A call record with nobody in it is not a call to join: start a new one.
+  if (count === 0) return { intent: 'start', label: 'Call', live: false };
   return { intent: 'join', label: `Join · ${count}`, live: true };
+}
+
+/** "Lost the call — <reason>" without doubling a prefix the reason already has. */
+export function lostCallMessage(reason: string): string {
+  const r = reason.trim();
+  return /^lost the call/i.test(r) ? r : `Lost the call — ${r}`;
 }
 
 /**

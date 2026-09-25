@@ -80,6 +80,7 @@ import VideoCallPanel from './VideoCallPanel';
 import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
 import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { useDocumentCallPage } from './call/useDocumentCallPage';
+import { useDocumentCallOptional } from './call/documentCallContext';
 import CallDockBinding from './call/CallDockBinding';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
@@ -2319,6 +2320,7 @@ function DocumentEditorPageBody({
     () => (thisDocInfo?.editors ? [thisDocInfo.createdBy, ...thisDocInfo.editors].filter(Boolean) : null),
     [thisDocInfo?.editors, thisDocInfo?.createdBy],
   );
+  const documentCallOwnsHead = useDocumentCallOptional() !== null && !embedded;
   const callFollowUserId = callFollow.userId;
   stopCallFollow.current = callFollow.stop;
   useEffect(() => {
@@ -2730,11 +2732,16 @@ function DocumentEditorPageBody({
           // Only a legacy document has anything to offer here; on a canvas the
           // slot would be an empty div costing a gap in the action row.
           formatActionsRef={isCanvas ? undefined : setFormatActionsEl}
-          callVariant={callAffordance.affordance.active
-            ? 'active'
-            : callAffordance.affordance.available ? 'available' : 'idle'}
-          callLabel={callAffordance.affordance.label}
-          onToggleVideoCall={callAffordance.onClick}
+          // Inside the app the document call owns the head's call action
+          // (`page-call-button`, SPEC §2.2 row 15); the header's own call
+          // chip is for pages rendered without the call controller.
+          {...(documentCallOwnsHead ? {} : {
+            callVariant: callAffordance.affordance.active
+              ? 'active' as const
+              : callAffordance.affordance.available ? 'available' as const : 'idle' as const,
+            callLabel: callAffordance.affordance.label,
+            onToggleVideoCall: callAffordance.onClick,
+          })}
           meta={headerMeta}
           mode={mode}
           suggesting={suggestionMode?.enabled ?? false}

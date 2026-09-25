@@ -10,7 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { CallDock, StreamVideo, type CallDockParticipant, type CallDockPhase } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { formatElapsed, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
+import { formatElapsed, lostCallMessage, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
 
 /** A tile's stream, played at the chosen volume through the chosen speaker. */
 function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream; muted: boolean; volume: number; sinkId?: string | undefined }) {
@@ -73,7 +73,8 @@ export function CallDockBinding() {
     });
   }, [call, lvsMembers, selfUserId, volume, sinkId]);
 
-  if (!ctx || !call || !call.call || !ctx.inDocumentCall && call.phase !== 'ended' && call.phase !== 'error') return null;
+  // Ended / error lines only for a call this browser was in (not a stale record it read).
+  if (!ctx || !call || !call.call || !(ctx.inDocumentCall || (ctx.hadJoined && (call.phase === 'ended' || call.phase === 'error')))) return null;
   const phase = PHASE[call.phase];
   if (!phase) return null;
   const meta = call.call;
@@ -133,7 +134,8 @@ export function CallDockBinding() {
       onTitleClick={openPanel}
       onDocumentClick={(id) => navigate(`/documents/${encodeURIComponent(id)}`)}
       {...(ended ? { endedSummary: `Call ended · ${formatElapsed(ended.durationMs)}` } : {})}
-      {...(call.error ? { error: { message: `Lost the call — ${call.error.message}`, onRetry: call.error.retry } } : {})}
+      onDismiss={ctx.dismissDock}
+      {...(call.error ? { error: { message: lostCallMessage(call.error.message), onRetry: call.error.retry } } : {})}
       compact={compact}
       data-testid="call-dock"
     />

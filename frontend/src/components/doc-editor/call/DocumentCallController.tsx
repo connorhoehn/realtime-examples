@@ -136,7 +136,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
 
   const inDocumentCall = call.joined && call.phase !== 'ended' && call.phase !== 'idle';
   const header = useMemo(() => headerCallAction(call, call.call?.participantCount), [call]);
-  const documentCallLive = call.call !== null && call.phase !== 'ended';
+  const documentCallLive = header.live;
   const toolbarLabel = toolbarCallLabel({ onDocument: routeDocumentId !== null, documentCallLive, inDocumentCall, inOtherCall });
 
   // A start drawer is about the document on screen: it closes when the route
@@ -153,6 +153,13 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     if (wasInCall.current && !inDocumentCall && surface.surface !== 'start') dispatchSurface({ type: 'close' });
     wasInCall.current = inDocumentCall;
   }, [inDocumentCall, surface.surface]);
+
+  // Whether the dock may show the call's ended / error line: only after this
+  // browser was in the call, until dismissed (or the call goes idle).
+  const [hadJoined, setHadJoined] = useState(false);
+  useEffect(() => { if (inDocumentCall) setHadJoined(true); }, [inDocumentCall]);
+  useEffect(() => { if (call.phase === 'idle') setHadJoined(false); }, [call.phase]);
+  const dismissDock = useCallback(() => setHadJoined(false), []);
 
   const lastMedia = useRef({ micOn: true, cameraOn: true });
   useEffect(() => {
@@ -249,6 +256,8 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     page,
     popOut,
     poppedOut,
+    hadJoined,
+    dismissDock,
     inDocumentCall,
     header,
     toolbarLabel,
@@ -258,7 +267,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   return (
