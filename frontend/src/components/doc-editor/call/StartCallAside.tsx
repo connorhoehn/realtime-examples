@@ -54,12 +54,17 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
 
   const directory = ctx?.directory ?? [];
   const selfUserId = ctx?.selfUserId ?? null;
-  const shared = useMemo(() => (collaboratorIds ? new Set(collaboratorIds) : null), [collaboratorIds]);
-  const allRows = useMemo(() => collaboratorRows(directory.filter((p) => !shared || shared.has(p.userId)).map((p) => {
+  // In the share list's order (the mockup: Alice, Frank, Bob, Carol), not presence order.
+  const ordered = useMemo(() => {
+    if (!collaboratorIds) return directory;
+    const byId = new Map(directory.map((p) => [p.userId, p]));
+    return collaboratorIds.map((id) => byId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
+  }, [directory, collaboratorIds]);
+  const allRows = useMemo(() => collaboratorRows(ordered.map((p) => {
     const here = participants.find((x) => x.userId === p.userId);
     const presence: Presence = here ? (here.idle ? 'away' : 'online') : p.online ? 'online' : 'offline';
     return { userId: p.userId, displayName: p.displayName, avatarUrl: p.avatarUrl, color: p.color, presence };
-  }), selfUserId), [directory, participants, selfUserId, shared]);
+  }), selfUserId), [ordered, participants, selfUserId]);
   const q = query.trim().toLowerCase();
   const rows = q ? allRows.filter((r) => r.name.toLowerCase().includes(q)) : allRows;
   const nameOf = (id: string) => allRows.find((r) => r.userId === id)?.name ?? id;
