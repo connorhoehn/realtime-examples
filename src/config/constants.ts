@@ -54,6 +54,11 @@ export const RATE_LIMITS: Record<string, number> = {
     // refused that person's `accepted` — "Frank never joined" (document calls
     // lane C, 2026-09-25: every 02 scene hit the limit around the accept).
     'call-query': 30,
+    // `status` alone stays tight (5/sec), in a bucket of its own: RM's
+    // useDocumentCall can echo `active-call` → `status` without converging
+    // (lane B request in the document-calls C.md); refusing the excess is
+    // what breaks that loop, and it must not cost the person their accept.
+    'call-status': 5,
 };
 
 /**
@@ -75,7 +80,8 @@ export const PER_USER_RATE_LIMITS: Record<string, number> = {
     call: 10,      // 10/sec/user across all their tabs — accommodates
                    // multi-tab accept-then-end flows without enabling
                    // mass-invite abuse from one account.
-    'call-query': 60, // status / meta / participant-state / user-status
+    'call-query': 60, // meta / participant-state / user-status
+    'call-status': 10,
 };
 
 /** Rate limiter cleanup interval — remove stale buckets (ms). */
