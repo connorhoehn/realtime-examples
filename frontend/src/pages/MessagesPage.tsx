@@ -27,7 +27,7 @@ import { useNavigateWithIdentity, devIdentityParam } from '../utils/devIdentityL
 import type { DragEvent } from 'react';
 import { VideoDockSlot } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE, DeviceSettingsPanel } from '@connorhoehn/ui-components/video';
-import { approveRun, useAgentRunStatus, type AgentRunDecision } from '../hooks/useAgentRunStatus';
+import { approveRun, useAgentRunRetry, useAgentRunStatus, type AgentRunDecision } from '../hooks/useAgentRunStatus';
 import { useRunSuggestionReview } from '../hooks/useRunSuggestionReview';
 import { SuggestionModeProvider } from '../editor/suggestions/SuggestionModeContext';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards, type RecordingPerson } from '../hooks/useRecordingCards';
@@ -1605,6 +1605,34 @@ function MessagesPageBody() {
     return null;
   }, [activePeers, hangout]);
 
+  // The live card's Join. The card knows the call's lobby (its metadata),
+  // which is the one fact joining needs; the header's Join goes through
+  // `peerCall`, which is built from broadcasts about other participants and
+  // is empty right after a reload, so a Join built on it would START a
+  // second call instead. Offered only to someone not already on a call.
+  const inACall = !!activeSession?.session?.phase
+    && activeSession.session.phase !== 'idle'
+    && activeSession.session.phase !== 'ended';
+  const joinCallFromCard = useCallback(
+    (callId: string) => {
+      if (!hangout || callTargets.length === 0) return;
+      const record = chat.messages.find(
+        (m) => (m.metadata as { kind?: string; callId?: string } | undefined)?.kind === 'call'
+          && (m.metadata as { callId?: string }).callId === callId,
+      );
+      const lobbyName = (record?.metadata as { lobbyName?: string } | undefined)?.lobbyName;
+      if (!lobbyName) return;
+      hangout.openHangout(
+        lobbyName,
+        callTargets.map((t) => t.userId),
+        callTargets.map((t) => t.displayName),
+        false,
+        true,
+      );
+    },
+    [hangout, callTargets, chat.messages],
+  );
+
   // Who is around right now, for the rail's tile grid. Presence is the
   // source, and a call in progress is the one thing worth saying beyond
   // "online" — it is the difference between someone you can message and
@@ -2290,7 +2318,14 @@ function MessagesPageBody() {
       })),
     [chat.messages, localMessages],
   );
-  const agentRunStatus = useAgentRunStatus(agentRuns, identity.idToken);
+  // A retried run is tracked under the card's original run id — see useAgentRunRetry.
+  const [runAliases, setRunAliases] = useState<Record<string, string>>({});
+  const trackedRuns = useMemo(
+    () => [...agentRuns, ...agentRuns.flatMap((run) => (runAliases[run.runId] ? [{ ...run, runId: runAliases[run.runId] }] : []))],
+    [agentRuns, runAliases],
+  );
+  const agentRunStatusRaw = useAgentRunStatus(trackedRuns, identity.idToken);
+  const agentRunStatus = useCallback((runId: string) => agentRunStatusRaw(runAliases[runId] ?? runId), [agentRunStatusRaw, runAliases]);
 
   // Recording cards: the live stage / thumbnail / expiry from the API, and
   // the people named from the same directory the rail uses.
@@ -2350,6 +2385,9 @@ function MessagesPageBody() {
     void approveRun(identity.idToken, { runId, stepId, decision })
       .catch((err: unknown) => toast(err instanceof Error ? err.message : `Could not ${decision} the edit`, { type: 'error' }));
   }, [agentRunStatus, identity.idToken, toast]);
+  // Retry on a failed card: a new run from the failed step, followed by the same card.
+  const retryRun = useAgentRunRetry(agentRuns, identity.idToken, agentRunStatus, runAliases, setRunAliases,
+    (message, type) => toast(message, { type }));
   // Accept / Reject on a card whose run SUGGESTED its edit rather than
   // applying it. When the run's document is open in the side panel beside this
   // conversation, the marks are resolved right there and the verdict is only
@@ -3848,6 +3886,7 @@ function MessagesPageBody() {
                     agentRunStatus={agentRunStatus}
                     onDecideRun={decideRun}
                     onReviewRun={reviewRunDecision}
+                    onRetryRun={retryRun}
                     onOpenResult={openRunResult}
                     // Beside the chat, not away from it: the condensed run
                     // opens in the side pane; the full page is its footer's
@@ -3937,6 +3976,7 @@ function MessagesPageBody() {
                     highlightedMessageId={highlighted}
                     documentEditors={documentEditors}
                     callParticipants={callParticipants}
+                    onJoinCall={hangout && !inACall ? joinCallFromCard : undefined}
                     onOpenRecording={openRecording}
                     onCopyLink={copyMessageLink}
                     onCopyRecordingLink={copyRecordingLink}

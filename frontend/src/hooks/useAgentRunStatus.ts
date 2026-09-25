@@ -160,6 +160,58 @@ export async function reviewRun(idToken: string, input: ReviewPipelineRunInput):
   return (await res.json()) as ReviewPipelineRunResponse;
 }
 
+/**
+ * Start a failed run again from the step that failed. platform-api's retry is
+ * "retry from node": it starts a NEW run of the same pipeline with the same
+ * trigger payload, skipping the steps before `nodeId`. Resolves with the new
+ * run's id; rejects with the server's reason (a refused run cannot be retried).
+ */
+export async function retryRunFromStep(idToken: string, input: { pipelineId: string; runId: string; nodeId: string }): Promise<{ newRunId: string }> {
+  const res = await fetch(
+    `${PLATFORM_API_URL}/api/pipelines/${encodeURIComponent(input.pipelineId)}/runs/${encodeURIComponent(input.runId)}/retry/${encodeURIComponent(input.nodeId)}`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` }, body: '{}' },
+  );
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+    throw Object.assign(new Error(err.error || err.message || `Could not retry the run (${res.status})`), { status: res.status });
+  }
+  return (await res.json()) as { newRunId: string };
+}
+
+/**
+ * The card's Retry. A retried run is a new run, but the card in the thread is
+ * the ORIGINAL message and carries the original run id — so the page tracks
+ * the new run under the old id: `aliases` maps a card's run id to the run it
+ * now follows, the page adds the aliased refs to the list it subscribes to,
+ * and reads the card's status through the alias. Nothing is posted to the
+ * conversation; the same card moves from "Failed" back to "Processing".
+ *
+ * The step to retry from is the one the card's status says failed (the step
+ * list realtime-modules builds); with no failed step known, the run is
+ * started again from its first step.
+ */
+export function useAgentRunRetry(
+  runs: readonly AgentRunRef[],
+  idToken: string | null,
+  statusFor: (runId: string) => AgentRunStatus | undefined,
+  aliases: Record<string, string>,
+  setAliases: (update: (prev: Record<string, string>) => Record<string, string>) => void,
+  notify: (message: string, type: 'error' | 'info') => void,
+): (runId: string) => void {
+  return useCallback((runId: string) => {
+    if (!idToken) { notify('Not signed in.', 'error'); return; }
+    const run = runs.find((r) => r.runId === runId);
+    if (!run) { notify('Could not find the run to retry.', 'error'); return; }
+    const steps = statusFor(runId)?.details?.steps ?? [];
+    const nodeId = steps.find((s) => s.status === 'failed')?.id ?? steps[0]?.id;
+    if (!nodeId) { notify('Could not tell which step to retry — open the run.', 'error'); return; }
+    notify('Retrying…', 'info');
+    void retryRunFromStep(idToken, { pipelineId: run.pipelineId, runId: aliases[runId] ?? runId, nodeId })
+      .then(({ newRunId }) => setAliases((prev) => ({ ...prev, [runId]: newRunId })))
+      .catch((err: unknown) => notify(err instanceof Error ? err.message : 'Could not retry the run', 'error'));
+  }, [aliases, idToken, notify, runs, setAliases, statusFor]);
+}
+
 export function useAgentRunStatus(runs: readonly AgentRunRef[], idToken: string | null): (runId: string) => AgentRunStatus | undefined {
   const socket = useWebSocketContextOptional();
   // `null`, not `undefined`, when the app has no socket: undefined would make

@@ -29,7 +29,12 @@ interface DevEditorBridge {
 
 declare global {
   interface Window {
-    __pipelineEditor?: DevEditorBridge;
+    // `unknown`, not `DevEditorBridge`: @connorhoehn/ui-components (2.396.1+,
+    // whose bundled types carry the same augmentation from its own copy of
+    // this bridge) declares it `unknown`, and two declarations of one global
+    // property must agree or `tsc -b` refuses both. The assignment below
+    // still checks the shape.
+    __pipelineEditor?: unknown;
   }
 }
 
@@ -105,7 +110,7 @@ export function useDevEditorBridge({
       },
     };
 
-    window.__pipelineEditor = bridge;
+    window.__pipelineEditor = bridge satisfies DevEditorBridge;
     return () => {
       if (window.__pipelineEditor === bridge) {
         delete window.__pipelineEditor;
