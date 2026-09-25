@@ -947,7 +947,12 @@ export function revisionSelectionOf(
     .map((edge) => edge.toId))];
   if (decks.length !== 1) return null;
   const savedAt = Date.parse(change.startedAt ?? change.updatedAt);
-  const revision = (details ?? []).find((detail) => detail.nodeId === decks[0])?.artifact?.revisions
-    .find((candidate) => Date.parse(candidate.createdAt) === savedAt);
+  const revisions = (details ?? []).find((detail) => detail.nodeId === decks[0])?.artifact?.revisions ?? [];
+  // The revision saved by this change; otherwise — an edit of the deck's text,
+  // which saves no revision of its own (NFR #229) — the newest revision saved
+  // at or before it, which is the one that edit was made on.
+  const revision = revisions.find((candidate) => Date.parse(candidate.createdAt) === savedAt)
+    ?? revisions.filter((candidate) => Date.parse(candidate.createdAt) <= savedAt)
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))[0];
   return revision ? { kind: 'node', id: decks[0], revisionId: revision.id } : null;
 }

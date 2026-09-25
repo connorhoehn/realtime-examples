@@ -336,7 +336,7 @@ async function revise(documentId, instruction) {
 
 /** "Model unavailable: <reason>" anywhere in an error → the reason (NFR #225). */
 function modelUnavailable(text) {
-  const m = /Model unavailable[:—-]\s*(.+?)(?:\. Nothing was changed\.|$)/s.exec(String(text ?? ''));
+  const m = /Model unavailable\s*[:—–-]\s*(.+?)(?:\. Nothing was changed\.|$)/s.exec(String(text ?? ''));
   return m ? m[1].trim() : null;
 }
 

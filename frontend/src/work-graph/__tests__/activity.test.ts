@@ -794,6 +794,14 @@ describe('revisionSelectionOf', () => {
     expect(revisionSelectionOf({ kind: 'node', id: 'deck-v1' }, nodesById, edges, details)).toEqual({ kind: 'node', id: 'deck', revisionId: 'v1' });
     expect(revisionSelectionOf({ kind: 'node', id: 'deck-v2' }, nodesById, edges, details)).toEqual({ kind: 'node', id: 'deck', revisionId: 'v2' });
   });
+  it('opens an edit of the deck text at the revision it was made on (NFR #229)', () => {
+    const edit = node({ id: 'deck-edit', kind: 'change', title: 'Document change', startedAt: '2026-09-24T22:31:48.564Z' });
+    const early = node({ id: 'deck-early', kind: 'change', title: 'Document change', startedAt: '2026-09-24T22:00:00.000Z' });
+    const withEdit = { ...nodesById, 'deck-edit': edit, 'deck-early': early };
+    const editEdges = [...edges, edge({ id: 'e3', fromId: 'deck-edit', toId: 'deck', relation: 'edited' }), edge({ id: 'e4', fromId: 'deck-early', toId: 'deck', relation: 'edited' })];
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-edit' }, withEdit, editEdges, details)).toEqual({ kind: 'node', id: 'deck', revisionId: 'v2' });
+    expect(revisionSelectionOf({ kind: 'node', id: 'deck-early' }, withEdit, editEdges, details)).toBeNull();
+  });
   it('leaves anything else alone', () => {
     expect(revisionSelectionOf({ kind: 'node', id: 'deck' }, nodesById, edges, details)).toBeNull();
     expect(revisionSelectionOf({ kind: 'node', id: 'deck-v1' }, nodesById, [], details)).toBeNull();
