@@ -24,6 +24,7 @@ import {
 import { useFullBleedRoute } from '../components/AppLayout';
 import { useAuthedMediaSrc } from '../hooks/useAuthedAttachmentSrc';
 import { usePhotoEdit } from '../hooks/usePhotoEdit';
+import { PhotoAssistantComposerDock } from '../components/media/PhotoAssistantComposerDock';
 import { usePhotoSet } from '../hooks/usePhotoSet';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
@@ -140,6 +141,7 @@ export function MediaPhotoEditorPage() {
           />
         )
       }
+      composer={<PhotoAssistantComposerDock edit={edit} onOpenRun={(runId) => navigate(`/pipelines/photo-adjust/runs/${encodeURIComponent(runId)}`)} />}
       filmstrip={
         <PhotoFilmstrip
           currentId={mediaId ?? null}
