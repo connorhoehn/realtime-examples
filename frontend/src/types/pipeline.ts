@@ -687,13 +687,26 @@ export interface ImageAdjustBwNodeData {
   contrast?: number;
 }
 
-/** A single composable image adjustment layer. */
-export type AdjustLayer =
+/**
+ * A single composable image adjustment layer. The first five are the
+ * original filter kinds (value = multiplier, 1 = none); the rest are the
+ * media photo editor's (docs/design/media-photo-editor/PLAN.md §2), rendered
+ * per-pixel with the editor preview's math. `maskId` (resolved through the
+ * node's `masks`) or `maskImageId` confines a layer to a mask.
+ */
+export type AdjustLayer = (
   | { kind: 'brightness'; value: number }
   | { kind: 'contrast'; value: number }
   | { kind: 'saturation'; value: number }
   | { kind: 'hue'; degrees: number }
-  | { kind: 'blur'; radiusPx: number };
+  | { kind: 'blur'; radiusPx: number }
+  | { kind: 'exposure'; stops: number }
+  | { kind: 'highlights' | 'shadows' | 'whites' | 'blacks' | 'vibrance' | 'tint' | 'vignette'; amount: number }
+  | { kind: 'temperature'; kelvin: number }
+  | { kind: 'curve'; channel: 'rgb' | 'r' | 'g' | 'b'; points: Array<[number, number]> }
+  | { kind: 'sharpen'; amount: number }
+  | { kind: 'noise-reduction'; amount: number }
+) & { maskId?: string; maskImageId?: string };
 
 /**
  * Layered image adjustment node — applies a composable stack of colour/filter
@@ -705,6 +718,8 @@ export interface ImageAdjustLayerNodeData {
   sourceImagePath?: string;
   /** Ordered list of adjustment operations applied top-to-bottom. */
   layers: AdjustLayer[];
+  /** maskId → imageId of its 8-bit mask, for layers that name a `maskId`. */
+  masks?: Record<string, string>;
 }
 
 /**
