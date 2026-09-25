@@ -7,9 +7,12 @@
 export {
     InMemoryCallStateStore,
     RedisCallStateStore,
+    InMemoryDocumentCallMetaStore,
+    RedisDocumentCallMetaStore,
 } from '@connorhoehn/realtime-modules/call';
 export type {
     ActiveCallStateView,
     CallStateStore,
     CallStateRedis,
+    DocumentCallMetaRedis,
 } from '@connorhoehn/realtime-modules/call';
