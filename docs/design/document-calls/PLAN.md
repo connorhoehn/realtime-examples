@@ -489,6 +489,29 @@ per-mockup list below are fixed.
   both themes; no pipeline or call-notice bubbles over the right column. The Auth migration folder now lists a third
   document, "Auth architecture (la…" (created by another session, not by this seed); the mockups show two.
 
+### Lost join on the main-based build (2026-09-25, after the merge)
+
+`document-call-incoming` › "popover copy, Join call" failed twice in the first spec run after the rebuild (light 1672
+and dark 1280; the other two variants passed). Traces: the light case never loaded a page — all four `goto`s sat on a
+one-minute-old Vite (`domcontentloaded` waits for the module script, and the dep optimizer had just restarted); the
+dark case was a real lost join: Frank's `POST /api/video/sessions/<id>/join` got `ERR_CONNECTION_REFUSED` at
+13:18:12.9Z because the supervised `:13001` forward had exited at 13:18:12.4Z ("lost connection to pod", one stream
+reset) and was re-forwarded at 13:18:13Z (`port-platform-api` log). Platform-api itself never saw the request and
+answered `/health` throughout; the gateway refused nothing. Three reruns of the spec on the same build, alone on the
+document: 16/16, 16/16, then 12/16 while another session's gateway rebuilds swapped the pod three times inside the
+run (`port-gateway` log 13:49–13:54Z: every socket dropped, so a ring never swept to "Didn't answer" and a re-rung
+popover counted "1 person") — no call code was at fault. What the failure exposed, both fixed:
+
+- **The joiner saw nothing.** `accept()` pops the ring, and the dock was gated on `call.joined` or a browser that
+  had been in the call, so a join that failed before it connected left no popover, no dock and no error. Now a join
+  attempt mounts the dock in `connecting` (SPEC §2.5) and a failed one shows "Couldn't join the call — <reason>" with
+  **Try again** (`dockShown`, `callErrorBanner`, `describeCallError` in `documentCallModel.ts`; ui-components 2.397.2
+  `CallDock` `error.title` / `error.retryLabel`). A failed *start* stays in the start drawer's own banner. Spec:
+  "a failed join shows Couldn't join the call; Try again joins" (aborts the first `/join`).
+- **Every invitee's read of the ringing call answered 400.** `GET /api/video/sessions/:id` is keyed by lobby and
+  needs `?lobbyName=`; `useDocumentCall.readPlatformSession` sent none, so the read always fell through to the
+  document listing. realtime-modules 0.97.11 sends the lobby it knows.
+
 ### Closed during the run (for the record)
 
 Ghost calls after the last tab closed; refresh not resuming; stale incoming count; Declined row stuck on "Ringing…";
