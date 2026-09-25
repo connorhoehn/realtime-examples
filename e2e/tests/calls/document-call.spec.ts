@@ -120,8 +120,9 @@ for (const theme of THEMES) {
           await bob.setMic(false);
           await connor.openPanel();
           await expect(connor.personRow(PEOPLE.bob.id)).toContainText('Camera off', { timeout: 15_000 });
-          await expect.poll(() => connor.tileHasFrames(PEOPLE.bob.id), { timeout: 15_000 }).toBe(false);
-          await expect(connor.tile(PEOPLE.bob.id)).toContainText('BM');
+          // Camera off → an avatar tile with his initials (the <video> may keep its
+          // last frame underneath, so decoded frames are not the signal).
+          await expect(connor.tile(PEOPLE.bob.id)).toContainText('BM', { timeout: 15_000 });
           await connor.openPanel();
           await expect(connor.personRow(PEOPLE.bob.id)).toContainText('Camera off');
 

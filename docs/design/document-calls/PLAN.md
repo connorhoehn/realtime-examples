@@ -419,6 +419,30 @@ Three of the failure groups were harness bugs, fixed in `68f515b3` (notification
 button's accessible name is "In a call — show the call panel", mirror is applied above the `<video>`); the rest are
 below.
 
+### Matrix 3 / spec run 4 update (D `720d685f`, 06:30 UTC)
+
+Matrix 3: 26 of 28 scenes reach state (misses: 01 light 1280 — start drawer did not open in 15 s; 06 light 1672 —
+Alice's tile never reached Connor's dock in 30 s; both are the intermittent ring/join class, finding 4). Spec run 4:
+19 passed, 21 failed, 4 skipped. Changes since run 3:
+
+- **Fixed:** refresh mid-call now resumes the dock (4/4, finding 2 closed). 01 presence reads as drawn — Alice
+  Online, Frank Offline, Bob Online, Carol **Away** (idle via a fake clock past the 2-min timer). `+ Custom`
+  background tile present. Bob's camera-off reaches Connor (avatar BM, "Camera off" in People).
+- **05 count (decision):** the popover counts the people actually in the call, never the viewer. The 05/05b scene
+  now has Connor, Frank and Bob in before Alice's shot, so the target is "3 people in the call" with CH FD BM; the
+  mockup's AC avatar is a mockup inconsistency. Live still reads **"1 person in the call"** / "1 in call" (only CH)
+  — product gap pending lane B's roster fix (accepted participants missing from `status`).
+- **Declined is not shown:** after Alice presses Not now, Connor's People row keeps "Ringing…" (2 of 4 runs).
+- **Offline invitee shows "Ringing…":** Carol has no open page and gets the notification entry, but Connor's row for
+  her reads "Ringing…" (4/4); SPEC §4.3 says she is `notified`, not rung.
+- **Toasts block `Done`:** the recording pipeline's chat bubble (`data-testid="chat-bubble"`, "Pipeline (agent)…")
+  intercepts the click on `settings-done` (finding 6 is now a functional block, not only visual).
+- **Copy:** face effects read "Dog Ears" (emoji-prefixed) where the mockup and SPEC §6 say "Dog ears"; the background
+  grid has 7 tiles (None · Blur · Dusk / Ocean · Forest · Slate / + Custom) where the mockup has 6 (no Slate).
+- **Effects on the wire:** the B&W leg did not run in any viewport this pass (the copy check stops first); rerun once
+  the copy matches.
+- **Joiner dock missing** in 4 runs (`acceptIncoming` → no `call-dock` in 25 s) — finding 4.
+
 ### Product findings (not driver races)
 
 1. **Ghost call after the last tab closes.** A browser that closes without `Leave` leaves the platform-api session
