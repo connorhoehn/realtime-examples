@@ -64,6 +64,9 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
           onFollow: call.follow,
           onMuteForMe: (id) => call.setMutedForMe(id, !participants.find((p) => p.userId === id)?.mutedForMe),
           onRingAgain: call.ringAgain,
+          // Your own row's ⋯: your settings, and leaving.
+          onOpenSelfSettings: () => ctx.dispatchSurface({ type: 'settings', tab: 'audio-video' }),
+          onLeave: () => { void call.leave(); },
           ...(call.isHost ? {
             onMute: call.muteParticipant,
             onRemove: call.removeParticipant,
