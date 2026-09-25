@@ -660,6 +660,11 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
   either replica gets call B with 2 people. Step 11: PA call ended +30 s after both tabs closed.
 - **Replica flips (Tilt, all restored with `tilt args --port=11350 --clear`):** 04:01:29Z → 04:04:51Z,
   04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z, 05:08:51Z → 05:11:14Z, 05:33:20Z → 05:35:42Z (2026-09-25).
+- **Lane E two-replica ring run** (flip 09:42:59Z → 2/2 ready 09:43:09Z; cleared 09:44:24Z → 1/1 at 09:44:29Z,
+  2026-09-25): `document-call-resume.spec.ts` "two gateway replicas deliver the ring", 4/4 PASS. **Caveat:** the
+  second pod served 0 connections (`activeConnections: 0`; all 44 invite log lines on the older pod), because the
+  browsers reach the gateway through the single supervised `:18080` port-forward, which pins one pod. So this run
+  did not cross replicas; the cross-replica ring is covered by lane C's per-pod check above (12/12).
 - **Two replicas need peer discovery for ringing.** Without the Redis peer register (no `POD_IP`), each
   process measured zero peers and the router's `isClientLive` declared every other-replica client dead, so
   invites were dropped (`dropped 1 non-OPEN local client`, `planned: 0`) and targets were marked `notified`.

@@ -427,20 +427,21 @@ Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced-41c7315b1974`, Migration br
 | 05b incoming, compact | ✓ | ✓ | ✓ | ✓ |
 | 06 side panel | ✓ | ✓ | ✓ | ✓ |
 
-### Specs (44) — 36 passed, 4 failed, 4 skipped
+### Specs (44) — 44 passed
 
 | Spec | Result |
 |---|---|
 | `document-call.spec.ts` — start drawer, denied mic, full flow (start → ring → join → tiles with frames → mute / camera off → present → follow → leave → End for everyone → "Call ended"; no "Call transcript" written within 60 s) | 12/12 |
 | `document-call-incoming.spec.ts` — popover copy incl. "3 people in the call" CH FD BM, Not now → Declined + 60 s expiry → "Didn't answer" + missed log, busy (Switch), offline invitee ("Offline · notified" + notification) | 16/16 |
 | `document-call-resume.spec.ts` — refresh mid-call resumes the dock | 4/4 |
-| `document-call-resume.spec.ts` — two gateway replicas deliver the ring | skipped ×4 (Tilt at one gateway; lane C's two-replica check covers it) |
+| `document-call-resume.spec.ts` — two gateway replicas deliver the ring (Tilt at 2 replicas, 09:42:59Z–09:44:24Z) | 4/4 — see caveat |
 | `document-call-settings.spec.ts` — audio & video tab | 4/4 |
-| `document-call-settings.spec.ts` — effects reach the wire, Cancel reverts | **0/4 — the one known open bug** |
+| `document-call-settings.spec.ts` — effects reach the wire (B&W gray at the peer, None restores colour), Cancel reverts | 4/4 (after LVS `c0237d4` + D's single camera owner) |
 
-**Known open bug: effects `None` does not restore the wire.** Apply B&W now reaches Alice (3 of 4 runs: her tile of
-Connor turns gray), but None + Apply leaves it gray (channel spread 0 for 20 s); in the fourth run B&W itself did not
-arrive (spread 118.7). Waiting on the LVS publish fix from another session.
+**Two-replica caveat.** The spec passed with two ready gateway pods, but every browser socket landed on one pod: the
+browsers reach the gateway through the single supervised `:18080` port-forward, which pins a pod (the new pod reported
+`activeConnections: 0`). So this run did not cross replicas. Cross-replica ringing is proven by lane C's per-pod check
+(NFR §15, 12/12 on two replicas). A crossing browser run needs a forward per pod or a Service-level ingress.
 
 ### Per mockup (both themes; 1280 compared for layout and copy)
 
