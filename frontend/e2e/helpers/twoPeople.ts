@@ -61,6 +61,9 @@
 // does nothing at all and every spec here fails at the first `connected-indicator`.
 
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const PLATFORM_API = process.env.PLATFORM_API_URL ?? 'http://localhost:13001';
 export const VIDEO_ENDPOINT = process.env.VIDEO_ENDPOINT ?? 'http://localhost:3901';
@@ -106,6 +109,30 @@ export function subjectFor(persona: Persona, nonce: string): string {
 }
 
 /**
+ * The organization claim the browser's dev identity carries.
+ *
+ * `mintDevIdentitySub` reads `import.meta.env.VITE_DEV_ORGANIZATION_ID` and
+ * falls back to `dev-org`. This process is not Vite, so the same value is
+ * taken from the environment, then from `frontend/.env.local` (which is where
+ * Vite would have read it), then the same fallback.
+ */
+function devOrganizationId(): string {
+  const fromEnv = process.env.VITE_DEV_ORGANIZATION_ID;
+  if (fromEnv) return fromEnv;
+  try {
+    const envLocal = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '.env.local'),
+      'utf8',
+    );
+    const m = /^\s*VITE_DEV_ORGANIZATION_ID\s*=\s*"?([^"\n#]+)"?/m.exec(envLocal);
+    if (m?.[1]?.trim()) return m[1].trim();
+  } catch {
+    // no .env.local — Vite would fall back too
+  }
+  return 'dev-org';
+}
+
+/**
  * A dev bearer for that subject, byte-identical to the one the browser tab
  * will carry.
  *
@@ -113,6 +140,14 @@ export function subjectFor(persona: Persona, nonce: string): string {
  * unpadded base64 payload, the literal signature "dev". The gateway and
  * platform-api both run with dev auth in this stack and read the claims
  * without verifying, which is what makes REST setup from the test possible.
+ *
+ * `org_id` is load-bearing. platform-api scopes rooms, lobbies and recordings
+ * by the token's organization claim; a token without one is placed in a
+ * different org from the browser tab, so a room this token creates over REST
+ * is one the tab cannot find — `POST /api/rooms/:slug/join` answers 404 and
+ * no call ever opens. That is not an access bug; it is exactly what a
+ * stranger from another org should see. The claim was added to the browser's
+ * token in 3a57945f (2026-09-19) after this helper was written.
  */
 export function devToken(persona: Persona, nonce: string): string {
   const [first, last] = PERSONAS[persona].split(' ');
@@ -122,6 +157,7 @@ export function devToken(persona: Persona, nonce: string): string {
       email: `${first.toLowerCase()}.${last.toLowerCase()}@local.dev`,
       given_name: first,
       family_name: last,
+      org_id: devOrganizationId(),
       exp: 9999999999,
     }),
   )

@@ -176,7 +176,7 @@ test.describe('the rail’s LIVE badge, across a whole broadcast', () => {
     await bob.page.getByTestId('dm-thread-call').click();
 
     await expect(
-      bob.page.getByTestId('hangup-button'),
+      bob.page.getByTestId('media-controls-leave'),
       `the call overlay never came up, or came up and vanished — which in headless is almost ` +
         `always a call that asked for VIDEO. This room was created audioOnly.`,
     ).toBeVisible({ timeout: 60_000 });
@@ -209,7 +209,7 @@ test.describe('the rail’s LIVE badge, across a whole broadcast', () => {
   // page load cannot produce.
   test('leaving and returning to the rail mid-broadcast still shows the badge', async () => {
     await hank.page.getByTestId('topnav-link-/documents').click();
-    await expect(hank.page).toHaveURL(/\/documents$/, { timeout: 30_000 });
+    await expect(hank.page).toHaveURL(/\/documents(\?[^/]*)?$/, { timeout: 30_000 });
     await expect(
       railRow(hank, channel),
       `the conversation rail is still mounted on the documents page, so it was never actually ` +
@@ -236,7 +236,7 @@ test.describe('the rail’s LIVE badge, across a whole broadcast', () => {
   // into an empty room, and once one badge is stale none of them can be
   // trusted.
   test('when Bob hangs up, the badge clears', async () => {
-    await bob.page.getByTestId('hangup-button').click();
+    await bob.page.getByTestId('media-controls-leave').click();
 
     await expect(
       railRow(hank, channel).getByTestId('conversation-live'),

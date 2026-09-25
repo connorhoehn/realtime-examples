@@ -177,7 +177,7 @@ test.describe('the audience path: broadcast, badge, watch, end', () => {
     // what the SFU check below is for — but it separates "the button did
     // nothing" from "the negotiation failed".
     await expect(
-      bob.page.getByTestId('hangup-button'),
+      bob.page.getByTestId('media-controls-leave'),
       `the call overlay never came up. If it appeared and then vanished, the session went to ` +
         `'failed' — which in headless is almost always a call that asked for VIDEO. This room was ` +
         `created audioOnly; check that room.settings.audioOnly survived the create.`,
@@ -317,7 +317,7 @@ test.describe('the audience path: broadcast, badge, watch, end', () => {
   // breaking presents the same way, so the timeout is generous and the phase
   // is asserted before the words.
   test('when Bob hangs up, the viewer says the broadcast has ended', async () => {
-    await bob.page.getByTestId('hangup-button').click();
+    await bob.page.getByTestId('media-controls-leave').click();
 
     const stage = hank.page.getByTestId('stream-stage');
     await expect

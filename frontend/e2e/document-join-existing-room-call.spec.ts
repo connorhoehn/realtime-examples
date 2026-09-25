@@ -140,7 +140,7 @@ test.describe('joining a room call from a document', () => {
     await bob.page.getByTestId('dm-thread-call').click();
 
     await expect(
-      bob.page.getByTestId('hangup-button'),
+      bob.page.getByTestId('media-controls-leave'),
       `Bob's call overlay never came up. If it appeared and vanished, the session went to ` +
         `'failed' — in headless that is almost always a call that asked for VIDEO. Check that ` +
         `room.settings.audioOnly survived the create.`,
@@ -182,7 +182,7 @@ test.describe('joining a room call from a document', () => {
     ).toBeVisible({ timeout: 60_000 });
     await expect(overlay).toHaveAttribute('data-lobby-name', channel);
 
-    await hank.page.getByTestId('hangup-button').click();
+    await hank.page.getByTestId('media-controls-leave').click();
     await expect(
       overlay,
       `the call widget did not close on hang-up, so Hank is still ON the call and the header ` +
@@ -198,15 +198,18 @@ test.describe('joining a room call from a document', () => {
   // vanish with it, taking the affordance under test with it.
   test('the document header offers "Join <room>", not "Call"', async () => {
     await hank.page.getByTestId('topnav-link-/documents').click();
-    await expect(hank.page).toHaveURL(/\/documents$/, { timeout: 30_000 });
+    await expect(hank.page).toHaveURL(/\/documents(\?[^/]*)?$/, { timeout: 30_000 });
 
-    await hank.page.getByTestId('new-document-btn').click();
+    // The list page's "New" is a menu (Page / Presentation / Diagram) that
+    // opens NewDocumentModal with the shape preselected. Scoped to the list
+    // page: the explorer rail carries a second `new-document-btn`.
+    await hank.page.getByTestId('document-list-page').getByTestId('new-document-btn').click();
+    await hank.page.getByTestId('new-document-menu').getByRole('menuitem', { name: /^Page/ }).click();
     await expect(hank.page.getByTestId('doc-shape-page')).toBeVisible({ timeout: 20_000 });
-    await hank.page.getByTestId('doc-shape-page').click();
     await hank.page.getByTestId('new-doc-title').fill(DOC_TITLE);
     await hank.page.getByTestId('new-doc-submit').click();
 
-    await expect(hank.page).toHaveURL(/\/documents\/[^/]+$/, { timeout: 30_000 });
+    await expect(hank.page).toHaveURL(/\/documents\/[^/?]+(\?[^/]*)?$/, { timeout: 30_000 });
     await expect(hank.page.getByTestId('document-editor-page')).toBeVisible({ timeout: 30_000 });
     documentId = new URL(hank.page.url()).pathname.split('/').pop() ?? '';
     expect(documentId, 'could not read the document id off the URL').toBeTruthy();
