@@ -2331,11 +2331,32 @@ function MessagesPageBody() {
   // the people named from the same directory the rail uses.
   // A soft delete strips the metadata that carried the author's name, so a
   // deleted row would fall back to a client id. The directory still knows.
+  // A call card says "live" because the gateway wrote that when the call was
+  // answered and patches it to "ended" when the call ends. A gateway that
+  // restarted mid-call never gets to patch it, and the stored card would
+  // advertise a call, with a Join, forever. The live-lobby list is the other
+  // witness: once platform-api has answered and the card's conversation is
+  // not live anywhere (not on arrival, not per the gateway's in-call
+  // broadcasts, not our own session), a card that has been "live" for over
+  // a minute is stale and reads as ended. The minute keeps a call that
+  // started seconds ago — before the next poll — from flickering.
+  const stale = useCallback((m: typeof chat.messages[number]): boolean => {
+    const meta = m.metadata as { kind?: unknown; live?: unknown; lobbyName?: unknown; startedAt?: unknown } | undefined;
+    if (meta?.kind !== 'call' || meta.live !== true || !liveOnArrival.ready) return false;
+    const channel = channelForLobby(typeof meta.lobbyName === 'string' ? meta.lobbyName : null);
+    if (!channel || liveChannels.has(channel)) return false;
+    const startedAt = typeof meta.startedAt === 'string' ? Date.parse(meta.startedAt) : NaN;
+    return !Number.isFinite(startedAt) || Date.now() - startedAt > 60_000;
+  }, [liveOnArrival.ready, liveChannels]);
   const threadMessages = useMemo(
-    () => chat.messages.map((m) => ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId
-      ? { ...m, displayName: peopleById.get(m.userId)?.displayName ?? (m.userId === identity.userId ? identity.displayName : m.userId) }
-      : m)),
-    [chat.messages, peopleById, identity.userId, identity.displayName],
+    () => chat.messages.map((m) => {
+      if ((m.deletedAt || (m.metadata as { deleted?: unknown } | undefined)?.deleted === true) && !m.displayName && m.userId) {
+        return { ...m, displayName: peopleById.get(m.userId)?.displayName ?? (m.userId === identity.userId ? identity.displayName : m.userId) };
+      }
+      if (stale(m)) return { ...m, metadata: { ...m.metadata, live: false } };
+      return m;
+    }),
+    [chat.messages, peopleById, identity.userId, identity.displayName, stale],
   );
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
 

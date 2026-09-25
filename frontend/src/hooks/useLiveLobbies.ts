@@ -40,14 +40,23 @@ import { channelForLobby } from '@connorhoehn/realtime-modules/call';
  */
 const POLL_MS = 20_000;
 
-const EMPTY: ReadonlySet<string> = new Set();
+/**
+ * The set carries whether platform-api has answered at least once. Until it
+ * has, "not in the set" means "not asked yet", not "no call there" — and a
+ * reader deciding that a live card is stale must be able to tell the two
+ * apart. (A test that mocks this hook with a plain Set reads as never
+ * ready, which disables that judgement rather than making it wrongly.)
+ */
+export type LiveChannels = ReadonlySet<string> & { readonly ready?: boolean };
 
-export function useLiveLobbies(idToken: string | null): ReadonlySet<string> {
-  const [channels, setChannels] = useState<ReadonlySet<string>>(EMPTY);
+const EMPTY: LiveChannels = new Set();
+
+export function useLiveLobbies(idToken: string | null): LiveChannels {
+  const [channels, setChannels] = useState<LiveChannels>(EMPTY);
   // A new Set on every poll would give `items` a new identity every 20s even
   // when nothing changed, re-rendering the whole conversation list for no
   // reason. Compare contents and keep the old one.
-  const currentRef = useRef<ReadonlySet<string>>(EMPTY);
+  const currentRef = useRef<LiveChannels>(EMPTY);
 
   useEffect(() => {
     if (!idToken) {
@@ -71,9 +80,10 @@ export function useLiveLobbies(idToken: string | null): ReadonlySet<string> {
           if (channel) next.add(channel);
         }
         const prev = currentRef.current;
-        if (prev.size === next.size && [...next].every((c) => prev.has(c))) return;
-        currentRef.current = next;
-        setChannels(next);
+        if (prev.ready && prev.size === next.size && [...next].every((c) => prev.has(c))) return;
+        const answered: LiveChannels = Object.assign(next, { ready: true as const });
+        currentRef.current = answered;
+        setChannels(answered);
       } catch {
         // Offline, or the service is down. The previous answer stands rather
         // than every badge blinking off — a stale badge for one poll is a
