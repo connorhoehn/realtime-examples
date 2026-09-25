@@ -65,6 +65,8 @@ export interface DocumentCallContextValue {
   dismissDock: () => void;
   /** People on the call: the in-call roster when joined, else the live gateway roster. */
   othersCount: number;
+  /** userId → order first seen in the call (join order). */
+  joinSeq: ReadonlyMap<string, number>;
   /** True while this browser is in a document call. */
   inDocumentCall: boolean;
   /** The head's action for the route's document. */

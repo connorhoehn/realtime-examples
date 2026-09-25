@@ -17,6 +17,9 @@ import {
   incomingCopy,
   isDocumentCallInvite,
   isDocumentCallLobby,
+  mockupBackgrounds,
+  mockupFaceSprites,
+  sentenceCase,
   readResume,
   RESUME_WINDOW_MS,
   lostCallMessage,
@@ -194,7 +197,7 @@ describe('people', () => {
     expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'brief', presenting: null })).toEqual({ label: 'Present this document', next: 'brief' });
   });
 
-  it('orders people rows you, host, in call, invitees, left', () => {
+  it('orders people rows host, in call, invitees, left', () => {
     const rows = callPeople([
       person({ userId: 'carol', state: 'ringing' }),
       person({ userId: 'dan', state: 'left' }),
@@ -202,13 +205,17 @@ describe('people', () => {
       person({ userId: 'alice', isHost: true }),
       { ...person({ userId: 'connor' }), isSelf: true },
     ]);
-    expect(rows.map((r) => r.userId)).toEqual(['connor', 'alice', 'frank', 'carol', 'dan']);
-    expect(rows[0]!.isLocal).toBe(true);
+    expect(rows.map((r) => r.userId)).toEqual(['alice', 'frank', 'connor', 'carol', 'dan']);
+    expect(rows.find((r) => r.userId === 'connor')!.isLocal).toBe(true);
   });
 
-  it('orders tiles self first and drops people not on the call', () => {
+  it('orders tiles host first, then join order, and drops people not on the call', () => {
     const list = [person({ userId: 'alice' }), person({ userId: 'carol', state: 'ringing' }), person({ userId: 'connor' }), person({ userId: 'bob', state: 'reconnecting' })];
-    expect(tileOrder(list, 'connor').map((p) => p.userId)).toEqual(['connor', 'alice', 'bob']);
+    expect(tileOrder(list, 'connor').map((p) => p.userId)).toEqual(['alice', 'connor', 'bob']);
+    const hosted = [person({ userId: 'bob' }), person({ userId: 'frank' }), person({ userId: 'connor', isHost: true }), person({ userId: 'alice' })];
+    const seq = new Map([['connor', 0], ['alice', 1], ['frank', 2], ['bob', 3]]);
+    expect(tileOrder(hosted, 'connor', seq).map((p) => p.userId)).toEqual(['connor', 'alice', 'frank', 'bob']);
+    expect(callPeople(hosted, seq).map((p) => p.userId)).toEqual(['connor', 'alice', 'frank', 'bob']);
     expect(tileName({ userId: 'connor', displayName: 'Connor Hoehn' }, 'connor')).toBe('You');
   });
 
@@ -296,5 +303,16 @@ describe('resume after reload', () => {
     expect(isDocumentCallLobby('3a6e5bd5-feff-46ad-9ced-41c7315b1974')).toBe(true);
     expect(isDocumentCallLobby('room:design')).toBe(false);
     expect(isDocumentCallLobby('global-hangout')).toBe(false);
+  });
+});
+
+describe('effects catalogue (mockup 04)', () => {
+  it('drops Slate and keeps the rest in order', () => {
+    expect(mockupBackgrounds([{ id: 'none' }, { id: 'blur' }, { id: 'slate' }, { id: 'dusk' }]).map((b) => b.id)).toEqual(['none', 'blur', 'dusk']);
+  });
+  it('puts Sunglasses then Dog ears first, sentence case', () => {
+    const out = mockupFaceSprites([{ id: 'dog-ears', label: '🐶 Dog Ears' }, { id: 'sunglasses', label: '🕶️ Sunglasses' }, { id: 'party-hat', label: '🎉 Party' }]);
+    expect(out.map((f) => f.label)).toEqual(['🕶️ Sunglasses', '🐶 Dog ears', '🎉 Party']);
+    expect(sentenceCase('Blur Background')).toBe('Blur background');
   });
 });

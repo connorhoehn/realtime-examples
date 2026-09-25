@@ -255,6 +255,17 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     return false;
   }, [inDocumentCall, routeDocumentId, inOtherCall, documentCallLive]);
 
+  // Join order (RM carries no join time): the order people are first seen in
+  // the call, kept for the call's life. Tiles and People go host first, then this.
+  const joinSeqRef = useRef<{ callId: string | null; seq: Map<string, number> }>({ callId: null, seq: new Map() });
+  const seqCallId = call.call?.callId ?? null;
+  if (joinSeqRef.current.callId !== seqCallId) joinSeqRef.current = { callId: seqCallId, seq: new Map() };
+  for (const p of call.participants) {
+    const seq = joinSeqRef.current.seq;
+    if ((p.state === 'in-call' || p.state === 'reconnecting') && !seq.has(p.userId)) seq.set(p.userId, seq.size);
+  }
+  const joinSeq = joinSeqRef.current.seq;
+
   // Pop-out (dock ⤢, panel ⤢): hand the media to the global overlay on the
   // same lobby, and release this browser's dock session so there is one
   // publisher. The call's signalling stays here. Closing the overlay brings
@@ -315,6 +326,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     dismissDock,
     inDocumentCall,
     othersCount,
+    joinSeq,
     header,
     toolbarLabel,
     surface,
@@ -323,7 +335,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, othersCount, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, othersCount, joinSeq, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   const desiredMedia = useMemo(() => ({ audioOn: call.self.audioOn, cameraOn: call.self.cameraOn }), [call.self.audioOn, call.self.cameraOn]);

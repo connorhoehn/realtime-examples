@@ -10,7 +10,8 @@
 //   - Captions: `CallCaptionsSettings`.
 // `Done` returns to whatever was open before (the controller's reducer).
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { mockupBackgrounds, mockupFaceSprites } from './documentCallModel';
 import { CallCaptionsSettings, CallSettingsDrawer } from '@connorhoehn/ui-components/video';
 import {
   WrappedAudioVideoSettingsForm,
@@ -31,6 +32,11 @@ export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps
   const effects = useMediaEffectsContextOptional();
   const [tab, setTab] = useState(initialTab);
   const [captionsOn, setCaptionsOn] = useState(false);
+  // Mockup 04's catalogue: no Slate background; "Sunglasses · Dog ears" first, sentence case.
+  const effectsView = useMemo(
+    () => (effects ? { ...effects, backgrounds: mockupBackgrounds(effects.backgrounds), faceSprites: mockupFaceSprites(effects.faceSprites) } : null),
+    [effects],
+  );
   if (!ctx) return null;
   const cameraOn = ctx.inDocumentCall ? ctx.call.self.cameraOn : true;
 
@@ -51,7 +57,7 @@ export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps
       effects={effects ? (
         <WrappedMediaEffectsPreviewPanel
           open={tab === 'effects'}
-          controller={effects}
+          controller={effectsView ?? effects}
           onClose={onDone}
           variant="surface"
           showFooter={false}

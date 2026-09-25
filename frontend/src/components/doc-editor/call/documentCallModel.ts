@@ -289,12 +289,14 @@ export interface CallPersonModel {
  * The side panel's people rows: you first, then the host, then everyone in
  * the call, then invitees (ringing, missed, declined) and people who left.
  */
-export function callPeople(participants: readonly (CallParticipantLike & { isSelf?: boolean })[]): CallPersonModel[] {
+export function callPeople(participants: readonly (CallParticipantLike & { isSelf?: boolean })[], joinSeq?: ReadonlyMap<string, number>): CallPersonModel[] {
+  // Host first, then people in the call in join order, then invitees, then leavers (mockup 06).
   const rank = (p: CallParticipantLike & { isSelf?: boolean }) =>
-    p.isSelf ? 0 : p.isHost ? 1 : p.state === 'in-call' || p.state === 'reconnecting' ? 2 : p.state === 'left' ? 4 : 3;
+    p.isHost ? 0 : p.state === 'in-call' || p.state === 'reconnecting' ? 1 : p.state === 'left' ? 3 : 2;
+  const seq = (id: string) => joinSeq?.get(id) ?? Number.MAX_SAFE_INTEGER;
   return participants
     .map((p, i) => ({ p, i }))
-    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
+    .sort((a, b) => rank(a.p) - rank(b.p) || seq(a.p.userId) - seq(b.p.userId) || a.i - b.i)
     .map(({ p }) => ({
       userId: p.userId,
       name: p.displayName,
@@ -310,11 +312,22 @@ export function callPeople(participants: readonly (CallParticipantLike & { isSel
     }));
 }
 
-/** Tiles: you first, then everyone in the call in roster order. Invitees and leavers have no tile. */
-export function tileOrder<T extends CallParticipantLike>(participants: readonly T[], selfUserId: string): T[] {
+/**
+ * Tiles: the host first, then everyone in the call in the order they joined
+ * (`joinSeq`, first seen in the call; unknown sorts last in roster order).
+ * Invitees and leavers have no tile. Mockup 02 (the host's view): You, Alice, Frank, Bob.
+ */
+export function tileOrder<T extends CallParticipantLike>(participants: readonly T[], _selfUserId: string, joinSeq?: ReadonlyMap<string, number>): T[] {
   const onCall = participants.filter((p) => p.state === 'in-call' || p.state === 'reconnecting');
-  const self = onCall.filter((p) => p.userId === selfUserId);
-  return [...self, ...onCall.filter((p) => p.userId !== selfUserId)];
+  return byHostThenJoin(onCall, joinSeq);
+}
+
+function byHostThenJoin<T extends CallParticipantLike>(list: readonly T[], joinSeq?: ReadonlyMap<string, number>): T[] {
+  const seq = (id: string) => joinSeq?.get(id) ?? Number.MAX_SAFE_INTEGER;
+  return list
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => Number(b.p.isHost) - Number(a.p.isHost) || seq(a.p.userId) - seq(b.p.userId) || a.i - b.i)
+    .map(({ p }) => p);
 }
 
 /** The tile label: "You" for yourself, the display name otherwise. */
@@ -366,6 +379,31 @@ export function isDocumentCallInvite(msg: unknown): boolean {
   if (m.type !== 'call' || m.action !== 'invite') return false;
   const data = m.data as { kind?: unknown } | null | undefined;
   return !!data && typeof data === 'object' && data.kind === 'document-review';
+}
+
+// ── Effects catalogue as mockup 04 shows it ───────────────────────────────
+
+/** Backgrounds in the mockup: None · Blur · Dusk · Ocean · Forest (+ Custom). RM also ships Slate. */
+const HIDDEN_BACKGROUNDS = new Set(['slate']);
+/** Face effects in the mockup: Sunglasses · Dog ears · More (sentence case). */
+const FACE_ORDER = ['sunglasses', 'dog-ears'];
+
+export function mockupBackgrounds<T extends { id: string }>(list: readonly T[]): T[] {
+  return list.filter((b) => !HIDDEN_BACKGROUNDS.has(b.id));
+}
+
+export function mockupFaceSprites<T extends { id: string; label: string }>(list: readonly T[]): T[] {
+  const rank = (id: string) => { const i = FACE_ORDER.indexOf(id); return i < 0 ? FACE_ORDER.length : i; };
+  return [...list]
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => rank(a.f.id) - rank(b.f.id) || a.i - b.i)
+    .map(({ f }) => ({ ...f, label: sentenceCase(f.label) }));
+}
+
+/** "🐶 Dog Ears" → "🐶 Dog ears": the first word keeps its capital, the rest go lower. */
+export function sentenceCase(label: string): string {
+  let seenWord = false;
+  return label.replace(/[A-Za-z][A-Za-z']*/g, (w) => { if (!seenWord) { seenWord = true; return w; } return w.toLowerCase(); });
 }
 
 // ── Resume after a reload ────────────────────────────────────────────────
