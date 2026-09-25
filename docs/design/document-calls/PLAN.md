@@ -512,12 +512,13 @@ tests/calls/document-call`. Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced
 - **Full-flow spec 4/4** (start drawer 4/4, denied mic 4/4): start → ring → join → tiles with frames → mute / camera off
   → present → follow → leave → End for everyone → "Call ended", and no "Call transcript" appears in the document within
   60 s. P6 (no ended line) did not reproduce.
-- **02 dark 1672:** no ring on the You tile any more; Alice (followed) still has no distinct accent ring; no call notice
-  bubble. 02 light 1672 and light 1280 missed: Frank's / Bob's tile never reached Connor's dock in 30 s. The page shows
+- **02:** no speaking ring on the You tile any more; Alice (followed) now carries the accent ring (light and dark); no
+  call notice bubble. 02 light 1672 and light 1280 missed: Frank's / Bob's tile never reached Connor's dock in 30 s. The page shows
   "Connecting…" with 3 people and Alice's "Ringing…" row still offered — lost joins (P4) are the most frequent
   remaining failure.
 - **04:** 4/4 reach state (catalogue unchanged, correct).
-- **05b:** 4/4, "3 in call" in every shot after the driver waits for the count to arrive.
+- **05b:** 4/4 reach state; 3 read "3 in call", light 1280 still read "2 in call" / "Join · 2" after the driver's 10 s
+  wait for the count — Bob's accept did not reach Alice's roster in time (count lag, not the old stale count).
 - **Effects on the wire, 0/4:** two runs never turned gray at Alice (spread 118.7 after Apply B&W — the swap didn't
   reach the sender), two turned gray but did not return to colour after None + Apply (spread 0 for 20 s). P5 is now
   "applied effects neither arrive reliably nor revert".
