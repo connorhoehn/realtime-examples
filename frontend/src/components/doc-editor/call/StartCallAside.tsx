@@ -62,7 +62,8 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
     return collaboratorIds.map((id) => byId.get(id)).filter((p): p is NonNullable<typeof p> => !!p);
   }, [directory, collaboratorIds]);
   const allRows = useMemo(() => collaboratorRows(ordered.map((p) => {
-    const here = participants.find((x) => x.userId === p.userId);
+    // Awareness carries a per-tab id; the directory the stable person id — match either, or the name.
+    const here = participants.find((x) => x.userId === p.userId || x.displayName === p.displayName);
     const presence: Presence = here ? (here.idle ? 'away' : 'online') : p.online ? 'online' : 'offline';
     return { userId: p.userId, displayName: p.displayName, avatarUrl: p.avatarUrl, color: p.color, presence };
   }), selfUserId), [ordered, participants, selfUserId]);
