@@ -19,13 +19,22 @@ import { inCallCount } from './documentCallModel';
 import StartCallAside from './StartCallAside';
 import CallSettingsAside from './CallSettingsAside';
 import DocumentCallAside from './DocumentCallAside';
+import type { Participant } from '../../../types/document';
 
 export interface DocumentCallAsideHostProps {
   documentId: string;
   documentTitle: string;
+  /** People in this document now (the start drawer's Away). */
+  participants: readonly Participant[];
+  /** Documents the reader can add to a review. */
+  documents: readonly { id: string; title: string }[];
+  /** Who shares the document (owner + editors), or null while unknown. */
+  collaboratorIds: readonly string[] | null;
+  /** `Manage` / `Manage access`: the document's share dialog. */
+  onManageAccess: () => void;
 }
 
-export function DocumentCallAsideHost({ documentId, documentTitle }: DocumentCallAsideHostProps) {
+export function DocumentCallAsideHost({ documentId, documentTitle, participants, documents, collaboratorIds, onManageAccess }: DocumentCallAsideHostProps) {
   const aside = useDocumentAsideOptional();
   const ctx = useDocumentCallOptional();
   const surface = ctx?.surface.surface ?? null;
@@ -43,12 +52,15 @@ export function DocumentCallAsideHost({ documentId, documentTitle }: DocumentCal
       id: CALL_ASIDE_PANEL_ID,
       label: entry.label,
       icon: entry.icon,
+      // The drawers bring their own header and close; the column takes their width.
+      chrome: 'bare',
+      width: surface === 'start' ? 'drawer-wide' : 'drawer',
       ...(entry.badge ? { badge: entry.badge } : {}),
       onOpen: () => dispatch({ type: 'open', surface: inCall ? 'panel' : 'start' }),
     });
     // `entry.icon` is a fresh element each render; label and badge carry its identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [register, wanted, dispatch, entry.label, entry.badge, inCall]);
+  }, [register, wanted, dispatch, entry.label, entry.badge, inCall, surface]);
 
   // A surface asked for opens the column to it; a surface closed folds the
   // column if it was showing the call (and leaves it alone otherwise).
@@ -78,10 +90,10 @@ export function DocumentCallAsideHost({ documentId, documentTitle }: DocumentCal
   if (!ctx || !host || surface === null) return null;
   const close = () => ctx.dispatchSurface({ type: 'close' });
   const content = surface === 'start'
-    ? <StartCallAside documentId={documentId} documentTitle={documentTitle} onClose={close} />
+    ? <StartCallAside documentId={documentId} documentTitle={documentTitle} participants={participants} documents={documents} collaboratorIds={collaboratorIds} onManageAccess={onManageAccess} onClose={close} />
     : surface === 'settings'
       ? <CallSettingsAside initialTab={ctx.surface.settingsTab} onDone={() => ctx.dispatchSurface({ type: 'settings-done' })} />
-      : <DocumentCallAside onClose={close} />;
+      : <DocumentCallAside documents={documents} onManageAccess={onManageAccess} onClose={close} />;
   return createPortal(content, host);
 }
 

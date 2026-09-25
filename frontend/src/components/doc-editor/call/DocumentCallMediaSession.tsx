@@ -77,6 +77,17 @@ function MediaBridge({ onReport }: { onReport: DocumentCallMediaSessionProps['on
     });
   }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack]);
 
+  // An applied effect gives the engine a new output track: publish it (the
+  // same swap the overlay does), so peers see the filter and background.
+  const effects = useMediaEffectsContextOptional();
+  const swapped = useRef<MediaStreamTrack | null>(null);
+  const outputTrack = effects?.outputTrack ?? null;
+  useEffect(() => {
+    if (!lvs.isJoined || !outputTrack || swapped.current === outputTrack) return;
+    swapped.current = outputTrack;
+    void replaceLocalVideoTrack(outputTrack);
+  }, [outputTrack, lvs.isJoined, replaceLocalVideoTrack]);
+
   // Leaving the call unmounts this: release the channel and clear the report.
   useEffect(() => () => { leave(); onReport(null); }, [leave, onReport]);
   return null;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   callIdFromSearch,
+  callPeople,
   callInviteLink,
   callMetaLine,
   callSurfaceReducer,
@@ -165,6 +166,18 @@ describe('people', () => {
     expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'auth', presenting: { userId: 'alice', name: 'Alice' } }).disabledReason).toBe('Alice is presenting');
     expect(presentControl({ selfUserId: 'connor', isHost: true, currentDocumentId: 'auth', presenting: { userId: 'alice', name: 'Alice' } }).disabledReason).toBeUndefined();
     expect(presentControl({ selfUserId: 'frank', isHost: false, currentDocumentId: 'brief', presenting: null })).toEqual({ label: 'Present this document', next: 'brief' });
+  });
+
+  it('orders people rows you, host, in call, invitees, left', () => {
+    const rows = callPeople([
+      person({ userId: 'carol', state: 'ringing' }),
+      person({ userId: 'dan', state: 'left' }),
+      person({ userId: 'frank' }),
+      person({ userId: 'alice', isHost: true }),
+      { ...person({ userId: 'connor' }), isSelf: true },
+    ]);
+    expect(rows.map((r) => r.userId)).toEqual(['connor', 'alice', 'frank', 'carol', 'dan']);
+    expect(rows[0]!.isLocal).toBe(true);
   });
 
   it('orders tiles self first and drops people not on the call', () => {

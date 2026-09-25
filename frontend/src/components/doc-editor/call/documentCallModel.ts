@@ -259,6 +259,45 @@ export function presentControl(input: { selfUserId: string; isHost: boolean; cur
   return { label: 'Present this document', next: input.currentDocumentId };
 }
 
+export interface CallPersonModel {
+  userId: string;
+  name: string;
+  avatarUrl?: string;
+  color?: string;
+  isLocal: boolean;
+  isHost: boolean;
+  state: ParticipantCallState;
+  audioOn: boolean;
+  cameraOn: boolean;
+  screenSharing: boolean;
+  presenting: boolean;
+}
+
+/**
+ * The side panel's people rows: you first, then the host, then everyone in
+ * the call, then invitees (ringing, missed, declined) and people who left.
+ */
+export function callPeople(participants: readonly (CallParticipantLike & { isSelf?: boolean })[]): CallPersonModel[] {
+  const rank = (p: CallParticipantLike & { isSelf?: boolean }) =>
+    p.isSelf ? 0 : p.isHost ? 1 : p.state === 'in-call' || p.state === 'reconnecting' ? 2 : p.state === 'left' ? 4 : 3;
+  return participants
+    .map((p, i) => ({ p, i }))
+    .sort((a, b) => rank(a.p) - rank(b.p) || a.i - b.i)
+    .map(({ p }) => ({
+      userId: p.userId,
+      name: p.displayName,
+      ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}),
+      ...(p.color ? { color: p.color } : {}),
+      isLocal: !!p.isSelf,
+      isHost: p.isHost,
+      state: p.state,
+      audioOn: p.audioOn,
+      cameraOn: p.cameraOn,
+      screenSharing: p.screenSharing,
+      presenting: p.presenting,
+    }));
+}
+
 /** Tiles: you first, then everyone in the call in roster order. Invitees and leavers have no tile. */
 export function tileOrder<T extends CallParticipantLike>(participants: readonly T[], selfUserId: string): T[] {
   const onCall = participants.filter((p) => p.state === 'in-call' || p.state === 'reconnecting');

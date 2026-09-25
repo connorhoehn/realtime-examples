@@ -16,6 +16,13 @@ export interface DocumentAsidePanel {
   label: string;
   icon: ReactNode;
   badge?: number;
+  /**
+   * `bare`: the column draws no tab row for this panel — its content brings
+   * its own header and close (the call drawers). Default `tabs`.
+   */
+  chrome?: 'tabs' | 'bare';
+  /** The open column's width while this panel shows: the call drawers' 380 / 400 px. */
+  width?: 'default' | 'drawer' | 'drawer-wide';
   /** Chosen on the strip or the tab: the page should show this panel. */
   onOpen?: () => void;
 }

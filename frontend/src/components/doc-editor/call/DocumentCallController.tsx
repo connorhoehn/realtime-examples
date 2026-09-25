@@ -23,6 +23,7 @@ import {
   type DocumentCallAwarenessParticipant,
   type IncomingDocumentCall,
 } from '@connorhoehn/realtime-modules/client/video';
+import { useToastOptional } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import { usePeopleDirectory } from '../../../hooks/usePeopleDirectory';
@@ -43,6 +44,8 @@ import {
   type DocumentCallPageReport,
 } from './documentCallContext';
 import DocumentCallMediaSession, { type DocumentCallMediaReport } from './DocumentCallMediaSession';
+import IncomingDocumentCallPopover from '../../call/IncomingDocumentCallPopover';
+import { useHangoutDomainOptional } from '../../../providers/HangoutDomainProvider';
 
 export interface DocumentCallControllerProps {
   children: ReactNode;
@@ -156,6 +159,30 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     if (inDocumentCall) lastMedia.current = { micOn: call.self.audioOn, cameraOn: call.self.cameraOn };
   }, [inDocumentCall, call.self.audioOn, call.self.cameraOn]);
 
+  // Invite link `/documents/<id>?call=<callId>` (SPEC §5.2): once the call
+  // resolves, join it — once per link, with the last-used media.
+  const joinedFromLink = useRef<string | null>(null);
+  const linkCallId = call.call?.callId ?? null;
+  useEffect(() => {
+    if (!inviteCallId || linkCallId !== inviteCallId || call.joined || call.phase === 'ended') return;
+    if (joinedFromLink.current === inviteCallId) return;
+    joinedFromLink.current = inviteCallId;
+    void call.join(inviteCallId, lastMedia.current);
+  }, [inviteCallId, linkCallId, call]);
+
+  // The host muted or removed you: say so (RM `moderation`).
+  const { toast } = useToastOptional() ?? {};
+  const moderationAt = call.moderation?.at ?? null;
+  const moderationRef = useRef(call.moderation);
+  moderationRef.current = call.moderation;
+  useEffect(() => {
+    const m = moderationRef.current;
+    if (!m || !toast) return;
+    const by = directory.find((p) => p.userId === m.by)?.displayName ?? 'The host';
+    toast(m.kind === 'muted' ? `${by} muted you` : `${by} removed you from the call`, { type: m.kind === 'removed' ? 'error' : 'info' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moderationAt]);
+
   const onHeaderAction = useCallback(() => {
     if (header.intent === 'start') dispatchSurface({ type: 'toggle', surface: 'start' });
     else if (header.intent === 'toggle-panel') dispatchSurface({ type: 'toggle', surface: 'panel' });
@@ -167,6 +194,23 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     if (routeDocumentId !== null && !inOtherCall && !documentCallLive) { dispatchSurface({ type: 'toggle', surface: 'start' }); return true; }
     return false;
   }, [inDocumentCall, routeDocumentId, inOtherCall, documentCallLive]);
+
+  // Pop-out (dock ⤢, panel ⤢): hand the media to the global overlay on the
+  // same lobby, and release this browser's dock session so there is one
+  // publisher. The call's signalling stays here. Closing the overlay brings
+  // the media back to the dock.
+  const hangout = useHangoutDomainOptional();
+  const [poppedOut, setPoppedOut] = useState(false);
+  const openHangout = hangout?.openHangout;
+  const meta = call.call;
+  const popOut = useCallback(() => {
+    if (!openHangout || !meta) return;
+    setPoppedOut(true);
+    openHangout(meta.lobbyName || meta.documentId, [], [], meta.media === 'audio', true);
+  }, [openHangout, meta]);
+  const overlayOpen = hangout?.hangoutOpen ?? false;
+  useEffect(() => { if (poppedOut && !overlayOpen) setPoppedOut(false); }, [poppedOut, overlayOpen]);
+  useEffect(() => { if (!inDocumentCall) setPoppedOut(false); }, [inDocumentCall]);
 
   // Report the call up so `useActiveSession()` sees it (SPEC §5.3 last para).
   const report = useContext(DocumentCallSessionReportContext);
@@ -203,6 +247,8 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     directory,
     reportPage,
     page,
+    popOut,
+    poppedOut,
     inDocumentCall,
     header,
     toolbarLabel,
@@ -212,13 +258,14 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   return (
     <DocumentCallContext.Provider value={value}>
       {children}
-      {call.joined && lvs.stageToken && lvs.participantId && (
+      <IncomingDocumentCallPopover inOtherCall={inOtherCall} />
+      {call.joined && !poppedOut && lvs.stageToken && lvs.participantId && (
         <DocumentCallMediaSession
           key={lvs.sessionId ?? lvs.participantId}
           stageToken={lvs.stageToken}

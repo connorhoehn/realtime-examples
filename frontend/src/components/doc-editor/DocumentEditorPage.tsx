@@ -80,6 +80,7 @@ import VideoCallPanel from './VideoCallPanel';
 import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
 import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { useDocumentCallPage } from './call/useDocumentCallPage';
+import CallDockBinding from './call/CallDockBinding';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
 import DocumentChatPanel from './DocumentChatPanel';
@@ -2309,6 +2310,15 @@ function DocumentEditorPageBody({
     titleOf: documentTitleOf,
     enabled: !embedded,
   });
+  const callReviewCandidates = useMemo(
+    () => (documentsDomain?.documents ?? []).map((d) => ({ id: d.id, title: d.title })),
+    [documentsDomain?.documents],
+  );
+  const thisDocInfo = documentsDomain?.documents.find((d) => d.id === documentId);
+  const callCollaboratorIds = useMemo(
+    () => (thisDocInfo?.editors ? [thisDocInfo.createdBy, ...thisDocInfo.editors].filter(Boolean) : null),
+    [thisDocInfo?.editors, thisDocInfo?.createdBy],
+  );
   const callFollowUserId = callFollow.userId;
   stopCallFollow.current = callFollow.stop;
   useEffect(() => {
@@ -2448,6 +2458,8 @@ function DocumentEditorPageBody({
     const workReadOnly = workRole === 'owner' || workRole === 'editor'
       ? undefined
       : 'Only the owner and editors can change this work item.';
+    // The call's dock sits above the composer (SPEC §2.2): the composer keeps the bottom edge.
+    const callDock = embedded ? null : <CallDockBinding />;
     const composer = isCanvas ? (
       <DocumentComposerDock
         documentId={documentId}
@@ -2517,7 +2529,7 @@ function DocumentEditorPageBody({
           })}
           surface={onEditorTab ? 'workspace' : 'plain'}
           className="min-h-0 flex-1"
-          {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
+          {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
         >
           {onEditorTab ? (
             <>
@@ -2601,7 +2613,7 @@ function DocumentEditorPageBody({
         )}
         surface={onEditorTab ? 'workspace' : 'plain'}
         className="min-h-0 flex-1"
-        {...((onEditorTab || onBriefTab) && composer ? { footer: composer } : {})}
+        {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
       >
         {onEditorTab ? (
           <>
@@ -2796,6 +2808,8 @@ function DocumentEditorPageBody({
           followingUserId={followingUserId}
           participants={participants}
           onStopFollow={handleStopFollow}
+          appearance="bar"
+          {...(callFollow.location && callFollow.userId ? { location: callFollow.location } : {})}
         />
   );
   // onBlurCapture with no surviving relatedTarget inside this subtree
@@ -3382,7 +3396,16 @@ function DocumentEditorPageBody({
           onOpen={() => { documentAside?.open('conversation'); openPanel('chat'); }}
         />
       )}
-      {!embedded && documentAside && <DocumentCallAsideHost documentId={documentId} documentTitle={pageTitle} />}
+      {!embedded && documentAside && (
+        <DocumentCallAsideHost
+          documentId={documentId}
+          documentTitle={pageTitle}
+          participants={participants}
+          documents={callReviewCandidates}
+          collaboratorIds={callCollaboratorIds}
+          onManageAccess={() => setShareOpen(true)}
+        />
+      )}
       {documentAside?.hosts.suggestions && createPortal(
         <DocumentSuggestionsPane canResolve={!isFinalized} variant="pane" />,
         documentAside.hosts.suggestions,

@@ -57,6 +57,9 @@ export interface DocumentCallContextValue {
   directory: PersonEntry[];
   reportPage: (report: DocumentCallPageReport | null) => void;
   page: DocumentCallPageReport | null;
+  /** Hand the call's media to the global overlay (dock / panel ⤢). */
+  popOut: () => void;
+  poppedOut: boolean;
   /** True while this browser is in a document call. */
   inDocumentCall: boolean;
   /** The head's action for the route's document. */

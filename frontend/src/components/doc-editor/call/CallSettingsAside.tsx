@@ -1,21 +1,74 @@
 // frontend/src/components/doc-editor/call/CallSettingsAside.tsx
 //
-// "Call settings" (mockups 03b and 04, SPEC §2.3–2.4): UI `CallSettingsDrawer`
-// with `WrappedAudioVideoSettingsForm`, the effects pair and the captions
-// toggle, once lane A publishes them. `Done` returns to whatever was open.
+// "Call settings" (mockups 03b and 04, SPEC §2.3–2.4) in the right column:
+// UI `CallSettingsDrawer` with
+//   - Audio & video: `WrappedAudioVideoSettingsForm` over RM `useMediaDevices`
+//     + `useAudioVideoSettings` (applies immediately; `Done` closes),
+//   - Effects: the shared media-effects engine through
+//     `WrappedMediaEffectsPreviewPanel` (surface variant; the drawer owns the
+//     "2 changes · Cancel · Apply" footer),
+//   - Captions: `CallCaptionsSettings`.
+// `Done` returns to whatever was open before (the controller's reducer).
 
-import { Drawer, EmptyState } from '@connorhoehn/ui-components';
+import { useState } from 'react';
+import { CallCaptionsSettings, CallSettingsDrawer } from '@connorhoehn/ui-components/video';
+import {
+  WrappedAudioVideoSettingsForm,
+  WrappedMediaEffectsPreviewPanel,
+  mediaEffectsChangeCount,
+} from '@connorhoehn/ui-components/integrations/realtime-modules';
+import { EmptyState } from '@connorhoehn/ui-components';
+import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
+import { useDocumentCallOptional } from './documentCallContext';
 
 export interface CallSettingsAsideProps {
   initialTab: 'audio-video' | 'effects' | 'captions';
   onDone: () => void;
 }
 
-export function CallSettingsAside({ onDone }: CallSettingsAsideProps) {
+export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps) {
+  const ctx = useDocumentCallOptional();
+  const effects = useMediaEffectsContextOptional();
+  const [tab, setTab] = useState(initialTab);
+  const [captionsOn, setCaptionsOn] = useState(false);
+  if (!ctx) return null;
+  const cameraOn = ctx.inDocumentCall ? ctx.call.self.cameraOn : true;
+
   return (
-    <Drawer open docked onClose={onDone} title="Call settings" width={380} data-testid="call-settings-drawer">
-      <EmptyState title="Settings are loading" body="Microphone, speakers, camera and effects show here." />
-    </Drawer>
+    <CallSettingsDrawer
+      open
+      docked
+      onClose={onDone}
+      tab={tab}
+      onTabChange={setTab}
+      audioVideo={(
+        <WrappedAudioVideoSettingsForm
+          devices={ctx.devices}
+          settings={ctx.av}
+          cameraOn={cameraOn}
+        />
+      )}
+      effects={effects ? (
+        <WrappedMediaEffectsPreviewPanel
+          open={tab === 'effects'}
+          controller={effects}
+          onClose={onDone}
+          variant="surface"
+          showFooter={false}
+        />
+      ) : (
+        <EmptyState title="Effects are not available" body="This browser cannot run camera effects." />
+      )}
+      captions={<CallCaptionsSettings enabled={captionsOn} onEnabledChange={setCaptionsOn} language="en" />}
+      {...(effects ? {
+        effectsFooter: {
+          changeCount: mediaEffectsChangeCount(effects),
+          onCancel: () => effects.cancelPreview(),
+          onApply: () => effects.applyPreview(),
+        },
+      } : {})}
+      data-testid="call-settings-drawer"
+    />
   );
 }
 
