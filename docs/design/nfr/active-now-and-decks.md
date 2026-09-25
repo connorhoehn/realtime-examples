@@ -652,9 +652,14 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
   sockets are still open but its Redis state was deleted, which is what the e2e reset does: RM's
   `handleStatusQuery` returns the FIRST match in the replica's in-memory `activeCalls` (insertion order =
   oldest) without checking the call still exists cluster-wide, and a cross-replica participant counts as
-  alive. RM change handed to lane B (C.md).
+  alive. Fixed in RM 0.97.2 (`1e584e83`, lane B): the lookup considers every candidate, drops calls whose
+  shared state is gone, checks other-replica participants with the gateway's liveness hook, and prefers
+  the newest call with document meta; a new document call prunes dead ids from `call:lobby:<doc>`.
+- **Live on Tilt, 2 replicas, RM 0.97.2 (gateway main `fa4a9fe1`), 05:33Z: 12/12 PASS**, and step 12's
+  `--reuse-end reset` variant (A's Redis state deleted under open sockets) PASS: a non-participant on
+  either replica gets call B with 2 people. Step 11: PA call ended +30 s after both tabs closed.
 - **Replica flips (Tilt, all restored with `tilt args --port=11350 --clear`):** 04:01:29Z → 04:04:51Z,
-  04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z, 05:08:51Z → 05:11:14Z (2026-09-25).
+  04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z, 05:08:51Z → 05:11:14Z, 05:33:20Z → 05:35:42Z (2026-09-25).
 - **Two replicas need peer discovery for ringing.** Without the Redis peer register (no `POD_IP`), each
   process measured zero peers and the router's `isClientLive` declared every other-replica client dead, so
   invites were dropped (`dropped 1 non-OPEN local client`, `planned: 0`) and targets were marked `notified`.
