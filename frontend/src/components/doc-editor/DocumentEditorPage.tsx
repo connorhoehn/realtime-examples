@@ -106,6 +106,10 @@ import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestion
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
 import { useHitlMirror } from '../../hooks/useHitlMirror';
 import { useActionItemMirror } from '../../hooks/useActionItemMirror';
+import type { DocumentType } from '../../types/documentType';
+import type { WorkflowChoice } from '../../chat/commands/workflowCommand';
+import { useDocumentFileMenu } from './useDocumentFileMenu';
+import { canvasFragmentToMarkdown } from './useDocumentActions';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -1823,44 +1827,46 @@ function DocumentEditorPageBody({
   // this safe to put on every document.
   const documentsDomain = useDocumentsDomainOptional();
   const transformer = useDocumentTransform(idToken);
-  const transformItems = useMemo(() => {
-    if (!isCanvas || !documentsDomain || !ydoc) return [];
-    const currentType = (meta?.documentType as string | undefined) ?? documentType ?? '';
-    return loadTypes()
-      .filter((t) => t.name !== currentType)
-      .map((t) => ({
-        id: `transform-${t.id}`,
-        label: `Transform to ${t.name}`,
-        onSelect: () => {
-          // A pipeline run, not a request. The new typed page is created EMPTY
-          // (no type kick-start — the run is about to write it), then the
-          // `document-transform` pipeline reads THIS page, plans the target
-          // under the type's fields with every source macro carried verbatim,
-          // and writes the new page as a collaborator. The person lands on the
-          // new page and watches Haiku build it; the original is never touched.
-          const body = ydoc.getXmlFragment(CANVAS_BODY_KEY);
-          if (body.length === 0) {
-            toast?.('Nothing to transform yet — the page is empty.', { type: 'info' });
-            return;
-          }
-          toast?.(`Transforming into ${t.name}…`, { type: 'info' });
-          documentsDomain.createDocument({
-            title: `${(meta?.title as string | undefined)?.trim() || 'Untitled'} — ${t.name}`,
-            type: t.name,
-            icon: t.icon,
-            documentTypeId: t.id,
-            shape: 'page',
-            bodyless: true,
-            onCreated: (created) => {
-              void transformer
-                .transformRun({ documentId: created.id, sourceDocumentId: documentId, target: t, requestedByName: displayName })
-                .then(() => toast?.(`Haiku is building the ${t.name} — the original is unchanged.`, { type: 'success' }))
-                .catch((err: unknown) => toast?.(err instanceof Error ? err.message : 'Transform failed', { type: 'error' }));
-            },
-          });
+  const currentTypeName = (meta?.documentType as string | undefined) ?? documentType ?? '';
+  // A pipeline run into another type ("Transform to X" / ⋯ → Create from this
+  // › Choose template…).
+  const transformTo = useMemo(() => {
+    if (!isCanvas || !documentsDomain || !ydoc) return undefined;
+    return (t: DocumentType) => {
+      // A pipeline run, not a request. The new typed page is created EMPTY
+      // (no type kick-start — the run is about to write it), then the
+      // `document-transform` pipeline reads THIS page, plans the target
+      // under the type's fields with every source macro carried verbatim,
+      // and writes the new page as a collaborator. The person lands on the
+      // new page and watches Haiku build it; the original is never touched.
+      const body = ydoc.getXmlFragment(CANVAS_BODY_KEY);
+      if (body.length === 0) {
+        toast?.('Nothing to transform yet — the page is empty.', { type: 'info' });
+        return;
+      }
+      toast?.(`Transforming into ${t.name}…`, { type: 'info' });
+      documentsDomain.createDocument({
+        title: `${(meta?.title as string | undefined)?.trim() || 'Untitled'} — ${t.name}`,
+        type: t.name,
+        icon: t.icon,
+        documentTypeId: t.id,
+        shape: 'page',
+        bodyless: true,
+        onCreated: (created) => {
+          void transformer
+            .transformRun({ documentId: created.id, sourceDocumentId: documentId, target: t, requestedByName: displayName })
+            .then(() => toast?.(`Haiku is building the ${t.name} — the original is unchanged.`, { type: 'success' }))
+            .catch((err: unknown) => toast?.(err instanceof Error ? err.message : 'Transform failed', { type: 'error' }));
         },
-      }));
-  }, [isCanvas, documentsDomain, ydoc, meta?.documentType, meta?.title, documentType, transformer, toast, documentId, displayName]);
+      });
+    };
+  }, [isCanvas, documentsDomain, ydoc, meta?.title, transformer, toast, documentId, displayName]);
+  const transformItems = useMemo(() => {
+    if (!transformTo) return [];
+    return loadTypes()
+      .filter((t) => t.name !== currentTypeName)
+      .map((t) => ({ id: `transform-${t.id}`, label: `Transform to ${t.name}`, onSelect: () => transformTo(t) }));
+  }, [transformTo, currentTypeName]);
 
   // Pictures on the page. The channel is the document's own, so a transfer is
   // announced to the people who have this page open and to nobody else.
@@ -2305,6 +2311,26 @@ function DocumentEditorPageBody({
     };
   }, [createDocumentInDomain, idToken, isCanvas, isDiagramDoc, identityUserId, navigateTo, toast, documentId, pageTitle]);
 
+  // The head's ⋯ file menu (useDocumentFileMenu). Edits need the page's own
+  // editing rights; reads need only that it is open.
+  const [workflowRequest, setWorkflowRequest] = useState<{ choice: WorkflowChoice; nonce: number } | null>(null);
+  const fileCanEdit = mode === 'editor' && !isFinalized && !access.suggesting && !!idToken;
+  const fileMenu = useDocumentFileMenu({
+    documentId,
+    title: meta?.title ?? '',
+    ...(currentTypeName ? { typeName: currentTypeName } : {}),
+    ...(() => { const icon = documentsDomain?.documents.find((d) => d.id === documentId)?.icon; return icon ? { icon } : {}; })(),
+    kind: isDiagramDoc ? 'diagram' : isCanvas ? 'page' : 'legacy',
+    canEdit: fileCanEdit,
+    readOnlyReason: !idToken ? 'Sign in to change this document.' : `You can read this document but not change it — ${access.reason.replace(/\.$/, '').replace(/^./, (c) => c.toLowerCase())}.`,
+    idToken,
+    onRename: (title: string) => { shell?.shell.onTitleChange?.(title); updateMeta({ title }); },
+    onExport: handleExport,
+    ...(isCanvas ? { onRunWorkflow: (choice: WorkflowChoice) => setWorkflowRequest({ choice, nonce: Date.now() }) } : {}),
+    ...(transformTo ? { onTransform: transformTo } : {}),
+    ...(isCanvas && !isDiagramDoc && ydoc ? { getMarkdown: () => canvasFragmentToMarkdown(ydoc.getXmlFragment(CANVAS_BODY_KEY)) } : {}),
+  });
+
   // The dock's task, handed to the workbench's task card. A stable function:
   // the binding is rebuilt on every route render.
   const reportTaskRef = useRef(shell?.reportTask);
@@ -2433,6 +2459,7 @@ function DocumentEditorPageBody({
         onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
         runHref={runPagePath}
         onTaskChange={reportPageTask}
+        workflowRequest={workflowRequest}
       />
     ) : undefined;
     // A tracked work item wears the Work mockup's head (EditorShell
@@ -2476,13 +2503,14 @@ function DocumentEditorPageBody({
           headActions={renderHeader('actions', {
             workItem: true,
             items: [
-              { id: 'work-share', label: 'Share…', onSelect: () => setShareOpen(true) },
+              { id: 'work-share', label: 'Share…', onSelect: () => setShareOpen(true), group: 'share' as const },
               ...(documentAside ? [{
                 id: 'work-details',
                 label: `${shell.workbenchOpen ? 'Hide details' : 'Show details'}${lifecycleLabel ? ` · ${lifecycleLabel}` : ''}`,
                 onSelect: shell.toggleWorkbench,
+                group: 'file' as const,
               }] : []),
-              ...(tab !== 'editor' ? [{ id: 'work-open-page', label: isDiagramDoc ? 'Open diagram' : 'Open page', onSelect: () => setShellTab?.('editor') }] : []),
+              ...(tab !== 'editor' ? [{ id: 'work-open-page', label: isDiagramDoc ? 'Open diagram' : 'Open page', onSelect: () => setShellTab?.('editor'), group: 'file' as const }] : []),
             ],
           })}
           surface={onEditorTab ? 'workspace' : 'plain'}
@@ -2594,14 +2622,14 @@ function DocumentEditorPageBody({
       </EditorShell>
     );
   };
-  const renderHeader = (variant: 'bar' | 'actions', head?: { workItem?: boolean; items?: Array<{ id: string; label: string; onSelect: () => void }> }) => (
+  const renderHeader = (variant: 'bar' | 'actions', head?: { workItem?: boolean; items?: Array<{ id: string; label: string; onSelect: () => void; group?: 'file' | 'share' | 'create' | 'view' }> }) => (
   <DocumentHeader
           variant={variant}
           // A work item's ⋯ is a borderless glyph on its crumb line.
           {...(head?.workItem ? { menuTrigger: 'ghost' as const } : {})}
           // The editor head is Share · (i) · ⋯ (R3.3): owner, mode, My items
           // and the review actions are in ⋯.
-          {...(variant === 'actions' ? { actionsLayout: 'menu' as const } : {})}
+          {...(variant === 'actions' ? { actionsLayout: 'menu' as const, fileActions: fileMenu.fileActions } : {})}
           saveState={saveState}
           extraMenuItems={[
             ...(head?.items ?? []),
@@ -2681,8 +2709,9 @@ function DocumentEditorPageBody({
               ? [{ id: 'insert-attachment', label: 'Insert attachment', onSelect: insertAttachment }]
               : []),
             // One row per other known type. A type is a shape a light model moves
-            // content between; this is where that stops being a slogan.
-            ...transformItems,
+            // content between; this is where that stops being a slogan. In the
+            // file menu they are one row: Create from this › Choose template….
+            ...(variant === 'actions' ? [] : transformItems),
           ]}
           // Only a legacy document has anything to offer here; on a canvas the
           // slot would be an empty div costing a gap in the action row.
@@ -2793,6 +2822,7 @@ function DocumentEditorPageBody({
               tell someone their document is over when it is one `reopen` away
               from editable. Library Banner rather than a hand-rolled yellow box:
               the box it replaced was inline hex that could not follow the theme. */}
+          {fileMenu.dialogs}
           {shell && (
             <WorkspaceDocumentHeaderNotices
               lifecycleError={docLifecycle.error}

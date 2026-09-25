@@ -65,6 +65,7 @@ import {
   type ShareDestination,
 } from '../../hooks/useDocumentShare';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 
 // ---------------------------------------------------------------------------
@@ -254,11 +255,15 @@ export default function DocumentListPage({
   const docById = useMemo(() => new Map(documents.map((d) => [d.id, d])), [documents]);
   const prompt = usePromptContext();
   // A row the live list no longer has was deleted since the search answered.
+  // …and one in the trash (a soft delete) is not listed until it is restored.
+  const trashed = useDocumentsDomainOptional()?.trashedDocuments;
+  const trashedIds = useMemo(() => new Set((trashed ?? []).map((d) => d.id)), [trashed]);
   const rows = useMemo(
     () => search.items
       .filter((item) => documents.length === 0 || docById.has(item.id))
+      .filter((item) => !trashedIds.has(item.id))
       .map((item) => resultItem(item, prompt.has(item.id))),
-    [search.items, documents.length, docById, prompt],
+    [search.items, documents.length, docById, prompt, trashedIds],
   );
 
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);

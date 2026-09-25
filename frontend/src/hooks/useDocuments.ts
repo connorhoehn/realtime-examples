@@ -134,6 +134,12 @@ export interface UseDocumentsReturn {
   createDocument: (meta: CreateDocumentMeta) => void;
   deleteDocument: (documentId: string) => void;
   updateDocumentMeta: (documentId: string, meta: Partial<DocumentInfo>) => void;
+  /**
+   * The gateway's server-side copy (`copyDocument`): a new document with the
+   * source's content cloned, "<title> (copy)" unless a title is given.
+   * Resolves with the new document; rejects with the server's reason.
+   */
+  copyDocument: (documentId: string, title?: string) => Promise<DocumentInfo>;
   refreshDocuments: () => void;
   refreshPresence: () => void;
 }
@@ -244,6 +250,18 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
       }
 
       if (msg.type !== 'crdt') return;
+
+      if (msg.action === 'documentCopied' || msg.action === 'documentCopyFailed') {
+        const requestId = typeof msg.requestId === 'string' ? msg.requestId : '';
+        const waiting = pendingCopiesRef.current.get(requestId);
+        if (!waiting) return;
+        pendingCopiesRef.current.delete(requestId);
+        clearTimeout(waiting.timer);
+        const doc = msg.document as DocumentInfo | undefined;
+        if (msg.action === 'documentCopied' && doc) waiting.resolve(doc);
+        else waiting.reject(new Error(typeof msg.error === 'string' && msg.error ? msg.error : 'the copy was refused'));
+        return;
+      }
 
       if (msg.action === 'documentList') {
         const incoming = (msg.documents as DocumentInfo[] | undefined) ?? [];
@@ -412,6 +430,17 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     [],
   );
 
+  const pendingCopiesRef = useRef(new Map<string, { resolve: (doc: DocumentInfo) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>());
+  const copyDocument = useCallback((documentId: string, title?: string) => new Promise<DocumentInfo>((resolve, reject) => {
+    const requestId = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `copy-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const timer = setTimeout(() => {
+      pendingCopiesRef.current.delete(requestId);
+      reject(new Error('the server did not answer in time'));
+    }, 20_000);
+    pendingCopiesRef.current.set(requestId, { resolve, reject, timer });
+    sendMessageRef.current({ service: 'crdt', action: 'copyDocument', documentId, requestId, ...(title ? { title } : {}) });
+  }), []);
+
   const refreshDocuments = useCallback(() => {
     sendMessageRef.current({ service: 'crdt', action: 'listDocuments' });
   }, []);
@@ -427,6 +456,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     createDocument,
     deleteDocument,
     updateDocumentMeta,
+    copyDocument,
     refreshDocuments,
     refreshPresence,
   };

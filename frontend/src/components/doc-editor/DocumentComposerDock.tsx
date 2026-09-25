@@ -276,6 +276,11 @@ export interface DocumentComposerDockProps {
   workflows?: boolean;
   /** The file kind, so the picker lists this kind's pipelines first. Default `page`. */
   fileKind?: 'page' | 'diagram';
+  /**
+   * A workflow chosen elsewhere (the head's ⋯ → Run workflow…): set as the
+   * draft's chip exactly as "Workflow ▾" would, once per `nonce`.
+   */
+  workflowRequest?: { choice: WorkflowChoice; nonce: number } | null;
   /** The context chip's words. Default: the document's title ("This work item" on a Brief). */
   referenceLabel?: string;
   /** Stubbable for tests. */
@@ -302,6 +307,7 @@ export function DocumentComposerDock({
   apiBaseUrl = PLATFORM_API_URL,
   workflows = false,
   fileKind = 'page',
+  workflowRequest,
   referenceLabel,
   className,
 }: DocumentComposerDockProps) {
@@ -493,6 +499,14 @@ export function DocumentComposerDock({
       ...(current?.privacy ? { privacy: current.privacy } : {}),
     }));
   }, []);
+  const appliedWorkflowRequest = useRef<number | null>(null);
+  useEffect(() => {
+    if (!workflows || !workflowRequest || appliedWorkflowRequest.current === workflowRequest.nonce) return;
+    appliedWorkflowRequest.current = workflowRequest.nonce;
+    setError(null);
+    setMode('agent');
+    pickWorkflow(workflowRequest.choice);
+  }, [workflows, workflowRequest, pickWorkflow]);
   const appliedHandoff = useRef<number | null>(null);
   useEffect(() => {
     if (!handoff || appliedHandoff.current === handoff.nonce) return;

@@ -93,6 +93,7 @@ import {
   ExplorerLayout,
   IconButton,
   PlusIcon,
+  ChevronIcon,
   PresenceAvatars,
   ConfirmDialog,
   ContextColumn,
@@ -589,7 +590,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const viewerIds = useMemo(() => [identity?.userId ?? '', personId ?? ''].filter(Boolean), [identity?.userId, personId]);
 
   // ---- Folders --------------------------------------------------------------
-  const folderStore = useDocumentFolders({ currentUserId: personId ?? identity?.userId ?? null });
+  // The domain's store when there is one (one subscription, and the trash it
+  // filters the list with); this page's own only without it.
+  const ownFolderStore = useDocumentFolders({ currentUserId: personId ?? identity?.userId ?? null, enabled: !domain?.folders });
+  const folderStore = domain?.folders ?? ownFolderStore;
   const [folderSort, setFolderSort] = useState<FolderSort>('manual');
   const [quickView, setQuickView] = useState<'recent' | 'shared' | null>(null);
   const [folderFailure, setFolderFailure] = useState<string | null>(null);
@@ -853,6 +857,49 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     }];
   };
 
+  // ---- Trash (soft delete) -------------------------------------------------
+  // A trashed document is out of every list; here it can be opened (read) or
+  // restored to the folder it was in. Nothing is ever deleted from here.
+  const trashed = domain?.trashedDocuments ?? [];
+  const [trashOpen, setTrashOpen] = useState(false);
+  const restore = (doc: DocumentInfo) => {
+    void folderStore.restoreDocuments([doc.id]).then((r) => {
+      if (r.ok) toast?.(`Restored “${doc.title || 'Untitled'}”.`, { type: 'success' });
+      else reportFolderResult(`Restoring “${doc.title || 'Untitled'}”`, r);
+    });
+  };
+  const trashMenu = (node: TreeNode): DropdownMenuSection[] | null => {
+    const doc = trashed.find((d) => d.id === node.id);
+    if (!doc) return null;
+    return [{ items: [
+      { label: 'Restore', onSelect: () => restore(doc), 'data-testid': `explorer-trash-restore-${doc.id}` },
+      { label: 'Open', onSelect: () => openDocument(doc.id) },
+    ] }];
+  };
+  const trashNodes = useMemo(
+    () => trashed.map((doc) => ({ ...documentLeafNode(doc, null, leafContext), meta: `Trashed ${new Date(doc.trashedAt).toLocaleDateString()}` })),
+    [trashed, leafContext],
+  );
+  const trashSection = trashed.length > 0 ? (
+    <Stack gap="xs" className="pt-3" data-testid="explorer-trash">
+      <RailSectionHeader
+        label={`Trash · ${trashed.length}`}
+        presentational={false}
+        actions={[{ label: trashOpen ? 'Hide the trash' : 'Show the trash', icon: <ChevronIcon dir={trashOpen ? 'down' : 'right'} size={14} />, onClick: () => setTrashOpen((v) => !v), 'data-testid': 'explorer-trash-toggle' }]}
+      />
+      {trashOpen && (
+        <TreeView
+          size="md"
+          nodes={trashNodes}
+          selectedId={documentId ?? null}
+          onSelect={openDocument}
+          rowMenu={trashMenu}
+          data-testid="explorer-trash-list"
+        />
+      )}
+    </Stack>
+  ) : null;
+
   const rowMenu = (node: TreeNode): DropdownMenuSection[] | null => {
     const folderId = folderIdOfNode(node.id);
     if (folderId) return folderRowMenu(folderId);
@@ -963,6 +1010,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
           ? <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
           : <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
       ) : documentsTree(folderTree, { expanded: folderExpandedForQuery ?? folderExpanded, onToggle: toggleFolderExpanded, testId: 'explorer-folders', drag: 'folders' })}
+      {trashSection}
     </Stack>
   ) : (
     <Stack gap="xs" className="px-2 pb-3">
@@ -972,6 +1020,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ) : tree.length === 0 ? (
         <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
       ) : documentsTree(tree, { expanded: expandedForQuery ?? expanded, onToggle: toggleExpanded, testId: 'explorer-documents', drag: 'types' })}
+      {trashSection}
     </Stack>
   );
 

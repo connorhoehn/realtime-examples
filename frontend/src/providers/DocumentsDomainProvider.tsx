@@ -12,8 +12,10 @@ import { useCarryDevIdentity } from '../utils/devIdentityLink';
 // Routed pages (DocumentListRoute / DocumentEditorRoute) keep their own
 // useDocuments calls — this provider only serves the persistent shell.
 
-import { createContext, useContext, type ReactNode } from 'react';
-import { useDocuments } from '../hooks/useDocuments';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { useDocumentFolders, type UseDocumentFoldersResult, type PipelineRunTransport } from '@connorhoehn/realtime-modules/client';
+import { useDocuments, type DocumentInfo } from '../hooks/useDocuments';
+import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import CanvasSeedHost from '../components/doc-editor/migration/CanvasSeedHost';
 
@@ -32,6 +34,15 @@ export interface DocumentsDomainValue {
   presence: ReturnType<typeof useDocuments>['presence'];
   /** Rename, re-type, or MOVE a document — the explorer's drag lands here. */
   updateDocumentMeta: ReturnType<typeof useDocuments>['updateDocumentMeta'];
+  /** The gateway's server-side copy. */
+  copyDocument: ReturnType<typeof useDocuments>['copyDocument'];
+  /**
+   * The Documents folders — the tree, each document's folder, moves and the
+   * soft-delete trash. `documents` above already leaves trashed ones out.
+   */
+  folders: UseDocumentFoldersResult;
+  /** What is in the trash, newest first, with when it went there. */
+  trashedDocuments: Array<DocumentInfo & { trashedAt: string }>;
 }
 
 const DocumentsDomainContext = createContext<DocumentsDomainValue | null>(null);
@@ -59,7 +70,13 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
 
-  const { documents, createDocument, presence, updateDocumentMeta } = useDocuments({
+  const identity = useOptionalIdentity();
+  const folderTransport = useMemo(
+    () => ({ send: sendMessage as PipelineRunTransport['send'], onMessage: onMessage as PipelineRunTransport['onMessage'] }),
+    [sendMessage, onMessage],
+  );
+  const folders = useDocumentFolders({ transport: folderTransport, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  const { documents: allDocuments, createDocument, presence, updateDocumentMeta, copyDocument } = useDocuments({
     sendMessage,
     onMessage,
     connectionState,
@@ -96,8 +113,26 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     },
   });
 
+  // Trash is a flag on the folder placement, never a delete: a trashed
+  // document leaves every list here and comes back on Restore.
+  // `?? []`: a hook build without the trash (an older pin) must not take the app down.
+  const trashedList = useMemo(() => folders.trashed ?? [], [folders.trashed]);
+  const trashedIds = useMemo(() => new Set(trashedList.map((t) => t.documentId)), [trashedList]);
+  const documents = useMemo(() => (trashedIds.size ? allDocuments.filter((d) => !trashedIds.has(d.id)) : allDocuments), [allDocuments, trashedIds]);
+  const trashedDocuments = useMemo(() => {
+    const byId = new Map(allDocuments.map((d) => [d.id, d]));
+    return trashedList.flatMap((t) => {
+      const doc = byId.get(t.documentId);
+      return doc ? [{ ...doc, trashedAt: t.trashedAt }] : [];
+    });
+  }, [allDocuments, trashedList]);
+  const value = useMemo(
+    () => ({ documents, createDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments }),
+    [documents, createDocument, presence, updateDocumentMeta, copyDocument, folders, trashedDocuments],
+  );
+
   return (
-    <DocumentsDomainContext.Provider value={{ documents, createDocument, presence, updateDocumentMeta }}>
+    <DocumentsDomainContext.Provider value={value}>
       {/* Applies "Page" from the New Document modal to the new document's
           CRDT. Mounted here — above both New Document modals and above the
           routed pages — because it must survive the navigation that usually

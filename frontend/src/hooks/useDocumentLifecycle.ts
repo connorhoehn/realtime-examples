@@ -142,6 +142,13 @@ export interface LifecycleFailure {
   /** The raw server text, when there was one. */
   detail?: string;
   status?: number;
+  /**
+   * The banner's bold lead when the kind's default is wrong for it: a failed
+   * READ changed nothing because it never tried to change anything.
+   */
+  lead?: string;
+  /** A failed read of the status (not a refused change) — retried on its own. */
+  read?: boolean;
 }
 
 export type TransitionOutcome =
@@ -422,7 +429,9 @@ export function useDocumentLifecycle(
       if (!res.ok) {
         {
           const { message, code } = await readServerError(res);
-          setError(classifyFailure(res.status, message, code));
+          const failure = classifyFailure(res.status, message, code);
+          // A read, never a change: its lead says so, and a 5xx retries itself.
+          setError({ ...failure, lead: 'The document status could not be loaded.', ...(res.status >= 500 ? { read: true } : {}) });
         }
         return;
       }
@@ -436,10 +445,16 @@ export function useDocumentLifecycle(
       setError(null);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
+      // A read that could not reach the platform (a restart, a blip) is not
+      // a refusal. It used to sit on the page as "…so nothing was changed"
+      // until the document was reopened, long after the server was back; it
+      // now says what it is and retries itself (below), clearing on success.
       setError({
         kind: 'network',
-        message: 'Could not reach the server to read the document status.',
+        lead: 'The document status could not be loaded.',
+        message: 'The server could not be reached — retrying.',
         detail: err instanceof Error ? err.message : String(err),
+        read: true,
       });
     } finally {
       if (seq === requestSeqRef.current) setLoading(false);
@@ -458,6 +473,27 @@ export function useDocumentLifecycle(
     // `load` reads documentId/idToken through refs, which the effect above
     // updates first; depending on the raw values is what makes it re-run.
   }, [documentId, idToken, load]);
+
+  // A failed READ retries with backoff (5 s, 10 s, … 60 s) and on reconnect
+  // or focus; a success clears the banner. A refused CHANGE is never retried.
+  const readFailed = error?.read === true;
+  useEffect(() => {
+    if (!readFailed || !documentId) return undefined;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      timer = setTimeout(() => { attempt += 1; void load(); schedule(); }, Math.min(60_000, 5_000 * 2 ** attempt));
+    };
+    schedule();
+    const now = () => { void load(); };
+    window.addEventListener('online', now);
+    window.addEventListener('focus', now);
+    return () => {
+      if (timer) clearTimeout(timer);
+      window.removeEventListener('online', now);
+      window.removeEventListener('focus', now);
+    };
+  }, [readFailed, documentId, load]);
 
   // ---- transition -----------------------------------------------------------
 

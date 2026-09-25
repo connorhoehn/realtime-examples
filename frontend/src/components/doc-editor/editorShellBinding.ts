@@ -534,7 +534,10 @@ export function useDocumentEditorShellBinding(
 
   // Where the file lives (R1 folders): root first, each segment opening that
   // folder in the explorer. Unfiled documents have no path.
-  const folders = useDocumentFolders({ transport, enabled: !!documentId && !!transport, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  // The domain's store when there is one — one subscription for the page.
+  const domainFolders = domain?.folders;
+  const ownFolders = useDocumentFolders({ transport, enabled: !!documentId && !!transport && !domainFolders, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  const folders = domainFolders ?? ownFolders;
   const folderId = documentId ? folders.folderOf(documentId) : null;
   const folderPath = folderId ? folders.pathOf(folderId) : EMPTY_FOLDERS;
   // Keyed by ids and names: `pathOf` hands back a new array every render.
