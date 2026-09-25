@@ -1408,3 +1408,61 @@ deleted ("Original text was removed"). Resolve the LIVE text with `resolveAnchor
 - **Reply `/` menu:** a compact composer's menu is sized to its rows and kept inside the composer and
   the window (`mountSuggestionMenu` horizontal collision). ui-components 2.387.6 / 2.387.7.
 - **Not done:** the Workflow ▾ / Prepare run path does not carry the comment (see NFR #168 gaps).
+
+## WS-K (All documents mockup) — 2026-09-24
+
+Mockup: `~/.codex/generated_images/01a0bcc7-…/exec-ac864c57-….png` (1672×941). Lanes: **L1** left rails +
+Documents panel · **L2** main header, search, results list · **L3** the docked composer at the bottom of the
+main column + the multi-source deck run.
+
+### Shared "prompt context" (L3 owns, L2 codes against it)
+
+The set of documents the viewer has gathered to use together in the next prompt. It lives in
+**ui-components** (`src/hooks/usePromptContext.ts`, exported from the root) because both halves are
+ui-components surfaces — the result row's Add/Added toggle and the composer's chip row — and it is pure
+client state (no network, no auth: it holds ids + the titles THIS viewer already saw; the server
+authorizes every id again with `document:read` when a run is prepared).
+
+```ts
+import { usePromptContext, PROMPT_CONTEXT_DRAG_TYPE, writePromptContextDrag, readPromptContextDrag } from '@connorhoehn/ui-components';
+
+interface PromptContextItem { id: string; title: string; kind?: string }   // kind: 'page' | 'presentation' | 'diagram' | …
+const ctx = usePromptContext(scope = 'documents');
+ctx.items;              // PromptContextItem[] in the order added
+ctx.add(item);          // no-op when already present (title refreshed); capped at 10 (oldest kept, newest refused → returns false)
+ctx.remove(id);
+ctx.has(id);            // → boolean — drives "Add" / "✓ Added"
+ctx.toggle(item);       // add when absent, remove when present
+ctx.clear();
+
+// Drag: a result row sets the payload; the composer is the drop target.
+onDragStart={(e) => writePromptContextDrag(e.dataTransfer, [{ id, title, kind }])}
+// MIME `application/x-uic-prompt-context` (JSON array) + text/plain title fallback.
+```
+
+- **One store per scope, shared by every hook instance** (module store + `useSyncExternalStore`), so the row
+  toggle and the composer chips can never disagree.
+- **Persists per viewer, per tab:** `sessionStorage['uic:prompt-context:<scope>']`, read/write wrapped in
+  try/catch (a blocked store degrades to in-memory). Not localStorage: a gathered set is a working draft,
+  not a preference, and must not leak into another tab's run. Not server state.
+- **Send path (L3):** `/workflow presentation-deck` with the chips → the target presentation is created →
+  run draft `{ pipelineId, instruction, sources: [{kind:'document', id} × N] }` → the deck opens on its
+  Run draft pane → Dispatch. Every id is `document:read`-checked (draft PUT, dispatch, generic trigger and
+  in the step, `runSourceAccess.ts`); any unreadable → 404 `source-unreadable` / the whole run fails, ids named.
+- **Live:** ui-components 2.389.3 `7ec7617f` exports `usePromptContext`, `promptContextStore`,
+  `writePromptContextDrag` / `readPromptContextDrag` / `isPromptContextDrag`, `PROMPT_CONTEXT_DRAG_TYPE`,
+  `PROMPT_CONTEXT_LIMIT` (10) and `PromptContextPicker` (the "+" chip). `add` returns false when full.
+- **L3 also owns** the muted line under the results ("Open a document to read it. Drag documents into the
+  prompt to use them together.") — it is the composer dock's `above` slot, so L2 should not render it.
+
+### L3 — composer + multi-source deck (as built, 2026-09-24)
+
+- ui-components 2.389.3 `7ec7617f`: `usePromptContext`, `PromptContextPicker`, docked card `hideModeMenu` /
+  `referencesAction` / `referenceDrop`. platform-api `36ca7b5` (`presentation-deck` system pipeline,
+  `draftable`; multi-document fixture drafter through `guardedSlot`) + `053efa9` (`runSourceAccess.ts`).
+  Gateway `7287021b` (`AllDocumentsComposerDock`, pinned via `ComposerDockPlacementContext` "pinned").
+- Live run: 3 `audit-l3-*` pages → run `c26cebd4` completed (model), Sources slide cites all three; check
+  0 source problems, 1 soft status-word flag. NFR #231.
+- Left: attach and the list/quote marks (the mockup's strip is B, I, code, link, attach) — attach has no
+  destination on this page; the Run draft pane does not list the draft's sources.
+
