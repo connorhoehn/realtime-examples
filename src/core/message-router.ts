@@ -1172,8 +1172,15 @@ class MessageRouter {
       );
       if (!rateLimitResult.allowed) {
         const dim = rateLimitResult.deniedBy === 'user' ? 'per-user' : 'per-client';
+        // Say WHICH frame was refused: a client that lost an `accepted` can
+        // only recover if it can tell that apart from a dropped query.
         this.sendError(clientId, 'RATE_LIMIT_EXCEEDED',
-          `Rate limit exceeded (${dim}): ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`);
+          `Rate limit exceeded (${dim}): ${rateLimitResult.current}/${rateLimitResult.limit} msgs/sec`,
+          { service: message?.service, action: message?.action, bucket: messageType });
+        this.logger.warn('[rate-limit] refused frame', {
+          clientId, userId: userId ?? null, service: message?.service, action: message?.action, bucket: messageType,
+          callId: message?.callId ?? message?.data?.callId ?? null,
+        });
         // Wave 8 Phase 6: rate-limit denials count as a publish outcome — the
         // client's intent was to publish a frame (often into a channel via
         // sendToChannel) and we suppressed it before sendToChannel ran.
