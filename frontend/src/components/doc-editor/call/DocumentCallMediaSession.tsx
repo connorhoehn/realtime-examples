@@ -88,14 +88,20 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
   // joined with either off (the popover's Camera off, Audio mode). Apply the
   // call's state once joined and on every change, so what peers receive is
   // what the controls say.
+  // Only once the join's publish has settled (connected, and LVS lists our
+  // own seat with its stream): toggling earlier made LVS re-acquire and
+  // publish a second camera connection, and effects swaps reached only one.
+  // And only when the state actually differs — no redundant republish.
+  const selfPublished = lvs.members.some((m) => m.isSelf && m.streams.length > 0);
+  const publishSettled = lvs.isJoined && lvs.connectionState === 'connected' && selfPublished;
   useEffect(() => {
-    if (!lvs.isJoined) return;
+    if (!publishSettled || lvs.isCameraEnabled === desired.cameraOn) return;
     void setCameraEnabled(desired.cameraOn);
-  }, [lvs.isJoined, desired.cameraOn, setCameraEnabled]);
+  }, [publishSettled, lvs.isCameraEnabled, desired.cameraOn, setCameraEnabled]);
   useEffect(() => {
-    if (!lvs.isJoined) return;
+    if (!publishSettled) return;
     toggleMute(!desired.audioOn);
-  }, [lvs.isJoined, desired.audioOn, toggleMute]);
+  }, [publishSettled, desired.audioOn, toggleMute]);
 
   // An applied effect gives the engine a new output track: publish it (the
   // same swap the overlay does), so peers see the filter and background.
