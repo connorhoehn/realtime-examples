@@ -497,3 +497,12 @@ tests/calls/document-call`. Seed ids: Auth architecture `3a6e5bd5-feff-46ad-9ced
   no distinct 2 px accent ring; mockup rings Alice. 02 dark 1672 missed once: the follow bar read "Following Alice"
   with no location (awareness section title missing for that run). A "Connor Hoehn started a call" toast sits
   bottom-right in 02 light 1672 (over the composer's right edge, not the drawer).
+
+### Recheck on gateway RM 0.97.5 (main `dcf3b01d`), run alone on the Auth doc
+
+- **05/05b matrix:** 7 of 8 scenes reach state. The count is fixed: "3 people in the call" with **CH FD BM** and
+  "Join · 3" (05 dark 1672 and others; P1 closed). Two runs still off: 05 light 1672 — Alice's popover never appeared
+  although her head read "Join · 3" (a lost ring, P4); 05b light 1280 — shot read "2 in call" / "Join · 2", i.e. the
+  capture landed before Bob's accept reached Alice (the scene waits for Bob's dock, not for Alice's count).
+- **Incoming spec:** 13 passed, 3 failed. Popover copy 4/4 (count included), busy 4/4, offline invitee 4/4. Not now →
+  Declined 1/4: Connor's row for Alice stays "Ringing…" after she declines (P2, 3 of 4 runs).
