@@ -29,7 +29,8 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
   const call = ctx?.call;
   const meta = call?.call ?? null;
   const participants = call?.participants ?? [];
-  const people = useMemo(() => callPeople(participants), [participants]);
+  const joinSeq = ctx?.joinSeq;
+  const people = useMemo(() => callPeople(participants, joinSeq), [participants, joinSeq]);
 
   if (!ctx || !call || !meta) return null;
 

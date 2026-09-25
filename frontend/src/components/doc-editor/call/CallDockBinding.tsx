@@ -50,10 +50,11 @@ export function CallDockBinding() {
   const volume = ctx?.av.settings.volume ?? 1;
   const sinkId = ctx?.av.settings.speakerId;
   const selfUserId = ctx?.selfUserId ?? '';
+  const joinSeq = ctx?.joinSeq;
 
   const participants = useMemo<CallDockParticipant[]>(() => {
     if (!call) return [];
-    return tileOrder(call.participants, selfUserId).map((p) => {
+    return tileOrder(call.participants, selfUserId, joinSeq).map((p) => {
       const member = lvsMembers?.find((m) => (m.userId ?? m.participantId) === p.userId);
       const stream = p.screenSharing && member?.screenStream ? member.screenStream : member?.streams[0];
       const isLocal = p.userId === selfUserId;
@@ -71,7 +72,7 @@ export function CallDockBinding() {
         connection: p.state === 'reconnecting' ? 'reconnecting' : 'connected',
       };
     });
-  }, [call, lvsMembers, selfUserId, volume, sinkId]);
+  }, [call, lvsMembers, selfUserId, volume, sinkId, joinSeq]);
 
   // Ended / error lines only for a call this browser was in (not a stale record it read).
   if (!ctx || !call || !call.call || !(ctx.inDocumentCall || (ctx.hadJoined && (call.phase === 'ended' || call.phase === 'error')))) return null;
