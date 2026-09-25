@@ -21,6 +21,9 @@
 //   8  replica-loss path         alice's socket dropped hard → connor sees `user-status reconnecting`,
 //                                then `left` after the rejoin grace (skip: --fast)
 //   9  offline notice            bob connects → unread `document-call-invite` notification with the invite link
+//  10  host moderation           frank (B) joins; connor (A, host) `remove-participant` → frank gets
+//                                `remove-participant`, connor gets `user-status left` (reason removed) +
+//                                call-meta with frank `removed`; frank's `accepted` is refused afterwards
 //
 // Sockets on different replicas: port-forward each gateway POD (a Service
 // forward pins one pod), or let the script do it:
@@ -236,6 +239,32 @@ async function main() {
       if (link !== `/documents/${DOC}?call=${callId}`) throw new Error(`link ${link}`);
       return `"${n.title}" → ${link}`;
     } finally { bob.close(); }
+  });
+
+  await step(10, 'host removes a participant across replicas', async () => {
+    const reinvite = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.['dev-frank']?.state === 'ringing'), 5000);
+    const rung = frank.wait(isCall('invite', (d) => d.callId === callId), 5000);
+    connor.call('invite', { ...invite, targetUserIds: ['dev-frank'] });
+    await Promise.all([rung, reinvite]);
+    const joined = connor.wait(isCall('accepted', (d) => d.callId === callId), 5000);
+    frank.call('accepted', { callId, lobbyName: DOC, callerId: 'dev-frank', targetUserIds: ['dev-connor'] });
+    await joined;
+    frank.call('participant-state', { callId, lobbyName: DOC, audioOn: true, cameraOn: false, screenSharing: false, status: 'in-call', displayName: 'dev-frank' });
+    await new Promise((r) => setTimeout(r, 300));
+
+    const t0 = performance.now();
+    const toFrank = frank.wait(isCall('remove-participant', (d) => d.callId === callId && d.userId === 'dev-frank'));
+    const leftAtA = connor.wait(isCall('user-status', (d) => d.callId === callId && d.userId === 'dev-frank' && d.status === 'left'));
+    const metaAtA = connor.wait(isCall('call-meta', (d) => d.callId === callId && d.invites?.['dev-frank']?.state === 'removed'));
+    connor.call('remove-participant', { callId, userId: 'dev-frank' });
+    const [f, l, m] = await Promise.all([toFrank, leftAtA, metaAtA]);
+    // A removed person cannot walk back in without a new invite.
+    const refused = frank.wait((x) => x.type === 'error' && x.service === 'call', 3000).then(() => true, () => false);
+    const sneaked = connor.wait(isCall('accepted', (d) => d.callId === callId), 2000).then(() => true, () => false);
+    frank.call('accepted', { callId, lobbyName: DOC, callerId: 'dev-frank', targetUserIds: ['dev-connor'] });
+    const [wasRefused, got] = await Promise.all([refused, sneaked]);
+    if (got) throw new Error('removed participant re-joined without an invite');
+    return `frank told +${Math.round(f.at - t0)} ms · left at A +${Math.round(l.at - t0)} ms (reason ${l.frame.data.reason ?? '-'}) · meta +${Math.round(m.at - t0)} ms · re-accept ${wasRefused ? 'refused with error' : 'dropped'}`;
   });
 
   // Tidy: end for everyone so nothing rings or lingers.
