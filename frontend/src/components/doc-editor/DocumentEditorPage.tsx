@@ -1786,7 +1786,7 @@ function DocumentEditorPageBody({
     shareConversations, shareRooms, sharePeopleById, userId,
   ]);
 
-  const handleShareTo = useCallback(async (channel: string, label: string) => {
+  const handleShareTo = useCallback(async (channel: string, label: string): Promise<boolean> => {
     const path = `/documents/${documentId}`;
     const url = typeof window !== 'undefined'
       ? new URL(path, window.location.origin).toString()
@@ -1795,7 +1795,7 @@ function DocumentEditorPageBody({
       { id: documentId, title: (meta?.title ?? '').trim() || 'Untitled document', url },
       { channel },
     );
-    if (!ok) return;
+    if (!ok) return false;
     setShareSuccess(`Shared to ${label}`);
     // Posting a page into a room is the clearest statement anyone makes about
     // where it belongs, and it used to teach the page nothing: you could share
@@ -1805,6 +1805,7 @@ function DocumentEditorPageBody({
     const adopt = roomLobbyFromShareTarget(meta, channel);
     if (adopt && meta) updateMeta({ ...meta, roomLobby: adopt });
     activityPublish('doc.share_to_room', { documentId, documentTitle: meta?.title, room: label });
+    return true;
   }, [shareToRoom, documentId, meta, updateMeta, activityPublish]);
 
   const shareStatus = shareToRoom.error
@@ -1949,7 +1950,9 @@ function DocumentEditorPageBody({
   const startPeople = usePeopleDirectory();
   const [startBusy, setStartBusy] = useState(false);
   const [startReceiptPath, setStartReceiptPath] = useState<string | null>(null);
-  const startConversation = useCallback(async () => {
+  // Resolves whether the page now has its conversation (the composer's first
+  // Chat message waits on it).
+  const startConversation = useCallback(async (): Promise<boolean> => {
     setStartBusy(true);
     setStartReceiptPath(null);
     try {
@@ -1962,9 +1965,10 @@ function DocumentEditorPageBody({
       const slug = 'slug' in room && room.slug ? room.slug : null;
       const channel = slug ? `room:${slug}` : ('channelId' in room ? room.channelId : null);
       if (!channel) throw new Error('The room came back without a channel');
-      await handleShareTo(channel, `#${room.name}`);
+      return await handleShareTo(channel, `#${room.name}`);
     } catch (err) {
       toast?.(`Couldn’t start a conversation: ${(err as Error).message}`, { type: 'error' });
+      return false;
     } finally {
       setStartBusy(false);
     }
@@ -2296,6 +2300,20 @@ function DocumentEditorPageBody({
     send(text, extra);
     return true;
   }, [documentAside, openPanel, toast]);
+  // The composer's Chat before the page has a conversation (the document-calls
+  // mockups 01/05): Chat is the default all the same, and the first message
+  // starts the conversation — the panel's own "Start a conversation" (a room
+  // named for the page, the page shared into it and adopted as `roomLobby`) —
+  // then goes to it through the same send as any other. Nothing is created
+  // until someone actually sends.
+  const startingConversationRef = useRef<Promise<boolean> | null>(null);
+  const sendToConversationStartingIt = useCallback(async (text: string, attachments?: readonly ChatAttachmentDescriptor[]): Promise<boolean> => {
+    if (!docRoomChannel) {
+      startingConversationRef.current ??= startConversation().finally(() => { startingConversationRef.current = null; });
+      if (!(await startingConversationRef.current)) return false;
+    }
+    return sendToConversation(text, attachments);
+  }, [docRoomChannel, startConversation, sendToConversation]);
 
   // "Make a deck from this page": the existing New presentation → From a
   // project document path (`/api/deck/fixture {from:{documentId}}`, then a row
@@ -2507,7 +2525,9 @@ function DocumentEditorPageBody({
         idToken={idToken}
         displayName={displayName}
         userId={userId}
-        {...(docRoomChannel ? { onChatSend: sendToConversation, chatChannel: docRoomChannel } : {})}
+        {...(docRoomChannel
+          ? { onChatSend: sendToConversation, chatChannel: docRoomChannel }
+          : !embedded ? { onChatSend: sendToConversationStartingIt } : {})}
         {...(makeDeckFromPage ? { onMakeDeck: makeDeckFromPage } : {})}
         onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
         runHref={runPagePath}

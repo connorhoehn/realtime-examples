@@ -9,8 +9,11 @@
 //   Chat (⌥1)      the page's conversation (the room it is read in). Sent
 //                  through the conversation panel's own send — the same
 //                  `useChat` join, the same `/doc` command router — so there is
-//                  one chat socket per page, not two. Off, with the reason,
-//                  when the page has no conversation.
+//                  one chat socket per page, not two. The default even
+//                  before the page has a conversation: the editor host then
+//                  passes an `onChatSend` that starts one on the first
+//                  message. Off, with the reason, only when a host passes no
+//                  `onChatSend` at all.
 //   Agent (⌥2)     the document agent: `POST /api/documents/:id/agent-edit`,
 //                  the pipeline `/doc` runs. "Make a deck from this page" in
 //                  the Page actions menu drafts a presentation from the page
@@ -704,7 +707,9 @@ export function DocumentComposerDock({
           modeUnavailableReasons={availability.modeUnavailableReasons}
           modeHints={modeHints}
           modePlaceholders={{
-            chat: `Message this ${noun}’s conversation…`,
+            // The document-calls mockups' words: the conversation is the
+            // document's, whether or not anyone has written in it yet.
+            chat: `Message this ${surface === 'diagram' ? 'diagram' : 'document'}’s conversation…`,
             agent: agentUnavailableReason
               ?? `Tell the agent what to change in “${clip(documentTitle || `this ${noun}`, 32)}”…`,
             terminal: '$ a line for a running agent loop',
