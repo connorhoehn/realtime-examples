@@ -10,7 +10,7 @@
 // value is assignable to them without a cast once lane B publishes it.
 
 export type DocumentCallPhase = 'idle' | 'starting' | 'connecting' | 'active' | 'reconnecting' | 'ended' | 'error';
-export type ParticipantCallState = 'in-call' | 'left' | 'reconnecting' | 'ringing' | 'missed' | 'declined';
+export type ParticipantCallState = 'in-call' | 'left' | 'reconnecting' | 'ringing' | 'missed' | 'declined' | 'notified';
 export type Presence = 'online' | 'away' | 'offline';
 
 export interface CallParticipantLike {
@@ -379,31 +379,6 @@ export function isDocumentCallInvite(msg: unknown): boolean {
   if (m.type !== 'call' || m.action !== 'invite') return false;
   const data = m.data as { kind?: unknown } | null | undefined;
   return !!data && typeof data === 'object' && data.kind === 'document-review';
-}
-
-// ── Effects catalogue as mockup 04 shows it ───────────────────────────────
-
-/** Backgrounds in the mockup: None · Blur · Dusk · Ocean · Forest (+ Custom). RM also ships Slate. */
-const HIDDEN_BACKGROUNDS = new Set(['slate']);
-/** Face effects in the mockup: Sunglasses · Dog ears · More (sentence case). */
-const FACE_ORDER = ['sunglasses', 'dog-ears'];
-
-export function mockupBackgrounds<T extends { id: string }>(list: readonly T[]): T[] {
-  return list.filter((b) => !HIDDEN_BACKGROUNDS.has(b.id));
-}
-
-export function mockupFaceSprites<T extends { id: string; label: string }>(list: readonly T[]): T[] {
-  const rank = (id: string) => { const i = FACE_ORDER.indexOf(id); return i < 0 ? FACE_ORDER.length : i; };
-  return [...list]
-    .map((f, i) => ({ f, i }))
-    .sort((a, b) => rank(a.f.id) - rank(b.f.id) || a.i - b.i)
-    .map(({ f }) => ({ ...f, label: sentenceCase(f.label) }));
-}
-
-/** "🐶 Dog Ears" → "🐶 Dog ears": the first word keeps its capital, the rest go lower. */
-export function sentenceCase(label: string): string {
-  let seenWord = false;
-  return label.replace(/[A-Za-z][A-Za-z']*/g, (w) => { if (!seenWord) { seenWord = true; return w; } return w.toLowerCase(); });
 }
 
 // ── Resume after a reload ────────────────────────────────────────────────
