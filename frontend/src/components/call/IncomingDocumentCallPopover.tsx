@@ -54,7 +54,7 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
   const participants = live.length > fromInvite.length
     ? live.map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }))
     : fromInvite;
-  const participantCount = Math.max(current.participantCount, live.length);
+  const participantCount = Math.max(current.participantCount, live.length, ctx.call.call?.callId === current.callId ? ctx.call.inCallCount : 0);
   const { devices, av } = ctx;
   const join = () => ctx.incoming.accept({ micOn, cameraOn });
 

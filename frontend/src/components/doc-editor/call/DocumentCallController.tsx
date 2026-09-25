@@ -135,7 +135,13 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
   const incoming = useIncomingDocumentCalls({ gateway, localUserId: userId || null, onAccept });
 
   const inDocumentCall = call.joined && call.phase !== 'ended' && call.phase !== 'idle';
-  const header = useMemo(() => headerCallAction(call, call.call?.participantCount), [call]);
+  const header = useMemo(() => headerCallAction(call, call.inCallCount), [call]);
+  // A ring for a call this browser has not discovered yet (the document was
+  // open before the call began): re-read it, so the popover and the head's
+  // `Join · N` have the call and its count.
+  const ringCallId = incoming.current?.callId ?? null;
+  const refreshCall = call.refresh;
+  useEffect(() => { if (ringCallId) refreshCall(); }, [ringCallId, refreshCall]);
   // Ringing counts as a call on this document: the toolbar reads Call, not Start call (mockup 05).
   const documentCallLive = header.live || incoming.current?.documentId === routeDocumentId;
   const toolbarLabel = toolbarCallLabel({ onDocument: routeDocumentId !== null, documentCallLive, inDocumentCall, inOtherCall });
