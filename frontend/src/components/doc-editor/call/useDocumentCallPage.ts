@@ -55,7 +55,8 @@ export function useDocumentCallPage(input: UseDocumentCallPageInput): DocumentCa
       color: p.color,
       documentId,
       currentSectionId: p.currentSectionId,
-      currentSectionTitle: (p.currentSectionId ? sectionTitleOf(p.currentSectionId) : undefined) ?? locationOf?.(p.clientId) ?? null,
+      // A canvas page has one untitled section; its caret heading comes from callLocation. Empty means unknown.
+      currentSectionTitle: (p.currentSectionId ? sectionTitleOf(p.currentSectionId) : undefined) || locationOf?.(p.clientId) || null,
     })), [participants, documentId, sectionTitleOf, locationOf, stableIdOf]);
 
   useEffect(() => {

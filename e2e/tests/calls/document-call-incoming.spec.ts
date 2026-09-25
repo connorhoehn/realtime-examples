@@ -32,10 +32,13 @@ for (const theme of THEMES) {
 
       test(`popover copy, Join call (${tag})`, async ({ browser }) => {
         await resetDocumentCall(docs.authDocId);
-        const [connor, alice, frank] = await openPeople(browser, [PEOPLE.connor, PEOPLE.alice, PEOPLE.frank], opts());
+        const [connor, alice, frank, bob] = await openPeople(browser, [PEOPLE.connor, PEOPLE.alice, PEOPLE.frank, PEOPLE.bob], opts());
         try {
-          await connor.startCall({ invite: [PEOPLE.alice.id, PEOPLE.frank.id] });
+          // The popover counts the people actually in the call, never the viewer:
+          // Connor, Frank and Bob in → "3 people in the call" (CH FD BM).
+          await connor.startCall({ invite: [PEOPLE.alice.id, PEOPLE.frank.id, PEOPLE.bob.id] });
           await frank.acceptIncoming();
+          await bob.acceptIncoming();
           const pop = alice.popover;
           await expect(pop).toBeVisible({ timeout: 25_000 });
           await expect(pop).toContainText('Incoming call');
@@ -51,6 +54,7 @@ for (const theme of THEMES) {
             await expect(pop).toContainText('invited you to a review');
             await expect(alice.id('incoming-call-more')).toHaveText('+1 document');
             await expect(alice.id('incoming-call-participants')).toContainText('3 people in the call');
+            await expect(alice.id('incoming-call-participants')).toContainText(/CH.*FD.*BM|CH.*BM.*FD/);
           }
           await expect(alice.id('incoming-call-mic')).toContainText('Mic on');
           await expect(alice.id('incoming-call-camera')).toContainText(/Camera (on|off)/);
@@ -64,9 +68,9 @@ for (const theme of THEMES) {
           expect(await alice.surfacesForcingDark()).toEqual([]);
           await alice.id('incoming-call-join').click();
           await expect(alice.dock).toBeVisible({ timeout: 25_000 });
-          await connor.waitForTiles([PEOPLE.alice.id, PEOPLE.frank.id]);
+          await connor.waitForTiles([PEOPLE.alice.id, PEOPLE.frank.id, PEOPLE.bob.id]);
         } finally {
-          await Promise.allSettled([connor, alice, frank].map((u) => u.dispose()));
+          await Promise.allSettled([connor, alice, frank, bob].map((u) => u.dispose()));
         }
       });
 

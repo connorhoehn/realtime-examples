@@ -206,6 +206,8 @@ export interface CanvasDocumentPaneProps {
   fitHeight?: 'viewport' | 'parent';
   /** Host controls that belong on the toolbar's right side — the Editing / Suggesting / Viewing choice. */
   toolbarExtras?: React.ReactNode;
+  /** Between the ruler and the page, full editor-column width (the in-call follow bar, mockup 02). */
+  belowRuler?: React.ReactNode;
   /** False makes the page REALLY read-only — no toolbar, no typing. */
   editable: boolean;
   /** May this reader comment even when they may not type? Defaults to `editable`. */
@@ -308,6 +310,7 @@ export default function CanvasDocumentPane({
   compact = false,
   fitHeight = 'viewport',
   toolbarExtras,
+  belowRuler,
   editable,
   canComment,
   meta,
@@ -1167,6 +1170,7 @@ export default function CanvasDocumentPane({
   return (
     <GatewayDocumentImages>
     <CanvasDocumentView
+      {...(belowRuler ? { belowRuler } : {})}
       isCanvas={canvas.isCanvas}
       body={canvas.body}
       onConvert={handleConvert}
