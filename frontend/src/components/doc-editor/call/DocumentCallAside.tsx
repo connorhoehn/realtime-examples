@@ -77,6 +77,11 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
           items,
           count: items.length,
           onOpen: (id) => navigate(`/documents/${encodeURIComponent(id)}`),
+          // Removing a review document (host included) only changes the call's list.
+          onRemove: (id) => {
+            const ids = meta.documentIds.filter((d) => d !== id);
+            void call.setDocuments(ids, Object.fromEntries(ids.map((d) => [d, titleOf(d) ?? ''])));
+          },
           onAdd: () => setPickerOpen(true),
         }}
         presenting={presenter}

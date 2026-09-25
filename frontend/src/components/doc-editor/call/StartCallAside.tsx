@@ -50,7 +50,8 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
   const [error, setError] = useState<string | null>(null);
 
   const titleOf = (id: string) => (id === documentId ? documentTitle : documents.find((d) => d.id === id)?.title);
-  const docItems = reviewDocumentItems({ documentIds: [documentId, ...extraDocs], hostDocumentId: documentId, titleOf });
+  const [hostIncluded, setHostIncluded] = useState(true);
+  const docItems = reviewDocumentItems({ documentIds: [...(hostIncluded ? [documentId] : []), ...extraDocs], hostDocumentId: documentId, titleOf });
 
   const directory = ctx?.directory ?? [];
   const selfUserId = ctx?.selfUserId ?? null;
@@ -109,7 +110,7 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
     catch { toast?.('Could not copy the link', { type: 'error' }); }
   };
 
-  const pickable = documents.filter((d) => d.id !== documentId && !extraDocs.includes(d.id));
+  const pickable = documents.filter((d) => (d.id === documentId ? !hostIncluded : !extraDocs.includes(d.id)));
 
   return (
     <>
@@ -123,7 +124,7 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
         onMediaChange={setMedia}
         documents={{
           items: docItems,
-          onRemove: (id) => setExtraDocs((prev) => prev.filter((x) => x !== id)),
+          onRemove: (id) => (id === documentId ? setHostIncluded(false) : setExtraDocs((prev) => prev.filter((x) => x !== id))),
           onAdd: () => setPickerOpen(true),
         }}
         onManageAccess={onManageAccess}
@@ -171,7 +172,7 @@ export function StartCallAside({ documentId, documentTitle, participants, docume
         confirmLabel="Add"
         searchPlaceholder="Find a document"
         emptyText="No other documents"
-        onPick={(id) => { setExtraDocs((prev) => [...prev, id]); setPickerOpen(false); }}
+        onPick={(id) => { if (id === documentId) setHostIncluded(true); else setExtraDocs((prev) => [...prev, id]); setPickerOpen(false); }}
         onCancel={() => setPickerOpen(false)}
         data-testid="start-call-document-picker"
       />
