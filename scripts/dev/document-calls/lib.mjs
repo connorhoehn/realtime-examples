@@ -85,18 +85,54 @@ async function waitReady(page, timeout = 25_000) {
 }
 
 /**
- * Give the compare page (already loaded) fake media. Re-navigating a page in
- * the same context leaves the explorer on "Loading folders…" for good (seen
- * 2026-09-24 on main's frontend, every time), so instead of reloading, the
- * fake-camera script is evaluated in the live page (the app only calls
- * getUserMedia when a call starts) and registered for later navigations too.
+ * The mockups' explorer: only "Auth migration" open; every other root folder
+ * (Sprint planning, Research, Audit Renderers…) folded. The expand state is
+ * in memory only (DocumentExplorer seeds it open), so fold by keyboard:
+ * focus the row, ArrowLeft.
+ */
+export async function foldExplorer(page, keepOpen = ['Auth migration']) {
+  const rows = page.locator('[data-testid="explorer-folders"] [role="treeitem"][aria-level="1"][aria-expanded="true"]');
+  for (let guard = 0; guard < 20; guard++) {
+    const n = await rows.count();
+    let folded = false;
+    for (let i = 0; i < n; i++) {
+      const row = rows.nth(i);
+      const name = ((await row.getAttribute('aria-label')) ?? (await row.innerText())).trim();
+      if (keepOpen.some((k) => name.startsWith(k))) continue;
+      await row.focus();
+      await page.keyboard.press('ArrowLeft');
+      folded = true;
+      break;
+    }
+    if (!folded) break;
+  }
+  const open = page.locator('[data-testid="explorer-folders"] [role="treeitem"][aria-level="1"]').filter({ hasText: keepOpen[0] }).first();
+  if ((await open.getAttribute('aria-expanded').catch(() => null)) === 'false') { await open.focus(); await page.keyboard.press('ArrowRight'); }
+  await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
+}
+
+/**
+ * Give the compare page fake media and reload it (after resetDocumentCall), so
+ * nothing loaded before the reset still offers the old call.
  */
 export async function armMedia(page, label = 'CONNOR') {
   await dismissResume(page);
   const ctx = page.context();
   await ctx.grantPermissions(['camera', 'microphone'], { origin: origin(page) }).catch(() => {});
-  await installFakeCamera({ addInitScript: (fn, arg) => page.evaluate(fn, arg) }, { label });
   await installFakeCamera(ctx, { label });
+  // Reload after the reset: a page loaded before it keeps offering the old call
+  // (header "Join · N") for up to ~20 s, and page-call-button would join it.
+  // (Re-navigation is fine on the worktree frontend; main's :15174 once stuck
+  // on "Loading folders…" — retried below.)
+  const theme = await themeOf(page);
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await page.goto(page.url(), { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    try { await waitReady(page, 15_000); lastErr = null; break; } catch (e) { lastErr = e; }
+  }
+  if (lastErr) throw new Error(`compare page not ready after reload: ${lastErr.message.split('\n')[0]}`);
+  await applyTheme(page, theme);
+  await foldExplorer(page).catch(() => {});
 }
 
 /**
@@ -124,6 +160,7 @@ export async function openAs(page, user, { docId = docIdOf(page), camera = true,
   await p.goto(`${origin(page)}/documents/${encodeURIComponent(docId)}?as=${user.as}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await waitReady(p);
   await applyTheme(p, theme);
+  await foldExplorer(p).catch(() => {});
   if (away) {
     await p.clock.runFor(2_000);
     await p.clock.fastForward('02:30');
@@ -142,10 +179,10 @@ export async function openStartDrawer(page) {
 
 /** Commit a title through the EditableHeading (click → input → Enter). */
 export async function setCallTitle(page, title) {
-  const heading = await need(page, 'start-call-title', { surface: START });
-  const input = heading.locator('input');
-  if (!(await input.count())) await heading.click();
-  const field = (await input.count()) ? input.first() : page.locator(`${sel('start-call-title')} input, input${sel('start-call-title')}`).first();
+  await need(page, 'start-call-title', { surface: START });
+  // EditableHeading: the pencil swaps the heading for an <input> carrying the same id.
+  const field = page.locator(`input${sel('start-call-title')}`);
+  if (!(await field.count())) await click(page, 'start-call-title-edit', { surface: START });
   await field.fill(title);
   await field.press('Enter');
 }
@@ -217,12 +254,23 @@ export async function waitForTiles(page, userIds, timeout = 30_000) {
   for (const id of userIds) await need(page, `call-tile-${id}`, { surface: 'dock tiles', timeout });
 }
 
-/** Toggle a dock control to the wanted pressed state (aria-pressed when present). */
+/**
+ * Flip a device toggle (DeviceToggleSelect: the <button> carries the test id
+ * and aria-pressed) to `on`. While the call connects the dock's controls are
+ * disabled and read "off", so wait until the button is enabled and settled on
+ * the opposite state before the one click — otherwise the flip is skipped.
+ */
 export async function setDockToggle(page, id, on) {
-  const btn = await need(page, id, { surface: 'in-call dock' });
-  const pressedEl = (await btn.getAttribute('aria-pressed')) != null ? btn : btn.locator('[aria-pressed]').first();
-  const pressed = await pressedEl.getAttribute('aria-pressed').catch(() => null);
-  if (pressed == null || (pressed === 'true') !== on) await (await pressedEl.count() ? pressedEl : btn).click();
+  const btn = page.locator(`button[data-testid="${id}"], [data-testid="${id}"] button[aria-pressed]`).first();
+  await need(page, id, { surface: 'device toggle' });
+  const state = async () => { const v = await btn.getAttribute('aria-pressed').catch(() => null); return v == null ? null : v === 'true'; };
+  const until = async (ok, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await ok()) return true; await new Promise((r) => setTimeout(r, 250)); } return false; };
+  if (!(await until(async () => (await btn.isEnabled().catch(() => false)) && (await state()) !== null, 20_000))) {
+    throw new Error(`${id} never became enabled (still connecting?)`);
+  }
+  await until(async () => (await state()) === !on, 10_000);
+  if ((await state()) !== on) await btn.click();
+  if (!(await until(async () => (await state()) === on, 10_000))) throw new Error(`${id} did not reach ${on ? 'on' : 'off'}`);
 }
 
 // ── Side panel (06) and following ───────────────────────────────────────────
@@ -266,9 +314,9 @@ export async function inCallScene(page) {
   await startCall(page, { invite: [USERS.alice.id, USERS.frank.id, USERS.bob.id] });
   // One at a time, so the tile row reads You · Alice · Frank · Bob as drawn.
   for (const p of [alice, frank, bob]) await acceptIncoming(p);
+  await waitForTiles(page, [USERS.alice.id, USERS.frank.id, USERS.bob.id]);
   await setDockToggle(bob, 'call-dock-camera', false);
   await setDockToggle(bob, 'call-dock-mic', false);
-  await waitForTiles(page, [USERS.alice.id, USERS.frank.id, USERS.bob.id]);
   await caretInHeading(alice, 'Session flow');
   await follow(page, USERS.alice.id);
   await waitText(page.locator(sel('follow-bar')).first(), /Following Alice.*Session flow/, 'follow-bar (awareness location)');
@@ -277,7 +325,11 @@ export async function inCallScene(page) {
 
 // ── Clean slate between runs ────────────────────────────────────────────────
 // The screenshot is taken after the action returns, so nothing can hang up at
-// the end; every scene starts by ending whatever the previous run left.
+// the end; every scene starts by ending whatever the previous run left. Order
+// matters (lane C): the previous scene's sockets must be closed before its
+// Redis state goes, or a gateway keeps the call in memory. Each compare run is
+// its own browser process, closed when mockup-compare exits, so by the time an
+// action calls this nothing from the previous scene is connected.
 function redis(cmds) {
   const url = new URL(process.env.REDIS_URL ?? 'redis://localhost:16379');
   return new Promise((resolve) => {
@@ -292,7 +344,34 @@ function redis(cmds) {
 }
 const bulk = (reply) => [...reply.matchAll(/\$\d+\r\n([^\r]*)\r\n/g)].map((m) => m[1]);
 
+const devToken = (sub) => `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub, org_id: 'dev-org', exp: 9999999999 })).toString('base64url')}.dev`;
+
+/**
+ * platform-api keeps a closed tab's session "active" until the reaper's ~5 min
+ * grace, so the next scene's header reads "Join · 1" and page-call-button
+ * joins instead of opening the drawer. End each participant's entry the way
+ * the tab's own Leave would (POST /sessions/:id/end, as that person).
+ */
+export async function endDocumentSessions(docId) {
+  const api = process.env.PLATFORM_API_URL ?? 'http://localhost:13001';
+  let sessions = [];
+  try {
+    const r = await fetch(`${api}/api/video/sessions/document/${encodeURIComponent(docId)}`, { headers: { Authorization: `Bearer ${devToken('dev-connor')}` } });
+    sessions = r.ok ? ((await r.json()).sessions ?? []) : [];
+  } catch { return; }
+  for (const sess of sessions.filter((x) => x.status === 'active')) {
+    for (const p of sess.participants ?? []) {
+      await fetch(`${api}/api/video/sessions/${encodeURIComponent(sess.sessionId)}/end`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${devToken(p.userId)}` },
+        body: JSON.stringify({ documentId: docId, lobbyName: docId, participantId: p.participantId }),
+      }).catch(() => {});
+    }
+  }
+}
+
 export async function resetDocumentCall(docId) {
+  await endDocumentSessions(docId);
   const sfu = process.env.SFU_BASE_URL ?? 'http://localhost:3901';
   const admin = process.env.SFU_ADMIN_TOKEN ?? 'admin';
   for (const lobby of [docId, `doc:${docId}`]) {
@@ -324,5 +403,7 @@ export async function resetDocumentCall(docId) {
     doomed.push(...bulk(await redis([['SCAN', '0', 'MATCH', `call:*${callId}*`, 'COUNT', '10000']])).filter((k) => k.startsWith('call:')));
   }
   for (const u of Object.values(USERS)) doomed.push(`call:invites:user:${u.id}`, `call:user:${u.id}`);
+  // The document → call index (lane C): a stale entry re-offers the old call.
+  doomed.push(`call:lobby:${docId}`, `call:lobby:doc:${docId}`);
   if (doomed.length) await redis([['DEL', ...doomed]]);
 }
