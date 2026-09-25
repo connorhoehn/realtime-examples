@@ -13,6 +13,15 @@
  *
  * Mirrors src/pipeline-relay.ts (Redis psubscribe → local emit) with the
  * same injectable redis factory for unit tests.
+ *
+ * LOCAL DELIVERY ONLY (document calls lane C, 2026-09-24). Every gateway
+ * replica runs this relay and pattern-subscribes `captions:*`, so every
+ * replica already hears every line. `messageRouter.sendToChannel` is
+ * cluster-wide — it re-publishes to every node that has a subscriber — so
+ * with N replicas each subscriber got each line N times. Each replica now
+ * hands the line to its OWN sockets only (`broadcastToLocalChannel`), which
+ * is exactly once per subscriber at any replica count, with no leader to
+ * elect and no extra Redis hop. Same fix the pipeline relay made (NFR #58).
  */
 
 const PATTERN = 'captions:*';
@@ -47,16 +56,16 @@ function defaultRedisFactory(url: string): any {
 }
 
 interface CaptionRelayOpts {
-  /** messageRouter with sendToChannel(channel, frame). */
-  messageRouter: { sendToChannel: (channel: string, frame: Record<string, unknown>) => void };
+  /** messageRouter with broadcastToLocalChannel(channel, frame) — this replica's sockets only. */
+  messageRouter: { broadcastToLocalChannel: (channel: string, frame: Record<string, unknown>) => unknown };
   redisUrl?: string;
   logger?: { info?: (m: string, x?: unknown) => void; warn?: (m: string, x?: unknown) => void };
   _redisFactory?: (url: string) => any;
 }
 
 export async function start({ messageRouter, redisUrl, logger, _redisFactory }: CaptionRelayOpts): Promise<{ stop: () => Promise<void> }> {
-  if (!messageRouter || typeof messageRouter.sendToChannel !== 'function') {
-    throw new Error('caption-relay: messageRouter with sendToChannel is required');
+  if (!messageRouter || typeof messageRouter.broadcastToLocalChannel !== 'function') {
+    throw new Error('caption-relay: messageRouter with broadcastToLocalChannel is required');
   }
   const log = logger || console;
   const url = resolveRedisUrl(redisUrl);
@@ -72,7 +81,7 @@ export async function start({ messageRouter, redisUrl, logger, _redisFactory }: 
       const line = JSON.parse(message);
       const arn = channel.slice('captions:'.length);
       const wsChannel = captionWsChannel(arn);
-      messageRouter.sendToChannel(wsChannel, {
+      messageRouter.broadcastToLocalChannel(wsChannel, {
         type: 'caption',
         channel: wsChannel,
         data: line,
