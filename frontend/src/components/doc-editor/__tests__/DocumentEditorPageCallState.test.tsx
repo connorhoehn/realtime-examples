@@ -342,7 +342,6 @@ vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
   useDocumentSuggestions: () => [],
   useSuggestionModeOptional: () => null,
 }));
-vi.mock('../VideoCallPanel', () => ({ default: () => <div data-testid="video-call-panel" /> }));
 vi.mock('../SectionList', () => ({ default: () => null }));
 vi.mock('../ReviewMode', () => ({ default: () => null }));
 vi.mock('../ReaderMode', () => ({ default: () => null }));

@@ -186,7 +186,6 @@ vi.mock('../../../editor/suggestions/SuggestionModeContext', () => ({
 // The room's bubbles subscribe to the channel on their own; not what these
 // tests are about, and they would need the gateway provider.
 vi.mock('../DocumentRoomBubbles', () => ({ default: () => null }));
-vi.mock('../VideoCallPanel', () => ({ default: () => null }));
 vi.mock('../SectionList', () => ({ default: () => null }));
 vi.mock('../ReviewMode', () => ({ default: () => null }));
 vi.mock('../ReaderMode', () => ({ default: () => null }));
