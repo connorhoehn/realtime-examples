@@ -640,8 +640,21 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
      reproduced locally (a second same-user tab answering then dropping) does NOT end the call, so this is
      recorded as interference, not a gateway bug; the script now uses unique people per run
      (`--users dev` for the shared ids).
+- **Tab closed without Leave (lane E, 2026-09-25).** The PA row stayed `active` until PA's stale-session
+  reaper (5+ min) and the head offered "Join · 1" into an empty call: RM ended the call after the rejoin
+  grace, but nobody told PA. Now the gateway reports a person `left` and an emptied call to PA's signed
+  `/internal/video-sessions/{leave,end}` (PA `38d64a7`, gateway main `419de4db`), once, from the replica that
+  saw it. **Live, 2 replicas: 11/11**, step 11 (one person per replica, both tabs killed): PA call ended
+  **31 s** after the tabs closed (30 s grace + one poll).
+- **Stale call on the document (lane D, 2026-09-25).** A non-participant's `status {lobbyName}` answered an
+  earlier call id with one person. Product endings (end for everyone, each person leaving, tabs killed
+  through the grace) all leave the lookup correct (step 12, local two-process). Reproduced when call A's
+  sockets are still open but its Redis state was deleted, which is what the e2e reset does: RM's
+  `handleStatusQuery` returns the FIRST match in the replica's in-memory `activeCalls` (insertion order =
+  oldest) without checking the call still exists cluster-wide, and a cross-replica participant counts as
+  alive. RM change handed to lane B (C.md).
 - **Replica flips (Tilt, all restored with `tilt args --port=11350 --clear`):** 04:01:29Z → 04:04:51Z,
-  04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z (2026-09-25).
+  04:16:52Z → 04:18:57Z, 04:28:55Z → 04:30:55Z, 04:33:17Z → 04:35:08Z, 05:08:51Z → 05:11:14Z (2026-09-25).
 - **Two replicas need peer discovery for ringing.** Without the Redis peer register (no `POD_IP`), each
   process measured zero peers and the router's `isClientLive` declared every other-replica client dead, so
   invites were dropped (`dropped 1 non-OPEN local client`, `planned: 0`) and targets were marked `notified`.

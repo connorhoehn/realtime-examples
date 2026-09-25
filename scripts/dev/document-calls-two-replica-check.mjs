@@ -28,6 +28,10 @@
 //                                document-review) with one person on each replica; both sockets are
 //                                dropped hard → within rejoin grace + 10 s GET /api/video/sessions/
 //                                document/<id> lists no active call (PA_URL, default localhost:13001)
+//  12  stale lobby index         call A on a document (host A, guest B) ended for everyone, then call B
+//                                on the SAME document (guest on the other replica) → a non-participant's
+//                                `status {lobbyName}` on each replica answers call B, active, with both
+//                                people — never A (lane D 2026-09-25: it answered an earlier call)
 //
 // Sockets on different replicas: port-forward each gateway POD (a Service
 // forward pins one pod), or let the script do it:
@@ -50,6 +54,8 @@ import { spawn, execFileSync } from 'node:child_process';
 
 const flag = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : fallback; };
 const has = (name) => process.argv.includes(`--${name}`);
+/** --only 12,11 runs just those steps (the rest SKIP). */
+const ONLY = (flag('only', '') || '').split(',').filter(Boolean).map(Number);
 
 const ORG = process.env.WORK_GRAPH_ORG || 'dev-org';
 const NS = process.env.K8S_NAMESPACE || 'realtime-examples';
@@ -138,6 +144,7 @@ function connect(url, sub) {
 const isCall = (action, pred = () => true) => (f) => f.type === 'call' && f.action === action && pred(f.data ?? {});
 const results = [];
 async function step(n, name, fn, { skip } = {}) {
+  if (!skip && ONLY.length && !ONLY.includes(n)) skip = '--only';
   if (skip) { results.push({ n, name, status: 'SKIP', note: skip }); console.log(`  ${n}  SKIP  ${name} — ${skip}`); return; }
   const t0 = performance.now();
   try {
@@ -316,6 +323,66 @@ async function main() {
     }
     throw new Error(`still active in PA ${Math.round(deadline / 1000)} s after both tabs closed (session ${sid})`);
   }, { skip: has('no-pa') ? '--no-pa' : undefined });
+
+  await step(12, 'after call A ends, a non-participant finds call B (not A) with its roster', async () => {
+    const doc = `${DOC}-reuse`;
+    let host = await connect(WS_A, U('connor'));
+    let guest = await connect(WS_B, U('alice'));
+    const lookers = [await connect(WS_A, U('carol')), await connect(WS_B, U('dave'))];
+    const run = async (callId) => {
+      const rang = guest.wait(isCall('invite', (d) => d.callId === callId));
+      host.call('invite', { callId, lobbyName: doc, callerId: U('connor'), callerName: 'Connor', targetUserIds: [U('alice')],
+        kind: 'document-review', documentId: doc, title: callId, documentIds: [doc], media: 'audio' });
+      await rang;
+      const joined = host.wait(isCall('accepted', (d) => d.callId === callId));
+      guest.call('accepted', { callId, lobbyName: doc, callerId: U('alice'), targetUserIds: [U('connor')] });
+      await joined;
+      for (const s of [host, guest]) s.call('participant-state', { callId, lobbyName: doc, audioOn: true, cameraOn: false, screenSharing: false, status: 'in-call', displayName: s.sub });
+      await new Promise((r) => setTimeout(r, 300));
+    };
+    const callA = `reuse-a-${RUN}`; const callB = `reuse-b-${RUN}`;
+    // How call A ends: --reuse-end everyone (host ends it for everyone, default)
+    // | leave (each person leaves on their own) | kill (both tabs close without
+    // Leave; the empty call ends after the rejoin grace).
+    const how = flag('reuse-end', 'everyone');
+    let h = host; let g = guest;
+    try {
+      await run(callA);
+      if (how === 'kill') {
+        h.kill(); g.kill();
+        await new Promise((r) => setTimeout(r, REJOIN_GRACE_MS + 5000));
+        h = await connect(WS_A, U('connor')); g = await connect(WS_B, U('alice'));
+      } else if (how === 'leave') {
+        for (const [s, other] of [[g, U('connor')], [h, U('alice')]]) {
+          s.call('user-status', { callId: callA, lobbyName: doc, status: 'left', callerId: s.sub });
+          s.call('ended', { callId: callA, lobbyName: doc, targetUserIds: [other] });
+          await new Promise((r) => setTimeout(r, 300));
+        }
+      } else {
+        const endedAtGuest = g.wait(isCall('ended', (d) => d.callId === callA));
+        h.call('ended', { callId: callA, lobbyName: doc, forEveryone: true, targetUserIds: [U('alice')] });
+        await endedAtGuest;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+      host = h; guest = g;
+      await run(callB);
+      const answers = [];
+      for (const [i, looker] of lookers.entries()) {
+        const got = looker.wait(isCall('active-call', (d) => d.lobbyName === doc));
+        looker.call('status', { lobbyName: doc });
+        const d = (await got).frame.data;
+        const people = new Set(d.participantUserIds ?? []);
+        answers.push(`${i ? 'B' : 'A'}: ${d.callId === callB ? 'B' : d.callId === callA ? 'A (stale)' : d.callId ?? 'none'} · ${people.size} in call`);
+        if (!d.active || d.callId !== callB) throw new Error(`replica ${i ? 'B' : 'A'} answered ${d.callId ?? 'no call'} (want ${callB}); ${answers.join('; ')}`);
+        if (!people.has(U('connor')) || !people.has(U('alice'))) throw new Error(`replica ${i ? 'B' : 'A'} roster ${JSON.stringify([...people])}`);
+      }
+      return `A ended by '${how}' · ${answers.join(' · ')}`;
+    } finally {
+      try { host.call('ended', { callId: callB, lobbyName: doc, forEveryone: true, targetUserIds: [U('alice')] }); } catch { /* closing */ }
+      await new Promise((r) => setTimeout(r, 200));
+      for (const s of [host, guest, ...lookers]) { try { s.close(); } catch { /* closed */ } }
+    }
+  });
 
   // Tidy: end for everyone so nothing rings or lingers.
   try { connor.call('ended', { callId, lobbyName: DOC, forEveryone: true, targetUserIds: [U('alice'), U('frank')] }); } catch { /* closing */ }
