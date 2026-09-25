@@ -498,7 +498,9 @@ dark case was a real lost join: Frank's `POST /api/video/sessions/<id>/join` got
 13:18:12.9Z because the supervised `:13001` forward had exited at 13:18:12.4Z ("lost connection to pod", one stream
 reset) and was re-forwarded at 13:18:13Z (`port-platform-api` log). Platform-api itself never saw the request and
 answered `/health` throughout; the gateway refused nothing. Three reruns of the spec on the same build, alone on the
-document: 16/16, 16/16, 16/16 — no call code was at fault. What the failure exposed, both fixed:
+document: 16/16, 16/16, then 12/16 while another session's gateway rebuilds swapped the pod three times inside the
+run (`port-gateway` log 13:49–13:54Z: every socket dropped, so a ring never swept to "Didn't answer" and a re-rung
+popover counted "1 person") — no call code was at fault. What the failure exposed, both fixed:
 
 - **The joiner saw nothing.** `accept()` pops the ring, and the dock was gated on `call.joined` or a browser that
   had been in the call, so a join that failed before it connected left no popover, no dock and no error. Now a join
