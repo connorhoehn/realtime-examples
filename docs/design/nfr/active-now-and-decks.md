@@ -587,7 +587,9 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
   to every node with a subscriber). So each subscriber got each line once per replica: 2× at 2 replicas. The
   relay now delivers to its own replica's sockets only (`broadcastToLocalChannel`), the same fix the pipeline
   relay made (NFR #58). `test/caption-relay.test.js` models an N-node cluster: the old code fails at 2 and 3
-  replicas, the new code delivers exactly once at 1, 2 and 3. No sweep-leader gate needed.
+  replicas, the new code delivers exactly once at 1, 2 and 3. Measured on two real gateway processes (below):
+  5 lines published → **10 per subscriber with the old relay, 5 with the fix**, on both replicas. No
+  sweep-leader gate needed.
 - **Ringing across replicas** rides the existing `getClientsByUserId` → `sendToClient` relay. A target with no
   connected client on any replica is marked `notified` and gets a `document-call-invite` notification
   (`notif:list:<uid>`, 30 d) whose action links to `/documents/<id>?call=<callId>`, replayed as
@@ -609,9 +611,18 @@ other); the durable record (title, `documentIds`, host, media) is the PA `docume
 - **POST /api/video/sessions 500 (reported earlier today).** Not reproducible at 2 platform-api replicas: both
   pods probed directly returned 200/201 for document, fresh and `global` lobbies, and a `findOrCreate` on pod B
   reused the row pod A wrote (no per-pod state on this path). The pods had been rebuilt about 7 minutes before.
-- **Measured two-replica behaviour:** `scripts/dev/document-calls-two-replica-check.mjs --port-forward`
-  (one socket per gateway pod). Against the one-replica stack before lanes B/C were served: ring and accept
-  PASS; the new frames were not yet served. _Live two-replica numbers pending the merge._
+- **Measured two-replica behaviour:** `scripts/dev/document-calls-two-replica-check.mjs` (one socket per
+  replica). Run against two gateway processes from the `document-calls` branch (RM 0.96.0 `2a3ac004`, EC 0.8.2)
+  sharing a private Redis, with the peer register on (`POD_IP`, `NODE_ENV`, distinct `WSG_CLUSTER_PORT`):
+  **9/9 PASS**. Ring across replicas 42 ms (both targets), accept back 26 ms, `present` → `call-meta` on A 11 ms
+  and B 9 ms, `set-documents` → B 13 ms, offline invitee `notified` and its notice replayed on connect,
+  `invite-expired {frank}` at 72 s (60 s TTL + sweep; the call survived, frank `missed`), hard socket drop →
+  `reconnecting` +11 ms, `left` +30.0 s (the rejoin grace). Against Tilt with its one replica only ring and
+  accept were served. _Tilt two-replica run pending the merge to main._
+- **Two replicas need peer discovery for ringing.** Without the Redis peer register (no `POD_IP`), each
+  process measured zero peers and the router's `isClientLive` declared every other-replica client dead, so
+  invites were dropped (`dropped 1 non-OPEN local client`, `planned: 0`) and targets were marked `notified`.
+  k8s pods get `POD_IP`, so Tilt is not affected; any non-k8s multi-process setup must set it.
 - **Replica flips:** none made by lane C yet. When the live check runs:
   `tilt args --port=11350 -- --gateway-replicas=2 --pipeline-relay=off`, then restore with
   `tilt args --port=11350 --clear`, and record both times here.
