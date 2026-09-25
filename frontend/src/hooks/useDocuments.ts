@@ -33,6 +33,8 @@ export interface DocumentInfo {
    * The start-a-call drawer's "Document collaborators" is owner + editors.
    */
   editors?: string[];
+  /** A live call on this document (documents list indicator); see useDocumentCallIndicators. */
+  call?: { callId: string; title: string; participantCount: number };
   /**
    * The conversation this document was created in, when it was created in
    * one. Server-persisted (crdt-documents.channel), so it survives a restart

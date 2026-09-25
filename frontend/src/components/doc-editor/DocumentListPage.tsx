@@ -50,7 +50,8 @@ import {
   type DocumentResultItem,
   type DropdownMenuSection,
 } from '@connorhoehn/ui-components/shared';
-import { ChevronIcon, PlusIcon, SlidersIcon, UploadIcon, usePromptContext } from '@connorhoehn/ui-components';
+import { CallPresenceIndicator, ChevronIcon, PlusIcon, SlidersIcon, UploadIcon, usePromptContext } from '@connorhoehn/ui-components';
+import { useDocumentCallIndicators } from './call/useDocumentCallIndicators';
 import { NewDocumentModal, type DocumentShape, type NewDocumentModalProps } from '@connorhoehn/ui-components/doc-editor';
 import {
   useDocumentSearch,
@@ -265,6 +266,23 @@ export default function DocumentListPage({
       .map((item) => resultItem(item, prompt.has(item.id))),
     [search.items, documents.length, docById, prompt, trashedIds],
   );
+
+  // A live call on a row (SPEC §2.7): "Call · N" with the face pile, opening
+  // the document (whose head then offers Join · N).
+  const rowIds = useMemo(() => rows.map((r) => r.id), [rows]);
+  const callIndicators = useDocumentCallIndicators(rowIds, identity?.idToken ?? null);
+  const rowTrailing = useCallback((item: DocumentResultItem) => {
+    const call = callIndicators.get(item.id);
+    if (!call) return null;
+    return (
+      <CallPresenceIndicator
+        participants={[]}
+        count={call.participantCount}
+        label={call.title}
+        onClick={() => onOpenDocument(item.id)}
+      />
+    );
+  }, [callIndicators, onOpenDocument]);
 
   const [renaming, setRenaming] = useState<{ id: string; title: string } | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -543,6 +561,7 @@ export default function DocumentListPage({
             onOpen={(item) => onOpenDocument(item.id)}
             onToggleAttach={(item) => { prompt.toggle({ id: item.id, title: item.title, kind: item.kind }); }}
             rowMenu={rowMenu}
+            rowTrailing={rowTrailing}
             aria-label="Search results"
             emptyState={search.loading ? null : (
               <EmptyState

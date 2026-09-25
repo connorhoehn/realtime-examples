@@ -135,13 +135,38 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
   const incoming = useIncomingDocumentCalls({ gateway, localUserId: userId || null, onAccept });
 
   const inDocumentCall = call.joined && call.phase !== 'ended' && call.phase !== 'idle';
-  const header = useMemo(() => headerCallAction(call, call.inCallCount), [call]);
+  // Someone not in the call learns who is on it from the gateway roster
+  // (`active-call` / `user-status`), which is live; RM's discovered count can
+  // lag or be missing (request to lane B), and a PA session count can be a ghost.
+  const hangoutForRoster = useHangoutDomainOptional();
+  const rosterLobby = call.call ? (call.call.lobbyName || call.call.documentId) : null;
+  const liveRosterCount = rosterLobby && hangoutForRoster ? hangoutForRoster.lobbyRoster(rosterLobby, call.call?.callId).length : 0;
+  const othersCount = call.joined ? call.inCallCount : hangoutForRoster ? liveRosterCount : call.inCallCount;
+  const header = useMemo(() => headerCallAction({ ...call, participants: call.joined ? call.participants : [] }, othersCount), [call, othersCount]);
   // A ring for a call this browser has not discovered yet (the document was
   // open before the call began): re-read it, so the popover and the head's
   // `Join · N` have the call and its count.
   const ringCallId = incoming.current?.callId ?? null;
   const refreshCall = call.refresh;
-  useEffect(() => { if (ringCallId) refreshCall(); }, [ringCallId, refreshCall]);
+  // While it rings, keep re-reading: RM sends a non-participant no roster
+  // updates, so people joining during the ring ("3 people in the call") are
+  // only learned this way. At most one read per 4 s, for at most the 60 s ring.
+  useEffect(() => {
+    if (!ringCallId) return;
+    refreshCall();
+    const timer = setInterval(refreshCall, 4_000);
+    return () => clearInterval(timer);
+  }, [ringCallId, refreshCall]);
+  // A call you are not in sends you nothing when it ends; re-read it while the
+  // head offers `Join · N`, so a finished call stops being offered.
+  const watchingOthers = !call.joined && call.call !== null;
+  useEffect(() => {
+    if (!watchingOthers) return;
+    const timer = setInterval(refreshCall, 20_000);
+    const onFocus = () => refreshCall();
+    window.addEventListener('focus', onFocus);
+    return () => { clearInterval(timer); window.removeEventListener('focus', onFocus); };
+  }, [watchingOthers, refreshCall]);
   // Ringing counts as a call on this document: the toolbar reads Call, not Start call (mockup 05).
   const documentCallLive = header.live || incoming.current?.documentId === routeDocumentId;
   const toolbarLabel = toolbarCallLabel({ onDocument: routeDocumentId !== null, documentCallLive, inDocumentCall, inOtherCall });
@@ -268,6 +293,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     hadJoined,
     dismissDock,
     inDocumentCall,
+    othersCount,
     header,
     toolbarLabel,
     surface,
@@ -276,7 +302,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, dismissDock, inDocumentCall, othersCount, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   const desiredMedia = useMemo(() => ({ audioOn: call.self.audioOn, cameraOn: call.self.cameraOn }), [call.self.audioOn, call.self.cameraOn]);
