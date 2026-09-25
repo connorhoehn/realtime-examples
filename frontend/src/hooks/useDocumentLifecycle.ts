@@ -470,6 +470,14 @@ export function useDocumentLifecycle(
       return;
     }
     void load();
+    // A read still in flight when the page unmounts (or the document changes)
+    // must not land: bumping the sequence makes every check in `load` drop it,
+    // including the `finally` that would otherwise setLoading on an unmounted
+    // tree — which, after a test environment tears down, throws
+    // "window is not defined" as an unhandled rejection.
+    // A counter, not a DOM node: bumping its CURRENT value is the point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { requestSeqRef.current++; };
     // `load` reads documentId/idToken through refs, which the effect above
     // updates first; depending on the raw values is what makes it re-run.
   }, [documentId, idToken, load]);
