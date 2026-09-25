@@ -67,7 +67,7 @@ import type { DocumentInfo } from './DocumentListPage';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 import { useDocumentFolders, useDocumentWork, type DocumentFolder, type UseDocumentWorkResult } from '@connorhoehn/realtime-modules/client';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import { useDocumentsTransport } from './brief/useBriefSections';
+import { useDocumentsSessionEpoch, useDocumentsTransport } from './brief/useBriefSections';
 
 const EMPTY_FOLDERS: DocumentFolder[] = [];
 
@@ -536,7 +536,8 @@ export function useDocumentEditorShellBinding(
   // folder in the explorer. Unfiled documents have no path.
   // The domain's store when there is one — one subscription for the page.
   const domainFolders = domain?.folders;
-  const ownFolders = useDocumentFolders({ transport, enabled: !!documentId && !!transport && !domainFolders, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  const sessionEpoch = useDocumentsSessionEpoch();
+  const ownFolders = useDocumentFolders({ transport, sessionEpoch, enabled: !!documentId && !!transport && !domainFolders, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
   const folders = domainFolders ?? ownFolders;
   const folderId = documentId ? folders.folderOf(documentId) : null;
   const folderPath = folderId ? folders.pathOf(folderId) : EMPTY_FOLDERS;

@@ -222,6 +222,17 @@ describe('DocumentFolderService', () => {
         expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, folderId: c.id });
     });
 
+    it('every subscribe answers with the whole picture — a remount (unsubscribe, subscribe) and a repeat subscribe on the same socket both get a list', async () => {
+        const { svcA, a } = setup();
+        const lists = () => (a.node.inbox.get('alice') ?? []).filter((m: Rec) => m.type === 'document-folders:list');
+        await svcA.handleAction('alice', 'subscribe', { requestId: 's1' });
+        await svcA.handleAction('alice', 'unsubscribe', {});
+        await svcA.handleAction('alice', 'subscribe', { requestId: 's2' });
+        await svcA.handleAction('alice', 'subscribe', { requestId: 's3' });
+        expect(lists().map((m: Rec) => m.requestId)).toEqual(['s1', 's2', 's3']);
+        expect(a.node.subs.get(folderHubChannel('org1'))?.has('alice')).toBe(true);
+    });
+
     it('a move on replica A reaches a subscriber on replica B as an id-only documentsMoved signal (R1.5)', async () => {
         const { svcA, svcB, a, b, last } = setup();
         await svcB.handleAction('bob2', 'subscribe', { requestId: 's' });

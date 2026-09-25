@@ -102,6 +102,13 @@ export interface UseWebSocketReturn {
    * Null until the first inbound frame.
    */
   lastInboundAt: number | null;
+  /**
+   * The library socket's session epoch: 0 until the first gateway session,
+   * then bumped on every session (first connect and every reconnect). Hooks
+   * that subscribe on mount key off it — a frame sent at epoch 0 is dropped
+   * by the not-yet-open socket, and without the bump nothing re-sends it.
+   */
+  sessionEpoch?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -697,5 +704,6 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     disconnect,
     reconnect,
     lastInboundAt,
+    sessionEpoch: lib.sessionEpoch,
   };
 }

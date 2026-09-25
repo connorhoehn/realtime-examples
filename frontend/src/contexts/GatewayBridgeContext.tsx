@@ -61,6 +61,9 @@ export function GatewayBridgeProvider({
       lastError: ws.lastError,
       sessionToken: ws.sessionToken,
       clientId: ws.clientId,
+      // Library hooks resubscribe per epoch; without it a subscribe sent
+      // before the socket opened was lost for the life of the page.
+      sessionEpoch: ws.sessionEpoch,
       currentChannel: ws.currentChannel,
       switchChannel: ws.switchChannel,
       sendMessage: ws.sendMessage,

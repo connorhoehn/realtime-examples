@@ -54,6 +54,14 @@ export function useDocumentsTransport(): PipelineRunTransport | null {
   );
 }
 
+/**
+ * The socket's session epoch, to pass with `useDocumentsTransport()` to a hook
+ * that subscribes on mount (0 = no session yet; the hook waits for it).
+ */
+export function useDocumentsSessionEpoch(): number | undefined {
+  return useWebSocketContextOptional()?.ws.sessionEpoch;
+}
+
 // ---------------------------------------------------------------------------
 // Meta bar options
 // ---------------------------------------------------------------------------

@@ -67,7 +67,7 @@ export function useDocumentsDomainOptional(): DocumentsDomainValue | null {
 }
 
 export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
-  const { sendMessage, onMessage, connectionState } = useWebSocketContext();
+  const { sendMessage, onMessage, connectionState, ws } = useWebSocketContext();
 
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
@@ -77,7 +77,10 @@ export function DocumentsDomainProvider({ children }: { children: ReactNode }) {
     () => ({ send: sendMessage as PipelineRunTransport['send'], onMessage: onMessage as PipelineRunTransport['onMessage'] }),
     [sendMessage, onMessage],
   );
-  const folders = useDocumentFolders({ transport: folderTransport, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
+  // The session epoch is load-bearing: this provider mounts with the app,
+  // before the socket is open, and a subscribe sent then is dropped. The
+  // hook subscribes again when the epoch moves (first session, reconnects).
+  const folders = useDocumentFolders({ transport: folderTransport, sessionEpoch: ws.sessionEpoch, ...(identity?.userId ? { currentUserId: identity.userId } : {}) });
   const { documents: allDocuments, createDocument, deleteDocument, presence, updateDocumentMeta, copyDocument } = useDocuments({
     sendMessage,
     onMessage,
