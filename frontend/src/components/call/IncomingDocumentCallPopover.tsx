@@ -45,7 +45,16 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
   const titles = current.documentTitles ?? {};
   const documents = [current.documentId, ...current.documentIds.filter((id) => id !== current.documentId)]
     .map((id) => ({ id, title: titles[id] || (id === current.documentId ? current.title.replace(/ review$/, '') : 'Document') }));
-  const participants = (current.participants ?? []).map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }));
+  // The invite carries who was in the call when it was SENT; the call's live
+  // roster (this browser reads the document's call too) is fresher.
+  const live = ctx.call.call?.callId === current.callId
+    ? ctx.call.participants.filter((p) => p.state === 'in-call' || p.state === 'reconnecting')
+    : [];
+  const fromInvite = (current.participants ?? []).map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }));
+  const participants = live.length > fromInvite.length
+    ? live.map((p) => ({ id: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}) }))
+    : fromInvite;
+  const participantCount = Math.max(current.participantCount, live.length);
   const { devices, av } = ctx;
   const join = () => ctx.incoming.accept({ micOn, cameraOn });
 
@@ -59,7 +68,7 @@ export function IncomingDocumentCallPopover({ inOtherCall }: { inOtherCall: bool
       documents={documents}
       onOpenDocument={(id) => navigate(`/documents/${encodeURIComponent(id)}`)}
       participants={participants}
-      participantCount={current.participantCount}
+      participantCount={participantCount}
       mic={{
         on: micOn,
         onToggle: () => setMicOn((v) => !v),

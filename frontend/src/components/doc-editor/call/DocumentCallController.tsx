@@ -136,7 +136,8 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
 
   const inDocumentCall = call.joined && call.phase !== 'ended' && call.phase !== 'idle';
   const header = useMemo(() => headerCallAction(call, call.call?.participantCount), [call]);
-  const documentCallLive = header.live;
+  // Ringing counts as a call on this document: the toolbar reads Call, not Start call (mockup 05).
+  const documentCallLive = header.live || incoming.current?.documentId === routeDocumentId;
   const toolbarLabel = toolbarCallLabel({ onDocument: routeDocumentId !== null, documentCallLive, inDocumentCall, inOtherCall });
 
   // A start drawer is about the document on screen: it closes when the route
