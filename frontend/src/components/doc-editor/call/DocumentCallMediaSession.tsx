@@ -103,8 +103,15 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
   const swapped = useRef<MediaStreamTrack | null>(null);
   const outputTrack = effects?.outputTrack ?? null;
   const [swapRetry, setSwapRetry] = useState(0);
+  const publishedVideo = lvs.members.find((m) => m.isSelf)?.streams[0]?.getVideoTracks()[0] ?? null;
   useEffect(() => {
     if (!lvs.isJoined || !outputTrack || swapped.current === outputTrack) return;
+    // First output while effects are off: it IS the raw camera that joined —
+    // already on the wire. Republishing it would make LVS stop the previous
+    // track (the camera the pipeline reads). Later outputs always swap: the
+    // self tile shows the new track before the sender does, so "same as the
+    // self stream" is no proof it is published.
+    if (swapped.current === null && outputTrack === publishedVideo) { swapped.current = outputTrack; return; }
     let cancelled = false;
     void replaceLocalVideoTrack(outputTrack).then((ok) => {
       if (cancelled) return;
@@ -113,7 +120,7 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
       setTimeout(() => { if (!cancelled) setSwapRetry((n) => n + 1); }, 500);
     });
     return () => { cancelled = true; };
-  }, [outputTrack, lvs.isJoined, lvs.isCameraEnabled, replaceLocalVideoTrack, swapRetry]);
+  }, [outputTrack, publishedVideo, lvs.isJoined, lvs.isCameraEnabled, replaceLocalVideoTrack, swapRetry]);
 
   // Leaving the call unmounts this: release the channel and clear the report.
   useEffect(() => () => { leave(); onReport(null); }, [leave, onReport]);
