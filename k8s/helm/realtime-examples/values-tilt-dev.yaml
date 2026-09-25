@@ -3,6 +3,19 @@
 # Lists replace, they do not merge, so this repeats the chart's default
 # platform-api mounts and adds the ones whose volumes only Tilt declares.
 platformApi:
+  # NFR #233: the live update runs tsc INSIDE this container, beside the
+  # running node process. Under the chart's 500m CFS limit the pair was
+  # throttled in 332 of 343 periods (cpu.stat, 2026-09-24): /livez took >3 s
+  # for 75 s, liveness killed the container, the new container replayed the
+  # live update (tsc again) and the loop held the pod unready for ~60 min.
+  # Dev-only: 2 CPUs of headroom (the node has 6); requests unchanged.
+  resources:
+    limits:
+      cpu: "2"
+      memory: 2Gi
+    requests:
+      cpu: 250m
+      memory: 512Mi
   extraVolumeMounts:
     - name: claude-creds
       mountPath: /root/.claude

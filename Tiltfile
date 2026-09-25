@@ -444,8 +444,11 @@ docker_build(
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
+            # nice -n 19: tsc shares the container's CPU with the serving
+            # process; at equal priority it starved /livez past the liveness
+            # timeout (NFR #233).
             'cd /app && NODE_OPTIONS="--max-old-space-size=1024" ' +
-            'npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
+            'nice -n 19 npx tsc --noCheck --project tsconfig.build.json 2>&1 || ' +
             '{ echo "##### [live-update] tsc FAILED — pod is still running prior dist/. ' +
             'Fix the syntax error or rebuild the image (touch Dockerfile). #####"; exit 0; }; ' +
             # NFR #65: record the source this dist/ now reflects. A pod that is
