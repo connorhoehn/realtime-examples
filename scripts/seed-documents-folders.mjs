@@ -34,6 +34,9 @@
 //
 //   node scripts/seed-documents-folders.mjs [--owner dev-connor] [--dry-run]
 //
+// Also writes the one-line descriptions of the six "release" results of the
+// All documents search mockup (exec-ac864c57) on those seeded documents.
+//
 // Env: WS_URL (default ws://localhost:18080), WORK_GRAPH_ORG (default dev-org).
 
 import WebSocket from 'ws';
@@ -326,6 +329,32 @@ async function main() {
       summary.comments.push(`${r.ok ? 'posted' : `refused ${r.status}`} (${author}): ${text.slice(0, 30)}…`);
     }
     summary.anchors = await anchorPlanComments(gw, plan.id);
+  }
+
+  // The All documents mockup (`exec-ac864c57`) shows a one-line summary under
+  // each of the six "release" results. A page's summary is its opening
+  // sentence (platform search, NFR #230) and falls back to the description;
+  // a deck has only the description. These are seed-owned documents; the
+  // line is written when the row does not already carry it, as the owner,
+  // through the gateway's own updateDocumentMeta.
+  const newest = (re) => documents.filter((d) => re.test(d.id)).sort((a, b) => (a.id < b.id ? 1 : -1))[0];
+  const DESCRIPTIONS = [
+    [newest(/^active-now-.*-release-plan$/), 'Launch milestones, outstanding risks, and accountable owners.'],
+    [documents.find(title('Planning sync transcript')), 'Release scope agreed; export performance needs a follow-up.'],
+    [documents.find(title('Sprint notes')), 'What shipped this sprint, remaining work, and release blockers.'],
+    [documents.find(title('Launch checklist')), 'Release checks for testing, rollout, and support readiness.'],
+    [newest(/^active-now-.*-sprint-review$/), 'Previous release review: progress, risks, and next steps.'],
+    [documents.find(title('Migration brief')), 'Tenant migration plan and release rollback requirements.'],
+  ];
+  summary.descriptions = [];
+  for (const [doc, description] of DESCRIPTIONS) {
+    if (!doc) { summary.descriptions.push(`missing: ${description.slice(0, 30)}…`); continue; }
+    const current = (doc.description ?? '').trim();
+    if (current === description) { summary.descriptions.push(`already: ${doc.title}`); continue; }
+    if (DRY) { summary.descriptions.push(`would describe: ${doc.title}`); continue; }
+    const echoed = gw.wait((f) => f.type === 'crdt' && f.action === 'documentMetaUpdated' && f.documentId === doc.id, 10_000).catch(() => null);
+    gw.send({ service: 'crdt', action: 'updateDocumentMeta', documentId: doc.id, meta: { description } });
+    summary.descriptions.push(`${(await echoed) ? 'described' : 'no echo'}: ${doc.title}`);
   }
 
   view = await call(gw, 'list', { requestId: `seed-folders-list-after-${Date.now()}` });

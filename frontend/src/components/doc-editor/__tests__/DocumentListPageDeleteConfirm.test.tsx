@@ -11,6 +11,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 
 import DocumentListPage, { type DocumentInfo } from '../DocumentListPage';
+import { rowMenuTrigger, setSearchDocs } from './documentSearchMock';
+
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDocumentSearch: (await import('./documentSearchMock')).fakeUseDocumentSearch,
+}));
+
 
 const onDeleteDocument = vi.fn();
 const onOpenDocument = vi.fn();
@@ -30,6 +37,7 @@ function doc(patch: Partial<DocumentInfo> = {}): DocumentInfo {
 }
 
 function renderList(documents: DocumentInfo[] = [doc()]) {
+  setSearchDocs(documents);
   return render(
     <DocumentListPage
       documents={documents}
@@ -42,11 +50,10 @@ function renderList(documents: DocumentInfo[] = [doc()]) {
   );
 }
 
-/** The × only exists while the card is hovered, so hover then click it. */
+/** Delete lives in the row's ⋯ menu. */
 function clickDelete(id = 'doc-1') {
-  const card = screen.getByTestId(`document-card-${id}`);
-  fireEvent.mouseEnter(card);
-  fireEvent.click(screen.getByTitle('Delete document'));
+  fireEvent.click(rowMenuTrigger(id));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete…' }));
 }
 
 const dialog = () => screen.queryByRole('dialog');
@@ -57,7 +64,7 @@ beforeEach(() => vi.clearAllMocks());
 afterEach(() => cleanup());
 
 describe('deleting a document from the list', () => {
-  it('asks nothing until the × is clicked', () => {
+  it('asks nothing until Delete… is picked', () => {
     renderList();
     expect(dialog()).toBeNull();
     expect(onDeleteDocument).not.toHaveBeenCalled();

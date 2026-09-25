@@ -1,10 +1,9 @@
-// Pins per-row administration on the document index: the ⋯ menu, multi-select,
-// the bulk bar, and where a failed share ends up.
+// Pins per-row administration on the document index: the ⋯ menu, the Add
+// toggle, and where a failed share ends up.
 //
 // Two of these are the kind of bug that ships green. A row's own click OPENS
-// the document, so every control added inside it — the checkbox, the menu
-// trigger, and every item in the menu panel — has to stop propagation or the
-// list navigates away the instant you touch it. React portals bubble through
+// the document, so every control beside it — the toggle, the menu trigger,
+// and every item in the menu panel — must never open it. React portals bubble through
 // the COMPONENT tree, not the DOM tree, so a menu panel rendered into
 // document.body still delivers its clicks to the row; that is the half a
 // hand-check misses.
@@ -20,6 +19,14 @@ import { render, screen, fireEvent, cleanup, within, act } from '@testing-librar
 import DocumentListPage, { type DocumentInfo } from '../DocumentListPage';
 import { IdentityProvider } from '../../../contexts/IdentityContext';
 import { roomFeedChannel } from '../../../hooks/useShareToRoom';
+import { rowMenuTrigger, setSearchDocs } from './documentSearchMock';
+import { resetPromptContextStores } from '@connorhoehn/ui-components';
+
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  useDocumentSearch: (await import('./documentSearchMock')).fakeUseDocumentSearch,
+}));
+
 
 // ---------------------------------------------------------------------------
 // The share substrate.
@@ -132,24 +139,23 @@ function list(documents: DocumentInfo[]) {
 }
 
 function renderList(documents: DocumentInfo[] = [doc()]) {
+  setSearchDocs(documents);
   return render(list(documents));
 }
 
 /** Open a row's ⋯ menu and hand back its panel. */
 function openRowMenu(id = 'doc-1'): HTMLElement {
-  const holder = screen.getByTestId(`document-row-actions-${id}`);
-  fireEvent.click(within(holder).getByRole('button'));
-  return screen.getByTestId('document-row-menu');
+  fireEvent.click(rowMenuTrigger(id));
+  return screen.getByTestId('document-result-menu');
 }
-
-const checkbox = (id: string) => screen.getByTestId(`document-select-${id}`) as HTMLInputElement;
-const masterBox = () => screen.getByTestId('document-select-all') as HTMLInputElement;
 
 beforeEach(() => {
   vi.clearAllMocks();
   shareError = null;
   canShare = true;
   shareSpy.mockResolvedValue(true);
+  resetPromptContextStores();
+  try { sessionStorage.clear(); } catch { /* blocked storage */ }
 });
 afterEach(() => cleanup());
 
@@ -165,12 +171,16 @@ describe('the row action menu', () => {
     }
   });
 
-  it('is reachable without a hover, unlike the ×', () => {
-    // The × materialises on mouseenter only. A keyboard user reaching the row
-    // has no pointer to hover with, so the menu has to be in the DOM already.
+  it('is in the DOM without a hover, so a keyboard user can reach it', () => {
     renderList();
-    expect(screen.getByTestId('document-row-actions-doc-1')).toBeTruthy();
-    expect(screen.queryByTitle('Delete document')).toBeNull();
+    expect(rowMenuTrigger('doc-1')).toBeTruthy();
+  });
+
+  it('names the owner in the menu, not in a column', () => {
+    renderList([doc({ createdByName: 'Zoe Park' })]);
+    expect(screen.queryByText(/Owned by Zoe Park/)).toBeNull();
+    openRowMenu();
+    expect(screen.getByText(/Owned by Zoe Park/)).toBeTruthy();
   });
 
   it('does not open the document when a menu item is picked', () => {
@@ -295,7 +305,7 @@ describe('where a failed share ends up', () => {
 
     rerender(list([doc({ id: 'other', title: 'Retro Notes' })]));
 
-    expect(screen.queryByTestId('document-card-doc-1')).toBeNull();
+    expect(document.querySelector('[data-id="doc-1"]')).toBeNull();
     expect(screen.getByTestId('document-share-error')).toHaveTextContent(/Q3 Launch Plan/);
   });
 
@@ -326,182 +336,35 @@ describe('where a failed share ends up', () => {
   });
 });
 
-describe('selecting documents', () => {
-  const three = [
-    doc({ id: 'a', title: 'A' }),
-    doc({ id: 'b', title: 'B' }),
-    doc({ id: 'c', title: 'C' }),
-  ];
-
-  it('shows no bulk bar until something is ticked', () => {
-    renderList(three);
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
-  });
-
-  it('does not open the document when a box is ticked', () => {
-    renderList(three);
-    fireEvent.click(checkbox('a'));
+describe('the Add toggle', () => {
+  it('puts the document into the prompt context without opening it, and takes it back out', () => {
+    renderList();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Q3 Launch Plan' }));
     expect(onOpenDocument).not.toHaveBeenCalled();
-    expect(checkbox('a').checked).toBe(true);
+    const added = screen.getByRole('button', { name: 'Remove Q3 Launch Plan' });
+    expect(added).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(added);
+    expect(screen.getByRole('button', { name: 'Add Q3 Launch Plan' })).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('counts what is armed', () => {
-    renderList(three);
-    fireEvent.click(checkbox('a'));
-    fireEvent.click(checkbox('c'));
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('2 selected');
-  });
-
-  it('reads mixed while only some rows are ticked, and checked once all are', () => {
-    renderList(three);
-    expect(masterBox().indeterminate).toBe(false);
-
-    fireEvent.click(checkbox('a'));
-    expect(masterBox().indeterminate).toBe(true);
-    expect(masterBox().checked).toBe(false);
-
-    fireEvent.click(checkbox('b'));
-    fireEvent.click(checkbox('c'));
-    expect(masterBox().indeterminate).toBe(false);
-    expect(masterBox().checked).toBe(true);
-  });
-
-  it('takes all visible rows, then gives them back', () => {
-    renderList(three);
-    fireEvent.click(masterBox());
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('3 selected');
-
-    fireEvent.click(masterBox());
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
-  });
-
-  it('keeps a selection across a search that hides the row', () => {
-    // Selection is held by id precisely so filtering, sorting and paging do
-    // not silently disarm what the user lined up.
-    renderList(three);
-    fireEvent.click(checkbox('a'));
-    fireEvent.change(screen.getByLabelText('Search documents by title'), {
-      target: { value: 'B' },
-    });
-
-    expect(screen.queryByTestId('document-card-a')).toBeNull();
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('1 selected');
-  });
-
-  it('drops a row that someone else deleted rather than counting a ghost', () => {
-    const { rerender } = renderList(three);
-    fireEvent.click(masterBox());
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('3 selected');
-
-    rerender(list([doc({ id: 'a', title: 'A' })]));
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('1 selected');
-  });
-
-  it('lets Escape out of a selection', () => {
-    renderList(three);
-    fireEvent.click(masterBox());
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
-  });
-
-  it('Clear does the same thing with a mouse', () => {
-    renderList(three);
-    fireEvent.click(masterBox());
-    fireEvent.click(screen.getByTestId('document-bulk-clear'));
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
-  });
-});
-
-describe('acting on a selection', () => {
-  const three = [
-    doc({ id: 'a', title: 'A' }),
-    doc({ id: 'b', title: 'B' }),
-    doc({ id: 'c', title: 'C' }),
-  ];
-
-  it('asks before deleting, and names the count', () => {
-    renderList(three);
-    fireEvent.click(checkbox('a'));
-    fireEvent.click(checkbox('b'));
-    fireEvent.click(screen.getByTestId('document-bulk-delete'));
-
-    expect(screen.getByRole('dialog')).toHaveTextContent(/Delete 2 documents\?/);
-    expect(onDeleteDocument).not.toHaveBeenCalled();
-  });
-
-  it('deletes every selected id once, then disarms', () => {
-    renderList(three);
-    fireEvent.click(checkbox('a'));
-    fireEvent.click(checkbox('c'));
-    fireEvent.click(screen.getByTestId('document-bulk-delete'));
-    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
-
-    expect(onDeleteDocument).toHaveBeenCalledTimes(2);
-    expect(onDeleteDocument.mock.calls.map((c) => c[0]).sort()).toEqual(['a', 'c']);
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
-  });
-
-  it('keeps everything when the ask is declined', () => {
-    renderList(three);
-    fireEvent.click(masterBox());
-    fireEvent.click(screen.getByTestId('document-bulk-delete'));
-    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
-
-    expect(onDeleteDocument).not.toHaveBeenCalled();
-    expect(screen.getByTestId('document-bulk-count')).toHaveTextContent('3 selected');
-  });
-
-  it('shares every selected document in ONE pass, sequentially', async () => {
-    // `useShareToRoom` holds a synchronous in-flight guard: firing three
-    // shares in parallel would post one card and silently drop two.
-    renderList(three);
-    fireEvent.click(masterBox());
-
-    fireEvent.click(within(screen.getByTestId('document-bulk-share')).getByRole('button'));
-    await act(async () => {
-      fireEvent.click(
-        within(screen.getByTestId('document-bulk-share-menu')).getByRole('menuitem', { name: '#design' }),
-      );
-    });
-
-    expect(shareSpy).toHaveBeenCalledTimes(3);
-    expect(shareSpy.mock.calls.map((c) => (c[0] as { id: string }).id)).toEqual(['a', 'b', 'c']);
-    for (const call of shareSpy.mock.calls) {
-      expect(call[1]).toEqual({ channel: roomFeedChannel('room:design') });
-    }
-  });
-
-  it('names the count, not just "failed", when a bulk share is refused', async () => {
-    shareSpy.mockResolvedValue(false);
-    renderList(three);
-    fireEvent.click(masterBox());
-
-    fireEvent.click(within(screen.getByTestId('document-bulk-share')).getByRole('button'));
-    await act(async () => {
-      fireEvent.click(
-        within(screen.getByTestId('document-bulk-share-menu')).getByRole('menuitem', { name: '#design' }),
-      );
-    });
-
-    expect(screen.getByTestId('document-share-error')).toHaveTextContent(/3 documents/);
+  it('opens the document from the row itself', () => {
+    renderList();
+    fireEvent.click(screen.getByText('Q3 Launch Plan'));
+    expect(onOpenDocument).toHaveBeenCalledWith('doc-1');
   });
 });
 
 describe('an account with no documents at all', () => {
   it('offers a way to make one, not just a sentence about making one', () => {
-    // This page renders with `hideHeader` inside the app shell, so its own
-    // "+ New Document" button is off screen — the empty state used to leave a
-    // brand-new account with instructions and no control.
     renderList([]);
-    expect(screen.getByTestId('documents-empty')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('documents-empty-create'));
+    fireEvent.click(screen.getByTestId('empty-new-document'));
     expect(screen.getByRole('dialog', { name: /Create New Document/i })).toBeTruthy();
   });
 
-  it('shows no bulk bar, no table and no share banner', () => {
+  it('shows no search, no list and no share banner', () => {
     renderList([]);
-    expect(screen.queryByTestId('document-table')).toBeNull();
-    expect(screen.queryByTestId('document-bulk-bar')).toBeNull();
+    expect(screen.queryByTestId('document-search-input')).toBeNull();
+    expect(screen.queryByTestId('document-result-list')).toBeNull();
     expect(screen.queryByTestId('document-share-error')).toBeNull();
   });
 });

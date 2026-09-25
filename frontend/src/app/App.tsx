@@ -10,6 +10,7 @@ import { useAuth } from '../hooks/useAuth';
 import { useWebSocket } from '../hooks/useWebSocket';
 import { useCursors } from '../hooks/useCursors';
 import { useCRDT } from '@connorhoehn/realtime-modules/client';
+import { parseDocument } from 'distributed-core/applications/document';
 import { useReactions } from '../hooks/useReactions';
 import { useActivityBus } from '../hooks/useActivityBus';
 import { useCellDiscovery } from '../hooks/useCellDiscovery';
@@ -984,6 +985,31 @@ function DocumentListRoute(props: {
       .map((doc) => ({ id: doc.id, title: doc.title || 'Untitled', kind: doc.type === 'presentation' ? 'presentation' : doc.type === 'diagram' ? 'diagram' : 'page' }));
   }, [documents]);
 
+  // "Upload": a Markdown or text file becomes a page with that body — parsed
+  // into the same DocModel the transform flow seeds (`createDocument`'s
+  // `seedModel`), so headings, lists and tables survive. One page per file;
+  // the last one opens.
+  const uploadFiles = useCallback((files: File[]) => {
+    const readable = files.filter((f) => /\.(md|markdown|txt)$/i.test(f.name) || f.type.startsWith('text/'));
+    const skipped = files.length - readable.length;
+    if (skipped) toast(`${skipped} file${skipped === 1 ? '' : 's'} skipped — Upload takes Markdown or plain text.`, { type: 'error' });
+    readable.forEach((file, i) => {
+      void file.text().then((text) => {
+        const title = file.name.replace(/\.(md|markdown|txt)$/i, '').trim() || 'Untitled';
+        const last = i === readable.length - 1;
+        createDocument({
+          title, type: 'page', shape: 'page', seedModel: parseDocument(text), open: false,
+          ...(last ? { onCreated: (doc: { id: string }) => navigate(carryDevIdentity(`/documents/${doc.id}?type=page`, location.search)) } : {}),
+        });
+      }, () => toast(`Could not read ${file.name}.`, { type: 'error' }));
+    });
+  }, [createDocument, toast, navigate, location.search]);
+  // The search re-reads when the live list changes (a create, rename or delete).
+  const searchRefreshKey = useMemo(
+    () => `${documents.length}:${documents.reduce((max, d) => (d.updatedAt > max ? d.updatedAt : max), '')}:${documents.reduce((n, d) => n + (d.title?.length ?? 0), 0)}`,
+    [documents],
+  );
+
   // The list scrolls; the composer is pinned at the bottom of the column
   // with nothing below or over it (PLAN WS-K, lane L3).
   return (
@@ -1021,6 +1047,8 @@ function DocumentListRoute(props: {
       onCreateDocument={createDocument}
       onDeleteDocument={deleteDocument}
       onJumpToUser={(docId: string) => navigate(carryDevIdentity(`/documents/${docId}`, location.search))}
+      onUploadFiles={uploadFiles}
+      searchRefreshKey={searchRefreshKey}
     />
     </Stack>
     <AllDocumentsComposerDock
