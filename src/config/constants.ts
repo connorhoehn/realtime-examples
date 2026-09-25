@@ -182,6 +182,22 @@ export const SESSION_DEGRADED_WRITE_QUEUE_MAX = 1000;
 export const MAX_PAYLOAD_SIZE_BYTES = 65536;
 
 /**
+ * The one admitted exception to MAX_PAYLOAD_SIZE_BYTES: a `crdt seedDocument`
+ * (the initial binary migration of a document) may carry up to 8 MiB of
+ * update plus 2 KiB of envelope. Authorization still requires the narrow
+ * seed grant; this only sizes the frame.
+ */
+export const MAX_SEED_PAYLOAD_SIZE_BYTES = 8 * 1024 * 1024 + 2048;
+
+/**
+ * `maxPayload` handed to the `ws` server: the largest frame any validator
+ * will admit. Anything bigger is refused at the socket (close 1009) before
+ * it is buffered or parsed (NFR §5 #20) — without this, a 9 MB frame was
+ * fully read and JSON-parsed before the 64 KB check rejected it.
+ */
+export const MAX_WS_FRAME_BYTES = MAX_SEED_PAYLOAD_SIZE_BYTES;
+
+/**
  * Maximum channel name length (characters).
  *
  * Sized for GAP B.2 org-prefixed names: `org:<orgId>:<uuid>` is 41 chars plus

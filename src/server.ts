@@ -78,6 +78,7 @@ import {
     CHAT_MAX_MESSAGE_LENGTH,
     ACTIVITY_PUBLISH_MAX_ATTEMPTS,
     ACTIVITY_PUBLISH_BACKOFF_BASE_MS,
+    MAX_WS_FRAME_BYTES,
 } from './config/constants';
 // hub#1496 — boot-bounded Redis reconnect strategy (see initializeRedis).
 import {
@@ -2903,6 +2904,11 @@ class DistributedWebSocketServer {
     setupWebSocketServer(): void {
         this.wss = new (WebSocket as any).Server({
             noServer: true,
+            // Refuse over-size frames at the socket (close 1009) before they
+            // are buffered or parsed. Sized to the largest admitted frame
+            // (crdt seedDocument, 8 MiB + envelope); every other message is
+            // still held to MAX_PAYLOAD_SIZE_BYTES by the validator. NFR #20.
+            maxPayload: MAX_WS_FRAME_BYTES,
             // Only frames of 1 KB and up are compressed: the first frame of a
             // work-graph subscription is the whole activity view (52-80 KB of
             // JSON, ~10x smaller deflated); presence, chat and patches stay
@@ -3080,6 +3086,18 @@ class DistributedWebSocketServer {
             // Remember an early close synchronously; the teardown runs it.
             let closedDuringSetup: { code: number; reason: any } | null = null;
             ws.once('close', (code: number, reason: any) => { closedDuringSetup = { code, reason }; });
+            // `ws` emits 'error' on the socket (then closes it 1009) when a
+            // frame exceeds maxPayload. Until the session's own error handler
+            // is attached below, an unlistened 'error' would be an uncaught
+            // exception in the process — sink it here; the close path above
+            // already records the outcome.
+            ws.on('error', (error: any) => {
+                this.logger.warn('WebSocket error before session setup', {
+                    clientIP,
+                    error: error?.message,
+                    code: error?.code,
+                });
+            });
 
             try {
                 const resolved = await resolveReconnection(

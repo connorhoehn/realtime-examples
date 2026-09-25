@@ -1,7 +1,7 @@
 // validators/message-validator.ts
 
 import { ErrorCodes } from '../utils/error-codes';
-import { MAX_PAYLOAD_SIZE_BYTES } from '../config/constants';
+import { MAX_PAYLOAD_SIZE_BYTES, MAX_SEED_PAYLOAD_SIZE_BYTES } from '../config/constants';
 
 /**
  * Custom validation error with code and message
@@ -155,7 +155,7 @@ export class MessageValidator {
         const payloadSize = Buffer.byteLength(JSON.stringify(message), 'utf8');
 
         // Initial binary migration is larger than an incremental edit; authorization still requires the narrow seed grant.
-        const limit = message?.service === 'crdt' && message?.action === 'seedDocument' ? 8 * 1024 * 1024 + 2048 : this.maxPayloadSize;
+        const limit = message?.service === 'crdt' && message?.action === 'seedDocument' ? MAX_SEED_PAYLOAD_SIZE_BYTES : this.maxPayloadSize;
         if (payloadSize > limit) {
             throw new ValidationError(
                 ErrorCodes.PAYLOAD_TOO_LARGE,
