@@ -57,11 +57,43 @@ export function seedDocumentCalls(): SeededDocs {
 }
 
 /**
+ * Call only after the previous test's contexts are closed (every spec disposes
+ * them in `finally`): deleting Redis state under open sockets leaves the call
+ * alive in a gateway's memory (lane C).
+ *
  * End whatever an earlier run left on this document: the SFU session behind
  * its lobby, the gateway's call:meta / roster keys for calls on it, and the
  * five people's pending invites.
  */
+const devToken = (sub: string) =>
+  `eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({ sub, org_id: 'dev-org', exp: 9999999999 })).toString('base64url')}.dev`;
+
+/**
+ * platform-api keeps a closed tab's session "active" until the reaper's ~5 min
+ * grace, so the next test's header reads "Join · 1". End each participant's
+ * entry as that person, the way their own Leave would.
+ */
+export async function endDocumentSessions(docId: string): Promise<void> {
+  const api = process.env.PLATFORM_API_URL ?? 'http://localhost:13001';
+  type Sess = { sessionId: string; status: string; participants?: { userId: string; participantId: string }[] };
+  let sessions: Sess[] = [];
+  try {
+    const r = await fetch(`${api}/api/video/sessions/document/${encodeURIComponent(docId)}`, { headers: { Authorization: `Bearer ${devToken('dev-connor')}` } });
+    sessions = r.ok ? (((await r.json()) as { sessions?: Sess[] }).sessions ?? []) : [];
+  } catch { return; }
+  for (const sess of sessions.filter((x) => x.status === 'active')) {
+    for (const p of sess.participants ?? []) {
+      await fetch(`${api}/api/video/sessions/${encodeURIComponent(sess.sessionId)}/end`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${devToken(p.userId)}` },
+        body: JSON.stringify({ documentId: docId, lobbyName: docId, participantId: p.participantId }),
+      }).catch(() => {});
+    }
+  }
+}
+
 export async function resetDocumentCall(docId: string): Promise<void> {
+  await endDocumentSessions(docId);
   const sfu = process.env.SFU_BASE_URL ?? 'http://localhost:3901';
   const admin = process.env.SFU_ADMIN_TOKEN ?? 'admin';
   for (const lobby of [docId, `doc:${docId}`]) {
@@ -83,6 +115,8 @@ export async function resetDocumentCall(docId: string): Promise<void> {
     await redis.connect();
     try {
       const doomed: string[] = Object.values(PEOPLE).flatMap((p) => [`call:invites:user:${p.id}`, `call:user:${p.id}`]);
+      // The document → call index (lane C): a stale entry re-offers the old call.
+      doomed.push(`call:lobby:${docId}`, `call:lobby:doc:${docId}`);
       // Every call the five people are in (what pops "Reconnect to your call?").
       const callIds = new Set<string>();
       for (const p of Object.values(PEOPLE)) for (const id of await redis.sMembers(`call:user:${p.id}`)) callIds.add(id);
@@ -155,6 +189,18 @@ export class DocumentCall {
   /** A §7 test id; `.first()` because a surface may be mounted twice in transitions. */
   id(testId: string): Locator { return this.page.getByTestId(testId).first(); }
 
+  /** The checkbox a test id names — on the <input> itself or inside a row. */
+  checkbox(testId: string): Locator {
+    const t = `[data-testid="${testId}"]`;
+    return this.page.locator(`input${t}, ${t}[role="checkbox"], ${t} input[type="checkbox"], ${t} [role="checkbox"]`).first();
+  }
+
+  /** The text field a test id names — the <textarea>/<input> itself or inside it. */
+  field(testId: string): Locator {
+    const t = `[data-testid="${testId}"]`;
+    return this.page.locator(`textarea${t}, input${t}, ${t} textarea, ${t} input`).first();
+  }
+
   // ── start drawer (01) ────────────────────────────────────────────────────
   get drawer(): Locator { return this.id('start-call-drawer'); }
 
@@ -164,12 +210,13 @@ export class DocumentCall {
   }
 
   async setTitle(title: string): Promise<void> {
-    const heading = this.id('start-call-title');
-    if (!(await heading.locator('input').count())) await heading.click();
-    const input = heading.locator('input').first();
+    // EditableHeading: the pencil (`start-call-title-edit`) swaps the heading
+    // for an <input> that carries the same test id; Enter commits.
+    const input = this.page.locator('input[data-testid="start-call-title"]');
+    if (!(await input.count())) await this.id('start-call-title-edit').click();
     await input.fill(title);
     await input.press('Enter');
-    await expect(heading).toContainText(title);
+    await expect(this.id('start-call-title')).toContainText(title);
   }
 
   /** + Add → PickerDialog: an option only selects; "Add" (confirm-dialog-confirm) commits. */
@@ -187,7 +234,7 @@ export class DocumentCall {
   collaborator(userId: string): Locator { return this.id(`start-call-collaborator-${userId}`); }
 
   async setCollaborator(userId: string, checked: boolean): Promise<void> {
-    const box = this.collaborator(userId).getByRole('checkbox').first();
+    const box = this.checkbox(`start-call-collaborator-${userId}`);
     if ((await box.isChecked()) !== checked) await box.click();
     await expect(box).toBeChecked({ checked });
   }
@@ -204,9 +251,8 @@ export class DocumentCall {
     await this.setTitle(opts.title ?? CALL_TITLE);
     for (const d of opts.docs ?? [BRIEF_TITLE]) await this.addDocument(d);
     for (const u of opts.invite ?? []) await this.setCollaborator(u, true);
-    await this.id('start-call-message').locator('textarea').or(this.page.locator('textarea[data-testid="start-call-message"]'))
-      .first().fill(opts.message ?? CALL_MESSAGE);
-    const ring = this.id('start-call-ring').getByRole('checkbox').first();
+    await this.field('start-call-message').fill(opts.message ?? CALL_MESSAGE);
+    const ring = this.checkbox('start-call-ring');
     if ((await ring.isChecked()) !== (opts.ring ?? true)) await ring.click();
   }
 
@@ -258,12 +304,18 @@ export class DocumentCall {
 
   async setMic(on: boolean): Promise<void> { await this.toggleTo('call-dock-mic', on); }
   async setCamera(on: boolean): Promise<void> { await this.toggleTo('call-dock-camera', on); }
+  /**
+   * Flip a device toggle to `on`. The dock's controls are disabled (and read
+   * "off") while the call connects, so first wait until the button is enabled
+   * and shows the settled state — the opposite of `on` — then click once.
+   */
   async toggleTo(testId: string, on: boolean): Promise<void> {
-    const cur = await this.isPressed(testId);
-    if (cur === null || cur !== on) {
-      const inner = this.id(testId).locator('[aria-pressed]').first();
-      await ((await inner.count()) ? inner : this.id(testId)).click();
-    }
+    const btn = this.page.locator(`button[data-testid="${testId}"], [data-testid="${testId}"] button[aria-pressed]`).first();
+    await expect(btn).toBeEnabled({ timeout: 20_000 });
+    await expect.poll(() => this.isPressed(testId), { timeout: 15_000 }).not.toBeNull();
+    // Settled on the opposite state (e.g. camera really on before turning it off).
+    await expect.poll(() => this.isPressed(testId), { timeout: 10_000 }).toBe(!on).catch(() => {});
+    if ((await this.isPressed(testId)) !== on) await btn.click();
     await expect.poll(() => this.isPressed(testId)).toBe(on);
   }
 

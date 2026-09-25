@@ -22,7 +22,7 @@ for (const theme of THEMES) {
     const tag = `${theme} ${vpName(viewport)}`;
 
     test.describe(`calls/document-call ${tag}`, () => {
-      test.setTimeout(180_000);
+      test.setTimeout(240_000);
       let docs: ReturnType<typeof seedDocumentCalls>;
       test.beforeAll(() => { docs = seedDocumentCalls(); });
 
@@ -42,10 +42,12 @@ for (const theme of THEMES) {
           await expect(connor.id('start-call-documents')).toContainText('Auth architecture');
           await expect(connor.id('start-call-documents')).toContainText('Migration brief');
           for (const [p, on] of [[PEOPLE.alice, true], [PEOPLE.frank, true], [PEOPLE.bob, false], [PEOPLE.carol, false]] as const) {
-            await expect(connor.collaborator(p.id).getByRole('checkbox').first(), p.name).toBeChecked({ checked: on });
+            await expect(connor.checkbox(`start-call-collaborator-${p.id}`), p.name).toBeChecked({ checked: on });
           }
-          await expect(connor.collaborator(PEOPLE.alice.id)).toContainText('Online');
-          await expect(connor.collaborator(PEOPLE.bob.id)).toContainText('Online');
+          // Alice and Bob have the page open, Frank does not (mockup 01).
+          await expect(connor.collaborator(PEOPLE.alice.id)).toHaveAttribute('data-presence', 'online');
+          await expect(connor.collaborator(PEOPLE.bob.id)).toHaveAttribute('data-presence', 'online');
+          await expect(connor.collaborator(PEOPLE.frank.id)).toHaveAttribute('data-presence', 'offline');
           await expect(connor.collaborator(PEOPLE.frank.id)).toContainText('Offline');
           // Chips for the two picked people.
           await expect(d.getByText('Alice Chen').first()).toBeVisible();
@@ -99,7 +101,8 @@ for (const theme of THEMES) {
           const t1 = await connor.id('call-dock-meta').innerText();
           await expect.poll(() => connor.id('call-dock-meta').innerText(), { timeout: 5_000 }).not.toBe(t1);
           await expect(connor.page.getByRole('button', { name: /Call · 4/ })).toBeVisible();
-          await expect(connor.page.getByRole('button', { name: /In call/ })).toBeVisible();
+          // The toolbar button reads "In call" (its accessible name is longer: "In a call — show the call panel").
+          await expect(connor.page.getByRole('button').filter({ hasText: /^In call$/ }).first()).toBeVisible();
 
           // The composer keeps the bottom edge; the dock sits above it.
           const composer = (await connor.page.getByTestId('page-composer-dock').first().boundingBox())!;
@@ -115,6 +118,8 @@ for (const theme of THEMES) {
           // Bob: camera off + mute → avatar tile with his initials on connor's side.
           await bob.setCamera(false);
           await bob.setMic(false);
+          await connor.openPanel();
+          await expect(connor.personRow(PEOPLE.bob.id)).toContainText('Camera off', { timeout: 15_000 });
           await expect.poll(() => connor.tileHasFrames(PEOPLE.bob.id), { timeout: 15_000 }).toBe(false);
           await expect(connor.tile(PEOPLE.bob.id)).toContainText('BM');
           await connor.openPanel();
@@ -144,6 +149,15 @@ for (const theme of THEMES) {
           await connor.leave({ endForEveryone: true });
           for (const u of [connor, alice, bob]) {
             await expect(u.id('call-dock-ended').or(u.dock).first()).toContainText(/Call ended/, { timeout: 20_000 });
+          }
+
+          // A document-review call never writes "Call transcript" into the host
+          // document (platform-api 5638272). Give the recording pipeline ~60 s,
+          // checking the live body every 5 s; it must never appear.
+          const transcriptHeading = alice.page.locator('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3').filter({ hasText: 'Call transcript' });
+          for (let waited = 0; waited <= 60_000; waited += 5_000) {
+            expect(await transcriptHeading.count(), `"Call transcript" in Auth architecture after ${waited / 1000} s`).toBe(0);
+            await alice.page.waitForTimeout(5_000);
           }
         } finally {
           await Promise.allSettled(all.map((u) => u.dispose()));

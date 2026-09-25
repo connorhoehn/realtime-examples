@@ -75,11 +75,19 @@ for (const theme of THEMES) {
             const v = document.querySelector('[data-testid="settings-preview"] video') as HTMLVideoElement | null;
             return !!v && v.videoWidth > 0;
           }), { timeout: 10_000 }).toBe(true);
-          const transform = await connor.page.evaluate(() => {
-            const v = document.querySelector('[data-testid="settings-preview"] video');
-            return v ? getComputedStyle(v).transform : '';
+          // Mirrored anywhere between the <video> and the preview frame.
+          const mirrored = await connor.page.evaluate(() => {
+            const root = document.querySelector('[data-testid="settings-preview"]');
+            let el = root?.querySelector('video') as Element | null;
+            while (el) {
+              const t = getComputedStyle(el).transform;
+              if (/^matrix\(-1/.test(t) || getComputedStyle(el).scale.startsWith('-1')) return true;
+              if (el === root) break;
+              el = el.parentElement;
+            }
+            return false;
           });
-          expect(transform, 'mirrored preview').toMatch(/matrix\(-1/);
+          expect(mirrored, 'mirrored preview').toBe(true);
           // Noise reduction on; toggling re-acquires the mic track.
           const noise = connor.id('settings-noise').getByRole('switch').or(connor.id('settings-noise')).first();
           await expect(noise).toHaveAttribute('aria-checked', 'true');

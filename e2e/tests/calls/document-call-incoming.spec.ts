@@ -120,11 +120,12 @@ for (const theme of THEMES) {
         const [connor] = await openPeople(browser, [PEOPLE.connor], opts());
         try {
           const key = `notif:list:${PEOPLE.carol.id}`;
-          const before = await redis.lRange(key, 0, -1).catch(() => [] as string[]);
+          // notif:list:<uid> is a sorted set (NotificationService).
+          const before = await redis.zRange(key, 0, -1).catch(() => [] as string[]);
           // Carol has no open tab: she is offline.
           await connor.startCall({ invite: [PEOPLE.carol.id] });
           await expect.poll(async () => {
-            const now = await redis.lRange(key, 0, -1).catch(() => [] as string[]);
+            const now = await redis.zRange(key, 0, -1).catch(() => [] as string[]);
             return now.filter((n) => !before.includes(n)).some((n) => n.includes(docs.authDocId) || /Auth architecture review/.test(n));
           }, { timeout: 20_000, message: `a new ${key} entry for the call` }).toBe(true);
           await connor.openPanel();

@@ -55,6 +55,13 @@ export function CallSettingsAside({ initialTab, onDone }: CallSettingsAsideProps
           onClose={onDone}
           variant="surface"
           showFooter={false}
+          // "+ Custom" (mockup 04): the tile opens its own picker; the chosen
+          // image becomes the preview's background (applied on Apply).
+          onSelectCustomBackground={(file) => {
+            const url = URL.createObjectURL(file);
+            effects.setBackgroundImageUrl(url);
+            effects.setBackgroundMode('image');
+          }}
         />
       ) : (
         <EmptyState title="Effects are not available" body="This browser cannot run camera effects." />
