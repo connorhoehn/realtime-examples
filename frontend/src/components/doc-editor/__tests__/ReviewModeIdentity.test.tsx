@@ -192,7 +192,6 @@ vi.mock('../ReviewMode', () => ({
   },
 }));
 
-vi.mock('../VideoCallPanel', () => ({ default: () => null }));
 vi.mock('../SectionList', () => ({ default: () => null }));
 vi.mock('../ReaderMode', () => ({ default: () => null }));
 vi.mock('../VersionHistoryPanel', () => ({ default: () => null }));

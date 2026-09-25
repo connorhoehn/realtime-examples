@@ -9,8 +9,9 @@
 // `useDocumentCallAffordance` could already tell the two situations apart. It
 // renders `Join <room>` when `session.inRoomNotOnCall` and plain `Call`
 // otherwise — so the button knew perfectly well that a room call existed. And
-// then BOTH clicks ran `onStartLocal`, which mounts the page's own
-// `VideoCallPanel`, and that panel calls `useVideoCall` with
+// then BOTH clicks ran `onStartLocal`, which started the page's own call
+// (then `VideoCallPanel` → `useVideoCall`; since the document-calls work, the
+// document call — `DocumentCallController`, `page-call-button`) with
 // `lobbyName: documentId`.
 //
 // So pressing a button labelled "Join Design Review" opened a brand-new lobby
@@ -224,6 +225,9 @@ test.describe('joining a room call from a document', () => {
         `and if it is not reached, Hank's membership was lost (a reload) or the room call ended.`,
     ).toHaveAttribute('data-call-variant', 'available', { timeout: 30_000 });
     await expect(callBtn).toHaveText(/^Join /);
+    // The document's own call action is a separate control (SPEC §2.2 row 15):
+    // no call runs on THIS document, so it offers to start one, not to join the room.
+    await expect(hank.page.getByTestId('page-call-button')).toHaveText(/^Call$/);
   });
 
   // ── 4. …and pressing it lands in that room's lobby ──────────────────────
@@ -244,7 +248,7 @@ test.describe('joining a room call from a document', () => {
       overlay,
       `Join put Hank in the wrong lobby. LVS keys by lobby name, so a lobby named after the ` +
         `DOCUMENT is a second, empty call running beside the room's — which is exactly what ` +
-        `falling through to onStartLocal does (VideoCallPanel → useVideoCall → ` +
+        `falling through to onStartLocal does (the document's own call → ` +
         `lobbyName: documentId).`,
     ).toHaveAttribute('data-lobby-name', channel, { timeout: 30_000 });
     await expect(overlay).toHaveAttribute('data-mode', 'room');

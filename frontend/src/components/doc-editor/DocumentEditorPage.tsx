@@ -66,7 +66,7 @@ import DocumentHeader from './DocumentHeader';
 import DocumentAutomationsModal from './automation/DocumentAutomationsModal';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
-import { ChatIcon, DockedAside, FloatingCard, PinnedSlot, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatIcon, DockedAside, FloatingCard, useToastOptional } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
@@ -76,7 +76,6 @@ import { createPresentationFrom, presentationOpenPath } from './useCreatePresent
 import { runPagePath } from '../../chat/runPanel';
 import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
 import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
-import VideoCallPanel from './VideoCallPanel';
 import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
 import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { useDocumentCallPage } from './call/useDocumentCallPage';
@@ -411,8 +410,7 @@ export function DocumentCallAffordance() {
   // container and it deletes the subtree and mounts a new one, which for a
   // call means a fresh <video> and a torn-down MediaStream every time the user
   // moves it. So the container's identity is constant and only its PARENT
-  // changes — the same single-mount trick this page already uses for its local
-  // VideoCallPanel (see `videoHost` below).
+  // changes (a single-mount trick; the page's old local video panel used it too).
   const [dockHost] = useState<HTMLDivElement | null>(() => {
     if (typeof document === 'undefined') return null;
     const el = document.createElement('div');
@@ -685,13 +683,10 @@ function DocumentEditorPageBody({
     return () => window.removeEventListener('resize', onResize);
   }, []);
   const showTOC = windowWidth >= 1200;
-  const showInlineVideo = windowWidth >= 900;
 
-  // Sticky scroll for video and TOC — starts in flow, switches to fixed on scroll
-  const [sidebarFixed, setSidebarFixed] = useState(false);
-  const videoSpacerRef = useRef<HTMLDivElement>(null);
+  // Sticky scroll for the TOC — starts in flow, switches to fixed on scroll
+  const [, setSidebarFixed] = useState(false);
   const tocSpacerRef = useRef<HTMLDivElement>(null);
-  const [videoLeft, setVideoLeft] = useState(0);
   const [, setTocLeft] = useState(0);
   // Remember the initial top offset of the spacer divs (measured once on first scroll)
   const spacerInitialTopRef = useRef<number | null>(null);
@@ -701,7 +696,7 @@ function DocumentEditorPageBody({
   const updatePositions = useCallback(() => {
     // Measure the initial offset once from whichever spacer is present
     if (spacerInitialTopRef.current === null) {
-      const spacer = videoSpacerRef.current ?? tocSpacerRef.current;
+      const spacer = tocSpacerRef.current;
       if (spacer) {
         spacerInitialTopRef.current = spacer.getBoundingClientRect().top + window.scrollY;
       }
@@ -710,7 +705,6 @@ function DocumentEditorPageBody({
     const shouldFix = window.scrollY > threshold - FIXED_TOP;
     setSidebarFixed(shouldFix);
     // Capture left positions from the spacer divs
-    if (videoSpacerRef.current) setVideoLeft(videoSpacerRef.current.getBoundingClientRect().left);
     if (tocSpacerRef.current) setTocLeft(tocSpacerRef.current.getBoundingClientRect().left);
   }, []);
 
@@ -727,7 +721,7 @@ function DocumentEditorPageBody({
     };
   }, [updatePositions]);
 
-  // Re-evaluate fixed positioning when video panel toggles
+  // Re-evaluate fixed positioning when the page's call state toggles
   useEffect(() => {
     // Small delay to let the spacer div mount
     const t = setTimeout(() => {
@@ -2206,57 +2200,6 @@ function DocumentEditorPageBody({
   const callDockHere = callDock ?? !embedded;
   const callCouldDockHere = isCallInFlight(docCallSession.phase) && callDockHere;
 
-  // Single-mount VideoCallPanel. The portal container is a STABLE div (never
-  // changes identity) — we move *that* div into either #inline-video-slot or
-  // #sidebar-video-slot via appendChild. React's portal reconciliation treats
-  // container change as unmount+remount, which tears down the IVS stage; by
-  // keeping the container identical and only relocating it in the DOM, the
-  // VideoCallPanel mount — and its IVS session — persists across docking.
-  const [videoHost] = useState<HTMLDivElement | null>(() => {
-    if (typeof document === 'undefined') return null;
-    const el = document.createElement('div');
-    el.style.width = '100%';
-    return el;
-  });
-
-  useEffect(() => {
-    if (!videoHost) return;
-    if (!showVideoCall) {
-      videoHost.parentNode?.removeChild(videoHost);
-      return;
-    }
-    const targetId = isVideoDocked ? 'sidebar-video-slot' : 'inline-video-slot';
-    const attach = () => {
-      const target = document.getElementById(targetId);
-      if (target && target !== videoHost.parentNode) {
-        target.appendChild(videoHost);
-        return true;
-      }
-      return target === videoHost.parentNode;
-    };
-    if (attach()) return;
-    const interval = setInterval(() => { if (attach()) clearInterval(interval); }, 50);
-    // Giving up SILENTLY is what let the canvas branch ship with no video slot
-    // at all: the panel stayed mounted in the detached host, so there was no
-    // error, no empty frame, and nothing in the console — the button just went
-    // green and the feature was gone. A call that has nowhere to be shown is a
-    // bug in the page, and it should say so.
-    const timeout = setTimeout(() => {
-      clearInterval(interval);
-      if (!videoHost.parentNode) {
-        console.error(
-          `[DocumentEditorPage] the video panel has nowhere to render: #${targetId} never appeared. ` +
-            `The call is mounted in a detached node and is invisible to the user.`,
-        );
-      }
-    }, 2000);
-    return () => { clearInterval(interval); clearTimeout(timeout); };
-  }, [videoHost, showVideoCall, isVideoDocked, mode]);
-
-  useEffect(() => () => {
-    // Cleanup on unmount: detach the host from whichever slot owns it.
-    videoHost?.parentNode?.removeChild(videoHost);
-  }, [videoHost]);
 
   // ---- EditorShell (WS2) --------------------------------------------------
   //
@@ -2352,6 +2295,14 @@ function DocumentEditorPageBody({
   );
   const documentCallForBubbles = useDocumentCallOptional();
   const documentCallOwnsHead = documentCallForBubbles !== null && !embedded;
+  // The page's own video panel is retired: a legacy "start a call" (the
+  // header chip, where it still shows) opens the document call's start drawer.
+  const dispatchCallSurface = documentCallForBubbles?.dispatchSurface;
+  useEffect(() => {
+    if (!showVideoCall) return;
+    setShowVideoCall(false);
+    dispatchCallSurface?.({ type: 'open', surface: 'start' });
+  }, [showVideoCall, dispatchCallSurface]);
   // The in-call follow bar names people by first name ("Following Alice", mockup 02).
   const followBarParticipants = useMemo(
     () => (callFollow.userId ? participants.map((p) => ((p.userId || p.clientId) === callFollow.userId ? { ...p, displayName: firstName(p.displayName) } : p)) : participants),
@@ -2794,7 +2745,9 @@ function DocumentEditorPageBody({
           // Inside the app the document call owns the head's call action
           // (`page-call-button`, SPEC §2.2 row 15); the header's own call
           // chip is for pages rendered without the call controller.
-          {...(documentCallOwnsHead ? {} : {
+          // …except to join a ROOM's call ("Join <room>"): that is the room's
+          // conversation call, not this document's.
+          {...(documentCallOwnsHead && callAffordance.affordance.intent !== 'join-room' ? {} : {
             callVariant: callAffordance.affordance.active
               ? 'active' as const
               : callAffordance.affordance.available ? 'available' as const : 'idle' as const,
@@ -3025,30 +2978,6 @@ function DocumentEditorPageBody({
                   ? (
                   <>
                     {callCouldDockHere && <DocumentCallAffordance />}
-                    {/* The page's OWN video panel — the thing the Call button
-                        mounts when no call is running anywhere yet.
-                        `DocumentCallAffordance` above is a different object: it
-                        catches a call that already EXISTS and is being moved
-                        here.
-
-                        This slot is why the Call button used to do nothing at
-                        all on a page-shaped document. `videoHost` is a detached
-                        div that the effect above appendChild's into whichever
-                        slot is on screen, and the only slot that existed was on
-                        the `!isCanvas` branch. So on a canvas the panel mounted,
-                        rendered, and lived out its life inside a node that was
-                        never in the document: no video element, no error, no
-                        console output, and a button that turned green over
-                        nothing. Measured live — the detached host held a fully
-                        rendered `doc-video-panel` reading "Start a video call
-                        with collaborators on this document".
-
-                        The gutter is where every other docked surface on this
-                        branch goes (My Items, chat, work items), so the call
-                        lands beside the text like the rest of them. */}
-                    {showVideoCall && !isVideoDocked && (
-                      <div id="inline-video-slot" className="w-full pb-2" />
-                    )}
                     {/* Suggesting lives here rather than in the header because
                         DocumentHeader offers only a MENU slot, and Editing /
                         Suggesting / Viewing is a segmented choice, not a menu
@@ -3183,13 +3112,6 @@ function DocumentEditorPageBody({
           {!isCanvas && !canvasArmed && !isEmpty && mode === 'editor' && ydoc && (
             <div ref={sectionListRef} className="relative flex min-w-0 gap-4">
 
-              {/* Left: video sidebar — spacer reserves layout width; the actual
-                  VideoCallPanel is portaled into #inline-video-slot. Single mount
-                  means IVS stays connected when user docks to global sidebar. */}
-              {showVideoCall && !isVideoDocked && showInlineVideo && (
-                <PinnedSlot spacerRef={videoSpacerRef} width={240} pinned={sidebarFixed} top={FIXED_TOP} left={videoLeft} slotId="inline-video-slot" />
-              )}
-              {/* (docked video portal is rendered outside this conditional — see below) */}
 
               {/* Center: section content */}
               {/* Room on the right for the floating table of contents (192px) or
@@ -3348,23 +3270,6 @@ function DocumentEditorPageBody({
         </div>
   );
 
-  const videoPortal = showVideoCall && videoHost ? createPortal(
-    <VideoCallPanel
-      documentId={documentId}
-      userId={userId}
-      idToken={idToken}
-      meta={meta}
-      updateMeta={updateMeta}
-      sendMessage={ws.sendMessage}
-      isDocked={isVideoDocked}
-      onClose={() => { setShowVideoCall(false); if (isVideoDocked) onUndockVideo?.(); }}
-      onDockToSidebar={!isVideoDocked ? (() => { onDockVideo?.(); }) : undefined}
-      onUndock={isVideoDocked ? (() => { onUndockVideo?.(); }) : undefined}
-      onCallEnd={() => { setShowVideoCall(false); onUndockVideo?.(); }}
-    />,
-    videoHost,
-  ) : null;
-
   return (
     // Suggestion mode was built and never mounted — RichTextEditorRenderer is
     // its only consumer and nothing rendered the provider, so every section
@@ -3372,7 +3277,6 @@ function DocumentEditorPageBody({
     // an AI prose proposal expressible at all: the marks it stages are the
     // proposal, and without the extension there is nowhere to stage them.
     <div data-testid="document-editor-page" className="flex flex-col h-full">
-      {videoPortal}
       {/* Embedded beside a chat the host frames the document (title, open full
           page, close); the page header's modes, owner, share and tools are the
           full page's business. */}
