@@ -12,6 +12,7 @@ import { CallStartedBanner } from '@connorhoehn/ui-components/video';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';
 import type { CallForwarding } from '../../hooks/useCallForwarding';
+import { isDocumentCallInvite } from '../doc-editor/call/documentCallModel';
 
 export interface IncomingCallToastProps {
   /** Gateway message-bus registrar. */
@@ -202,8 +203,15 @@ export function IncomingCallToast({
     },
     [onMissed],
   );
+  // A document review rings through its own popover under the toolbar's Call
+  // button (SPEC §2.5, `IncomingDocumentCallPopover`); the banner keeps DM and
+  // room invites. Filtered at the bus so the queue never holds one.
+  const onMessageWithoutDocumentCalls = useCallback(
+    (handler: (msg: GatewayMessage) => void) => onMessage((msg) => { if (!isDocumentCallInvite(msg)) handler(msg); }),
+    [onMessage],
+  );
   const { current, dismiss, accept } = useIncomingCalls({
-    onMessage,
+    onMessage: onMessageWithoutDocumentCalls,
     localUserId,
     onAdmitted: handleAdmitted,
     onExpired: handleExpired,

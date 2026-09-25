@@ -308,6 +308,15 @@ export function incomingCopy(input: { compact: boolean; documentCount: number; p
   };
 }
 
+/** A `call` frame about a document review (SPEC §5.1 `kind:'document-review'`). */
+export function isDocumentCallInvite(msg: unknown): boolean {
+  if (!msg || typeof msg !== 'object') return false;
+  const m = msg as { type?: unknown; action?: unknown; data?: unknown };
+  if (m.type !== 'call' || m.action !== 'invite') return false;
+  const data = m.data as { kind?: unknown } | null | undefined;
+  return !!data && typeof data === 'object' && data.kind === 'document-review';
+}
+
 // ── Links ────────────────────────────────────────────────────────────────
 
 export function callInviteLink(origin: string, documentId: string, callId: string): string {

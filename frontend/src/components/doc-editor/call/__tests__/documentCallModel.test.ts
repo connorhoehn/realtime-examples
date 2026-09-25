@@ -13,6 +13,7 @@ import {
   headerCallAction,
   incomingCompact,
   incomingCopy,
+  isDocumentCallInvite,
   inviteTargets,
   NO_CALL_SURFACE,
   peopleSelectedLabel,
@@ -198,6 +199,15 @@ describe('incoming', () => {
     expect(incomingCopy({ compact: false, documentCount: 2, participantCount: 3 })).toEqual({ invited: 'invited you to a review', moreDocuments: '+1 document', inCall: '3 people in the call' });
     expect(incomingCopy({ compact: true, documentCount: 2, participantCount: 3 })).toEqual({ invited: 'invited you', moreDocuments: '+1', inCall: '3 in call' });
     expect(incomingCopy({ compact: false, documentCount: 1, participantCount: 0 })).toEqual({ invited: 'invited you to a review', moreDocuments: null, inCall: 'Nobody has joined yet' });
+  });
+});
+
+describe('document invites', () => {
+  it('recognises a document-review invite frame and nothing else', () => {
+    expect(isDocumentCallInvite({ type: 'call', action: 'invite', data: { kind: 'document-review' } })).toBe(true);
+    expect(isDocumentCallInvite({ type: 'call', action: 'invite', data: { lobbyName: 'dm' } })).toBe(false);
+    expect(isDocumentCallInvite({ type: 'call', action: 'accepted', data: { kind: 'document-review' } })).toBe(false);
+    expect(isDocumentCallInvite(null)).toBe(false);
   });
 });
 
