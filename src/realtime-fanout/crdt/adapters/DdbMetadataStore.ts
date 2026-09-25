@@ -56,9 +56,22 @@ export interface DdbMetadataStoreOpts {
 }
 
 /** The attributes `_toDocumentMeta` reads — all a list needs. */
-const LIST_FIELDS = ['documentId', 'title', 'status', 'description', 'type', 'createdBy', 'createdByName', 'channel', 'parentId', 'position', 'createdAt', 'updatedAt'] as const;
+const LIST_FIELDS = ['documentId', 'title', 'status', 'description', 'type', 'createdBy', 'createdByName', 'channel', 'parentId', 'position', 'editors', 'createdAt', 'updatedAt'] as const;
 const LIST_ATTRIBUTE_NAMES: Record<string, string> = Object.fromEntries(LIST_FIELDS.map((field, i) => [`#f${i}`, field]));
 const LIST_PROJECTION = Object.keys(LIST_ATTRIBUTE_NAMES).join(', ');
+
+/** `editors` as stored: a list of strings (L of S) or a string set (SS). */
+function readEditors(item: any): string[] {
+    const raw = item?.editors;
+    if (!raw) return [];
+    const values: unknown[] = Array.isArray(raw.L) ? raw.L.map((v: any) => v?.S) : Array.isArray(raw.SS) ? raw.SS : [];
+    return values.filter((v): v is string => typeof v === 'string' && v.length > 0);
+}
+
+function editorsOf(meta: DocumentMeta): string[] {
+    const list = (meta as DocumentMeta & { editors?: unknown }).editors;
+    return Array.isArray(list) ? list.filter((v): v is string => typeof v === 'string' && v.length > 0) : [];
+}
 
 export class DdbMetadataStore implements MetadataStore {
     private readonly ddbClient: any;
@@ -113,6 +126,14 @@ export class DdbMetadataStore implements MetadataStore {
         }
         if (typeof meta.position === 'number' && Number.isFinite(meta.position)) {
             item.position = { N: String(meta.position) };
+        }
+        // Who the document is shared with. This is a whole-row PutItem, so a
+        // row that had `editors` and was written back without them (every
+        // rename did) was silently un-shared. Written as a list of strings,
+        // the shape the sharing writers and platform-api's access check use.
+        const editors = editorsOf(meta);
+        if (editors.length) {
+            item.editors = { L: editors.map((S) => ({ S })) };
         }
 
         await this.ddbClient.send(new PutItemCommand({
@@ -224,6 +245,7 @@ export class DdbMetadataStore implements MetadataStore {
             // been said.
             parentId: item.parentId?.S ? item.parentId.S : null,
             ...(item.position?.N !== undefined ? { position: Number(item.position.N) } : {}),
+            ...(readEditors(item).length ? { editors: readEditors(item) } : {}),
             createdAt: new Date(createdAtIso).getTime(),
             updatedAt: new Date(updatedAtIso).getTime(),
         };
