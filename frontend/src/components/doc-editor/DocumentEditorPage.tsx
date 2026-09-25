@@ -82,6 +82,7 @@ import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { useDocumentCallPage } from './call/useDocumentCallPage';
 import { useCallLocation } from './call/useCallLocation';
 import { useDocumentCallOptional } from './call/documentCallContext';
+import { firstName } from './call/documentCallModel';
 import CallDockBinding from './call/CallDockBinding';
 import { VideoHistoryPanel } from '@connorhoehn/ui-components/doc-editor';
 import MyMentionsPanel from './MyMentionsPanel';
@@ -2331,6 +2332,11 @@ function DocumentEditorPageBody({
     [thisDocInfo?.editors, thisDocInfo?.createdBy],
   );
   const documentCallOwnsHead = useDocumentCallOptional() !== null && !embedded;
+  // The in-call follow bar names people by first name ("Following Alice", mockup 02).
+  const followBarParticipants = useMemo(
+    () => (callFollow.userId ? participants.map((p) => ((p.userId || p.clientId) === callFollow.userId ? { ...p, displayName: firstName(p.displayName) } : p)) : participants),
+    [participants, callFollow.userId],
+  );
   const callFollowUserId = callFollow.userId;
   stopCallFollow.current = callFollow.stop;
   useEffect(() => {
@@ -2844,7 +2850,7 @@ function DocumentEditorPageBody({
   const followBar = (
         <FollowModeBar
           followingUserId={followingUserId}
-          participants={participants}
+          participants={followBarParticipants}
           onStopFollow={handleStopFollow}
           appearance="bar"
           {...(callFollow.location && callFollow.userId ? { location: callFollow.location } : {})}

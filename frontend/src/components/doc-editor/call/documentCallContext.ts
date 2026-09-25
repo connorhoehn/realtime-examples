@@ -98,4 +98,10 @@ export function useDocumentCallOptional(): DocumentCallContextValue | null {
  * paths — sees a document call exactly like an overlay call, and the app keeps
  * one call per browser.
  */
-export const DocumentCallSessionReportContext = createContext<((session: ActiveSession | null) => void) | null>(null);
+export interface DocumentCallReport {
+  /** The call as an ActiveSession while this browser is in it; null otherwise. */
+  session: (session: ActiveSession | null) => void;
+  /** The lobby of the document call this browser knows about (joined or not), so the header chip can skip it. */
+  lobby: (lobbyName: string | null) => void;
+}
+export const DocumentCallSessionReportContext = createContext<DocumentCallReport | null>(null);
