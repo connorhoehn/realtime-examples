@@ -2059,9 +2059,19 @@ class MessageRouter {
         const measuredAt = Number(nm?._clusterHealthLastRefreshAt) || 0;
         if (measuredAt > 0) {
           const snap: any = nm._clusterHealthSnapshot;
+          // Heartbeat peers count too. Gossip and the Redis peer register
+          // are both off on a pod without POD_IP (Tilt's chart), so they
+          // measured 0 on a real two-replica deployment and every client on
+          // the other replica was declared dead: invites were dropped
+          // (`dropped N non-OPEN local client(s)`) and nobody rang. The
+          // heartbeat set is written by every gateway regardless.
+          // `null` (not yet counted) is not evidence of being alone.
+          const hb = nm?._liveHeartbeatPeers;
+          if (hb === null || hb === undefined) return null;
           const peers = Math.max(
             Number(snap?.gossipPeers) || 0,
             Number(snap?.redisPeers) || 0,
+            Number(hb) || 0,
           );
           if (peers === 0) return false;
         }

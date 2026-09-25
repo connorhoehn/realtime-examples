@@ -80,6 +80,13 @@ class NodeManager {
   _clusterHealthSnapshot: ClusterHealthSnapshot;
   _clusterHealthSweep: InstanceType<typeof PeriodicSweep> | null;
   _clusterHealthLastRefreshAt: number;
+  /**
+   * Other gateway nodes with a live heartbeat (`websocket:nodes` members whose
+   * `websocket:node:<id>:heartbeat` exists), self excluded; null until the
+   * first heartbeat tick has counted. Independent of the gossip / peer
+   * register, which are off when a pod has no POD_IP.
+   */
+  _liveHeartbeatPeers: number | null;
 
   constructor(redisClient: any, logger: any) {
     this.redis = redisClient;
@@ -130,6 +137,7 @@ class NodeManager {
     };
     this._clusterHealthSweep = null;
     this._clusterHealthLastRefreshAt = 0;
+    this._liveHeartbeatPeers = null;
   }
 
   generateNodeId(): string {
@@ -587,6 +595,7 @@ class NodeManager {
       const nodeIds = await this.redis.sMembers(this.keys.nodes);
       const live = await this._filterLiveNodes(Array.isArray(nodeIds) ? nodeIds : []);
       recordClusterMemberCount(live.length);
+      this._liveHeartbeatPeers = live.filter((id) => id !== this.nodeId).length;
     } catch (error: any) {
       // Don't escalate — heartbeat catches everything else.
     }

@@ -53,6 +53,7 @@ function makeRouter(health) {
             redisReachable: false,
         },
         _clusterHealthLastRefreshAt: health ? Date.now() : 0,
+        _liveHeartbeatPeers: health && 'heartbeatPeers' in health ? health.heartbeatPeers : (health ? 0 : null),
     };
     return new MessageRouter(nodeManager, makeRedis(), makeRedis(), new NoopLogger());
 }
@@ -73,6 +74,17 @@ describe('MessageRouter.isClientLive', () => {
     // process that made it, on a node that really is alone.
     it('calls an unknown client dead when a MEASURED count says we are alone', () => {
         expect(makeRouter({ gossipPeers: 0, redisPeers: 0 }).isClientLive('restart-ghost')).toBe(false);
+    });
+
+    // Live 2026-09-25 on Tilt with 2 gateway replicas: no POD_IP → no peer
+    // register and no gossip → both counts measured 0 → every cross-replica
+    // invite dropped. The heartbeat set still sees the other replica.
+    it('trusts the heartbeat peer count when gossip and the peer register see nobody', () => {
+        expect(makeRouter({ gossipPeers: 0, redisPeers: 0, heartbeatPeers: 1 }).isClientLive('peer-client')).toBeNull();
+    });
+
+    it('says "cannot tell" until the heartbeat tick has counted', () => {
+        expect(makeRouter({ gossipPeers: 0, redisPeers: 0, heartbeatPeers: null }).isClientLive('peer-client')).toBeNull();
     });
 
     it('reports a local socket by its readyState, regardless of the cluster', () => {
