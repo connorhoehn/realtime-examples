@@ -7,7 +7,7 @@
 // their streams passed through, speaker, mic/camera/share controls), which is
 // what `useDocumentCall` merges into its participants and what the dock draws.
 
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LVSHangoutSessionProvider, useLVSHangoutShared, type SessionMember } from '@connorhoehn/lvs-react';
 import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import type { DocumentCallMediaBinding } from '@connorhoehn/realtime-modules/client/video';
@@ -102,11 +102,18 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
   const effects = useMediaEffectsContextOptional();
   const swapped = useRef<MediaStreamTrack | null>(null);
   const outputTrack = effects?.outputTrack ?? null;
+  const [swapRetry, setSwapRetry] = useState(0);
   useEffect(() => {
     if (!lvs.isJoined || !outputTrack || swapped.current === outputTrack) return;
-    swapped.current = outputTrack;
-    void replaceLocalVideoTrack(outputTrack);
-  }, [outputTrack, lvs.isJoined, replaceLocalVideoTrack]);
+    let cancelled = false;
+    void replaceLocalVideoTrack(outputTrack).then((ok) => {
+      if (cancelled) return;
+      if (ok) { swapped.current = outputTrack; return; }
+      // The sender was not ready (camera just enabled, renegotiating): try again shortly.
+      setTimeout(() => { if (!cancelled) setSwapRetry((n) => n + 1); }, 500);
+    });
+    return () => { cancelled = true; };
+  }, [outputTrack, lvs.isJoined, lvs.isCameraEnabled, replaceLocalVideoTrack, swapRetry]);
 
   // Leaving the call unmounts this: release the channel and clear the report.
   useEffect(() => () => { leave(); onReport(null); }, [leave, onReport]);
