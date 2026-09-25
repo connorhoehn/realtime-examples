@@ -64,6 +64,9 @@ export interface DocumentPlacement {
     updatedAt: number;
     updatedBy?: string;
     lastRequestId?: string;
+    /** Soft delete: set while the document is in the trash. folderId/position are kept, so a restore puts it back. */
+    trashedAt?: number;
+    trashedBy?: string;
 }
 
 export type FolderWriteOutcome<T> =
@@ -238,6 +241,44 @@ export class DdbDocumentFolders {
             return { ok: false, code: 'conflict', current };
         }
     }
+
+    /**
+     * Put a document in the trash (`trashed: true`) or take it out. Soft: only
+     * `trashedAt`/`trashedBy` change (plus the version), never `folderId` or
+     * `position`, so a restore puts the document back where it was. A document
+     * with no placement item gets one (Unfiled). Unconditional apart from
+     * idempotency: a retry with the same request id is answered as a replay
+     * with the current placement.
+     */
+    async setTrashed(
+        orgId: string, documentId: string, trashed: boolean, requestId: string, actorId: string,
+    ): Promise<FolderWriteOutcome<DocumentPlacement>> {
+        const names: Record<string, string> = { '#v': 'version', '#r': 'lastRequestId', '#u': 'updatedAt', '#p': 'position', '#b': 'updatedBy', '#ta': 'trashedAt', '#tb': 'trashedBy' };
+        const values: Record<string, any> = {
+            ':zero': { N: '0' }, ':one': { N: '1' }, ':rid': { S: requestId }, ':now': { N: String(Date.now()) }, ':b': { S: actorId },
+        };
+        const set = ['#v = if_not_exists(#v, :zero) + :one', '#r = :rid', '#u = :now', '#p = if_not_exists(#p, :zero)', '#b = :b'];
+        let remove = '';
+        if (trashed) set.push('#ta = :now', '#tb = :b');
+        else remove = ' REMOVE #ta, #tb';
+        try {
+            const r = await this.ddbClient.send(new UpdateItemCommand({
+                TableName: this.tableName,
+                Key: key(orgId, DOC + documentId),
+                UpdateExpression: `SET ${set.join(', ')}${remove}`,
+                ConditionExpression: 'attribute_not_exists(#r) OR #r <> :rid',
+                ExpressionAttributeNames: names,
+                ExpressionAttributeValues: values,
+                ReturnValues: 'ALL_NEW',
+            }));
+            return { ok: true, value: toPlacement(r.Attributes), replay: false };
+        } catch (error) {
+            if (!isConditionFailure(error)) throw error;
+            const current = await this.getPlacement(orgId, documentId);
+            if (current) return { ok: true, value: current, replay: true };
+            return { ok: false, code: 'not_found', current: null };
+        }
+    }
 }
 
 function withoutKey<T extends Record<string, any>>(obj: T, k: string): T {
@@ -281,6 +322,8 @@ function toFolder(item: any): FolderRecord {
         updatedAt: num(item.updatedAt),
         version: num(item.version, 1),
         ...(item.lastRequestId?.S ? { lastRequestId: item.lastRequestId.S } : {}),
+        ...(item.trashedAt?.N ? { trashedAt: num(item.trashedAt) } : {}),
+        ...(item.trashedBy?.S ? { trashedBy: item.trashedBy.S } : {}),
     };
 }
 
@@ -293,5 +336,7 @@ function toPlacement(item: any): DocumentPlacement {
         updatedAt: num(item.updatedAt),
         ...(item.updatedBy?.S ? { updatedBy: item.updatedBy.S } : {}),
         ...(item.lastRequestId?.S ? { lastRequestId: item.lastRequestId.S } : {}),
+        ...(item.trashedAt?.N ? { trashedAt: num(item.trashedAt) } : {}),
+        ...(item.trashedBy?.S ? { trashedBy: item.trashedBy.S } : {}),
     };
 }

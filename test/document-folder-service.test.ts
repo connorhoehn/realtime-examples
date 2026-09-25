@@ -57,7 +57,18 @@ class MemFolders {
         await Promise.resolve();
         const now = this.items.get(key)?.rec.version ?? 0;
         if (now !== expected) { const c = this.items.get(key)!; return c.rec.lastRequestId === rid ? { ok: true, value: { ...c.rec }, replay: true } : { ok: false, code: 'conflict', current: { ...c.rec } }; }
-        const rec = { documentId, folderId: t.folderId, position: t.position, version: expected + 1, updatedAt: Date.now(), updatedBy: actor, lastRequestId: rid };
+        const prior = this.items.get(key)?.rec;
+        const rec = { documentId, folderId: t.folderId, position: t.position, version: expected + 1, updatedAt: Date.now(), updatedBy: actor, lastRequestId: rid,
+            ...(prior?.trashedAt !== undefined ? { trashedAt: prior.trashedAt, trashedBy: prior.trashedBy } : {}) };
+        this.items.set(key, { kind: 'doc', rec });
+        return { ok: true, value: { ...rec }, replay: false };
+    }
+    async setTrashed(org: string, documentId: string, trashed: boolean, rid: string, actor: string) {
+        const key = this.k(org, 'doc#' + documentId);
+        const cur = this.items.get(key);
+        if (cur?.rec.lastRequestId === rid) return { ok: true, value: { ...cur.rec }, replay: true };
+        const rec: Rec = { documentId, folderId: null, position: 0, ...(cur?.rec ?? {}), version: (cur?.rec.version ?? 0) + 1, updatedAt: Date.now(), updatedBy: actor, lastRequestId: rid };
+        if (trashed) { rec.trashedAt = Date.now(); rec.trashedBy = actor; } else { delete rec.trashedAt; delete rec.trashedBy; }
         this.items.set(key, { kind: 'doc', rec });
         return { ok: true, value: { ...rec }, replay: false };
     }
@@ -270,6 +281,71 @@ describe('DocumentFolderService', () => {
         const read = last(a.node, 'alice', 'document-folders:read');
         expect(read.folders.map((f: Rec) => f.name).sort()).toEqual(['Child', 'New parent']);
         expect(read.hiddenFolderIds).toEqual([oldP]);
+    });
+
+    it('trash is soft: counts drop, the placement keeps its folder, restore puts it back, and other replicas are signalled', async () => {
+        const { svcA, svcB, a, b, store, last } = setup();
+        await mk(svcA, 'alice', 'Specs');
+        const f = last(a.node, 'alice', 'document-folders:result').folder.id;
+        await svcA.handleAction('alice', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'd1', folderId: f, position: 7 }, { documentId: 'd2', folderId: f }] });
+        await svcB.handleAction('bob2', 'subscribe', { requestId: 's' });
+
+        await svcA.handleAction('alice', 'trashDocuments', { requestId: 't1', documentIds: ['d1', 'd4'] });
+        const r = last(a.node, 'alice', 'document-folders:result');
+        expect(r).toMatchObject({ ok: true, action: 'trashDocuments' });
+        expect(r.placements[0]).toMatchObject({ documentId: 'd1', folderId: f, position: 7, trashedBy: 'alice' });
+        expect(typeof r.placements[0].trashedAt).toBe('string');
+        const signal = last(b.node, 'bob2', 'document-folders:event');
+        expect(signal).toMatchObject({ kind: 'documentsMoved', documentIds: ['d1', 'd4'] });
+
+        await svcA.handleAction('alice', 'list', {});
+        const list = last(a.node, 'alice', 'document-folders:list');
+        expect(list.folders.find((x: Rec) => x.id === f)).toMatchObject({ count: 1, directCount: 1 });
+        expect(list.unfiledCount).toBe(2); // d3 + readonly; d4 is trashed
+        expect(list.totalCount).toBe(3);
+        expect(list.trashedCount).toBe(2);
+        expect(list.documents.find((d: Rec) => d.documentId === 'd4')).toMatchObject({ folderId: null, trashedBy: 'alice' });
+
+        // The re-read another viewer makes carries the trash state too.
+        await svcB.handleAction('bob2', 'read', { requestId: 'rd', documentIds: ['d1'] });
+        expect(last(b.node, 'bob2', 'document-folders:read').documents[0]).toMatchObject({ documentId: 'd1', trashedBy: 'alice' });
+
+        // Trashing again is a no-op success (no version bump).
+        const v = (await store.getPlacement('org1', 'd1'))!.version;
+        await svcA.handleAction('alice', 'trashDocuments', { requestId: 't2', documentIds: ['d1'] });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true });
+        expect((await store.getPlacement('org1', 'd1'))!.version).toBe(v);
+
+        await svcA.handleAction('alice', 'restoreDocuments', { requestId: 'u1', documentIds: ['d1'] });
+        const restored = last(a.node, 'alice', 'document-folders:result');
+        expect(restored).toMatchObject({ ok: true, action: 'restoreDocuments' });
+        expect(restored.placements[0]).toMatchObject({ documentId: 'd1', folderId: f, position: 7 });
+        expect(restored.placements[0].trashedAt).toBeUndefined();
+        await svcA.handleAction('alice', 'list', {});
+        expect(last(a.node, 'alice', 'document-folders:list').folders.find((x: Rec) => x.id === f)).toMatchObject({ count: 2, directCount: 2 });
+    });
+
+    it('trash and restore need edit rights; unknown documents and bad input are refused', async () => {
+        const { svcA, a, last } = setup();
+        await svcA.handleAction('alice', 'trashDocuments', { requestId: 't', documentIds: ['readonly', 'nope', 'd1'] });
+        const r = last(a.node, 'alice', 'document-folders:result');
+        expect(r).toMatchObject({ ok: false, code: 'forbidden' });
+        expect(r.results.map((x: Rec) => [x.documentId, x.ok, x.code])).toEqual([['readonly', false, 'forbidden'], ['nope', false, 'not_found'], ['d1', true, undefined]]);
+        await svcA.handleAction('alice', 'restoreDocuments', { requestId: 'u', documentIds: [] });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: false, code: 'invalid' });
+    });
+
+    it('a folder holding only trashed documents can be deleted; restoring then lands the document in Unfiled', async () => {
+        const { svcA, a, last } = setup();
+        await mk(svcA, 'alice', 'Old');
+        const f = last(a.node, 'alice', 'document-folders:result').folder;
+        await svcA.handleAction('alice', 'moveDocuments', { requestId: 'm', moves: [{ documentId: 'd3', folderId: f.id }] });
+        await svcA.handleAction('alice', 'trashDocuments', { requestId: 't', documentIds: ['d3'] });
+        await svcA.handleAction('alice', 'deleteFolder', { requestId: 'del', folderId: f.id, expectedVersion: f.version });
+        expect(last(a.node, 'alice', 'document-folders:result')).toMatchObject({ ok: true, action: 'deleteFolder' });
+        await svcA.handleAction('alice', 'restoreDocuments', { requestId: 'u', documentIds: ['d3'] });
+        await svcA.handleAction('alice', 'list', {});
+        expect(last(a.node, 'alice', 'document-folders:list').documents.find((d: Rec) => d.documentId === 'd3')).toMatchObject({ folderId: null });
     });
 
     it('requires a verified user and a request id on mutations', async () => {

@@ -17,9 +17,19 @@
  *   moveFolder    { folderId, parentFolderId, position?, expectedVersion }
  *   deleteFolder  { folderId, expectedVersion }            (empty folders only)
  *   moveDocuments { moves: [{ documentId, folderId|null, position?, expectedVersion? }] }
+ *   trashDocuments   { documentIds }   (≤100; soft delete — nothing is removed)
+ *   restoreDocuments { documentIds }   (≤100; back to the folder/position it had)
  * Each mutation is answered with `document-folders:result`
  *   `{ requestId, action, ok: true, folder?, placements?, replay? }`
  *   `{ requestId, action, ok: false, code, message, current?, results? }`
+ * (trash/restore answer like moveDocuments: `placements` + per-document
+ * `results`, and signal `documentsMoved`).
+ *
+ * A placement on the wire (`list`, `read`, results) is `{ documentId,
+ * folderId, position, version, trashedAt?, trashedBy? }` — `trashedAt` an ISO
+ * string while the document is in the trash. Trashed documents are listed (so
+ * the Trash view can show them) but counted nowhere: `count`, `directCount`,
+ * `unfiledCount` and `totalCount` exclude them; `trashedCount` counts them.
  * and, when something changed, signalled on the org hub channel
  * `doc-folders:<orgId>` as `document-folders:event` — `folderUpserted
  * {folderId, version}`, `folderDeleted {folderId}` or `documentsMoved
@@ -99,6 +109,9 @@ export interface PlacementWire {
     folderId: string | null;
     position: number;
     version: number;
+    /** ISO time the document was put in the trash; absent when it is not trashed. */
+    trashedAt?: string;
+    trashedBy?: string;
 }
 
 const NAME_MAX = 120;
@@ -119,7 +132,12 @@ export function toFolderWire(f: FolderRecord): FolderWire {
 }
 
 function toPlacementWire(p: DocumentPlacement): PlacementWire {
-    return { documentId: p.documentId, folderId: p.folderId, position: p.position, version: p.version };
+    return { documentId: p.documentId, folderId: p.folderId, position: p.position, version: p.version, ...trashWire(p) };
+}
+
+function trashWire(p: DocumentPlacement | undefined): Pick<PlacementWire, 'trashedAt' | 'trashedBy'> {
+    if (!p || typeof p.trashedAt !== 'number') return {};
+    return { trashedAt: new Date(p.trashedAt).toISOString(), ...(p.trashedBy ? { trashedBy: p.trashedBy } : {}) };
 }
 
 class FolderError extends Error {
@@ -140,6 +158,8 @@ interface View {
     count: Map<string, number>;
     directCount: Map<string, number>;
     unfiledCount: number;
+    /** Visible documents in the trash (listed, counted nowhere else). */
+    trashedCount: number;
 }
 
 export class DocumentFolderService {
@@ -192,6 +212,7 @@ export class DocumentFolderService {
                 await this.sendRead(actor, requestId, data);
                 return;
             case 'createFolder': case 'renameFolder': case 'moveFolder': case 'deleteFolder': case 'moveDocuments':
+            case 'trashDocuments': case 'restoreDocuments':
                 break;
             default:
                 this.sendError(clientId, `Unknown document-folders action: ${action}`, 'UNKNOWN_ACTION');
@@ -274,12 +295,15 @@ export class DocumentFolderService {
         const count = new Map<string, number>();
         const directCount = new Map<string, number>();
         let unfiledCount = 0;
+        let trashedCount = 0;
         for (const documentId of readable) {
             if (!documentId) continue;
             const p = placementByDoc.get(documentId);
             // A placement pointing at a folder that no longer exists reads as Unfiled.
             const folderId = p?.folderId && folders.has(p.folderId) ? p.folderId : null;
-            placements.set(documentId, { documentId, folderId, position: p?.position ?? 0, version: p?.version ?? 0 });
+            placements.set(documentId, { documentId, folderId, position: p?.position ?? 0, version: p?.version ?? 0, ...trashWire(p) });
+            // Trashed: listed, counted nowhere (and it does not make its folder visible).
+            if (typeof p?.trashedAt === 'number') { trashedCount++; continue; }
             if (!folderId) { unfiledCount++; continue; }
             directCount.set(folderId, (directCount.get(folderId) ?? 0) + 1);
             for (const id of ancestry(folders, folderId)) count.set(id, (count.get(id) ?? 0) + 1);
@@ -290,7 +314,7 @@ export class DocumentFolderService {
                 for (const id of ancestry(folders, f.id)) visibleFolders.add(id);
             }
         }
-        return { folders, visibleFolders, placements, allPlacements: org.placements, existing, count, directCount, unfiledCount };
+        return { folders, visibleFolders, placements, allPlacements: org.placements, existing, count, directCount, unfiledCount, trashedCount };
     }
 
     private async sendList(actor: Actor, requestId?: string): Promise<void> {
@@ -303,7 +327,7 @@ export class DocumentFolderService {
             }).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
             this.reply(actor.clientId, {
                 type: 'document-folders:list', requestId, orgId: actor.orgId, channel: folderHubChannel(actor.orgId),
-                folders, documents: [...view.placements.values()], unfiledCount: view.unfiledCount, totalCount: view.placements.size,
+                folders, documents: [...view.placements.values()], unfiledCount: view.unfiledCount, totalCount: view.placements.size - view.trashedCount, trashedCount: view.trashedCount,
             });
         } catch (err: any) {
             this.logger.error?.(`document-folders list failed: ${err?.message ?? err}`);
@@ -394,7 +418,8 @@ export class DocumentFolderService {
                 }
                 this.requireVisibleFolder(view, folderId);
                 const hasChild = [...view.folders.values()].some((f) => f.parentFolderId === folderId);
-                const hasDocs = view.allPlacements.some((p) => p.folderId === folderId && view.existing.has(p.documentId));
+                // A trashed document does not keep its folder alive; restoring it after the folder is gone lands it in Unfiled.
+                const hasDocs = view.allPlacements.some((p) => p.folderId === folderId && view.existing.has(p.documentId) && typeof p.trashedAt !== 'number');
                 if (hasChild || hasDocs) throw new FolderError('not_empty', 'Only an empty folder can be deleted');
                 const out = await store.deleteFolder(actor.orgId, folderId, expectedVersion);
                 if (!out.ok) throw new FolderError('conflict', 'The folder changed since you saw it', view.folders.get(folderId) ? toFolderWire(view.folders.get(folderId)!) : undefined);
@@ -435,6 +460,41 @@ export class DocumentFolderService {
                 return ok
                     ? { ...base, ok: true, placements: results.map((r) => r.placement), results }
                     : { ...base, ok: false, code: results.find((r) => !r.ok)?.code ?? 'conflict', message: 'Some documents were not moved', results };
+            }
+            case 'trashDocuments':
+            case 'restoreDocuments': {
+                const trashed = action === 'trashDocuments';
+                const ids = Array.isArray(data?.documentIds) ? data.documentIds : null;
+                if (!ids || ids.length === 0 || ids.length > MAX_MOVES) throw new FolderError('invalid', `documentIds must hold 1–${MAX_MOVES} entries`);
+                const view = await this.buildView(actor, store);
+                const results: any[] = [];
+                const changed: Array<{ documentId: string; version: number }> = [];
+                for (const [i, raw] of ids.entries()) {
+                    const documentId = typeof raw === 'string' ? raw : '';
+                    const itemRid = `${requestId}:${i}:${documentId}`;
+                    try {
+                        if (!documentId || !view.existing.has(documentId)) throw new FolderError('not_found', 'Document not found');
+                        if (!await this.authorize(actor.clientId, `doc:${documentId}`, 'update').catch(() => false)) {
+                            throw new FolderError('forbidden', `${trashed ? 'Trashing' : 'Restoring'} a document needs edit rights on it`);
+                        }
+                        const before = view.placements.get(documentId);
+                        // Already where it was asked to be: nothing to write, nothing to signal.
+                        if (before && (before.trashedAt !== undefined) === trashed) { results.push({ documentId, ok: true, placement: before }); continue; }
+                        const out = await store.setTrashed(actor.orgId, documentId, trashed, itemRid, actor.userId);
+                        if (!out.ok) throw new FolderError(out.code, 'Document not found');
+                        const placement = toPlacementWire(out.value);
+                        results.push({ documentId, ok: true, placement, ...(out.replay ? { replay: true } : {}) });
+                        changed.push({ documentId, version: placement.version });
+                    } catch (err: any) {
+                        if (!(err instanceof FolderError)) throw err;
+                        results.push({ documentId, ok: false, code: err.code, message: err.message });
+                    }
+                }
+                if (changed.length) await this.publish(actor, requestId, { kind: 'documentsMoved', documentIds: changed.map((c) => c.documentId), versions: changed.map((c) => c.version) });
+                const ok = results.every((r) => r.ok);
+                return ok
+                    ? { ...base, ok: true, placements: results.map((r) => r.placement), results }
+                    : { ...base, ok: false, code: results.find((r) => !r.ok)?.code ?? 'internal', message: `Some documents were not ${trashed ? 'trashed' : 'restored'}`, results };
             }
         }
         throw new FolderError('invalid', `Unknown action ${action}`);

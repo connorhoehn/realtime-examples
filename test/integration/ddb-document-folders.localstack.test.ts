@@ -88,10 +88,26 @@ d('DdbDocumentFolders (real DynamoDB)', () => {
         expect(await store.deleteFolder(org, 'fd', 1)).toMatchObject({ ok: true, replay: true });
     });
 
+    it('trash is soft: setTrashed keeps folder + position, bumps the version, and a retry is a replay', async () => {
+        await store.placeDocument(org, 'doc-3', { folderId: 'fa', position: 5 }, 0, 'p3', 'alice');
+        const t = await store.setTrashed(org, 'doc-3', true, 'trash-1', 'bob');
+        expect(t).toMatchObject({ ok: true, replay: false, value: { folderId: 'fa', position: 5, version: 2, trashedBy: 'bob' } });
+        expect(typeof (t as any).value.trashedAt).toBe('number');
+        expect(await store.setTrashed(org, 'doc-3', true, 'trash-1', 'bob')).toMatchObject({ ok: true, replay: true, value: { version: 2 } });
+        // A move while trashed keeps it trashed.
+        expect(await store.placeDocument(org, 'doc-3', { folderId: 'fb', position: 1 }, 2, 'p3b', 'alice')).toMatchObject({ ok: true, value: { folderId: 'fb', trashedBy: 'bob' } });
+        const r = await store.setTrashed(org, 'doc-3', false, 'restore-1', 'bob');
+        expect(r).toMatchObject({ ok: true, value: { folderId: 'fb', position: 1, version: 4 } });
+        expect((r as any).value.trashedAt).toBeUndefined();
+        expect((await store.getPlacement(org, 'doc-3'))!.trashedBy).toBeUndefined();
+        // A never-filed document gets an Unfiled placement.
+        expect(await store.setTrashed(org, 'doc-new', true, 'trash-2', 'bob')).toMatchObject({ ok: true, value: { folderId: null, position: 0, version: 1 } });
+    });
+
     it('lists the whole org partition in one query, folders and placements apart', async () => {
         const { folders, placements } = await store.listOrg(org);
         expect(folders.map((f) => f.id).sort()).toEqual(['f1', 'fa', 'fb', 'fr']);
-        expect(placements.map((p) => p.documentId).sort()).toEqual(['doc-1', 'doc-2']);
+        expect(placements.map((p) => p.documentId).sort()).toEqual(['doc-1', 'doc-2', 'doc-3', 'doc-new']);
         expect((await store.listOrg('other-org')).folders).toEqual([]);
     });
 });
