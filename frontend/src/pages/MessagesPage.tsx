@@ -1283,30 +1283,47 @@ function MessagesPageBody() {
 
   // ── The call, in the conversation it belongs to ─────────────────────
   //
-  // When the call you are on is THIS conversation's call, it sits above the
-  // transcript as a block (EmbeddedCallPanel via the dock), so the people and
-  // the words are on one screen. It is a dock target like the document
-  // gutter: the same live widget re-parents here rather than a second
-  // render of the call. It steps aside when a document is open beside the
-  // chat — two panes and an embed is three things fighting for one column.
+  // When the call you are on is THIS conversation's call, it docks as the
+  // mockup-02 shelf (UI `CallDock`, the document editor's in-call dock)
+  // pinned directly above the composer — ChatPanel's `dock` slot — with the
+  // composer keeping the bottom edge. It is a dock target like the document
+  // gutter: the same live widget re-parents here rather than a second render
+  // of the call. A shelf is one band, not a stage, so it stays put when a
+  // document or panel opens beside the chat; the call's own side panel
+  // (Chat / People / Effects / Devices / Captions) opens in that same
+  // right-hand pane, as the `call` side-panel kind (`?panel=call:<tab>`).
   const { session: dockSession, registerDockTarget, activeDockId: dockActiveId, dockTo } = activeSession;
   const dockedInChat = dockActiveId === CHAT_DOCK_ID;
   const callIsThisConversation =
     !!activeChannel
     && channelForLobby(dockSession.lobbyName ?? null) === activeChannel
     && dockSession.phase !== 'idle' && dockSession.phase !== 'ended';
-  const showChatCanvas = callIsThisConversation && !sidePanel;
+  const showChatCanvas = callIsThisConversation;
   const [chatDockHost] = useState<HTMLDivElement | null>(() => {
     if (typeof document === 'undefined') return null;
     const el = document.createElement('div');
     el.style.width = '100%';
+    return el;
+  });
+  // The pane the call's side panel is portaled into while the shelf is here.
+  // Created once and re-parented, like the dock host, so the overlay's portal
+  // container never changes identity.
+  const [callSideHost] = useState<HTMLDivElement | null>(() => {
+    if (typeof document === 'undefined') return null;
+    const el = document.createElement('div');
+    el.style.display = 'flex';
+    el.style.width = '100%';
     el.style.height = '100%';
     return el;
   });
+  const [callSideSlot, setCallSideSlot] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!chatDockHost || !showChatCanvas) return;
-    return registerDockTarget({ id: CHAT_DOCK_ID, label: 'This conversation', element: chatDockHost });
-  }, [registerDockTarget, chatDockHost, showChatCanvas]);
+    if (!callSideHost) return;
+    if (callSideSlot) callSideSlot.appendChild(callSideHost);
+    else callSideHost.parentNode?.removeChild(callSideHost);
+  }, [callSideHost, callSideSlot]);
+  useEffect(() => () => { callSideHost?.parentNode?.removeChild(callSideHost); }, [callSideHost]);
+  const callSideTab = sidePanel?.kind === 'call' ? sidePanel.id : null;
   const [chatSlotBody, setChatSlotBody] = useState<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!chatDockHost) return;
@@ -1314,31 +1331,41 @@ function MessagesPageBody() {
     else chatDockHost.parentNode?.removeChild(chatDockHost);
   }, [chatDockHost, chatSlotBody]);
   useEffect(() => () => { chatDockHost?.parentNode?.removeChild(chatDockHost); }, [chatDockHost]);
-  // Arriving at the conversation of the call you are on brings the call in;
-  // leaving it (or opening a document beside it) lets the call float again.
+  // Arriving at the conversation of the call you are on brings the call in —
+  // once per arrival, so the shelf's pop-out (dockTo(null)) sticks until the
+  // reader drops the call back or comes back to the conversation; leaving it
+  // lets the call float again.
+  const autoDockedForRef = useRef<string | null>(null);
   useEffect(() => {
-    if (showChatCanvas && dockActiveId === null) dockTo(CHAT_DOCK_ID);
+    const arrival = showChatCanvas ? `${activeChannel}|${dockSession.lobbyName ?? ''}` : null;
+    if (arrival && autoDockedForRef.current !== arrival && dockActiveId === null) {
+      autoDockedForRef.current = arrival;
+      dockTo(CHAT_DOCK_ID);
+    }
+    if (!arrival) autoDockedForRef.current = null;
     if (!showChatCanvas && dockedInChat) dockTo(null);
-  }, [showChatCanvas, dockActiveId, dockedInChat, dockTo]);
+  }, [showChatCanvas, activeChannel, dockSession.lobbyName, dockActiveId, dockedInChat, dockTo]);
   const handleChatDockDrop = useCallback((e: DragEvent<HTMLDivElement>) => {
     if (!e.dataTransfer?.types?.includes(CALL_DOCK_DRAG_TYPE)) return;
     dockTo(CHAT_DOCK_ID);
   }, [dockTo]);
-  const chatCanvas = showChatCanvas ? (
+  // Docked: the portal host, bare — CallDock brings its own pop-out, so the
+  // slot's undock control would be a second one. Floating (popped out, but
+  // still this conversation's call): the slot's one-line drop prompt.
+  const chatCallShelf = !showChatCanvas ? null : dockedInChat ? (
+    <div ref={setChatSlotBody} className="w-full" data-testid="chat-call-dock" data-docked="true" />
+  ) : (
     <VideoDockSlot
-      docked={dockedInChat}
+      compact
+      docked={false}
       canAccept={dockSession.inCall}
       dockId={CHAT_DOCK_ID}
       label="Call"
       hint="Drop the call here to chat alongside it"
-      undockLabel="Pop the call out"
-      onRequestUndock={() => dockTo(null)}
       onDrop={handleChatDockDrop}
       data-testid="chat-call-dock"
-    >
-      <div ref={setChatSlotBody} className="h-full w-full" />
-    </VideoDockSlot>
-  ) : null;
+    />
+  );
   // Functional updates, not a captured `searchParams`: commands open a panel
   // AFTER a fetch, and a snapshot taken when the command was sent would put
   // back whatever the URL said then.
@@ -1741,6 +1768,41 @@ function MessagesPageBody() {
     || (activeChannel && namedChannels.includes(activeChannel)
       ? `#${teamChannelName ?? nameOfChannel(activeChannel)}`
       : 'Conversation');
+
+  // The shelf's side panel, kept in the URL like every other pane beside the
+  // chat. Closing only ever clears a CALL panel: the overlay reporting "no
+  // tab" must not shut a document someone opened beside the thread.
+  const onCallSideTabChange = useCallback((tab: string | null) => {
+    setSearchParams((prev) => {
+      if (tab) return sidePanelToSearch({ kind: 'call', id: tab }, prev);
+      if (sidePanelFromSearch(prev)?.kind !== 'call') return prev;
+      return sidePanelToSearch(null, prev);
+    });
+  }, [setSearchParams]);
+  const callSidePanelTarget = useMemo(
+    () => ({ element: callSideHost, activeTab: callSideTab, onTabChange: onCallSideTabChange }),
+    [callSideHost, callSideTab, onCallSideTabChange],
+  );
+  useEffect(() => {
+    if (!chatDockHost || !showChatCanvas) return;
+    return registerDockTarget({
+      id: CHAT_DOCK_ID,
+      label: 'This conversation',
+      element: chatDockHost,
+      layout: 'shelf',
+      title: conversationName,
+      sidePanel: callSidePanelTarget,
+    });
+  }, [registerDockTarget, chatDockHost, showChatCanvas, conversationName, callSidePanelTarget]);
+  // A call pane outlives nothing: popping the call out (its side panel goes
+  // with the floating widget) or leaving the call's conversation closes it.
+  const wasDockedInChatRef = useRef(false);
+  useEffect(() => {
+    const was = wasDockedInChatRef.current;
+    wasDockedInChatRef.current = dockedInChat;
+    if (sidePanel?.kind !== 'call') return;
+    if ((was && !dockedInChat) || !callIsThisConversation) onCallSideTabChange(null);
+  }, [dockedInChat, callIsThisConversation, sidePanel, onCallSideTabChange]);
 
   // The tail of the conversation, shaped for the stream's overlay ticker.
   // Newest last, and only a handful: an overlay is glanceable, not a
@@ -3186,7 +3248,11 @@ function MessagesPageBody() {
   // frame put a second title row above that one reading "Active work / in
   // #chat:dm:dev-connor:dev-frank", which named neither the person nor
   // anything a reader recognises.
-  const sidePane = sidePanel?.kind === 'work-graph' ? (
+  const sidePane = sidePanel?.kind === 'call' ? (
+    // The call's side panel (CallSidePanel, portaled in by the overlay while
+    // the shelf is docked here): it brings its own header, tabs and close.
+    <div ref={setCallSideSlot} className="flex h-full min-h-0 w-full" data-testid="chat-call-side-panel" />
+  ) : sidePanel?.kind === 'work-graph' ? (
     <section
       aria-label="Active work"
       className="flex h-full min-h-0 flex-col border-l border-border bg-surface"
@@ -3654,7 +3720,6 @@ function MessagesPageBody() {
                   onRename={activeChannel && canRenameChannel(activeChannel)
                     ? (next) => { void renameChannelTo(activeChannel, next); }
                     : undefined}
-                  canvas={chatCanvas}
                   className="min-h-0 flex-1"
                   // The audience on the control that offers it. `null` renders no
                   // chip at all — "not measured" and "nobody watching" are
@@ -4044,6 +4109,10 @@ function MessagesPageBody() {
                       forwardAnchor.current = trigger;
                       setForwardingMessage(m);
                     }}
+                    // The call you are on, as the mockup-02 shelf pinned to the
+                    // composer's top edge (see "The call, in the conversation
+                    // it belongs to").
+                    dock={chatCallShelf}
                     composer={
                       <ChatColumnSurface mode={composerMode} working={conversationWorking}>
                       <div className="flex flex-col gap-1.5">

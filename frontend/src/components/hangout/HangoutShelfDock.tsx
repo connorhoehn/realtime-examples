@@ -1,0 +1,170 @@
+// frontend/src/components/hangout/HangoutShelfDock.tsx
+//
+// The hangout you are on, drawn as the mockup-02 shelf (UI `CallDock`) above a
+// conversation's composer — the chat counterpart of the document editor's
+// `CallDockBinding`. HangoutOverlay renders it on its embedded branch when the
+// active dock target asks for `layout: 'shelf'`, through the same permanent
+// portal host as the 'panel' and 'row' chromes; this file only maps the
+// overlay's state onto `CallDockProps`. Nothing about the call changes here.
+
+import { useMemo, type ReactNode } from 'react';
+import {
+  CallDock,
+  type CallDockParticipant,
+  type CallDockPhase,
+  type DevicePreferences,
+  type HangoutLayoutParticipant,
+} from '@connorhoehn/ui-components/video';
+import { useMediaDevices } from '@connorhoehn/realtime-modules/client/video';
+import type { HangoutPhase } from '../../hooks/useHangoutMachine';
+import { useCompactCallDock } from '../../hooks/useCompactCallDock';
+
+/** The hangout machine's phase, as the dock's (same buckets as CallDockBinding.PHASE). */
+export const SHELF_PHASE: Record<HangoutPhase, CallDockPhase> = {
+  idle: 'connecting',
+  creating: 'connecting',
+  joining: 'connecting',
+  connecting: 'connecting',
+  live: 'active',
+  reconnecting: 'reconnecting',
+  failed: 'error',
+};
+
+export interface HangoutShelfDockProps {
+  /** The conversation's name (`#general`, `Alice Chen`). */
+  title: string;
+  phase: HangoutPhase;
+  /** Distinct people on the call, you included. */
+  participantCount: number;
+  /** The overlay's call clock, in seconds. */
+  durationSeconds: number;
+  /** The same tiles the row and panel chromes draw (`layoutLocal` / `layoutRemotes`). */
+  local: HangoutLayoutParticipant | null;
+  remotes: HangoutLayoutParticipant[];
+  activeSpeakerId: string | null;
+  /** The remote participant sharing a screen, if any — Share is theirs until they stop. */
+  screenSharer: { id: string; name: string } | null;
+  isMuted: boolean;
+  isCameraOn: boolean;
+  isScreenSharing: boolean;
+  onToggleMute: () => void;
+  onToggleCamera: () => void;
+  onToggleScreenShare: () => void;
+  devicePreferences: DevicePreferences;
+  onDeviceChange: (next: DevicePreferences) => void;
+  /** Which call side-panel tab is open (Chat / People / Effects / Devices / Captions). */
+  sideTab: string | null;
+  onSideTabChange: (tab: string | null) => void;
+  /** Effects is offered only while a camera track exists. */
+  effectsAvailable: boolean;
+  /** Reactions trigger, recording chip, side-panel toggles — before the gear. */
+  extras: ReactNode;
+  onPopOut: () => void;
+  onLeave: () => void;
+  onRejoin: () => void;
+}
+
+export function HangoutShelfDock({
+  title,
+  phase,
+  participantCount,
+  durationSeconds,
+  local,
+  remotes,
+  activeSpeakerId,
+  screenSharer,
+  isMuted,
+  isCameraOn,
+  isScreenSharing,
+  onToggleMute,
+  onToggleCamera,
+  onToggleScreenShare,
+  devicePreferences,
+  onDeviceChange,
+  sideTab,
+  onSideTabChange,
+  effectsAvailable,
+  extras,
+  onPopOut,
+  onLeave,
+  onRejoin,
+}: HangoutShelfDockProps) {
+  const devices = useMediaDevices();
+  const compact = useCompactCallDock();
+
+  const participants = useMemo<CallDockParticipant[]>(() => {
+    const toDock = (p: HangoutLayoutParticipant, isLocal: boolean): CallDockParticipant => ({
+      ...p,
+      userId: p.id,
+      isLocal,
+      cameraOn: isLocal ? isCameraOn : !!p.videoElement,
+      audioOn: !p.isMuted,
+      screenSharing: isLocal ? isScreenSharing : screenSharer?.id === p.id,
+      presenting: false,
+      connection: 'connected',
+    });
+    return [...(local ? [toDock(local, true)] : []), ...remotes.map((r) => toDock(r, false))];
+  }, [local, remotes, isCameraOn, isScreenSharing, screenSharer]);
+
+  const toggleTab = (tab: string) => onSideTabChange(sideTab === tab ? null : tab);
+  const dockPhase = SHELF_PHASE[phase];
+  // Your own tile never wears the speaking ring (mockups 02/06).
+  const otherSpeaker = activeSpeakerId && activeSpeakerId !== local?.id ? activeSpeakerId : null;
+
+  return (
+    <CallDock
+      title={title}
+      participantCount={participantCount}
+      elapsedMs={phase === 'live' || phase === 'reconnecting' ? durationSeconds * 1000 : null}
+      phase={dockPhase}
+      participants={participants}
+      localParticipantId={local?.id ?? ''}
+      activeSpeakerId={otherSpeaker}
+      mic={{
+        on: !isMuted,
+        onToggle: onToggleMute,
+        devices: devices.microphones,
+        ...(devicePreferences.microphoneId ? { selectedDeviceId: devicePreferences.microphoneId } : {}),
+        // Saved for the next join: a live microphone swap is not reachable
+        // from the overlay (see the Devices tab note in HangoutOverlay).
+        onSelectDevice: (id) => onDeviceChange({ ...devicePreferences, microphoneId: id }),
+        permission: devices.permission.microphone,
+      }}
+      camera={{
+        on: isCameraOn,
+        onToggle: onToggleCamera,
+        devices: devices.cameras,
+        ...(devicePreferences.cameraId ? { selectedDeviceId: devicePreferences.cameraId } : {}),
+        onSelectDevice: (id) => onDeviceChange({ ...devicePreferences, cameraId: id }),
+        permission: devices.permission.camera,
+        ...(effectsAvailable ? { extraItems: [{ label: 'Blur background…', onSelect: () => onSideTabChange('effects') }] } : {}),
+      }}
+      screenShare={{
+        on: isScreenSharing,
+        ...(screenSharer && !isScreenSharing ? { disabledReason: `${screenSharer.name} is sharing` } : {}),
+        onToggle: onToggleScreenShare,
+      }}
+      onOpenPeople={() => toggleTab('people')}
+      peopleOpen={sideTab === 'people'}
+      onOpenSettings={() => toggleTab('devices')}
+      extras={extras}
+      onPopOut={onPopOut}
+      onLeave={onLeave}
+      {...(dockPhase === 'error'
+        ? {
+            error: {
+              title: 'Call disconnected',
+              message: 'connection lost after repeated retries',
+              retryLabel: 'Rejoin',
+              onRetry: onRejoin,
+            },
+            onDismiss: onLeave,
+          }
+        : {})}
+      compact={compact}
+      data-testid="call-dock"
+    />
+  );
+}
+
+export default HangoutShelfDock;

@@ -79,11 +79,13 @@ import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
+import type { VideoDockSidePanel } from '../../contexts/activeSession';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { isDmLobby } from '@connorhoehn/realtime-modules/call';
 import { RichChatSurface } from '../social/RichChatSurface';
+import { HangoutShelfDock } from './HangoutShelfDock';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
@@ -260,7 +262,11 @@ interface HangoutSessionProps {
    */
   dockElement?: HTMLElement | null;
   /** How the dock wants the call drawn — see VideoDockTarget.layout. */
-  dockLayout?: 'panel' | 'row';
+  dockLayout?: 'panel' | 'row' | 'shelf';
+  /** What the dock calls the call — see VideoDockTarget.title. */
+  dockTitle?: string;
+  /** Shelf only: the page-hosted side panel — see VideoDockTarget.sidePanel. */
+  dockSidePanel?: VideoDockSidePanel;
   /** The widget's free-drag, relayed up so docks can show their ghosts. */
   onDockDragStateChange?: (dragging: boolean) => void;
 }
@@ -373,6 +379,8 @@ function HangoutSessionBody({
   onDockTo,
   dockElement,
   dockLayout,
+  dockTitle,
+  dockSidePanel,
   onDockDragStateChange,
 }: HangoutSessionProps) {
   const isRoom = mode === 'room';
@@ -2351,6 +2359,47 @@ function HangoutSessionBody({
   // would be left behind in whichever dock last held it, as an empty div.
   useEffect(() => () => { portalHost?.parentNode?.removeChild(portalHost); }, [portalHost]);
 
+  // ── The shelf's side panel lives in the page's pane ──────────────────────
+  //
+  // Docked as the shelf above a conversation's composer, the call's side
+  // panel (Chat / People / Effects / Devices / Captions) cannot open beside
+  // a stage — there is none — so the page hosts it in its own right-hand
+  // pane (`VideoDockTarget.sidePanel`) and keeps which tab is open in its
+  // URL. The overlay keeps its own `activeSidePanelTab` in step with the
+  // page (captions arming, effects warm-up and the floating widget after a
+  // pop-out all read it): whichever side moved last wins.
+  const shelfDocked = embedded && dockLayout === 'shelf';
+  const shelfSide = shelfDocked ? dockSidePanel ?? null : null;
+  const shelfPageTab = shelfSide ? shelfSide.activeTab : null;
+  const shelfOnTabChange = shelfSide?.onTabChange;
+  const lastShelfPageTabRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!shelfOnTabChange) { lastShelfPageTabRef.current = undefined; return; }
+    const firstSync = lastShelfPageTabRef.current === undefined;
+    const pageMoved = lastShelfPageTabRef.current !== shelfPageTab;
+    lastShelfPageTabRef.current = shelfPageTab;
+    if (shelfPageTab === activeSidePanelTab) return;
+    if (firstSync) {
+      // Docking with a tab already open in the floating widget carries it
+      // into the pane rather than closing it.
+      if (activeSidePanelTab && shelfPageTab == null) shelfOnTabChange(activeSidePanelTab);
+      else handleSidePanelTabChange(shelfPageTab);
+      return;
+    }
+    // The page moved (its pane closed, a document replaced it, Back): follow.
+    // Otherwise the overlay moved (a panel closed itself): tell the page.
+    if (pageMoved) handleSidePanelTabChange(shelfPageTab);
+    else shelfOnTabChange(activeSidePanelTab);
+  }, [shelfOnTabChange, shelfPageTab, activeSidePanelTab, handleSidePanelTabChange]);
+  // Every tab change the shelf's controls make. Without a page-hosted pane
+  // there is nowhere beside the shelf to open one, so the call pops out with
+  // that tab open in the floating widget.
+  const changeShelfSideTab = useCallback((tab: string | null) => {
+    if (shelfOnTabChange) { shelfOnTabChange(tab); return; }
+    handleSidePanelTabChange(tab);
+    if (tab) onDockTo?.(null);
+  }, [shelfOnTabChange, handleSidePanelTabChange, onDockTo]);
+
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
   // Fullscreen API). Bypass the CallWidget chrome entirely.
@@ -2411,7 +2460,78 @@ function HangoutSessionBody({
         />
       </div>
     );
-    const embeddedTree = dockLayout === 'row' ? rowTree : (
+    // The shelf (mockup 02): UI `CallDock` pinned above a conversation's
+    // composer. Same portal, same participants, same controls — plus the
+    // reactions trigger, the REC chip and the side-panel toggles in the dock's
+    // extras, so docking here loses no destination the floating widget has.
+    const shelfTree = (
+      <div
+        data-testid="hangout-overlay"
+        data-chrome="shelf"
+        data-mode={mode}
+        data-call-id={callId}
+        data-lobby-name={lobbyName}
+        className="contents"
+      >
+        <HangoutShelfDock
+          title={dockTitle || (isRoom ? roomSlug : ringingLabel)}
+          phase={phase}
+          participantCount={widgetRemote.length + 1}
+          durationSeconds={duration}
+          local={layoutLocal}
+          remotes={layoutRemotes}
+          activeSpeakerId={activeSpeakerId}
+          screenSharer={remoteScreenSharer
+            ? { id: remoteScreenSharer.participantId, name: remoteScreenSharer.displayName || safeDisplayName(undefined, remoteScreenSharer.userId) }
+            : null}
+          isMuted={isMuted}
+          isCameraOn={isCameraOn}
+          isScreenSharing={isScreenSharing}
+          onToggleMute={handleToggleMute}
+          onToggleCamera={handleToggleCamera}
+          onToggleScreenShare={handleToggleScreenShare}
+          devicePreferences={devicePreferences}
+          onDeviceChange={handleDeviceChange}
+          sideTab={activeSidePanelTab}
+          onSideTabChange={changeShelfSideTab}
+          effectsAvailable={sidePanelTabs.some((t) => t.id === 'effects')}
+          extras={
+            <>
+              <ReactionPickerButton
+                tone="surface"
+                onReact={sendCallReaction}
+                emojis={CALL_REACTION_EMOJIS}
+                align="right"
+              />
+              <RecordingChip armed={recordingChip.armed} active={recordingChip.active} />
+              <CallSidePanelToggles
+                tone="surface"
+                tabs={sidePanelTabs}
+                activeTab={activeSidePanelTab}
+                onTabChange={changeShelfSideTab}
+              />
+            </>
+          }
+          onPopOut={() => onDockTo?.(null)}
+          onLeave={handleEnd}
+          onRejoin={() => onRejoin?.()}
+        />
+      </div>
+    );
+    // The page's right-hand pane, when the shelf has one (see above).
+    const shelfSidePanel = shelfSide?.element
+      ? createPortal(
+        <CallSidePanel
+          tabs={sidePanelTabs}
+          activeTab={activeSidePanelTab}
+          onTabChange={changeShelfSideTab}
+          mode="window"
+          widthClassName="w-full"
+        />,
+        shelfSide.element,
+      )
+      : null;
+    const embeddedTree = dockLayout === 'row' ? rowTree : dockLayout === 'shelf' ? shelfTree : (
       <div
         data-testid="hangout-overlay"
         data-chrome="embedded"
@@ -2474,6 +2594,7 @@ function HangoutSessionBody({
       <>
         <span ref={setFloatAnchor} className="contents" />
         {portalHost ? createPortal(embeddedTree, portalHost) : embeddedTree}
+        {shelfSidePanel}
       </>
     );
   }
@@ -2929,7 +3050,11 @@ export interface HangoutOverlayProps {
   onDockTo?: (id: string | null) => void;
   dockElement?: HTMLElement | null;
   /** How the dock wants the call drawn — see VideoDockTarget.layout. */
-  dockLayout?: 'panel' | 'row';
+  dockLayout?: 'panel' | 'row' | 'shelf';
+  /** What the dock calls the call — see VideoDockTarget.title. */
+  dockTitle?: string;
+  /** Shelf only: the page-hosted side panel — see VideoDockTarget.sidePanel. */
+  dockSidePanel?: VideoDockSidePanel;
   /** The widget's free-drag, relayed up so docks can show their ghosts. */
   onDockDragStateChange?: (dragging: boolean) => void;
   /** A participant left the call we're in (see HangoutSessionProps). */
@@ -2979,6 +3104,8 @@ export function HangoutOverlay({
   onDockTo,
   dockElement,
   dockLayout,
+  dockTitle,
+  dockSidePanel,
   onDockDragStateChange,
 }: HangoutOverlayProps) {
   const isTargeted = targetUserIds.length > 0;
@@ -3392,6 +3519,8 @@ export function HangoutOverlay({
         onDockTo={onDockTo}
         dockElement={dockElement}
         dockLayout={dockLayout}
+        dockTitle={dockTitle}
+        dockSidePanel={dockSidePanel}
         onDockDragStateChange={onDockDragStateChange}
         mode={mode}
         recordingArmed={recordingEnabled ?? recordingDecision?.enabled ?? false}

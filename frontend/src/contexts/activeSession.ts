@@ -88,9 +88,33 @@ export interface VideoDockTarget {
    * How the call should draw itself once it is here. `panel` (default) is
    * the embedded panel — stage, spotlight, filmstrip — for a column that
    * holds the call. `row` is every participant side by side in one strip,
-   * for a surface the call only visits: a document's bottom edge.
+   * for a surface the call only visits: a document's bottom edge. `shelf`
+   * is the mockup-02 in-call dock (UI `CallDock`) — a header row of
+   * controls over a row of tiles — pinned above a conversation's composer.
    */
-  layout?: 'panel' | 'row';
+  layout?: 'panel' | 'row' | 'shelf';
+  /**
+   * What the dock chrome calls the call (`#general`, `Alice Chen`, `Alice,
+   * Bob and Carol`) — the page knows the conversation's name, the overlay
+   * does not. Absent → the overlay's own label (room slug or ringing label).
+   */
+  title?: string;
+  /**
+   * Shelf only: where the call's side panel (Chat / People / Effects /
+   * Devices / Captions) goes while the call is docked here, and the page's
+   * record of which tab is open. The page hosts it in its own right-hand
+   * pane so the shelf stays put when it opens; the overlay portals
+   * `CallSidePanel` into `element` and routes every tab change through
+   * `onTabChange`, following `activeTab` back.
+   */
+  sidePanel?: VideoDockSidePanel;
+}
+
+/** See VideoDockTarget.sidePanel. */
+export interface VideoDockSidePanel {
+  element: HTMLElement | null;
+  activeTab: string | null;
+  onTabChange: (tab: string | null) => void;
 }
 
 /** What a page contributes to, and reads from, the session. */

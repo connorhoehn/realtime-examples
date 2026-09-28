@@ -6,8 +6,9 @@
 // Documents, settings, pop-out and Leave. Mounted in `EditorShell`'s footer
 // ABOVE the composer, so the composer keeps the window's bottom edge.
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { CallDock, StreamVideo, type CallDockParticipant, type CallDockPhase } from '@connorhoehn/ui-components/video';
+import { useCompactCallDock } from '../../../hooks/useCompactCallDock';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
 import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
@@ -24,19 +25,6 @@ function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream;
   return <StreamVideo stream={stream} muted={muted} videoRef={ref} />;
 }
 
-function useCompactDock(): boolean {
-  const query = '(max-width: 1439px)';
-  const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.matchMedia?.(query).matches);
-  useEffect(() => {
-    const mq = window.matchMedia?.(query);
-    if (!mq) return;
-    const on = () => setCompact(mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
-  return compact;
-}
-
 const PHASE: Record<string, CallDockPhase | null> = {
   idle: null, starting: 'connecting', connecting: 'connecting', active: 'active', reconnecting: 'reconnecting', ended: 'ended', error: 'error',
 };
@@ -44,7 +32,7 @@ const PHASE: Record<string, CallDockPhase | null> = {
 export function CallDockBinding() {
   const ctx = useDocumentCallOptional();
   const navigate = useNavigateOptional();
-  const compact = useCompactDock();
+  const compact = useCompactCallDock();
   const call = ctx?.call;
   const lastMeta = useRef(call?.call ?? null);
   if (call?.call) lastMeta.current = call.call;

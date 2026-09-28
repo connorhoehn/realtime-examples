@@ -865,17 +865,30 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       setDockTargets((prev) => {
-        if (!prev.has(target.id)) return prev;
+        // Only the registration this cleanup belongs to: a page that
+        // re-registers the same id with new fields (the shelf's side-panel
+        // tab) has already replaced it, and must not lose it here.
+        if (prev.get(target.id) !== target) return prev;
         const next = new Map(prev);
         next.delete(target.id);
         return next;
       });
-      // The page that was hosting the video is gone. Falling back to
-      // floating is the only safe answer — keeping the id would portal
-      // the widget into a node that is no longer in the document.
-      setActiveDockId((prev) => (prev === target.id ? null : prev));
     };
   }, []);
+  // The page that was hosting the video is gone. Falling back to floating is
+  // the only safe answer — keeping the id would portal the widget into a node
+  // that is no longer in the document. Checked after the registry settles,
+  // not in the unregister itself: a re-registration (same id, new fields)
+  // runs its cleanup and its setup in one commit, and undocking in between
+  // would swap the chrome out and back — remounting every <video> in it.
+  // Only a target that WAS registered and is now gone undocks — a dockTo()
+  // that lands a commit before its target registers keeps waiting, as before.
+  const prevDockTargetsRef = useRef(dockTargets);
+  useEffect(() => {
+    const prev = prevDockTargetsRef.current;
+    prevDockTargetsRef.current = dockTargets;
+    if (activeDockId !== null && prev.has(activeDockId) && !dockTargets.has(activeDockId)) setActiveDockId(null);
+  }, [activeDockId, dockTargets]);
 
   const dockTo = useCallback((id: string | null) => setActiveDockId(id), []);
   // The widget reports its free-drag; docks read it to show their ghosts.
@@ -981,6 +994,8 @@ export function HangoutDomainOverlays() {
   const activeDock = dockTargets.find((t) => t.id === activeDockId);
   const dockElement = activeDock?.element ?? null;
   const dockLayout = activeDock?.layout ?? 'panel';
+  const dockTitle = activeDock?.title;
+  const dockSidePanel = activeDock?.sidePanel;
   const { sendMessage, onMessage, connectionState } = useWebSocketContext();
   const { userId, idToken, displayName: myDisplayName } = useIdentityContext();
   const { toast } = useToast();
@@ -1077,6 +1092,8 @@ export function HangoutDomainOverlays() {
         onDockTo={dockTo}
         dockElement={dockElement}
         dockLayout={dockLayout}
+        dockTitle={dockTitle}
+        dockSidePanel={dockSidePanel}
         onDockDragStateChange={setDockDragging}
         sendMessage={sendMessage}
         onMessage={onMessage}
