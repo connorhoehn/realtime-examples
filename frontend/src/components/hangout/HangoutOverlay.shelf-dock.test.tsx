@@ -201,6 +201,23 @@ describe('HangoutOverlay — the conversation shelf', () => {
     expect(within(extras).queryByTestId('call-side-panel-open-devices')).toBeNull();
   });
 
+  it("draws a peer's screen share in the peer's tile and keeps their camera stream mounted as the audio sink", () => {
+    const screenStream = { id: 'alice-screen', getTracks: () => [] } as unknown as MediaStream;
+    const ret = hookReturn();
+    ret.members[1] = { ...ret.members[1], screenStream } as typeof ret.members[1];
+    mockUseLVSHangout.mockReturnValue(ret);
+    const { dockElement } = setup();
+    const tile = within(dockElement).getByTestId('call-tile-alice-pid-1');
+    // The tile shows the screen …
+    const shown = Array.from(tile.querySelectorAll('video')).filter((v) => !v.closest('[aria-hidden="true"]'));
+    expect(shown.map((v) => (v as unknown as { srcObject: MediaStream }).srcObject.id)).toEqual(['alice-screen']);
+    // … and her camera stream (her voice) stays mounted in the hidden sink.
+    const sink = tile.querySelector('[aria-hidden="true"] video') as unknown as { srcObject: MediaStream } | null;
+    expect(sink?.srcObject.id).toBe('alice-stream');
+    // Share is hers until she stops.
+    expect(within(dockElement).getByTestId('call-dock-share').hasAttribute('disabled')).toBe(true);
+  });
+
   it('Leave ends the call; pop-out undocks', () => {
     const leave = vi.fn();
     mockUseLVSHangout.mockReturnValue(hookReturn(leave));

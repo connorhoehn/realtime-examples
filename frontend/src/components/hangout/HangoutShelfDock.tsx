@@ -44,6 +44,13 @@ export interface HangoutShelfDockProps {
   activeSpeakerId: string | null;
   /** The remote participant sharing a screen, if any — Share is theirs until they stop. */
   screenSharer: { id: string; name: string } | null;
+  /**
+   * The screen being shared (yours or a peer's), drawn IN the sharer's tile —
+   * CallTileRow's contract: "the shared stream is the host's `videoElement`".
+   * The sharer's own voice rides their camera stream, so a remote sharer's
+   * camera element moves to the tile's audio sink instead of unmounting.
+   */
+  screenShare: { participantId: string; element: ReactNode } | null;
   isMuted: boolean;
   isCameraOn: boolean;
   isScreenSharing: boolean;
@@ -73,6 +80,7 @@ export function HangoutShelfDock({
   remotes,
   activeSpeakerId,
   screenSharer,
+  screenShare,
   isMuted,
   isCameraOn,
   isScreenSharing,
@@ -93,18 +101,29 @@ export function HangoutShelfDock({
   const compact = useCompactCallDock();
 
   const participants = useMemo<CallDockParticipant[]>(() => {
-    const toDock = (p: HangoutLayoutParticipant, isLocal: boolean): CallDockParticipant => ({
-      ...p,
-      userId: p.id,
-      isLocal,
-      cameraOn: isLocal ? isCameraOn : !!p.videoElement,
-      audioOn: !p.isMuted,
-      screenSharing: isLocal ? isScreenSharing : screenSharer?.id === p.id,
-      presenting: false,
-      connection: 'connected',
-    });
+    const toDock = (p: HangoutLayoutParticipant, isLocal: boolean): CallDockParticipant => {
+      const base: CallDockParticipant = {
+        ...p,
+        userId: p.id,
+        isLocal,
+        cameraOn: isLocal ? isCameraOn : !!p.videoElement,
+        audioOn: !p.isMuted,
+        screenSharing: isLocal ? isScreenSharing : screenSharer?.id === p.id,
+        presenting: false,
+        connection: 'connected',
+      };
+      if (!screenShare || screenShare.participantId !== p.id) return base;
+      return {
+        ...base,
+        videoElement: screenShare.element,
+        cameraOn: true,
+        screenSharing: true,
+        // A local camera preview is muted — nothing to keep playing.
+        ...(!isLocal && p.videoElement ? { audioElement: p.videoElement } : {}),
+      };
+    };
     return [...(local ? [toDock(local, true)] : []), ...remotes.map((r) => toDock(r, false))];
-  }, [local, remotes, isCameraOn, isScreenSharing, screenSharer]);
+  }, [local, remotes, isCameraOn, isScreenSharing, screenSharer, screenShare]);
 
   const toggleTab = (tab: string) => onSideTabChange(sideTab === tab ? null : tab);
   const dockPhase = SHELF_PHASE[phase];

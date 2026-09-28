@@ -1627,6 +1627,24 @@ function HangoutSessionBody({
       ? <AutoplayGate stream={remoteScreenStream} videoRef={spotlightVideoRef} />
       : undefined;
 
+  // The shelf draws the screen IN the sharer's tile (CallTileRow's contract),
+  // not in a spotlight — a 132–176 px tile, so the whole screen is fitted.
+  const shelfScreenShare = useMemo(() => {
+    if (localScreenSharer?.screenStream && layoutLocal) {
+      return {
+        participantId: layoutLocal.id,
+        element: <StreamVideo stream={localScreenSharer.screenStream} muted className="w-full h-full object-contain" />,
+      };
+    }
+    if (remoteScreenSharer && remoteScreenStream) {
+      return {
+        participantId: remoteScreenSharer.participantId,
+        element: <AutoplayGate stream={remoteScreenStream} className="w-full h-full object-contain" />,
+      };
+    }
+    return null;
+  }, [localScreenSharer, layoutLocal, remoteScreenSharer, remoteScreenStream]);
+
   // One trigger, rendered into whichever chrome is active — the docked
   // widget's `controlsExtras` and the expanded widget's MediaControlsBar
   // `extras`. Same element, same testid, so the affordance does not move
@@ -2491,6 +2509,7 @@ function HangoutSessionBody({
           screenSharer={remoteScreenSharer
             ? { id: remoteScreenSharer.participantId, name: remoteScreenSharer.displayName || safeDisplayName(undefined, remoteScreenSharer.userId) }
             : null}
+          screenShare={shelfScreenShare}
           isMuted={isMuted}
           isCameraOn={isCameraOn}
           isScreenSharing={isScreenSharing}
