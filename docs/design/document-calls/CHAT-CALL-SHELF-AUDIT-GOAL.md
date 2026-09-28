@@ -1,0 +1,122 @@
+# Goal: the chat call shelf is correct, scales, and drives the LVS mediasoup SFU the way LVS expects
+
+`scripts/dev/validate-chat-call-shelf.sh` is the only judge. Exit 0 means the goal holds. Work the checklist in
+order, run the script after every fix, and treat each failing line as the next task. Nothing is "matches" on the
+strength of source reading: every row needs evidence captured from the running stack (a screenshot, a WebSocket
+frame log, an LVS stats snapshot, a Prometheus number, a spec run).
+
+Shipped surface under audit: realtime-examples `8db17b0a` (ui-components 2.401.0 `d8848c82`) —
+`frontend/src/components/hangout/HangoutShelfDock.tsx`, the `'shelf'` chrome in `HangoutOverlay.tsx`, the chat dock
+target and `call` side-panel kind in `MessagesPage.tsx`. Plan and status: `CHAT-CALL-SHELF-PLAN.md`. Design truth:
+`mockups/02-in-call-dock.png`. It has had **no live check**: platform-api was down when it landed. Assume it is
+wrong until the stack proves otherwise.
+
+## Ground truth
+
+- Stack: frontend `http://localhost:15174/social/chat` (`?as=<user>` picks the dev identity), gateway `:18080`,
+  platform-api `:13001` (`/health`), Tilt `:11350`. LVS (live-video-streaming) has its own Tilt (`:10380`): SFU API
+  `http://localhost:3901` (`/health`, `/routers`, `/routers/streams`, `/routers/rooms/:roomId/streams`,
+  `/routers/pipes`, `/api/load-balancing-stats`), ICE-TCP `:40001`, Prometheus `:9190`, Grafana `:3800`. The frontend
+  reaches LVS through `VITE_VIDEO_ENDPOINT` (default `http://localhost:3901`, `App.tsx` `LVSProvider`).
+- LVS metrics to read (Prometheus `:9190`, names in `live-video-streaming/src`): `lvs_active_sessions`,
+  `lvs_worker_evicted_transports_total`, `lvs_mediasoup_worker_cpu_pct`, `lvs_admission_gate_*`,
+  `lvs_auth_query_token_total`, `lvs_recording_dead_producer_total`.
+- Wire truth: WebSocket frames via the `cdp-ws-events` skill (the gateway declares them in
+  `src/observability/gateway-event-declarations.ts`; call frames are `{ type: 'call', action: … }`). Two gateway
+  replicas: `tilt args --gateway-replicas=2`, one port-forward per pod, the idiom in
+  `scripts/dev/document-calls-two-replica-check.mjs`.
+- Browser evidence: Playwright in `e2e/` (`PLAYWRIGHT_BASE_URL`, fake camera flags in `playwright.config.ts:60-75`,
+  `e2e/fixtures/fakeCamera.ts`, `userContext.ts`). Existing call and hangout specs in `e2e/tests/calls/` and
+  `e2e/tests/hangout/` are the failure surface LVS itself is validated against (`live-video-streaming/CLAUDE.md`) —
+  they were written for the floating and panel chromes and must still pass with the shelf.
+- Pixel evidence: `scripts/dev/mockup-compare.mjs` and `scripts/dev/visual-audit.mjs` (light + dark, 1640×960 and
+  1280×720); compare the bottom band with mockup 02.
+- Ledger: `docs/design/document-calls/SHELF-AUDIT-LEDGER.md`, a table
+  `| id | Area | Check | Status | Evidence | Commit |`, one row per id below. Status is one of `matches`, `fixed`,
+  `gap`, `blocked (why)`, `wontfix (why)`. Evidence is a path under the loop's scratchpad copied into
+  `docs/design/document-calls/audit/<id>/…` (downscaled PNGs, frame logs, JSON stats) — the validator checks the
+  files exist.
+
+## Rules
+
+- A fix lands in the repo that owns the defect: a missing or wrong visual → ui-components first (primitive, story,
+  test, release, pin); a wrong mapping or lifecycle → realtime-examples frontend; a wrong SFU behaviour →
+  live-video-streaming (own Tilt, own commit) or lvs-react; a wrong gateway frame → realtime-examples `src/`.
+  ui-components releases: the next free version (2.402.0 at the time of writing — 2.400.0 and 2.401.0 are taken;
+  another loop may be cutting versions too, so rebase on origin main and take the next number).
+- No hand-rolled HTML or inline styles anywhere the fix touches. No `tsc --noEmit` for the frontend
+  (`npm run typecheck`). Solo repos: commit on main, push, record the sha in the ledger row.
+- Never judge from source. A row without an evidence file is `gap`.
+- One replica of everything is the baseline; C3 is the only two-replica row, and it restores one replica after.
+
+## Checklist (in order)
+
+### A — the shelf is correct (chat surface)
+
+| id | check | passes when |
+|---|---|---|
+| A1 | DM call, both sides | connor starts a video call from a DM with alice; alice joins from the toast. Within 1 s of `accepted` connor's DM shows `[data-chrome="shelf"]` directly above `chat-panel-composer-slot`; alice's DM shows it after Join. Title is the DM's name, "2 people", the clock runs from the accept. Frame log shows `invite` → `accepted` → `participant-state` and **≤ 6 `status` frames per client per minute** thereafter (0.97.8 echo class). |
+| A2 | three people and a room | a 3-person group DM and a `#room` walk-in: tiles = members, "3 people", the joiner's tile appears ≤ 3 s after their `accepted`/join, order = join order with You first. |
+| A3 | pop out, come back | ⤢ on the shelf → the floating widget, same `MediaStream` ids on the tiles (`getStats` or `srcObject.id` before/after); navigating to another conversation and back re-docks **once** (no dock/undock flapping: count `data-chrome` transitions ≤ 2). |
+| A4 | side pane keeps the shelf | People, Devices, Chat and Effects from the shelf open `?panel=call:<tab>`; the shelf stays docked; the tab in the URL and the pane agree both ways; closing the pane never undocks. A document opened beside the chat also keeps the shelf. |
+| A5 | tile states | camera off → initials tile on `--color-video-tile`; muted → mic-off glyph bottom-right; the active speaker ring moves with speech (fake camera + `useActiveSpeaker`); reconnecting → veil + `ReconnectingBanner`. |
+| A6 | leave and end | Leave → the shelf is gone, the composer is still there, the conversation gets the ended card, the other side's tile drops ≤ 3 s, `lvs_active_sessions` falls by one per leaver. The host ending is not offered (no path) — recorded, not a gap. |
+| A7 | reload mid-call | F5 in the callee's DM mid-call (the `refresh-mid-call` and `resume-after-refresh` idiom) → resume lands back in the shelf, not the floating widget, with the same people. |
+| A8 | pixels | light + dark at 1280×720 and 1640×960 against mockup 02's bottom band via `mockup-compare.mjs`: shelf height, tile size (132×74 / 176×88), control row order (mic ▾, camera ▾, Share, People N, ⚙, ⤢, Leave — no Documents), the composer's top edge touching the shelf. |
+| A9 | the document shelf did not regress | `e2e/tests/calls/document-call*.spec.ts` and `DocumentCallComposites.test.tsx` green on 2.401.0; a document call still docks under the editor. |
+| A10 | the old chromes did not regress | the full `e2e/tests/calls/` and `e2e/tests/hangout/` suites on the shelf build: every spec that passed before passes now; each failure is a row of its own. |
+
+### B — LVS / mediasoup is used correctly
+
+| id | check | passes when |
+|---|---|---|
+| B1 | one session, N producers, N(N−1) consumers | during A2, `GET :3901/routers/rooms/<lobby>/streams` lists one producer per published track per member and one consumer per (member, other member's track); **no duplicate consumers after dock → pop-out → dock** (the chrome swap remounts tiles; the SFU must not see a re-subscribe). |
+| B2 | camera off is a pause, not a leak | camera off → the video producer is paused (or closed, whichever `lvs-react` `setCameraEnabled` does) and every peer's consumer of it is paused; no consumer keeps decoding black frames (`inbound-rtp` `framesDecoded` stops); camera on → resumes with a keyframe ≤ 1 s (`camera-toggle-no-flicker` idiom). |
+| B3 | leaving closes transports | Leave, pop-out-then-leave, and a hard tab close: the member's transports are gone from `/routers/streams` within the rejoin grace; `lvs_worker_evicted_transports_total` unchanged (no forced evictions); `no-ghost-tiles` / `ghost-session-eviction` / `leave-eviction` specs green. |
+| B4 | screen share fans out | the sharer's tile switches to the screen stream and every peer's tile shows it (`screen-share` spec on the shelf); stopping the share restores the camera; the SFU shows one screen producer, N−1 consumers, then none. |
+| B5 | layers fit the tile | shelf tiles are 132×74 / 176×88: each peer's `inbound-rtp` `frameWidth × frameHeight` (via `getStats`) is the lowest simulcast layer the publisher offers, not full resolution; record the bytes/s per consumer. If full-res flows into a 132 px tile, that is a gap (bandwidth scale). |
+| B6 | ICE restart lands in the shelf | `ice-restart-mid-call` idiom on the shelf: reconnecting veil, recovery, same tiles, no duplicate consumers afterwards. |
+| B7 | effects survive the dock | apply an effect before docking, dock, pop out, re-dock: the effect is still on the published track (0.97.7 clone contract), no black tile. |
+| B8 | auth is the participant JWT | LVS calls carry the platform-api participant token (`stageToken`), never a query-string token: `lvs_auth_query_token_total` does not increase during A1–A7; a 401 from LVS surfaces as the dock's error banner with Rejoin, not a silent black tile. |
+
+### C — it scales
+
+| id | check | passes when |
+|---|---|---|
+| C1 | 7 people | 7 members (six contexts + You): the tile row honours `CallTileRow`'s overflow contract (`+N` tile or horizontal scroll), the control row does not wrap into the tiles at 1280×720, "7 people" is right. |
+| C2 | idle wire cost | 4 people docked and idle for 5 min: WebSocket frames per client per minute (all types) ≤ 10, `status` ≤ 6, no send-admission refusals (`error` frames with a budget reason) — record the numbers. |
+| C3 | two gateway replicas | `tilt args --gateway-replicas=2`, caller on pod A, callee on pod B (port-forward per pod): A1 holds on both; roster and `participant-state` reach both; a hard drop of B's socket shows `reconnecting` then `left` on A. Write `scripts/dev/chat-call-two-replica-check.mjs` in the document-calls script's shape (raw sockets, PASS/FAIL per step). Restore one replica after. |
+| C4 | render and CPU budget | while docked idle with 4 people: `HangoutShelfDock` renders ≤ 2/s (the clock must not re-render the tiles — React Profiler or a render counter), browser long tasks ≤ 1/min, `lvs_mediasoup_worker_cpu_pct` recorded for 4 and 7 people. |
+| C5 | no dock-target leak | switch between 20 conversations while on a call: `dockTargets` in the hangout domain stays ≤ 2 entries and the shelf follows only the call's conversation. |
+| C6 | join smoothness | `join-smoothness` and `diag-join-choppiness` idioms on the shelf: first remote frame ≤ 2 s after `accepted`, no frame gaps > 500 ms in the first 10 s. |
+
+### D — it deploys
+
+| id | check | passes when |
+|---|---|---|
+| D1 | endpoint wiring | the frontend's production build carries `VITE_VIDEO_ENDPOINT` from the chart/Tilt env (not the `localhost:3901` fallback), LVS ICE-TCP `:40001` is reachable from the browser's network, and `/health` on LVS is a Tilt readiness probe. |
+| D2 | docs | `CHAT-CALL-SHELF-PLAN.md` status section names the live-check result and links the ledger; `SPEC.md` §2.2 gains a "conversation shelf" note pointing at `HangoutShelfDock`. |
+
+## Definition of done (what the validator checks)
+
+1. Static: `npm run typecheck` (frontend) clean; `HangoutOverlay.shelf-dock` and `MessagesPage.callShelf` green; the
+   ui-components pin in `frontend/package.json` is a sha on `connorhoehnslalom/ui-components` main; no inline
+   `style={{` in the shelf files.
+2. Stack: frontend, gateway, platform-api and LVS answer; if any is down the script fails on that line and nothing
+   below can pass — bring the stack up first, that is the first task.
+3. Ledger: every id A1–A10, B1–B8, C1–C6, D1–D2 has a row; no row is `gap`; every `matches` / `fixed` row names an
+   evidence path that exists under `docs/design/document-calls/audit/<id>/`; every `fixed` row names a commit that
+   exists in the repo it points at.
+4. Specs: `e2e/tests/calls/chat-call-shelf*.spec.ts` exist (the audit writes them: at least A1, A3, A4, A6, B1, B3)
+   and pass against the running stack; `e2e/tests/calls/` and `e2e/tests/hangout/` have no new failures versus the
+   baseline the audit records in the ledger's first row.
+5. `scripts/dev/chat-call-two-replica-check.mjs` exists and its last run (saved under `audit/C3/`) is all PASS.
+
+## Backlog (in order)
+
+1. Bring the stack up (gateway, platform-api, frontend, LVS with its own Tilt). Record the baseline: run the existing
+   `calls/` and `hangout/` suites once and put the pass/fail list in the ledger as row `A10`.
+2. A1–A9 with CDP frame logs and screenshots; fix as you go; write the shelf specs.
+3. B1–B8 with LVS stats snapshots and `getStats`; SFU fixes go to live-video-streaming.
+4. C1–C6, then C3's two-replica script.
+5. D1–D2. Run the full validator. Update `CHAT-CALL-SHELF-PLAN.md` status.
