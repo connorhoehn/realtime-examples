@@ -5,6 +5,7 @@ import { RecentEventIds } from './event-dedupe';
 import { PIPELINE_LOCAL_DELIVERY } from '../pipeline-relay';
 import { pipelineViewerChannel, PIPELINE_ALL_CHANNEL } from './pipeline-scope';
 import { RunMetaStore, ownerOfEvent, approvalAudience, approvalsViewerChannel, approvalsRoleChannel, PIPELINE_APPROVALS_CHANNEL, type RunMeta } from './run-access';
+import type { DeckReviseLastEventStore } from './deck-revise-replay';
 
 // Uses require() so CommonJS module resolution path in tsconfig.server.json
 // can find it without needing full NodeNext exports-map support.
@@ -228,6 +229,8 @@ class PipelineBridge {
    * that missed a run's start reads its owner back from there.
    */
   runMeta: RunMetaStore = new RunMetaStore();
+  /** NFR #29: the latest revise event per deck, kept for a subscribe that lands mid-revise (null: not wired). */
+  deckReviseLast: DeckReviseLastEventStore | null = null;
   /** Per-run ordered delivery while an owner lookup or a held subscribe is in flight. */
   _runChains: Map<string, Promise<void>> = new Map();
   duplicatesDropped: number;
@@ -436,6 +439,7 @@ class PipelineBridge {
     const envelope = { seq: evt.seq, sourceNodeId: evt.sourceNodeId, emittedAt: evt.emittedAt, ...(evt.eventId ? { eventId: evt.eventId } : {}) };
 
     const learned = runId ? this.runMeta.observe(eventType, safePayload) : null;
+    if (runId) this.deckReviseLast?.observe(eventType, safePayload, envelope);
     const service = this.pipelineService as any;
     const releasesHeld = !!learned?.ownerId && typeof service?.hasHeldRunSubscriptions === 'function' && service.hasHeldRunSubscriptions(runId);
     const needsLookup = !!runId && this.runMeta.shared && !this.runMeta.getLocal(runId) && !ownerOfEvent(null, safePayload);

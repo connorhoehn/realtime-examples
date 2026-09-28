@@ -40,6 +40,7 @@ import {
   approvalsViewerChannel,
   type RunChannelAuthorizer,
 } from '../pipeline-bridge/run-access';
+import { DeckReviseLastEventStore, deckReviseDocumentOf } from '../pipeline-bridge/deck-revise-replay';
 import { ErrorCodes } from '../utils/error-codes';
 
 // Phase 50 — real Prometheus counters per pipeline operation (replaces the
@@ -119,6 +120,8 @@ class PipelineService {
    * router when the last reference goes.
    */
   _subRefs: Map<string, Map<string, number>> = new Map();
+  /** NFR #29: the latest revise event per deck, served to a subscribe that lands mid-revise (null: no replay). */
+  deckReviseLast: DeckReviseLastEventStore | null = null;
   // Phase 52 — append-only audit log for trigger / approval / cancel.
   auditLog: AuditLog | null;
   // Phase 52 — pluggable predicate that authorizes approval resolutions.
@@ -410,7 +413,41 @@ class PipelineService {
       if (decision.decision === 'pending') return this._holdRunSubscription(decision.runId, clientId, data);
       for (const frame of buffered) this.sendToClient(clientId, frame);
     }
-    return this.router.handleSubscribe(clientId, data);
+    await this.router.handleSubscribe(clientId, data);
+    await this._replayDeckReviseState(clientId, channel);
+  }
+
+  /**
+   * NFR #29: a subscribe onto `pipeline:run:deck-revise:<documentId>` that
+   * lands mid-revise (a reload, a second tab, another replica) gets the
+   * latest revise event right after its `subscribed` ack, marked `replay`,
+   * so the filmstrip shows the right phase at once — or clears, when the
+   * last thing that happened was the end of the revise.
+   */
+  async _replayDeckReviseState(clientId: string, channel: unknown): Promise<void> {
+    if (!this.deckReviseLast || typeof channel !== 'string' || !channel.startsWith(RUN_CHANNEL_PREFIX)) return;
+    const documentId = deckReviseDocumentOf(channel.slice(RUN_CHANNEL_PREFIX.length));
+    if (!documentId) return;
+    if (!this.router.clientChannels.get?.(clientId)?.has?.(channel)) return;
+    let last;
+    try {
+      last = await this.deckReviseLast.get(documentId);
+    } catch {
+      return;
+    }
+    if (!last) return;
+    const frame: Record<string, any> = {
+      type: 'pipeline:event',
+      eventType: last.eventType,
+      payload: last.payload,
+      channel,
+      seq: last.envelope?.seq,
+      sourceNodeId: last.envelope?.sourceNodeId,
+      emittedAt: last.envelope?.emittedAt,
+      replay: true,
+    };
+    if (last.envelope?.eventId) frame.eventId = last.envelope.eventId;
+    this.sendToClient(clientId, frame);
   }
 
   /** NFR #142: channel → clientId → frames seen while that client's subscribe is being decided. */

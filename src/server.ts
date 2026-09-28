@@ -871,6 +871,13 @@ class DistributedWebSocketServer {
         }
         const store = new RunMetaStore(kv);
         bridge.runMeta = store;
+        // NFR #29: the latest deck-revise event per document, served to a
+        // subscribe that lands mid-revise; shares the same cache Redis.
+        // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
+        const { DeckReviseLastEventStore } = require('./pipeline-bridge/deck-revise-replay') as typeof import('./pipeline-bridge/deck-revise-replay');
+        const deckReviseLast = new DeckReviseLastEventStore(kv);
+        bridge.deckReviseLast = deckReviseLast;
+        pipelineService.deckReviseLast = deckReviseLast;
         // NFR #14: the work-graph run ledger (trigger identity + declared
         // outputs, for revision lineage) shares the same cache Redis.
         const workGraphHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
