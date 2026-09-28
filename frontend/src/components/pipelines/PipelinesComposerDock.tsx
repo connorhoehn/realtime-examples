@@ -399,6 +399,8 @@ export function PipelinesComposerDock({
           )}
           status={status}
           data-testid="pipelines-composer"
+          // The editor is a named textbox since ui-components 2.403.1.
+          inputLabel="Describe a pipeline"
         />
       )}
     />

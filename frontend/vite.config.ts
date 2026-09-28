@@ -59,6 +59,8 @@ export default defineConfig(() => {
       '@tiptap/extension-task-item',
       '@tiptap/extension-placeholder',
       '@tiptap/extension-collaboration',
+      // ui-components 2.402+ graph/ (OrgGraph, RecordGraph force layout).
+      'd3-force',
 
       '@connorhoehn/realtime-modules',
       '@connorhoehn/realtime-modules/client',

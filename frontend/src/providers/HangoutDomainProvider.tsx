@@ -86,6 +86,9 @@ interface HangoutState {
   participantId: string | null;
   /** The room's recording setting when known before the session exists (room mode). */
   recordingEnabled?: boolean;
+  /** Joining someone else's call from its invite: that call's id, so this
+   *  session speaks for the same call (see HangoutOverlay `joinCallId`). */
+  joinCallId?: string;
 }
 
 export type OpenHangout = (
@@ -97,6 +100,7 @@ export type OpenHangout = (
   mode?: 'dm' | 'room',
   participantId?: string | null,
   recordingEnabled?: boolean,
+  joinCallId?: string,
 ) => void;
 
 export interface HangoutDomainValue {
@@ -281,7 +285,8 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     mode = 'dm',
     participantId = null,
     recordingEnabled,
-  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId, recordingEnabled }), []);
+    joinCallId,
+  ) => setHangout({ open: true, lobbyName, targetUserIds, targetDisplayNames, audioOnly, isJoiner, mode, participantId, recordingEnabled, joinCallId }), []);
 
   // Stable so HangoutOverlay's error/auto-close useEffect doesn't re-fire
   // on every parent re-render (B2 — hub#968).
@@ -1102,6 +1107,7 @@ export function HangoutDomainOverlays() {
         targetDisplayNames={hangout.targetDisplayNames}
         audioOnly={hangout.audioOnly}
         isJoiner={hangout.isJoiner}
+        joinCallId={hangout.joinCallId}
         onCalleeNoAnswer={(label, call) => {
           // A targeted invite is routed to its targets, so the caller's own
           // tab never sees the frame its call-log clock would key off — this
@@ -1192,7 +1198,7 @@ export function HangoutDomainOverlays() {
         // Join with the media the CALLER asked for, not with video by
         // default. Answering an audio call used to start the callee's
         // camera, which is the one thing an audio call is chosen to avoid.
-        onJoin={(lobbyName) => openHangout(lobbyName, [] /* we're joining, not calling */, [], audioOnlyForLobby(lobbyName), true /* isJoiner */)}
+        onJoin={(lobbyName, callId) => openHangout(lobbyName, [] /* we're joining, not calling */, [], audioOnlyForLobby(lobbyName), true /* isJoiner */, 'dm', null, undefined, callId)}
         inCall={hangout.open}
         forwarding={callForwarding}
         onSwitch={switchToCall}

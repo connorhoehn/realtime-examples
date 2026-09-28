@@ -10,7 +10,7 @@
 // singleton: this test pins it.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, act } from '@testing-library/react';
+import { render, act, screen } from '@testing-library/react';
 import type { GatewayMessage } from '../../../types/gateway';
 
 // Mock @connorhoehn/ui-components/video — the CJS dist bundled there pulls
@@ -241,5 +241,28 @@ describe('IncomingCallToast — AudioContext singleton', () => {
     });
     // Still one context — no leak across the invite swap.
     expect(audioContextCtorCalls).toBe(1);
+  });
+});
+
+describe('IncomingCallToast — Join carries the call', () => {
+  it("hands the invite's callId to onJoin, so the callee joins the caller's call rather than minting its own", async () => {
+    const { onMessage, dispatch, sendMessage } = makeBus();
+    const onJoin = vi.fn();
+    render(
+      <IncomingCallToast
+        onMessage={onMessage}
+        sendMessage={sendMessage}
+        localUserId="bob"
+        onJoin={onJoin}
+      />,
+    );
+    await act(async () => {
+      dispatch(makeInvite('call-group-1'));
+    });
+    await act(async () => {
+      screen.getByRole('button', { name: 'join' }).click();
+    });
+    expect(onJoin).toHaveBeenCalledTimes(1);
+    expect(onJoin.mock.calls[0]![1]).toBe('call-group-1');
   });
 });

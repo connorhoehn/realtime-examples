@@ -195,6 +195,10 @@ describe('HangoutOverlay — the conversation shelf', () => {
     expect(within(extras).getByTestId('reaction-picker-open').getAttribute('data-tone')).toBe('surface');
     expect(within(extras).getByTestId('call-side-panel-toggles').getAttribute('data-tone')).toBe('surface');
     expect(within(extras).getByTestId('call-chat-open')).toBeTruthy();
+    // People and Devices are the dock's own People button and gear; the
+    // toggles do not repeat them (two gears side by side, 1280×720 overlap).
+    expect(within(extras).queryByTestId('call-people-open')).toBeNull();
+    expect(within(extras).queryByTestId('call-side-panel-open-devices')).toBeNull();
   });
 
   it('Leave ends the call; pop-out undocks', () => {

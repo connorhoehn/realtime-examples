@@ -27,7 +27,10 @@ export interface IncomingCallToastProps {
    * with this lobbyName (so findOrCreate puts the joiner in the SAME SFU
    * channel as the caller, regardless of whether it's a broadcast hangout
    * or a direct DM). */
-  onJoin: (lobbyName: string) => void;
+  /** `callId` is the invite's: joining under it keeps one call id for the
+   *  whole call, so the gateway sees a callee's leave (and a group call can
+   *  end — its card with it). */
+  onJoin: (lobbyName: string, callId?: string) => void;
   /** True while the user is already in a call. Turns a targeted invite
    *  into the BUSY variant: no ringtone, distinct chrome, and Switch /
    *  Decline instead of Join. Before this the second invite rendered as
@@ -512,7 +515,7 @@ export function IncomingCallToast({
             });
           } catch (_) { /* fire-and-forget — caller's overlay will still clear when LVS media arrives */ }
           accept();
-          onJoin(current.lobbyName);
+          onJoin(current.lobbyName, current.callId);
         }}
         onDismiss={handleDismiss}
       />

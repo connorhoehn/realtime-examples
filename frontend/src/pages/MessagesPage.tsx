@@ -1298,7 +1298,16 @@ function MessagesPageBody() {
     !!activeChannel
     && channelForLobby(dockSession.lobbyName ?? null) === activeChannel
     && dockSession.phase !== 'idle' && dockSession.phase !== 'ended';
-  const showChatCanvas = callIsThisConversation;
+  // The conversation's view (Chat, Files, Documents, Pinned, Calls). Declared
+  // here because the shelf reads it: the dock slot lives in the Chat view's
+  // panel, so on any other view the call floats instead of docking into a
+  // panel nobody can see (it did — no call controls at all on Documents).
+  const [view, setView] = useState<ConversationFeature>('chat');
+  // Activity / Mentions from the rail's shelf (see "A destination from the
+  // shelf" below) replace
+  // the conversation too, so they float the call the same way.
+  const [shelfView, setShelfView] = useState<'activity' | 'mentions' | null>(null);
+  const showChatCanvas = callIsThisConversation && view === 'chat' && !shelfView;
   const [chatDockHost] = useState<HTMLDivElement | null>(() => {
     if (typeof document === 'undefined') return null;
     const el = document.createElement('div');
@@ -1467,7 +1476,6 @@ function MessagesPageBody() {
    * conversation is the thing that was wrong with making it the default.
    */
   const [boardExpanded, setBoardExpanded] = useState(false);
-  const [view, setView] = useState<ConversationFeature>('chat');
   /**
    * A destination from the shelf, which is NOT a conversation.
    *
@@ -1475,8 +1483,9 @@ function MessagesPageBody() {
    * gated behind `activeChannel`, clicking Mentions with nothing open did
    * nothing at all, and a channel tab showing every channel's mentions was
    * lying about its own scope either way.
+   *
+   * (`shelfView` is declared beside `view`, above: the call shelf reads both.)
    */
-  const [shelfView, setShelfView] = useState<'activity' | 'mentions' | null>(null);
   // Read receipts. The hook owns WHEN a read is reported — the document
   // visible, this panel active, the newest message on screen, coalesced —
   // so the page only says which channel, who is looking, whether this pane

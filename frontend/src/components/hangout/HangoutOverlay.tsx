@@ -2369,6 +2369,13 @@ function HangoutSessionBody({
   // page (captions arming, effects warm-up and the floating widget after a
   // pop-out all read it): whichever side moved last wins.
   const shelfDocked = embedded && dockLayout === 'shelf';
+  // The shelf's own People button and gear already open the People and
+  // Devices tabs; repeating them in the toggles drew two gears side by side
+  // and pushed the controls over the title at 1280×720. The pane keeps all tabs.
+  const shelfToggleTabs = useMemo(
+    () => sidePanelTabs.filter((t) => t.id !== 'people' && t.id !== 'devices'),
+    [sidePanelTabs],
+  );
   const shelfSide = shelfDocked ? dockSidePanel ?? null : null;
   const shelfPageTab = shelfSide ? shelfSide.activeTab : null;
   const shelfOnTabChange = shelfSide?.onTabChange;
@@ -2506,7 +2513,7 @@ function HangoutSessionBody({
               <RecordingChip armed={recordingChip.armed} active={recordingChip.active} />
               <CallSidePanelToggles
                 tone="surface"
-                tabs={sidePanelTabs}
+                tabs={shelfToggleTabs}
                 activeTab={activeSidePanelTab}
                 onTabChange={changeShelfSideTab}
               />
@@ -3031,6 +3038,12 @@ export interface HangoutOverlayProps {
    *  accepting). Suppresses the joined-→-broadcast-invite effect so
    *  the original caller doesn't get re-rung. */
   isJoiner?: boolean;
+  /** Joining a call from its invite: that call's id. The session then speaks
+   *  for the SAME call — `user-status`, the self-targeted `ended` on leave —
+   *  so the gateway removes this client from it. A callee that minted its own
+   *  id instead never left the caller's call on the gateway: a group call
+   *  outlived everyone and its conversation card stayed "Live · Join". */
+  joinCallId?: string;
   /** Session topology — see HangoutSessionProps.mode for full semantics.
    *   - 'dm'   (default): targeted/broadcast invite-call flow.
    *   - 'room': persistent multi-party room (no invite broadcast, no
@@ -3096,6 +3109,7 @@ export function HangoutOverlay({
   leaveSignal = 0,
   audioOnly = false,
   isJoiner = false,
+  joinCallId,
   mode = 'dm',
   recordingEnabled,
   onPhaseChange,
@@ -3115,7 +3129,9 @@ export function HangoutOverlay({
   const [minimized, setMinimized] = useState(false);
   // Stable callId per overlay-open session — used to dedup invite broadcasts
   // and correlate accept/decline events.
-  const [callId] = useState(() => `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  const [mintedCallId] = useState(() => `call-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+  // A callee joining from an invite speaks for the caller's call.
+  const callId = joinCallId || mintedCallId;
 
   // Wall-clock when THIS overlay instance mounted. Drives the stale-
   // ended grace period in the `ended` listener below: a `call.ended`
