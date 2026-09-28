@@ -119,3 +119,26 @@ from the main checkout).**
 - Opening a document or panel beside the chat leaves the shelf where it is.
 - Popping out returns the floating widget with the same `<video>` nodes (no re-mount).
 - ui-components 2.400.0 released and pinned; typecheck, tests and build green in both repos; both pushed.
+
+## Status — landed 2026-09-28
+
+- **ui-components** `854d9919` release 2.400.0 (ChatPanel `dock` slot; CallDock optional `documents`, `extras`) and
+  `d8848c82` release 2.401.0 (surface-tone `CallSidePanelToggles` / `ReactionPickerButton` for the shelf's light
+  header; compact `VideoDockSlot` drop hint). Both on origin main. Lint and build green; tests 9915 passed, 1 failed
+  (`packaging.test.ts`, pre-existing since 2.398.0).
+- **realtime-examples** `8db17b0a` — lane 2 as planned, pinned to 2.401.0 (`d8848c82…`). `npm run typecheck` and
+  `npm run build` green. New suites: `HangoutOverlay.shelf-dock` (5) and `MessagesPage.callShelf` (5), green. Full
+  vitest 4024 passed; the 7 failures are `runCompare.test.tsx` / `pipelineStats.test.tsx`, which time out on
+  `Failed to parse URL from /api/v2/pipelines/…` (a relative fetch under node's `fetch`), untouched by this change
+  and failing on the previous pin too.
+- **Side panel** took the preferred route (§5): a `call` `ChatSidePanelRef` kind (`?panel=call:<tab>`); the overlay
+  renders `CallSidePanel` into the pane the page provides, tab synced both ways.
+- **Deviation from "Done means" §3:** moving between dock spots re-parents the same host and keeps the `<video>`
+  nodes; switching chrome (shelf ↔ panel ↔ floating) rebuilds the tiles, as the panel and row chromes already did.
+  The tests pin what holds: same host node, same `MediaStream`, nodes survive a side-panel open. A node pool across
+  chromes would be its own project (`AutoplayGate` owns the remote element).
+- **Fixed on the way:** a pop-out was re-docked at once by the arrival effect (now docks once per arrival); the dock
+  registry undocked on every re-registration of the same id (now only when the target is gone).
+- **Not done:** the live check — platform-api (:13001) was down; the frontend and gateway were up. Run it when the
+  stack is up: two contexts, a DM call, screenshot the callee's conversation light + dark at 1280×720 and compare the
+  bottom band with `mockups/02-in-call-dock.png`.
