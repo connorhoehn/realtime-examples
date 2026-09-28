@@ -14,13 +14,20 @@ wrong until the stack proves otherwise.
 ## Ground truth
 
 - Stack: frontend `http://localhost:15174/social/chat` (`?as=<user>` picks the dev identity), gateway `:18080`,
-  platform-api `:13001` (`/health`), Tilt `:11350`. LVS (live-video-streaming) has its own Tilt (`:10380`): SFU API
-  `http://localhost:3901` (`/health`, `/routers`, `/routers/streams`, `/routers/rooms/:roomId/streams`,
-  `/routers/pipes`, `/api/load-balancing-stats`), ICE-TCP `:40001`, Prometheus `:9190`, Grafana `:3800`. The frontend
-  reaches LVS through `VITE_VIDEO_ENDPOINT` (default `http://localhost:3901`, `App.tsx` `LVSProvider`).
-- LVS metrics to read (Prometheus `:9190`, names in `live-video-streaming/src`): `lvs_active_sessions`,
-  `lvs_worker_evicted_transports_total`, `lvs_mediasoup_worker_cpu_pct`, `lvs_admission_gate_*`,
-  `lvs_auth_query_token_total`, `lvs_recording_dead_producer_total`.
+  platform-api `:13001` (`/health`), Tilt `:11350`. LVS (live-video-streaming) runs as a host Node process from the
+  same Tiltfile (`lvs-sfu` local_resource) on `http://localhost:3901`; everything is under `/api/`, and the stats
+  routes take `Authorization: Bearer admin` (the dev `ADMIN_TOKEN`; `SfuVerifier` sends it): `/api/health`,
+  `/api/health/detailed`, `/api/metrics` (Prometheus text: `lvs_*` and `sfu_*`), `/api/stats` (rooms / participants
+  / producers / consumers / webRtcTransports / pipeTransports / workerLoad), `/api/stats/{node,router,transport}`,
+  `/api/sessions`, `/api/channels`, `/api/rooms`, `/api/rooms/:roomId`,
+  `/api/admin/channels/:arn/participants/:participantId`, `/api/admin/diagnose/:arn`. The `/routers/*` routes in
+  `RouterManager.js` are NOT mounted in this mode — do not cite them. The frontend reaches LVS through
+  `VITE_VIDEO_ENDPOINT` (default `http://localhost:3901`, `App.tsx` `LVSProvider`).
+- LVS metrics to read (`/api/metrics`): `lvs_active_sessions`, `lvs_mediasoup_worker_cpu_pct`,
+  `lvs_admission_gate_*`, `lvs_worker_restart_total`, `lvs_recording_dead_producer_total`; transport and
+  producer/consumer counts come from `/api/stats`, not from a metric. `lvs_worker_evicted_transports_total` and
+  `lvs_auth_query_token_total` are declared in the source but not exported by this build — where a row names them,
+  use `/api/stats.transports` deltas and `/api/health/detailed` instead, and say so in the evidence.
 - Wire truth: WebSocket frames via the `cdp-ws-events` skill (the gateway declares them in
   `src/observability/gateway-event-declarations.ts`; call frames are `{ type: 'call', action: … }`). Two gateway
   replicas: `tilt args --gateway-replicas=2`, one port-forward per pod, the idiom in
@@ -70,14 +77,14 @@ wrong until the stack proves otherwise.
 
 | id | check | passes when |
 |---|---|---|
-| B1 | one session, N producers, N(N−1) consumers | during A2, `GET :3901/routers/rooms/<lobby>/streams` lists one producer per published track per member and one consumer per (member, other member's track); **no duplicate consumers after dock → pop-out → dock** (the chrome swap remounts tiles; the SFU must not see a re-subscribe). |
+| B1 | one session, N producers, N(N−1) consumers | during A2, `GET :3901/api/stats` (and `/api/admin/diagnose/<arn>` for the lobby's channel) lists one producer per published track per member and one consumer per (member, other member's track); **no duplicate consumers after dock → pop-out → dock** (the chrome swap remounts tiles; the SFU must not see a re-subscribe). |
 | B2 | camera off is a pause, not a leak | camera off → the video producer is paused (or closed, whichever `lvs-react` `setCameraEnabled` does) and every peer's consumer of it is paused; no consumer keeps decoding black frames (`inbound-rtp` `framesDecoded` stops); camera on → resumes with a keyframe ≤ 1 s (`camera-toggle-no-flicker` idiom). |
-| B3 | leaving closes transports | Leave, pop-out-then-leave, and a hard tab close: the member's transports are gone from `/routers/streams` within the rejoin grace; `lvs_worker_evicted_transports_total` unchanged (no forced evictions); `no-ghost-tiles` / `ghost-session-eviction` / `leave-eviction` specs green. |
+| B3 | leaving closes transports | Leave, pop-out-then-leave, and a hard tab close: the member's transports are gone from `/api/stats.transports` within the rejoin grace; `/api/stats.transports.webRtcTransports` back to its pre-call value (no leaked or force-evicted transports); `no-ghost-tiles` / `ghost-session-eviction` / `leave-eviction` specs green. |
 | B4 | screen share fans out | the sharer's tile switches to the screen stream and every peer's tile shows it (`screen-share` spec on the shelf); stopping the share restores the camera; the SFU shows one screen producer, N−1 consumers, then none. |
 | B5 | layers fit the tile | shelf tiles are 132×74 / 176×88: each peer's `inbound-rtp` `frameWidth × frameHeight` (via `getStats`) is the lowest simulcast layer the publisher offers, not full resolution; record the bytes/s per consumer. If full-res flows into a 132 px tile, that is a gap (bandwidth scale). |
 | B6 | ICE restart lands in the shelf | `ice-restart-mid-call` idiom on the shelf: reconnecting veil, recovery, same tiles, no duplicate consumers afterwards. |
 | B7 | effects survive the dock | apply an effect before docking, dock, pop out, re-dock: the effect is still on the published track (0.97.7 clone contract), no black tile. |
-| B8 | auth is the participant JWT | LVS calls carry the platform-api participant token (`stageToken`), never a query-string token: `lvs_auth_query_token_total` does not increase during A1–A7; a 401 from LVS surfaces as the dock's error banner with Rejoin, not a silent black tile. |
+| B8 | auth is the participant JWT | LVS calls carry the platform-api participant token (`stageToken`), never a query-string token: no LVS request during A1–A7 carries a token in its query string (CDP `Network.requestWillBeSent` on `:3901`); a 401 from LVS surfaces as the dock's error banner with Rejoin, not a silent black tile. |
 
 ### C — it scales
 

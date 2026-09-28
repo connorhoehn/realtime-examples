@@ -33,11 +33,11 @@ if [ "$QUICK" = 0 ]; then
 fi
 
 section "stack"
-up() { curl -s -o /dev/null -m 3 "$1" && ok "$2 up ($1)" || fail "$2 down ($1)"; }
-up http://localhost:15174/        "frontend"
-up http://localhost:18080/        "gateway"
-up http://localhost:13001/health  "platform-api"
-up http://localhost:3901/health   "LVS (mediasoup SFU)"
+up() { code=$(curl -s -o /dev/null -m 3 -w '%{http_code}' "$1" 2>/dev/null); [ "$code" = 200 ] && ok "$2 up ($1)" || fail "$2 down ($1 → HTTP ${code:-000})"; }
+up http://localhost:15174/           "frontend"
+up http://localhost:18080/health     "gateway"
+up http://localhost:13001/health     "platform-api"
+up http://localhost:3901/api/health  "LVS (mediasoup SFU)"
 
 section "ledger"
 if [ ! -f "$LEDGER" ]; then
