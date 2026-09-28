@@ -1,0 +1,193 @@
+{
+ "slug": "shelf-audit-mulrf6ha",
+ "created": {
+  "slug": "shelf-audit-room-5670"
+ },
+ "hankCallTestids": [
+  "start-call-button",
+  "topnav-link-/social/calls",
+  "dm-rail-list-row-menu-room:doc-join-0w4wp1",
+  "dm-rail-list-row-menu-room:doc-join-0v2r1y",
+  "dm-rail-list-row-menu-room:doc-join-09qmfm",
+  "dm-rail-list-row-menu-room:doc-join-0y8jdj",
+  "dm-thread-call",
+  "call-activity-card",
+  "call-activity-card-participants",
+  "call-activity-card",
+  "call-activity-card-pulse",
+  "call-activity-card-live",
+  "call-activity-card-participants",
+  "call-activity-card-join"
+ ],
+ "hankNet": [
+  "200 POST http://localhost:13001/api/rooms/shelf-audit-room-5670/join",
+  "200 POST http://localhost:13001/api/video/sessions",
+  "200 GET http://localhost:13001/api/video/sessions/by-lobby/room%3Ashelf-audit-room-5670",
+  "200 POST http://localhost:13001/api/video/sessions/184fae7e-8cea-4816-b51e-1fda670531f5/join",
+  "200 GET http://localhost:13001/api/video/sessions/184fae7e-8cea-4816-b51e-1fda670531f5/recording?lobbyName=room%3Ashelf-audit-room-5670",
+  "200 GET http://localhost:3901/api/ice-servers",
+  "201 POST http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F118da387-e6e4-4b6f-941d-11b3cfb1d692/whip?participantId=dev-e2e-hank-t0wyf3",
+  "200 POST http://localhost:13001/api/calls/log/events",
+  "200 GET http://localhost:13001/api/video/sessions/by-lobby/room%3Ashelf-audit-room-5670",
+  "200 GET http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F118da387-e6e4-4b6f-941d-11b3cfb1d692/viewers"
+ ],
+ "hankOverlayChrome": [
+  "shelf"
+ ],
+ "hankShelfMs": 8097,
+ "carolJoinTestids": [
+  "call-presence-indicator",
+  "call-presence-count",
+  "start-call-button",
+  "topnav-link-/social/calls",
+  "dm-rail-list-row-menu-room:doc-join-0w4wp1",
+  "dm-rail-list-row-menu-room:doc-join-0v2r1y",
+  "dm-rail-list-row-menu-room:doc-join-09qmfm",
+  "dm-rail-list-row-menu-room:doc-join-0y8jdj",
+  "dm-thread-call",
+  "call-activity-card",
+  "call-activity-card-participants",
+  "call-activity-card",
+  "call-activity-card-pulse",
+  "call-activity-card-live",
+  "call-activity-card-participants",
+  "call-activity-card-join"
+ ],
+ "carolJoinClicked": "dm-thread-call",
+ "carolShelfMs": 318,
+ "carolTileOnHankMs": 551,
+ "bobJoinTestids": [
+  "call-presence-indicator",
+  "call-presence-count",
+  "start-call-button",
+  "topnav-link-/social/calls",
+  "dm-rail-list-row-menu-room:doc-join-0w4wp1",
+  "dm-rail-list-row-menu-room:doc-join-0v2r1y",
+  "dm-rail-list-row-menu-room:doc-join-09qmfm",
+  "dm-rail-list-row-menu-room:doc-join-0y8jdj",
+  "dm-thread-call",
+  "call-activity-card",
+  "call-activity-card-participants",
+  "call-activity-card",
+  "call-activity-card-pulse",
+  "call-activity-card-live",
+  "call-activity-card-participants",
+  "call-activity-card-join"
+ ],
+ "bobJoinClicked": "dm-thread-call",
+ "bobShelfMs": 317,
+ "bobTileOnHankMs": 550,
+ "hankTiles": [
+  {
+   "testid": "call-dock-tile-row",
+   "peer": "Call: #shelf-audit-room-5670",
+   "text": "You Carol Johnson Bob Martinez",
+   "w": 1504,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-dev-e2e-hank-t0wyf3-mulrfcs1",
+   "peer": "You",
+   "text": "You",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-f3df93d2-5a51-54a8-9ee1-fe43ba2c5754",
+   "peer": "Carol Johnson",
+   "text": "Carol Johnson",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-f3df93d2-5a51-54a8-9ee1-fe43ba2c5754-ring",
+   "peer": null,
+   "text": "",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-ffd6f0f6-b4a2-5c0d-9518-a21b89bee86a",
+   "peer": "Bob Martinez",
+   "text": "Bob Martinez",
+   "w": 176,
+   "h": 88
+  }
+ ],
+ "hankMeta": "3 people \u00b7 00:23",
+ "hankTitle": "#shelf-audit-room-5670",
+ "hankChrome": "shelf",
+ "carolTiles": [
+  {
+   "testid": "call-dock-tile-row",
+   "peer": "Call: #shelf-audit-room-5670",
+   "text": "You Hank Anderson Bob Martinez",
+   "w": 1504,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-dev-e2e-carol-t0wyf3-mulrfmvt",
+   "peer": "You",
+   "text": "You",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-302c1eae-4369-54ff-a4ab-05d3df26a7d7",
+   "peer": "Hank Anderson",
+   "text": "Hank Anderson",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-ffd6f0f6-b4a2-5c0d-9518-a21b89bee86a",
+   "peer": "Bob Martinez",
+   "text": "Bob Martinez",
+   "w": 176,
+   "h": 88
+  }
+ ],
+ "carolMeta": "3 people \u00b7 00:10",
+ "carolTitle": "#shelf-audit-room-5670",
+ "carolChrome": "shelf",
+ "bobTiles": [
+  {
+   "testid": "call-dock-tile-row",
+   "peer": "Call: #shelf-audit-room-5670",
+   "text": "You Hank Anderson Carol Johnson",
+   "w": 1504,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-dev-e2e-bob-t0wyf3-mulrfr6o",
+   "peer": "You",
+   "text": "You",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-302c1eae-4369-54ff-a4ab-05d3df26a7d7",
+   "peer": "Hank Anderson",
+   "text": "Hank Anderson",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-302c1eae-4369-54ff-a4ab-05d3df26a7d7-ring",
+   "peer": null,
+   "text": "",
+   "w": 176,
+   "h": 88
+  },
+  {
+   "testid": "call-tile-f3df93d2-5a51-54a8-9ee1-fe43ba2c5754",
+   "peer": "Carol Johnson",
+   "text": "Carol Johnson",
+   "w": 176,
+   "h": 88
+  }
+ ],
+ "bobMeta": "3 people \u00b7 00:05",
+ "bobTitle": "#shelf-audit-room-5670",
+ "bobChrome": "shelf"
+}

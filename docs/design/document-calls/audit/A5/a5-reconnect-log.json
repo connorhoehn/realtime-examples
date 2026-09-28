@@ -1,0 +1,14 @@
+{
+ "pcs": 2,
+ "seen": {
+  "dockReconnecting": 13,
+  "tileVeil": 13
+ },
+ "after": {
+  "chrome": "shelf",
+  "tiles": [
+   640,
+   640
+  ]
+ }
+}

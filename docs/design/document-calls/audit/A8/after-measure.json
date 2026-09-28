@@ -1,0 +1,260 @@
+{
+ "1280x720": {
+  "dock": [
+   364,
+   499,
+   904,
+   175
+  ],
+  "dockScrollW": 904,
+  "compact": "true",
+  "title": [
+   384,
+   512,
+   272,
+   24
+  ],
+  "meta": [
+   668,
+   515,
+   107,
+   20
+  ],
+  "controls": [
+   575,
+   66
+  ],
+  "mic": [
+   576,
+   545,
+   34,
+   30
+  ],
+  "camera": [
+   650,
+   545,
+   34,
+   30
+  ],
+  "share": [
+   723,
+   544,
+   77,
+   32
+  ],
+  "extras": [
+   924,
+   544,
+   152,
+   32
+  ],
+  "leave": [
+   1164,
+   544,
+   84,
+   32
+  ],
+  "tile": [
+   384,
+   586,
+   132,
+   74
+  ],
+  "composer": [
+   364,
+   674,
+   904,
+   34
+  ],
+  "controlOrder": [
+   "DIV",
+   "DIV",
+   "call-dock-share",
+   "call-dock-people",
+   "call-dock-extras",
+   "call-dock-settings",
+   "call-dock-popout",
+   "call-dock-leave"
+  ],
+  "headerLines": 64,
+  "overlapTitleControls": false,
+  "extrasButtons": [
+   "reaction-picker-open:Send a reaction",
+   "call-chat-open:Chat",
+   "media-effects-open:Effects",
+   "captions-toggle:Captions"
+  ]
+ },
+ "1640x960": {
+  "dock": [
+   364,
+   757,
+   1264,
+   157
+  ],
+  "dockScrollW": 1264,
+  "compact": "false",
+  "title": [
+   384,
+   774,
+   272,
+   24
+  ],
+  "meta": [
+   668,
+   777,
+   107,
+   20
+  ],
+  "controls": [
+   935,
+   66
+  ],
+  "mic": [
+   936,
+   771,
+   34,
+   30
+  ],
+  "camera": [
+   1010,
+   771,
+   34,
+   30
+  ],
+  "share": [
+   1083,
+   770,
+   77,
+   32
+  ],
+  "extras": [
+   1284,
+   770,
+   152,
+   32
+  ],
+  "leave": [
+   1524,
+   770,
+   84,
+   32
+  ],
+  "tile": [
+   384,
+   812,
+   176,
+   88
+  ],
+  "composer": [
+   364,
+   914,
+   1264,
+   34
+  ],
+  "controlOrder": [
+   "DIV",
+   "DIV",
+   "call-dock-share",
+   "call-dock-people",
+   "call-dock-extras",
+   "call-dock-settings",
+   "call-dock-popout",
+   "call-dock-leave"
+  ],
+  "headerLines": 32,
+  "overlapTitleControls": false,
+  "extrasButtons": [
+   "reaction-picker-open:Send a reaction",
+   "call-chat-open:Chat",
+   "media-effects-open:Effects",
+   "captions-toggle:Captions"
+  ]
+ },
+ "1920x1080": {
+  "dock": [
+   364,
+   877,
+   1544,
+   157
+  ],
+  "dockScrollW": 1544,
+  "compact": "false",
+  "title": [
+   384,
+   894,
+   272,
+   24
+  ],
+  "meta": [
+   668,
+   897,
+   107,
+   20
+  ],
+  "controls": [
+   1215,
+   66
+  ],
+  "mic": [
+   1216,
+   891,
+   34,
+   30
+  ],
+  "camera": [
+   1290,
+   891,
+   34,
+   30
+  ],
+  "share": [
+   1363,
+   890,
+   77,
+   32
+  ],
+  "extras": [
+   1564,
+   890,
+   152,
+   32
+  ],
+  "leave": [
+   1804,
+   890,
+   84,
+   32
+  ],
+  "tile": [
+   384,
+   932,
+   176,
+   88
+  ],
+  "composer": [
+   364,
+   1034,
+   1544,
+   34
+  ],
+  "controlOrder": [
+   "DIV",
+   "DIV",
+   "call-dock-share",
+   "call-dock-people",
+   "call-dock-extras",
+   "call-dock-settings",
+   "call-dock-popout",
+   "call-dock-leave"
+  ],
+  "headerLines": 32,
+  "overlapTitleControls": false,
+  "extrasButtons": [
+   "reaction-picker-open:Send a reaction",
+   "call-chat-open:Chat",
+   "media-effects-open:Effects",
+   "captions-toggle:Captions"
+  ]
+ }
+}

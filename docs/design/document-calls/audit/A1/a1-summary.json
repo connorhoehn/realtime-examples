@@ -1,0 +1,239 @@
+{
+ "what": "A1 DM video call hank->carol (isolated e2e identities), CDP capture of the :18080 socket on both clients",
+ "timingsMsFromClick": {
+  "inviteRecvCarol": 210,
+  "acceptedRecvHank": 302,
+  "shelfVisibleHank": 520,
+  "shelfVisibleCarol": 531,
+  "shelfAfterAcceptedMs": 218
+ },
+ "shelfAt4s": {
+  "hank": {
+   "shelf": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0,
+    "top": 0,
+    "right": 0,
+    "bottom": 0,
+    "left": 0
+   },
+   "dock": {
+    "x": 364,
+    "y": 877,
+    "width": 1544,
+    "height": 157,
+    "top": 877,
+    "right": 1908,
+    "bottom": 1034,
+    "left": 364
+   },
+   "composer": {
+    "x": 364,
+    "y": 1034,
+    "width": 1544,
+    "height": 34,
+    "top": 1034,
+    "right": 1908,
+    "bottom": 1068,
+    "left": 364
+   },
+   "shelfInDock": true,
+   "dockNextIsComposer": true,
+   "title": "Carol Johnson (@e2e-carol-9vstoy)",
+   "meta": "2 people \u00b7 00:03",
+   "chrome": "shelf",
+   "tiles": 1
+  },
+  "carol": {
+   "shelf": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0,
+    "top": 0,
+    "right": 0,
+    "bottom": 0,
+    "left": 0
+   },
+   "dock": {
+    "x": 364,
+    "y": 877,
+    "width": 1544,
+    "height": 157,
+    "top": 877,
+    "right": 1908,
+    "bottom": 1034,
+    "left": 364
+   },
+   "composer": {
+    "x": 364,
+    "y": 1034,
+    "width": 1544,
+    "height": 34,
+    "top": 1034,
+    "right": 1908,
+    "bottom": 1068,
+    "left": 364
+   },
+   "shelfInDock": true,
+   "dockNextIsComposer": true,
+   "title": "Hank Anderson (@e2e-hank-9vstoy)",
+   "meta": "2 people \u00b7 00:03",
+   "chrome": "shelf",
+   "tiles": 1
+  }
+ },
+ "shelfAt64s": {
+  "hank": {
+   "shelf": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0,
+    "top": 0,
+    "right": 0,
+    "bottom": 0,
+    "left": 0
+   },
+   "dock": {
+    "x": 364,
+    "y": 877,
+    "width": 1544,
+    "height": 157,
+    "top": 877,
+    "right": 1908,
+    "bottom": 1034,
+    "left": 364
+   },
+   "composer": {
+    "x": 364,
+    "y": 1034,
+    "width": 1544,
+    "height": 34,
+    "top": 1034,
+    "right": 1908,
+    "bottom": 1068,
+    "left": 364
+   },
+   "shelfInDock": true,
+   "dockNextIsComposer": true,
+   "title": "Carol Johnson (@e2e-carol-9vstoy)",
+   "meta": "2 people \u00b7 01:04",
+   "chrome": "shelf",
+   "tiles": 1
+  },
+  "carol": {
+   "shelf": {
+    "x": 0,
+    "y": 0,
+    "width": 0,
+    "height": 0,
+    "top": 0,
+    "right": 0,
+    "bottom": 0,
+    "left": 0
+   },
+   "dock": {
+    "x": 364,
+    "y": 877,
+    "width": 1544,
+    "height": 157,
+    "top": 877,
+    "right": 1908,
+    "bottom": 1034,
+    "left": 364
+   },
+   "composer": {
+    "x": 364,
+    "y": 1034,
+    "width": 1544,
+    "height": 34,
+    "top": 1034,
+    "right": 1908,
+    "bottom": 1068,
+    "left": 364
+   },
+   "shelfInDock": true,
+   "dockNextIsComposer": true,
+   "title": "Hank Anderson (@e2e-hank-9vstoy)",
+   "meta": "2 people \u00b7 01:04",
+   "chrome": "shelf",
+   "tiles": 1
+  }
+ },
+ "holdSeconds": 60.018,
+ "clients": {
+  "hank": {
+   "callFrames": [
+    [
+     "sent",
+     "call.invite",
+     276
+    ],
+    [
+     "recv",
+     "call.accepted",
+     302
+    ],
+    [
+     "sent",
+     "call.user-status",
+     761
+    ],
+    [
+     "recv",
+     "call.user-status",
+     799
+    ]
+   ],
+   "holdFrameCounts": {
+    "sent ping.?": 4,
+    "recv pong.?": 4,
+    "sent crdt.getDocumentPresence": 5,
+    "recv crdt.documentPresence": 5,
+    "sent presence.heartbeat": 2,
+    "sent presence.subscribe": 1,
+    "recv presence.subscribed": 1
+   },
+   "holdTotal": 22,
+   "callStatusFramesInHold": 0
+  },
+  "carol": {
+   "callFrames": [
+    [
+     "recv",
+     "call.invite",
+     210
+    ],
+    [
+     "sent",
+     "call.accepted",
+     292
+    ],
+    [
+     "sent",
+     "call.user-status",
+     761
+    ],
+    [
+     "recv",
+     "call.user-status",
+     792
+    ]
+   ],
+   "holdFrameCounts": {
+    "sent ping.?": 4,
+    "recv pong.?": 4,
+    "sent crdt.getDocumentPresence": 5,
+    "recv crdt.documentPresence": 5,
+    "sent presence.heartbeat": 2,
+    "sent presence.subscribe": 1,
+    "recv presence.subscribed": 1
+   },
+   "holdTotal": 22,
+   "callStatusFramesInHold": 0
+  }
+ }
+}

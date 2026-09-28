@@ -1,0 +1,7 @@
+e2e/tests/calls/chat-call-shelf.spec.ts on realtime-examples 5e2e4565 (ui-components 2.403.2 097b5655), 2026-09-28
+Running 4 tests using 1 worker
+[1/4] [chromium] › tests/calls/chat-call-shelf.spec.ts:92:7 › calls/chat-call-shelf › A1: a DM call docks as the shelf above the composer on both sides, and the wire stays quiet
+[2/4] [chromium] › tests/calls/chat-call-shelf.spec.ts:168:7 › calls/chat-call-shelf › A3: pop out keeps the same streams; leaving and returning re-docks once
+[3/4] [chromium] › tests/calls/chat-call-shelf.spec.ts:223:7 › calls/chat-call-shelf › A4: the call side pane opens beside the shelf, follows the URL both ways, and never undocks it
+[4/4] [chromium] › tests/calls/chat-call-shelf.spec.ts:294:7 › calls/chat-call-shelf › A6: leaving from the shelf removes it, keeps the composer, ends the card, frees the SFU seat
+  4 passed (1.1m)
