@@ -154,6 +154,14 @@ from `callCardRecordingFields`, with a `Dismiss` link; auto-dismisses after 10 s
 in the footer slot: "Lost the call — <reason>" with `Rejoin` and `Dismiss`). At 1280 × 720 the tile row is 74 px tall
 and the header wraps chips off first, then the `Documents` and `People` labels shrink to icon + badge.
 
+**Conversation shelf (2026-09-28, realtime-examples `8db17b0a`, ui-components 2.401.0).** The same `CallDock` is
+the chrome a *hangout* gets inside its conversation: `MessagesPage` registers the chat column as a `VideoDockTarget`
+with `layout: 'shelf'` and the conversation's title, and `HangoutOverlay` draws `HangoutShelfDock.tsx` (overlay state
+→ `CallDockProps`) through its permanent portal host into `ChatPanel`'s `dock` slot, right above the composer. No
+`documents`; `extras` carries the reactions trigger, the recording chip and the side-panel toggles; People / Devices /
+Chat / Effects open as the `call` chat side-panel kind (`?panel=call:<tab>`). Audit: `CHAT-CALL-SHELF-AUDIT-GOAL.md`
+and `SHELF-AUDIT-LEDGER.md`.
+
 ### 2.3 Call settings, Audio & video — mockup 03b (03 deltas noted)
 
 A second docked `Drawer` (`width=380`, title **Call settings**) in the same right column; opening it while §2.6 is

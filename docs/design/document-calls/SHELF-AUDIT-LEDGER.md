@@ -29,7 +29,7 @@ Evidence lives under `docs/design/document-calls/audit/<id>/`.
 | C4 | C | Render and CPU budget: HangoutShelfDock ≤ 2 renders/s idle; long tasks ≤ 1/min; worker CPU recorded | gap | — | — |
 | C5 | C | No dock-target leak across 20 conversation switches | gap | — | — |
 | C6 | C | Join smoothness: first remote frame ≤ 2 s; no gaps > 500 ms in the first 10 s | gap | — | — |
-| D1 | D | VITE_VIDEO_ENDPOINT from chart/Tilt, ICE-TCP :40001 reachable, LVS /health as readiness | gap | — | — |
+| D1 | D | VITE_VIDEO_ENDPOINT from chart/Tilt, ICE-TCP :40001 reachable, LVS /health as readiness | matches | docs/design/document-calls/audit/D1/wiring.md | — |
 | D2 | D | Plan status names the live-check result; SPEC §2.2 conversation-shelf note | gap | — | — |
 
 ## Pre-audit observations (2026-09-28, before lane A)
@@ -39,3 +39,6 @@ Evidence lives under `docs/design/document-calls/audit/<id>/`.
   earlier calls (B3's class) or pre-allocated. Lane B must explain them before B3 can be `matches`.
 - `/api/health` on :3901 answers 200; every `/routers/*` route named in the first draft of the goal is 404 in this
   mode. Goal and validator corrected in the same commit as this note.
+- `/api/health/detailed` (admin) on the idle host SFU reports `cpu: 100` with 0 connections, 0 producers and 0
+  consumers (`audit/D1/health-detailed.json`). Either the field is not a percentage or the idle process is spinning;
+  lane C's C4 must read `lvs_mediasoup_worker_cpu_pct` from `/api/metrics` and `ps` before trusting it.

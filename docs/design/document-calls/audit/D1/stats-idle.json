@@ -1,0 +1,30 @@
+{
+ "nodeId": "sfu1",
+ "uptime": 304707.812301625,
+ "rooms": {
+  "rooms": 0,
+  "participants": 0,
+  "producers": 0,
+  "consumers": 0
+ },
+ "transports": {
+  "webRtcTransports": 6,
+  "pipeTransports": 0,
+  "producers": 0,
+  "consumers": 0
+ },
+ "routers": {
+  "routers": 1,
+  "workerLoad": [
+   {
+    "routerCount": 0,
+    "transportCount": 0,
+    "producerCount": 0,
+    "consumerCount": 0,
+    "lastUpdated": "2026-09-25T08:38:07.838Z"
+   }
+  ]
+ },
+ "load": 12,
+ "lastUpdated": "2026-09-28T21:16:37.008Z"
+}

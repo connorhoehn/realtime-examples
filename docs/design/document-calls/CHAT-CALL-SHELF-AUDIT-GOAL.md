@@ -101,7 +101,7 @@ wrong until the stack proves otherwise.
 
 | id | check | passes when |
 |---|---|---|
-| D1 | endpoint wiring | the frontend's production build carries `VITE_VIDEO_ENDPOINT` from the chart/Tilt env (not the `localhost:3901` fallback), LVS ICE-TCP `:40001` is reachable from the browser's network, and `/health` on LVS is a Tilt readiness probe. |
+| D1 | endpoint wiring | the frontend's production build carries `VITE_VIDEO_ENDPOINT` from the chart/Tilt env (not the `localhost:3901` fallback), the SFU's ICE ports are bound and reachable from the browser's network (locally: UDP 40000/40001 and ICE-TCP 40010/40011 from `MEDIASOUP_RTC_PORT` / `MEDIASOUP_RTC_TCP_PORT`, announced `127.0.0.1`), and `/api/health` is the SFU's readiness and liveness probe in its manifest. If the repo's chart ships no frontend, say so in the evidence rather than inventing a value. |
 | D2 | docs | `CHAT-CALL-SHELF-PLAN.md` status section names the live-check result and links the ledger; `SPEC.md` §2.2 gains a "conversation shelf" note pointing at `HangoutShelfDock`. |
 
 ## Definition of done (what the validator checks)
