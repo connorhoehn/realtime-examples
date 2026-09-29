@@ -7,7 +7,7 @@ import type { CursorMode, RemoteCursor, TextSelectionData } from '../hooks/useCu
 import type { GatewayMessage } from '../types/gateway';
 
 import { ChatPanel } from '@connorhoehn/ui-components';
-import { Card, SectionLabel } from '@connorhoehn/ui-components/shared';
+import { Card, PageHeader, SectionLabel } from '@connorhoehn/ui-components/shared';
 import { CursorModeSelector } from './CursorModeSelector';
 import { CursorCanvas } from './CursorCanvas';
 import { TableCursorGrid } from './TableCursorGrid';
@@ -82,6 +82,14 @@ export default function PanelsView({
     .map((u) => (u.metadata.displayName as string | undefined) ?? u.clientId.slice(0, 8));
   return (
     <>
+      {/* The page's title: without one the landing page was the only route
+          with no heading, so nothing on it said what it was (type audit). */}
+      <PageHeader
+        title="Previews"
+        description="Each realtime module on its own, live against the gateway."
+        className="mb-4"
+      />
+
       {/* Chat section */}
       <Card padding="md" className="mb-4">
         <SectionLabel as="p" className="mb-3">Chat</SectionLabel>

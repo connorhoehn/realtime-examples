@@ -59,8 +59,8 @@ import {
   Button,
   CloseIcon,
   EmptyState,
+  PageHeader,
   FeedRow,
-  Inline,
   LockIcon,
   PauseIcon,
   PhoneIcon,
@@ -295,15 +295,16 @@ export function ActivityView({
       className={cx('min-h-0 flex-1 overflow-y-auto', className)}
     >
       <Stack gap="sm" className="px-3 py-3">
-        <Inline gap="sm" align="center">
-          <h2 className="m-0 text-[15px] font-semibold text-text-primary">Activity</h2>
-          <span className="flex-1" />
-          {onRefresh && (
+        {/* The view's title on the page-title step, like every other page
+            (a hand-rolled 15px h2 until the type audit). */}
+        <PageHeader
+          title="Activity"
+          actions={onRefresh ? (
             <Button variant="ghost" size="sm" onClick={onRefresh} disabled={loading}>
               {loading ? 'Refreshing…' : 'Refresh'}
             </Button>
-          )}
-        </Inline>
+          ) : undefined}
+        />
 
         {error && (
           <p role="alert" className="m-0 text-xs text-danger-fg">
