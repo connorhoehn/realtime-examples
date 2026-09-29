@@ -75,7 +75,7 @@ vi.mock('../../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
-// The composer inside the panel (RichChatSurface) wants the signed-in identity,
+// The composer inside the panel (useConversationComposer) wants the signed-in identity,
 // the people directory for @mentions and the upload transport. None of them
 // are what these tests are about.
 vi.mock('../../../contexts/IdentityContext', () => ({

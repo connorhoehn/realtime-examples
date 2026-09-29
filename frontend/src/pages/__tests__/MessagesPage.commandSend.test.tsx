@@ -25,11 +25,14 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => [] 
 vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConversations: () => ({ patchConversation: vi.fn(), conversations: [], loading: false, refresh: vi.fn() }) }));
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (props: { channel: string; onSend: (text: string, extra?: Record<string, unknown>) => unknown }) => {
-    h.onSend = props.onSend;
-    return <div data-testid="composer" data-channel={props.channel} />;
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (props: { context: { id: string } }) => {
+    return <div data-testid="composer" data-channel={props.context.id} />;
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
 vi.mock('../../work-graph/WorkGraphPanel', () => ({ ActiveWorkGraphPanel: () => <div data-testid="work-graph-panel" /> }));

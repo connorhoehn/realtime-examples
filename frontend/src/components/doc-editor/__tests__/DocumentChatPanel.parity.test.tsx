@@ -70,8 +70,15 @@ vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
     upload: vi.fn(), transfers: [], cancelTransfer: vi.fn(), removeCompleted: vi.fn(),
   }),
 }));
-vi.mock('../../social/RichChatSurface', () => ({
-  RichChatSurface: (p: { 'data-testid'?: string }) => <div data-testid={p['data-testid'] ?? 'rich-chat-surface'} />,
+vi.mock('../../social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: (t: string) => void; disabled?: boolean }) => ({
+    onSend: (m: { text: string }) => o.onSend(m.text),
+    disabled: !!o.disabled,
+  }),
+}));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: { composerTestId?: string }) => <div data-testid={p.composerTestId ?? 'rich-chat-surface'} />,
 }));
 vi.mock('../../../hooks/useNavigateOptional', () => ({ useNavigateOptional: () => vi.fn() }));
 

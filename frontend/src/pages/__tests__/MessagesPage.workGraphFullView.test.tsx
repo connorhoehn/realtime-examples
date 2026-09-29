@@ -20,9 +20,11 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => [] 
 vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConversations: () => ({ patchConversation: vi.fn(), conversations: [], loading: false, refresh: vi.fn() }) }));
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (props: { channel: string }) => <div data-testid="composer" data-channel={props.channel} />,
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (props: { channel: string }) => <div data-testid="composer" data-channel={props.context.id} />,
 }));
+vi.mock('../../components/social/useConversationComposer', () => ({ useConversationComposer: () => ({}) }));
 vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
 // The panel owns its own header now, so the mock has to offer the same two
 // controls the real one does — that is the contract under test here.

@@ -136,7 +136,7 @@ function relativeDay(iso: string): string {
  * guess — a menu pick that no longer resolves is a "this document is gone"
  * problem, not a "go search the raw text" one. `ctx.argumentText` for a pick
  * is just the row's label, echoed back into the composer text so the command
- * still parses (see `openCommand`'s and `RichChatSurface`'s pick paths); it
+ * still parses (see `openCommand`'s and `useConversationComposer`'s pick paths); it
  * is never a second source of truth once an id was handed over.
  *
  * Only when nothing was picked — free text after the trigger — does this

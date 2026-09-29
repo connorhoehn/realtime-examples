@@ -67,12 +67,14 @@ vi.mock('../../providers/HangoutDomainProvider', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   useHangoutDomainOptional: () => h.hangout,
 }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (p: { commands?: ComposerCommand[] }) => {
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: { commands?: ComposerCommand[] }) => {
     h.composerCommands = p.commands ?? [];
     return <div data-testid="composer" data-commands={(p.commands ?? []).filter((c) => !c.disabled).map((c) => c.trigger).join(' ')} />;
   },
 }));
+vi.mock('../../components/social/useConversationComposer', () => ({ useConversationComposer: () => ({}) }));
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => <div data-testid="chat-side-document" />,
 }));

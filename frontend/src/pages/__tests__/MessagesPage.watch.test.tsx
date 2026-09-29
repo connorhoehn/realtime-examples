@@ -108,9 +108,11 @@ vi.mock('../../providers/HangoutDomainProvider', () => ({
     callUsers: vi.fn(),
   }),
 }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: () => <div data-testid="composer" />,
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: () => <div data-testid="composer" />,
 }));
+vi.mock('../../components/social/useConversationComposer', () => ({ useConversationComposer: () => ({}) }));
 
 // What platform-api says is watchable, and what the server says is live.
 // Both are swapped per test — they are the two independent signals the page

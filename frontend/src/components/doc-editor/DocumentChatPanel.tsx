@@ -61,7 +61,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, Drawer, EmptyState, IconButton, PopOutIcon, PresenceAvatars, QuoteBlock, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, Drawer, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -75,7 +75,8 @@ import {
   type ChatSidePanelRef,
   type ComposerArgumentItem,
 } from '@connorhoehn/ui-components/social';
-import { RichChatSurface } from '../social/RichChatSurface';
+import { ContextComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { useConversationComposer } from '../social/useConversationComposer';
 import { approveRun, useAgentRunRetry, useAgentRunStatus, type AgentRunDecision } from '../../hooks/useAgentRunStatus';
 import { useRunSuggestionReview } from '../../hooks/useRunSuggestionReview';
 import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, setRecordingExpiry, stampedRecordingExpiry, useRecordingCards } from '../../hooks/useRecordingCards';
@@ -781,6 +782,16 @@ function RoomChatThreadBody({
     return () => registerSend(null);
   }, [registerSend, joinState, membership.removed, disconnected]);
 
+  // The composer's transports (uploads on this channel, @mentions with the
+  // "add to chat" step, `#` documents), as ContextComposer props.
+  const conversationComposer = useConversationComposer({
+    channel,
+    onSend: handleSend,
+    disabled: disconnected,
+    memberIds: membership.memberIds,
+    onMentionNonMember: (id) => setAddToChat({ open: true, preselected: [id] }),
+  });
+
   // A join this connection was refused. The thread below it would be empty
   // (the join is what delivers the messages) and its composer would accept
   // text the gateway then drops, so the panel offers neither and says why.
@@ -932,22 +943,24 @@ function RoomChatThreadBody({
             You were removed from this conversation. What is said here from now on is not yours to see.
           </Banner>
         ) : (
-          <div className="flex flex-col gap-1.5">
-            {replyTo && (
-              <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
-            )}
-            <RichChatSurface
-              channel={channel}
-              onSend={handleSend}
-              disabled={disconnected}
-              memberIds={membership.memberIds}
-              onMentionNonMember={(id) => setAddToChat({ open: true, preselected: [id] })}
-              allowEmoji
-              allowAttachments
-              commands={composerCommands}
-              data-testid="document-chat-composer"
-            />
-          </div>
+          // The one composer, as a conversation: Chat only here (the page's
+          // own composer is where Agent lives), the reply quote above it.
+          <ContextComposer
+            context={{ kind: 'conversation', id: channel, title: channel }}
+            {...conversationComposer}
+            modes={['chat']}
+            modePlaceholders={{ chat: 'Write a message…' }}
+            commands={composerCommands}
+            reply={replyTo ? {
+              author: replyTo.author,
+              quote: replyTo.text,
+              messageId: replyTo.messageId,
+              ...(replyTo.timestamp ? { timestamp: replyTo.timestamp } : {}),
+              onDismiss: () => setReplyTo(null),
+            } : null}
+            data-testid="document-chat-composer-dock"
+            composerTestId="document-chat-composer"
+          />
         )}
       />
       {/* Mounted only while it is open, which is what keeps the destination

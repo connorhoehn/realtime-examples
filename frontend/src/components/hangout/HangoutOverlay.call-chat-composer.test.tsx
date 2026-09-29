@@ -3,7 +3,7 @@
 // The in-call chat's composer used to be ChatPanel's bare fallback — plain
 // input, no emoji, no attachments, no mentions — while the document/room
 // chat next to it (DocumentChatPanel's RoomChatThread) already carried the
-// full RichChatSurface. This pins the parity fix: the call chat's `chat`
+// full rich composer. This pins the parity fix: the call chat's `chat`
 // side-panel tab now wires the same composer, with two call-specific calls
 // baked in —
 //
@@ -17,10 +17,10 @@
 //
 // Other hangout suites (`HangoutOverlay.*.test.tsx`) mock ChatPanel out to
 // `null` entirely, so none of them exercise this composer. This file keeps
-// ChatPanel, QuoteBlock and EmptyState real and stubs only the composer
-// itself (RichChatSurface) — the same seam DocumentChatPanel's own suite
-// pins — so what is checked here is the WIRING, not RichChatSurface's own
-// Tiptap behaviour (that has its own suite).
+// ChatPanel and EmptyState real and stubs only the composer itself
+// (ContextComposer, with useConversationComposer passing the host's contract
+// through) — the same seam DocumentChatPanel's own suite pins — so what is
+// checked here is the WIRING, not the library's Tiptap behaviour.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, render, screen, fireEvent } from '@testing-library/react';
@@ -53,28 +53,48 @@ vi.mock('../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
-// The composer itself (a Tiptap surface) is RichChatSurface's own business —
-// its suite covers that. What this panel is responsible for is the CONTRACT
+// The composer itself (a Tiptap surface) is ui-components' business — its
+// suite covers that. What this panel is responsible for is the CONTRACT
 // it hands the surface, so the stub exposes exactly that contract.
 const composerProps = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
-vi.mock('../social/RichChatSurface', () => ({
-  RichChatSurface: (p: {
+// The hook's transports (uploads, directory search) are its own suite's; here
+// it passes the host's contract straight through to the composer's props.
+vi.mock('../social/useConversationComposer', () => ({
+  useConversationComposer: (o: {
     onSend: (t: string) => void;
     onMentionNonMember?: (id: string) => void;
     disabled?: boolean;
     memberIds?: ReadonlySet<string> | null;
-    allowEmoji?: boolean;
-    allowAttachments?: boolean;
-    'data-testid'?: string;
+  }) => ({
+    onSend: (m: { text: string }) => o.onSend(m.text),
+    disabled: !!o.disabled,
+    mentionMembers: o.memberIds ?? undefined,
+    onMentionNonMember: o.onMentionNonMember,
+  }),
+}));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: {
+    onSend: (m: { text: string }) => void;
+    onMentionNonMember?: (id: string) => void;
+    disabled?: boolean;
+    reply?: { quote: string; onDismiss?: () => void } | null;
+    composerTestId?: string;
   }) => {
     composerProps.current = p;
     return (
-      <div data-testid={p['data-testid'] ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'}>
+      <div data-testid={p.composerTestId ?? 'context-composer'} data-disabled={p.disabled ? 'true' : 'false'}>
+        {p.reply && (
+          <div data-testid="quote-block">
+            {p.reply.quote}
+            <button type="button" data-testid="quote-block-dismiss" onClick={p.reply.onDismiss}>Dismiss</button>
+          </div>
+        )}
         <input data-testid="call-chat-input" disabled={p.disabled} />
         <button
           type="button"
           data-testid="call-chat-send"
-          onClick={(e) => p.onSend(((e.currentTarget.previousSibling as HTMLInputElement).value))}
+          onClick={(e) => p.onSend({ text: (e.currentTarget.previousSibling as HTMLInputElement).value })}
         >
           Send
         </button>
@@ -242,14 +262,15 @@ describe('HangoutOverlay — call chat composer', () => {
     mockUseLVSHangout.mockReturnValue(hookReturn());
     renderOverlay();
     expect(screen.getByTestId('call-chat-composer')).toBeInTheDocument();
-    expect(composerProps.current?.allowEmoji).toBe(true);
-    expect(composerProps.current?.allowAttachments).toBe(true);
+    // ContextComposer's defaults: emoji and attachments on unless turned off.
+    expect(composerProps.current?.allowEmoji).not.toBe(false);
+    expect(composerProps.current?.allowAttachments).not.toBe(false);
   });
 
   it('scopes @mentions to who is actually on the call', () => {
     mockUseLVSHangout.mockReturnValue(hookReturn());
     renderOverlay();
-    const memberIds = composerProps.current?.memberIds as ReadonlySet<string>;
+    const memberIds = composerProps.current?.mentionMembers as ReadonlySet<string>;
     expect(memberIds.has('me-cognito-sub')).toBe(true);
     expect(memberIds.has('dev-dave')).toBe(true);
     expect(memberIds.has('dev-erin')).toBe(false);

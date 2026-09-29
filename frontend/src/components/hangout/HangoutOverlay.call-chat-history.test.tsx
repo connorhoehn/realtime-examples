@@ -48,8 +48,10 @@ vi.mock('../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
-vi.mock('../social/RichChatSurface', () => ({
-  RichChatSurface: () => <div data-testid="call-chat-composer" />,
+vi.mock('../social/useConversationComposer', () => ({ useConversationComposer: () => ({ onSend: () => {} }) }));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: () => <div data-testid="call-chat-composer" />,
 }));
 
 vi.mock('@connorhoehn/ui-components/video', () => ({

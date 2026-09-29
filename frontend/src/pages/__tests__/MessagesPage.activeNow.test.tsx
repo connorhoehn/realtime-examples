@@ -31,18 +31,17 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => h.p
 vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConversations: () => ({ patchConversation: vi.fn(), conversations: [], loading: false, refresh: vi.fn() }) }));
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (props: {
-    channel: string;
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (props: {
+    context: { id: string };
     toolbarExtras?: unknown;
     references?: readonly ComposerReference[];
     onRemoveReference?: (id: string) => void;
-    onSend: (text: string, extra?: Record<string, unknown>, command?: unknown) => unknown;
   }) => {
-    h.onSend = props.onSend;
     const workspace = useWorkGraphWorkspace();
     return (
-      <div data-testid="composer" data-channel={props.channel}>
+      <div data-testid="composer" data-channel={props.context.id}>
         {/* The real composer draws this row above its editor from the same
             props; the mock stands in only for the tiptap half. */}
         <ComposerReferences
@@ -68,7 +67,7 @@ vi.mock('../../components/social/RichChatSurface', () => ({
             different route and leaves it waiting here. */}
         <button onClick={() => workspace.holdPrivateCard({
           id: 'ask:t1:1',
-          channel: props.channel,
+          channel: props.context.id,
           text: 'Frank owns the gateway rollback.',
           metadata: { kind: 'transcript-answer', question: 'Who owns the rollback?' },
           note: 'Only you can see this — post it when it is ready.',
@@ -79,6 +78,9 @@ vi.mock('../../components/social/RichChatSurface', () => ({
       </div>
     );
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
 // The panel body owns an authenticated snapshot handshake and React Flow;

@@ -60,9 +60,11 @@ vi.mock('../../hooks/useChannelRecordings', () => ({
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => ({ messages: [], send: vi.fn(), loadHistory: vi.fn() }),
 }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: () => <div data-testid="composer" />,
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: () => <div data-testid="composer" />,
 }));
+vi.mock('../../components/social/useConversationComposer', () => ({ useConversationComposer: () => ({}) }));
 // The document beside the chat is a full editor; here only WHICH document the
 // side panel was asked to show matters, and that it renders frameless inside
 // the library's panel frame.

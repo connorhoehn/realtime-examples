@@ -65,12 +65,15 @@ vi.mock('../../hooks/useChat', () => ({
 }));
 // The composer is a Tiptap surface; what matters here is the command list it
 // is handed and that a sent draft reaches the page.
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (p: { commands?: ComposerCommand[]; onSend: (text: string) => void }) => {
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: { commands?: ComposerCommand[] }) => {
     h.composerCommands = p.commands ?? [];
-    h.onSend = p.onSend;
     return <div data-testid="composer" data-commands={(p.commands ?? []).map((c) => c.trigger).join(' ')} />;
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => <div data-testid="chat-side-document" />,

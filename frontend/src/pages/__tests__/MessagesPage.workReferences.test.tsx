@@ -21,15 +21,18 @@ vi.mock('../../hooks/usePeopleDirectory', () => ({ usePeopleDirectory: () => [] 
 vi.mock('../../hooks/useConversations', () => ({ isMuted: () => false, useConversations: () => ({ patchConversation: vi.fn(), conversations: [], loading: false, refresh: vi.fn() }) }));
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }) }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (props: { onSend: (text: string) => void }) => {
-    h.onSend = props.onSend;
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: () => {
     const workspace = useWorkGraphWorkspace();
     return <div data-testid="composer">
       <button onClick={() => workspace.addReference({ version: 1, personId: 'owner', day: '2026-09-19', timezone: 'UTC', target: { kind: 'node', id: 'n1' } })}>Add reference</button>
       <span data-testid="reference-count">{workspace.pendingReferences.length}</span>
     </div>;
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({ ChatSideDocument: () => null }));
 vi.mock('../../providers/DocumentsDomainProvider', async (importOriginal) => ({

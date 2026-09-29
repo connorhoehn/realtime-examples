@@ -80,12 +80,15 @@ vi.mock('../../hooks/useChannelRecordings', () => ({
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => ({ messages: [], send: h.send, loadHistory: vi.fn() }),
 }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (p: { commands?: ComposerCommand[]; onSend: (text: string) => void }) => {
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: { commands?: ComposerCommand[] }) => {
     h.composerCommands = p.commands ?? [];
-    h.onSend = p.onSend;
     return <div data-testid="composer" />;
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => <div data-testid="chat-side-document" />,
@@ -99,7 +102,7 @@ vi.mock('@connorhoehn/ui-components', async (importOriginal) => ({
     h.lastPanelProps = p;
     return (
       <div data-testid="chat-panel">
-        {/* The page's composer (the RichChatSurface stub above) rides in this slot. */}
+        {/* The page's composer (the ContextComposer stub above) rides in this slot. */}
         {p.composer}
         {(p.localMessages ?? []).map((m) => (
           <div key={m.id} data-testid="chat-local-message" data-local-message-id={m.id}>

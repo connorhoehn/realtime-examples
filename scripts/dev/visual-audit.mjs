@@ -320,11 +320,13 @@ const PRES_HOOKS = {
   modeLabel: '[data-testid="presentation-composer-mode-label"]', send: '[data-testid="presentation-composer-send"]',
   toolbar: '[data-testid="presentation-editor-toolbar"]', status: '[data-testid="document-save-status"]', alignTo: 'toolbar',
 };
-// The DM composer's mode row (`Chat | Agent | Terminal` tabs) only renders while
-// the composer has focus; the label is the selected tab.
+// The DM composer is ContextComposer (conversation): idle it is one row with
+// the mode pill; focused it is the `Agent ⌄` card, whose label is the menu's.
+// The dock is the composite's region (`composer`), the composer inside it
+// keeps the old `rich-chat-surface` ids.
 const DM_HOOKS = {
-  dock: '[data-testid="rich-chat-surface"]', composer: '[data-testid="rich-chat-surface"]', input: '[data-testid="rich-chat-surface-input"]',
-  modeLabel: '[data-testid="rich-chat-surface-modes"] [role="tab"][aria-selected="true"], [data-testid="rich-chat-surface-mode-pill"]', send: '[data-testid="rich-chat-surface-send"]', toolbar: null, status: null,
+  dock: '[data-testid="composer"]', composer: '[data-testid="rich-chat-surface"]', input: '[data-testid="rich-chat-surface-input"]',
+  modeLabel: '[data-testid="rich-chat-surface-mode-label"], [data-testid="rich-chat-surface-mode-pill"]', send: '[data-testid="rich-chat-surface-send"]', toolbar: null, status: null,
 };
 
 const PIPELINES_HOOKS = {

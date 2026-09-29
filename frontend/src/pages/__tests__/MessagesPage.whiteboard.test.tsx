@@ -52,7 +52,9 @@ vi.mock('../../hooks/useConversations', () => ({
 }));
 vi.mock('../../hooks/useChannelRecordings', () => ({ useChannelRecordings: () => ({ recordings: [], loading: false }) }));
 vi.mock('../../hooks/useChat', () => ({ useChat: () => ({ messages: [], send: vi.fn(), loadHistory: vi.fn() }) }));
-vi.mock('../../components/social/RichChatSurface', () => ({ RichChatSurface: () => <div data-testid="composer" /> }));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()), ContextComposer: () => <div data-testid="composer" /> }));
+vi.mock('../../components/social/useConversationComposer', () => ({ useConversationComposer: () => ({}) }));
 // The real one is a full collaborative editor. Only which document the pane
 // was asked for matters here — and whether the call was allowed to dock in it.
 vi.mock('../../components/social/ChatSideDocument', () => ({

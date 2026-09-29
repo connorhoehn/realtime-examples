@@ -50,7 +50,7 @@ vi.mock('../../../hooks/useAuthedAttachmentSrc', () => ({
   useAuthedAttachmentSrc: () => () => null,
 }));
 
-// The composer inside the panel (RichChatSurface) wants the signed-in identity,
+// The composer inside the panel (useConversationComposer) wants the signed-in identity,
 // the people directory for @mentions and the upload transport. None of them
 // are what these tests are about.
 const IDENTITY = {
@@ -72,15 +72,33 @@ vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
   }),
 }));
 
-// The composer is a Tiptap surface (RichChatSurface) — a contenteditable, not
+// The composer is a Tiptap surface (ContextComposer) — a contenteditable, not
 // an <input>. Its own behaviour is the surface's business; what THIS panel is
 // responsible for is the contract it hands the surface: the send seam and
 // whether it is disabled. The stub exposes exactly that.
-vi.mock('../../social/RichChatSurface', () => ({
-  RichChatSurface: (p: { onSend: (t: string) => void; disabled?: boolean; 'data-testid'?: string }) => (
-    <div data-testid={p['data-testid'] ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'}>
+vi.mock('../../social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: (t: string) => void; disabled?: boolean }) => ({
+    onSend: (m: { text: string }) => o.onSend(m.text),
+    disabled: !!o.disabled,
+  }),
+}));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: {
+    onSend: (m: { text: string }) => void;
+    disabled?: boolean;
+    composerTestId?: string;
+    reply?: { quote: string; onDismiss?: () => void } | null;
+  }) => (
+    <div data-testid={p.composerTestId ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'}>
+      {p.reply && (
+        <div data-testid="quote-block">
+          {p.reply.quote}
+          <button type="button" data-testid="quote-block-dismiss" onClick={p.reply.onDismiss}>Dismiss</button>
+        </div>
+      )}
       <input data-testid="composer-stub-input" disabled={p.disabled} />
-      <button type="button" data-testid="composer-stub-send" onClick={(e) => p.onSend(((e.currentTarget.previousSibling as HTMLInputElement).value))}>Send</button>
+      <button type="button" data-testid="composer-stub-send" onClick={(e) => p.onSend({ text: (e.currentTarget.previousSibling as HTMLInputElement).value })}>Send</button>
     </div>
   ),
 }));

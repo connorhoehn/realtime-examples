@@ -2,7 +2,7 @@
 //
 // Files a composer stages for a conversation, uploaded through the gateway's
 // file-upload module and turned into the `metadata.attachments` entries a
-// chat message carries. The DM composer (RichChatSurface) and the page's
+// chat message carries. The DM composer (useConversationComposer) and the page's
 // docked composer share it, so there is one place that knows the rules:
 //
 //   - `upload(file)` returns once the bytes are on their way; the message may

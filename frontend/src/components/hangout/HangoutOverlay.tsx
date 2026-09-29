@@ -71,7 +71,7 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, InviteCandidateList, QuoteBlock, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
+import { ChatPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { useJoinedCallLog } from '../../hooks/useJoinedCallLog';
@@ -84,7 +84,8 @@ import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider'
 import type { GatewayMessage } from '../../types/gateway';
 import { ErrorBoundary } from '../ErrorBoundary';
 import { isDmLobby } from '@connorhoehn/realtime-modules/call';
-import { RichChatSurface } from '../social/RichChatSurface';
+import { ContextComposer, type ComposerReply } from '@connorhoehn/ui-components/social/rich-composer';
+import { useConversationComposer, type UseConversationComposerOptions } from '../social/useConversationComposer';
 import { HangoutShelfDock } from './HangoutShelfDock';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 
@@ -351,6 +352,28 @@ function HangoutSession(props: HangoutSessionProps) {
     >
       <HangoutSessionBody {...props} />
     </LVSHangoutSessionProvider>
+  );
+}
+
+/**
+ * The call chat's composer: ui-components' ContextComposer (a conversation,
+ * Chat only) with the call channel's transports — uploads on the call
+ * channel, @mentions of who is ON the call. Its own component so the
+ * transports (the upload session, the directory) exist only while the chat
+ * tab shows it, not for the whole call.
+ */
+function CallChatComposer({ reply, ...options }: UseConversationComposerOptions & { reply: ComposerReply | null }) {
+  const composer = useConversationComposer(options);
+  return (
+    <ContextComposer
+      context={{ kind: 'conversation', id: options.channel, title: 'Call chat' }}
+      {...composer}
+      modes={['chat']}
+      modePlaceholders={{ chat: 'Write a message…' }}
+      reply={reply}
+      data-testid="call-chat-composer-dock"
+      composerTestId="call-chat-composer"
+    />
   );
 }
 
@@ -1186,7 +1209,7 @@ function HangoutSessionBody({
     [members],
   );
   // Who may be @mentioned in the call chat: whoever is actually ON the call,
-  // not the whole people directory. RichChatSurface's default (no memberIds
+  // not the whole people directory. useConversationComposer's default (no memberIds
   // given) is "everyone" — right for an open room thread, wrong here, where
   // typing an old colleague's name should not read as if they can hear you.
   // See `onMentionNonMember` on the composer below for what picking one does.
@@ -2171,7 +2194,7 @@ function HangoutSessionBody({
             //   behaviour, and — unlike a prop with nowhere to route files —
             //   this composer already has somewhere to put them: uploads go
             //   through `useFileUpload(callChatChannel, …)` inside
-            //   RichChatSurface itself, landing in the same durable chat
+            //   useConversationComposer, landing in the same durable chat
             //   channel `callChat` already joins. "Scratchpad" above is
             //   about PINNING (no pin control here), not about whether the
             //   channel is real — it is the same gateway chat service every
@@ -2191,19 +2214,20 @@ function HangoutSessionBody({
             //   does that instead of silently inserting a mention nobody on
             //   the call can act on.
             composer={
-              <div data-theme="dark" className="flex flex-col gap-1.5">
-                {callChatReplyTo && (
-                  <QuoteBlock quote={callChatReplyTo} onDismiss={() => setCallChatReplyTo(null)} />
-                )}
-                <RichChatSurface
+              <div data-theme="dark" className="flex flex-col">
+                <CallChatComposer
                   channel={callChatChannel}
                   onSend={handleCallChatSend}
                   disabled={!isJoined}
                   memberIds={callMemberIds}
                   onMentionNonMember={(id) => handleInvite([id])}
-                  allowEmoji
-                  allowAttachments
-                  data-testid="call-chat-composer"
+                  reply={callChatReplyTo ? {
+                    author: callChatReplyTo.author,
+                    quote: callChatReplyTo.text,
+                    messageId: callChatReplyTo.messageId,
+                    ...(callChatReplyTo.timestamp ? { timestamp: callChatReplyTo.timestamp } : {}),
+                    onDismiss: () => setCallChatReplyTo(null),
+                  } : null}
                 />
               </div>
             }

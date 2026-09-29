@@ -63,11 +63,14 @@ vi.mock('../../hooks/useChannelRecordings', () => ({
 vi.mock('../../hooks/useChat', () => ({
   useChat: () => ({ messages: h.messages, send: h.send, loadHistory: vi.fn() }),
 }));
-vi.mock('../../components/social/RichChatSurface', () => ({
-  RichChatSurface: (p: { toolbarExtras?: unknown; onSend: (text: string) => void }) => {
-    h.onSend = p.onSend;
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ContextComposer: (p: { toolbarExtras?: unknown }) => {
     return <div data-testid="composer">{p.toolbarExtras as never}</div>;
   },
+}));
+vi.mock('../../components/social/useConversationComposer', () => ({
+  useConversationComposer: (o: { onSend: NonNullable<typeof h.onSend> }) => { h.onSend = o.onSend; return {}; },
 }));
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => <div data-testid="chat-side-document" />,

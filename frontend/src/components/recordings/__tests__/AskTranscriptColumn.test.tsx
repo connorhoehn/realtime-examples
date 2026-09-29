@@ -19,15 +19,16 @@ vi.mock('../../../contexts/IdentityContext', () => ({
 vi.mock('../../../work-graph/api', () => ({
   createWorkGraphApiClient: () => ({ askTranscript: h.askTranscript }),
 }));
-vi.mock('../../social/RichChatSurface', () => ({
-  RichChatSurface: (props: {
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  RichChatComposer: (props: {
     draft?: { html?: string };
     privacy?: 'visible' | 'hidden';
     onPrivacyChange?: (next: 'visible' | 'hidden') => void;
-    onSend: (text: string) => unknown;
+    onSend: (message: { text: string; html: string; mentions: never[]; files: File[] }) => unknown;
     disabled?: boolean;
   }) => {
-    h.onSend = props.onSend;
+    h.onSend = (text: string) => props.onSend({ text, html: '', mentions: [], files: [] });
     h.privacy = props.privacy ?? null;
     h.onPrivacyChange = props.onPrivacyChange ?? null;
     h.draftHtml = props.draft?.html ?? null;

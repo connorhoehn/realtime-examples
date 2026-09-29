@@ -26,10 +26,10 @@
 // transcript for this viewer on every call, and answers only from what they
 // may read.
 
-import { useCallback, useMemo, useState, type ComponentProps } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Banner, Button, PageSection, useToastOptional } from '@connorhoehn/ui-components';
-import { RichChatSurface } from '../social/RichChatSurface';
+import { RichChatComposer, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { createWorkGraphApiClient } from '../../work-graph/api';
@@ -85,7 +85,7 @@ export function AskTranscriptColumn({ ask, recordingLabel }: AskTranscriptColumn
   const channel = ask.from ? channelFromConversationPath(ask.from, identity.userId) : null;
   const destination = ask.from ?? WORK_GRAPH_DEFAULT_RETURN;
 
-  const [draft, setDraft] = useState<ComponentProps<typeof RichChatSurface>['draft']>(
+  const [draft, setDraft] = useState<RichChatDraft | undefined>(
     ask.question ? { html: draftHtml(ask.question), files: [] } : undefined,
   );
 
@@ -166,15 +166,17 @@ export function AskTranscriptColumn({ ask, recordingLabel }: AskTranscriptColumn
               ? 'The answer is held for you alone in that conversation. Nothing is sent until you post it.'
               : 'The answer waits in that conversation for you to post it. Nothing is sent automatically.'}
           </Banner>
-          <RichChatSurface
-            channel={channel ?? ''}
+          {/* The library composer itself, not ContextComposer: this box asks
+              a transcript (nothing is posted) and needs the privacy toggle,
+              which ContextComposer does not carry. No files, no mentions. */}
+          <RichChatComposer
             draft={draft}
             onDraftChange={(next) => setDraft(next)}
-            onSend={(text) => submit(text)}
+            onSend={(message) => submit(message.text)}
+            collapseWhenIdle
             disabled={asking || !channel}
             placeholder="Anything for me?"
             allowAttachments={false}
-            allowMentions={false}
             privacy={privacy}
             onPrivacyChange={setPrivacy}
             data-testid="ask-transcript-composer"

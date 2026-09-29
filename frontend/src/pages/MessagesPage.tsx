@@ -54,7 +54,7 @@ import {
   type ComposerArgumentItem,
   type ComposerCommand,
 } from '@connorhoehn/ui-components/social';
-import type { ComposerMode, ComposerProcess } from '@connorhoehn/ui-components/social/rich-composer';
+import { ContextComposer, type ComposerMode, type ComposerProcess } from '@connorhoehn/ui-components/social/rich-composer';
 import { buildAppChatCommands } from '../chat/commands';
 import { deckPreviewFromMetadata, deckPreviewNote, svgDataUri, type DeckPreviewCard } from '../chat/deckPreviewCard';
 import { saveDeckRevision } from '../components/doc-editor/deckApi';
@@ -78,10 +78,9 @@ import { LEGACY_LAB_PARAM, labPanelRef, labRunIdOf, migrateLabSearch } from '../
 import { refreshAgentLoopFleets, useAgentLoopFleet } from '../work-graph/agentLoopFleet';
 import { CHAT_COMPOSER_MODES, chatComposerMode, composerProcessesOf, composerSendOptionsFor, conversationIsWorking } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
-import { ChatColumnSurface } from '../components/social/ChatColumnSurface';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
-  ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, DocumentIcon, EmptyState, IconButton, PlusIcon, QuoteBlock, SearchInput, type ConversationItem,
+  ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, EmptyState, IconButton, PlusIcon, SearchInput, type ConversationItem,
 } from '@connorhoehn/ui-components';
 import {
   Banner, Button, ConfirmDialog, HangoutPreJoinShell, ImageLightbox, Input, Modal,
@@ -132,7 +131,7 @@ import { useChat } from '../hooks/useChat';
 import { useForwardMessage, type ForwardableMessage } from '../hooks/useForwardMessage';
 import { ForwardMessageDialog } from '../components/social/ForwardMessageDialog';
 import { useCapabilities, useChatReadReceipts, usePins, useReactions } from '@connorhoehn/realtime-modules/client';
-import { RichChatSurface } from '../components/social/RichChatSurface';
+import { useConversationComposer } from '../components/social/useConversationComposer';
 import { GoLiveHeaderControl } from '../components/social/GoLiveHeaderControl';
 import { ActivityView } from '../components/social/ActivityView';
 import { useActivityInbox } from '../hooks/useActivityInbox';
@@ -2343,7 +2342,7 @@ function MessagesPageBody() {
       // A picked argument wins outright. Absent one, the draft may still
       // name its document the OTHER way this composer offers: a `#Title`
       // reference typed inline rather than chosen from the command's own
-      // menu. `extra.documents` is exactly what `RichChatSurface` carries
+      // menu. `extra.documents` is exactly what `useConversationComposer` carries
       // for those — see `commandArgumentFromMessageDocuments`'s own comment
       // for why a menu pick and a mention pick otherwise land differently.
       const argument = command?.argument
@@ -3492,6 +3491,25 @@ function MessagesPageBody() {
     }
   }, [navigate, workGraphApi, location.search, toastApi]);
 
+  // The composer's transports (uploads, @mentions, `#` documents, the
+  // abort-on-leave guard), as ContextComposer props — see useConversationComposer.
+  const conversationComposer = useConversationComposer({
+    channel: activeChannel ?? '',
+    onSend: sendAndRefresh,
+    disabled: conversationDraft.sending,
+    onSendingChange: (sending) => workGraphWorkspace.setSending(activeChannel ?? '', sending),
+    memberIds: membership.memberIds,
+    onMentionNonMember: (id) => {
+      // In a one-to-one DM there is nothing to add them TO: a group
+      // conversation with the three of you starts.
+      if (isOneToOneDm && activeChannel) {
+        void handlePick([...(dmChannelMembers(activeChannel) ?? []).filter((m) => m !== identity.userId), id]);
+        return;
+      }
+      openAddToChat([id]);
+    },
+  });
+
   return (
     // The app shell is min-height:100vh, so `h-full` here resolved to
     // "as tall as the content" — a long thread grew the document and walked
@@ -4014,12 +4032,6 @@ function MessagesPageBody() {
                   onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
                   onJumpToMessage={jumpToMessage}
                 >
-                  {/* The chat column's backdrop is decided in ONE place, and
-                      this is it: the wrapper sits around the composer ONLY (see
-                      the `composer` prop below), so Agent and Terminal mode
-                      crossfade just the compose box onto the dark particle
-                      surface — the transcript above stays the ordinary light
-                      surface in every mode. See ChatColumnSurface. */}
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and
@@ -4182,134 +4194,88 @@ function MessagesPageBody() {
                     // it belongs to").
                     dock={chatCallShelf}
                     composer={
-                      <ChatColumnSurface mode={composerMode} working={conversationWorking}>
-                      <div className="flex flex-col gap-1.5">
-                        {replyTo && (
-                          <QuoteBlock quote={replyTo} onDismiss={() => setReplyTo(null)} />
-                        )}
-                        {/* A send while the socket is down USED TO VANISH.
-                            `chat.send` handed the frame to the gateway bridge,
-                            which drops it when there is no open socket: no error,
-                            no queue, no retry — and the composer had already
-                            cleared itself, so the words were gone with nothing
-                            anywhere saying so. Verified in the browser: take the
-                            connection down from the header, send, reconnect — the
-                            message never appeared, never arrived, and never came
-                            back.
-    
-                            `useChat` now holds those sends and flushes them on
-                            reconnect; this says so, because a message that has not
-                            gone anywhere yet is exactly the thing a sender needs
-                            told. Disabling the composer instead was the first
-                            attempt and it was WORSE: RichChatComposer rebuilds its
-                            editor whenever `disabled` or `placeholder` changes
-                            (they are in the useEditor deps), so freezing it threw
-                            away whatever was half-written. Do not pass either of
-                            those dynamically until that is fixed in the library. */}
-                        {(!connected || chat.pendingCount > 0) && (
-                          <Banner variant="warning" data-testid="composer-offline">
-                            {chat.pendingCount > 0
-                              ? `${chat.pendingCount === 1 ? 'A message is' : `${chat.pendingCount} messages are`} waiting — they will send when the connection is back.`
-                              : connectionState === 'disconnected'
-                                ? 'You are disconnected. Anything you send now is held until the connection is back.'
-                                : 'Reconnecting. Anything you send now is held until the connection is back.'}
-                          </Banner>
-                        )}
-                        {/* The placeholder is CONSTANT, and that is load-bearing.
-                            It used to read `Reply to ${replyTo.author}…`, which
-                            looks like a nicety and was in fact destroying work:
-                            RichChatComposer builds its Tiptap extension list from
-                            the placeholder and passes that list to `useEditor`'s
-                            dependency array, so every placeholder change tears the
-                            editor down and rebuilds it empty. Verified in the
-                            browser — type a sentence, click Reply on a message,
-                            and the sentence is gone.
-    
-                            The QuoteBlock directly above already names who is
-                            being replied to, so nothing is lost by saying it once.
-                            The library-side fix (keep the editor, update the
-                            placeholder in place) is in ui-components source. */}
-                        <RichChatSurface
-                          key={activeChannel ?? ''}
-                          channel={activeChannel ?? ''}
-                          draft={conversationDraft.draft}
-                          onDraftChange={(next, previous) => workGraphWorkspace.updateDraft(activeChannel ?? '', next, previous)}
-                          disabled={conversationDraft.sending}
-                          onSendingChange={(sending) => workGraphWorkspace.setSending(activeChannel ?? '', sending)}
-                          memberIds={membership.memberIds}
-                          onMentionNonMember={(id) => {
-                            // In a one-to-one DM there is nothing to add them TO:
-                            // a group conversation with the three of you starts.
-                            if (isOneToOneDm && activeChannel) {
-                              void handlePick([...(dmChannelMembers(activeChannel) ?? []).filter((m) => m !== identity.userId), id]);
-                              return;
-                            }
-                            openAddToChat([id]);
-                          }}
-                          commands={composerCommands}
-                          onCommand={runPickedCommand}
-                          onSend={sendAndRefresh}
-                          // One chip per reference, saying WHAT it points at —
-                          // "Sprint review · v2 · Slide 4" — rather than a
-                          // count, in the composer's own reference row above
-                          // the editor. It used to ride `toolbarExtras`, which
-                          // is a strip of icon-sized controls: at the chat
-                          // column's width the chip truncated to "Sprint
-                          // revie…" and overhung the graph beside it.
-                          //
-                          // The labels are held locally beside the reference;
-                          // the reference itself goes on the wire opaque, so
-                          // each reader resolves it against their own access.
-                          references={draftWorkReferences}
-                          onRemoveReference={removeDraftWorkReference}
-                          // Referring to a page that already exists is a
-                          // message, so the control lives in the composer's
-                          // toolbar with attach and emoji — not as a loose
-                          // pill under it. Offered only where documents exist.
-                          // A loop that is still running after its lab pane
-                          // closes has to stay ONE press away, or the button reads as
-                          // "abandon it". `ChatLabPill` is the library's own
-                          // one-line form of the lab's status line — the same
-                          // dot, the same budget maths — and it rides the
-                          // toolbar because that is the composer slot that
-                          // takes a node rather than a label (`references` is
-                          // a row of text chips, see `ComposerReferences`).
-                          // MODES. `onModeChange` is the opt-in; without it
-                          // the composer renders exactly what it rendered
-                          // before. Agent mode needs nothing else here — the
-                          // composer rewrites the draft to `/agent <text>` and
-                          // it arrives through `onSend` on the existing
-                          // command path, which is the whole point of doing it
-                          // that way rather than adding a second send.
-                          mode={composerMode}
-                          onModeChange={setComposerMode}
-                          modes={CHAT_COMPOSER_MODES}
-                          processes={composerProcesses}
-                          modePlaceholders={{
-                            agent: 'Tell the agent what to do… (budget and model in the status line)',
-                          }}
-                          onQuickOpen={quickOpen?.open}
-                          sendOptions={composerSendOptions}
-                          onSendOption={onComposerSendOption}
-                          toolbarExtras={(docsDomain || labLoopPill) ? (
-                            <>
-                              {labLoopPill}
-                              {docsDomain ? (
-                                <IconButton
-                                  aria-label="Share a document"
-                                  title="Share a document"
-                                  variant="ghost"
-                                  size="sm"
-                                  icon={<DocumentIcon size={14} />}
-                                  onClick={(e) => { shareDocAnchor.current = e.currentTarget; setShareDocOpen(true); }}
-                                  data-testid="share-document-open"
-                                />
-                              ) : null}
-                            </>
-                          ) : undefined}
-                        />
-                      </div>
-                      </ChatColumnSurface>
+                      // ONE composer (ui-components ContextComposer): idle it is
+                      // one row, focus / typing / a reply / the offline notice
+                      // expand it to the `Agent ⌄` card, and Agent paints the
+                      // console surface on the box only — the transcript above
+                      // stays the ordinary light surface in every mode. The
+                      // conversation context gates the rest: send options and
+                      // "Share a document" here, never workflows or page actions.
+                      //
+                      // A send while the socket is down USED TO VANISH: the
+                      // gateway bridge dropped the frame with no open socket and
+                      // the composer had already cleared itself. `useChat` now
+                      // holds those sends and flushes them on reconnect; `offline`
+                      // says so, because a message that has not gone anywhere yet
+                      // is exactly the thing a sender needs told. The composer is
+                      // never disabled for it (that would freeze a half-written
+                      // draft).
+                      //
+                      // The Chat placeholder is CONSTANT (`modePlaceholders.chat`):
+                      // the context's default names the conversation, and a title
+                      // that resolves late must not reset what is being written.
+                      // The reply quote already names who is being replied to.
+                      <ContextComposer
+                        context={{ kind: 'conversation', id: activeChannel ?? '', title: conversationName, dm: isOneToOneDm }}
+                        {...conversationComposer}
+                        data-testid="composer"
+                        composerTestId="rich-chat-surface"
+                        draft={conversationDraft.draft}
+                        onDraftChange={(next, previous) => workGraphWorkspace.updateDraft(activeChannel ?? '', next, previous)}
+                        reply={replyTo ? {
+                          author: replyTo.author,
+                          quote: replyTo.text,
+                          messageId: replyTo.messageId,
+                          timestamp: replyTo.timestamp,
+                          onDismiss: () => setReplyTo(null),
+                        } : null}
+                        offline={(!connected || chat.pendingCount > 0)
+                          ? (chat.pendingCount > 0
+                            ? `${chat.pendingCount === 1 ? 'A message is' : `${chat.pendingCount} messages are`} waiting — they will send when the connection is back.`
+                            : connectionState === 'disconnected'
+                              ? 'You are disconnected. Anything you send now is held until the connection is back.'
+                              : 'Reconnecting. Anything you send now is held until the connection is back.')
+                          : null}
+                        commands={composerCommands}
+                        onCommand={runPickedCommand}
+                        // One chip per reference, saying WHAT it points at —
+                        // "Sprint review · v2 · Slide 4" — in the composer's own
+                        // reference row. The labels are held locally beside the
+                        // reference; the reference itself goes on the wire
+                        // opaque, so each reader resolves it against their own
+                        // access.
+                        references={draftWorkReferences}
+                        onRemoveReference={removeDraftWorkReference}
+                        // MODES. Agent mode needs nothing else here — the
+                        // composer rewrites the draft to `/agent <text>` (a
+                        // conversation hands back the router's form) and it
+                        // arrives through `onSend` on the existing command path.
+                        mode={composerMode}
+                        onModeChange={setComposerMode}
+                        modes={CHAT_COMPOSER_MODES}
+                        processes={composerProcesses}
+                        working={conversationWorking}
+                        modePlaceholders={{
+                          chat: 'Write a message…',
+                          agent: 'Tell the agent what to do… (budget and model in the status line)',
+                        }}
+                        onQuickOpen={quickOpen?.open}
+                        sendOptions={composerSendOptions}
+                        onSendOption={onComposerSendOption}
+                        // Referring to a page that already exists is a message,
+                        // so it lives on the composer's strip — offered only
+                        // where documents exist.
+                        {...(docsDomain ? {
+                          onShareDocument: (anchor: HTMLElement) => { shareDocAnchor.current = anchor; setShareDocOpen(true); },
+                          shareDocumentTestId: 'share-document-open',
+                        } : {})}
+                        // A loop still running after its lab pane closes has to
+                        // stay ONE press away, or closing reads as "abandon it".
+                        // `ChatLabPill` is the library's one-line form of the
+                        // lab's status line; it rides the strip because that is
+                        // the slot that takes a node rather than a label.
+                        toolbarExtras={labLoopPill ?? undefined}
+                      />
                     }
                   />
                   {/* The app's own viewer for a `/deck --preview` slide. The
