@@ -1,19 +1,20 @@
 // The All documents composer (WS-K, L3): chips are the shared prompt context,
 // a drop adds to it, and Send with /workflow presentation-deck creates the deck
 // and saves ONE run draft whose sources are every chip (it starts nothing).
+// The hook's props go to a stubbed ContextComposer (what the page hands it);
+// the real composite is in useAllDocumentsComposer.contextComposer.test.
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
-import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import type { ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
 import { promptContextStore, resetPromptContextStores, PROMPT_CONTEXT_DRAG_TYPE } from '@connorhoehn/ui-components';
-import { AllDocumentsComposerDock } from '../AllDocumentsComposerDock';
+import { AllDocumentsComposer } from '../useAllDocumentsComposer';
 import { DocumentAsideContext, type DocumentAsideApi } from '../explorer/documentAside';
 
-type ComposerProps = ComponentProps<typeof RichChatComposer>;
+type ComposerProps = ContextComposerProps;
 const h = vi.hoisted(() => ({ props: null as ComposerProps | null }));
 vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
-  RichChatComposer: (p: ComposerProps) => { h.props = p; return <div data-testid={p['data-testid']} />; },
+  ContextComposer: (p: ComposerProps) => { h.props = p; return <div data-testid={p['data-testid']}>{p.above}</div>; },
 }));
 vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -44,22 +45,25 @@ function renderDock() {
   const createDocument = vi.fn((meta: { onCreated?: (doc: { id: string; title: string }) => void }) => meta.onCreated?.({ id: 'new1', title: 'T' }));
   render(
     <DocumentAsideContext.Provider value={api}>
-      <AllDocumentsComposerDock idToken="tok" apiBaseUrl="http://api" searchDocuments={() => []} createDocument={createDocument as never} onOpenDocument={onOpenDocument} />
+      <AllDocumentsComposer idToken="tok" apiBaseUrl="http://api" searchDocuments={() => []} createDocument={createDocument as never} onOpenDocument={onOpenDocument} />
     </DocumentAsideContext.Provider>,
   );
   return { open, onOpenDocument, createDocument };
 }
 
-describe('AllDocumentsComposerDock', () => {
+describe('useAllDocumentsComposer', () => {
   it('shows the prompt context as chips, offers only pipelines that build from documents, and takes drops', () => {
     promptContextStore().add({ id: 'a', title: 'audit-a' });
     renderDock();
     expect(h.props!.references).toEqual([{ id: 'a', label: 'audit-a', title: 'audit-a' }]);
-    expect(h.props!.hideModeMenu).toBe(true);
+    expect(h.props!.context).toEqual({ kind: 'search', id: 'all-documents', title: '' });
+    expect(h.props!.workflows?.map((w) => w.id)).toEqual(['presentation-deck']);
     const dt = { types: [PROMPT_CONTEXT_DRAG_TYPE], getData: () => JSON.stringify([{ id: 'b', title: 'audit-b' }]) } as unknown as DataTransfer;
     act(() => { h.props!.referenceDrop!.onDrop(dt); });
     expect(promptContextStore().get().map((i) => i.id)).toEqual(['a', 'b']);
-    expect(screen.getByTestId('alldocs-composer-hint')).toHaveTextContent('Drag documents into the prompt');
+    // The old hint line is the empty placeholder now (above would hold the card open).
+    expect(h.props!.above).toBeUndefined();
+    expect(h.props!.modePlaceholders?.agent).toBe('/workflow to build something from these 2 documents…');
   });
 
   it('Send creates the deck and saves one run draft citing every document', async () => {

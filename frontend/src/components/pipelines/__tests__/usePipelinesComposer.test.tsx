@@ -1,32 +1,36 @@
-// The pipelines page's docked composer: Agent only (with the reasons the
-// other modes are off), the send option that decides what the button does,
-// the strip while planning, and the status line afterwards.
+// The pipelines page's composer wiring (usePipelinesComposer, spread onto a
+// stubbed ContextComposer — the suite sees exactly the props the page hands
+// it): Agent only (with the reasons the other modes are off), the send option
+// that decides what the button does, the strip while planning, and the status
+// line afterwards. The real composite is in usePipelinesComposer.contextComposer.test.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
-import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { ContextComposer, type ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
 import type { AgentRunStatus } from '../../../hooks/useAgentRunStatus';
 import type { GenerateFn } from '../../../hooks/useGeneratePipelineDraft';
 import {
   PIPELINES_CHAT_UNAVAILABLE,
   PIPELINES_TERMINAL_UNAVAILABLE,
-  PipelinesComposerDock,
+  PIPELINES_COMPOSER_CONTEXT,
   composerIntentOf,
   draftTaskStatus,
   draftTaskStrip,
-} from '../PipelinesComposerDock';
+  usePipelinesComposer,
+  type UsePipelinesComposerOptions,
+} from '../usePipelinesComposer';
 
-type ComposerProps = ComponentProps<typeof RichChatComposer>;
+type ComposerProps = ContextComposerProps;
 const h = vi.hoisted(() => ({
   props: null as ComposerProps | null,
   status: undefined as AgentRunStatus | undefined,
   runs: [] as unknown[],
 }));
 vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
-  RichChatComposer: (p: ComposerProps) => {
+  ContextComposer: (p: ComposerProps) => {
     h.props = p;
     return (
       <div data-testid={p['data-testid']}>
+        {p.strip}
         {p.submitLead}
         {p.toolbarExtras}
         {p.status ? (
@@ -52,10 +56,15 @@ const pipeline = { id: 'agent-review-a1b2c3', name: 'Review a document', version
 const ok = (extra: Record<string, unknown> = {}) => ({ pipeline, planner: { source: 'model' as const, steps: 4 }, requestId: 'req-1', ...extra });
 const agentLabel = () => (h.props!.submitLabel as Record<string, string>).agent;
 
-function mount(extra: Partial<ComponentProps<typeof PipelinesComposerDock>> = {}) {
+/** As PipelinesPage mounts it (its `PipelinesComposer`). */
+function Harness(options: UsePipelinesComposerOptions) {
+  return <ContextComposer context={PIPELINES_COMPOSER_CONTEXT} {...usePipelinesComposer(options)} data-testid="pipelines-composer-dock" composerTestId="pipelines-composer" />;
+}
+
+function mount(extra: Partial<UsePipelinesComposerOptions> = {}) {
   const onOpenPipeline = vi.fn();
   const onOpenRun = vi.fn();
-  const utils = render(<PipelinesComposerDock idToken="tok" onOpenPipeline={onOpenPipeline} onOpenRun={onOpenRun} {...extra} />);
+  const utils = render(<Harness idToken="tok" onOpenPipeline={onOpenPipeline} onOpenRun={onOpenRun} {...extra} />);
   return { ...utils, onOpenPipeline, onOpenRun };
 }
 
@@ -98,11 +107,12 @@ describe('pure helpers', () => {
   });
 });
 
-describe('PipelinesComposerDock', () => {
-  it('is the docked card in Agent mode with Chat and Terminal off, and says why', () => {
+describe('usePipelinesComposer', () => {
+  it('is an initiative context in Agent mode with Chat and Terminal off, and says why', () => {
     mount();
-    expect(h.props?.modeControl).toBe('menu');
-    expect(h.props?.backdropTone).toBe('none');
+    expect(h.props?.context).toEqual({ kind: 'initiative', id: 'pipelines', title: 'Pipelines' });
+    expect(h.props?.contextChip).toBe(false);
+    expect(h.props?.modes).toEqual(['chat', 'agent', 'terminal']);
     expect(h.props?.mode).toBe('agent');
     expect(h.props?.disabledModes).toEqual(['chat', 'terminal']);
     expect(h.props?.modeUnavailableReasons).toEqual({ chat: PIPELINES_CHAT_UNAVAILABLE, terminal: PIPELINES_TERMINAL_UNAVAILABLE });
@@ -172,7 +182,7 @@ describe('PipelinesComposerDock', () => {
     expect(onOpenRun).toHaveBeenCalledWith('agent-review-a1b2c3', 'run-7');
     expect(screen.getByTestId('pipelines-task-strip-phase').textContent).toBe('Starting');
     h.status = { phase: 'running', stepLabel: 'Reading the brief' } as AgentRunStatus;
-    rerender(<PipelinesComposerDock idToken="tok" onOpenPipeline={vi.fn()} onOpenRun={onOpenRun} generate={generate} />);
+    rerender(<Harness idToken="tok" onOpenPipeline={vi.fn()} onOpenRun={onOpenRun} generate={generate} />);
     expect(screen.getByTestId('pipelines-task-strip-phase').textContent).toBe('Reading the brief');
   });
 

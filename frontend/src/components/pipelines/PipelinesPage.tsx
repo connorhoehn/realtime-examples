@@ -20,7 +20,7 @@
 // `?origin` (csv), `?health=failed` ("has failures"), `?current=<id>` (the
 // highlighted row — also set for the row this page just created).
 //
-// The composer at the bottom is WS-E's `PipelinesComposerDock` (the `/agent`
+// The composer at the bottom is `ContextComposer` + `usePipelinesComposer` (the `/agent`
 // planner → `POST /defs/generate`), mounted as the list's footer with this
 // page's identity, current row and navigation. `pipelinesComposerSlot`
 // overrides it — tests and hosts that want a different last row.
@@ -69,7 +69,8 @@ import {
 } from './persistence/pipelineStorageRemote';
 import TemplatesModal from './TemplatesModal';
 import NewPipelineModal from './NewPipelineModal';
-import { PipelinesComposerDock } from './PipelinesComposerDock';
+import { ContextComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { PIPELINES_COMPOSER_CONTEXT, usePipelinesComposer, type UsePipelinesComposerOptions } from './usePipelinesComposer';
 import { useTriggerRun } from './hooks/useTriggerRun';
 import type { PipelineTemplate } from './templates';
 import { downloadJSON } from './utils/fileUtils';
@@ -195,10 +196,28 @@ function slugify(name: string): string {
 
 export interface PipelinesPageProps {
   /**
-   * The docked composer rendered as the list's last row. Default: WS-E's
-   * `PipelinesComposerDock`, wired to this page (see the `footer` below).
+   * The docked composer rendered as the list's last row. Default: the
+   * library `ContextComposer` with this page's planner wiring
+   * (`usePipelinesComposer`, see `PipelinesComposer` below).
    */
   pipelinesComposerSlot?: ReactNode;
+}
+
+/**
+ * The page's composer: ui-components' ContextComposer with the planner's app
+ * wiring (usePipelinesComposer) — the same idle row, card and Send as the DM
+ * and document composers.
+ */
+function PipelinesComposer(options: UsePipelinesComposerOptions) {
+  const composer = usePipelinesComposer(options);
+  return (
+    <ContextComposer
+      context={PIPELINES_COMPOSER_CONTEXT}
+      {...composer}
+      data-testid="pipelines-composer-dock"
+      composerTestId="pipelines-composer"
+    />
+  );
 }
 
 export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPageProps = {}) {
@@ -644,7 +663,7 @@ export default function PipelinesPage({ pipelinesComposerSlot }: PipelinesPagePr
   // WS-E's docked composer, the list's last row. A created draft refreshes
   // the catalog and becomes the current row; a "Create and run" opens the run.
   const composer = pipelinesComposerSlot ?? (
-    <PipelinesComposerDock
+    <PipelinesComposer
       idToken={idToken}
       currentPipeline={currentEntry ? { id: currentEntry.id, name: currentEntry.name } : null}
       onOpenPipeline={(pipelineId) => navigate(`/pipelines/${pipelineId}`)}

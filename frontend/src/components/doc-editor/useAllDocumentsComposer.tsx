@@ -1,10 +1,16 @@
-// AllDocumentsComposerDock — the composer pinned under the All documents list
-// (PLAN WS-K, lane L3; the mockup's bottom card).
+// useAllDocumentsComposer — the composer pinned under the All documents list
+// (PLAN WS-K, lane L3; the mockup's bottom card). The look is ui-components'
+// `ContextComposer` with a `search` context (agent only: the one composer
+// every page uses, a 42 px idle row that expands to the card on focus); this
+// hook is the app half, and `AllDocumentsComposer` below mounts the two:
+//
+//   <ContextComposer context={ALL_DOCUMENTS_CONTEXT} {...useAllDocumentsComposer(…)} />
 //
 // What it holds is the viewer's PROMPT CONTEXT (ui-components
 // `usePromptContext`): the documents gathered from the list — by a row's
 // "Add", by dragging a row onto the card, or from the "+" chip's search. They
-// show as the card's first row of chips.
+// show as the composer's chips (on the idle row too); a drop lands on the
+// idle row as well as the card.
 //
 // What Send does is always a pipeline, never a model call from the page
 // ("pipelines drive the actual changes"): `/workflow presentation-deck
@@ -23,13 +29,19 @@
 // the requester, reads them all, drafts one deck through the model gate's
 // deck pool and cites every source on its Sources slide.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Banner, DropdownMenu, ChevronIcon, PromptContextPicker, usePromptContext, readPromptContextDrag, PROMPT_CONTEXT_DRAG_TYPE, PROMPT_CONTEXT_LIMIT, type DropdownMenuSection, type PromptContextItem } from '@connorhoehn/ui-components';
-import { ComposerDockPlacementContext, FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
-import { RichChatComposer, type ComposedMessage, type RichChatComposerHandle, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Banner, PromptContextPicker, usePromptContext, readPromptContextDrag, PROMPT_CONTEXT_DRAG_TYPE, PROMPT_CONTEXT_LIMIT, type PromptContextItem } from '@connorhoehn/ui-components';
+import {
+  ContextComposer,
+  type ComposedMessage,
+  type ComposerContext,
+  type ComposerWorkflow,
+  type ContextComposerProps,
+  type RichChatComposerHandle,
+  type RichChatDraft,
+} from '@connorhoehn/ui-components/social/rich-composer';
 import { usePipelineCatalog, putRunDraft } from '@connorhoehn/realtime-modules/client';
 import type { RunDraftPutBody } from '@connorhoehn/realtime-modules/client/documents';
-import { Text } from '@connorhoehn/ui-components';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import {
   WORKFLOW_TRIGGER,
@@ -54,9 +66,20 @@ const RUN_DRAFT_PANEL_ID = 'run-draft';
  */
 export const ALL_DOCUMENTS_WORKFLOWS: readonly string[] = ['presentation-deck'];
 
-export const ALL_DOCUMENTS_HINT = 'Open a document to read it. Drag documents into the prompt to use them together.';
+/** What the All documents composer is attached to: an agent-only search surface. */
+export const ALL_DOCUMENTS_CONTEXT: ComposerContext = { kind: 'search', id: 'all-documents', title: '' };
 
-export interface AllDocumentsComposerDockProps {
+/**
+ * Agent-mode placeholder. Empty, it carries what the old hint line above the
+ * card said (drag documents in to use them together) — the idle row is one
+ * line, and a hint above it would hold the card open.
+ */
+export function allDocumentsPlaceholder(count: number): string {
+  if (count === 0) return 'Drag documents here to use them together, then /workflow to build from them…';
+  return `/workflow to build something from ${count === 1 ? 'this document' : `these ${count} documents`}…`;
+}
+
+export interface UseAllDocumentsComposerOptions {
   idToken: string | null;
   /** The "+" chip's search — the same documents the list searches. */
   searchDocuments: (query: string) => Promise<readonly PromptContextItem[]> | readonly PromptContextItem[];
@@ -65,8 +88,14 @@ export interface AllDocumentsComposerDockProps {
   /** Opens the new presentation (with its Run draft pane). */
   onOpenDocument: (doc: DocumentInfo) => void;
   apiBaseUrl?: string;
-  className?: string;
 }
+
+/** The `ContextComposer` props this hook owns. */
+export type AllDocumentsComposerProps = Pick<ContextComposerProps,
+  | 'onSend' | 'modePlaceholders' | 'submitLabel' | 'commands' | 'workflows' | 'onWorkflow' | 'draft' | 'onDraftChange'
+  | 'composerRef' | 'references' | 'onRemoveReference' | 'referencesAction' | 'referenceDrop' | 'allowAttachments'
+  | 'above' | 'working' | 'label'
+>;
 
 function newDraftId(): string {
   return typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -76,14 +105,13 @@ function clip(text: string, n: number): string {
   return text.length > n ? `${text.slice(0, n - 1).trimEnd()}…` : text;
 }
 
-export function AllDocumentsComposerDock({
+export function useAllDocumentsComposer({
   idToken,
   searchDocuments,
   createDocument,
   onOpenDocument,
   apiBaseUrl = PLATFORM_API_URL,
-  className,
-}: AllDocumentsComposerDockProps) {
+}: UseAllDocumentsComposerOptions): AllDocumentsComposerProps {
   const ctx = usePromptContext();
   const transport = useDocumentsTransport();
   const catalog = usePipelineCatalog({ apiBaseUrl, idToken, transport, enabled: true });
@@ -119,16 +147,17 @@ export function AllDocumentsComposerDock({
       command: { trigger: WORKFLOW_TRIGGER, argument: { id: choice.id, label: choice.label, ...(choice.hint ? { hint: choice.hint } : {}) } },
     }));
   }, []);
-  const workflowSections = useMemo<DropdownMenuSection[]>(() => (choices.length > 0 ? [{
-    label: 'Build from these documents',
-    items: choices.map((choice) => ({
-      label: choice.label,
-      ...(choice.hint ? { description: choice.hint } : {}),
-      active: draft?.command?.argument?.id === choice.id,
-      onSelect: () => pickWorkflow(choice),
-      'data-testid': `alldocs-composer-workflow-${choice.id}`,
-    })),
-  }] : [{ items: [{ label: catalog.loading ? 'Loading pipelines…' : catalog.error ? `Pipelines unavailable — ${catalog.error}` : 'No pipeline builds from documents yet' }] }]), [choices, draft?.command?.argument?.id, pickWorkflow, catalog.loading, catalog.error]);
+  const onWorkflow = useCallback((id: string) => {
+    const choice = choicesRef.current.find((c) => c.id === id);
+    if (choice) pickWorkflow(choice);
+  }, [pickWorkflow]);
+  // The `Workflow ⌄` rows. While the catalog loads, fails or has nothing that
+  // builds from documents, one disabled row says so rather than the menu vanishing.
+  const workflowRows = useMemo<ComposerWorkflow[]>(() => {
+    if (choices.length > 0) return choices.map((choice) => ({ id: choice.id, label: choice.label, ...(choice.hint ? { description: choice.hint } : {}) }));
+    const label = catalog.loading ? 'Loading pipelines…' : catalog.error ? `Pipelines unavailable — ${catalog.error}` : 'No pipeline builds from documents yet';
+    return [{ id: 'pipelines-status', label, disabled: true }];
+  }, [choices, catalog.loading, catalog.error]);
 
   const onSend = useCallback(async (message: ComposedMessage): Promise<boolean> => {
     setError(null);
@@ -178,66 +207,52 @@ export function AllDocumentsComposerDock({
 
   const references = useMemo(() => ctx.items.map((item) => ({ id: item.id, label: item.title, title: item.title })), [ctx.items]);
 
-  const above = (
+  // Only while there is something to say: `above` holds the card open.
+  const above: ReactNode = error || notice ? (
     <>
-      <Text className="text-sm text-text-secondary" data-testid="alldocs-composer-hint">{ALL_DOCUMENTS_HINT}</Text>
-      {error && <Banner variant="error" data-testid="alldocs-composer-error">{error}</Banner>}
-      {notice && <Banner variant="info" data-testid="alldocs-composer-notice">{notice}</Banner>}
+      {error && <Banner variant="error" onDismiss={() => setError(null)} data-testid="alldocs-composer-error">{error}</Banner>}
+      {notice && <Banner variant="info" onDismiss={() => setNotice(null)} data-testid="alldocs-composer-notice">{notice}</Banner>}
     </>
-  );
+  ) : undefined;
 
-  // Pinned, never overlaid: the list's scroll box ends at the card's top
-  // edge, so no row is drawn under or over it (the composer rule).
+  return {
+    onSend,
+    // All three: the context's chat placeholder would otherwise be derived.
+    modePlaceholders: { chat: '', agent: allDocumentsPlaceholder(ctx.items.length), terminal: '' },
+    submitLabel: { agent: 'Send', chat: 'Send', terminal: 'Send' },
+    commands,
+    workflows: workflowRows,
+    onWorkflow,
+    draft,
+    onDraftChange: setDraft,
+    composerRef,
+    references,
+    onRemoveReference: (id: string) => { ctx.remove(id); },
+    referencesAction: <PromptContextPicker search={searchDocuments} data-testid="alldocs-composer-add" />,
+    referenceDrop: { types: [PROMPT_CONTEXT_DRAG_TYPE], onDrop, hint: 'Drop to use together' },
+    allowAttachments: false,
+    above,
+    working: busy,
+    label: 'Documents composer',
+  };
+}
+
+/**
+ * The All documents page's composer, as the route mounts it (lazily):
+ * ContextComposer with this hook's props. Pinned, never overlaid — the list's
+ * scroll box ends at the card's top edge (the composer rule).
+ */
+export function AllDocumentsComposer({ className, ...options }: UseAllDocumentsComposerOptions & { className?: string }) {
+  const composer = useAllDocumentsComposer(options);
   return (
-    <ComposerDockPlacementContext.Provider value="pinned">
-    <FloatingComposerDock
-      label="Documents composer"
-      above={above}
+    <ContextComposer
+      context={ALL_DOCUMENTS_CONTEXT}
+      {...composer}
       {...(className ? { className } : {})}
       data-testid="alldocs-composer-dock"
-      composer={(
-        <RichChatComposer
-          ref={composerRef}
-          onSend={onSend}
-          mode="agent"
-          onModeChange={() => { /* one mode here: Send prepares a pipeline run */ }}
-          working={busy}
-          modeControl="menu"
-          toolbar="editor"
-          hideModeMenu
-          backdropTone="none"
-          references={references}
-          onRemoveReference={(id: string) => ctx.remove(id)}
-          referencesAction={<PromptContextPicker search={searchDocuments} data-testid="alldocs-composer-add" />}
-          referenceDrop={{ types: [PROMPT_CONTEXT_DRAG_TYPE], onDrop, hint: 'Drop to use together' }}
-          draft={draft}
-          onDraftChange={(next: RichChatDraft) => setDraft(next)}
-          toolbarExtras={(
-            <DropdownMenu
-              trigger={<span className="inline-flex items-center gap-2">Workflow<ChevronIcon size={14} aria-hidden="true" /></span>}
-              triggerClassName="h-9 px-3 text-[15px] font-medium text-text-primary"
-              triggerLabel="Workflow"
-              triggerTestId="alldocs-composer-workflow"
-              align="start"
-              sections={workflowSections}
-            />
-          )}
-          modePlaceholders={{
-            chat: '',
-            agent: ctx.items.length > 0
-              ? `/workflow to build something from ${ctx.items.length === 1 ? 'this document' : `these ${ctx.items.length} documents`}…`
-              : 'Add documents, then /workflow to build something from them…',
-            terminal: '',
-          }}
-          submitLabel={{ agent: 'Send', chat: 'Send', terminal: 'Send' }}
-          commands={commands}
-          allowAttachments={false}
-          data-testid="alldocs-composer"
-        />
-      )}
+      composerTestId="alldocs-composer"
     />
-    </ComposerDockPlacementContext.Provider>
   );
 }
 
-export default AllDocumentsComposerDock;
+export default AllDocumentsComposer;

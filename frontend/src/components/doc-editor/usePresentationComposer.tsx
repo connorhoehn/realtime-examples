@@ -1,8 +1,11 @@
-// frontend/src/components/doc-editor/PresentationComposerDock.tsx
+// frontend/src/components/doc-editor/usePresentationComposer.tsx
 //
-// The presentation editor's floating composer: the library's
-// `FloatingComposerDock` holding a `TaskStrip` and a compact
-// Chat / Agent / Terminal `RichChatComposer`, bound to the real deck agent.
+// The presentation editor's composer, bound to the real deck agent. The look
+// is ui-components' `ContextComposer` with a `document` context (the page
+// composer's: a 42 px idle row that expands to the `Agent ⌄` card on focus);
+// this hook is the app half — it returns the props to spread onto it:
+//
+//   <ContextComposer context={{ kind: 'document', id, title }} {...usePresentationComposer(…)} />
 //
 // ## Modes
 //
@@ -32,14 +35,14 @@
 // revision from before the run, as a new revision.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DropdownMenu, SegmentedControl, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
-import { FloatingComposerDock, type DeckSlide, type DeckSpec } from '@connorhoehn/ui-components/doc-editor';
-import {
-  RichChatComposer,
-  type ComposedMessage,
-  type ComposerMode,
-  type ComposerStatus,
-  type ComposerReference,
+import { SegmentedControl, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import type { DeckSlide, DeckSpec } from '@connorhoehn/ui-components/doc-editor';
+import type {
+  ComposedMessage,
+  ComposerMode,
+  ComposerStatus,
+  ComposerReference,
+  ContextComposerProps,
 } from '@connorhoehn/ui-components/social/rich-composer';
 import {
   EDITOR_SUBMIT_LABELS,
@@ -61,7 +64,7 @@ export type DeckComposerReference =
   | { kind: 'element'; slideId: string; target: DeckReviseTarget }
   | { kind: 'new-slide'; afterSlideId?: string };
 
-export interface PresentationComposerDockProps {
+export interface UsePresentationComposerOptions {
   documentId: string;
   idToken: string | null;
   /** The deck's name, for the reference chip. */
@@ -108,8 +111,17 @@ export interface PresentationComposerDockProps {
   apiBaseUrl?: string;
   /** One-tap instructions shown beside the scope toggle in Agent mode. */
   suggestions?: readonly string[];
-  className?: string;
 }
+
+/** The `ContextComposer` props this hook owns. */
+export type PresentationComposerProps = Pick<ContextComposerProps,
+  | 'onSend' | 'mode' | 'onModeChange' | 'modes' | 'disabledModes' | 'modeUnavailableReasons' | 'modeHints'
+  | 'modePlaceholders' | 'submitLabel' | 'references' | 'onRemoveReference' | 'contextChip' | 'onShellCommand'
+  | 'moreActions' | 'moreActionsLabel' | 'modeRowEnd' | 'suggestions' | 'onSuggestion' | 'status' | 'strip'
+  | 'working' | 'allowAttachments' | 'label'
+>;
+
+const PRESENTATION_MODES: readonly ComposerMode[] = ['chat', 'agent', 'terminal'];
 
 /** One-tap instructions beside the scope toggle — the old agent box's chips, kept. */
 export const DECK_DOCK_SUGGESTIONS = ['Make the title shorter', 'Tighten the bullets', 'Add speaker notes'] as const;
@@ -196,7 +208,7 @@ export function taskSignature(task: DocumentTask | null): string {
 
 type Notice = { tone: 'success' | 'info' | 'warning' | 'error'; text: string; undo?: boolean };
 
-export function PresentationComposerDock({
+export function usePresentationComposer({
   documentId,
   idToken,
   deckTitle,
@@ -216,8 +228,7 @@ export function PresentationComposerDock({
   onNavigate,
   apiBaseUrl = PLATFORM_API_URL,
   suggestions = DECK_DOCK_SUGGESTIONS,
-  className,
-}: PresentationComposerDockProps) {
+}: UsePresentationComposerOptions): PresentationComposerProps {
   const slideNumberOf = useCallback(
     (id: string) => {
       const index = spec?.slides.findIndex((slide) => slide.id === id) ?? -1;
@@ -481,7 +492,7 @@ export function PresentationComposerDock({
   } : null;
   // The scope rides the composer's mode row; suggestions show only for an
   // empty, focused input (or in its `?` menu when narrower) — see
-  // RichChatComposer `density="compact"`, `modeRowEnd`, `suggestions`.
+  // ContextComposer `modeRowEnd` and `suggestions` (both off the idle row).
   const scopeControl = mode === 'agent' ? (
     <SegmentedControl
       size="sm"
@@ -499,61 +510,40 @@ export function PresentationComposerDock({
   ) : undefined;
   const offeredSuggestions = mode === 'agent' && !agent.busy ? suggestions : [];
 
-  return (
-    <FloatingComposerDock
-      label="Presentation composer"
-      strip={strip}
-      className={className}
-      data-testid="presentation-composer-dock"
-      composer={(
-        <RichChatComposer
-          onSend={onSend}
-          density="compact"
-          status={status}
-          {...(scopeControl ? { modeRowEnd: scopeControl } : {})}
-          suggestions={offeredSuggestions}
-          onSuggestion={(suggestion) => { void runAgent(suggestion); }}
-          mode={mode}
-          working={agent.busy}
-          onModeChange={setMode}
-          // The docked card (ui-components 2.377.0): `Agent ▾` as one menu,
-          // the slide chip and scope at the row's end, the plain themed
-          // surface — the console sky only while a run is in progress.
-          modeControl="menu"
-          // The strip is the mockup's set (ui-components 2.382.0): B, I,
-          // link, bulleted list, `/ commands`; the rest under `?`.
-          toolbar="compact"
-          backdropTone={agent.busy ? 'auto' : 'none'}
-          modeShortcuts
-          modeTriggers
-          disabledModes={availability.disabledModes}
-          modeUnavailableReasons={availability.modeUnavailableReasons}
-          modeHints={modeHints}
-          modePlaceholders={{
-            chat: 'Message this presentation’s conversation…',
-            agent: agentPlaceholder(effectiveReference, spec),
-            terminal: '$ a line for the running agent loop',
-          }}
-          submitLabel={EDITOR_SUBMIT_LABELS}
-          references={references}
-          onRemoveReference={removeReference}
-          {...(instructableRunId ? { onShellCommand } : {})}
-          submitLead={(
-            <DropdownMenu
-              trigger={<span className="text-xs font-medium">Deck actions ▾</span>}
-              triggerLabel="Deck actions"
-              triggerTestId="presentation-composer-actions"
-              align="end"
-              sections={actionSections}
-              data-testid="presentation-composer-actions-menu"
-            />
-          )}
-          allowAttachments={false}
-          data-testid="presentation-composer"
-        />
-      )}
-    />
-  );
+  return {
+    onSend,
+    mode,
+    onModeChange: setMode,
+    modes: PRESENTATION_MODES,
+    disabledModes: availability.disabledModes,
+    modeUnavailableReasons: availability.modeUnavailableReasons,
+    modeHints,
+    // All three, always: a placeholder the context derives from the title
+    // would change with a rename and rebuild the editor.
+    modePlaceholders: {
+      chat: 'Message this presentation’s conversation…',
+      agent: agentPlaceholder(effectiveReference, spec),
+      terminal: '$ a line for the running agent loop',
+    },
+    submitLabel: EDITOR_SUBMIT_LABELS,
+    // The deck's chip says what the agent is pointed at ("Deck · Slide 2");
+    // the context's own chip (the deck's name) would say less.
+    references,
+    onRemoveReference: removeReference,
+    contextChip: false,
+    ...(instructableRunId ? { onShellCommand } : {}),
+    // Under `Agent ⌄`, where the page composer keeps its page actions.
+    moreActions: actionSections,
+    moreActionsLabel: 'Deck actions',
+    ...(scopeControl ? { modeRowEnd: scopeControl } : {}),
+    suggestions: offeredSuggestions,
+    onSuggestion: (suggestion: string) => { void runAgent(suggestion); },
+    status,
+    strip,
+    working: agent.busy,
+    allowAttachments: false,
+    label: 'Presentation composer',
+  };
 }
 
-export default PresentationComposerDock;
+export default usePresentationComposer;

@@ -3,7 +3,13 @@
 // light/dark × 1280x720/1640x960: idle row, focus expands, typing stays, blur folds,
 // Reply expands (DM), context chip + Workflow + Make a deck + Terminal gating (page),
 // Agent crossfades to the console. Screenshots to docs/design/composer/verify/.
-// Usage: DOC=<page id> node scripts/dev/composer-live-check.mjs
+// Also the three composers moved onto ContextComposer after the first pass:
+// All documents (/documents), a presentation (/documents/<DECK>?type=presentation)
+// and /pipelines — idle 42 px row, focus expands with the surface's own controls,
+// blur folds, Agent console.
+// Usage: DOC=<page id> DECK=<presentation id> node scripts/dev/composer-live-check.mjs
+//        ONLY=alldocs,deck,pipelines (optional) runs just those surfaces
+//        (dm, doc, alldocs, deck, pipelines); DECK is needed only for `deck`.
 // The in-call half is e2e/tests/calls/composer-under-shelf.spec.ts.
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -11,8 +17,10 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { chromium } = createRequire(path.join(repo, 'frontend', 'package.json'))('playwright');
 const OUT = path.join(repo, 'docs', 'design', 'composer', 'verify') + '/';
-const DOC = process.env.DOC;
-if (!DOC) throw new Error('DOC=<page id> required');
+const DOC = process.env.DOC, DECK = process.env.DECK;
+const ONLY = new Set((process.env.ONLY ?? 'dm,doc,alldocs,deck,pipelines').split(',').map(x => x.trim()));
+if (ONLY.has('doc') && !DOC) throw new Error('DOC=<page id> required (or ONLY without doc)');
+if (ONLY.has('deck') && !DECK) throw new Error('DECK=<presentation id> required (or ONLY without deck)');
 const VPS = [[1280,720],[1640,960]], THEMES = ['light','dark'];
 const b = await chromium.launch();
 const results = [];
@@ -32,10 +40,41 @@ const st = (p, id) => p.evaluate(id => { const e = document.querySelector(`[data
   return { collapsed: e?.getAttribute('data-collapsed'), mode: e?.getAttribute('data-mode'), h: Math.round(e?.getBoundingClientRect().height ?? -1),
     consoleTone: c ? [...c.attributes].filter(a => a.name.startsWith('data-')).map(a => a.name + '=' + a.value).join(' ') : null,
     bg: c ? getComputedStyle(c).backgroundColor : null }; }, id);
+// One of the later three: idle row, focus (+ the surface's own controls), blur, Agent console.
+async function surface(name, theme, vp, url, id, controls, menuItems = []) {
+  const tag = `${theme}-${vp[0]}x${vp[1]}`;
+  const p = await page(theme, vp);
+  await p.goto(url);
+  await p.waitForSelector(`[data-testid="${id}-input"]`, { timeout: 30000 }); await p.waitForTimeout(2500);
+  let s = await st(p, id); rec(`${name} ${tag} idle collapsed 42px`, s.collapsed === 'true' && s.h === 42, JSON.stringify(s)); await shot(p, `[data-testid="${id}"]`, `${name}-idle-${tag}`);
+  await p.click(`[data-testid="${id}-input"]`); await p.waitForTimeout(600);
+  s = await st(p, id);
+  const found = {}; for (const c of controls) found[c] = await p.locator(`[data-testid="${c}"]`).count();
+  rec(`${name} ${tag} focus expands + ${controls.join(' ')}`, s.collapsed === 'false' && controls.every(c => found[c] > 0), JSON.stringify({ ...s, found }));
+  rec(`${name} ${tag} agent console`, s.mode === 'agent' && /data-active=true/.test(s.consoleTone ?? ''), JSON.stringify(s)); await shot(p, `[data-testid="${id}"]`, `${name}-focus-${tag}`);
+  if (menuItems.length) {
+    await p.click(`[data-testid="${id}-mode-menu"]`); await p.waitForTimeout(400);
+    const items = {}; for (const m of menuItems) items[m] = await p.locator(`[data-testid="${m}"]`).count();
+    rec(`${name} ${tag} Agent ⌄ holds ${menuItems.join(' ')}`, menuItems.every(m => items[m] > 0), JSON.stringify(items));
+    if (theme === 'light' && vp[0] === 1280) await p.screenshot({ path: OUT + `${name}-modemenu-${tag}.png` });
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+  }
+  await p.keyboard.type('hello'); await p.waitForTimeout(300); s = await st(p, id); rec(`${name} ${tag} typing stays expanded`, s.collapsed === 'false');
+  for (let i = 0; i < 5; i++) await p.keyboard.press('Backspace');
+  await p.locator(`[data-testid="${id}-input"]`).evaluate(e => e.blur()); await p.waitForTimeout(700);
+  s = await st(p, id); rec(`${name} ${tag} blur empty collapses`, s.collapsed === 'true' && s.h === 42, JSON.stringify(s));
+  await p.close();
+}
+
 for (const theme of THEMES) for (const vp of VPS) {
   const tag = `${theme}-${vp[0]}x${vp[1]}`;
+  if (ONLY.has('alldocs')) await surface('alldocs', theme, vp, 'http://localhost:15174/documents?as=alice', 'alldocs-composer', ['alldocs-composer-references-action', 'alldocs-composer-dock-workflow']);
+  if (ONLY.has('deck')) await surface('deck', theme, vp, `http://localhost:15174/documents/${DECK}?type=presentation&as=alice`, 'presentation-composer', ['presentation-composer-scope'], ['deck-action-create-slide', 'deck-action-whole-deck']);
+  if (ONLY.has('pipelines')) await surface('pipelines', theme, vp, 'http://localhost:15174/pipelines?as=alice', 'pipelines-composer', ['pipelines-send-option', 'pipelines-composer-insert']);
+  let p;
+  if (ONLY.has('dm')) {
   // DM
-  let p = await page(theme, vp);
+  p = await page(theme, vp);
   await p.goto('http://localhost:15174/social/chat/dm/dev-hank?as=alice');
   await p.waitForSelector('[data-testid="rich-chat-surface-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
   let s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-idle-${tag}`);
@@ -56,6 +95,8 @@ for (const theme of THEMES) for (const vp of VPS) {
   await p.getByRole('menuitemradio', { name: /Agent/ }).or(p.getByRole('menuitem', { name: /Agent/ })).first().click(); await p.waitForTimeout(900);
   s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} agent console`, s.mode === 'agent', JSON.stringify(s) + ' chat-bg=' + before); await shot(p, '[data-testid="composer"]', `dm-agent-${tag}`);
   await p.close();
+  }
+  if (ONLY.has('doc')) {
   // Document
   p = await page(theme, vp);
   await p.goto(`http://localhost:15174/documents/${DOC}?type=page&as=alice`);
@@ -77,6 +118,7 @@ for (const theme of THEMES) for (const vp of VPS) {
   await p.getByRole('menuitemradio', { name: /^Agent/ }).or(p.getByRole('menuitem', { name: /^Agent/ })).first().click(); await p.waitForTimeout(900);
   s = await st(p, 'page-composer'); rec(`doc ${tag} agent console`, s.mode === 'agent', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-agent-${tag}`);
   await p.close();
+  }
 }
 await b.close();
 const fails = results.filter(r => !r.ok).length; console.log(fails, 'failures'); process.exit(fails ? 1 : 0);

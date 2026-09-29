@@ -1,18 +1,19 @@
-// PresentationComposerDock: what the floating composer on a deck sends where.
+// usePresentationComposer: what the composer on a deck sends where.
 //
-// The composer itself (⌥1/2/3, the `>` and `/run` triggers, the compact
-// switch) is the library's and tested there; this pins the host's half —
-// which modes are on and why, what the reference chip says, and which agent
-// call each kind of reference makes.
+// The composer itself (ContextComposer: ⌥1/2/3, the `>` and `/run` triggers,
+// the idle row) is the library's and tested there; this pins the host's half,
+// spread onto a stubbed ContextComposer — which modes are on and why, what
+// the reference chip says, and which agent call each kind of reference makes.
+// The real composite is in usePresentationComposer.contextComposer.test.
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import type { DeckSpec } from '@connorhoehn/ui-components/doc-editor';
-import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { ContextComposer, type ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
 import {
-  PresentationComposerDock,
+  usePresentationComposer,
+  type UsePresentationComposerOptions,
   agentInstruction,
   agentPlaceholder,
   referenceLabel,
@@ -20,21 +21,25 @@ import {
   slideTargets,
   taskSignature,
   validReference,
-} from '../PresentationComposerDock';
+} from '../usePresentationComposer';
 import type { UseDeckAgentResult } from '../useDeckAgent';
 import type { UseDocumentTaskResult } from '../useDocumentTask';
 import { CHAT_UNAVAILABLE_REASON, TERMINAL_UNAVAILABLE_REASON } from '../../../chat/composerModes';
 import { EditorShellBindingContext, type EditorShellBinding } from '../editorShellBinding';
 
-type ComposerProps = ComponentProps<typeof RichChatComposer>;
+type ComposerProps = ContextComposerProps;
 const h = vi.hoisted(() => ({ props: null as ComposerProps | null }));
-vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
-  // Renders the slots the dock fills: status line (with its action), the
-  // mode-row end (scope) and the suggestions, as the real composer would.
-  RichChatComposer: (p: ComposerProps) => {
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async () => {
+  const { DropdownMenu } = await import('@connorhoehn/ui-components');
+  return {
+  // Renders the slots the hook fills: the strip, status line (with its
+  // action), the mode-row end (scope), the suggestions and the deck actions
+  // (under `Agent ⌄` in the real composite), as the real composer would.
+  ContextComposer: (p: ComposerProps) => {
     h.props = p;
     return (
       <div data-testid={p['data-testid']}>
+        {p.strip}
         {p.status && (
           <div data-testid={p.status['data-testid']}>
             {p.status.text}
@@ -43,11 +48,24 @@ vi.mock('@connorhoehn/ui-components/social/rich-composer', () => ({
         )}
         {p.modeRowEnd}
         {p.suggestions?.map((suggestion) => <button key={suggestion} type="button" onClick={() => p.onSuggestion?.(suggestion)}>{suggestion}</button>)}
-        {p.submitLead}
+        {p.moreActions && <DropdownMenu trigger={<span>{p.moreActionsLabel}</span>} triggerLabel={p.moreActionsLabel ?? 'Actions'} triggerTestId={`${p.composerTestId}-mode-menu`} sections={[...p.moreActions]} />}
       </div>
     );
   },
-}));
+  };
+});
+
+/** As PresentationEditorPage mounts it (its `PresentationComposer`). */
+function PresentationComposerHarness(options: UsePresentationComposerOptions) {
+  return (
+    <ContextComposer
+      context={{ kind: 'document', id: options.documentId, title: options.deckTitle }}
+      {...usePresentationComposer(options)}
+      data-testid="presentation-composer-dock"
+      composerTestId="presentation-composer"
+    />
+  );
+}
 
 const SOURCE = { documentId: 'plan', title: 'Plan' };
 const SPEC: DeckSpec = {
@@ -83,10 +101,10 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function renderDock(props: Partial<ComponentProps<typeof PresentationComposerDock>> = {}) {
+function renderDock(props: Partial<UsePresentationComposerOptions> = {}) {
   const agent = props.agent ?? agentResult();
   const view = render(
-    <PresentationComposerDock
+    <PresentationComposerHarness
       documentId="doc-deck"
       idToken="token"
       deckTitle="audit-deck-2355"
@@ -104,9 +122,9 @@ function renderDock(props: Partial<ComponentProps<typeof PresentationComposerDoc
 const send = (text: string) => act(async () => { await h.props!.onSend({ html: '', text, mentions: [], files: [], privacy: 'visible', mode: h.props!.mode }); });
 
 describe('modes', () => {
-  it('is compact with shortcuts and triggers; without a conversation Chat is off and Agent is the mode', () => {
+  it('a document context without its own chip; without a conversation Chat is off and Agent is the mode', () => {
     renderDock();
-    expect(h.props).toMatchObject({ modeControl: 'menu', modeShortcuts: true, modeTriggers: true, mode: 'agent', submitLabel: { chat: 'Send', agent: 'Run agent', terminal: 'Run' } });
+    expect(h.props).toMatchObject({ context: { kind: 'document', id: 'doc-deck' }, contextChip: false, modes: ['chat', 'agent', 'terminal'], mode: 'agent', submitLabel: { chat: 'Send', agent: 'Run agent', terminal: 'Run' }, moreActionsLabel: 'Deck actions' });
     expect(h.props!.disabledModes).toEqual(['chat', 'terminal']);
     expect(h.props!.modeUnavailableReasons).toEqual({ chat: CHAT_UNAVAILABLE_REASON, terminal: TERMINAL_UNAVAILABLE_REASON });
     expect(h.props!.onShellCommand).toBeUndefined();
@@ -134,7 +152,7 @@ describe('modes', () => {
   it('falls back to Agent when the loop under a terminal prompt stops', () => {
     const { rerender, agent } = renderDock({ documentTask: taskState({ instructableRunId: 'loop-1' }) });
     act(() => { h.props!.onModeChange!('terminal'); });
-    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} />);
+    rerender(<PresentationComposerHarness generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} />);
     expect(h.props!.mode).toBe('agent');
   });
 });
@@ -143,10 +161,10 @@ describe('a generated slide on the stage', () => {
   it('drops the reference to the whole deck while the Sources slide is on the stage, and re-attaches when a slide of the deck\'s own returns', () => {
     const { rerender, agent } = renderDock();
     expect(h.props!.references).toEqual([{ id: 'deck-reference', label: 'audit-deck-2355 · Slide 2' }]);
-    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} stageGenerated documentTask={taskState()} generateSources={[]} />);
+    rerender(<PresentationComposerHarness documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} stageGenerated documentTask={taskState()} generateSources={[]} />);
     expect(h.props!.references).toEqual([]);
     expect((h.props!.modePlaceholders as { agent: string }).agent).toContain('across the whole deck');
-    rerender(<PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} generateSources={[]} />);
+    rerender(<PresentationComposerHarness documentId="doc-deck" idToken="token" deckTitle="audit-deck-2355" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState()} generateSources={[]} />);
     expect(h.props!.references).toEqual([{ id: 'deck-reference', label: 'audit-deck-2355 · Slide 2' }]);
   });
 });
@@ -227,7 +245,7 @@ describe('scope toggle and suggestions, pinned inside the dock', () => {
 describe('Deck actions', () => {
   it('offers one-part targets for the stage’s slide, and a picked bullet sends an element revise', async () => {
     const { agent } = renderDock();
-    fireEvent.click(screen.getByTestId('presentation-composer-actions'));
+    fireEvent.click(screen.getByTestId('presentation-composer-mode-menu'));
     fireEvent.click(await screen.findByTestId('deck-action-revise-part'));
     fireEvent.click(await screen.findByTestId('deck-action-target-bullets-1'));
     expect(h.props!.references![0]!.label).toBe('audit-deck-2355 · Slide 2 · Bullet 2');
@@ -237,7 +255,7 @@ describe('Deck actions', () => {
 
   it('“Add a slide after slide 2” sends a create-slide request', async () => {
     const { agent } = renderDock();
-    fireEvent.click(screen.getByTestId('presentation-composer-actions'));
+    fireEvent.click(screen.getByTestId('presentation-composer-mode-menu'));
     fireEvent.click(await screen.findByTestId('deck-action-create-slide'));
     expect(h.props!.references![0]!.label).toBe('audit-deck-2355 · New slide after Slide 2');
     await send('A slide about risks');
@@ -247,7 +265,7 @@ describe('Deck actions', () => {
 
   it('drafts a complete deck from a grounded file', async () => {
     const { agent } = renderDock({ generateSources: [{ from: { recordingId: 'rec-1' }, title: 'Planning sync' }] });
-    fireEvent.click(screen.getByTestId('presentation-composer-actions'));
+    fireEvent.click(screen.getByTestId('presentation-composer-mode-menu'));
     await act(async () => { fireEvent.click(await screen.findByTestId('deck-action-generate-0')); });
     expect(agent.generateDeck).toHaveBeenCalledWith({ from: { recordingId: 'rec-1' }, title: 'Planning sync' });
     expect(screen.getByTestId('presentation-composer-notice').textContent).toContain('Done it.');
@@ -278,7 +296,7 @@ describe('the task strip', () => {
     function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname + l.search}</output>; }
     render(
       <MemoryRouter initialEntries={['/documents/doc-deck?as=frank']}>
-        <PresentationComposerDock documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agentResult()} documentTask={taskState({ task })} generateSources={[]} />
+        <PresentationComposerHarness documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agentResult()} documentTask={taskState({ task })} generateSources={[]} />
         <Where />
       </MemoryRouter>,
     );
@@ -290,9 +308,9 @@ describe('the task strip', () => {
     const onTaskChange = vi.fn();
     const task = { id: 'r', source: 'deck-request' as const, title: 'Adding a slide', status: 'queued' as const, slideIds: [], mine: true };
     const { rerender, agent } = renderDock({ onTaskChange, documentTask: taskState({ task }) });
-    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task } })} />);
+    rerender(<PresentationComposerHarness generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task } })} />);
     expect(onTaskChange).toHaveBeenCalledTimes(1);
-    rerender(<PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task, phase: 'Reading sources' } })} />);
+    rerender(<PresentationComposerHarness generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" onTaskChange={onTaskChange} documentTask={taskState({ task: { ...task, phase: 'Reading sources' } })} />);
     expect(onTaskChange).toHaveBeenCalledTimes(2);
   });
 });
@@ -304,7 +322,7 @@ describe('reporting to the workbench', () => {
     const agent = agentResult();
     const view = (n: number) => (
       <EditorShellBindingContext.Provider value={{ reportTask: (t: unknown) => reportTask(n, t) } as unknown as EditorShellBinding}>
-        <PresentationComposerDock generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState({ task: { ...task } })} />
+        <PresentationComposerHarness generateSources={[]} documentId="doc-deck" idToken="token" deckTitle="d" spec={SPEC} agent={agent} selectedSlideId="decisions" documentTask={taskState({ task: { ...task } })} />
       </EditorShellBindingContext.Provider>
     );
     const { rerender, unmount } = render(view(1));

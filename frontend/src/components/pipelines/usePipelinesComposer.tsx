@@ -1,9 +1,15 @@
-// frontend/src/components/pipelines/PipelinesComposerDock.tsx
+// frontend/src/components/pipelines/usePipelinesComposer.tsx
 //
-// The pipelines page's docked agent composer — the card at the foot of the
-// list (`docs/design/pipelines-page/PLAN.md` §2.4, WS-E): the library's
-// `FloatingComposerDock` pinned as the page's last row, holding a
-// `RichChatComposer` in `modeControl="menu"` with the mode fixed to Agent.
+// The pipelines page's composer, bound to the `/agent` planner. The look is
+// ui-components' `ContextComposer` (the one composer every page uses: a
+// 42 px idle row that expands to the `Agent ⌄` card on focus); this hook is
+// the app half — it returns the props to spread onto it:
+//
+//   <ContextComposer context={PIPELINES_COMPOSER_CONTEXT} {...usePipelinesComposer(…)} />
+//
+// The context is an `initiative` (an agent surface with no thread of its
+// own); the chip is not the context's but the planner's reference — the
+// current row, or "All pipelines".
 //
 // ## Modes
 //
@@ -19,33 +25,33 @@
 // ## What a send does
 //
 // The primary button reads what the selected send option will do — "Create
-// draft" or "Create and run" (the library's send button draws the arrow) — and the option is picked from the
-// "Draft only ▾" select beside it (`submitLead`; the library's own
-// `sendOptions` caret cannot show which option is current, and §4 risk 10
-// says the planner never fires on Enter without a chosen option). `/agent`
-// is the same send with its prefix stripped; `/template <name>` opens the
-// templates modal and `/blank` the new-pipeline modal — neither reaches the
-// planner. "+" in the toolbar offers the same two.
+// draft" or "Create and run" — and the option is picked from the "Draft only
+// ⌄" select beside it (`submitLead`; the library's own `sendOptions` caret
+// cannot show which option is current, and §4 risk 10 says the planner never
+// fires on Enter without a chosen option). `/agent` is the same send with its
+// prefix stripped; `/template <name>` opens the templates modal and `/blank`
+// the new-pipeline modal — neither reaches the planner. "+" in the toolbar
+// offers the same two.
 //
 // ## The status line is the task's phase, never a percentage
 //
-// While the planner works, a `TaskStrip` above the card says "Planning… 8 s".
-// The result is the composer's own status line: "Draft created · 4 steps —
-// Open", "Run started — View run", or the server's reason verbatim (409
-// still planning, 422 unreadable instruction). A run's later phases come
+// While the planner works, a `TaskStrip` joined to the card says "Planning…
+// 8 s". The result is the composer's own status line: "Draft created · 4
+// steps — Open", "Run started — View run", or the server's reason verbatim
+// (409 still planning, 422 unreadable instruction). A run's later phases come
 // from `useAgentRunStatus` (the `pipeline:run:<runId>` frames), like the page
-// editor's dock.
+// editor's composer.
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { DropdownMenu, TaskStrip, type AgentTaskStatus, type DropdownMenuSection } from '@connorhoehn/ui-components';
-import { FloatingComposerDock } from '@connorhoehn/ui-components/doc-editor';
 import {
-  RichChatComposer,
   type ComposedMessage,
   type ComposerArgumentItem,
   type ComposerCommand,
+  type ComposerContext,
   type ComposerMode,
   type ComposerStatus,
+  type ContextComposerProps,
 } from '@connorhoehn/ui-components/social/rich-composer';
 import { taskStatusOfRun } from '../../chat/documentComposer';
 import { useAgentRunStatus } from '../../hooks/useAgentRunStatus';
@@ -158,7 +164,12 @@ export function draftTaskStatus(
   };
 }
 
-export interface PipelinesComposerDockProps {
+/** What the pipelines composer is attached to: an agent surface with no thread. */
+export const PIPELINES_COMPOSER_CONTEXT: ComposerContext = { kind: 'initiative', id: 'pipelines', title: 'Pipelines' };
+
+export const PIPELINES_MODES: readonly ComposerMode[] = ['chat', 'agent', 'terminal'];
+
+export interface UsePipelinesComposerOptions {
   idToken: string | null;
   /** The row that is current, when one is — the reference chip and the planner's context. Absent: "All pipelines". */
   currentPipeline?: { id: string; name: string } | null;
@@ -174,8 +185,14 @@ export interface PipelinesComposerDockProps {
   onStartBlank?: () => void;
   /** Stubbable for tests. */
   generate?: GenerateFn;
-  className?: string;
 }
+
+/** The `ContextComposer` props this hook owns. */
+export type PipelinesComposerProps = Pick<ContextComposerProps,
+  | 'onSend' | 'mode' | 'onModeChange' | 'modes' | 'disabledModes' | 'modeUnavailableReasons' | 'modePlaceholders'
+  | 'submitLabel' | 'submitLead' | 'commands' | 'onCommand' | 'toolbarExtras' | 'references' | 'contextChip'
+  | 'allowAttachments' | 'status' | 'strip' | 'working' | 'label' | 'inputLabel'
+>;
 
 /** Seconds since `startedAt`, ticking once a second while `running`. */
 function useElapsedSeconds(startedAt: number | null, running: boolean): number {
@@ -190,7 +207,7 @@ function useElapsedSeconds(startedAt: number | null, running: boolean): number {
   return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-export function PipelinesComposerDock({
+export function usePipelinesComposer({
   idToken,
   currentPipeline,
   onOpenPipeline,
@@ -199,8 +216,7 @@ export function PipelinesComposerDock({
   onOpenTemplates,
   onStartBlank,
   generate,
-  className,
-}: PipelinesComposerDockProps) {
+}: UsePipelinesComposerOptions): PipelinesComposerProps {
   const [action, setAction] = useState<PipelineDraftAction>('draft');
   const [notice, setNotice] = useState<ComposerStatus | null>(null);
   const [stripHiddenFor, setStripHiddenFor] = useState<string | null>(null);
@@ -348,63 +364,56 @@ export function PipelinesComposerDock({
       : { id: 'all-pipelines', label: 'All pipelines', icon: '📄', title: 'Planning a new pipeline' },
   ], [currentPipeline]);
 
-  return (
-    <FloatingComposerDock
-      label="Pipelines composer"
-      strip={strip}
-      {...(className ? { className } : {})}
-      data-testid="pipelines-composer-dock"
-      composer={(
-        <RichChatComposer
-          onSend={onSend}
-          mode="agent"
-          onModeChange={() => { /* Agent is the only mode that works here; the menu shows why the others are off. */ }}
-          working={busy}
-          modeControl="menu"
-          backdropTone="none"
-          references={references}
-          modeShortcuts
-          disabledModes={[...PIPELINES_DISABLED_MODES]}
-          modeUnavailableReasons={PIPELINES_MODE_REASONS}
-          modePlaceholders={{
-            chat: PIPELINES_CHAT_UNAVAILABLE,
-            agent: PIPELINES_PLACEHOLDER,
-            terminal: PIPELINES_TERMINAL_UNAVAILABLE,
-          }}
-          allowAttachments={false}
-          commands={commands}
-          onCommand={onCommand}
-          {...(insertSections.length > 0 ? {
-            toolbarExtras: (
-              <DropdownMenu
-                trigger={<span aria-hidden="true">+</span>}
-                triggerLabel="New pipeline"
-                triggerTitle="Template or blank"
-                triggerTestId="pipelines-composer-insert"
-                align="start"
-                sections={insertSections}
-              />
-            ),
-          } : {})}
-          toolbar="compact"
-          submitLabel={{ agent: PIPELINE_SUBMIT_LABELS[action], chat: PIPELINE_SUBMIT_LABELS[action], terminal: PIPELINE_SUBMIT_LABELS[action] }}
-          submitLead={(
-            <DropdownMenu
-              trigger={<span className="text-sm">{selected.label} ▾</span>}
-              triggerLabel={`Send option: ${selected.label}`}
-              triggerTestId="pipelines-send-option"
-              align="end"
-              sections={sendOptionSections}
-            />
-          )}
-          status={status}
-          data-testid="pipelines-composer"
-          // The editor is a named textbox since ui-components 2.403.1.
-          inputLabel="Describe a pipeline"
-        />
-      )}
+  const toolbarExtras = insertSections.length > 0 ? (
+    <DropdownMenu
+      trigger={<span aria-hidden="true">+</span>}
+      triggerLabel="New pipeline"
+      triggerTitle="Template or blank"
+      triggerTestId="pipelines-composer-insert"
+      align="start"
+      sections={insertSections}
     />
-  );
+  ) : undefined;
+
+  return {
+    onSend,
+    mode: 'agent',
+    // Agent is the only mode that works here; the menu shows why the others are off.
+    onModeChange: noModeChange,
+    modes: PIPELINES_MODES,
+    disabledModes: PIPELINES_DISABLED_MODES,
+    modeUnavailableReasons: PIPELINES_MODE_REASONS,
+    modePlaceholders: {
+      chat: PIPELINES_CHAT_UNAVAILABLE,
+      agent: PIPELINES_PLACEHOLDER,
+      terminal: PIPELINES_TERMINAL_UNAVAILABLE,
+    },
+    submitLabel: { agent: PIPELINE_SUBMIT_LABELS[action], chat: PIPELINE_SUBMIT_LABELS[action], terminal: PIPELINE_SUBMIT_LABELS[action] },
+    submitLead: (
+      <DropdownMenu
+        trigger={<span className="text-sm">{selected.label} ▾</span>}
+        triggerLabel={`Send option: ${selected.label}`}
+        triggerTestId="pipelines-send-option"
+        align="end"
+        sections={sendOptionSections}
+      />
+    ),
+    commands,
+    onCommand,
+    ...(toolbarExtras ? { toolbarExtras } : {}),
+    // The planner's reference is the chip, not the context's.
+    references,
+    contextChip: false,
+    allowAttachments: false,
+    status,
+    strip,
+    working: busy,
+    label: 'Pipelines composer',
+    // The editor is a named textbox since ui-components 2.403.1.
+    inputLabel: 'Describe a pipeline',
+  };
 }
 
-export default PipelinesComposerDock;
+const noModeChange = () => {};
+
+export default usePipelinesComposer;

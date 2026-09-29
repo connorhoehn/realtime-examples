@@ -80,7 +80,7 @@ const PanelsView = lazy(() => import('../components/PanelsView'));
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
 const DocumentListPage = lazy(() => import('../components/doc-editor/DocumentListPage'));
-const AllDocumentsComposerDock = lazy(() => import('../components/doc-editor/AllDocumentsComposerDock'));
+const AllDocumentsComposer = lazy(() => import('../components/doc-editor/useAllDocumentsComposer'));
 const InboxPage = lazy(() => import('../components/inbox/InboxPage'));
 // De-forked 2026-09-07: the app carried its own copy of this page only
 // because ui-components/doc-types was not a build entry and had no import
@@ -1056,7 +1056,7 @@ function DocumentListRoute(props: {
       searchRefreshKey={searchRefreshKey}
     />
     </Stack>
-    <AllDocumentsComposerDock
+    <AllDocumentsComposer
       className="shrink-0 bg-surface pt-2 [--dock-inset:1.25rem]"
       idToken={props.idToken}
       searchDocuments={searchPromptDocuments}

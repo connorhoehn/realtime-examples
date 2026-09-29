@@ -71,7 +71,8 @@ import { useDeckAgent } from './useDeckAgent';
 import { DeckPresenceSource, EMPTY_DECK_PRESENCE, type DeckPresence } from './useDeckPresence';
 import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';
 import { FollowModeBar, type OlderRevisions } from '@connorhoehn/ui-components/doc-editor';
-import { PresentationComposerDock } from './PresentationComposerDock';
+import { ContextComposer } from '@connorhoehn/ui-components/social/rich-composer';
+import { usePresentationComposer, type UsePresentationComposerOptions } from './usePresentationComposer';
 import { useEditorShellBinding, type EditorShellBinding } from './editorShellBinding';
 import { blankDeckSpec } from './useCreatePresentation';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
@@ -205,6 +206,24 @@ export function presentingRevisions(
       }),
     ],
   }];
+}
+
+/**
+ * The deck's composer: ui-components' ContextComposer (a `document` context)
+ * with the deck agent's app wiring (usePresentationComposer) — the page
+ * composer's idle row, card and Send. Its own component so the composer's
+ * state lives as long as the editor's footer shows it.
+ */
+function PresentationComposer(options: UsePresentationComposerOptions) {
+  const composer = usePresentationComposer(options);
+  return (
+    <ContextComposer
+      context={{ kind: 'document', id: options.documentId, title: options.deckTitle }}
+      {...composer}
+      data-testid="presentation-composer-dock"
+      composerTestId="presentation-composer"
+    />
+  );
 }
 
 export function PresentationEditorPage({
@@ -540,11 +559,10 @@ export function PresentationEditorPage({
       selectSlideRequest={selectSlideRequest}
       onSelectedSlideChange={(slideId) => setSelectedSlideId(slideId)}
       footer={(ctx) => (
-        <PresentationComposerDock
+        <PresentationComposer
           documentId={documentId}
           idToken={idToken}
           deckTitle={title || spec.title}
-          {...(deckHeadingSubtitle(title, spec.title) ? { subtitle: deckHeadingSubtitle(title, spec.title) } : {})}
           spec={spec}
           agent={agent}
           {...(ctx.selectedSlide ? { selectedSlideId: ctx.selectedSlide.id } : {})}

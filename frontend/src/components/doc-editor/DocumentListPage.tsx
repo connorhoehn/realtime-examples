@@ -19,7 +19,7 @@
 // - Owner, versions, history, share, rename, move and delete live in the row's
 //   ⋯ menu — no table columns.
 // - The hint line and the composer under the list are the route's
-//   (`AllDocumentsComposerDock`, lane L3).
+//   (`AllDocumentsComposer` — ContextComposer + `useAllDocumentsComposer`, lane L3).
 //
 // ## Where a failed share appears
 //
