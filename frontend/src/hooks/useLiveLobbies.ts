@@ -51,16 +51,64 @@ export type LiveChannels = ReadonlySet<string> & { readonly ready?: boolean };
 
 const EMPTY: LiveChannels = new Set();
 
-export function useLiveLobbies(idToken: string | null): LiveChannels {
+/** A gateway frame, as far as this hook reads one. */
+interface CallFrame { type?: string; action?: string; data?: { lobbyName?: unknown } }
+type OnGatewayMessage = (handler: (msg: CallFrame) => void) => () => void;
+
+/**
+ * How long a call the gateway said ended stays off the list while
+ * platform-api still reports it. Long enough to outlast the server's cache
+ * and a `/end` that could not reach the SFU (platform-api then leaves the
+ * record for its sweep to settle), short enough that a new call started in
+ * the same conversation is not hidden for long if no frame announces it.
+ */
+const ENDED_HOLD_MS = 60_000;
+
+export function useLiveLobbies(idToken: string | null, onMessage?: OnGatewayMessage): LiveChannels {
   const [channels, setChannels] = useState<LiveChannels>(EMPTY);
   // A new Set on every poll would give `items` a new identity every 20s even
   // when nothing changed, re-rendering the whole conversation list for no
   // reason. Compare contents and keep the old one.
   const currentRef = useRef<LiveChannels>(EMPTY);
+  // The server's own answer, before the gateway's `ended` frames are applied.
+  const serverRef = useRef<LiveChannels>(EMPTY);
+  // Channels whose call the gateway said ended, and when (A15). The poll is
+  // 20 s and the server caches 5 s, so without this a hung-up call kept its
+  // Live badge for up to half a minute — and for as long as platform-api
+  // could not end the session, when the SFU was down during the hang-up.
+  const endedRef = useRef<Map<string, number>>(new Map());
+  const publish = useRef<() => void>(() => {});
+  publish.current = () => {
+    const now = Date.now();
+    const server = serverRef.current;
+    for (const [channel, at] of endedRef.current) {
+      // Held until the server stops reporting it, or the hold runs out.
+      if (!server.has(channel) || now - at > ENDED_HOLD_MS) endedRef.current.delete(channel);
+    }
+    const next = new Set<string>();
+    for (const c of server) if (!endedRef.current.has(c)) next.add(c);
+    const prev = currentRef.current;
+    if (prev.ready === server.ready && prev.size === next.size && [...next].every((c) => prev.has(c))) return;
+    const answered: LiveChannels = Object.assign(next, server.ready ? { ready: true as const } : {});
+    currentRef.current = answered;
+    setChannels(answered);
+  };
+
+  useEffect(() => {
+    if (!onMessage) return undefined;
+    return onMessage((msg) => {
+      if (msg?.type !== 'call' || msg.action !== 'ended') return;
+      const channel = channelForLobby(typeof msg.data?.lobbyName === 'string' ? msg.data.lobbyName : null);
+      if (!channel) return;
+      endedRef.current.set(channel, Date.now());
+      publish.current();
+    });
+  }, [onMessage]);
 
   useEffect(() => {
     if (!idToken) {
       currentRef.current = EMPTY;
+      serverRef.current = EMPTY;
       setChannels(EMPTY);
       return;
     }
@@ -79,11 +127,8 @@ export function useLiveLobbies(idToken: string | null): LiveChannels {
           const channel = channelForLobby(lobby.lobbyName ?? null);
           if (channel) next.add(channel);
         }
-        const prev = currentRef.current;
-        if (prev.ready && prev.size === next.size && [...next].every((c) => prev.has(c))) return;
-        const answered: LiveChannels = Object.assign(next, { ready: true as const });
-        currentRef.current = answered;
-        setChannels(answered);
+        serverRef.current = Object.assign(next, { ready: true as const });
+        publish.current();
       } catch {
         // Offline, or the service is down. The previous answer stands rather
         // than every badge blinking off — a stale badge for one poll is a

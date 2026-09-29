@@ -41,6 +41,10 @@ export function ResumeCallController({
     targetDisplayNames?: string[],
     audioOnly?: boolean,
     isJoiner?: boolean,
+    mode?: 'dm' | 'room',
+    participantId?: string | null,
+    recordingEnabled?: boolean,
+    joinCallId?: string,
   ) => void;
   hangoutOpen: boolean;
   /** Presence-backed userId → displayName lookup. Null/undefined result
@@ -100,7 +104,27 @@ export function ResumeCallController({
         // Reuse the existing IncomingCallToast Join path — same shape
         // openHangout(lobbyName, [], [], false, isJoiner=true) so we
         // land in the SAME SFU channel as the surviving peer.
-        openHangout(activeCall.lobbyName, [], [], false, true);
+        // Rejoin THE call, not a new one (A16). The gateway holds the call
+        // in its rejoin grace since this tab's socket dropped, and only an
+        // `invite` or `accepted` for its callId registers the new socket
+        // and cancels the grace; the session also speaks for that callId.
+        // Before, the resumed session minted a fresh callId and sent
+        // neither, so 30 s later the grace expired, the gateway ended the
+        // call and patched the card to "Call ended" while both people were
+        // still talking.
+        const others = Array.from(new Set([activeCall.callerId, ...activeCall.participantUserIds]))
+          .filter((uid) => !!uid && uid !== userId);
+        try {
+          sendMessage({
+            service: 'call',
+            action: 'accepted',
+            callId: activeCall.callId,
+            callerId: userId,
+            targetUserIds: others,
+            lobbyName: activeCall.lobbyName,
+          });
+        } catch { /* fire-and-forget: the grace then ends the call as before */ }
+        openHangout(activeCall.lobbyName, [], [], false, true, undefined, undefined, undefined, activeCall.callId);
         // Session-only hide. NOT the durable dismiss(): rejoining must
         // leave the server-side resume index intact so a refresh
         // mid-call can offer resume again.

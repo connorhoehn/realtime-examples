@@ -736,7 +736,10 @@ function MessagesPageBody() {
   // Everything already on the air when this client arrived. See the hook: the
   // signal below only reports what starts while you are connected, so without
   // this a broadcast in progress is badged nowhere.
-  const liveOnArrival = useLiveLobbies(identity.idToken);
+  // The gateway's `ended` frames take a hung-up call off the list at once,
+  // instead of at the next poll — or never, while platform-api could not end
+  // the session because the SFU was down (A15).
+  const liveOnArrival = useLiveLobbies(identity.idToken, gateway.onMessage as never);
 
   const liveChannels = useMemo(() => {
     const out = new Set<string>(liveOnArrival);

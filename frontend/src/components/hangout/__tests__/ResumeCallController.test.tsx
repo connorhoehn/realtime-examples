@@ -104,3 +104,39 @@ describe('ResumeCallController — identity hygiene', () => {
         expect(props.callerName).toBe('Carol Chen & Bob Johnson');
     });
 });
+
+describe('ResumeCallController — Reconnect rejoins the same call (A16)', () => {
+    it('re-registers with `accepted` for the call id and opens the session speaking for it', () => {
+        mockActiveCall = {
+            callId: 'call-orig-1',
+            lobbyName: 'dm:dev-carol:dev-hank',
+            callerId: 'dev-hank',
+            callerName: 'Hank Anderson',
+            participantUserIds: ['dev-hank', 'dev-carol'],
+            participantNames: ['Hank Anderson', 'Carol Johnson'],
+        } as unknown as ResumableCall;
+        const sendMessage = vi.fn();
+        const openHangout = vi.fn();
+        dialogProps.length = 0;
+        render(
+            <ResumeCallController
+                idToken="tok"
+                userId="dev-carol"
+                onMessage={() => () => { /* */ }}
+                sendMessage={sendMessage}
+                openHangout={openHangout}
+                hangoutOpen={false}
+            />,
+        );
+        dialogProps[dialogProps.length - 1].onReconnect();
+        expect(sendMessage).toHaveBeenCalledWith({
+            service: 'call',
+            action: 'accepted',
+            callId: 'call-orig-1',
+            callerId: 'dev-carol',
+            targetUserIds: ['dev-hank'],
+            lobbyName: 'dm:dev-carol:dev-hank',
+        });
+        expect(openHangout).toHaveBeenCalledWith('dm:dev-carol:dev-hank', [], [], false, true, undefined, undefined, undefined, 'call-orig-1');
+    });
+});
