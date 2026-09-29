@@ -889,7 +889,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       />
       {trashOpen && (
         <TreeView
-          size="md"
+          size="rail"
           nodes={trashNodes}
           selectedId={documentId ?? null}
           onSelect={openDocument}
@@ -974,7 +974,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
 
   const documentsTree = (nodes: TreeNode[], opts: { expanded: string[]; onToggle: (id: string, open: boolean) => void; testId: string; drag?: 'types' | 'folders' }) => (
     <TreeView
-      size="md"
+      size="rail"
       nodes={nodes}
       selectedId={documentId ?? (opts.testId === 'explorer-folders' ? linkedFolderNode ?? null : null)}
       onSelect={openDocument}
@@ -1043,7 +1043,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ) : (
         <>
           <Stack gap="none" className="px-3.5 pb-2">
-            <ConversationShelf compact plain size="md" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
+            <ConversationShelf compact plain size="rail" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
           </Stack>
           {folderBody}
         </>
@@ -1318,7 +1318,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
         railFooter={groupBy === 'status' ? undefined :
           <Stack gap="xs">
             <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
-            <ConversationShelf compact size="md" items={[
+            <ConversationShelf compact size="rail" items={[
               { id: VIEW_TYPES, label: 'Templates', icon: <FolderIcon /> },
               { id: VIEW_DATA_TYPES, label: 'Data types', icon: <FolderIcon /> },
             ]} activeId={activeView} onSelect={openView} data-testid="explorer-manage" />
