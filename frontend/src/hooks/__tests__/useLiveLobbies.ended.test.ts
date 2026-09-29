@@ -35,4 +35,15 @@ describe('useLiveLobbies — gateway ended frames', () => {
     act(() => gw.emit({ type: 'call', action: 'invite', data: { lobbyName: 'dm:a:b' } }));
     expect(result.current.size).toBe(0);
   });
+
+  it('drops the channel when the call this browser was on ends (the gateway does not echo your own ended)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ lobbies: [{ lobbyName: 'dm:a:b' }] }) });
+    vi.stubGlobal('fetch', fetchMock);
+    let own = { lobbyName: 'dm:a:b' as string | null, live: true };
+    const { result, rerender } = renderHook(() => useLiveLobbies('tok', undefined, own));
+    await waitFor(() => expect(result.current.size).toBe(1));
+    own = { lobbyName: 'dm:a:b', live: false };
+    rerender();
+    expect(result.current.size).toBe(0);
+  });
 });

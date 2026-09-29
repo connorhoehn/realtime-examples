@@ -739,7 +739,11 @@ function MessagesPageBody() {
   // The gateway's `ended` frames take a hung-up call off the list at once,
   // instead of at the next poll — or never, while platform-api could not end
   // the session because the SFU was down (A15).
-  const liveOnArrival = useLiveLobbies(identity.idToken, gateway.onMessage as never);
+  const ownCallForLive = useMemo(() => ({
+    lobbyName: activeSession?.session?.lobbyName ?? null,
+    live: activeSession?.session?.phase === 'active' || activeSession?.session?.phase === 'connecting',
+  }), [activeSession?.session?.lobbyName, activeSession?.session?.phase]);
+  const liveOnArrival = useLiveLobbies(identity.idToken, gateway.onMessage as never, ownCallForLive);
 
   const liveChannels = useMemo(() => {
     const out = new Set<string>(liveOnArrival);

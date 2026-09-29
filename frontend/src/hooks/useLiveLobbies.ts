@@ -64,7 +64,17 @@ type OnGatewayMessage = (handler: (msg: CallFrame) => void) => () => void;
  */
 const ENDED_HOLD_MS = 60_000;
 
-export function useLiveLobbies(idToken: string | null, onMessage?: OnGatewayMessage): LiveChannels {
+export function useLiveLobbies(
+  idToken: string | null,
+  onMessage?: OnGatewayMessage,
+  /**
+   * The call this browser is on. Its end takes the lobby off the list the
+   * same way a gateway `ended` does — the gateway does not echo your own
+   * `ended` back to the socket that sent it, so leaving a call you were in
+   * is only visible here.
+   */
+  ownCall?: { lobbyName: string | null; live: boolean },
+): LiveChannels {
   const [channels, setChannels] = useState<LiveChannels>(EMPTY);
   // A new Set on every poll would give `items` a new identity every 20s even
   // when nothing changed, re-rendering the whole conversation list for no
@@ -93,6 +103,18 @@ export function useLiveLobbies(idToken: string | null, onMessage?: OnGatewayMess
     currentRef.current = answered;
     setChannels(answered);
   };
+
+  const ownLobby = ownCall?.live ? ownCall.lobbyName : null;
+  const prevOwnLobbyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevOwnLobbyRef.current;
+    prevOwnLobbyRef.current = ownLobby;
+    if (!prev || prev === ownLobby) return;
+    const channel = channelForLobby(prev);
+    if (!channel) return;
+    endedRef.current.set(channel, Date.now());
+    publish.current();
+  }, [ownLobby]);
 
   useEffect(() => {
     if (!onMessage) return undefined;
