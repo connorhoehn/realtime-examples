@@ -1,0 +1,396 @@
+{
+ "lvsClientOnDisk": "0.4.5",
+ "lvsReactOnDisk": "0.6.3",
+ "servedLvsClientHasFix": true,
+ "variance": {
+  "hankSeesCarol": {
+   "var": 254,
+   "mean": 121
+  },
+  "carolSeesHank": {
+   "var": 602,
+   "mean": 56
+  }
+ },
+ "series20s": [
+  {
+   "t": 14,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 5187,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 4401,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 4,
+     "bytes": 4205,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 5,
+     "bytes": 4927,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 2029,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 41176,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 46130,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 24,
+     "bytes": 44486,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 25,
+     "bytes": 39628,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 4045,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 72147,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 61458,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 45,
+     "bytes": 59174,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 46,
+     "bytes": 69535,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 6059,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 94381,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 75961,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 65,
+     "bytes": 73005,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 66,
+     "bytes": 90933,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 8075,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 119221,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 92406,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 85,
+     "bytes": 88810,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 86,
+     "bytes": 114937,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 10092,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 144125,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 107269,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 105,
+     "bytes": 103033,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 106,
+     "bytes": 139005,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 12107,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 168271,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 122695,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 125,
+     "bytes": 117819,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 126,
+     "bytes": 162347,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 14122,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 190982,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 138713,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 145,
+     "bytes": 133165,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 146,
+     "bytes": 185168,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 16138,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 216448,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 155851,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 165,
+     "bytes": 149663,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 167,
+     "bytes": 208852,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 18154,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 239924,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 171694,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 186,
+     "bytes": 164866,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 187,
+     "bytes": 231524,
+     "w": 640
+    }
+   ]
+  },
+  {
+   "t": 20168,
+   "sfuVideoConsumers": [
+    {
+     "producerOwner": "0f6f9264",
+     "bytes": 261608,
+     "paused": false,
+     "producerPaused": false
+    },
+    {
+     "producerOwner": "60b02cbe",
+     "bytes": 187127,
+     "paused": false,
+     "producerPaused": false
+    }
+   ],
+   "hankInbound": [
+    {
+     "framesDecoded": 206,
+     "bytes": 179659,
+     "w": 640
+    }
+   ],
+   "carolInbound": [
+    {
+     "framesDecoded": 207,
+     "bytes": 252372,
+     "w": 640
+    }
+   ]
+  }
+ ],
+ "stalledSteps": 0,
+ "toggles": [
+  {
+   "cycle": 0,
+   "offMs": 131,
+   "onMs": 488,
+   "hankTilesWhileOff": 1,
+   "hankTilesOn": 1
+  },
+  {
+   "cycle": 1,
+   "offMs": 136,
+   "onMs": 491,
+   "hankTilesWhileOff": 1,
+   "hankTilesOn": 1
+  },
+  {
+   "cycle": 2,
+   "offMs": 143,
+   "onMs": 492,
+   "hankTilesWhileOff": 1,
+   "hankTilesOn": 1
+  },
+  {
+   "cycle": 3,
+   "offMs": 140,
+   "onMs": 489,
+   "hankTilesWhileOff": 1,
+   "hankTilesOn": 1
+  },
+  {
+   "cycle": 4,
+   "offMs": 133,
+   "onMs": 491,
+   "hankTilesWhileOff": 1,
+   "hankTilesOn": 1
+  }
+ ]
+}

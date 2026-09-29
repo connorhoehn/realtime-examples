@@ -15,6 +15,8 @@ export {
   type ChannelProducer,
   type ChannelConsumer,
   type RecordingHandle,
+  type SfuStats,
+  type ChannelMedia,
 } from './sfuVerifier';
 
 export {

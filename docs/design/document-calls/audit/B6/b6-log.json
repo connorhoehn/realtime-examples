@@ -1,0 +1,1130 @@
+{
+ "tilesBefore": [
+  "call-tile-42847d7c-4e6b-544a-94d1-3d01173c8527",
+  "call-tile-4bc06102-46c6-5e8c-8017-3720ba946e0a",
+  "call-tile-dev-e2e-carol-43xoiq-mulwsaga"
+ ],
+ "pcsFailed": 2,
+ "recoveredMs": 1542,
+ "seen": {
+  "dockReconnecting": 10,
+  "tileVeil": 10
+ },
+ "chromeAfter": "shelf",
+ "tilesAfter": [
+  "call-tile-42847d7c-4e6b-544a-94d1-3d01173c8527",
+  "call-tile-4bc06102-46c6-5e8c-8017-3720ba946e0a",
+  "call-tile-dev-e2e-carol-43xoiq-mulwsaga"
+ ],
+ "remoteVideoAfter": [
+  [
+   640,
+   4
+  ],
+  [
+   640,
+   4
+  ],
+  [
+   640,
+   4
+  ]
+ ],
+ "snaps": [
+  {
+   "label": "before",
+   "t": "2026-09-28T23:59:02.967Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 3,
+    "producers": 6,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 9,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 6,
+    "consumers": 12
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "16c4fa22-6cda-460a-837a-126db9be6e08",
+      "kind": "audio",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "5613199b-5211-4846-a73c-11ed1e473ac9",
+      "kind": "video",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "031de078-d7dc-44ce-a2fe-a8eb06b1a848",
+      "kind": "audio",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "1cbf49c9-9ee1-443d-a212-23296fed0f77",
+      "kind": "video",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "ace8387e-9c43-469e-b871-6d01883692a7",
+      "kind": "audio",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "94649982-e2e6-44f6-a2fc-935bcecd5074",
+      "kind": "video",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     }
+    ],
+    "producerCount": 6,
+    "transports": [
+     {
+      "id": "c0a4bfca",
+      "direction": "producer",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "dtls": "connected"
+     },
+     {
+      "id": "75a84db2",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "1dcc431c",
+      "direction": "producer",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "dtls": "connected"
+     },
+     {
+      "id": "29c90153",
+      "direction": "consumer",
+      "participantId": "whep-1790639937742",
+      "dtls": "connected"
+     },
+     {
+      "id": "d29a0b75",
+      "direction": "producer",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "dtls": "connected"
+     },
+     {
+      "id": "d771b66e",
+      "direction": "consumer",
+      "participantId": "whep-1790639937837",
+      "dtls": "connected"
+     },
+     {
+      "id": "191de40c",
+      "direction": "consumer",
+      "participantId": "whep-1790639937895",
+      "dtls": "connected"
+     },
+     {
+      "id": "b2ef97a4",
+      "direction": "consumer",
+      "participantId": "whep-1790639937917",
+      "dtls": "connected"
+     },
+     {
+      "id": "c36c28fd",
+      "direction": "consumer",
+      "participantId": "whep-1790639937974",
+      "dtls": "connected"
+     },
+     {
+      "id": "f2d72eda",
+      "direction": "consumer",
+      "participantId": "whep-1790639937975",
+      "dtls": "connected"
+     },
+     {
+      "id": "92cc81d4",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "14660987",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 6,
+    "consumerTransportOwners": [
+     {
+      "transport": "29c90153",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "d771b66e",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "191de40c",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "b2ef97a4",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "c36c28fd",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "f2d72eda",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 12,
+    "consumersPerProducer": {
+     "94649982": 2,
+     "16c4fa22": 2,
+     "5613199b": 2,
+     "031de078": 2,
+     "1cbf49c9": 2,
+     "ace8387e": 2
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "daf5530c",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 28185
+     },
+     {
+      "id": "329b2324",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 92861
+     },
+     {
+      "id": "e98fa2d6",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27432
+     },
+     {
+      "id": "551e9511",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 75315
+     },
+     {
+      "id": "774053ce",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27563
+     },
+     {
+      "id": "04ff27a6",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 73110
+     },
+     {
+      "id": "fde3ea15",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27276
+     },
+     {
+      "id": "0e6c9705",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 73110
+     },
+     {
+      "id": "ba737f87",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 26995
+     },
+     {
+      "id": "d49ad8df",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 58009
+     },
+     {
+      "id": "c02b5818",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 26995
+     },
+     {
+      "id": "5a0c1bc4",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 58009
+     }
+    ],
+    "consumerIds": [
+     "04ff27a6-4b14-41db-b670-6c43878e5c67",
+     "0e6c9705-5fd4-4ccb-844b-bb2bbcc4ca16",
+     "329b2324-a8aa-48f6-afa9-7b07a75b7fc8",
+     "551e9511-46bf-41ce-8c17-1e4af2a3946a",
+     "5a0c1bc4-67de-4ce0-aa16-0d2563f57ad0",
+     "774053ce-2a7b-4cbf-a7ac-797a513f4d05",
+     "ba737f87-9a05-45e4-94d9-0a3c7ca36fa8",
+     "c02b5818-7197-4fa5-8e69-3b26cec7e19a",
+     "d49ad8df-fd1d-41bd-9c5a-ba6273c3cba1",
+     "daf5530c-441f-4b1a-af8c-9fccd086d4f6",
+     "e98fa2d6-2e67-4328-9f20-742af6dcd287",
+     "fde3ea15-2706-4470-b4b4-ef5e4864cd4d"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 18"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.005198960207958368"
+    ]
+   }
+  },
+  {
+   "label": "during",
+   "t": "2026-09-28T23:59:02.997Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 3,
+    "producers": 6,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 9,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 6,
+    "consumers": 12
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "16c4fa22-6cda-460a-837a-126db9be6e08",
+      "kind": "audio",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "5613199b-5211-4846-a73c-11ed1e473ac9",
+      "kind": "video",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "031de078-d7dc-44ce-a2fe-a8eb06b1a848",
+      "kind": "audio",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "1cbf49c9-9ee1-443d-a212-23296fed0f77",
+      "kind": "video",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "ace8387e-9c43-469e-b871-6d01883692a7",
+      "kind": "audio",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "94649982-e2e6-44f6-a2fc-935bcecd5074",
+      "kind": "video",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     }
+    ],
+    "producerCount": 6,
+    "transports": [
+     {
+      "id": "c0a4bfca",
+      "direction": "producer",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "dtls": "connected"
+     },
+     {
+      "id": "75a84db2",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "1dcc431c",
+      "direction": "producer",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "dtls": "connected"
+     },
+     {
+      "id": "29c90153",
+      "direction": "consumer",
+      "participantId": "whep-1790639937742",
+      "dtls": "connected"
+     },
+     {
+      "id": "d29a0b75",
+      "direction": "producer",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "dtls": "connected"
+     },
+     {
+      "id": "d771b66e",
+      "direction": "consumer",
+      "participantId": "whep-1790639937837",
+      "dtls": "connected"
+     },
+     {
+      "id": "191de40c",
+      "direction": "consumer",
+      "participantId": "whep-1790639937895",
+      "dtls": "connected"
+     },
+     {
+      "id": "b2ef97a4",
+      "direction": "consumer",
+      "participantId": "whep-1790639937917",
+      "dtls": "connected"
+     },
+     {
+      "id": "c36c28fd",
+      "direction": "consumer",
+      "participantId": "whep-1790639937974",
+      "dtls": "connected"
+     },
+     {
+      "id": "f2d72eda",
+      "direction": "consumer",
+      "participantId": "whep-1790639937975",
+      "dtls": "connected"
+     },
+     {
+      "id": "92cc81d4",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "14660987",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 6,
+    "consumerTransportOwners": [
+     {
+      "transport": "29c90153",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "d771b66e",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "191de40c",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "b2ef97a4",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "c36c28fd",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "f2d72eda",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 12,
+    "consumersPerProducer": {
+     "94649982": 2,
+     "16c4fa22": 2,
+     "5613199b": 2,
+     "031de078": 2,
+     "1cbf49c9": 2,
+     "ace8387e": 2
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "daf5530c",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 28294
+     },
+     {
+      "id": "329b2324",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 93747
+     },
+     {
+      "id": "e98fa2d6",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27541
+     },
+     {
+      "id": "551e9511",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 76201
+     },
+     {
+      "id": "774053ce",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27672
+     },
+     {
+      "id": "04ff27a6",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 73110
+     },
+     {
+      "id": "fde3ea15",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27385
+     },
+     {
+      "id": "0e6c9705",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 73110
+     },
+     {
+      "id": "ba737f87",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27104
+     },
+     {
+      "id": "d49ad8df",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 58548
+     },
+     {
+      "id": "c02b5818",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27104
+     },
+     {
+      "id": "5a0c1bc4",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 58548
+     }
+    ],
+    "consumerIds": [
+     "04ff27a6-4b14-41db-b670-6c43878e5c67",
+     "0e6c9705-5fd4-4ccb-844b-bb2bbcc4ca16",
+     "329b2324-a8aa-48f6-afa9-7b07a75b7fc8",
+     "551e9511-46bf-41ce-8c17-1e4af2a3946a",
+     "5a0c1bc4-67de-4ce0-aa16-0d2563f57ad0",
+     "774053ce-2a7b-4cbf-a7ac-797a513f4d05",
+     "ba737f87-9a05-45e4-94d9-0a3c7ca36fa8",
+     "c02b5818-7197-4fa5-8e69-3b26cec7e19a",
+     "d49ad8df-fd1d-41bd-9c5a-ba6273c3cba1",
+     "daf5530c-441f-4b1a-af8c-9fccd086d4f6",
+     "e98fa2d6-2e67-4328-9f20-742af6dcd287",
+     "fde3ea15-2706-4470-b4b4-ef5e4864cd4d"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 18"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.005198960207958368"
+    ]
+   }
+  },
+  {
+   "label": "after+6s",
+   "t": "2026-09-28T23:59:10.552Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 3,
+    "producers": 6,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 9,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 6,
+    "consumers": 12
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "16c4fa22-6cda-460a-837a-126db9be6e08",
+      "kind": "audio",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "5613199b-5211-4846-a73c-11ed1e473ac9",
+      "kind": "video",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "031de078-d7dc-44ce-a2fe-a8eb06b1a848",
+      "kind": "audio",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "1cbf49c9-9ee1-443d-a212-23296fed0f77",
+      "kind": "video",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "ace8387e-9c43-469e-b871-6d01883692a7",
+      "kind": "audio",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     },
+     {
+      "id": "94649982-e2e6-44f6-a2fc-935bcecd5074",
+      "kind": "video",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "paused": false,
+      "consumers": 2
+     }
+    ],
+    "producerCount": 6,
+    "transports": [
+     {
+      "id": "c0a4bfca",
+      "direction": "producer",
+      "participantId": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "dtls": "connected"
+     },
+     {
+      "id": "75a84db2",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "1dcc431c",
+      "direction": "producer",
+      "participantId": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "dtls": "connected"
+     },
+     {
+      "id": "29c90153",
+      "direction": "consumer",
+      "participantId": "whep-1790639937742",
+      "dtls": "connected"
+     },
+     {
+      "id": "d29a0b75",
+      "direction": "producer",
+      "participantId": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "dtls": "connected"
+     },
+     {
+      "id": "d771b66e",
+      "direction": "consumer",
+      "participantId": "whep-1790639937837",
+      "dtls": "connected"
+     },
+     {
+      "id": "191de40c",
+      "direction": "consumer",
+      "participantId": "whep-1790639937895",
+      "dtls": "connected"
+     },
+     {
+      "id": "b2ef97a4",
+      "direction": "consumer",
+      "participantId": "whep-1790639937917",
+      "dtls": "connected"
+     },
+     {
+      "id": "c36c28fd",
+      "direction": "consumer",
+      "participantId": "whep-1790639937974",
+      "dtls": "connected"
+     },
+     {
+      "id": "f2d72eda",
+      "direction": "consumer",
+      "participantId": "whep-1790639937975",
+      "dtls": "connected"
+     },
+     {
+      "id": "92cc81d4",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "14660987",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 6,
+    "consumerTransportOwners": [
+     {
+      "transport": "29c90153",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "d771b66e",
+      "owners": [
+       "4bc06102-46c6-5e8c-8017-3720ba946e0a"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "191de40c",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "b2ef97a4",
+      "owners": [
+       "18eb96e2-5a05-5747-9961-44de9065a1c9"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "c36c28fd",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "f2d72eda",
+      "owners": [
+       "42847d7c-4e6b-544a-94d1-3d01173c8527"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 12,
+    "consumersPerProducer": {
+     "94649982": 2,
+     "16c4fa22": 2,
+     "5613199b": 2,
+     "031de078": 2,
+     "1cbf49c9": 2,
+     "ace8387e": 2
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "daf5530c",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 69496
+     },
+     {
+      "id": "329b2324",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "29c90153",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 194232
+     },
+     {
+      "id": "e98fa2d6",
+      "producerId": "16c4fa22",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "audio",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 68743
+     },
+     {
+      "id": "551e9511",
+      "producerId": "5613199b",
+      "producerOwner": "4bc06102-46c6-5e8c-8017-3720ba946e0a",
+      "kind": "video",
+      "transport": "d771b66e",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 176686
+     },
+     {
+      "id": "774053ce",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 68874
+     },
+     {
+      "id": "04ff27a6",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "191de40c",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 142777
+     },
+     {
+      "id": "fde3ea15",
+      "producerId": "031de078",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "audio",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 68587
+     },
+     {
+      "id": "0e6c9705",
+      "producerId": "1cbf49c9",
+      "producerOwner": "18eb96e2-5a05-5747-9961-44de9065a1c9",
+      "kind": "video",
+      "transport": "b2ef97a4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 142777
+     },
+     {
+      "id": "ba737f87",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 68306
+     },
+     {
+      "id": "d49ad8df",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "c36c28fd",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 117243
+     },
+     {
+      "id": "c02b5818",
+      "producerId": "ace8387e",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "audio",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 68306
+     },
+     {
+      "id": "5a0c1bc4",
+      "producerId": "94649982",
+      "producerOwner": "42847d7c-4e6b-544a-94d1-3d01173c8527",
+      "kind": "video",
+      "transport": "f2d72eda",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 117243
+     }
+    ],
+    "consumerIds": [
+     "04ff27a6-4b14-41db-b670-6c43878e5c67",
+     "0e6c9705-5fd4-4ccb-844b-bb2bbcc4ca16",
+     "329b2324-a8aa-48f6-afa9-7b07a75b7fc8",
+     "551e9511-46bf-41ce-8c17-1e4af2a3946a",
+     "5a0c1bc4-67de-4ce0-aa16-0d2563f57ad0",
+     "774053ce-2a7b-4cbf-a7ac-797a513f4d05",
+     "ba737f87-9a05-45e4-94d9-0a3c7ca36fa8",
+     "c02b5818-7197-4fa5-8e69-3b26cec7e19a",
+     "d49ad8df-fd1d-41bd-9c5a-ba6273c3cba1",
+     "daf5530c-441f-4b1a-af8c-9fccd086d4f6",
+     "e98fa2d6-2e67-4328-9f20-742af6dcd287",
+     "fde3ea15-2706-4470-b4b4-ef5e4864cd4d"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 18"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.013600000000000011"
+    ]
+   }
+  }
+ ]
+}

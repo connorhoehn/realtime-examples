@@ -1,0 +1,103 @@
+// Coordinator check for lvs-client 0.4.5 / lvs-react 0.6.3 (f33b1df): a fresh
+// 2-person DM call on the shelf — both directions render variance-positive
+// video, both directions' SFU consumer byte counters and in-page framesDecoded
+// advance for 20 s, and 5 rapid camera toggles never freeze or duplicate the
+// tile (the two-tab-camera-bidir / camera-toggle-no-flicker assertions, which
+// cannot reach a call through their removed "Start hangout" entry).
+import { test, expect, type Page } from '@playwright/test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { createUser, resetSharedLobby } from '../../fixtures/userContext';
+import { Hangout } from '../../page-objects';
+import { waitForRenderedFrame } from '../../verifiers/videoFrameVerifier';
+import { SHELF, sfu, remoteCount, leave, PC_COLLECTOR, rtpStats } from './sfuProbe';
+
+const OUT = process.env.AUDIT_OUT ?? '/tmp/bidir';
+const remoteVideo = (p: Page) => p.locator('[data-testid="call-dock-tiles"] [data-testid^="call-tile-"]:not([data-is-local="true"]) video').first();
+
+test('bidir regression', async ({ browser }) => {
+  test.setTimeout(240_000);
+  fs.mkdirSync(OUT, { recursive: true });
+  const log: Record<string, unknown> = {};
+  await resetSharedLobby();
+  const hank = await createUser(browser, { as: 'hank' });
+  const carol = await createUser(browser, { as: 'carol' });
+  for (const u of [hank, carol]) await u.context.addInitScript(PC_COLLECTOR);
+  log.lvsClientOnDisk = JSON.parse(fs.readFileSync('/Users/dev/Projects/live-video-streaming/packages/lvs-client/package.json', 'utf8')).version;
+  log.lvsReactOnDisk = JSON.parse(fs.readFileSync('/Users/dev/Projects/live-video-streaming/packages/lvs-react/package.json', 'utf8')).version;
+  try {
+    await carol.page.goto(`/social/chat/dm/${hank.userId}?as=${carol.asParam}`);
+    await hank.page.goto(`/social/chat/dm/${carol.userId}?as=${hank.asParam}`);
+    for (const u of [hank, carol]) await u.page.getByTestId('chat-panel-composer-slot').waitFor({ timeout: 20_000 });
+    log.servedLvsClientHasFix = await hank.page.evaluate(async () => {
+      const r = await fetch(Array.from(performance.getEntriesByType('resource')).map((e) => e.name).find((n) => n.includes('lvs-react.js')) ?? '');
+      return (await r.text()).includes('LVS_AUTH_REJECTED');
+    }).catch(() => null);
+    await hank.page.getByTestId('dm-thread-video-call').click();
+    await new Hangout(carol.page).acceptIncomingCall();
+    for (const u of [hank, carol]) await u.page.locator(SHELF).waitFor({ timeout: 15_000 });
+    for (const u of [hank, carol]) { const dl = Date.now() + 20_000; while (Date.now() < dl && (await remoteCount(u.page)) !== 1) await u.page.waitForTimeout(200); }
+    const hs = await waitForRenderedFrame(remoteVideo(hank.page), { timeoutMs: 20_000 });
+    const cs = await waitForRenderedFrame(remoteVideo(carol.page), { timeoutMs: 20_000 });
+    log.variance = { hankSeesCarol: { var: Math.round(hs.varianceLuma), mean: Math.round(hs.meanLuma) }, carolSeesHank: { var: Math.round(cs.varianceLuma), mean: Math.round(cs.meanLuma) } };
+    expect(hs.varianceLuma).toBeGreaterThan(100);
+    expect(cs.varianceLuma).toBeGreaterThan(100);
+
+    const lobby = `dm:${[hank.userId, carol.userId].sort().join(':')}`;
+    const arn = (await sfu.channelForLobby(lobby))!.arn;
+    const series: Array<Record<string, unknown>> = [];
+    const t0 = Date.now();
+    for (let i = 0; i <= 10; i++) {
+      const m = await sfu.channelMedia(arn);
+      const owner = new Map(m.producers.map((p) => [p.id, p.participantId]));
+      const inH = (await rtpStats(hank.page)).filter((s) => s.type === 'inbound-rtp');
+      const inC = (await rtpStats(carol.page)).filter((s) => s.type === 'inbound-rtp');
+      series.push({
+        t: Date.now() - t0,
+        sfuVideoConsumers: m.consumers.filter((c) => c.kind === 'video').map((c) => ({ producerOwner: owner.get(c.producerId)?.slice(0, 8), bytes: c.byteCount, paused: c.paused, producerPaused: c.producerPaused })),
+        hankInbound: inH.map((s) => ({ framesDecoded: s.framesDecoded, bytes: s.bytes, w: s.frameWidth })),
+        carolInbound: inC.map((s) => ({ framesDecoded: s.framesDecoded, bytes: s.bytes, w: s.frameWidth })),
+      });
+      if (i < 10) await hank.page.waitForTimeout(2000);
+    }
+    log.series20s = series;
+    // Every 2 s step, both SFU video consumers' byte counters and both pages' framesDecoded advance.
+    let stalls = 0;
+    for (let i = 1; i < series.length; i++) {
+      const a = series[i - 1] as any; const b = series[i] as any;
+      a.sfuVideoConsumers.forEach((c: any, k: number) => { if (!(b.sfuVideoConsumers[k]?.bytes > c.bytes)) stalls++; });
+      if (!(b.hankInbound[0]?.framesDecoded > a.hankInbound[0]?.framesDecoded)) stalls++;
+      if (!(b.carolInbound[0]?.framesDecoded > a.carolInbound[0]?.framesDecoded)) stalls++;
+    }
+    log.stalledSteps = stalls;
+    expect(stalls, 'a 2 s step where a direction did not advance').toBe(0);
+
+    // 5 rapid camera toggles on hank's shelf: carol's Hank tile goes to initials and back, never duplicated, never frozen.
+    const cycles: unknown[] = [];
+    const hankTiles = () => carol.page.locator('[data-testid="call-dock-tiles"] [data-testid^="call-tile-"]:not([data-is-local="true"])').filter({ hasText: 'Hank' });
+    const hankTileVideoLive = () => carol.page.evaluate(() => {
+      const t = Array.from(document.querySelectorAll('[data-testid="call-dock-tiles"] [data-testid^="call-tile-"]')).find((e) => (e as HTMLElement).innerText.includes('Hank') && e.getAttribute('data-is-local') !== 'true');
+      return t?.getAttribute('data-track-kind') ?? null;
+    });
+    for (let c = 0; c < 5; c++) {
+      const tOff = Date.now();
+      await hank.page.getByTestId('call-dock-camera').click();
+      await expect.poll(hankTileVideoLive, { timeout: 4000 }).toBe('avatar');
+      const offMs = Date.now() - tOff;
+      const nOff = await hankTiles().count();
+      const before = (await rtpStats(carol.page)).filter((s) => s.type === 'inbound-rtp')[0]?.framesDecoded as number;
+      const tOn = Date.now();
+      await hank.page.getByTestId('call-dock-camera').click();
+      await expect.poll(hankTileVideoLive, { timeout: 6000 }).toBe('camera');
+      await expect.poll(async () => (await rtpStats(carol.page)).filter((s) => s.type === 'inbound-rtp')[0]?.framesDecoded as number, { timeout: 6000 }).toBeGreaterThan(before + 3);
+      cycles.push({ cycle: c, offMs, onMs: Date.now() - tOn, hankTilesWhileOff: nOff, hankTilesOn: await hankTiles().count() });
+    }
+    log.toggles = cycles;
+    for (const c of cycles as any[]) { expect(c.hankTilesWhileOff).toBe(1); expect(c.hankTilesOn).toBe(1); }
+    await carol.page.screenshot({ path: path.join(OUT, 'bidir-carol-after-toggles.png') });
+  } finally {
+    fs.writeFileSync(path.join(OUT, 'bidir-log.json'), JSON.stringify(log, null, 1));
+    for (const u of [hank, carol]) await leave(u.page).catch(() => {});
+    for (const u of [hank, carol]) await u.dispose();
+  }
+});

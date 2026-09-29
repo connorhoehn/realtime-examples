@@ -1,0 +1,14 @@
+  ✓  1 [chromium] › tests/calls/ghost-session-eviction.spec.ts:37:7 › calls/ghost-session-eviction › force-closed bob tabs do not survive as ghost fan-out targets (9.8s)
+  ✘  2 [chromium] › tests/calls/leave-eviction.spec.ts:45:7 › calls/leave-eviction › a departed peer stops being rendered within seconds, not the SFU timeout (2.0m)
+  ✓  3 [chromium] › tests/calls/leave-eviction.spec.ts:129:7 › calls/leave-eviction › a silently-dead socket is detected by the liveness sweep and announced to peers (13.3s)
+  ✘  4 [chromium] › tests/hangout/no-ghost-tiles.spec.ts:31:7 › hangout/no-ghost-tiles › alice force-closes her tab; hank sees 2-in-call within 6s, no UUID tiles (1.5m)
+    [2m  - waiting for getByRole('button', { name: /start hangout/i })[22m
+    test-results/calls-leave-eviction-calls-32dd9-seconds-not-the-SFU-timeout-chromium/test-failed-2.png
+    test-results/calls-leave-eviction-calls-32dd9-seconds-not-the-SFU-timeout-chromium/test-failed-1.png
+    test-results/calls-leave-eviction-calls-32dd9-seconds-not-the-SFU-timeout-chromium/test-failed-3.png
+    [2m  - waiting for getByRole('button', { name: /start hangout/i })[22m
+    test-results/hangout-no-ghost-tiles-han-c9feb-all-within-6s-no-UUID-tiles-chromium/test-failed-2.png
+    test-results/hangout-no-ghost-tiles-han-c9feb-all-within-6s-no-UUID-tiles-chromium/test-failed-3.png
+    test-results/hangout-no-ghost-tiles-han-c9feb-all-within-6s-no-UUID-tiles-chromium/test-failed-1.png
+  2 failed
+  2 passed (3.9m)

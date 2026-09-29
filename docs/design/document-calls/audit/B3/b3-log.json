@@ -1,0 +1,987 @@
+{
+ "idleBefore": {
+  "webRtc": 0,
+  "server": 0,
+  "participants": 0,
+  "producers": 0,
+  "consumers": 0
+ },
+ "metricsBefore": [
+  "lvs_active_sessions{node_id=\"unknown\"} 0",
+  "lvs_worker_restart_total{node_id=\"unknown\"} 0"
+ ],
+ "healthDetailedBefore": {
+  "nodeId": "unknown",
+  "status": "healthy",
+  "timestamp": "2026-09-28T23:40:36.541Z",
+  "uptime": 464.468153916,
+  "cpu": 100,
+  "memory": 94.36,
+  "connections": 0,
+  "router": {
+   "id": "047159de-822b-41f1-a536-d03efba65c43",
+   "closed": false
+  },
+  "transports": {
+   "producers": 0,
+   "consumers": 0,
+   "transports": 0
+  },
+  "system": {
+   "platform": "darwin",
+   "version": "v25.9.0",
+   "pid": 24624,
+   "memoryUsage": {
+    "rss": 122994688,
+    "heapTotal": 64946176,
+    "heapUsed": 61279984,
+    "external": 3337238,
+    "arrayBuffers": 239876
+   }
+  }
+ },
+ "leave-from-shelf": {
+  "inCall": {
+   "webRtc": 4,
+   "server": 3,
+   "participants": 2,
+   "producers": 4,
+   "consumers": 4
+  },
+  "before": {
+   "label": "leave-from-shelf:in-call",
+   "t": "2026-09-28T23:40:46.368Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 2,
+    "producers": 4,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 4,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 4,
+    "consumers": 4
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "873988cf-12d3-40e6-8f5f-fc40b9249de7",
+      "kind": "audio",
+      "participantId": "d9270c86-b985-51bf-be7c-2c93180752b1",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "219bfd20-e5f9-4bda-b320-f1e75402cc43",
+      "kind": "video",
+      "participantId": "d9270c86-b985-51bf-be7c-2c93180752b1",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "ab096b82-9abc-46fb-830a-b7c728e09694",
+      "kind": "audio",
+      "participantId": "0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "c2a776b4-2551-4876-9c64-3e4dc5199eef",
+      "kind": "video",
+      "participantId": "0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+      "paused": false,
+      "consumers": 1
+     }
+    ],
+    "producerCount": 4,
+    "transports": [
+     {
+      "id": "fb7a054b",
+      "direction": "producer",
+      "participantId": "d9270c86-b985-51bf-be7c-2c93180752b1",
+      "dtls": "connected"
+     },
+     {
+      "id": "cb4ae84d",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "4eb37c9d",
+      "direction": "producer",
+      "participantId": "0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+      "dtls": "connected"
+     },
+     {
+      "id": "373d5f08",
+      "direction": "consumer",
+      "participantId": "whep-1790638841278",
+      "dtls": "connected"
+     },
+     {
+      "id": "7d10dc56",
+      "direction": "consumer",
+      "participantId": "whep-1790638841414",
+      "dtls": "connected"
+     },
+     {
+      "id": "22dc0f68",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "8d25cac1",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 2,
+    "consumerTransportOwners": [
+     {
+      "transport": "373d5f08",
+      "owners": [
+       "d9270c86-b985-51bf-be7c-2c93180752b1"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "7d10dc56",
+      "owners": [
+       "0c7bb94e-0d6a-5848-befb-c762f2131d1c"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 4,
+    "consumersPerProducer": {
+     "873988cf": 1,
+     "219bfd20": 1,
+     "ab096b82": 1,
+     "c2a776b4": 1
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "1863e53a",
+      "producerId": "873988cf",
+      "producerOwner": "d9270c86-b985-51bf-be7c-2c93180752b1",
+      "kind": "audio",
+      "transport": "373d5f08",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27508
+     },
+     {
+      "id": "f4559879",
+      "producerId": "219bfd20",
+      "producerOwner": "d9270c86-b985-51bf-be7c-2c93180752b1",
+      "kind": "video",
+      "transport": "373d5f08",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 87301
+     },
+     {
+      "id": "102c4404",
+      "producerId": "ab096b82",
+      "producerOwner": "0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+      "kind": "audio",
+      "transport": "7d10dc56",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 26885
+     },
+     {
+      "id": "bd27e38b",
+      "producerId": "c2a776b4",
+      "producerOwner": "0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+      "kind": "video",
+      "transport": "7d10dc56",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 70310
+     }
+    ],
+    "consumerIds": [
+     "102c4404-8937-400f-a08b-5db1b937d630",
+     "1863e53a-fa4e-439e-86e2-079fdf3d5a79",
+     "bd27e38b-eb6a-4fb2-8d81-49ee2c7eba6a",
+     "f4559879-49eb-4a23-930a-1b8cdf50c88c"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 8"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.004799040191961612"
+    ]
+   }
+  },
+  "carolGoneMs": 2,
+  "carolSeries": [
+   [
+    2,
+    {
+     "webRtc": 0,
+     "server": 1,
+     "participants": 0,
+     "producers": 0,
+     "consumers": 0
+    }
+   ]
+  ],
+  "afterCarol": {
+   "label": "leave-from-shelf:after-carol",
+   "t": "2026-09-28T23:40:47.589Z",
+   "rooms": {
+    "rooms": 0,
+    "participants": 0,
+    "producers": 0,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 0,
+    "serverTransports": 1,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1
+    },
+    "pipeTransports": 0,
+    "producers": 0,
+    "consumers": 0
+   },
+   "media": null,
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 8"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.004799040191961612"
+    ]
+   }
+  },
+  "allGoneMs": 3,
+  "allSeries": [
+   [
+    3,
+    {
+     "webRtc": 0,
+     "server": 0,
+     "participants": 0,
+     "producers": 0,
+     "consumers": 0
+    }
+   ]
+  ],
+  "after": {
+   "webRtc": 0,
+   "server": 0,
+   "participants": 0,
+   "producers": 0,
+   "consumers": 0
+  },
+  "sfuLog": [
+   "2026-09-28T23:40:41.060Z WebRTC transport created fb7a054b-ec0e-48f6-881b-e9b8f3fb0fb7 producer  d9270c86-b985-51bf-be7c-2c93180752b1",
+   "2026-09-28T23:40:41.278Z WebRTC transport created 4eb37c9d-aaff-4f22-a7c3-e9551c4eb9ec producer  0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+   "2026-09-28T23:40:41.280Z WebRTC transport created 373d5f08-22b7-4ac9-8eb8-7a3cb91e8845 consumer  whep-1790638841278",
+   "2026-09-28T23:40:41.416Z WebRTC transport created 7d10dc56-cabd-41f2-9195-5a24ea595b7d consumer  whep-1790638841414",
+   "2026-09-28T23:40:46.520Z participant left session (soft-end)    dev-e2e-carol-rm0gqz-mulw4sef",
+   "2026-09-28T23:40:46.550Z participant left    0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+   "2026-09-28T23:40:46.629Z participant left    d9270c86-b985-51bf-be7c-2c93180752b1"
+  ],
+  "actAt": "2026-09-28T23:40:46.372Z"
+ },
+ "popoutChrome": null,
+ "popout-then-leave": {
+  "inCall": {
+   "webRtc": 4,
+   "server": 3,
+   "participants": 2,
+   "producers": 4,
+   "consumers": 4
+  },
+  "before": {
+   "label": "popout-then-leave:in-call",
+   "t": "2026-09-28T23:41:00.828Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 2,
+    "producers": 4,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 4,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 4,
+    "consumers": 4
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "6d8de920-5411-4b28-acf6-8260e150674b",
+      "kind": "audio",
+      "participantId": "e8630074-f2e6-5101-a2cc-3e962c080f3d",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "d3f72090-b037-491d-818a-b6a001ead76f",
+      "kind": "video",
+      "participantId": "e8630074-f2e6-5101-a2cc-3e962c080f3d",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "bd9a33fd-b1bc-45a7-9173-f00ecf9830c8",
+      "kind": "audio",
+      "participantId": "9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "ab0645b2-c501-4a64-a9cb-682f5bb67cf0",
+      "kind": "video",
+      "participantId": "9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+      "paused": false,
+      "consumers": 1
+     }
+    ],
+    "producerCount": 4,
+    "transports": [
+     {
+      "id": "f26868ab",
+      "direction": "producer",
+      "participantId": "e8630074-f2e6-5101-a2cc-3e962c080f3d",
+      "dtls": "connected"
+     },
+     {
+      "id": "f97b3991",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "5e4bae61",
+      "direction": "producer",
+      "participantId": "9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+      "dtls": "connected"
+     },
+     {
+      "id": "44b8ebd4",
+      "direction": "consumer",
+      "participantId": "whep-1790638855745",
+      "dtls": "connected"
+     },
+     {
+      "id": "57603b4d",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "76383607",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "06f243e7",
+      "direction": "consumer",
+      "participantId": "whep-1790638855885",
+      "dtls": "connected"
+     }
+    ],
+    "consumerTransports": 2,
+    "consumerTransportOwners": [
+     {
+      "transport": "44b8ebd4",
+      "owners": [
+       "e8630074-f2e6-5101-a2cc-3e962c080f3d"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "06f243e7",
+      "owners": [
+       "9a4c7853-b219-52ad-b093-05b3dbbaf9b3"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 4,
+    "consumersPerProducer": {
+     "6d8de920": 1,
+     "d3f72090": 1,
+     "bd9a33fd": 1,
+     "ab0645b2": 1
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "34dce2f5",
+      "producerId": "6d8de920",
+      "producerOwner": "e8630074-f2e6-5101-a2cc-3e962c080f3d",
+      "kind": "audio",
+      "transport": "44b8ebd4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27540
+     },
+     {
+      "id": "ec402f0d",
+      "producerId": "d3f72090",
+      "producerOwner": "e8630074-f2e6-5101-a2cc-3e962c080f3d",
+      "kind": "video",
+      "transport": "44b8ebd4",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 85734
+     },
+     {
+      "id": "fdc260a2",
+      "producerId": "bd9a33fd",
+      "producerOwner": "9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+      "kind": "audio",
+      "transport": "06f243e7",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 26800
+     },
+     {
+      "id": "b9b7e3b6",
+      "producerId": "ab0645b2",
+      "producerOwner": "9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+      "kind": "video",
+      "transport": "06f243e7",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 72605
+     }
+    ],
+    "consumerIds": [
+     "34dce2f5-43b8-4b72-b222-eee58db458d8",
+     "b9b7e3b6-8822-4fe2-abc3-704997217a86",
+     "ec402f0d-ebcc-4da6-9f06-3a814237fd8a",
+     "fdc260a2-040b-48a8-bda6-1e7c2986a8e4"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 8"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.005998800239952014"
+    ]
+   }
+  },
+  "carolGoneMs": 252,
+  "carolSeries": [
+   [
+    1,
+    {
+     "webRtc": 2,
+     "server": 3,
+     "participants": 1,
+     "producers": 2,
+     "consumers": 2
+    }
+   ],
+   [
+    252,
+    {
+     "webRtc": 0,
+     "server": 3,
+     "participants": 0,
+     "producers": 0,
+     "consumers": 0
+    }
+   ]
+  ],
+  "afterCarol": {
+   "label": "popout-then-leave:after-carol",
+   "t": "2026-09-28T23:41:03.413Z",
+   "rooms": {
+    "rooms": 0,
+    "participants": 0,
+    "producers": 0,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 0,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 0,
+    "consumers": 0
+   },
+   "media": null,
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 8"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.010602120424084828"
+    ]
+   }
+  },
+  "allGoneMs": 4,
+  "allSeries": [
+   [
+    4,
+    {
+     "webRtc": 0,
+     "server": 1,
+     "participants": 0,
+     "producers": 0,
+     "consumers": 0
+    }
+   ]
+  ],
+  "after": {
+   "webRtc": 0,
+   "server": 1,
+   "participants": 0,
+   "producers": 0,
+   "consumers": 0
+  },
+  "sfuLog": [
+   "2026-09-28T23:40:41.060Z WebRTC transport created fb7a054b-ec0e-48f6-881b-e9b8f3fb0fb7 producer  d9270c86-b985-51bf-be7c-2c93180752b1",
+   "2026-09-28T23:40:41.278Z WebRTC transport created 4eb37c9d-aaff-4f22-a7c3-e9551c4eb9ec producer  0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+   "2026-09-28T23:40:41.280Z WebRTC transport created 373d5f08-22b7-4ac9-8eb8-7a3cb91e8845 consumer  whep-1790638841278",
+   "2026-09-28T23:40:41.416Z WebRTC transport created 7d10dc56-cabd-41f2-9195-5a24ea595b7d consumer  whep-1790638841414",
+   "2026-09-28T23:40:46.520Z participant left session (soft-end)    dev-e2e-carol-rm0gqz-mulw4sef",
+   "2026-09-28T23:40:46.550Z participant left    0c7bb94e-0d6a-5848-befb-c762f2131d1c",
+   "2026-09-28T23:40:46.629Z participant left    d9270c86-b985-51bf-be7c-2c93180752b1",
+   "2026-09-28T23:40:55.438Z WebRTC transport created f26868ab-cdcd-47b0-8027-11a8b2b3af81 producer  e8630074-f2e6-5101-a2cc-3e962c080f3d",
+   "2026-09-28T23:40:55.744Z WebRTC transport created 5e4bae61-682e-4c81-8bd0-4c5eb4b9e31b producer  9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+   "2026-09-28T23:40:55.747Z WebRTC transport created 44b8ebd4-ab27-41e3-82f3-4ea0c4f75c14 consumer  whep-1790638855745",
+   "2026-09-28T23:40:55.886Z WebRTC transport created 06f243e7-6177-46ab-b6b5-906059d72c21 consumer  whep-1790638855885",
+   "2026-09-28T23:41:03.125Z participant left session (soft-end)    dev-e2e-carol-rm0gqz-mulw53kk",
+   "2026-09-28T23:41:03.152Z participant left    9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+   "2026-09-28T23:41:03.227Z participant left    e8630074-f2e6-5101-a2cc-3e962c080f3d"
+  ],
+  "actAt": "2026-09-28T23:41:00.831Z"
+ },
+ "hard-tab-close": {
+  "inCall": {
+   "webRtc": 4,
+   "server": 3,
+   "participants": 2,
+   "producers": 4,
+   "consumers": 4
+  },
+  "before": {
+   "label": "hard-tab-close:in-call",
+   "t": "2026-09-28T23:41:16.713Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 2,
+    "producers": 4,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 4,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 4,
+    "consumers": 4
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "c24154aa-df2f-492e-a649-720a65ff6938",
+      "kind": "audio",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "97a3f536-fb1f-4fc9-a3c6-c22c9a67bada",
+      "kind": "video",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "d551e407-dce2-4dc2-99e6-f56eaf3f5415",
+      "kind": "audio",
+      "participantId": "cc0c79b5-492d-52e2-8965-42f32950effb",
+      "paused": false,
+      "consumers": 1
+     },
+     {
+      "id": "0c6f01da-7033-45eb-be6b-746a27def4b4",
+      "kind": "video",
+      "participantId": "cc0c79b5-492d-52e2-8965-42f32950effb",
+      "paused": false,
+      "consumers": 1
+     }
+    ],
+    "producerCount": 4,
+    "transports": [
+     {
+      "id": "804f997a",
+      "direction": "producer",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "dtls": "connected"
+     },
+     {
+      "id": "2920acc0",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "45431ff1",
+      "direction": "producer",
+      "participantId": "cc0c79b5-492d-52e2-8965-42f32950effb",
+      "dtls": "connected"
+     },
+     {
+      "id": "63dcb5e2",
+      "direction": "consumer",
+      "participantId": "whep-1790638871655",
+      "dtls": "connected"
+     },
+     {
+      "id": "90cbd6c2",
+      "direction": "consumer",
+      "participantId": "whep-1790638871790",
+      "dtls": "connected"
+     },
+     {
+      "id": "45c17beb",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "97e589cd",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 2,
+    "consumerTransportOwners": [
+     {
+      "transport": "63dcb5e2",
+      "owners": [
+       "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236"
+      ],
+      "kinds": 2
+     },
+     {
+      "transport": "90cbd6c2",
+      "owners": [
+       "cc0c79b5-492d-52e2-8965-42f32950effb"
+      ],
+      "kinds": 2
+     }
+    ],
+    "consumerCount": 4,
+    "consumersPerProducer": {
+     "c24154aa": 1,
+     "97a3f536": 1,
+     "d551e407": 1,
+     "0c6f01da": 1
+    },
+    "consumersOfDeadProducers": 0,
+    "consumers": [
+     {
+      "id": "12cb7cea",
+      "producerId": "c24154aa",
+      "producerOwner": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "kind": "audio",
+      "transport": "63dcb5e2",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 27471
+     },
+     {
+      "id": "abd3123b",
+      "producerId": "97a3f536",
+      "producerOwner": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "kind": "video",
+      "transport": "63dcb5e2",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 93504
+     },
+     {
+      "id": "cab7a544",
+      "producerId": "d551e407",
+      "producerOwner": "cc0c79b5-492d-52e2-8965-42f32950effb",
+      "kind": "audio",
+      "transport": "90cbd6c2",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 26667
+     },
+     {
+      "id": "6ce4b484",
+      "producerId": "0c6f01da",
+      "producerOwner": "cc0c79b5-492d-52e2-8965-42f32950effb",
+      "kind": "video",
+      "transport": "90cbd6c2",
+      "paused": false,
+      "producerPaused": false,
+      "currentLayers": null,
+      "preferredLayers": null,
+      "byteCount": 65097
+     }
+    ],
+    "consumerIds": [
+     "12cb7cea-27ff-4c3d-94c4-51cd7f89ff4d",
+     "6ce4b484-509a-4694-9b2b-069dcdffca44",
+     "abd3123b-dcc1-42b4-8aee-5085b50e4b9f",
+     "cab7a544-412e-4349-b04c-2971a0b2885f"
+    ]
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 8"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.0037999999999999813"
+    ]
+   }
+  },
+  "carolGoneMs": 20122,
+  "carolSeries": [
+   [
+    1,
+    {
+     "webRtc": 4,
+     "server": 3,
+     "participants": 2,
+     "producers": 4,
+     "consumers": 4
+    }
+   ],
+   [
+    254,
+    {
+     "webRtc": 3,
+     "server": 3,
+     "participants": 2,
+     "producers": 4,
+     "consumers": 2
+    }
+   ],
+   [
+    20122,
+    {
+     "webRtc": 1,
+     "server": 3,
+     "participants": 1,
+     "producers": 2,
+     "consumers": 0
+    }
+   ]
+  ],
+  "afterCarol": {
+   "label": "hard-tab-close:after-carol",
+   "t": "2026-09-28T23:41:37.149Z",
+   "rooms": {
+    "rooms": 1,
+    "participants": 1,
+    "producers": 2,
+    "consumers": 0
+   },
+   "transports": {
+    "webRtcTransports": 1,
+    "serverTransports": 3,
+    "serverTransportsByType": {
+     "plain-thumbnail": 1,
+     "plain-hls": 2
+    },
+    "pipeTransports": 0,
+    "producers": 2,
+    "consumers": 0
+   },
+   "media": {
+    "producers": [
+     {
+      "id": "c24154aa-df2f-492e-a649-720a65ff6938",
+      "kind": "audio",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "paused": false,
+      "consumers": 0
+     },
+     {
+      "id": "97a3f536-fb1f-4fc9-a3c6-c22c9a67bada",
+      "kind": "video",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "paused": false,
+      "consumers": 0
+     }
+    ],
+    "producerCount": 2,
+    "transports": [
+     {
+      "id": "804f997a",
+      "direction": "producer",
+      "participantId": "02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+      "dtls": "connected"
+     },
+     {
+      "id": "2920acc0",
+      "direction": "plain-thumbnail",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "45c17beb",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     },
+     {
+      "id": "97e589cd",
+      "direction": "plain-hls",
+      "participantId": null,
+      "dtls": "unknown"
+     }
+    ],
+    "consumerTransports": 0,
+    "consumerTransportOwners": [],
+    "consumerCount": 0,
+    "consumersPerProducer": {},
+    "consumersOfDeadProducers": 0,
+    "consumers": [],
+    "consumerIds": []
+   },
+   "metrics": {
+    "lvs_active_sessions": [
+     "lvs_active_sessions{node_id=\"unknown\"} 6"
+    ],
+    "lvs_mediasoup_worker_cpu_pct": [
+     "lvs_mediasoup_worker_cpu_pct{node_id=\"unknown\"} 0.007000000000000006"
+    ]
+   }
+  },
+  "allGoneMs": 1,
+  "allSeries": [
+   [
+    1,
+    {
+     "webRtc": 0,
+     "server": 0,
+     "participants": 0,
+     "producers": 0,
+     "consumers": 0
+    }
+   ]
+  ],
+  "after": {
+   "webRtc": 0,
+   "server": 0,
+   "participants": 0,
+   "producers": 0,
+   "consumers": 0
+  },
+  "sfuLog": [
+   "2026-09-28T23:40:55.886Z WebRTC transport created 06f243e7-6177-46ab-b6b5-906059d72c21 consumer  whep-1790638855885",
+   "2026-09-28T23:41:03.125Z participant left session (soft-end)    dev-e2e-carol-rm0gqz-mulw53kk",
+   "2026-09-28T23:41:03.152Z participant left    9a4c7853-b219-52ad-b093-05b3dbbaf9b3",
+   "2026-09-28T23:41:03.227Z participant left    e8630074-f2e6-5101-a2cc-3e962c080f3d",
+   "2026-09-28T23:41:11.302Z WebRTC transport created 804f997a-cdb6-4907-b790-1fee15dac76a producer  02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+   "2026-09-28T23:41:11.654Z WebRTC transport created 45431ff1-0c1a-4e82-b111-04926dc31526 producer  cc0c79b5-492d-52e2-8965-42f32950effb",
+   "2026-09-28T23:41:11.657Z WebRTC transport created 63dcb5e2-6787-4475-8997-e5b4846af449 consumer  whep-1790638871655",
+   "2026-09-28T23:41:11.791Z WebRTC transport created 90cbd6c2-07a5-476e-b1e3-8a6e6da4324b consumer  whep-1790638871790",
+   "2026-09-28T23:41:17.022Z ICE disconnected — arming auto-close timer 45431ff1-0c1a-4e82-b111-04926dc31526",
+   "2026-09-28T23:41:17.022Z ICE disconnected — arming auto-close timer 63dcb5e2-6787-4475-8997-e5b4846af449",
+   "2026-09-28T23:41:37.022Z auto-closing transport (peer gone) 45431ff1-0c1a-4e82-b111-04926dc31526  ice-disconnect-grace-expired",
+   "2026-09-28T23:41:37.022Z participant left    cc0c79b5-492d-52e2-8965-42f32950effb",
+   "2026-09-28T23:41:37.022Z auto-closing transport (peer gone) 63dcb5e2-6787-4475-8997-e5b4846af449  ice-disconnect-grace-expired",
+   "2026-09-28T23:41:37.229Z participant left    02a48ebc-3e5f-5be9-bbac-a61cf7ff6236",
+   "2026-09-28T23:41:37.699Z participant left session (soft-end)    dev-e2e-hank-rm0gqz-mulw5fkr"
+  ],
+  "actAt": "2026-09-28T23:41:16.717Z"
+ },
+ "idleAfter": {
+  "webRtc": 0,
+  "server": 0,
+  "participants": 0,
+  "producers": 0,
+  "consumers": 0
+ },
+ "metricsAfter": [
+  "lvs_active_sessions{node_id=\"unknown\"} 0",
+  "lvs_worker_restart_total{node_id=\"unknown\"} 0"
+ ],
+ "healthDetailedAfter": {
+  "nodeId": "unknown",
+  "status": "healthy",
+  "timestamp": "2026-09-28T23:41:43.832Z",
+  "uptime": 531.757531208,
+  "cpu": 100,
+  "memory": 90.42,
+  "connections": 0,
+  "router": {
+   "id": "047159de-822b-41f1-a536-d03efba65c43",
+   "closed": false
+  },
+  "transports": {
+   "producers": 0,
+   "consumers": 0,
+   "transports": 0
+  },
+  "system": {
+   "platform": "darwin",
+   "version": "v25.9.0",
+   "pid": 24624,
+   "memoryUsage": {
+    "rss": 130269184,
+    "heapTotal": 68026368,
+    "heapUsed": 61510632,
+    "external": 3440365,
+    "arrayBuffers": 343003
+   }
+  }
+ }
+}

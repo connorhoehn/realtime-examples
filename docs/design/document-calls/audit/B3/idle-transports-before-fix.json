@@ -1,0 +1,44 @@
+{
+  "note": "Captured 2026-09-28 23:18-23:22Z from LVS pid 26339 (started 2026-09-25T08:38:07Z, uptime 312016 s) before the fix. Tilt restarted lvs-sfu at 23:23:18Z when the fix touched src/ (new pid 9275), which released the leaked objects, so these values are transcribed verbatim from the probe output of that session, not re-fetched.",
+  "apiStats_transports": {"webRtcTransports": 6, "pipeTransports": 0, "producers": 0, "consumers": 0},
+  "apiStats_rooms": {"rooms": 0, "participants": 0, "producers": 0, "consumers": 0},
+  "apiStatsTransport": {"webRtcTransports": 0, "pipeTransports": 0, "producers": 0, "consumers": 0},
+  "whyTheyDisagree": "/api/stats reads TransportManager.transports (the live Map). /api/stats/transport read MetricsManager.transportStats, whose addTransport()/removeTransport() have no callers anywhere in src/ -> a dead counter, always 0. /api/stats is the right registry, but it counted every Map entry as a WebRTC transport, including RecordingManager's server-side DirectTransports (type 'direct-recording').",
+  "apiDiag_webRtc": [
+    {"id": "fa28aae7-8c3c-4f2c-89b5-505c73e005f4", "type": "direct-recording", "bytesSent": 1512228},
+    {"id": "6575caa2-c93d-440a-9bcd-48c9e9ce2ef0", "type": "direct-recording", "bytesSent": 91559},
+    {"id": "605e98be-e3d1-405c-a69a-cb2a2dcb61fa", "type": "direct-recording", "bytesSent": 1664982},
+    {"id": "3ab299db-f3c2-4d5f-83a0-51a9197b3d42", "type": "direct-recording", "bytesSent": 92165},
+    {"id": "3e1a78b2-ec45-4fbd-bda5-9c93e3a51f1d", "type": "direct-recording", "bytesSent": 1570997},
+    {"id": "81765932-93da-4e74-87ca-93606278f069", "type": "direct-recording", "bytesSent": 91258}
+  ],
+  "debugState_roomIds": {
+    "arn:local:ivs:channel/c50d6a30-dc8b-4d0f-90eb-d36b92e46d53": 4,
+    "arn:local:ivs:channel/5f0258d9-b59c-4cd6-93e2-fee2e76d6aab": 2
+  },
+  "channelsStillExist": {"c50d6a30": "404 not found", "5f0258d9": "404 not found"},
+  "inspector_transportRegistry (node --inspect via SIGUSR1, Runtime.queryObjects on TransportManager)": [
+    {"id": "fa28aae7", "type": "direct-recording", "createdAt": "2026-09-25T10:17:04.873Z", "closed": false, "consumerIds": []},
+    {"id": "6575caa2", "type": "direct-recording", "createdAt": "2026-09-25T10:17:04.873Z", "closed": false, "consumerIds": []},
+    {"id": "605e98be", "type": "direct-recording", "createdAt": "2026-09-25T10:17:04.889Z", "closed": false, "consumerIds": []},
+    {"id": "3ab299db", "type": "direct-recording", "createdAt": "2026-09-25T10:17:04.890Z", "closed": false, "consumerIds": []},
+    {"id": "3e1a78b2", "type": "direct-recording", "createdAt": "2026-09-25T10:17:39.059Z", "closed": false, "consumerIds": []},
+    {"id": "81765932", "type": "direct-recording", "createdAt": "2026-09-25T10:17:39.062Z", "closed": false, "consumerIds": []}
+  ],
+  "inspector_recordingManager": {"activeRecordings": [], "wantedChannels": [], "pending": [], "tickLoopRunning": true, "distributedLock": false},
+  "inspector_bridges": "14 DirectConsumerToUdp instances: 8 stopping:true (lastRtpAt 0 - the no_first_rtp reaper's legs, released properly) and 6 stopping:false with lastRtpAt 2026-09-25T10:17:25Z / 10:17:59Z - the six leaked legs' bridges; stop() was never called on them",
+  "inspector_ffmpegForLeakedChannels": [
+    {"out": "c50d6a30/2026-09-25T10-17-04-870Z-fe1804ce/peer_leg-001.mp4", "exitCode": 0, "killed": false},
+    {"out": "c50d6a30/2026-09-25T10-17-04-870Z-fe1804ce/peer_leg-002.mp4", "exitCode": 0, "killed": false},
+    {"out": "c50d6a30/2026-09-25T10-17-35-897Z-b4e6c45e/peer_leg-001.mp4", "signalCode": "SIGKILL", "killed": true},
+    {"out": "c50d6a30/2026-09-25T10-17-35-897Z-b4e6c45e/peer_leg-002.mp4", "signalCode": "SIGKILL", "killed": true},
+    {"out": "5f0258d9/2026-09-25T10-17-39-056Z-caf4c266/peer_leg-001.mp4", "exitCode": 0, "killed": false},
+    {"out": "5f0258d9/2026-09-25T10-18-11-897Z-15161e79/peer_leg-001.mp4", "signalCode": "SIGKILL", "killed": true},
+    {"out": "5f0258d9/2026-09-25T10-18-11-897Z-15161e79/peer_leg-002.mp4", "signalCode": "SIGKILL", "killed": true}
+  ],
+  "legStderr": "every first-session leg: 'Error during demuxing: Operation timed out' - RTP stopped at 10:17:25 (producers not closed), ffmpeg exited on its own ~10 s later, so isRunning(arn) went false with the session still in activeRecordings",
+  "recordingDirs": ["c50d6a30/2026-09-25T10-17-04-870Z-fe1804ce (no record.json)", "5f0258d9/2026-09-25T10-17-39-056Z-caf4c266 (no record.json)"],
+  "recordingMetrics": "sfu_recording_started_total 5; sfu_recording_completed_total{outcome=ok} 2; sfu_recording_active 0; lvs_recording_dead_producer_total{no_first_rtp} 4",
+  "verdict": "LEAKED, not pre-allocated. Two recordings (2026-09-25 10:17:04Z and 10:17:39Z) went quiet; ~31 s later the K14 tick started a second session on each channel (10:17:35.897Z, 10:18:11.897Z) because isRunning() was false, and startRecording's activeRecordings.set(arn, newSession) overwrote the first session. The first sessions were never stopped, so their legs' DirectTransports, bridges and records were orphaned for the life of the process. The second sessions' legs got no RTP and were reaped (SIGKILL) and stopped normally.",
+  "fix": "live-video-streaming: startRecording finalizes a present-but-dead session (stopRecording with lockHeld) before starting a new one; /api/stats reports recording DirectTransports as transports.recordingTransports instead of webRtcTransports; /api/stats/transport returns the same live counts instead of the dead MetricsManager counter."
+}

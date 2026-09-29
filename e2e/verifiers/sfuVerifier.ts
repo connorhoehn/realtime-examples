@@ -62,6 +62,38 @@ export interface ChannelLiveState {
   recordingActive: boolean;
 }
 
+export interface SfuStats {
+  rooms: { rooms: number; participants: number; producers: number; consumers: number };
+  transports: {
+    webRtcTransports: number;
+    /** Server-side transports in the same registry — recording DirectTransports,
+     *  HLS / thumbnail / tap PlainTransports (LVS f11bbf3); absent on older builds. */
+    serverTransports?: number;
+    serverTransportsByType?: Record<string, number>;
+    pipeTransports: number;
+    producers: number;
+    consumers: number;
+  };
+}
+
+export interface ChannelMedia {
+  arn: string;
+  producers: Array<{ id: string; kind: string; participantId: string; paused?: boolean }>;
+  transports: Array<{ id: string; direction: string; participantId: string | null; dtlsState: string }>;
+  consumers: Array<{
+    id: string;
+    producerId: string;
+    kind: string;
+    transportId: string;
+    subscriberId: string | null;
+    paused: boolean;
+    producerPaused: boolean;
+    currentLayers: { spatialLayer?: number; temporalLayer?: number } | null;
+    preferredLayers: { spatialLayer?: number; temporalLayer?: number } | null;
+    byteCount: number | null;
+  }>;
+}
+
 export interface RecordingHandle {
   recordingId: string;
   segDir: string;
@@ -183,6 +215,59 @@ export class SfuVerifier {
     return items.some(
       (r) => (r.status as string) === 'active' || !r.endedAt,
     );
+  }
+
+  // ── Node-wide media snapshot ────────────────────────────────────────
+
+  /** GET /api/stats — room + live transport counts for this SFU node. */
+  async stats(): Promise<SfuStats> {
+    return (await this.fetchJson('/api/stats')) as SfuStats;
+  }
+
+  /**
+   * One channel's media graph from GET /api/debug/state: who publishes
+   * which tracks, and every subscriber transport's consumers (with the
+   * producer each forwards — LVS 095b4d9). This is where "one consumer
+   * per (member, other member's track)" and a duplicate subscription are
+   * countable; /api/admin/diagnose only gives per-transport counts.
+   */
+  async channelMedia(arn: string): Promise<ChannelMedia> {
+    const state = await this.fetchJson('/api/debug/state');
+    const room = state?.rooms?.[arn] as
+      | { participants: Array<{ id: string; producers: Array<{ id: string; kind: string; closed: boolean }> }> }
+      | undefined;
+    const producers: ChannelMedia['producers'] = [];
+    for (const p of room?.participants ?? []) {
+      for (const pr of p.producers ?? []) {
+        if (!pr.closed) producers.push({ id: pr.id, kind: pr.kind, participantId: p.id });
+      }
+    }
+    const pausedById = new Map<string, boolean>();
+    for (const pr of (state?.producers?.list ?? []) as Array<{ id: string; paused: boolean }>) {
+      pausedById.set(pr.id, Boolean(pr.paused));
+    }
+    for (const pr of producers) pr.paused = pausedById.get(pr.id) ?? false;
+    const transports: ChannelMedia['transports'] = [];
+    const consumers: ChannelMedia['consumers'] = [];
+    for (const t of (state?.transports?.webrtc ?? []) as Array<Record<string, any>>) {
+      if (t.roomId !== arn) continue;
+      transports.push({ id: t.id, direction: t.direction, participantId: t.participantId ?? null, dtlsState: t.dtlsState });
+      for (const c of (t.consumers ?? []) as Array<Record<string, any>>) {
+        consumers.push({
+          id: c.id,
+          producerId: c.producerId,
+          kind: c.kind,
+          transportId: t.id,
+          subscriberId: t.participantId ?? null,
+          paused: Boolean(c.paused),
+          producerPaused: Boolean(c.producerPaused),
+          currentLayers: c.currentLayers ?? null,
+          preferredLayers: c.preferredLayers ?? null,
+          byteCount: c.stats?.byteCount ?? null,
+        });
+      }
+    }
+    return { arn, producers, transports, consumers };
   }
 
   // ── Wait helpers ────────────────────────────────────────────────────

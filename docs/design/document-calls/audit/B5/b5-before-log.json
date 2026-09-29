@@ -1,0 +1,160 @@
+{
+ "tileSizes": [
+  [
+   "call-tile-dev-e2e-carol-lt3crx-mulwqs1t",
+   176,
+   88
+  ],
+  [
+   "call-tile-cea34add-b614-57f5-a11f-10e0de0c983b",
+   176,
+   88
+  ],
+  [
+   "call-tile-30645368-ab43-538f-9ee8-0bd6ec5c6029",
+   176,
+   88
+  ]
+ ],
+ "viewport": {
+  "width": 1920,
+  "height": 1080
+ },
+ "video": {
+  "hank": [
+   {
+    "type": "outbound-rtp",
+    "ssrc": 395699600,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 11,
+    "qualityLimitationReason": "none",
+    "kbps": 107
+   },
+   {
+    "type": "inbound-rtp",
+    "ssrc": 430039347,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "kbps": 68
+   },
+   {
+    "type": "inbound-rtp",
+    "ssrc": 318939822,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "kbps": 58
+   }
+  ],
+  "carol": [
+   {
+    "type": "outbound-rtp",
+    "ssrc": 4239084991,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "qualityLimitationReason": "none",
+    "kbps": 68
+   },
+   {
+    "type": "inbound-rtp",
+    "ssrc": 476474345,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "kbps": 107
+   },
+   {
+    "type": "inbound-rtp",
+    "ssrc": 306508363,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "kbps": 58
+   }
+  ],
+  "bob": [
+   {
+    "type": "inbound-rtp",
+    "ssrc": 368670955,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 9,
+    "kbps": 107
+   },
+   {
+    "type": "outbound-rtp",
+    "ssrc": 3875251110,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "qualityLimitationReason": "none",
+    "kbps": 58
+   },
+   {
+    "type": "inbound-rtp",
+    "ssrc": 954172320,
+    "rid": null,
+    "frameWidth": 640,
+    "frameHeight": 480,
+    "fps": 10,
+    "kbps": 68
+   }
+  ]
+ },
+ "sfuConsumers": [
+  {
+   "id": "8ce44267",
+   "producerOwner": "cea34add-b614-57f5-a11f-10e0de0c983b",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 111
+  },
+  {
+   "id": "ce41e5e6",
+   "producerOwner": "cea34add-b614-57f5-a11f-10e0de0c983b",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 111
+  },
+  {
+   "id": "aa7bb6f0",
+   "producerOwner": "20fd0265-26a7-5d3e-96c5-ceb1ad9727ec",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 71
+  },
+  {
+   "id": "1f0b5a43",
+   "producerOwner": "20fd0265-26a7-5d3e-96c5-ceb1ad9727ec",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 71
+  },
+  {
+   "id": "3e6e77d3",
+   "producerOwner": "30645368-ab43-538f-9ee8-0bd6ec5c6029",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 61
+  },
+  {
+   "id": "c8f7d224",
+   "producerOwner": "30645368-ab43-538f-9ee8-0bd6ec5c6029",
+   "currentLayers": null,
+   "preferredLayers": null,
+   "kbps": 61
+  }
+ ],
+ "publisherSdpSimulcast": []
+}
