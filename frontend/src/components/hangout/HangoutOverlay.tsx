@@ -2411,6 +2411,25 @@ function HangoutSessionBody({
   // page (captions arming, effects warm-up and the floating widget after a
   // pop-out all read it): whichever side moved last wins.
   const shelfDocked = embedded && dockLayout === 'shelf';
+  // Layers fit the tile (B5). The shelf's tiles are 132×74 / 176×88, so
+  // every remote camera is asked for the lowest simulcast layer there; any
+  // other chrome (floating, panel, row, fullscreen) takes the highest.
+  // LVS switches the layer on the live consumer — no re-subscribe, so a
+  // dock → pop-out → dock keeps the same consumers (B1). Screen shares are
+  // never downscaled (lvs-client). Re-applied on join so a session that
+  // docked while it was still connecting starts on the small layer.
+  const setPreferredVideoLayers = (hangoutResult as {
+    setPreferredVideoLayers?: (l: { spatialLayer?: number } | null) => Promise<number>;
+  } | null)?.setPreferredVideoLayers;
+  const smallLayersRef = useRef(false);
+  useEffect(() => {
+    if (!setPreferredVideoLayers) return;
+    // A call that never docked keeps the SFU's default (the highest) and
+    // sends nothing.
+    if (!shelfDocked && !smallLayersRef.current) return;
+    smallLayersRef.current = shelfDocked;
+    void setPreferredVideoLayers(shelfDocked ? { spatialLayer: 0 } : null);
+  }, [setPreferredVideoLayers, shelfDocked, isJoined]);
   // The shelf's own People button and gear already open the People and
   // Devices tabs; repeating them in the toggles drew two gears side by side
   // and pushed the controls over the title at 1280×720. The pane keeps all tabs.
