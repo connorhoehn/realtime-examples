@@ -83,6 +83,9 @@ wrong until the stack proves otherwise.
 | A14 | an SFU outage is not a hang-up | kill or restart the host SFU mid-call (`tilt trigger lvs-sfu --port=11350`, or SIGTERM its pid): both shelves go `reconnecting`, then the "Lost the call" banner with Rejoin; nothing logs "last peer hung up"; after the SFU is back, Rejoin (or automatic re-join) **re-subscribes** — `/api/debug/state` shows one consumer per (subscriber, remote track) again and both tiles move. Today the client republishes but never re-subscribes (rooms report 0 consumers) and the remote tile freezes on its last frame. **With an effect applied** the chain is worse: "call over" tears the media-effects pipeline down (`Graph finished closing`), the rejoin republishes the dead canvas track, and the peer sees a frozen frame with working audio while the producer's `pliCount` climbs (seen live 2026-09-28 20:19–20:21; the 0.97.7 clone contract reached through an SFU outage). Verify with an effect on: after Rejoin the peer's `inbound-rtp framesDecoded` advances and `pliCount` stops growing. |
 | A15 | hanging up ends the call even when platform-api cannot | Leave while the SFU is down (platform-api `POST /api/video/sessions/:id/end` answers 503): the DM row's LIVE badge and the conversation's "Call in progress" card clear within 3 s anyway, from the gateway's call state; the platform record is reconciled when the SFU is back. Today the badge stays LIVE after hang-up. |
 
+| A16 | the card tells the truth after a reload | reload mid-call and Reconnect: the conversation's call card stays "Call in progress · Live" (lane B saw "Call ended · 14s" while the call was still live). |
+| A17 | you are never rung for your own call | the caller's page never shows an incoming-call toast for the call they started (lane B saw one, once). |
+
 ### B — LVS / mediasoup is used correctly
 
 | id | check | passes when |
@@ -121,7 +124,7 @@ wrong until the stack proves otherwise.
    `style={{` in the shelf files.
 2. Stack: frontend, gateway, platform-api and LVS answer; if any is down the script fails on that line and nothing
    below can pass — bring the stack up first, that is the first task.
-3. Ledger: every id A1–A10, A11–A15, B1–B8, C1–C6, D1–D2 has a row; no row is `gap`; every `matches` / `fixed` row names an
+3. Ledger: every id A1–A10, A11–A17, B1–B8, C1–C6, D1–D2 has a row; no row is `gap`; every `matches` / `fixed` row names an
    evidence path that exists under `docs/design/document-calls/audit/<id>/`; every `fixed` row names a commit that
    exists in the repo it points at.
 4. Specs: `e2e/tests/calls/chat-call-shelf*.spec.ts` exist (the audit writes them: at least A1, A3, A4, A6, B1, B3)
