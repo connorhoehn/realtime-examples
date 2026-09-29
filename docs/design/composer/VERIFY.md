@@ -37,7 +37,7 @@ Details are in the table and under "Library gaps" below.
 | a4 | Blur when empty collapses | DM | matches (back to 42 px) | — |
 | a5 | Reply expands (quote above the card) | DM | matches | `dm-reply-*` |
 | a6 | Agent mode crossfades to the dark console | DM | matches: console `data-active=true` (tone graphite in light, night in dark); placeholder "Tell the agent what to do…" | `dm-agent-*` |
-| b1 | Same idle row | page | matches in structure (pill, chip, placeholder, Send, `data-collapsed="true"`); **defect: 50 px vs the DM's 42 px** — library gap 1 | `doc-idle-*` |
+| b1 | Same idle row | page | matches: same structure, and since ui-components 2.407.9 the same height — 42 px on both the DM and the page in every look (re-measured 2026-09-29 with `scripts/dev/composer-live-check.mjs`) | `doc-idle-*` |
 | b2 | Same expanded card | page | matches: 126 px card, `Chat ⌄ ⌥1`, same format toolbar | `doc-focus-*` |
 | b3 | Context chip with the page title | page | matches: "Composer verify page" chip (removable), idle and expanded | `doc-idle-*`, `doc-focus-*` |
 | b4 | Workflow menu | page | matches: `page-composer-dock-workflow` in the expanded toolbar; absent on the DM | `doc-focus-*` |
@@ -47,9 +47,9 @@ Details are in the table and under "Library gaps" below.
 | c1 | DM call docked: shelf directly above the composer | DM | matches: gap 0 px at every look; shelf 143 px (1280) / 157 px (1640) | `call-dm-*-idle` |
 | c2 | DM: composer keeps its behaviour under the shelf | DM | matches: idle 42 → focused 119 → blurred 42, shelf top moves with it, same node (not remounted) | `call-dm-*-expanded` |
 | c3 | Document call docked: call dock directly above the composer | page | matches: gap 0 px at every look | `call-doc-*-idle` |
-| c4 | Page: composer keeps its behaviour under the call dock | page | 1640×960 matches (66 → 142 → 66, same node). **Defect at 1280×720: expanded the composer gets 97 of its 126 px and the toolbar row is cut off** — library gap 2 | `call-doc-light-1280x720-expanded` |
+| c4 | Page: composer keeps its behaviour under the call dock | page | matches at both viewports since ui-components 2.407.8 (the pinned dock floors the footer at call dock + card, so the editor shrinks instead of the composer); `composer-under-shelf.spec.ts` green on the 2.407.9 pin | `call-doc-light-1280x720-expanded` |
 
-## Library gaps (ui-components 2.407.7, not patched in realtime-examples)
+## Library gaps (found on ui-components 2.407.7 — both closed: 2.407.8 `ecf17037` footer floor + one Send size, 2.407.9 `c5dd7c91` the compact size on every context; pinned here 2026-09-29)
 
 1. **Split Send ignores the docked size.** `RichChatComposer.tsx:3120–3153`: when `sendOptions` + `onSendOption` are
    passed (a conversation context always passes them), Send renders `px-2.5 py-1 text-xs` (50×24) with a ▾ caret,
