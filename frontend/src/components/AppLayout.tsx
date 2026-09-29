@@ -135,13 +135,12 @@ export interface FullBleedRouteOptions {
  *
  * ## Why it restores the PREVIOUS value, not `true`
  *
- * Someone who had already collapsed the sidebar themselves should still find it
- * collapsed afterwards. Forcing it open would be the same failure in the other
- * direction.
- *
- * With no icon strip there is nothing to expand from while here; the column
- * expand control — and that is deliberate: a page-driven layout change the user
- * cannot undo without navigating away is a trap, not a feature.
+ * A column a route folded for its own canvas should come back exactly as it
+ * was — the Documents rail open, or nothing at all on a surface that has no
+ * column. Since 2026-09-28 there is no icon strip to expand from while on the
+ * page, which is fine here precisely because the fold is scoped to the route:
+ * leaving it is the undo. A page-driven layout change the user could not undo
+ * at all would be a trap, not a feature.
  */
 export function useFullBleedRoute(enabled: boolean = true, options: FullBleedRouteOptions = {}): AppChromeContext {
   const chrome = useOutletContext<AppChromeContext>();
