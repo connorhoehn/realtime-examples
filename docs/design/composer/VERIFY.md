@@ -67,3 +67,42 @@ Details are in the table and under "Library gaps" below.
    a sibling in the footer. `ContextComposer`'s own `dock` slot (`ContextComposer.tsx:651`, `shrink-0` inside the
    composer wrapper) would overflow the same way. Fix in the library: give the footer a call-dock slot that yields
    (`min-h-0 shrink overflow-y-auto`, or a compact CallDock) while the composer stays `shrink-0`.
+
+## The last three composers (2026-09-29)
+
+Stack: frontend `:15174` on realtime-examples `24bb68e1` (ui-components **2.407.12**, `45318d0d`; the host slots came in
+2.407.11 `5e604296`). Identity `?as=alice`. Deck under test: "Composer verify deck"
+(`0cd3f628-dd6e-475f-a5a5-5c32f4c104c7`, created as alice through Documents → New → Presentation). Re-run:
+`DOC=<page id> DECK=<presentation id> node scripts/dev/composer-live-check.mjs` (108 checks; `ONLY=alldocs,deck,pipelines`
+runs just these three). All 108 passed, the DM and page rows above included (still 42 px idle in every look).
+
+The All documents list, the presentation editor and `/pipelines` no longer render `RichChatComposer` themselves: each is
+`ContextComposer` + an app hook (`useAllDocumentsComposer`, `usePresentationComposer`, `usePipelinesComposer`), the
+pattern of `useDocumentComposer`.
+
+| # | Check | Where | Result | Shots |
+|---|---|---|---|---|
+| d1 | Idle is one collapsed row | /documents (`search` context) | matches: `data-collapsed="true"`, 42 px in all 4 looks; static "Agent" label (one mode), gathered documents as chips on the row | `alldocs-idle-*` |
+| d2 | Focus expands with the page's own controls | /documents | matches: 131 px card, "+" document picker (`referencesAction`), `Workflow ⌄` (`alldocs-composer-dock-workflow`), console `data-active=true` | `alldocs-focus-*` |
+| d3 | Blur when empty folds | /documents | matches (back to 42 px) | — |
+| e1 | Idle is one collapsed row | presentation (`document` context, own slide chip) | matches: 42 px in all 4 looks, "Deck · Slide 1" chip on the row | `deck-idle-*` |
+| e2 | Focus expands with scope + suggestions | presentation | matches: 158 px card, This slide / Whole deck (`modeRowEnd`), the three suggestion chips, "Run agent", console `data-active=true` | `deck-focus-*` |
+| e3 | Deck actions under `Agent ⌄` | presentation | matches: `deck-action-create-slide`, `deck-action-whole-deck` in the mode menu (where the page keeps Make a deck) | `deck-modemenu-light-1280x720` |
+| e4 | Blur when empty folds | presentation | matches (158 → 42 px) | — |
+| f1 | Idle is one collapsed row | /pipelines (`initiative` context) | matches: 42 px in all 4 looks, "All pipelines" chip, Send reads "Create draft" | `pipelines-idle-*` |
+| f2 | Focus expands with the send option | /pipelines | matches: 126 px card, "Draft only ▾" beside Send (`submitLead`), "+" template/blank, `Agent ⌄ ⌥2` with Chat/Terminal off and their reasons, console `data-active=true` | `pipelines-focus-*` |
+| f3 | Blur when empty folds | /pipelines | matches (back to 42 px) | — |
+
+Not 1:1 with the old docks (deliberate):
+
+- **All documents:** the always-on hint line above the card ("Open a document to read it. Drag documents into the
+  prompt…") is gone — anything in `above` holds the card open, so the idle row could never be 42 px. Its words are the
+  empty placeholder now ("Drag documents here to use them together, then /workflow to build from them…"). The
+  `Workflow ⌄` trigger/row test ids are the composite's (`alldocs-composer-dock-workflow[-<id>]`), and the menu has no
+  "Build from these documents" section label.
+- **Presentation:** "Deck actions ▾" beside Send moved under `Agent ⌄` (the page composer's place for page actions);
+  the old `presentation-composer-actions` trigger id is gone, every `deck-action-*` item id is kept. Agent now paints
+  the console on focus (the old dock kept the plain surface unless a run was in progress). A deck whose head revision is
+  the agent's edit shows the Undo offer as the status line, and a status line holds the card open — so such a deck idles
+  as the expanded card until the offer is dismissed (the page composer behaves the same with its status/notices).
+- **Pipelines:** Agent paints the console on focus (was plain).

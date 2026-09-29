@@ -58,6 +58,7 @@ async function surface(name, theme, vp, url, id, controls, menuItems = []) {
     rec(`${name} ${tag} Agent ⌄ holds ${menuItems.join(' ')}`, menuItems.every(m => items[m] > 0), JSON.stringify(items));
     if (theme === 'light' && vp[0] === 1280) await p.screenshot({ path: OUT + `${name}-modemenu-${tag}.png` });
     await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    await p.click(`[data-testid="${id}-input"]`); await p.waitForTimeout(300);
   }
   await p.keyboard.type('hello'); await p.waitForTimeout(300); s = await st(p, id); rec(`${name} ${tag} typing stays expanded`, s.collapsed === 'false');
   for (let i = 0; i < 5; i++) await p.keyboard.press('Backspace');
@@ -71,13 +72,13 @@ for (const theme of THEMES) for (const vp of VPS) {
   if (ONLY.has('alldocs')) await surface('alldocs', theme, vp, 'http://localhost:15174/documents?as=alice', 'alldocs-composer', ['alldocs-composer-references-action', 'alldocs-composer-dock-workflow']);
   if (ONLY.has('deck')) await surface('deck', theme, vp, `http://localhost:15174/documents/${DECK}?type=presentation&as=alice`, 'presentation-composer', ['presentation-composer-scope'], ['deck-action-create-slide', 'deck-action-whole-deck']);
   if (ONLY.has('pipelines')) await surface('pipelines', theme, vp, 'http://localhost:15174/pipelines?as=alice', 'pipelines-composer', ['pipelines-send-option', 'pipelines-composer-insert']);
-  let p;
+  let p, s;
   if (ONLY.has('dm')) {
   // DM
   p = await page(theme, vp);
   await p.goto('http://localhost:15174/social/chat/dm/dev-hank?as=alice');
   await p.waitForSelector('[data-testid="rich-chat-surface-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
-  let s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-idle-${tag}`);
+  s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-idle-${tag}`);
   await p.click('[data-testid="rich-chat-surface-input"]'); await p.waitForTimeout(600);
   s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} focus expands`, s.collapsed === 'false' && await p.locator('[data-testid="rich-chat-surface-format-toolbar"]').count() > 0, JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-focus-${tag}`);
   await p.keyboard.type('hello'); await p.waitForTimeout(300); s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} typing stays expanded`, s.collapsed === 'false');
