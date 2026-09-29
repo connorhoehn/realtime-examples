@@ -88,9 +88,10 @@ vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal
     onSend: (m: { text: string }) => void;
     disabled?: boolean;
     composerTestId?: string;
+    modes?: readonly string[];
     reply?: { quote: string; onDismiss?: () => void } | null;
   }) => (
-    <div data-testid={p.composerTestId ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'}>
+    <div data-testid={p.composerTestId ?? 'rich-chat-surface'} data-disabled={p.disabled ? 'true' : 'false'} data-modes={(p.modes ?? []).join(',')}>
       {p.reply && (
         <div data-testid="quote-block">
           {p.reply.quote}
@@ -327,6 +328,9 @@ describe('DocumentChatPanel', () => {
     // Present and disabled — a composer that vanished would read as the room
     // having gone away. The surface owns the "why" copy; the panel owns the flag.
     expect(screen.getByTestId('document-chat-composer').getAttribute('data-disabled')).toBe('true');
+    // One mode: ContextComposer renders it as a static label
+    // (`document-chat-composer-mode-pill`, data-single-mode), not a menu.
+    expect(screen.getByTestId('document-chat-composer').getAttribute('data-modes')).toBe('chat');
   });
 
   it('says what this conversation is for when it has not started yet', () => {

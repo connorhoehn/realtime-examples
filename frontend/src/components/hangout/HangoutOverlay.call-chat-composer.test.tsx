@@ -265,6 +265,9 @@ describe('HangoutOverlay — call chat composer', () => {
     // ContextComposer's defaults: emoji and attachments on unless turned off.
     expect(composerProps.current?.allowEmoji).not.toBe(false);
     expect(composerProps.current?.allowAttachments).not.toBe(false);
+    // One mode: ContextComposer renders it as a static label
+    // (`call-chat-composer-mode-pill`, data-single-mode), not a menu.
+    expect(composerProps.current?.modes).toEqual(['chat']);
   });
 
   it('scopes @mentions to who is actually on the call', () => {

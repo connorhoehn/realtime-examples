@@ -29,7 +29,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { Banner, Button, PageSection, useToastOptional } from '@connorhoehn/ui-components';
-import { RichChatComposer, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
+import { ContextComposer, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
 import { createWorkGraphApiClient } from '../../work-graph/api';
@@ -37,6 +37,8 @@ import { useWorkGraphWorkspace } from '../../work-graph/workspace';
 import { channelFromConversationPath } from '../../chat/conversationPath';
 import type { WorkGraphAskInRecordings } from '../../chat/workGraphPanel';
 import { WORK_GRAPH_DEFAULT_RETURN } from '../../chat/workGraphPanel';
+import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
+import { documentArgumentItem, searchDocuments } from '../../chat/commands/deps';
 
 export interface AskTranscriptColumnProps {
   ask: WorkGraphAskInRecordings & { from: string | null };
@@ -84,6 +86,15 @@ export function AskTranscriptColumn({ ask, recordingLabel }: AskTranscriptColumn
   // a conversation they were never in.
   const channel = ask.from ? channelFromConversationPath(ask.from, identity.userId) : null;
   const destination = ask.from ?? WORK_GRAPH_DEFAULT_RETURN;
+
+  // `#` names a document in the question, with the same search the
+  // conversation composer and `/open` use. Without a documents domain `#` is
+  // off. A picked document reaches the question as its title, in the text.
+  const documents = useDocumentsDomainOptional()?.documents;
+  const searchDocs = useCallback(
+    (query: string) => searchDocuments(documents ?? [], query).map(documentArgumentItem),
+    [documents],
+  );
 
   const [draft, setDraft] = useState<RichChatDraft | undefined>(
     ask.question ? { html: draftHtml(ask.question), files: [] } : undefined,
@@ -166,20 +177,24 @@ export function AskTranscriptColumn({ ask, recordingLabel }: AskTranscriptColumn
               ? 'The answer is held for you alone in that conversation. Nothing is sent until you post it.'
               : 'The answer waits in that conversation for you to post it. Nothing is sent automatically.'}
           </Banner>
-          {/* The library composer itself, not ContextComposer: this box asks
-              a transcript (nothing is posted) and needs the privacy toggle,
-              which ContextComposer does not carry. No files, no mentions. */}
-          <RichChatComposer
+          {/* The conversation's composer, in Chat only (a static label, no
+              mode menu). The send button asks the transcript — nothing is
+              posted — so no files and no mentions; the privacy toggle picks
+              how the answer is held. */}
+          <ContextComposer
+            context={{ kind: 'conversation', id: channel ?? 'ask-transcript', title: 'Ask this transcript' }}
+            modes={['chat']}
+            modePlaceholders={{ chat: 'Anything for me?' }}
             draft={draft}
             onDraftChange={(next) => setDraft(next)}
             onSend={(message) => submit(message.text)}
-            collapseWhenIdle
             disabled={asking || !channel}
-            placeholder="Anything for me?"
             allowAttachments={false}
             privacy={privacy}
             onPrivacyChange={setPrivacy}
-            data-testid="ask-transcript-composer"
+            {...(documents ? { onSearchDocuments: searchDocs } : {})}
+            data-testid="ask-transcript-composer-dock"
+            composerTestId="ask-transcript-composer"
           />
           <Button
             variant="ghost"

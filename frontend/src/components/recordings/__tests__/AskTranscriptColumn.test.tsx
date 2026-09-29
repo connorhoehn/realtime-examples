@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   privacy: null as null | string,
   onPrivacyChange: null as null | ((next: 'visible' | 'hidden') => void),
   draftHtml: null as null | string,
+  real: false,
+  props: null as null | Record<string, unknown>,
+  documents: [] as Array<Record<string, unknown>>,
 }));
 
 vi.mock('../../../contexts/IdentityContext', () => ({
@@ -19,22 +22,35 @@ vi.mock('../../../contexts/IdentityContext', () => ({
 vi.mock('../../../work-graph/api', () => ({
   createWorkGraphApiClient: () => ({ askTranscript: h.askTranscript }),
 }));
-vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  RichChatComposer: (props: {
-    draft?: { html?: string };
-    privacy?: 'visible' | 'hidden';
-    onPrivacyChange?: (next: 'visible' | 'hidden') => void;
-    onSend: (message: { text: string; html: string; mentions: never[]; files: File[] }) => unknown;
-    disabled?: boolean;
-  }) => {
-    h.onSend = (text: string) => props.onSend({ text, html: '', mentions: [], files: [] });
-    h.privacy = props.privacy ?? null;
-    h.onPrivacyChange = props.onPrivacyChange ?? null;
-    h.draftHtml = props.draft?.html ?? null;
-    return <div data-testid="composer" data-privacy={props.privacy} data-disabled={String(!!props.disabled)} />;
-  },
+vi.mock('../../../providers/DocumentsDomainProvider', () => ({
+  useDocumentsDomainOptional: () => ({ documents: h.documents }),
 }));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown>>();
+  const Real = actual.ContextComposer as (props: Record<string, unknown>) => JSX.Element;
+  return {
+    ...actual,
+    ContextComposer: (props: {
+      context: { kind: string; id: string };
+      modes?: readonly string[];
+      draft?: { html?: string };
+      privacy?: 'visible' | 'hidden';
+      onPrivacyChange?: (next: 'visible' | 'hidden') => void;
+      onSearchDocuments?: (query: string) => unknown;
+      onSend: (message: { text: string; html: string; mentions: never[]; files: File[] }) => unknown;
+      disabled?: boolean;
+      composerTestId?: string;
+    }) => {
+      h.props = props;
+      if (h.real) return <Real {...props} />;
+      h.onSend = (text: string) => props.onSend({ text, html: '', mentions: [], files: [] });
+      h.privacy = props.privacy ?? null;
+      h.onPrivacyChange = props.onPrivacyChange ?? null;
+      h.draftHtml = props.draft?.html ?? null;
+      return <div data-testid={props.composerTestId} data-privacy={props.privacy} data-disabled={String(!!props.disabled)} />;
+    },
+  };
+});
 
 const ask = {
   from: '/social/chat/dm/dev-connor',
@@ -74,13 +90,16 @@ beforeEach(() => {
   h.onSend = null;
   h.privacy = null;
   h.draftHtml = null;
+  h.real = false;
+  h.props = null;
+  h.documents = [];
 });
 afterEach(() => vi.restoreAllMocks());
 
 describe('asking a transcript from the recording it came from', () => {
   it('opens hidden, with the drafted question already in the composer', () => {
     renderColumn(<AskTranscriptColumn ask={ask} />);
-    expect(screen.getByTestId('composer')).toHaveAttribute('data-privacy', 'hidden');
+    expect(screen.getByTestId('ask-transcript-composer')).toHaveAttribute('data-privacy', 'hidden');
     expect(h.draftHtml).toContain('release risks before noon');
     expect(screen.getByTestId('ask-transcript-privacy-note')).toHaveTextContent('Nothing is sent until you post it');
   });
@@ -122,7 +141,7 @@ describe('asking a transcript from the recording it came from', () => {
     renderColumn(<AskTranscriptColumn ask={ask} />);
 
     act(() => { h.onPrivacyChange!('visible'); });
-    await waitFor(() => expect(screen.getByTestId('composer')).toHaveAttribute('data-privacy', 'visible'));
+    await waitFor(() => expect(screen.getByTestId('ask-transcript-composer')).toHaveAttribute('data-privacy', 'visible'));
     await act(async () => { await h.onSend!('Did we agree?'); });
 
     const [card] = heldFor('chat:dm:dev-connor:frank');
@@ -132,8 +151,29 @@ describe('asking a transcript from the recording it came from', () => {
 
   it('asks nothing when the link does not say which conversation it belongs to', async () => {
     renderColumn(<AskTranscriptColumn ask={{ ...ask, from: null }} />);
-    expect(screen.getByTestId('composer')).toHaveAttribute('data-disabled', 'true');
+    expect(screen.getByTestId('ask-transcript-composer')).toHaveAttribute('data-disabled', 'true');
     await act(async () => { await h.onSend!('anything?'); });
     expect(h.askTranscript).not.toHaveBeenCalled();
+  });
+
+  it('is the conversation composer in Chat only, with `#` searching documents', () => {
+    h.documents = [{ id: 'doc-1', title: 'Release risks', updatedAt: '2026-09-20T00:00:00.000Z' }];
+    renderColumn(<AskTranscriptColumn ask={ask} />);
+    expect(h.props).toMatchObject({
+      context: { kind: 'conversation', id: 'chat:dm:dev-connor:frank' },
+      modes: ['chat'],
+      allowAttachments: false,
+    });
+    expect(h.props?.onSearchPeople).toBeUndefined();
+    const search = h.props?.onSearchDocuments as (q: string) => Array<{ label?: string }>;
+    expect(search('release').map((item) => item.label)).toContain('Release risks');
+  });
+
+  it('reads its one mode as a label, not a menu', () => {
+    h.real = true;
+    renderColumn(<AskTranscriptColumn ask={ask} />);
+    const pill = screen.getByTestId('ask-transcript-composer-mode-pill');
+    expect(pill).toHaveAttribute('data-single-mode', 'true');
+    expect(screen.queryByTestId('ask-transcript-composer-mode-menu')).toBeNull();
   });
 });
