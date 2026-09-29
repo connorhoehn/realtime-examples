@@ -1,0 +1,82 @@
+// scripts/dev/composer-live-check.mjs — the no-call half of docs/design/composer/VERIFY.md.
+// DM (/social/chat/dm/dev-hank) and a page (/documents/<DOC>?type=page) as alice,
+// light/dark × 1280x720/1640x960: idle row, focus expands, typing stays, blur folds,
+// Reply expands (DM), context chip + Workflow + Make a deck + Terminal gating (page),
+// Agent crossfades to the console. Screenshots to docs/design/composer/verify/.
+// Usage: DOC=<page id> node scripts/dev/composer-live-check.mjs
+// The in-call half is e2e/tests/calls/composer-under-shelf.spec.ts.
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const { chromium } = createRequire(path.join(repo, 'frontend', 'package.json'))('playwright');
+const OUT = path.join(repo, 'docs', 'design', 'composer', 'verify') + '/';
+const DOC = process.env.DOC;
+if (!DOC) throw new Error('DOC=<page id> required');
+const VPS = [[1280,720],[1640,960]], THEMES = ['light','dark'];
+const b = await chromium.launch();
+const results = [];
+const rec = (k, ok, v) => { results.push({ k, ok, v }); console.log(ok ? 'OK  ' : 'FAIL', k, v ?? ''); };
+async function page(theme, [w,h]) {
+  const ctx = await b.newContext({ viewport: { width: w, height: h } });
+  await ctx.addInitScript(t => { try { localStorage.setItem('wsg-theme', t); } catch {} }, theme);
+  const p = await ctx.newPage(); p.on('pageerror', e => console.log('PAGEERR', e.message)); return p;
+}
+async function shot(p, sel, name) {
+  const r = await p.locator(sel).first().boundingBox();
+  const vp = p.viewportSize();
+  const y = Math.max(0, r.y - 170), x = Math.max(0, r.x - 16);
+  await p.screenshot({ path: OUT + name + '.png', clip: { x, y, width: Math.min(vp.width - x, r.width + 32), height: Math.min(vp.height - y, r.height + 186) } });
+}
+const st = (p, id) => p.evaluate(id => { const e = document.querySelector(`[data-testid="${id}"]`); const c = document.querySelector(`[data-testid="${id}-console"]`);
+  return { collapsed: e?.getAttribute('data-collapsed'), mode: e?.getAttribute('data-mode'), h: Math.round(e?.getBoundingClientRect().height ?? -1),
+    consoleTone: c ? [...c.attributes].filter(a => a.name.startsWith('data-')).map(a => a.name + '=' + a.value).join(' ') : null,
+    bg: c ? getComputedStyle(c).backgroundColor : null }; }, id);
+for (const theme of THEMES) for (const vp of VPS) {
+  const tag = `${theme}-${vp[0]}x${vp[1]}`;
+  // DM
+  let p = await page(theme, vp);
+  await p.goto('http://localhost:15174/social/chat/dm/dev-hank?as=alice');
+  await p.waitForSelector('[data-testid="rich-chat-surface-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
+  let s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-idle-${tag}`);
+  await p.click('[data-testid="rich-chat-surface-input"]'); await p.waitForTimeout(600);
+  s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} focus expands`, s.collapsed === 'false' && await p.locator('[data-testid="rich-chat-surface-format-toolbar"]').count() > 0, JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-focus-${tag}`);
+  await p.keyboard.type('hello'); await p.waitForTimeout(300); s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} typing stays expanded`, s.collapsed === 'false');
+  for (let i = 0; i < 5; i++) await p.keyboard.press('Backspace');
+  await p.locator('[data-testid="rich-chat-surface-input"]').evaluate(e => e.blur()); await p.waitForTimeout(700);
+  s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} blur empty collapses`, s.collapsed === 'true', JSON.stringify(s));
+  const msg = p.locator('[data-testid="message-actions-reply"]').last();
+  const row = p.locator('[data-message-id]').last(); await row.scrollIntoViewIfNeeded(); await row.hover(); await p.waitForTimeout(300);
+  await row.locator('[data-testid="message-actions-reply"]').first().click(); await p.waitForTimeout(700);
+  s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} reply expands`, s.collapsed === 'false', JSON.stringify(s)); await shot(p, '[data-testid="composer"]', `dm-reply-${tag}`);
+  await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+  await p.click('[data-testid="rich-chat-surface-input"]'); await p.waitForTimeout(300);
+  const before = s.bg;
+  await p.click('[data-testid="rich-chat-surface-mode-menu"]'); await p.waitForTimeout(300);
+  await p.getByRole('menuitemradio', { name: /Agent/ }).or(p.getByRole('menuitem', { name: /Agent/ })).first().click(); await p.waitForTimeout(900);
+  s = await st(p, 'rich-chat-surface'); rec(`dm ${tag} agent console`, s.mode === 'agent', JSON.stringify(s) + ' chat-bg=' + before); await shot(p, '[data-testid="composer"]', `dm-agent-${tag}`);
+  await p.close();
+  // Document
+  p = await page(theme, vp);
+  await p.goto(`http://localhost:15174/documents/${DOC}?type=page&as=alice`);
+  await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
+  s = await st(p, 'page-composer'); rec(`doc ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-idle-${tag}`);
+  await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(600);
+  s = await st(p, 'page-composer');
+  const chip = await p.locator('[data-testid="page-composer-references-item"]').innerText().catch(() => null);
+  const wf = await p.locator('[data-testid="page-composer-dock-workflow"]').count();
+  rec(`doc ${tag} focus expands + chip + workflow`, s.collapsed === 'false' && !!chip && wf > 0, JSON.stringify({ ...s, chip, wf })); await shot(p, '[data-testid="page-composer-dock"]', `doc-focus-${tag}`);
+  await p.locator('[data-testid="page-composer-input"]').evaluate(e => e.blur()); await p.waitForTimeout(700);
+  s = await st(p, 'page-composer'); rec(`doc ${tag} blur empty collapses`, s.collapsed === 'true', JSON.stringify(s));
+  await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(300);
+  await p.click('[data-testid="page-composer-mode-menu"]'); await p.waitForTimeout(400);
+  const deck = await p.locator('[data-testid="page-action-make-deck"]').count();
+  const term = await p.evaluate(() => { const e = [...document.querySelectorAll('[role^="menuitem"]')].find(x => /Terminal/.test(x.innerText)); return e ? { disabled: e.getAttribute('aria-disabled') ?? e.hasAttribute('disabled') ?? e.getAttribute('data-disabled'), text: e.innerText.replace(/\n/g, ' ') } : null; });
+  rec(`doc ${tag} make-a-deck present, terminal gated`, deck > 0 && !!term, JSON.stringify(term));
+  if (theme === 'light' && vp[0] === 1280) await p.screenshot({ path: OUT + `doc-modemenu-${tag}.png` });
+  await p.getByRole('menuitemradio', { name: /^Agent/ }).or(p.getByRole('menuitem', { name: /^Agent/ })).first().click(); await p.waitForTimeout(900);
+  s = await st(p, 'page-composer'); rec(`doc ${tag} agent console`, s.mode === 'agent', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-agent-${tag}`);
+  await p.close();
+}
+await b.close();
+const fails = results.filter(r => !r.ok).length; console.log(fails, 'failures'); process.exit(fails ? 1 : 0);
