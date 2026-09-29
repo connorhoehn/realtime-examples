@@ -72,15 +72,15 @@ test.describe('calls/chat-lab-pane', () => {
   test.setTimeout(150_000);
 
   test('L1: /agent on a docked DM call opens the lab as a pane; the shelf, the thread and the composer stay', async ({ browser }) => {
-    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
-    const hank = pair.a;
-    const carol = pair.b;
-    const page = hank.page;
+    const pair = await createUserPair(browser, { a: { as: 'dave' }, b: { as: 'eve' } });
+    const dave = pair.a;
+    const eve = pair.b;
+    const page = dave.page;
     const panelParam = () => new URL(page.url()).searchParams.get('panel');
     try {
-      await openDm(carol, hank);
-      await openDm(hank, carol);
-      await startDmCall(hank, carol);
+      await openDm(eve, dave);
+      await openDm(dave, eve);
+      await startDmCall(dave, eve);
       await expect(page.getByTestId('chat-panel-dock-slot').getByTestId('call-dock')).toBeVisible();
       await watchShelfNode(page);
       const cardsBefore = await page.getByTestId('agent-run-card').count();
@@ -131,7 +131,7 @@ test.describe('calls/chat-lab-pane', () => {
   });
 
   test('L2: an old ?lab=<runId> link opens the lab as the pane', async ({ browser }) => {
-    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const pair = await createUserPair(browser, { a: { as: 'dave' }, b: { as: 'eve' } });
     const page = pair.a.page;
     try {
       await page.goto(`/social/chat/dm/${pair.b.userId}?as=${pair.a.asParam}&lab=legacy-run-1`);
