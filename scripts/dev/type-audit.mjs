@@ -87,6 +87,7 @@ const SEED_PATHS = [
   '/social/contacts',
   '/social/recordings',
   '/documents',
+  '/documents/inbox',
   `/documents/${PAGE_ID}?type=page`,
   `/documents/${DECK_ID}?as=frank`, // alice has no access to the seeded deck; frank edits it
   '/pipelines',
