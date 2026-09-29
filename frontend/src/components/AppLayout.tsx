@@ -25,11 +25,11 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, NavRail, Button, useToast, type NavRailItem } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, Button, useToast } from '@connorhoehn/ui-components';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
-import { documentsSurfaceNav, sidebarSurfaceFor, type SidebarSurface } from './sidebarPreference';
+import { sidebarSurfaceFor, type SidebarSurface } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
@@ -472,26 +472,11 @@ function AppLayoutInner({
   // Video call docked to sidebar — persists across document navigation
   const [dockedVideoDocId, setDockedVideoDocId] = useState<string | null>(null);
 
-  // The Documents surface's grouped nav (expanded sidebar only).
-  const documentsNavItems = useMemo<NavRailItem[]>(() => {
-    // Labels only (the All documents mockup, WS-K): the rail is a list of
-    // places, and the folded strip is where the glyphs live.
-    return documentsSurfaceNav({ chat: unreadBadge, calls: missedBadge }).map((entry) => ({
-      id: entry.to + entry.label,
-      label: entry.label,
-      to: entry.to,
-      group: entry.group,
-      ...(entry.badge ? { badge: entry.badge } : {}),
-    }));
-  }, [unreadBadge, missedBadge]);
-
-  // One item lit, not two: Inbox sits under /documents and Runs under
-  // /pipelines, so a prefix match would light Documents or Pipelines beside it.
-  const documentsNavActiveHref = location.pathname.startsWith('/documents/inbox') ? '/documents/inbox'
-    : location.pathname.startsWith('/documents') ? '/documents'
-    : location.pathname.startsWith('/pipelines/runs') ? '/pipelines/runs'
-    : location.pathname.startsWith('/pipelines') ? '/pipelines'
-    : location.pathname;
+  // 2026-09-29: the Workspace rail (the grouped Work / Social / Media / You
+  // list) is gone on every page. Everything it listed is in the primary nav or
+  // a section band, and the Documents surface's own explorer rail carries
+  // Inbox, All documents, Recent, Shared with me, Templates and Data types.
+  // The left column now exists only to hold a call docked from a document.
 
   // Collapsible left sidebar — collapsed state shows a 56px icon strip,
   // not a fully-hidden surface (the previous behavior left the main content
@@ -520,7 +505,7 @@ function AppLayoutInner({
   // old workspace column — rooms, conversations, activity and a documents list,
   // each duplicated by its own page — is gone; everywhere else the column stays
   // the icon strip, and opens only to hold a call docked from a document.
-  const sidebarExpandable = sidebarSurface === 'documents' || dockedVideoDocId !== null;
+  const sidebarExpandable = dockedVideoDocId !== null;
   const columnOpen = sidebarOpen && sidebarExpandable;
   /** A route's claim: live only. */
   const setSidebarOpenForRoute = useCallback((open: boolean) => {
@@ -549,11 +534,9 @@ function AppLayoutInner({
   // padding. i need the chat calls, et al moved over to the left."
   const SUBNAV_LEFT = 24;
   const SIDEBAR_OPEN_WIDTH = 260;
-  // The Documents surface's Workspace rail is the mockup's 224px column, edge
-  // to edge (NavRail draws its own insets); a docked call keeps the padded 260.
-  const documentsRailOpen = columnOpen && sidebarSurface === 'documents';
-  // No column at all when nothing is docked there (was a 52px icon strip).
-  const SIDEBAR_WIDTH = documentsRailOpen ? 224 : columnOpen ? SIDEBAR_OPEN_WIDTH : 0;
+  // No column at all unless a call is docked there (was a 52px icon strip,
+  // then the 224px Workspace rail on the Documents surface).
+  const SIDEBAR_WIDTH = columnOpen ? SIDEBAR_OPEN_WIDTH : 0;
   const HEADER_H = 53;
   // The band's TOTAL height, border included — measured, not derived. The tabs
   // are `h-9` and the 1px rule sits inside that box, so the whole band is 36px
@@ -636,7 +619,7 @@ function AppLayoutInner({
         // the brand, the section tabs and the page all start on one line.
         subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
-        sidebarClassName={documentsRailOpen ? 'p-0' : 'p-4'}
+        sidebarClassName="p-4"
         sidebarFullHeight={false}
         // Full-bleed drops the padding and the stack gap: an infinite canvas
         // has no width it wants, so every reserved pixel is drawing surface
@@ -790,37 +773,16 @@ function AppLayoutInner({
           </div>
         ) : undefined}
         sidebar={columnOpen ? (
+          // A call docked from a document plays here while you work elsewhere
+          // (DocumentEditorPage portals it into this slot). The column exists
+          // only while the call is docked.
           <>
-          {sidebarSurface === 'documents' ? (
-            // The Documents surface's sidebar is the app's grouped navigation
-            // (PLAN §1.2), not the Social workspace's lists. Always open on
-            // this surface: with the icon strip gone there is nothing to fold
-            // it into.
-            <NavRail
-              title="Workspace"
-              items={documentsNavItems}
-              activeHref={documentsNavActiveHref}
-              match="exact"
-              size="md"
-              width="default"
-              storageKey="gw:shell:documents-nav"
-              renderLink={(item, props) => (item.to ? renderNavLink({ to: item.to }, props) : null)}
-              aria-label="Workspace"
-              data-testid="documents-surface-nav"
-            />
-          ) : (
-            // A call docked from a document plays here while you work
-            // elsewhere (DocumentEditorPage portals it into this slot). The
-            // column exists only while the call is docked.
-            <>
-              <div className="mb-3 flex h-6 items-center">
-                <span className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
-                  Call
-                </span>
-              </div>
-              <div id="sidebar-video-slot" />
-            </>
-          )}
+            <div className="mb-3 flex h-6 items-center">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
+                Call
+              </span>
+            </div>
+            <div id="sidebar-video-slot" />
           </>
         ) : undefined}
       >
