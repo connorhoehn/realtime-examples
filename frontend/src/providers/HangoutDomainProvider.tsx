@@ -896,6 +896,16 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     if (activeDockId !== null && prev.has(activeDockId) && !dockTargets.has(activeDockId)) setActiveDockId(null);
   }, [activeDockId, dockTargets]);
 
+  // DEV-only read-out of the registry for e2e audits (C5: no dock-target leak
+  // across conversation switches). Production bundles never carry it.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    (window as unknown as { __hangoutDockDebug?: unknown }).__hangoutDockDebug = {
+      dockTargets: Array.from(dockTargets.values()).map((t) => ({ id: t.id, layout: t.layout ?? 'panel', title: t.title ?? null })),
+      activeDockId,
+    };
+  }, [dockTargets, activeDockId]);
+
   const dockTo = useCallback((id: string | null) => setActiveDockId(id), []);
   // The widget reports its free-drag; docks read it to show their ghosts.
   const [dockDragging, setDockDragging] = useState(false);
