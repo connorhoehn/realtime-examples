@@ -51,6 +51,12 @@ Evidence lives under `docs/design/document-calls/audit/<id>/`.
   and `useActiveSpeaker` has no hold, so equal voices flip the ring every 200 ms (C4); LVS `/api/health/detailed`
   `cpu` is cumulative CPU seconds ×100, not a rate (`src/handlers/api/index.js:406-408`; fixing it means restarting
   lvs-sfu); a DM whose only message is the call card is not in the conversations index and leaves the rail (C5).
+- Closed 2026-09-29: ui-components 2.407.7 memoises `DockTile` and holds the speaker (pinned in f4258130); the
+  call-card-only DM stays in the rail — cards the gateway posts into a DM are indexed for its members (6dd96691, spec
+  `e2e/tests/calls/call-card-only-dm-in-rail.spec.ts`); LVS `cpu` is percent of one core since the previous sample,
+  with `cpuWindowMs` (live-video-streaming d954794, `test/cpu-rate.test.js`). Saving it restarted lvs-sfu through Tilt
+  at 05:44:56Z with 0 rooms and no call up; after the restart `/api/health/detailed` read `cpu: 3.4` (first sample,
+  26 s window) then `0.28` (2 s window) idle.
 
 ## Pre-audit observations (2026-09-28, before lane A)
 
