@@ -28,3 +28,13 @@ describe('changedMessageIndexMembers', () => {
         expect(changedMessageIndexMembers('room:design', undefined, ['dev-eve'])).toEqual(['dev-eve']);
     });
 });
+
+describe('a card the server posts (no sender)', () => {
+    test('in a DM: both members, so a DM whose only message is a call card has a row', () => {
+        expect(changedMessageIndexMembers('chat:dm:dev-carol:dev-frank', undefined, [])).toEqual(['dev-carol', 'dev-frank']);
+    });
+
+    test('in a channel: nobody — channels are indexed from their sends', () => {
+        expect(changedMessageIndexMembers('room:design', undefined, [])).toEqual([]);
+    });
+});

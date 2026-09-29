@@ -313,6 +313,23 @@ class DistributedWebSocketServer {
     _conversationsStore: DdbConversationsStore | null;
 
     /**
+     * A card the SERVER posted into a DM (a call card, a document card) is
+     * conversation traffic like any message: it goes into the conversations
+     * index for the DM's members. `postSystemMessage` has no index hook (only
+     * a person's send reaches `onDmMessage`), so a DM whose only message was
+     * a call card had no row, and it dropped out of the rail the moment you
+     * opened another conversation (shelf audit C5). Channels are indexed from
+     * their sends and are not touched here. Fire-and-forget: a card is never
+     * held back by the index.
+     */
+    _indexSystemMessage(channel: string, posted: any): void {
+        if (!posted?.id || !this._conversationsStore) return;
+        const members = changedMessageIndexMembers(channel, undefined, []);
+        if (!members.length) return;
+        void this._conversationsStore.recordMessage({ channel, members, message: posted }).catch(() => { /* logged inside */ });
+    }
+
+    /**
      * One chat notification per recipient other than the sender — the shape
      * MessagesPage's unread counting reads (`type: 'chat'`, `channel`).
      *
@@ -1518,7 +1535,7 @@ class DistributedWebSocketServer {
                     const chatService: any = this.services?.get?.('chat');
                     if (!chatService?.postSystemMessage) return;
                     const who = doc.createdByName || doc.createdBy;
-                    return chatService.postSystemMessage(
+                    return Promise.resolve(chatService.postSystemMessage(
                         doc.channel,
                         `${who} created ${doc.title || 'a document'}`,
                         {
@@ -1531,7 +1548,7 @@ class DistributedWebSocketServer {
                             createdBy: doc.createdBy,
                             displayName: doc.createdByName ?? undefined,
                         },
-                    );
+                    )).then((posted: any) => { this._indexSystemMessage(doc.channel, posted); return posted; });
                 },
             });
             const sourceHooks = this.services.get('work-graph-source-hooks') as GatewayWorkGraphSourceHooks | undefined;
@@ -1862,6 +1879,7 @@ class DistributedWebSocketServer {
                                 starter,
                             }),
                         );
+                        this._indexSystemMessage(channel, posted);
                         if (posted?.id) {
                             await callCardIndex.remember(summary.callId, {
                                 channel,
@@ -1891,7 +1909,7 @@ class DistributedWebSocketServer {
                     if (!(await callCardIndex.claim(summary.callId))) return;
                     const starter = summary.callerName || undefined;
                     try {
-                        await chatService.postSystemMessage(
+                        const posted = await chatService.postSystemMessage(
                             channel,
                             callCardText('missed', starter),
                             missedCallMetadata({
@@ -1903,6 +1921,7 @@ class DistributedWebSocketServer {
                                 starter,
                             }),
                         );
+                        this._indexSystemMessage(channel, posted);
                     } catch (e: any) {
                         this.logger.warn(`[call→chat] failed to post missed call card for ${summary.callId}: ${e?.message ?? e}`);
                     }
@@ -1985,7 +2004,7 @@ class DistributedWebSocketServer {
                         }
                         // No live card (a call answered before this shipped, or a
                         // start this cluster never saw): the record stands alone.
-                        await chatService.postSystemMessage(
+                        const posted = await chatService.postSystemMessage(
                             channel,
                             callCardText('live', starter),
                             {
@@ -1999,6 +2018,7 @@ class DistributedWebSocketServer {
                                 displayName: starter,
                             },
                         );
+                        this._indexSystemMessage(channel, posted);
                         await callCardIndex.forget(summary.callId);
                     } catch (e: any) {
                         // Recording a call must never break ending one.
