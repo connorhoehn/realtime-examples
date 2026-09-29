@@ -25,12 +25,11 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, AppShell, Banner, CollapsedIconStrip, CallPresenceIndicator, NavTabs, NavRail, Button, IconButton, useToast, type NavRailItem } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner, AppShell, Banner, CallPresenceIndicator, NavTabs, NavRail, Button, useToast, type NavRailItem } from '@connorhoehn/ui-components';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';
 import { useApiHealth } from '../hooks/useApiHealth';
-import { useNarrowViewport } from '../hooks/useNarrowViewport';
-import { documentsRailDefaultOpen, DOCUMENTS_RAIL_OPEN_MIN_PX, documentsSurfaceNav, readSidebarOpen, shellStorage, sidebarSurfaceFor, writeSidebarOpen, type SidebarSurface } from './sidebarPreference';
+import { documentsSurfaceNav, sidebarSurfaceFor, type SidebarSurface } from './sidebarPreference';
 import { ReactionsOverlay } from './ReactionsOverlay';
 import { NewDocumentModal } from '@connorhoehn/ui-components/doc-editor';
 import { useDeckRecordings } from './doc-editor/deckApi';
@@ -80,12 +79,12 @@ export interface DockVideoContext {
 export interface AppChromeContext extends DockVideoContext {
   sidebarOpen: boolean;
   /**
-   * Collapse or expand the left sidebar, as the USER's choice: it is
-   * remembered for the current surface (see `sidebarPreference.ts`).
+   * Collapse or expand the left column for the current surface, live only.
    *
-   * Collapsing does NOT hide it — the 56px `CollapsedIconStrip` stays on
-   * screen with its expand control, which is what makes a page-driven collapse
-   * something the user can undo without leaving the page.
+   * Since 2026-09-28 there is no folded icon strip: collapsing removes the
+   * column entirely (the page takes the full width), and it comes back when a
+   * route restores it or the surface changes. Only the Documents workspace
+   * rail and a docked call ever occupy the column.
    */
   setSidebarOpen: (open: boolean) => void;
   /**
@@ -140,7 +139,7 @@ export interface FullBleedRouteOptions {
  * collapsed afterwards. Forcing it open would be the same failure in the other
  * direction.
  *
- * The user can still expand it while here — the `CollapsedIconStrip` keeps its
+ * With no icon strip there is nothing to expand from while here; the column
  * expand control — and that is deliberate: a page-driven layout change the user
  * cannot undo without navigating away is a trap, not a feature.
  */
@@ -512,18 +511,12 @@ function AppLayoutInner({
   // route's claim — sits in `sidebarBySurface` on top of what storage says.
   const sidebarSurface = sidebarSurfaceFor(location.pathname);
   const [sidebarBySurface, setSidebarBySurface] = useState<Partial<Record<SidebarSurface, boolean>>>({});
-  // The All documents page opens the Workspace rail from 1440px (WS-K); the
-  // user's stored fold choice for the surface still wins over that default.
-  const belowDocumentsRailWidth = useNarrowViewport(DOCUMENTS_RAIL_OPEN_MIN_PX - 1);
-  const documentsRailFallback = sidebarSurface === 'documents'
-    && documentsRailDefaultOpen(location.pathname, belowDocumentsRailWidth ? 0 : DOCUMENTS_RAIL_OPEN_MIN_PX);
-  const storedSidebarOpen = useMemo(
-    () => (sidebarSurface === 'documents'
-      ? readSidebarOpen(shellStorage(), sidebarSurface, documentsRailFallback)
-      : readSidebarOpen(shellStorage(), sidebarSurface)),
-    [sidebarSurface, documentsRailFallback],
-  );
-  const sidebarOpen = sidebarBySurface[sidebarSurface] ?? storedSidebarOpen;
+  // 2026-09-28: the far-left column is gone as a fixture. There is no folded
+  // icon strip any more and no user toggle: the column exists only where it
+  // carries something (the Documents workspace rail, a docked call) and is
+  // simply absent elsewhere. A route may still fold it for the duration of a
+  // full-bleed canvas (`setSidebarOpenForRoute`), which restores on leave.
+  const sidebarOpen = sidebarBySurface[sidebarSurface] ?? true;
   // Only the Documents surface has an expanded sidebar (its grouped nav). The
   // old workspace column — rooms, conversations, activity and a documents list,
   // each duplicated by its own page — is gone; everywhere else the column stays
@@ -536,7 +529,6 @@ function AppLayoutInner({
   }, [sidebarSurface]);
   /** The user's choice: live, and remembered for this surface. */
   const setSidebarOpen = useCallback((open: boolean) => {
-    writeSidebarOpen(shellStorage(), sidebarSurface, open);
     setSidebarBySurface((prev) => ({ ...prev, [sidebarSurface]: open }));
   }, [sidebarSurface]);
   /**
@@ -557,15 +549,12 @@ function AppLayoutInner({
   // in the rail it sits over. Operator, looking at it: "there is still weird
   // padding. i need the chat calls, et al moved over to the left."
   const SUBNAV_LEFT = 24;
-  // 52: the Folders mockup's strip (WS-H). Collapsed, the strip runs the
-  // window's full height and its menu button sits in the header row
-  // (AppShell `sidebarFullHeight`), so the brand starts beside it.
-  const SIDEBAR_COLLAPSED_WIDTH = 52;
   const SIDEBAR_OPEN_WIDTH = 260;
   // The Documents surface's Workspace rail is the mockup's 224px column, edge
   // to edge (NavRail draws its own insets); a docked call keeps the padded 260.
   const documentsRailOpen = columnOpen && sidebarSurface === 'documents';
-  const SIDEBAR_WIDTH = documentsRailOpen ? 224 : columnOpen ? SIDEBAR_OPEN_WIDTH : SIDEBAR_COLLAPSED_WIDTH;
+  // No column at all when nothing is docked there (was a 52px icon strip).
+  const SIDEBAR_WIDTH = documentsRailOpen ? 224 : columnOpen ? SIDEBAR_OPEN_WIDTH : 0;
   const HEADER_H = 53;
   // The band's TOTAL height, border included — measured, not derived. The tabs
   // are `h-9` and the 1px rule sits inside that box, so the whole band is 36px
@@ -648,8 +637,8 @@ function AppLayoutInner({
         // the brand, the section tabs and the page all start on one line.
         subheaderInset={SUBNAV_LEFT}
         sidebarWidth={SIDEBAR_WIDTH}
-        sidebarClassName={documentsRailOpen ? 'p-0' : columnOpen ? 'p-4' : 'py-0'}
-        sidebarFullHeight={!columnOpen}
+        sidebarClassName={documentsRailOpen ? 'p-0' : 'p-4'}
+        sidebarFullHeight={false}
         // Full-bleed drops the padding and the stack gap: an infinite canvas
         // has no width it wants, so every reserved pixel is drawing surface
         // the user does not get.
@@ -801,23 +790,15 @@ function AppLayoutInner({
             />
           </div>
         ) : undefined}
-        sidebar={
+        sidebar={columnOpen ? (
           <>
-          {columnOpen && sidebarSurface === 'documents' ? (
-            // The Documents surface's expanded sidebar is the app's grouped
-            // navigation (PLAN §1.2), not the Social workspace's lists.
+          {sidebarSurface === 'documents' ? (
+            // The Documents surface's sidebar is the app's grouped navigation
+            // (PLAN §1.2), not the Social workspace's lists. Always open on
+            // this surface: with the icon strip gone there is nothing to fold
+            // it into.
             <NavRail
               title="Workspace"
-              titleAction={
-                <IconButton
-                  aria-label="Collapse sidebar"
-                  title="Collapse sidebar"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setSidebarOpen(false)}
-                  icon={'\u00AB'}
-                />
-              }
               items={documentsNavItems}
               activeHref={documentsNavActiveHref}
               match="exact"
@@ -828,37 +809,21 @@ function AppLayoutInner({
               aria-label="Workspace"
               data-testid="documents-surface-nav"
             />
-          ) : columnOpen ? (
+          ) : (
             // A call docked from a document plays here while you work
-            // elsewhere (DocumentEditorPage portals it into this slot).
+            // elsewhere (DocumentEditorPage portals it into this slot). The
+            // column exists only while the call is docked.
             <>
-              <div className="mb-3 flex h-6 items-center justify-between">
+              <div className="mb-3 flex h-6 items-center">
                 <span className="text-[11px] font-semibold uppercase tracking-wide text-text-tertiary">
                   Call
                 </span>
-                <IconButton
-                  aria-label="Collapse sidebar"
-                  title="Collapse sidebar"
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setSidebarOpen(false)}
-                  icon={'\u00AB'}
-                />
               </div>
               <div id="sidebar-video-slot" />
             </>
-          ) : (
-            <CollapsedIconStrip
-              connectionState={connectionState}
-              headerHeight={HEADER_H}
-              active={activeView === 'pipelines' ? 'pipelines' : activeView === 'doc-editor' ? 'documents' : null}
-              {...(sidebarExpandable ? { onExpand: () => setSidebarOpen(true) } : {})}
-              onPipelines={() => navigate(withIdentity('/pipelines'))}
-              onDocuments={() => navigate(withIdentity('/documents'))}
-            />
           )}
           </>
-        }
+        ) : undefined}
       >
             <ApiDegradedBanner health={apiHealth} />
             <DevIdentityNotice />
