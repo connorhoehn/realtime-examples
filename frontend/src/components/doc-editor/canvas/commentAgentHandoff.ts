@@ -3,7 +3,7 @@
 // WS-J lane B: a margin comment handed to the page's docked agent composer.
 //
 // The margin cards (CanvasDocumentPane → useCanvasGutterItems) and the dock
-// (DocumentEditorPage → DocumentComposerDock) are siblings several layers
+// (DocumentEditorPage → useDocumentComposer) are siblings several layers
 // apart, so the hand-off is a tiny per-document store rather than a prop
 // threaded through both trees: the card publishes, the dock subscribes. It
 // carries what the dock needs to show and send — nothing is sent from here.

@@ -46,7 +46,7 @@ import { createPresentationRow, presentationOpenPath } from './useCreatePresenta
 import type { DocumentExportFormat } from './useDocumentActions';
 import type { DocumentInfo } from '../../hooks/useDocuments';
 
-/** The Run draft pane's panel id (DocumentComposerDock's). */
+/** The Run draft pane's panel id (useDocumentComposer's). */
 const RUN_DRAFT_PANEL_ID = 'run-draft';
 
 export const CREATE_FROM_PIPELINES = {

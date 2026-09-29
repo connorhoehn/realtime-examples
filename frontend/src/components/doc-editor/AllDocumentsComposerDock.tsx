@@ -44,7 +44,7 @@ import { useDocumentAsideOptional } from './explorer/documentAside';
 import { createPresentationRow } from './useCreatePresentation';
 import type { DocumentInfo } from './DocumentListPage';
 
-/** The Run draft pane's panel id (same as DocumentComposerDock's). */
+/** The Run draft pane's panel id (same as useDocumentComposer's). */
 const RUN_DRAFT_PANEL_ID = 'run-draft';
 
 /**

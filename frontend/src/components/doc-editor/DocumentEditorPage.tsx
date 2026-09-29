@@ -70,7 +70,9 @@ import { ChatIcon, DockedAside, FloatingCard, useToastOptional } from '@connorho
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
-import DocumentComposerDock, { DIAGRAM_AGENT_UNAVAILABLE } from './DocumentComposerDock';
+import { ContextComposer, type ComposerContext } from '@connorhoehn/ui-components/social/rich-composer';
+import { DIAGRAM_AGENT_UNAVAILABLE } from '../../chat/documentComposer';
+import { useDocumentComposer, type UseDocumentComposerOptions } from './useDocumentComposer';
 import { WorkbenchStoreContext, useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
 import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
 import { runPagePath } from '../../chat/runPanel';
@@ -615,6 +617,27 @@ export function DocumentBottomRowDock() {
 // it gates. With the provider rendered inside this component, as it used to
 // be, the page could not know whether the review pane had anything to say and
 // had to pass a lead on the off-chance, which is what reserved the margin.
+/**
+ * The page's composer: ui-components' ContextComposer with the document's app
+ * wiring (useDocumentComposer). Its own component so the composer's state —
+ * the task, the draft, a comment reply — lives exactly as long as the footer
+ * shows it, as the editor tabs mount and unmount it.
+ */
+function PageComposer({ context, ...options }: UseDocumentComposerOptions & { context: ComposerContext }) {
+  const composer = useDocumentComposer(options);
+  return (
+    <ContextComposer
+      context={context}
+      {...composer}
+      // One draft per document: moving between the page and its Brief tab
+      // (document ↔ work-item) keeps what is being written.
+      draftKey={`document:${options.documentId}`}
+      data-testid="page-composer-dock"
+      composerTestId="page-composer"
+    />
+  );
+}
+
 function DocumentEditorPageBody({
   documentId,
   embedded = false,
@@ -2467,12 +2490,15 @@ function DocumentEditorPageBody({
       : 'Only the owner and editors can change this work item.';
     // The call's dock sits above the composer (SPEC §2.2): the composer keeps the bottom edge.
     const callDock = embedded ? null : <CallDockBinding />;
+    const composerTitle = isDiagramDoc ? (meta?.title?.trim() || 'Untitled diagram') : pageTitle;
     const composer = isCanvas ? (
-      <DocumentComposerDock
+      <PageComposer
+        // What the composer is attached to: a diagram, a work item's Brief,
+        // or the page. The context gates the chip and the page actions.
+        context={{ kind: isDiagramDoc ? 'diagram' : onBriefTab ? 'work-item' : 'document', id: documentId, title: composerTitle }}
         documentId={documentId}
-        documentTitle={isDiagramDoc ? (meta?.title?.trim() || 'Untitled diagram') : pageTitle}
+        documentTitle={composerTitle}
         {...(isDiagramDoc ? { surface: 'diagram' as const, fileKind: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
-        {...(onBriefTab ? { referenceLabel: 'This work item' } : {})}
         workflows
         idToken={idToken}
         displayName={displayName}

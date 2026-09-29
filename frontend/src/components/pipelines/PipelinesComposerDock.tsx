@@ -47,7 +47,7 @@ import {
   type ComposerMode,
   type ComposerStatus,
 } from '@connorhoehn/ui-components/social/rich-composer';
-import { taskStatusOfRun } from '../doc-editor/DocumentComposerDock';
+import { taskStatusOfRun } from '../../chat/documentComposer';
 import { useAgentRunStatus } from '../../hooks/useAgentRunStatus';
 import {
   useGeneratePipelineDraft,

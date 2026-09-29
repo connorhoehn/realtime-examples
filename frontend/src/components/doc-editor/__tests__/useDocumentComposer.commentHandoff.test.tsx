@@ -4,9 +4,8 @@
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
-import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
-import { DocumentComposerDock } from '../DocumentComposerDock';
+import type { ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
+import { DocumentComposerHarness as PageComposer } from './documentComposerHarness';
 import {
   clearCommentHandoff,
   commentHandoffFor,
@@ -15,21 +14,26 @@ import {
   handoffInstruction,
 } from '../canvas/commentAgentHandoff';
 
-type ComposerProps = ComponentProps<typeof RichChatComposer>;
-const h = vi.hoisted(() => ({ props: null as ComposerProps | null, setContent: vi.fn() }));
+const h = vi.hoisted(() => ({ props: null as ContextComposerProps | null }));
 vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => {
   const react = await import('react');
   return {
     ...(await importOriginal<Record<string, unknown>>()),
-    RichChatComposer: react.forwardRef((p: ComposerProps, ref) => {
+    ContextComposer: (p: ContextComposerProps) => {
       h.props = p;
-      react.useImperativeHandle(ref, () => ({
-        editor: { isDestroyed: false, chain: () => ({ setContent: (html: string) => { h.setContent(html); return { focus: () => ({ run: () => true }) }; } }) },
+      react.useImperativeHandle(p.composerRef, () => ({
+        editor: { isDestroyed: false, getHTML: () => '', commands: { focus: () => true }, chain: () => ({ focus: () => ({ run: () => true }) }) },
         focus: () => {},
         insertText: () => {},
-      }));
-      return <div data-testid={p['data-testid']} />;
-    }),
+      }) as never);
+      return (
+        <div data-testid={p['data-testid']}>
+          {p.above}
+          {p.strip}
+          {p.replacement ?? <div data-testid={p.composerTestId} />}
+        </div>
+      );
+    },
   };
 });
 vi.mock('../../../hooks/useChatAttachmentUpload', () => ({ useChatAttachmentUpload: () => ({ uploadAll: vi.fn(), uploadOne: vi.fn() }) }));
@@ -38,7 +42,9 @@ vi.mock('../../../hooks/useAgentRunStatus', () => ({ requestAgentEdit: vi.fn(), 
 const message = (text: string) => ({ html: '', text, mentions: [], privacy: 'visible' as const, files: [] });
 const carol = { documentId: 'd1', commentId: 'c-1', author: 'carol@local.dev', text: 'Rollback procedure needs an owner — I can take it if nobody has.', quote: 'Publish the rollback procedure' };
 
-beforeEach(() => { h.props = null; h.setContent.mockReset(); clearCommentHandoff('d1'); });
+beforeEach(() => { h.props = null; clearCommentHandoff('d1'); });
+const CTX = { mode: 'agent' as const, context: { kind: 'document' as const, id: 'd1', title: 'Plan' } };
+
 afterEach(cleanup);
 
 describe('commentAgentHandoff helpers', () => {
@@ -49,21 +55,22 @@ describe('commentAgentHandoff helpers', () => {
   });
 });
 
-describe('DocumentComposerDock — a comment handed over', () => {
+describe('useDocumentComposer — a comment handed over', () => {
   it('switches to Agent, adds the comment chip, prefills and sends with the comment', async () => {
     const requestEdit = vi.fn(async () => ({ runId: 'run-1', pipelineId: 'document-agent-edit', documentId: 'd1', agent: { userId: 'a', displayName: 'Haiku' } }));
-    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
+    render(<PageComposer documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
     act(() => { handOffComment(carol); });
 
     expect(h.props!.mode).toBe('agent');
+    // The page chip is the context's (ContextComposer draws it); the comment is a second chip.
+    expect(h.props!.context).toMatchObject({ kind: 'document', id: 'd1', title: 'Plan' });
     expect(h.props!.references).toEqual([
-      { id: 'd1', label: 'Plan' },
       { id: 'comment:c-1', label: 'carol on “Publish the rollback procedure”' },
     ]);
-    expect(h.setContent).toHaveBeenCalledWith('<p>Address carol’s comment: Rollback procedure needs an owner — I can take it if nobody has.</p>');
+    expect(h.props!.draft?.html).toBe('<p>Address carol’s comment: Rollback procedure needs an owner — I can take it if nobody has.</p>');
     expect(screen.getByTestId('page-composer-comment').textContent).toMatch(/Answering carol@local\.dev’s comment/);
 
-    await act(async () => { await h.props!.onSend(message('Address carol’s comment: add Carol as the rollback owner')); });
+    await act(async () => { await h.props!.onSend(message('Address carol’s comment: add Carol as the rollback owner'), CTX); });
     expect(requestEdit).toHaveBeenCalledWith('tok', expect.objectContaining({
       instruction: 'Address carol’s comment: add Carol as the rollback owner', commentId: 'c-1', resolveOnApply: true,
     }));
@@ -72,16 +79,16 @@ describe('DocumentComposerDock — a comment handed over', () => {
 
   it('"Resolve when applied" off travels with the send; removing the chip drops the comment', async () => {
     const requestEdit = vi.fn(async () => ({ runId: 'run-1', pipelineId: 'p', documentId: 'd1', agent: { userId: 'a', displayName: 'Haiku' } }));
-    render(<DocumentComposerDock documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
+    render(<PageComposer documentId="d1" documentTitle="Plan" idToken="tok" displayName="Connor" requestEdit={requestEdit} />);
     act(() => { handOffComment(carol); });
     fireEvent.click(screen.getByTestId('page-composer-comment-resolve'));
-    await act(async () => { await h.props!.onSend(message('do it')); });
+    await act(async () => { await h.props!.onSend(message('do it'), CTX); });
     expect(requestEdit).toHaveBeenLastCalledWith('tok', expect.objectContaining({ commentId: 'c-1', resolveOnApply: false }));
 
     act(() => { handOffComment(carol); });
     act(() => { h.props!.onRemoveReference!('comment:c-1'); });
     expect(commentHandoffFor('d1')).toBeNull();
-    await act(async () => { await h.props!.onSend(message('plain edit')); });
+    await act(async () => { await h.props!.onSend(message('plain edit'), CTX); });
     expect(requestEdit).toHaveBeenLastCalledWith('tok', expect.not.objectContaining({ commentId: expect.anything() }));
   });
 });

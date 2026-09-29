@@ -1,22 +1,37 @@
-// The docked composer's /workflow and Prepare run (WS-E, R6): the command lists
-// only catalog pipelines, "Workflow ▾" writes the command line the chip names,
-// and Send saves ONE run draft (one PUT) and starts nothing (zero triggers).
-import { act, cleanup, render, screen, fireEvent } from '@testing-library/react';
+// The page composer's /workflow and Prepare run (WS-E, R6): the command lists
+// only catalog pipelines, a `Workflow ⌄` pick writes the command line the chip
+// names, and Send saves ONE run draft (one PUT) and starts nothing (zero
+// triggers). The menu and the "Prepare run" label are ContextComposer's; the
+// integration suite (useDocumentComposer.contextComposer) presses them.
+import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ComponentProps } from 'react';
-import type { RichChatComposer } from '@connorhoehn/ui-components/social/rich-composer';
-import { DocumentComposerDock, RUN_DRAFT_PANEL_ID } from '../DocumentComposerDock';
+import type { ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
+import { RUN_DRAFT_PANEL_ID } from '../explorer/RunDraftPane';
+import { DocumentComposerHarness } from './documentComposerHarness';
 import { DocumentAsideContext, type DocumentAsideApi } from '../explorer/documentAside';
 
-type ComposerProps = ComponentProps<typeof RichChatComposer>;
-const h = vi.hoisted(() => ({ props: null as ComposerProps | null }));
-vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  RichChatComposer: (p: ComposerProps) => {
-    h.props = p;
-    return <div data-testid={p['data-testid']}>{p.toolbarExtras}</div>;
-  },
-}));
+const h = vi.hoisted(() => ({ props: null as ContextComposerProps | null }));
+vi.mock('@connorhoehn/ui-components/social/rich-composer', async (importOriginal) => {
+  const react = await import('react');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    ContextComposer: (p: ContextComposerProps) => {
+      h.props = p;
+      react.useImperativeHandle(p.composerRef, () => ({
+        editor: { isDestroyed: false, getHTML: () => '', commands: { focus: () => true }, chain: () => ({ focus: () => ({ run: () => true }) }) },
+        focus: () => {},
+        insertText: () => {},
+      }) as never);
+      return (
+        <div data-testid={p['data-testid']}>
+          {p.above}
+          {p.strip}
+          {p.replacement ?? <div data-testid={p.composerTestId} />}
+        </div>
+      );
+    },
+  };
+});
 vi.mock('../../../hooks/useChatAttachmentUpload', () => ({ useChatAttachmentUpload: () => ({ uploadAll: vi.fn(), uploadOne: vi.fn() }) }));
 vi.mock('../../../hooks/useAgentRunStatus', () => ({ requestAgentEdit: vi.fn(), useAgentRunStatus: () => () => undefined }));
 
@@ -48,6 +63,8 @@ beforeEach(() => {
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+const CTX = { mode: 'agent' as const, context: { kind: 'document' as const, id: 'd1', title: 'Plan' } };
+
 
 const message = (text: string, command?: { trigger: string; argument?: { id: string; label: string } }) => ({
   html: '', text, mentions: [], privacy: 'visible' as const, files: [], ...(command ? { command } : {}),
@@ -57,13 +74,13 @@ function renderDock(aside?: Partial<DocumentAsideApi>) {
   const api: DocumentAsideApi = { host: null, hosts: {}, collapsed: true, activeId: null, close: vi.fn(), registerPanel: () => () => {}, open: vi.fn(), ...aside };
   render(
     <DocumentAsideContext.Provider value={api}>
-      <DocumentComposerDock documentId="d1" documentTitle="Release plan" idToken="tok" displayName="Connor" workflows referenceLabel="This work item" apiBaseUrl="http://api" />
+      <DocumentComposerHarness context={{ kind: 'work-item', id: 'd1', title: 'Release plan' }} documentId="d1" documentTitle="Release plan" idToken="tok" displayName="Connor" workflows apiBaseUrl="http://api" />
     </DocumentAsideContext.Provider>,
   );
   return api;
 }
 
-describe('DocumentComposerDock /workflow', () => {
+describe('useDocumentComposer /workflow', () => {
   it('lists only catalog pipelines — this kind first, never archived or conversation work', async () => {
     renderDock();
     const cmd = h.props!.commands!.find((c) => c.trigger === '/workflow');
@@ -73,27 +90,33 @@ describe('DocumentComposerDock /workflow', () => {
     expect((await cmd!.argument!.search('deck')).map((i) => i.id)).toEqual(['presentation-deck']);
   });
 
-  it('names the context chip and lets it be removed', async () => {
+  it('offers every catalog pipeline in Workflow ⌄', () => {
     renderDock();
-    expect(h.props!.references).toEqual([{ id: 'd1', label: 'This work item' }]);
-    await act(async () => { h.props!.onRemoveReference?.('d1'); });
-    expect(h.props!.references).toEqual([]);
+    expect(h.props!.workflows?.map((w) => w.id)).toEqual(['doc-summary', 'migration-plan', 'presentation-deck', 'audit-rollup-probe']);
   });
 
-  it('"Workflow ▾" writes the command line and the pick the chip names; Send reads Prepare run', async () => {
+  it('the context chip (a work item here) is the run draft source; removing it drops the source', async () => {
     renderDock();
-    fireEvent.click(screen.getByTestId('page-composer-workflow'));
-    fireEvent.click(await screen.findByTestId('page-composer-workflow-presentation-deck'));
+    expect(h.props!.context.kind).toBe('work-item');
+    await act(async () => { h.props!.onRemoveContext?.(); });
+    await act(async () => { await h.props!.onSend(message('/workflow doc-summary summarise the risks'), CTX); });
+    const put = calls.filter((c) => c.method === 'PUT')[0]!;
+    expect(put.body).toMatchObject({ pipelineId: 'doc-summary', instruction: 'summarise the risks' });
+    expect(put.body).not.toHaveProperty('sources');
+  });
+
+  it('a Workflow ⌄ pick writes the command line and the pick the chip names', async () => {
+    renderDock();
+    act(() => { h.props!.onWorkflow?.('presentation-deck'); });
     expect(h.props!.draft?.html).toBe('<p>/workflow presentation-deck</p><p></p>');
     expect(h.props!.draft?.command).toMatchObject({ trigger: '/workflow', argument: { id: 'presentation-deck' } });
-    expect(h.props!.submitLabel).toBe('Prepare run');
   });
 
   it('Prepare run saves one draft (one PUT), starts nothing and opens the Run draft pane', async () => {
     const aside = renderDock();
     let sent: unknown;
     await act(async () => {
-      sent = await h.props!.onSend(message('/agent /workflow presentation-deck Create a short release-readiness deck', { trigger: '/workflow', argument: { id: 'presentation-deck', label: 'presentation-deck' } }));
+      sent = await h.props!.onSend(message('/agent /workflow presentation-deck Create a short release-readiness deck', { trigger: '/workflow', argument: { id: 'presentation-deck', label: 'presentation-deck' } }), CTX);
     });
     expect(sent).toBe(true);
     const puts = calls.filter((c) => c.method === 'PUT');
@@ -108,11 +131,11 @@ describe('DocumentComposerDock /workflow', () => {
   it('a typed pipeline id works without the menu; an unknown one is refused with the reason', async () => {
     renderDock();
     let sent: unknown;
-    await act(async () => { sent = await h.props!.onSend(message('/workflow nope do it')); });
+    await act(async () => { sent = await h.props!.onSend(message('/workflow nope do it'), CTX); });
     expect(sent).toBe(false);
     expect(screen.getByTestId('page-composer-error').textContent).toMatch(/No pipeline called “nope”/);
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
-    await act(async () => { sent = await h.props!.onSend(message('/workflow doc-summary summarise the risks')); });
+    await act(async () => { sent = await h.props!.onSend(message('/workflow doc-summary summarise the risks'), CTX); });
     expect(sent).toBe(true);
     expect(calls.filter((c) => c.method === 'PUT')[0]!.body).toMatchObject({ pipelineId: 'doc-summary', instruction: 'summarise the risks' });
   });
@@ -120,7 +143,7 @@ describe('DocumentComposerDock /workflow', () => {
   it('a workflow with no instruction is refused, not saved', async () => {
     renderDock();
     let sent: unknown;
-    await act(async () => { sent = await h.props!.onSend(message('/workflow doc-summary')); });
+    await act(async () => { sent = await h.props!.onSend(message('/workflow doc-summary'), CTX); });
     expect(sent).toBe(false);
     expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(0);
   });
