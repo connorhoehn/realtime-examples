@@ -251,3 +251,17 @@ Lane 1 builds on whatever of that has reached origin main and must not touch the
   tests pass unchanged.
 - UI released at the next free minor and pinned; typecheck, tests and build green in both repos; live screenshots
   of both URLs at both sizes and themes with a call docked; both pushed.
+
+## Amendment 2026-09-28 22:30 — after ui-components 2.406.1
+
+- **`dock` and `modes` are part of `ContextComposer`'s first release.** ui-components 2.406.1 (`e9b592eb`) added both to
+  `AgentComposerDock` for aws-agentcore: `dock` renders the call shelf above the composer where the host has no
+  `ChatPanel`/`EditorShell` slot of its own (their initiative, document and search pages); `modes` restricts the mode set
+  per context (search = agent only; initiative/document = agent + chat; computer lab = terminal). Fold both into the
+  composite: `dock?: ReactNode` rendered by the composite above its row when given, and `modes?: ComposerMode[]` derived
+  by the context preset by default and overridable. realtime-examples keeps the host-slot placement (the portal-host
+  reason in §2 stands; do not pass `dock` there). The wrapper keeps its test ids `<id>-dock-slot`, `<id>-workflow`.
+- **Next free ui-components version is now 2.407.0**, not 2.406.0.
+- **Names from the token:** when the composite or a call hook shows the local participant's name from identity, read
+  `displayName` first, then `given_name`/`family_name` — the gateway's `SKIP_AUTH` bypass reads only the latter and
+  aws-agentcore's BFF tokens carry `displayName`.
