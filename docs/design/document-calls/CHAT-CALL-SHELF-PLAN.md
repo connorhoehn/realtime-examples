@@ -139,6 +139,17 @@ from the main checkout).**
   chromes would be its own project (`AutoplayGate` owns the remote element).
 - **Fixed on the way:** a pop-out was re-docked at once by the arrival effect (now docks once per arrival); the dock
   registry undocked on every re-registration of the same id (now only when the target is gone).
-- **Not done:** the live check — platform-api (:13001) was down; the frontend and gateway were up. Run it when the
-  stack is up: two contexts, a DM call, screenshot the callee's conversation light + dark at 1280×720 and compare the
-  bottom band with `mockups/02-in-call-dock.png`.
+- **Live check — done 2026-09-28/29** (platform-api back up), judged by `scripts/dev/validate-chat-call-shelf.sh`,
+  row by row in [`SHELF-AUDIT-LEDGER.md`](SHELF-AUDIT-LEDGER.md) with evidence under `audit/<id>/`. The shelf held
+  where it was built right (A1 shelf 218 ms after `accepted`, flush on the composer; A2, A5, A7, A9, A13, A17, B1,
+  B2, B6, B7, C1, C5, C6 match) and was wrong in 16 rows, each fixed and re-checked live: re-docking and the
+  hidden-panel dock (A3, A4), the 1280×720 header (A8, A12), the caller's ring read as a call (A11 — dock phase
+  `calling`), a group card left Live (A6), SFU outage / 401 read as a hang-up (A14, B8), LIVE and the card after a
+  failed `/end` or a reload (A15, A16), leaked recording transports (B3), a screen share no shelf tile drew (B4),
+  full-resolution video into 132×74 tiles (B5 — simulcast, the shelf takes the low layer), 24 idle frames a minute
+  per client (C2 → 8), shelf renders and the speaker detector's rebuilds (C4 → once a second), and a DM drop across
+  two gateway replicas (C3 — realtime-modules 0.98.1–0.98.3). The first mockup comparison (the bottom band of
+  `mockups/02-in-call-dock.png`, light + dark, 1280×720 and 1640×960) is A8. Still open, recorded in the ledger:
+  the clock re-renders the dock tiles and four people talking flip the speaker ring every 200 ms (ui-components
+  `DockTile` / `useActiveSpeaker`, C4); a DM whose only message is the call card leaves the rail when you open
+  another conversation (C5).

@@ -154,13 +154,19 @@ from `callCardRecordingFields`, with a `Dismiss` link; auto-dismisses after 10 s
 in the footer slot: "Lost the call — <reason>" with `Rejoin` and `Dismiss`). At 1280 × 720 the tile row is 74 px tall
 and the header wraps chips off first, then the `Documents` and `People` labels shrink to icon + badge.
 
-**Conversation shelf (2026-09-28, realtime-examples `8db17b0a`, ui-components 2.401.0).** The same `CallDock` is
-the chrome a *hangout* gets inside its conversation: `MessagesPage` registers the chat column as a `VideoDockTarget`
-with `layout: 'shelf'` and the conversation's title, and `HangoutOverlay` draws `HangoutShelfDock.tsx` (overlay state
-→ `CallDockProps`) through its permanent portal host into `ChatPanel`'s `dock` slot, right above the composer. No
-`documents`; `extras` carries the reactions trigger, the recording chip and the side-panel toggles; People / Devices /
-Chat / Effects open as the `call` chat side-panel kind (`?panel=call:<tab>`). Audit: `CHAT-CALL-SHELF-AUDIT-GOAL.md`
-and `SHELF-AUDIT-LEDGER.md`.
+**Conversation shelf (2026-09-28, realtime-examples `8db17b0a`; as shipped after the 2026-09-29 audit,
+ui-components 2.406 and later).** The same `CallDock` is the chrome a *hangout* gets inside its conversation: `MessagesPage`
+registers the chat column as a `VideoDockTarget` with `layout: 'shelf'` and the conversation's title, and
+`HangoutOverlay` draws `HangoutShelfDock.tsx` (overlay state → `CallDockProps`, memoised) through its permanent portal
+host into `ChatPanel`'s `dock` slot, right above the composer. No `documents`; `extras` carries the reactions trigger,
+the recording chip and the side-panel toggles (not People or Devices — the dock's own People button and gear open
+those). Phases: the caller's side reads `calling` until the accept ("Calling <name>…", no clock, no head count, Share
+disabled, Leave reads Cancel), then `active` with the clock from the accept; a transport the SFU dropped is
+`reconnecting`, then `error` "Lost the call" with Rejoin — never a hang-up. People / Devices / Chat / Effects open as
+the `call` chat side-panel kind (`?panel=call:<tab>`), in the page's right-hand pane beside the shelf, tab and URL in
+step both ways; on a view of the conversation with no composer (Documents, Files) the call floats and re-docks on
+Chat. Shelf tiles ask the SFU for the lowest simulcast layer (spatial 0, 320×240 from a 640×480 camera); popped out,
+the same consumers switch to the top layer. Audit: `CHAT-CALL-SHELF-AUDIT-GOAL.md` and `SHELF-AUDIT-LEDGER.md`.
 
 ### 2.3 Call settings, Audio & video — mockup 03b (03 deltas noted)
 
