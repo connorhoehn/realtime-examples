@@ -136,7 +136,7 @@ function hookReturn(leave = vi.fn()) {
   };
 }
 
-function setup(over: { layout?: 'shelf' | 'panel'; sidePanel?: VideoDockSidePanel } = {}) {
+function setup(over: { layout?: 'shelf' | 'panel'; sidePanel?: VideoDockSidePanel; ringing?: boolean } = {}) {
   const dockElement = document.createElement('div');
   dockElement.setAttribute('data-testid', 'the-dock');
   document.body.appendChild(dockElement);
@@ -154,6 +154,7 @@ function setup(over: { layout?: 'shelf' | 'panel'; sidePanel?: VideoDockSidePane
     activeDockId: 'chat-canvas',
     onDockTo,
     dockElement,
+    ...(over.ringing ? { targetUserIds: ['dev-alice'], targetDisplayNames: ['Alice Chen'] } : {}),
   };
   const view = render(
     <HangoutOverlay {...props} dockLayout={over.layout ?? 'shelf'} dockTitle="Alice Chen" dockSidePanel={sidePanel} />,
@@ -199,6 +200,31 @@ describe('HangoutOverlay — the conversation shelf', () => {
     // toggles do not repeat them (two gears side by side, 1280×720 overlap).
     expect(within(extras).queryByTestId('call-people-open')).toBeNull();
     expect(within(extras).queryByTestId('call-side-panel-open-devices')).toBeNull();
+  });
+
+  it('A11: a targeted ring before anyone answers is the calling state — no clock, no count, Cancel', () => {
+    const ret = hookReturn();
+    ret.members = [ret.members[0]];
+    mockUseLVSHangout.mockReturnValue(ret);
+    const { dockElement } = setup({ ringing: true });
+    const dock = within(dockElement).getByTestId('call-dock');
+    expect(dock.getAttribute('data-phase')).toBe('calling');
+    expect(within(dock).getByTestId('call-dock-meta').textContent).toBe('Calling Alice Chen…');
+    expect(within(dock).getByTestId('call-dock-leave').textContent).toMatch(/Cancel/);
+  });
+
+  it('A14: a transport failure keeps the shelf, showing Lost the call with Rejoin — the call is not ended', () => {
+    const leave = vi.fn();
+    const ret = { ...hookReturn(leave), connectionState: 'failed' as const };
+    ret.members = [ret.members[0]];
+    mockUseLVSHangout.mockReturnValue(ret);
+    const { dockElement } = setup();
+    expect(dockElement.querySelector('[data-testid="hangout-overlay"]')?.getAttribute('data-chrome')).toBe('shelf');
+    const dock = within(dockElement).getByTestId('call-dock');
+    expect(dock.getAttribute('data-phase')).toBe('error');
+    expect(dock.textContent).toMatch(/Lost the call/);
+    expect(within(dock).getByTestId('call-dock-rejoin')).toBeTruthy();
+    expect(leave).not.toHaveBeenCalled();
   });
 
   it("draws a peer's screen share in the peer's tile and keeps their camera stream mounted as the audio sink", () => {

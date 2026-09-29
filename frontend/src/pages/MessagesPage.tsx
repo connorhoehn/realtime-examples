@@ -1296,10 +1296,13 @@ function MessagesPageBody() {
   // right-hand pane, as the `call` side-panel kind (`?panel=call:<tab>`).
   const { session: dockSession, registerDockTarget, activeDockId: dockActiveId, dockTo } = activeSession;
   const dockedInChat = dockActiveId === CHAT_DOCK_ID;
+  // A dropped call (`dropped`: the SFU went away, Rejoin is on offer) keeps
+  // its shelf — its phase reads `ended`, but popping it out to the floating
+  // widget would move the Lost-the-call banner away from the conversation.
   const callIsThisConversation =
     !!activeChannel
     && channelForLobby(dockSession.lobbyName ?? null) === activeChannel
-    && dockSession.phase !== 'idle' && dockSession.phase !== 'ended';
+    && ((dockSession.phase !== 'idle' && dockSession.phase !== 'ended') || dockSession.dropped === true);
   // The conversation's view (Chat, Files, Documents, Pinned, Calls). Declared
   // here because the shelf reads it: the dock slot lives in the Chat view's
   // panel, so on any other view the call floats instead of docking into a

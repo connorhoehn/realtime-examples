@@ -34,6 +34,13 @@ export interface HangoutShelfDockProps {
   /** The conversation's name (`#general`, `Alice Chen`). */
   title: string;
   phase: HangoutPhase;
+  /**
+   * The caller's side of a 1:1 or group ring before anyone accepts: the
+   * dock's `calling` phase ("Calling <name>…", no clock, no head count,
+   * Leave reads Cancel) instead of a one-person call with a running clock.
+   * Only while the call itself is up — a reconnect or failure still shows.
+   */
+  callingTo: string | null;
   /** Distinct people on the call, you included. */
   participantCount: number;
   /** The overlay's call clock, in seconds. */
@@ -74,6 +81,7 @@ export interface HangoutShelfDockProps {
 export function HangoutShelfDock({
   title,
   phase,
+  callingTo,
   participantCount,
   durationSeconds,
   local,
@@ -126,7 +134,8 @@ export function HangoutShelfDock({
   }, [local, remotes, isCameraOn, isScreenSharing, screenSharer, screenShare]);
 
   const toggleTab = (tab: string) => onSideTabChange(sideTab === tab ? null : tab);
-  const dockPhase = SHELF_PHASE[phase];
+  const ringing = callingTo !== null && (phase === 'live' || phase === 'connecting');
+  const dockPhase: CallDockPhase = ringing ? 'calling' : SHELF_PHASE[phase];
   // Your own tile never wears the speaking ring (mockups 02/06).
   const otherSpeaker = activeSpeakerId && activeSpeakerId !== local?.id ? activeSpeakerId : null;
 
@@ -134,8 +143,9 @@ export function HangoutShelfDock({
     <CallDock
       title={title}
       participantCount={participantCount}
-      elapsedMs={phase === 'live' || phase === 'reconnecting' ? durationSeconds * 1000 : null}
+      elapsedMs={!ringing && (phase === 'live' || phase === 'reconnecting') ? durationSeconds * 1000 : null}
       phase={dockPhase}
+      {...(ringing && callingTo ? { callingTo } : {})}
       participants={participants}
       localParticipantId={local?.id ?? ''}
       activeSpeakerId={otherSpeaker}
@@ -172,8 +182,11 @@ export function HangoutShelfDock({
       {...(dockPhase === 'error'
         ? {
             error: {
-              title: 'Call disconnected',
-              message: 'connection lost after repeated retries',
+              // The transport could not recover (the SFU went away or
+              // refused us): nothing on the call is live any more, and a
+              // Rejoin starts a fresh session in the same call.
+              title: 'Lost the call',
+              message: 'the connection to the call service dropped and did not come back',
               retryLabel: 'Rejoin',
               onRetry: onRejoin,
             },

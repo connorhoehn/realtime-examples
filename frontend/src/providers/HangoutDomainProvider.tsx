@@ -851,8 +851,9 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
       // reads as "1 in call" to the only two people in it.
       participantCount: sessionLobby ? peerCount + 1 : 0,
       inRoomNotOnCall: roomSlug !== null && !inCall,
+      dropped: hangout.open && hangoutPhase === 'failed',
     };
-  }, [hangoutPhase, sessionLobby, roomSlug, roomName, rosterCallId, peerCount, documentCallSession]);
+  }, [hangoutPhase, hangout.open, sessionLobby, roomSlug, roomName, rosterCallId, peerCount, documentCallSession]);
 
   // ── Video dock registry ────────────────────────────────────────────
   //

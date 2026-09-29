@@ -55,6 +55,14 @@ export interface ActiveSession {
    * distinction the document page could not previously make.
    */
   inRoomNotOnCall: boolean;
+  /**
+   * The call dropped (the SFU went away, the transport could not recover)
+   * and its window is still open offering Rejoin. `phase` reads `ended` —
+   * nothing is live, nobody should be told "Call in progress" — but the
+   * surface that hosted the call keeps it, so the Lost-the-call banner and
+   * its Rejoin stay where the person was looking.
+   */
+  dropped?: boolean;
 }
 
 /** No session: the honest zero value, so consumers never branch on null. */

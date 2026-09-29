@@ -53,11 +53,12 @@ const dock_ = vi.hoisted(() => ({
   targets: [] as Array<Record<string, unknown>>,
   unregistered: new Set<Record<string, unknown>>(),
   dockTo: vi.fn(),
+  session: { phase: 'live', inCall: true, lobbyName: 'room:design-guild' } as Record<string, unknown>,
 }));
 vi.mock('../../providers/HangoutDomainProvider', () => ({
   useHangoutDomainOptional: () => ({ hangoutRooms: { rooms, refetch: rooms_.refetch } }),
   useActiveSession: () => ({
-    session: { phase: 'live', inCall: true, lobbyName: 'room:design-guild' },
+    session: dock_.session,
     registerDockTarget: (t: Record<string, unknown>) => { dock_.targets.push(t); return () => { dock_.unregistered.add(t); }; },
     activeDockId: dock_.activeDockId,
     dockTo: dock_.dockTo,
@@ -67,7 +68,7 @@ vi.mock('../../providers/HangoutDomainProvider', () => ({
 import MessagesPage from '../MessagesPage';
 
 afterEach(cleanup);
-beforeEach(() => { dock_.activeDockId = 'chat-canvas'; dock_.targets.length = 0; dock_.unregistered.clear(); dock_.dockTo.mockClear(); });
+beforeEach(() => { dock_.session = { phase: 'live', inCall: true, lobbyName: 'room:design-guild' }; dock_.activeDockId = 'chat-canvas'; dock_.targets.length = 0; dock_.unregistered.clear(); dock_.dockTo.mockClear(); });
 
 const open = async (search = '') => {
   render(<MemoryRouter initialEntries={[`/social/chat?channel=room:design-guild${search}`]}><MessagesPage /></MemoryRouter>);
@@ -86,6 +87,18 @@ describe('the conversation call shelf', () => {
     expect(t.layout).toBe('shelf');
     expect(t.title).toBe('#Design Guild');
     expect(t.sidePanel?.activeTab).toBeNull();
+  });
+
+  it('A14: a dropped call (Lost the call, Rejoin on offer) keeps its shelf in the dock slot', async () => {
+    dock_.session = { phase: 'ended', inCall: false, dropped: true, lobbyName: 'room:design-guild' };
+    await open();
+    expect(screen.getByTestId('chat-panel-dock-slot').contains(screen.getByTestId('chat-call-dock'))).toBe(true);
+    cleanup();
+    // The same `ended` phase without `dropped` (a call that is over) has no shelf.
+    dock_.session = { phase: 'ended', inCall: false, lobbyName: 'room:design-guild' };
+    render(<MemoryRouter initialEntries={['/social/chat?channel=room:design-guild']}><MessagesPage /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByTestId('chat-panel-composer-slot')).toBeInTheDocument());
+    expect(screen.queryByTestId('chat-call-dock')).toBeNull();
   });
 
   it('holds the call in the dock slot directly above the composer', async () => {

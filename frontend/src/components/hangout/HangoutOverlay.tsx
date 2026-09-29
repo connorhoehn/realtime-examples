@@ -142,6 +142,13 @@ interface HangoutSessionProps {
    *  click — the user is the CALLEE. Suppresses the joined → broadcast
    *  invite effect so the original caller doesn't get re-rung. */
   isJoiner?: boolean;
+  /**
+   * This session replaces one that dropped (Rejoin after Lost the call).
+   * The call was already answered: no invite goes out again, the shelf
+   * never reads "Calling…", and there is no ring timeout — the peer is
+   * rejoining too, on their own clock.
+   */
+  resumed?: boolean;
   /** Session topology:
    *   - 'dm'   (default): 1:1 or group invite-call. Hang-up emits
    *     `call.ended` (which kicks peers listening on lobbyName); the
@@ -349,6 +356,7 @@ function HangoutSession(props: HangoutSessionProps) {
 
 function HangoutSessionBody({
   isJoiner = false,
+  resumed = false,
   audioOnly = false,
   mode = 'dm',
   recordingArmed = false,
@@ -884,18 +892,6 @@ function HangoutSessionBody({
     };
   }, []);
 
-  useEffect(() => {
-    if (!isJoined) return;
-    const start = Date.now();
-    const t = setInterval(() => {
-      // setInterval can fire one more time after unmount on slow
-      // machines (the timer callback is queued before clearInterval
-      // takes effect). Guard the setState.
-      if (!mountedRef.current) return;
-      setDuration(Math.floor((Date.now() - start) / 1000));
-    }, 1000);
-    return () => clearInterval(t);
-  }, [isJoined]);
 
   // Single-source-of-truth phase for the session. Replaces inline
   // (callState, connectionState, isJoined, error) combinations that
@@ -1215,7 +1211,7 @@ function HangoutSessionBody({
   // Used to clear the "Calling …" overlay BEFORE LVS media actually arrives
   // (which can take 5-15s once WHEP succeeds — too long to leave the caller
   // staring at the calling state thinking their callee never joined).
-  const [calleeAccepted, setCalleeAccepted] = useState(false);
+  const [calleeAccepted, setCalleeAccepted] = useState(resumed);
   useEffect(() => {
     if (!onMessage) return;
     // Room mode: nobody was rung, so there's no `accepted` event to wait
@@ -1262,6 +1258,33 @@ function HangoutSessionBody({
   const ringPillLabel = calleeBusy
     ? `${ringingLabel || 'They'} — on another call`
     : (ringingLabel || 'user');
+
+  // The caller's side of a targeted ring before anyone answers (A11): no
+  // peer on the stage and no `accepted` for this call yet. The shelf shows
+  // the dock's `calling` phase for it, and the call clock waits for the
+  // first accept (or arrival), so it reads 00:00 when the call begins
+  // rather than counting the ring.
+  const isRinging = isTargeted && remoteMembers.length === 0 && !calleeAccepted;
+  // Between the callee's `accepted` and their first track reaching the stage
+  // (~150–300 ms), the call has two people on it and one tile. Count the
+  // accepted callee so the shelf goes "Calling…" → "2 people", never through
+  // "1 person". Only before the first arrival: once someone has been seen,
+  // the stage is the whole truth (a peer who left is gone from the count).
+  const [hasSeenRemote, setHasSeenRemote] = useState(false);
+  const awaitingAcceptedPeer = isTargeted && !resumed && calleeAccepted && remoteMembers.length === 0 && !hasSeenRemote;
+  useEffect(() => {
+    if (!isJoined || isRinging) return;
+    const start = Date.now();
+    setDuration(0);
+    const t = setInterval(() => {
+      // setInterval can fire one more time after unmount on slow
+      // machines (the timer callback is queued before clearInterval
+      // takes effect). Guard the setState.
+      if (!mountedRef.current) return;
+      setDuration(Math.floor((Date.now() - start) / 1000));
+    }, 1000);
+    return () => clearInterval(t);
+  }, [isJoined, isRinging]);
 
   // Fast tile eviction (2026-08-24). The SFU is the LAST thing in the
   // system to find out that somebody left. When a peer's process dies
@@ -1351,6 +1374,7 @@ function HangoutSessionBody({
     if (isRoom) return;
     if (remoteMembers.length > 0) {
       sawRemoteRef.current = true;
+      setHasSeenRemote(true);
       return;
     }
     if (!sawRemoteRef.current) return;
@@ -1408,7 +1432,7 @@ function HangoutSessionBody({
   // land) instead of buying immunity.
   const POST_ACCEPT_JOIN_TIMEOUT_MS = 30_000;
   useEffect(() => {
-    if (!isTargeted) return;
+    if (!isTargeted || resumed) return;
     if (!isJoined) return;
     if (remoteMembers.length > 0) return;
     const t = setTimeout(() => {
@@ -1417,7 +1441,7 @@ function HangoutSessionBody({
       onEnd();
     }, calleeAccepted ? POST_ACCEPT_JOIN_TIMEOUT_MS : TARGETED_RING_TIMEOUT_MS);
     return () => clearTimeout(t);
-  }, [isTargeted, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer, callId, lobbyName, targetUserIds]);
+  }, [isTargeted, resumed, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer, callId, lobbyName, targetUserIds]);
 
   const { activeSpeakerId } = useActiveSpeaker({
     participants: [
@@ -2034,7 +2058,7 @@ function HangoutSessionBody({
           />
           )}
           <CallingStatusPill
-            show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
+            show={isRinging}
             label={ringPillLabel}
           />
           {captionsOn && (
@@ -2501,7 +2525,8 @@ function HangoutSessionBody({
         <HangoutShelfDock
           title={dockTitle || (isRoom ? roomSlug : ringingLabel)}
           phase={phase}
-          participantCount={widgetRemote.length + 1}
+          callingTo={isRinging ? (ringingLabel || dockTitle || null) : null}
+          participantCount={widgetRemote.length + 1 + (awaitingAcceptedPeer ? 1 : 0)}
           durationSeconds={duration}
           local={layoutLocal}
           remotes={layoutRemotes}
@@ -2769,7 +2794,7 @@ function HangoutSessionBody({
             />
             )}
             <CallingStatusPill
-              show={isTargeted && remoteMembers.length === 0 && !calleeAccepted}
+              show={isRinging}
               label={ringPillLabel}
             />
             {captionsOn && (
@@ -3257,9 +3282,13 @@ export function HangoutOverlay({
   // mounting a fresh HangoutSession with a new callId. Clear the latch
   // first so a previous transient backend error doesn't suppress the
   // restart.
+  const [rejoined, setRejoined] = useState(false);
+  useEffect(() => { if (!open) setRejoined(false); }, [open]);
   const handleRejoin = useCallback(() => {
     console.info('[HangoutOverlay] user requested rejoin — restarting session');
     failedRef.current = false;
+    // The next session continues this call: it must not ring anyone again.
+    setRejoined(true);
     void endCall();
   }, [endCall]);
 
@@ -3547,7 +3576,8 @@ export function HangoutOverlay({
     return (
       <HangoutSession
         audioOnly={audioOnly}
-        isJoiner={isJoiner}
+        isJoiner={isJoiner || rejoined}
+        resumed={rejoined}
         onPhaseChange={onPhaseChange}
         dockTargets={dockTargets}
         activeDockId={activeDockId}
