@@ -94,3 +94,18 @@ describe('the sender', () => {
     expect(toChatMessage(wire({})).userId).toBeUndefined();
   });
 });
+
+describe('a run card promoted to the document it created', () => {
+  const edited = (metadata: Record<string, unknown>) => ({ ...(wire(metadata) as object), editedAt: '2026-09-05T08:01:00.000Z' }) as never;
+
+  it('does not read as edited — the server advanced the card, nobody rewrote it', () => {
+    const out = toChatMessage(edited({ kind: 'document', documentId: 'd1', title: 'pizza oven', run: { runId: 'r1', pipelineId: 'chat-agent-loop' } }));
+    expect(out.editedAt).toBeUndefined();
+    expect(out.metadata).toMatchObject({ kind: 'document', documentId: 'd1', run: { runId: 'r1' } });
+  });
+
+  it('a person\'s own edit still says so', () => {
+    expect(toChatMessage(edited({})).editedAt).toBe('2026-09-05T08:01:00.000Z');
+    expect(toChatMessage(edited({ kind: 'document', documentId: 'd1', title: 'RFC' })).editedAt).toBe('2026-09-05T08:01:00.000Z');
+  });
+});

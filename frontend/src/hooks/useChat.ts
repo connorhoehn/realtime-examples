@@ -169,6 +169,12 @@ export interface UseChatReturn {
 // Mapping
 // ---------------------------------------------------------------------------
 
+/** The run card, promoted in place to the document card of what the run created. */
+export function isPromotedRunCard(meta: Record<string, unknown>): boolean {
+  const run = meta.run as { runId?: unknown } | undefined;
+  return meta.kind === 'document' && !!run && typeof run === 'object' && typeof run.runId === 'string';
+}
+
 /**
  * Library message → app message. Exported for tests: the metadata rules here
  * have twice been the reason a rendered feature silently did nothing, and they
@@ -211,7 +217,14 @@ export function toChatMessage(m: LibraryChatMessage): ChatMessage {
       : {}),
     content: m.message,
     timestamp: m.timestamp,
-    ...(typeof (m as unknown as { editedAt?: unknown }).editedAt === 'string' ? { editedAt: (m as unknown as { editedAt: string }).editedAt } : {}),
+    // A run card the agent loop turned into the document it made (platform-api
+    // `announceRunDocument`: `kind: 'document'` plus the `run` that produced
+    // it) is edited by the server AS the requester — the only author allowed
+    // to — so it carries `editedAt`. Nobody changed what they said; the card
+    // advanced. "(edited)" on it reads as the person rewriting history.
+    ...(typeof (m as unknown as { editedAt?: unknown }).editedAt === 'string' && !isPromotedRunCard(meta)
+      ? { editedAt: (m as unknown as { editedAt: string }).editedAt }
+      : {}),
     ...(typeof (m as unknown as { deletedAt?: unknown }).deletedAt === 'string' ? { deletedAt: (m as unknown as { deletedAt: string }).deletedAt } : {}),
     displayName: typeof meta.displayName === 'string' ? meta.displayName : undefined,
     avatarUrl: typeof meta.avatarUrl === 'string' ? meta.avatarUrl : undefined,

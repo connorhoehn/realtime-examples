@@ -88,6 +88,7 @@ import {
 
 // Realtime-fanout domain services
 import { ChatService } from '@connorhoehn/realtime-modules/chat';
+import { changedMessageIndexMembers } from './realtime-fanout/chat/adapters/conversationIndexMembers';
 import {
     ChannelAwareChatStore,
     DdbConversationsStore,
@@ -1099,7 +1100,10 @@ class DistributedWebSocketServer {
                         const recipients: string[] = typeof chatService?._channelMessageRecipients === 'function' && !info.channel.startsWith('chat:dm')
                             ? await chatService._channelMessageRecipients(info.channel, sender)
                             : [];
-                        const members = Array.from(new Set([...(sender ? [sender] : []), ...recipients]));
+                        // A DM's members are its name — never just the sender,
+                        // which rewrote the sender's row to a conversation with
+                        // nobody (conversationIndexMembers.ts).
+                        const members = changedMessageIndexMembers(info.channel, sender, recipients);
                         const shown = info.kind === 'deleted' ? { ...info.message, message: 'Message deleted' } : info.message;
                         await this._conversationsStore?.recordMessage({ channel: info.channel, members, message: shown });
                     })().catch(() => { /* logged inside */ });

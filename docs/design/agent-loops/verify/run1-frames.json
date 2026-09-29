@@ -1,0 +1,435 @@
+[
+ {
+  "t": "5.7",
+  "as": "dave",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "send",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "message": "/agent Blank page title it pizza oven",
+   "metadata": {
+    "displayName": "Dave Williams",
+    "html": "<p>/agent Blank page title it pizza oven</p>",
+    "kind": "agent-run",
+    "command": "/agent",
+    "instruction": "Blank page title it pizza oven",
+    "runId": "37e8ace6-35cc-4709-8c9a-83c258ee1df0",
+    "pipelineId": "chat-agent-loop",
+    "agent": {
+     "userId": "agent:loop",
+     "displayName": "Agent loop"
+    },
+    "lab": {
+     "model": "sonnet",
+     "contextBudgetTokens": 200000,
+     "planSource": "pending",
+     "steps": []
+    },
+    "agentName": "Agent loop",
+    "agentUserId": "agent:loop"
+   }
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "message",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "message": {
+    "id": "mum8hgoqzabaweezp2g",
+    "clientId": "ea0e25c9-4a9d-4488-9e72-3e3bfdf3c0f8",
+    "userId": "dev-dave",
+    "channel": "chat:dm:dev-dave:dev-eve",
+    "message": "/agent Blank page title it pizza oven",
+    "metadata": {
+     "displayName": "Dave Williams",
+     "html": "<p>/agent Blank page title it pizza oven</p>",
+     "kind": "agent-run",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven",
+     "runId": "37e8ace6-35cc-4709-8c9a-83c258ee1df0",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop"
+    },
+    "timestamp": "2026-09-29T05:26:27.770Z"
+   },
+   "timestamp": "2026-09-29T05:26:27.809Z",
+   "_meta": {
+    "seq": 2,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.809Z"
+   }
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "sent",
+   "messageId": "mum8hgoqzabaweezp2g",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "timestamp": "2026-09-29T05:26:27.770Z"
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "notification:new",
+   "service": "notification",
+   "payload": {
+    "id": "8733a0f1-4989-4eab-ad63-30e85d9e84a1",
+    "type": "chat",
+    "title": "Dave Williams",
+    "timestamp": "2026-09-29T05:26:27.817Z",
+    "body": "/agent Blank page title it pizza oven",
+    "channel": "chat:dm:dev-dave:dev-eve",
+    "payload": {
+     "fromUserId": "dev-dave",
+     "channel": "chat:dm:dev-dave:dev-eve"
+    }
+   }
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "message",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "message": {
+    "id": "mum8hgoqzabaweezp2g",
+    "clientId": "ea0e25c9-4a9d-4488-9e72-3e3bfdf3c0f8",
+    "userId": "dev-dave",
+    "channel": "chat:dm:dev-dave:dev-eve",
+    "message": "/agent Blank page title it pizza oven",
+    "metadata": {
+     "displayName": "Dave Williams",
+     "html": "<p>/agent Blank page title it pizza oven</p>",
+     "kind": "agent-run",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven",
+     "runId": "37e8ace6-35cc-4709-8c9a-83c258ee1df0",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop"
+    },
+    "timestamp": "2026-09-29T05:26:27.770Z"
+   },
+   "timestamp": "2026-09-29T05:26:27.809Z",
+   "_meta": {
+    "seq": 2,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.809Z"
+   }
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "userId": "dev-eve",
+   "displayName": "Eve Thompson",
+   "readAt": "2026-09-29T05:26:27.770Z",
+   "updatedAt": "2026-09-29T05:26:27.848Z",
+   "timestamp": "2026-09-29T05:26:27.848Z",
+   "_meta": {
+    "seq": 3,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.855Z"
+   }
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "dave",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "read",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "messageId": "mum8hgoqzabaweezp2g",
+   "at": "2026-09-29T05:26:27.770Z"
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "eve",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "read",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "messageId": "mum8hgoqzabaweezp2g",
+   "at": "2026-09-29T05:26:27.770Z"
+  }
+ },
+ {
+  "t": "5.8",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "userId": "dev-dave",
+   "displayName": "Dave Williams",
+   "readAt": "2026-09-29T05:26:27.770Z",
+   "updatedAt": "2026-09-29T05:26:27.863Z",
+   "timestamp": "2026-09-29T05:26:27.863Z",
+   "_meta": {
+    "seq": 4,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.869Z"
+   }
+  }
+ },
+ {
+  "t": "5.9",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "userId": "dev-eve",
+   "displayName": "Eve Thompson",
+   "readAt": "2026-09-29T05:26:27.770Z",
+   "updatedAt": "2026-09-29T05:26:27.848Z",
+   "timestamp": "2026-09-29T05:26:27.848Z",
+   "_meta": {
+    "seq": 3,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.855Z"
+   }
+  }
+ },
+ {
+  "t": "5.9",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "userId": "dev-dave",
+   "displayName": "Dave Williams",
+   "readAt": "2026-09-29T05:26:27.770Z",
+   "updatedAt": "2026-09-29T05:26:27.863Z",
+   "timestamp": "2026-09-29T05:26:27.863Z",
+   "_meta": {
+    "seq": 4,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.869Z"
+   }
+  }
+ },
+ {
+  "t": "5.9",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "presence",
+   "action": "update",
+   "presence": {
+    "clientId": "ea0e25c9-4a9d-4488-9e72-3e3bfdf3c0f8",
+    "status": "online",
+    "metadata": {
+     "displayName": "Dave Williams",
+     "userId": "dev-dave"
+    },
+    "channels": [
+     "general",
+     "loop:37e8ace6-35cc-4709-8c9a-83c258ee1df0"
+    ],
+    "nodeId": "local",
+    "timestamp": "2026-09-29T05:26:27.903Z",
+    "lastSeen": "2026-09-29T05:26:27.903Z",
+    "lastHeartbeat": 1790659587903
+   },
+   "timestamp": "2026-09-29T05:26:27.903Z",
+   "_meta": {
+    "seq": 3,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:27.904Z"
+   }
+  }
+ },
+ {
+  "t": "6.0",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "presence",
+   "action": "set",
+   "presence": {
+    "clientId": "ea0e25c9-4a9d-4488-9e72-3e3bfdf3c0f8",
+    "status": "online",
+    "metadata": {
+     "displayName": "Dave Williams",
+     "userId": "dev-dave"
+    },
+    "channels": [
+     "general",
+     "loop:37e8ace6-35cc-4709-8c9a-83c258ee1df0"
+    ],
+    "nodeId": "local",
+    "timestamp": "2026-09-29T05:26:27.903Z",
+    "lastSeen": "2026-09-29T05:26:27.903Z",
+    "lastHeartbeat": 1790659587903
+   },
+   "timestamp": "2026-09-29T05:26:27.905Z"
+  }
+ },
+ {
+  "t": "7.7",
+  "as": "dave",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "typing",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "typing": false
+  }
+ },
+ {
+  "t": "7.7",
+  "as": "eve",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "typing",
+   "channel": "chat:dm:dev-dave:dev-eve",
+   "clientId": "ea0e25c9-4a9d-4488-9e72-3e3bfdf3c0f8",
+   "userId": "dev-dave",
+   "displayName": "Dave Williams",
+   "typing": false,
+   "timestamp": "2026-09-29T05:26:29.738Z",
+   "_meta": {
+    "seq": 5,
+    "nodeId": "wsg-realtime-examples-gateway-7d99d6546d-mlfmw-1-1790657548022-bfe30a61",
+    "timestamp": "2026-09-29T05:26:29.738Z"
+   }
+  }
+ },
+ {
+  "t": "11.6",
+  "as": "dave",
+  "dir": "sent",
+  "f": {
+   "service": "activity",
+   "action": "publish",
+   "event": {
+    "eventType": "pipeline.run.started",
+    "detail": {
+     "runId": "5459eb98-b116-4d65-9769-016e7b2e7b5e",
+     "pipelineId": "chat-agent-loop",
+     "triggeredBy": {
+      "userId": "dev-dave",
+      "triggerType": "manual",
+      "payload": {
+       "organizationId": "dev-org",
+       "instruction": "Blank page title it pizza oven",
+       "hints": [],
+       "contextBudgetTokens": 200000,
+       "model": "sonnet",
+       "plan": {
+        "steps": [
+         {
+          "id": "s1",
+          "title": "Create pizza oven page",
+          "kind": "document",
+          "prompt": "Create a new blank document page titled 'pizza oven'.",
+          "dependsOn": [],
+          "done": "A new document page titled 'pizza oven' exists in Documents."
+         }
+        ],
+        "source": "planner"
+       },
+       "chatChannel": "chat:dm:dev-dave:dev-eve",
+       "requestedBy": "dev-dave",
+       "requestedByName": "Dave Williams",
+       "loopId": "37e8ace6-35cc-4709-8c9a-83c258ee1df0",
+       "deckTranscript": "(no transcript for this conversation)",
+       "deckPriorWork": "(this is the first step)",
+       "requestId": "d139bf61-b934-4dab-89f3-4cb55f285bd3",
+       "clientPostsCard": true
+      }
+     }
+    }
+   }
+  }
+ },
+ {
+  "t": "11.7",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "activity",
+   "action": "published",
+   "eventType": "pipeline.run.started",
+   "timestamp": "2026-09-29T05:26:33.665Z"
+  }
+ },
+ {
+  "t": "16.8",
+  "as": "dave",
+  "dir": "sent",
+  "f": {
+   "service": "activity",
+   "action": "publish",
+   "event": {
+    "eventType": "pipeline.run.failed",
+    "detail": {
+     "runId": "5459eb98-b116-4d65-9769-016e7b2e7b5e",
+     "error": "agent step error: fetch failed"
+    }
+   }
+  }
+ },
+ {
+  "t": "16.8",
+  "as": "dave",
+  "dir": "recv",
+  "f": {
+   "type": "activity",
+   "action": "published",
+   "eventType": "pipeline.run.failed",
+   "timestamp": "2026-09-29T05:26:38.794Z"
+  }
+ }
+]
