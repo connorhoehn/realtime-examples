@@ -91,6 +91,7 @@ import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
   documentRefFromMetadata,
+  documentRefsFromMetadata,
   ChannelMentionsPanel,
   type ChannelFileItem,
   type ChannelMentionItem,
@@ -114,6 +115,7 @@ import { useLVSViewerCount } from '@connorhoehn/realtime-modules/client/video';
 import { useActiveSession } from '../providers/HangoutDomainProvider';
 import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { updateRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
+import { useDocumentsUnavailable } from '../hooks/useDocumentAvailability';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
 import { SplitPane } from '@connorhoehn/ui-components';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
@@ -2444,6 +2446,21 @@ function MessagesPageBody() {
     [chat.messages, peopleById, identity.userId, identity.displayName, stale],
   );
   const recordingIds = useMemo(() => recordingIdsFromMessages(chat.messages), [chat.messages]);
+  // The documents this transcript points at, and which of them can no longer
+  // be opened. A card or chip onto a deleted (or unshared) document stays as a
+  // record of the share but reads "No longer available" instead of offering a
+  // way into an empty pane. One cached lookup per document id, never per
+  // message — see `useDocumentsUnavailable`.
+  const referencedDocumentIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const m of chat.messages) {
+      const card = documentRefFromMetadata(m.metadata);
+      if (card?.documentId) ids.push(card.documentId);
+      for (const ref of documentRefsFromMetadata(m.metadata)) ids.push(ref.id);
+    }
+    return [...new Set(ids)].sort();
+  }, [chat.messages]);
+  const documentUnavailable = useDocumentsUnavailable(referencedDocumentIds, identity);
 
   // See `unreadBoundaryFromCount` — read once per conversation, because the
   // panel freezes the first boundary it is given and is keyed per channel.
@@ -4111,6 +4128,7 @@ function MessagesPageBody() {
                     onJumpToMessage={jumpToMessage}
                     highlightedMessageId={highlighted}
                     documentEditors={documentEditors}
+                    documentUnavailable={documentUnavailable}
                     callParticipants={callParticipants}
                     onJoinCall={hangout && !inACall ? joinCallFromCard : undefined}
                     onOpenRecording={openRecording}

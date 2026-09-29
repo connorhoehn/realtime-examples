@@ -12,13 +12,14 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Button, Inline } from '@connorhoehn/ui-components';
+import { Button, EmptyState, Inline, LoadingState } from '@connorhoehn/ui-components';
 import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { isWhiteboardDocument } from '../../chat/whiteboard';
 import { useCarryDevIdentity } from '../../utils/devIdentityLink';
+import { useDocumentAvailability } from '../../hooks/useDocumentAvailability';
 
 export interface ChatSideDocumentProps {
   documentId: string;
@@ -41,7 +42,7 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
   const navigate = useNavigate();
   const withIdentity = useCarryDevIdentity();
   const { ws, onMessage } = useWebSocketContext();
-  const { userId, displayName } = useIdentityContext();
+  const { userId, displayName, idToken } = useIdentityContext();
   const documents = useDocumentsDomainOptional();
   const doc = documents?.documents.find((d) => d.id === documentId);
   // The editor reports the live Y title; the list is only the first guess.
@@ -50,10 +51,17 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
   const shownTitle = liveTitle || doc?.title || null;
   // Whiteboards offer a bottom-row call dock alongside the conversation.
   const whiteboard = isWhiteboardDocument(doc);
-  useEffect(() => { onTitleChange?.(shownTitle); }, [onTitleChange, shownTitle]);
+  // A chip outlives its document. Asked once per id (see the hook): a document
+  // platform-api will not read to us is not mounted — mounting the editor on
+  // an id nothing answers for was the empty pane — and the pane says why.
+  const availability = useDocumentAvailability(documentId, { userId, idToken });
+  const unavailable = availability === 'gone' || availability === 'forbidden';
+  useEffect(() => {
+    onTitleChange?.(unavailable ? (doc?.title ?? 'Document unavailable') : shownTitle);
+  }, [onTitleChange, shownTitle, unavailable, doc?.title]);
 
   return (
-    <div data-testid="chat-side-document" className={frameless ? 'flex h-full min-h-0 flex-col' : 'flex h-full min-h-0 flex-col border-l border-border bg-surface'}>
+    <div data-testid="chat-side-document" data-availability={availability} className={frameless ? 'flex h-full min-h-0 flex-col' : 'flex h-full min-h-0 flex-col border-l border-border bg-surface'}>
       {!frameless && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-1.5">
         <span className="truncate text-[12px] font-semibold text-text-secondary" data-testid="chat-side-document-title">
           {liveTitle || doc?.title || 'Document'}
@@ -64,6 +72,20 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
         </Inline>
       </div>}
       <div className="min-h-0 flex-1">
+        {availability === 'gone' || availability === 'forbidden' ? (
+          <EmptyState
+            testId="chat-side-document-unavailable"
+            actionTestId="chat-side-document-unavailable-close"
+            title={availability === 'gone' ? 'This document is no longer available' : 'You don’t have access to this document'}
+            description={availability === 'gone'
+              ? 'It was deleted, or the link points at a document that never existed.'
+              : 'It exists, but its owner has not shared it with you. Ask them to share it.'}
+            actionLabel="Close"
+            onAction={onClose}
+          />
+        ) : availability === 'checking' ? (
+          <LoadingState testId="chat-side-document-checking" label="Opening document…" />
+        ) : (
         <DocumentEditorPage
           key={documentId}
           documentId={documentId}
@@ -77,6 +99,7 @@ export function ChatSideDocument({ documentId, onClose, frameless = false, onTit
           activityPublish={noopPublish}
           activityEvents={noEvents}
         />
+        )}
       </div>
     </div>
   );
