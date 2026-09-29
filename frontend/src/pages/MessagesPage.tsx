@@ -3990,12 +3990,12 @@ function MessagesPageBody() {
                   onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
                   onJumpToMessage={jumpToMessage}
                 >
-                  /* The chat column's backdrop is decided in ONE place, and
-                     this is it: the wrapper sits around the composer ONLY (see
-                     the `composer` prop below), so Agent and Terminal mode
-                     crossfade just the compose box onto the dark particle
-                     surface — the transcript above stays the ordinary light
-                     surface in every mode. See ChatColumnSurface. */
+                  {/* The chat column's backdrop is decided in ONE place, and
+                      this is it: the wrapper sits around the composer ONLY (see
+                      the `composer` prop below), so Agent and Terminal mode
+                      crossfade just the compose box onto the dark particle
+                      surface — the transcript above stays the ordinary light
+                      surface in every mode. See ChatColumnSurface. */}
                   <ChatPanel
                     // One panel per conversation, which is the contract
                     // ChatPanel's unread-boundary ref is written against and
