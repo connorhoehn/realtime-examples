@@ -1,0 +1,1643 @@
+{
+ "tag": "before2",
+ "effect": false,
+ "timeline": [
+  {
+   "t": 5,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 523,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 1098,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 1684,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 2194,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 2706,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 3223,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 3732,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 4242,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 4751,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 5260,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 5770,
+   "label": "down",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 13383,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 13894,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 14402,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 14910,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 15421,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 15930,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 16439,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 16947,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 17457,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 17965,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 18474,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 18982,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 19492,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 20000,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 20523,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 21032,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 21543,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 22052,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 22560,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 23070,
+   "label": "up",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 23589,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 24102,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 24610,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 25118,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 25627,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 26184,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 26694,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 27204,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 27713,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 28222,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 28731,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 29240,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 29749,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 30258,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 30767,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 31276,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 31786,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 32301,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 32810,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 33320,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 33831,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 34342,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 34852,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 35362,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 35871,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 36381,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 36891,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 37401,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 37911,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  },
+  {
+   "t": 38420,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": false
+   }
+  }
+ ],
+ "before": {
+  "hank": {
+   "in": 27,
+   "out": 30,
+   "pli": 5,
+   "inW": 640,
+   "inH": 480,
+   "pcs": 2
+  },
+  "carol": {
+   "in": 27,
+   "out": 29,
+   "pli": 4,
+   "inW": 640,
+   "inH": 480,
+   "pcs": 2
+  },
+  "media": {
+   "arn": "arn:local:ivs:channel/e89f2ecc-6daa-4ef7-b188-bb3d25eb9264",
+   "producers": [
+    {
+     "id": "8fe621b5-6726-40e4-9aa8-95f438702b61",
+     "kind": "audio",
+     "participantId": "498b4e17-c641-5bf4-b0dd-5ee8fb93ad12",
+     "paused": false
+    },
+    {
+     "id": "7202b1f9-74e1-4e6b-8022-feb1d2e52a7e",
+     "kind": "video",
+     "participantId": "498b4e17-c641-5bf4-b0dd-5ee8fb93ad12",
+     "paused": false
+    },
+    {
+     "id": "5cbc6cf2-b100-4ee1-a92e-2b157fd07ba0",
+     "kind": "audio",
+     "participantId": "4e29b7da-257f-515e-9495-237903c935e3",
+     "paused": false
+    },
+    {
+     "id": "82a7a882-60c8-4107-a382-0afe85efa7dd",
+     "kind": "video",
+     "participantId": "4e29b7da-257f-515e-9495-237903c935e3",
+     "paused": false
+    }
+   ],
+   "transports": [
+    {
+     "id": "91015a21-f55c-47ae-b43c-26efb6ed81fa",
+     "direction": "producer",
+     "participantId": "498b4e17-c641-5bf4-b0dd-5ee8fb93ad12",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "c155afcb-1e3e-4dc3-a737-70e5e872feb1",
+     "direction": "plain-thumbnail",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "829bf32d-f4ec-41c6-bfa1-ace4cf4edcc6",
+     "direction": "producer",
+     "participantId": "4e29b7da-257f-515e-9495-237903c935e3",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "b2589f12-5bfc-4221-9de4-eb3fe15d98b1",
+     "direction": "consumer",
+     "participantId": "whep-1790644515854",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "d6e69550-76a5-4906-ab0f-42471b5f2a68",
+     "direction": "consumer",
+     "participantId": "whep-1790644515989",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "eec25afb-d77c-4471-ba1c-3c9d9d65ef57",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "8b490199-df83-41cf-8249-b1bd958be744",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    }
+   ],
+   "consumers": [
+    {
+     "id": "0c8a0023-c6f3-44a5-919f-d0219110e9ae",
+     "producerId": "8fe621b5-6726-40e4-9aa8-95f438702b61",
+     "kind": "audio",
+     "transportId": "b2589f12-5bfc-4221-9de4-eb3fe15d98b1",
+     "subscriberId": "whep-1790644515854",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 15230
+    },
+    {
+     "id": "20780823-0872-4f4e-a750-1f881f80725b",
+     "producerId": "7202b1f9-74e1-4e6b-8022-feb1d2e52a7e",
+     "kind": "video",
+     "transportId": "b2589f12-5bfc-4221-9de4-eb3fe15d98b1",
+     "subscriberId": "whep-1790644515854",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 48911
+    },
+    {
+     "id": "fc3963d0-71b9-4aba-a599-c5b8383ce529",
+     "producerId": "5cbc6cf2-b100-4ee1-a92e-2b157fd07ba0",
+     "kind": "audio",
+     "transportId": "d6e69550-76a5-4906-ab0f-42471b5f2a68",
+     "subscriberId": "whep-1790644515989",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 14559
+    },
+    {
+     "id": "24d54353-b35f-48be-9e3a-d40969f284fa",
+     "producerId": "82a7a882-60c8-4107-a382-0afe85efa7dd",
+     "kind": "video",
+     "transportId": "d6e69550-76a5-4906-ab0f-42471b5f2a68",
+     "subscriberId": "whep-1790644515989",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 50303
+    }
+   ]
+  }
+ },
+ "killedPid": "92627",
+ "killAt": 5864,
+ "sfuBackAfterMs": 13383,
+ "healthyAfterTriggerMs": 1013,
+ "after": {
+  "media": {
+   "arn": "arn:local:ivs:channel/e89f2ecc-6daa-4ef7-b188-bb3d25eb9264",
+   "producers": [],
+   "transports": [],
+   "consumers": []
+  }
+ },
+ "afterVideo": {
+  "a1": {
+   "hank": {
+    "in": 0,
+    "out": 0,
+    "pli": 0,
+    "inW": 0,
+    "inH": 0,
+    "pcs": 0
+   },
+   "carol": {
+    "in": 0,
+    "out": 0,
+    "pli": 0,
+    "inW": 0,
+    "inH": 0,
+    "pcs": 0
+   }
+  },
+  "a2": {
+   "hank": {
+    "in": 0,
+    "out": 0,
+    "pli": 0,
+    "inW": 0,
+    "inH": 0,
+    "pcs": 0
+   },
+   "carol": {
+    "in": 0,
+    "out": 0,
+    "pli": 0,
+    "inW": 0,
+    "inH": 0,
+    "pcs": 0
+   }
+  }
+ },
+ "logs": [
+  "701 carol HTTP GET 404 http://localhost:13001/api/profiles/dev-e2e-carol-afesrr",
+  "701 carol error Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "708 carol HTTP GET 400 http://localhost:13001/api/video/sessions/document/",
+  "708 carol error Failed to load resource: the server responded with a status of 400 (Bad Request)",
+  "812 carol info [pipelineDemo] window.__pipelineDemo.seed() / .clear() available",
+  "1099 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "1181 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "1426 hank HTTP GET 400 http://localhost:13001/api/video/sessions/document/",
+  "1426 hank error Failed to load resource: the server responded with a status of 400 (Bad Request)",
+  "1426 hank HTTP GET 404 http://localhost:13001/api/profiles/dev-e2e-hank-afesrr",
+  "1426 hank error Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "1567 hank info [pipelineDemo] window.__pipelineDemo.seed() / .clear() available",
+  "1701 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "1773 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "2002 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "2078 hank HTTP POST 201 http://localhost:13001/api/video/sessions",
+  "2119 hank HTTP POST 200 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/join",
+  "2125 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(0), remotes: Array(0)}",
+  "2146 carol info [useIncomingCalls] inbound {action: invite, callId: call-1790644514597-z6jzig, callerId: dev-e2e-hank-afesrr, localUserId: dev-e2e-carol-afesrr, targetUserIds: Array(1)}",
+  "2146 carol info [useIncomingCalls] QUEUED {callId: call-1790644514597-z6jzig, targeted: true, queueLenAfter: 1}",
+  "2146 carol info [useIncomingCalls] inbound {action: invite, callId: call-1790644514597-z6jzig, callerId: dev-e2e-hank-afesrr, localUserId: dev-e2e-carol-afesrr, targetUserIds: Array(1)}",
+  "2146 carol info [useIncomingCalls] QUEUED {callId: call-1790644514597-z6jzig, targeted: true, queueLenAfter: 1}",
+  "2167 hank HTTP GET 200 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/recording?lobbyName=dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "2268 hank info [useIncomingCalls] inbound {action: accepted, callId: call-1790644514597-z6jzig, callerId: dev-e2e-carol-afesrr, localUserId: dev-e2e-hank-afesrr, targetUserIds: Array(1)}",
+  "2268 hank info [useIncomingCalls] inbound {action: accepted, callId: call-1790644514597-z6jzig, callerId: dev-e2e-carol-afesrr, localUserId: dev-e2e-hank-afesrr, targetUserIds: Array(1)}",
+  "2268 hank info [HangoutSession] callee accepted — clearing ring state",
+  "2334 carol HTTP POST 200 http://localhost:13001/api/video/sessions",
+  "2336 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "2398 carol HTTP POST 200 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/join",
+  "2406 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-afesrr-mulziex8, localUserId: dev-e2e-carol-afesrr, members: Array(0), remotes: Array(0)}",
+  "2432 carol HTTP GET 200 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/recording?lobbyName=dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "2488 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(1), remotes: Array(0)}",
+  "2507 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-afesrr-mulziex8, localUserId: dev-e2e-carol-afesrr, members: Array(2), remotes: Array(1)}",
+  "2510 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(1), remotes: Array(0)}",
+  "2643 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(2), remotes: Array(1)}",
+  "2643 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-afesrr-mulziex8, localUserId: dev-e2e-carol-afesrr, members: Array(2), remotes: Array(1)}",
+  "2680 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-afesrr-mulziex8, localUserId: dev-e2e-carol-afesrr, members: Array(2), remotes: Array(1)}",
+  "2682 carol info [StreamVideo] bind {streamId: 498b4e17-c641-5bf4-b0dd-5ee8fb93ad12, tracks: Array(2)}",
+  "2779 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(2), remotes: Array(1)}",
+  "2785 hank info [StreamVideo] bind {streamId: 4e29b7da-257f-515e-9495-237903c935e3, tracks: Array(2)}",
+  "4974 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "5289 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "5871 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-afesrr-mulziex8, localUserId: dev-e2e-carol-afesrr, members: Array(2), remotes: Array(1)}",
+  "5873 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-afesrr-mulziep8, localUserId: dev-e2e-hank-afesrr, members: Array(2), remotes: Array(1)}",
+  "5876 carol FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/whep/b2589f12-5bfc-4221-9de4-eb3fe15d98b1 net::ERR_ABORTED",
+  "5878 hank FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/whep/d6e69550-76a5-4906-ab0f-42471b5f2a68 net::ERR_ABORTED",
+  "6889 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "6890 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "6924 carol warning WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/ws' failed: WebSocket is closed before the connection is established.",
+  "6924 hank warning WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/ws' failed: WebSocket is closed before the connection is established.",
+  "6960 carol HTTP POST 502 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/end",
+  "6961 carol error Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+  "6963 hank HTTP POST 502 http://localhost:13001/api/video/sessions/524071ad-a411-48a6-bd80-9ea7533bc727/end",
+  "6963 hank error Failed to load resource: the server responded with a status of 502 (Bad Gateway)",
+  "6987 hank FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/whip/91015a21-f55c-47ae-b43c-26efb6ed81fa net::ERR_CONNECTION_REFUSED",
+  "6987 hank error Failed to load resource: net::ERR_CONNECTION_REFUSED",
+  "6990 carol info [useIncomingCalls] inbound {action: cancelled, callId: call-1790644514597-z6jzig, callerId: dev-e2e-hank-afesrr, localUserId: dev-e2e-carol-afesrr, targetUserIds: Array(1)}",
+  "6990 carol info [useIncomingCalls] inbound {action: cancelled, callId: call-1790644514597-z6jzig, callerId: dev-e2e-hank-afesrr, localUserId: dev-e2e-carol-afesrr, targetUserIds: Array(1)}",
+  "6990 carol FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2Fe89f2ecc-6daa-4ef7-b188-bb3d25eb9264/whip/829bf32d-f4ec-41c6-bfa1-ace4cf4edcc6 net::ERR_CONNECTION_REFUSED",
+  "6990 carol error Failed to load resource: net::ERR_CONNECTION_REFUSED",
+  "7062 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "9973 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-afesrr%3Adev-e2e-hank-afesrr",
+  "21088 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "21664 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "41092 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "41669 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live"
+ ],
+ "frames": {
+  "hank": [
+   {
+    "t": 2152,
+    "dir": "sent",
+    "key": "call.invite",
+    "data": "{\"service\":\"call\",\"action\":\"invite\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"callerId\":\"dev-e2e-hank-afesrr\",\"callerName\":\"Hank Anderson\",\"target"
+   },
+   {
+    "t": 2268,
+    "dir": "recv",
+    "key": "call.accepted",
+    "data": "{\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-carol-afesrr\",\"targetUserIds\":[\"dev-e2e-hank-afesrr\"],\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"correlationId\":\"1b6611f5-92d4"
+   },
+   {
+    "t": 2291,
+    "dir": "sent",
+    "key": "call.status",
+    "data": "{\"service\":\"call\",\"action\":\"status\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\"}"
+   },
+   {
+    "t": 2308,
+    "dir": "recv",
+    "key": "call.active-call",
+    "data": "{\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"active\":true,\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"callerName\":\"Hank Anderson\",\"startedAt\":\"2026-09-29T01:1"
+   },
+   {
+    "t": 2515,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\","
+   },
+   {
+    "t": 2655,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"inCall\":true,\"correlationId\":\"7988d5d"
+   },
+   {
+    "t": 6893,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\","
+   },
+   {
+    "t": 6893,
+    "dir": "sent",
+    "key": "call.ended",
+    "data": "{\"service\":\"call\",\"action\":\"ended\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"targetUserIds\":[\"dev-e2e-hank-afesrr"
+   },
+   {
+    "t": 6893,
+    "dir": "sent",
+    "key": "call.cancelled",
+    "data": "{\"service\":\"call\",\"action\":\"cancelled\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"targetUserIds\":[\"dev-e2e-carol-a"
+   },
+   {
+    "t": 6961,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\","
+   },
+   {
+    "t": 6990,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"status\":\"left\",\"reason\":\"hung-up\",\"co"
+   },
+   {
+    "t": 6990,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"inCall\":false,\"correlationId\":\"bd6d79"
+   }
+  ],
+  "carol": [
+   {
+    "t": 2146,
+    "dir": "recv",
+    "key": "call.invite",
+    "data": "{\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"callerId\":\"dev-e2e-hank-afesrr\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-carol-afesrr\"],\""
+   },
+   {
+    "t": 2256,
+    "dir": "sent",
+    "key": "call.accepted",
+    "data": "{\"service\":\"call\",\"action\":\"accepted\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-carol-afesrr\",\"targetUserIds\":[\"dev-e2e-hank-afesrr\"],\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-a"
+   },
+   {
+    "t": 2526,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"inCall\":true,\"correlationId\":\"93933e6a-"
+   },
+   {
+    "t": 2646,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr"
+   },
+   {
+    "t": 6893,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr"
+   },
+   {
+    "t": 6894,
+    "dir": "sent",
+    "key": "call.ended",
+    "data": "{\"service\":\"call\",\"action\":\"ended\",\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-carol-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"targetUserIds\":[\"dev-e2e-carol-afes"
+   },
+   {
+    "t": 6960,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-afesrr\",\"userId\":\"dev-e2e-carol-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr"
+   },
+   {
+    "t": 6990,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"status\":\"left\",\"reason\":\"hung-up\",\"corr"
+   },
+   {
+    "t": 6990,
+    "dir": "recv",
+    "key": "call.cancelled",
+    "data": "{\"callId\":\"call-1790644514597-z6jzig\",\"callerId\":\"dev-e2e-hank-afesrr\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"targetUserIds\":[\"dev-e2e-carol-afesrr\"],\"correlationId\":\"afde14c0-f966"
+   },
+   {
+    "t": 6990,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-afesrr\",\"userId\":\"dev-e2e-hank-afesrr\",\"callId\":\"call-1790644514597-z6jzig\",\"lobbyName\":\"dm:dev-e2e-carol-afesrr:dev-e2e-hank-afesrr\",\"inCall\":false,\"correlationId\":\"43399e50"
+   }
+  ]
+ }
+}

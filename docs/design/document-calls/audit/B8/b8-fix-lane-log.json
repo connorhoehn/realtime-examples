@@ -1,0 +1,18 @@
+{
+ "after401": {
+  "marks": {
+   "dockReconnecting": 6,
+   "dockError": 167,
+   "dockRejoin": 167
+  },
+  "hits401": 3,
+  "watchedMs": 8043
+ },
+ "dock": {
+  "chrome": "shelf",
+  "inChatSlot": true,
+  "phase": "error",
+  "text": "Lost the call Rejoin Dismiss"
+ },
+ "rejoinToActiveMs": 461
+}

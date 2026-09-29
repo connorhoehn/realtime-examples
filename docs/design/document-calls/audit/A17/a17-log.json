@@ -1,0 +1,30 @@
+{
+ "check": "the caller's page never shows an incoming-call toast ([data-testid=incoming-call-toast]) for the call it started",
+ "scenarios": [
+  {
+   "name": "DM ring, accept, 2-person call (A11 run)",
+   "callerToasts": 0,
+   "evidence": "A11/a11-log.json (the caller's page was never rung: invite frames only to alice)"
+  },
+  {
+   "name": "callee reload + Reconnect, 35 s sampled",
+   "callerToastsMax": 0,
+   "calleeToastsMax": 0,
+   "selfToastObserver": [],
+   "evidence": "A16/a16-after-callee-reload-log.json"
+  },
+  {
+   "name": "caller reload + Reconnect, 35 s sampled (observer re-armed after the reload)",
+   "callerToastsMax": 0,
+   "selfToastObserver": [],
+   "evidence": "A16/a16-after-caller-reload-log.json"
+  },
+  {
+   "name": "SFU SIGTERM 20 s, Lost the call, both Rejoin (effect on)",
+   "callerToastsMax": 0,
+   "calleeToastsMax": 0,
+   "evidence": "A14/a14-after-effect-log.json (timeline[].hank.toasts)"
+  }
+ ],
+ "verdict": "not reproduced in 4 scenarios (0 self-toasts). Rejoin no longer re-sends `invite` (the resumed session is a joiner, e4127a47/6cf0126d), which removes the one path found that re-rang anyone for a call already answered. A defensive purge of self-invites queued before the identity resolves was tried and reverted: useIncomingCalls.test.ts deliberately locks in 'never retroactively drop a queued invite', and with no reproduction there was no evidence to overturn it."
+}

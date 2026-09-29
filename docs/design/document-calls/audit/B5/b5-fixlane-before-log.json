@@ -1,0 +1,272 @@
+{
+ "tag": "before",
+ "states": {
+  "shelf": {
+   "carolChrome": "shelf",
+   "carolTiles": [
+    [
+     176,
+     88,
+     640,
+     480
+    ],
+    [
+     176,
+     88,
+     640,
+     480
+    ]
+   ],
+   "hank": [
+    {
+     "type": "outbound-rtp",
+     "ssrc": 3982313518,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 170321,
+     "frames": 121,
+     "active": true,
+     "qlr": "none",
+     "kbps": 98,
+     "fps": 10
+    },
+    {
+     "type": "inbound-rtp",
+     "ssrc": 510860592,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 117169,
+     "frames": 107,
+     "active": null,
+     "qlr": null,
+     "kbps": 68,
+     "fps": 10
+    }
+   ],
+   "carol": [
+    {
+     "type": "inbound-rtp",
+     "ssrc": 748206220,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 138160,
+     "frames": 109,
+     "active": null,
+     "qlr": null,
+     "kbps": 99,
+     "fps": 10
+    },
+    {
+     "type": "outbound-rtp",
+     "ssrc": 2456422933,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 129485,
+     "frames": 108,
+     "active": true,
+     "qlr": "none",
+     "kbps": 68,
+     "fps": 10
+    }
+   ],
+   "sfuVideoConsumers": [
+    {
+     "id": "16d15cc1",
+     "subscriber": "whep-17906474982",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 103
+    },
+    {
+     "id": "a3df3208",
+     "subscriber": "whep-17906474983",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 71
+    }
+   ]
+  },
+  "floating": {
+   "carolChrome": null,
+   "carolTiles": [
+    [
+     350,
+     195,
+     640,
+     480
+    ],
+    [
+     90,
+     49,
+     640,
+     480
+    ]
+   ],
+   "hank": [
+    {
+     "type": "outbound-rtp",
+     "ssrc": 3982313518,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 298932,
+     "frames": 235,
+     "active": true,
+     "qlr": "none",
+     "kbps": 89,
+     "fps": 10
+    },
+    {
+     "type": "inbound-rtp",
+     "ssrc": 510860592,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 212705,
+     "frames": 222,
+     "active": null,
+     "qlr": null,
+     "kbps": 65,
+     "fps": 10
+    }
+   ],
+   "carol": [
+    {
+     "type": "inbound-rtp",
+     "ssrc": 748206220,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 266771,
+     "frames": 222,
+     "active": null,
+     "qlr": null,
+     "kbps": 89,
+     "fps": 10
+    },
+    {
+     "type": "outbound-rtp",
+     "ssrc": 2456422933,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 225021,
+     "frames": 223,
+     "active": true,
+     "qlr": "none",
+     "kbps": 65,
+     "fps": 10
+    }
+   ],
+   "sfuVideoConsumers": [
+    {
+     "id": "16d15cc1",
+     "subscriber": "whep-17906474982",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 92
+    },
+    {
+     "id": "a3df3208",
+     "subscriber": "whep-17906474983",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 68
+    }
+   ]
+  },
+  "shelf-again": {
+   "carolChrome": "shelf",
+   "carolTiles": [
+    [
+     176,
+     88,
+     640,
+     480
+    ],
+    [
+     176,
+     88,
+     640,
+     480
+    ]
+   ],
+   "hank": [
+    {
+     "type": "outbound-rtp",
+     "ssrc": 3982313518,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 449929,
+     "frames": 360,
+     "active": true,
+     "qlr": "none",
+     "kbps": 100,
+     "fps": 10
+    },
+    {
+     "type": "inbound-rtp",
+     "ssrc": 510860592,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 318814,
+     "frames": 348,
+     "active": null,
+     "qlr": null,
+     "kbps": 69,
+     "fps": 10
+    }
+   ],
+   "carol": [
+    {
+     "type": "inbound-rtp",
+     "ssrc": 748206220,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 417768,
+     "frames": 348,
+     "active": null,
+     "qlr": null,
+     "kbps": 100,
+     "fps": 10
+    },
+    {
+     "type": "outbound-rtp",
+     "ssrc": 2456422933,
+     "rid": null,
+     "w": 640,
+     "h": 480,
+     "bytes": 331130,
+     "frames": 350,
+     "active": true,
+     "qlr": "none",
+     "kbps": 68,
+     "fps": 10
+    }
+   ],
+   "sfuVideoConsumers": [
+    {
+     "id": "16d15cc1",
+     "subscriber": "whep-17906474982",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 104
+    },
+    {
+     "id": "a3df3208",
+     "subscriber": "whep-17906474983",
+     "currentLayers": null,
+     "preferredLayers": null,
+     "kbps": 71
+    }
+   ]
+  }
+ }
+}

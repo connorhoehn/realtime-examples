@@ -1,0 +1,8 @@
+Fix lane durable spec runs (realtime-examples e2e, local stack), 2026-09-29 UTC
+
+npx playwright test tests/calls/chat-call-shelf.spec.ts        → 7 passed (2.7m)   [A1 A3 A4 A6 A11 A15 A16]   finished 02:34:24
+npx playwright test tests/calls/chat-call-shelf-sfu.spec.ts    → 7 passed (3.6m)   [B1 B2 B3 B4 A14 B5 B8]     finished 02:38:02
+
+A14 and A15 SIGTERM the host SFU (lsof :3901) and bring it back with `tilt trigger lvs-sfu`; both
+wait out platform-api's SFU circuit breaker (resetTimeout 30 s) before the next call is created —
+a Rejoin inside those 30 s gets "Call failed" (observed once while writing the spec).

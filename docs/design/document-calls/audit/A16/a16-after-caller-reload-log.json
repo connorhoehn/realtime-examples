@@ -1,0 +1,691 @@
+{
+ "reloader": "hank",
+ "samples": [
+  {
+   "t": 1972,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:05 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:05 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "Connecting…",
+   "carolMeta": "1 person · 00:05"
+  },
+  {
+   "t": 3008,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:06 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:06 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:00",
+   "carolMeta": "2 people · 00:06"
+  },
+  {
+   "t": 4037,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:07 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:07 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:01",
+   "carolMeta": "2 people · 00:07"
+  },
+  {
+   "t": 5065,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:08 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:08 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:02",
+   "carolMeta": "2 people · 00:08"
+  },
+  {
+   "t": 6094,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:09 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:09 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:03",
+   "carolMeta": "2 people · 00:09"
+  },
+  {
+   "t": 7129,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:10 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:10 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:05",
+   "carolMeta": "2 people · 00:11"
+  },
+  {
+   "t": 8170,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:11 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:11 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:06",
+   "carolMeta": "2 people · 00:12"
+  },
+  {
+   "t": 9207,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:12 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:12 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:07",
+   "carolMeta": "2 people · 00:13"
+  },
+  {
+   "t": 10237,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:13 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:13 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:08",
+   "carolMeta": "2 people · 00:14"
+  },
+  {
+   "t": 11272,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:14 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:14 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:09",
+   "carolMeta": "2 people · 00:15"
+  },
+  {
+   "t": 12298,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:16 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:15 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:10",
+   "carolMeta": "2 people · 00:16"
+  },
+  {
+   "t": 13332,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:17 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:16 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:11",
+   "carolMeta": "2 people · 00:17"
+  },
+  {
+   "t": 14361,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:18 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:17 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:12",
+   "carolMeta": "2 people · 00:18"
+  },
+  {
+   "t": 15389,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:19 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:18 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:13",
+   "carolMeta": "2 people · 00:19"
+  },
+  {
+   "t": 16414,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:20 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:19 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:14",
+   "carolMeta": "2 people · 00:20"
+  },
+  {
+   "t": 17440,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:21 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:20 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:15",
+   "carolMeta": "2 people · 00:21"
+  },
+  {
+   "t": 18463,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:22 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:21 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:16",
+   "carolMeta": "2 people · 00:22"
+  },
+  {
+   "t": 19492,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:23 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:22 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:17",
+   "carolMeta": "2 people · 00:23"
+  },
+  {
+   "t": 20516,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:24 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:23 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:18",
+   "carolMeta": "2 people · 00:24"
+  },
+  {
+   "t": 21543,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:25 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:24 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:19",
+   "carolMeta": "2 people · 00:25"
+  },
+  {
+   "t": 22571,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:26 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:25 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:20",
+   "carolMeta": "2 people · 00:26"
+  },
+  {
+   "t": 23594,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:27 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:26 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:21",
+   "carolMeta": "2 people · 00:27"
+  },
+  {
+   "t": 24621,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:28 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:27 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:22",
+   "carolMeta": "2 people · 00:28"
+  },
+  {
+   "t": 25646,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:29 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:28 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:23",
+   "carolMeta": "2 people · 00:29"
+  },
+  {
+   "t": 26674,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:30 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:29 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:24",
+   "carolMeta": "2 people · 00:30"
+  },
+  {
+   "t": 27701,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:31 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:30 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:25",
+   "carolMeta": "2 people · 00:31"
+  },
+  {
+   "t": 28732,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:32 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:31 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:26",
+   "carolMeta": "2 people · 00:32"
+  },
+  {
+   "t": 29761,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:33 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:32 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:27",
+   "carolMeta": "2 people · 00:33"
+  },
+  {
+   "t": 30794,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:34 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:33 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:28",
+   "carolMeta": "2 people · 00:34"
+  },
+  {
+   "t": 31824,
+   "hank": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:35 · Hank Anderson and Carol Johnson (@e2",
+    "live": 1
+   },
+   "carol": {
+    "n": 1,
+    "last": "📞 Call in progress Live · 0:35 · Hank Anderson (@e2e-hank-ez9vq3) and",
+    "live": 1
+   },
+   "hankToasts": 0,
+   "carolToasts": 0,
+   "hankMeta": "2 people · 00:29",
+   "carolMeta": "2 people · 00:35"
+  }
+ ],
+ "hankSelfToast": [],
+ "before": {
+  "hank": {
+   "n": 1,
+   "last": "📞 Call in progress Live · 0:03 · Hank Anderson and Carol Johnson (@e2",
+   "live": 1
+  },
+  "carol": {
+   "n": 1,
+   "last": "📞 Call in progress Live · 0:03 · Hank Anderson (@e2e-hank-ez9vq3) and",
+   "live": 1
+  }
+ },
+ "reconnectClickedAfterMs": 1877,
+ "frames": {
+  "hank": [
+   {
+    "t": 2119,
+    "dir": "sent",
+    "key": "call.invite",
+    "data": "{\"service\":\"call\",\"action\":\"invite\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-carol-ez9vq3\"]}"
+   },
+   {
+    "t": 2252,
+    "dir": "recv",
+    "key": "call.accepted",
+    "data": "{\"type\":\"call\",\"action\":\"accepted\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-carol-ez9vq3\",\"targetUserIds\":[\"dev-e2e-hank-ez9vq3\"],\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"correlationId\":\"30c41c6f-3263-4558-bff0-01dee7d"
+   },
+   {
+    "t": 2259,
+    "dir": "recv",
+    "key": "chat.message",
+    "data": "{\"type\":\"chat\",\"action\":\"message\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"message\":{\"id\":\"mum11vbv5mk64j5a4tr\",\"clientId\":\"system\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"message\":\"Hank Anderson started a call\",\"meta"
+   },
+   {
+    "t": 2391,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true}"
+   },
+   {
+    "t": 2679,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callerId\":\"dev-e2e-carol-ez9vq3\",\"userId\":\"dev-e2e-carol-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true,\"correlationId\":\"22ac0790-e6f8-4ab7-a05"
+   },
+   {
+    "t": 6519,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"reason\":\"unload\"}"
+   },
+   {
+    "t": 6551,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"reason\":\"unload\"}"
+   },
+   {
+    "t": 7376,
+    "dir": "sent",
+    "key": "call.status",
+    "data": "{\"service\":\"call\",\"action\":\"status\",\"lobbyName\":\"global-hangout\"}"
+   },
+   {
+    "t": 7376,
+    "dir": "sent",
+    "key": "call.status",
+    "data": "{\"service\":\"call\",\"action\":\"status\",\"lobbyName\":\"\"}"
+   },
+   {
+    "t": 7398,
+    "dir": "recv",
+    "key": "call.active-call",
+    "data": "{\"type\":\"call\",\"action\":\"active-call\",\"data\":{\"lobbyName\":\"global-hangout\",\"active\":false},\"timestamp\":\"2026-09-29T01:58:28.059Z\"}"
+   },
+   {
+    "t": 7765,
+    "dir": "recv",
+    "key": "chat.history",
+    "data": "{\"type\":\"chat\",\"action\":\"history\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"messages\":[{\"id\":\"mum11vbv5mk64j5a4tr\",\"clientId\":\"system\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"message\":\"Hank Anderson started a call\",\"me"
+   },
+   {
+    "t": 8051,
+    "dir": "sent",
+    "key": "call.status",
+    "data": "{\"service\":\"call\",\"action\":\"status\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\"}"
+   },
+   {
+    "t": 8057,
+    "dir": "recv",
+    "key": "call.active-call",
+    "data": "{\"type\":\"call\",\"action\":\"active-call\",\"data\":{\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"active\":true,\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"callerName\":\"Hank Anderson\",\"startedAt\":\"2026-09-29T01:58:22.801Z\",\"par"
+   },
+   {
+    "t": 8376,
+    "dir": "sent",
+    "key": "call.accepted",
+    "data": "{\"service\":\"call\",\"action\":\"accepted\",\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"targetUserIds\":[\"dev-e2e-carol-ez9vq3\"],\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\"}"
+   },
+   {
+    "t": 8642,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true}"
+   }
+  ],
+  "carol": [
+   {
+    "t": 2117,
+    "dir": "recv",
+    "key": "call.invite",
+    "data": "{\"type\":\"call\",\"action\":\"invite\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-carol-ez9vq3\"],\"correlationId\":\"518b"
+   },
+   {
+    "t": 2273,
+    "dir": "sent",
+    "key": "call.accepted",
+    "data": "{\"service\":\"call\",\"action\":\"accepted\",\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-carol-ez9vq3\",\"targetUserIds\":[\"dev-e2e-hank-ez9vq3\"],\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\"}"
+   },
+   {
+    "t": 2288,
+    "dir": "recv",
+    "key": "chat.message",
+    "data": "{\"type\":\"chat\",\"action\":\"message\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"message\":{\"id\":\"mum11vbv5mk64j5a4tr\",\"clientId\":\"system\",\"channel\":\"chat:dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"message\":\"Hank Anderson started a call\",\"meta"
+   },
+   {
+    "t": 2405,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true,\"correlationId\":\"f1b3b9b2-09ca-4ce6-90d4-"
+   },
+   {
+    "t": 2671,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-ez9vq3\",\"userId\":\"dev-e2e-carol-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true}"
+   },
+   {
+    "t": 6523,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"reason\":\"unload\",\"correlationId\":\"2902"
+   },
+   {
+    "t": 6551,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"reason\":\"unload\",\"correlationId\":\"76c1"
+   },
+   {
+    "t": 6606,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"reason\":\"peer-disconnected\",\"rejoinGra"
+   },
+   {
+    "t": 6606,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"status\":\"left\",\"userId\":null,\"reason\":\"peer-disconnected\"},\"timestamp\":\"2026-09-29T01"
+   },
+   {
+    "t": 8374,
+    "dir": "recv",
+    "key": "call.accepted",
+    "data": "{\"type\":\"call\",\"action\":\"accepted\",\"data\":{\"callId\":\"call-1790647102022-kk55ty\",\"callerId\":\"dev-e2e-hank-ez9vq3\",\"targetUserIds\":[\"dev-e2e-carol-ez9vq3\"],\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"correlationId\":\"3a2f8458-cf30-4739-b270-3d179c9"
+   },
+   {
+    "t": 8653,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"type\":\"call\",\"action\":\"user-status\",\"data\":{\"callerId\":\"dev-e2e-hank-ez9vq3\",\"userId\":\"dev-e2e-hank-ez9vq3\",\"callId\":\"call-1790647102022-kk55ty\",\"lobbyName\":\"dm:dev-e2e-carol-ez9vq3:dev-e2e-hank-ez9vq3\",\"inCall\":true,\"correlationId\":\"dbba3395-2f63-43d6-a899-"
+   }
+  ]
+ }
+}

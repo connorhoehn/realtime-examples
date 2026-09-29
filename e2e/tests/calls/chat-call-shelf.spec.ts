@@ -15,12 +15,21 @@
 //       undocks, a document beside the chat keeps it.
 //   A6  Leave: the shelf goes, the composer stays, the peer's tile drops
 //       ≤ 3 s, the DM gets the ended card, the SFU loses the leaver.
+//   A11 Ringing is not a call: the caller's shelf reads "Calling <name>…"
+//       (no clock, no count, Leave reads Cancel) until the accept, then
+//       "2 people · 00:0x" with no "1 person" step.
+//   A15 Hanging up with the SFU down: the DM row's LIVE and the card clear
+//       ≤ 3 s on both sides; once the SFU is back the platform record is
+//       ended (platform-api settles /end without LVS and reconciles later).
+//   A16 Reload + Reconnect rejoins the SAME call: the card stays "Call in
+//       progress · Live" past the gateway's 30 s rejoin grace.
 //
 // Entry is the DM header's own call button (`dm-thread-video-call`) — the
 // shelf only exists on a conversation. Frames are read off the gateway socket
 // with CDP (helpers/gatewayFrames.ts): the frame is the proof, not the DOM.
 
 import { expect, test, type Page } from '@playwright/test';
+import { execSync } from 'child_process';
 import { createUserPair, type UserHandle } from '../../fixtures';
 import { GatewayFrameRecorder } from '../../helpers/gatewayFrames';
 import { Hangout } from '../../page-objects';
@@ -84,6 +93,38 @@ async function cleanup(pair: { a: UserHandle; b: UserHandle; disposeAll: () => P
   await new Hangout(pair.a.page).hangUp().catch(() => {});
   await new Hangout(pair.b.page).hangUp().catch(() => {});
   await pair.disposeAll();
+}
+
+
+/** The DM rail row for `peerName` shows LIVE; the card count that reads live. */
+async function liveState(page: Page, peerName: string): Promise<{ rowLive: boolean; cardLive: number }> {
+  return page.evaluate((name) => {
+    const rows = Array.from(document.querySelectorAll('[data-testid="conversation-row"]')).filter((r) => (r as HTMLElement).innerText.includes(name));
+    return {
+      rowLive: rows.some((r) => /\bLIVE\b/.test((r as HTMLElement).innerText)),
+      cardLive: document.querySelectorAll('[data-testid="call-activity-card-live"]').length,
+    };
+  }, peerName);
+}
+
+const SFU_HEALTH = 'http://localhost:3901/api/health';
+async function sfuUp(): Promise<boolean> {
+  try { return (await fetch(SFU_HEALTH)).status === 200; } catch { return false; }
+}
+/** SIGTERM the host SFU (the lvs-sfu Tilt resource); `restoreSfu` brings it back. */
+function killSfu(): void {
+  const pid = execSync('lsof -nP -iTCP:3901 -sTCP:LISTEN -t').toString().trim().split('\n')[0];
+  execSync(`kill -TERM ${pid}`);
+}
+async function restoreSfu(): Promise<void> {
+  if (await sfuUp()) return;
+  execSync('tilt trigger lvs-sfu --port=11350');
+  await expect.poll(sfuUp, { timeout: 90_000, intervals: [500] }).toBe(true);
+}
+/** A dev bearer platform-api accepts for `userId` (SKIP_AUTH dev stack). */
+function devToken(userId: string): string {
+  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64').replace(/=/g, '');
+  return `eyJhbGciOiJub25lIn0.${b64({ sub: userId, email: `${userId}@local.dev`, org_id: 'dev-org', exp: 9999999999 })}.dev`;
 }
 
 test.describe('calls/chat-call-shelf', () => {
@@ -335,6 +376,117 @@ test.describe('calls/chat-call-shelf', () => {
         if (!live) return 0;
         return (await sfu.channelState(live.arn)).participantIds.length;
       }, { timeout: 30_000 }).toBe(0);
+    } finally {
+      await cleanup(pair);
+    }
+  });
+
+  test('A11: a ring reads "Calling <name>…" with no clock or count, then 2 people from the accept', async ({ browser }) => {
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    try {
+      await openDm(carol, hank);
+      await openDm(hank, carol);
+      const rec = await GatewayFrameRecorder.attach(hank.context, hank.page);
+      const t0 = Date.now();
+      await hank.page.getByTestId('dm-thread-video-call').click();
+      await hank.page.locator(SHELF).waitFor({ state: 'attached', timeout: 15_000 });
+      await new Hangout(carol.page).acceptButton.waitFor({ timeout: 15_000 });
+      await hank.page.waitForTimeout(2_500);
+      const dock = hank.page.getByTestId('call-dock');
+      await expect(dock).toHaveAttribute('data-phase', 'calling');
+      const meta = await hank.page.getByTestId('call-dock-meta').innerText();
+      expect(meta).toContain(`Calling ${carol.displayName}`);
+      expect(meta, 'no clock while ringing').not.toMatch(/\d+:\d\d/);
+      expect(meta, 'no head count while ringing').not.toMatch(/person|people/);
+      await expect(hank.page.getByTestId('call-dock-leave')).toContainText('Cancel');
+      await expect(hank.page.getByTestId('call-dock-share')).toBeDisabled();
+
+      await new Hangout(carol.page).acceptIncomingCall();
+      await rec.waitFor('call.accepted', { since: t0, timeoutMs: 15_000 });
+      // From the accept: "2 people", a clock from 00:00, never "1 person".
+      const seen: string[] = [];
+      for (let i = 0; i < 12; i++) {
+        seen.push(await hank.page.getByTestId('call-dock-meta').innerText());
+        await hank.page.waitForTimeout(150);
+      }
+      expect(seen.filter((m) => /1 person/.test(m)), `metas after accept: ${seen.join(' | ')}`).toEqual([]);
+      await expect(hank.page.getByTestId('call-dock-meta')).toContainText('2 people');
+      expect(await shelfClockSeconds(hank.page)).toBeLessThanOrEqual(3);
+      await rec.detach();
+    } finally {
+      await cleanup(pair);
+    }
+  });
+
+  test('A15: hanging up with the SFU down clears LIVE and the card within 3 s; the record ends when the SFU is back', async ({ browser }) => {
+    test.skip(!!process.env.CI, 'kills the host SFU (local Tilt stack only)');
+    test.setTimeout(240_000);
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    const ends: Array<{ status: number; url: string }> = [];
+    let killedAt = 0;
+    hank.page.on('response', (r) => { if (/\/api\/video\/sessions\/[^/]+\/end/.test(r.url())) ends.push({ status: r.status(), url: r.url() }); });
+    try {
+      await openDm(carol, hank);
+      await openDm(hank, carol);
+      await startDmCall(hank, carol);
+      await expect(hank.page.getByTestId('call-dock-meta')).toContainText('2 people', { timeout: 15_000 });
+      const peerOfHank = carol.displayName.split(' ')[0];
+      const peerOfCarol = hank.displayName.split(' ')[0];
+      await expect.poll(async () => (await liveState(hank.page, peerOfHank)).rowLive, { timeout: 30_000 }).toBe(true);
+
+      killSfu();
+      killedAt = Date.now();
+      await hank.page.waitForTimeout(3_000);
+      await leaveFromShelf(hank.page);
+      const t = Date.now();
+      await expect.poll(async () => {
+        const h = await liveState(hank.page, peerOfHank);
+        const c = await liveState(carol.page, peerOfCarol);
+        return !h.rowLive && h.cardLive === 0 && !c.rowLive && c.cardLive === 0;
+      }, { timeout: 3_000, intervals: [100] }).toBe(true);
+      expect(Date.now() - t).toBeLessThanOrEqual(3_000);
+      expect(ends[0]?.status, 'platform-api answers the hang-up even with the SFU down').toBe(200);
+
+      await restoreSfu();
+      const sid = /sessions\/([^/]+)\/end/.exec(ends[0].url)![1];
+      const lobby = dmLobby(hank, carol);
+      await expect.poll(async () => {
+        const r = await fetch(`http://localhost:13001/api/video/sessions/${sid}?lobbyName=${encodeURIComponent(lobby)}`, { headers: { Authorization: `Bearer ${devToken(hank.userId)}` } });
+        return ((await r.json().catch(() => null)) as { status?: string } | null)?.status ?? null;
+      }, { timeout: 90_000, intervals: [2_000], message: 'platform record reconciled to ended' }).toBe('ended');
+    } finally {
+      await restoreSfu();
+      // platform-api's SFU circuit breaker opened on the outage; the next
+      // call cannot be created until its 30 s reset.
+      if (killedAt) await hank.page.waitForTimeout(Math.max(0, killedAt + 35_000 - Date.now())).catch(() => {});
+      await cleanup(pair);
+    }
+  });
+
+  test('A16: reload + Reconnect rejoins the same call — the card stays live past the rejoin grace', async ({ browser }) => {
+    test.setTimeout(180_000);
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    try {
+      await openDm(carol, hank);
+      await openDm(hank, carol);
+      const rec = await GatewayFrameRecorder.attach(hank.context, hank.page);
+      await startDmCall(hank, carol);
+      await expect(hank.page.getByTestId('call-dock-meta')).toContainText('2 people', { timeout: 15_000 });
+      await carol.page.reload();
+      await carol.page.getByTestId('resume-call-reconnect').click({ timeout: 20_000 });
+      await carol.page.locator(SHELF).waitFor({ state: 'attached', timeout: 20_000 });
+      const t = Date.now();
+      // The gateway's rejoin grace is 30 s: past it, the call is still live.
+      await hank.page.waitForTimeout(36_000);
+      expect(rec.select('call.ended', t - 10_000), 'no ended frame for the call').toHaveLength(0);
+      for (const u of [hank, carol]) {
+        await expect(u.page.getByTestId('call-activity-card-live').last()).toBeVisible();
+        await expect(u.page.getByTestId('call-dock-meta')).toContainText('2 people');
+      }
+      await rec.detach();
     } finally {
       await cleanup(pair);
     }

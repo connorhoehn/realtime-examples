@@ -1,0 +1,576 @@
+{
+ "tag": "before",
+ "ends": [
+  {
+   "who": "hank",
+   "t": 6092,
+   "status": 502,
+   "url": "http://localhost:13001/api/video/sessions/b3ec6c5d-038f-4b04-8671-5337e33f2696/end",
+   "body": "{\"error\":\"Video service unreachable\"}"
+  },
+  {
+   "who": "carol",
+   "t": 6137,
+   "status": 503,
+   "url": "http://localhost:13001/api/video/sessions/b3ec6c5d-038f-4b04-8671-5337e33f2696/end",
+   "body": "{\"error\":\"Video service temporarily unavailable\"}"
+  }
+ ],
+ "timeline": [
+  {
+   "t": 38,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 297,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 560,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 820,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1082,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1342,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1606,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1867,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2131,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2391,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2654,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2916,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3179,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3440,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3702,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3963,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 4223,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 4487,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 4747,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 5019,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 5279,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 5539,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 5800,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 6061,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 6322,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 6585,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 6849,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 7109,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 7373,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 7635,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 7897,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 8156,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 8417,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 8678,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 8937,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 9198,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 9459,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 9722,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 10005,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 10266,
+   "hank": {
+    "rowLive": true,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  }
+ ],
+ "beforeKill": {
+  "hank": {
+   "rowLive": true,
+   "cardLive": 1,
+   "lastCard": "📞 Call in progress Live · 0:00 · Hank Anderson and Carol Jo"
+  },
+  "carol": {
+   "rowLive": true,
+   "cardLive": 1,
+   "lastCard": "📞 Call in progress Live · 0:00 · Hank Anderson (@e2e-hank-a"
+  }
+ },
+ "killAt": 2997,
+ "leaveAt": 6185,
+ "clearedAfterLeaveMs": {
+  "hank": null,
+  "carol": 38
+ },
+ "sfuBackAt": 18367,
+ "platformAfterSfuBack": {
+  "status": 404,
+  "sessionStatus": null,
+  "endedAt": null,
+  "participants": 0
+ },
+ "platformAfterSfuBack8s": {
+  "status": 404,
+  "sessionStatus": null,
+  "endedAt": null,
+  "participants": 0
+ },
+ "liveListAfter": {
+  "lobbies": [],
+  "cached": true
+ }
+}

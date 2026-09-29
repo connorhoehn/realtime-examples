@@ -16,8 +16,17 @@
 //       with none left.
 //   B4  a screen share is drawn in the sharer's shelf tile for every peer; the
 //       SFU holds one screen producer with N−1 consumers, then none.
+//   A14 an SFU outage (SIGTERM, with a B&W effect on) is reconnecting, then
+//       "Lost the call" + Rejoin in both shelves — never "last peer hung up";
+//       Rejoin re-subscribes (one consumer per subscriber per remote track)
+//       and the effect's frames reach the peer again (pliCount flat).
+//   B5  shelf tiles receive the lowest simulcast layer; popped out, the same
+//       consumer switches to full resolution; back on the shelf, low again.
+//   B8  a mid-call 401 from LVS shows "Lost the call" + Rejoin inside the
+//       shelf (never a silent black tile, never popped out); Rejoin works.
 
 import { expect, test, type Page } from '@playwright/test';
+import { execSync } from 'child_process';
 import { createUser, createUserPair, type UserHandle } from '../../fixtures';
 import { resetSharedLobby } from '../../fixtures/userContext';
 import { Hangout } from '../../page-objects';
@@ -104,6 +113,43 @@ function collectPeerConnections(): void {
 async function leaveAll(users: UserHandle[]): Promise<void> {
   for (const u of users) await leaveFromShelf(u.page).catch(() => {});
   for (const u of users) await new Hangout(u.page).hangUp().catch(() => {});
+}
+
+
+/** Per-page video RTP: inbound frames decoded / size, outbound frames / PLIs, per rid. */
+async function videoRtp(page: Page) {
+  return page.evaluate(async () => {
+    const rows: Array<{ type: string; rid: string | null; w: number | null; h: number | null; bytes: number; frames: number; pli: number }> = [];
+    for (const pc of (window as unknown as { __pcs?: RTCPeerConnection[] }).__pcs ?? []) {
+      if (pc.connectionState === 'closed') continue;
+      (await pc.getStats()).forEach((s: any) => {
+        if (s.kind !== 'video' || (s.type !== 'inbound-rtp' && s.type !== 'outbound-rtp')) return;
+        rows.push({
+          type: s.type, rid: s.rid ?? null, w: s.frameWidth ?? null, h: s.frameHeight ?? null,
+          bytes: s.type === 'inbound-rtp' ? s.bytesReceived : s.bytesSent,
+          frames: (s.type === 'inbound-rtp' ? s.framesDecoded : s.framesEncoded) ?? 0,
+          pli: s.pliCount ?? 0,
+        });
+      });
+    }
+    return rows;
+  });
+}
+const inboundFrames = async (p: Page) => (await videoRtp(p)).filter((r) => r.type === 'inbound-rtp').reduce((n, r) => n + r.frames, 0);
+const outboundPli = async (p: Page) => (await videoRtp(p)).filter((r) => r.type === 'outbound-rtp').reduce((n, r) => n + r.pli, 0);
+
+async function dockPhase(page: Page): Promise<string | null> {
+  return page.evaluate(() => document.querySelector('[data-testid="call-dock"]')?.getAttribute('data-phase') ?? null);
+}
+
+const SFU_HEALTH = 'http://localhost:3901/api/health';
+async function sfuUp(): Promise<boolean> {
+  try { return (await fetch(SFU_HEALTH)).status === 200; } catch { return false; }
+}
+async function restoreSfu(): Promise<void> {
+  if (await sfuUp()) return;
+  execSync('tilt trigger lvs-sfu --port=11350');
+  await expect.poll(sfuUp, { timeout: 90_000, intervals: [500] }).toBe(true);
 }
 
 test.describe('calls/chat-call-shelf-sfu', () => {
@@ -287,6 +333,153 @@ test.describe('calls/chat-call-shelf-sfu', () => {
     } finally {
       await leaveAll(all);
       for (const u of all) await u.dispose();
+    }
+  });
+
+  test('A14: an SFU outage is reconnecting → Lost the call + Rejoin (never a hang-up); Rejoin re-subscribes and the effect\'s frames flow again', async ({ browser }) => {
+    test.skip(!!process.env.CI, 'kills the host SFU (local Tilt stack only)');
+    test.setTimeout(240_000);
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    const sfu = new SfuVerifier();
+    const hungUp: string[] = [];
+    try {
+      for (const u of [hank, carol]) {
+        await u.context.addInitScript(collectPeerConnections);
+        u.page.on('console', (m) => { if (/last peer hung up|call over/.test(m.text())) hungUp.push(`${u.as}: ${m.text()}`); });
+      }
+      // A B&W effect on hank's published camera (the selection the Effects pane persists).
+      await hank.context.addInitScript(() => {
+        try { localStorage.setItem('media-effects.v1', JSON.stringify({ filterId: 'bw', backgroundMode: 'none', backgroundImageUrl: null, faceSpriteId: null })); } catch { /* */ }
+      });
+      await openConversation([carol, hank]);
+      await startShelfCall(hank, [carol]);
+      await expect.poll(() => inboundFrames(carol.page), { timeout: 20_000 }).toBeGreaterThan(20);
+
+      const pid = execSync('lsof -nP -iTCP:3901 -sTCP:LISTEN -t').toString().trim().split('\n')[0];
+      execSync(`kill -TERM ${pid}`);
+      const killedAt = Date.now();
+      for (const u of [hank, carol]) await expect.poll(() => dockPhase(u.page), { timeout: 5_000, message: `${u.as} reconnecting` }).toBe('reconnecting');
+      for (const u of [hank, carol]) {
+        await expect.poll(() => dockPhase(u.page), { timeout: 20_000, message: `${u.as} Lost the call` }).toBe('error');
+        await expect(u.page.getByTestId('call-dock')).toContainText('Lost the call');
+        await expect(u.page.getByTestId('call-dock-rejoin')).toBeVisible();
+        await expect(u.page.locator(SHELF), 'the dropped call keeps its shelf').toHaveCount(1);
+      }
+      expect(hungUp, 'an outage is not a hang-up').toEqual([]);
+
+      await restoreSfu();
+      // platform-api's SFU circuit breaker opened on the outage's failures
+      // and fast-fails session creates until its 30 s reset: a Rejoin
+      // before then gets "Call failed". Rejoin once it has closed.
+      await carol.page.waitForTimeout(Math.max(0, killedAt + 35_000 - Date.now()));
+      for (const u of [hank, carol]) await u.page.getByTestId('call-dock-rejoin').click();
+      for (const u of [hank, carol]) await expect(u.page.getByTestId('call-dock-meta')).toContainText('2 people', { timeout: 30_000 });
+
+      // One consumer per (subscriber, remote track) again.
+      const lobby = lobbyOf([hank, carol]);
+      await expect.poll(async () => {
+        const m = await mediaOf(sfu, lobby);
+        return m ? `${m.producers.length}/${m.consumers.length}/${consumersPerProducer(m).join(',')}` : 'none';
+      }, { timeout: 30_000 }).toBe('4/4/1,1,1,1');
+      // Both directions decode again.
+      const rejoinedAt = Date.now();
+      await carol.page.waitForTimeout(3_000);
+      const f0 = { hank: await inboundFrames(hank.page), carol: await inboundFrames(carol.page) };
+      await carol.page.waitForTimeout(5_000);
+      expect(await inboundFrames(carol.page), 'carol decodes hank (effect output) again').toBeGreaterThan(f0.carol + 10);
+      expect(await inboundFrames(hank.page), 'hank decodes carol again').toBeGreaterThan(f0.hank + 10);
+      // The republished effect track is live: it encodes, and once the SFU's
+      // 30 s post-subscribe keyframe loop is over, PLIs stop (a dead canvas
+      // track left them climbing ~1/s, every one unanswered).
+      await carol.page.waitForTimeout(Math.max(0, rejoinedAt + 32_000 - Date.now()));
+      const enc = async () => (await videoRtp(hank.page)).filter((r) => r.type === 'outbound-rtp').reduce((n, r) => n + r.frames, 0);
+      const e0 = await enc();
+      const pli0 = await outboundPli(hank.page);
+      await carol.page.waitForTimeout(8_000);
+      expect(await enc() - e0, 'the effect output encodes frames').toBeGreaterThan(40);
+      // A healthy docked call still sees ~0.5 PLI/s on its top layer (a
+      // steady keyframe request from the SFU side, answered — measured
+      // 2026-09-29); the dead track's climb was every request unanswered.
+      expect(await outboundPli(hank.page) - pli0, 'PLIs at the healthy-call rate, not climbing').toBeLessThanOrEqual(8);
+    } finally {
+      await restoreSfu();
+      await leaveAll([hank, carol]);
+      await pair.disposeAll();
+    }
+  });
+
+  test('B5: shelf tiles get the lowest simulcast layer; popped out the same consumer goes full resolution; back, low again', async ({ browser }) => {
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    const sfu = new SfuVerifier();
+    const inbound = async () => (await videoRtp(carol.page)).find((r) => r.type === 'inbound-rtp' && (r.w ?? 0) > 0);
+    try {
+      for (const u of [hank, carol]) await u.context.addInitScript(collectPeerConnections);
+      const input = carol.page.getByTestId('chat-panel').locator('[contenteditable="true"]');
+      await openConversation([carol, hank]);
+      await input.first().click();
+      await input.first().pressSequentially(`shelf b5 ${Date.now().toString(36)}`);
+      await input.first().press('Enter');
+      await startShelfCall(hank, [carol]);
+      // The publisher offers simulcast: two layers from a 640×480 camera, full resolution on top.
+      await expect.poll(async () => (await videoRtp(hank.page)).filter((r) => r.type === 'outbound-rtp' && r.rid).map((r) => `${r.rid}:${r.w}`).sort().join(','), { timeout: 20_000 })
+        .toBe('f:640,h:320');
+      const lobby = lobbyOf([hank, carol]);
+      // Docked (both sides): the lowest layer (320×240 into a 176×88 tile).
+      await expect.poll(async () => (await inbound())?.w, { timeout: 15_000 }).toBe(320);
+      const docked = (await mediaOf(sfu, lobby))!;
+      expect(docked.consumers.filter((c) => c.kind === 'video').map((c) => c.preferredLayers?.spatialLayer)).toEqual([0, 0]);
+      const consumerIds = ((await mediaOf(sfu, lobby))!).consumers.map((c) => c.id).sort();
+
+      await carol.page.getByTestId('call-dock-popout').click();
+      await expect(carol.page.locator(SHELF)).toHaveCount(0);
+      await expect.poll(async () => (await inbound())?.w, { timeout: 15_000, message: 'popped out: full resolution' }).toBe(640);
+
+      await carol.page.getByTestId('dm-rail-shelf-activity').click();
+      await carol.page.locator('li', { has: carol.page.getByTestId(`dm-rail-list-row-menu-chat:${lobby}`) }).getByTestId('conversation-row').click();
+      await carol.page.locator(SHELF).waitFor({ state: 'attached', timeout: 10_000 });
+      await expect.poll(async () => (await inbound())?.w, { timeout: 15_000, message: 'back on the shelf: low again' }).toBe(320);
+      expect(((await mediaOf(sfu, lobby))!).consumers.map((c) => c.id).sort(), 'a layer switch, never a re-subscribe').toEqual(consumerIds);
+    } finally {
+      await leaveAll([hank, carol]);
+      await pair.disposeAll();
+    }
+  });
+
+  test('B8: a mid-call 401 from LVS shows Lost the call + Rejoin inside the shelf; Rejoin brings the call back', async ({ browser }) => {
+    const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
+    const { a: hank, b: carol } = pair;
+    try {
+      await carol.context.addInitScript(collectPeerConnections);
+      await openConversation([carol, hank]);
+      await startShelfCall(hank, [carol]);
+      await carol.page.waitForTimeout(2_000);
+      // Every LVS request from carol is refused from here, and her receiving
+      // legs report ICE failed — the re-subscribe meets the 401.
+      await carol.context.route('http://localhost:3901/**', (route) => route.fulfill({ status: 401, body: 'unauthorized', headers: { 'access-control-allow-origin': '*' } }));
+      const t = Date.now();
+      await carol.page.evaluate(() => {
+        for (const pc of (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs) {
+          if (pc.connectionState === 'closed') continue;
+          if (!(pc.getTransceivers().length > 0 && pc.getTransceivers().every((tr) => tr.direction === 'recvonly'))) continue;
+          Object.defineProperty(pc, 'iceConnectionState', { get: () => 'failed', configurable: true });
+          pc.oniceconnectionstatechange?.(new Event('iceconnectionstatechange'));
+        }
+      });
+      await expect(carol.page.getByTestId('call-dock-rejoin')).toBeVisible({ timeout: 10_000 });
+      expect(Date.now() - t).toBeLessThanOrEqual(10_000);
+      await expect(carol.page.getByTestId('call-dock')).toContainText('Lost the call');
+      await expect(carol.page.getByTestId('chat-panel-dock-slot').getByTestId('call-dock'), 'in the shelf, not popped out').toBeVisible();
+      await carol.page.waitForTimeout(3_000);
+      await expect(carol.page.locator(SHELF), 'still there 3 s later').toHaveCount(1);
+
+      await carol.context.unroute('http://localhost:3901/**');
+      await carol.page.getByTestId('call-dock-rejoin').click();
+      await expect(carol.page.getByTestId('call-dock-meta')).toContainText('2 people', { timeout: 20_000 });
+    } finally {
+      await leaveAll([hank, carol]);
+      await pair.disposeAll();
     }
   });
 });

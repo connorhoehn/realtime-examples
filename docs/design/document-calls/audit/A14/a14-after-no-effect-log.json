@@ -1,0 +1,2394 @@
+{
+ "tag": "after1",
+ "effect": false,
+ "timeline": [
+  {
+   "t": 5,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 526,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 1038,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 1551,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 2064,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 2577,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 3089,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 3602,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 4127,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 4666,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 5182,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 5698,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 6211,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 6729,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 7255,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 7774,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 8289,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 8813,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 9331,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 9846,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "reconnecting",
+    "meta": "Reconnecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 10356,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 10867,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 11379,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 11895,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 12419,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 12936,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 13447,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 13955,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 14469,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 14985,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 15519,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 16053,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 16581,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 17100,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 17613,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 18127,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 18643,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 19154,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 19702,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 20235,
+   "label": "down",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 22539,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 23053,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 23591,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 24103,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 24619,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 25132,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 25656,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 26173,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 26702,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 27224,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 27744,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 28261,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 28785,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 29305,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 29831,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 30366,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 30882,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 31397,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 31914,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 32427,
+   "label": "up",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "error",
+    "meta": null,
+    "error": "Lost the call Rejoin Dismiss",
+    "rejoin": true,
+    "overlay": true
+   }
+  },
+  {
+   "t": 33294,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "connecting",
+    "meta": "Connecting…",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": null,
+    "phase": null,
+    "meta": null,
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 33851,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:00",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:00",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 34417,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:00",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:00",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 34932,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:01",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:01",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 35450,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:01",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:01",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 35969,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:02",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:02",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 36482,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:02",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:02",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 36996,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 37508,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:03",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 38021,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:04",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:04",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 38536,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:04",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:04",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 39058,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:05",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:05",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 39598,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:05",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:05",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 40114,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:06",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:06",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 40628,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:06",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:06",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 41140,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:07",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:07",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 41652,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:07",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:07",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 42166,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:08",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:08",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 42678,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:08",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:08",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 43189,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:09",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:09",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 43700,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:09",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:09",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 44213,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:10",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:10",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 44731,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:11",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:11",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 45243,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:11",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:11",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 45754,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:12",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:12",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 46264,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:12",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:12",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 46776,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:13",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:13",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 47301,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:13",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:13",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 47813,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:14",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:14",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  },
+  {
+   "t": 48323,
+   "label": "after-rejoin",
+   "hank": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:14",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   },
+   "carol": {
+    "chrome": "shelf",
+    "phase": "active",
+    "meta": "2 people · 00:14",
+    "error": null,
+    "rejoin": false,
+    "overlay": true
+   }
+  }
+ ],
+ "before": {
+  "hank": {
+   "in": 27,
+   "out": 31,
+   "pli": 7,
+   "inW": 640,
+   "inH": 480,
+   "pcs": 2
+  },
+  "carol": {
+   "in": 28,
+   "out": 28,
+   "pli": 4,
+   "inW": 640,
+   "inH": 480,
+   "pcs": 2
+  },
+  "media": {
+   "arn": "arn:local:ivs:channel/85abc29c-ac1c-4d37-9977-c81b92cf1e86",
+   "producers": [
+    {
+     "id": "76759751-bb10-420e-a5d5-517e1022f5ce",
+     "kind": "audio",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "paused": false
+    },
+    {
+     "id": "1b8a35a0-5904-45a4-bd2f-c9b87bf14cca",
+     "kind": "video",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "paused": false
+    },
+    {
+     "id": "12908d09-25c6-4da6-b67e-58679174cb2d",
+     "kind": "audio",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "paused": false
+    },
+    {
+     "id": "dc2f58aa-c2be-4de0-acc5-0bb49d00f485",
+     "kind": "video",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "paused": false
+    }
+   ],
+   "transports": [
+    {
+     "id": "536a9f4b-c5df-4cd0-adbf-c0ca508a642b",
+     "direction": "producer",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "5187fb71-c62f-4861-a213-68615092e650",
+     "direction": "plain-thumbnail",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "95f942b6-d174-493e-a35f-dafc81f0a836",
+     "direction": "producer",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "fe79626c-549a-41cb-bbc5-895627726798",
+     "direction": "consumer",
+     "participantId": "whep-1790644970841",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "66b0f98c-991a-4739-8bc0-bbdfb149ebc8",
+     "direction": "consumer",
+     "participantId": "whep-1790644970978",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "9c635f0e-e6ce-4701-8762-ad5d82048af7",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "894bf267-6c6f-4993-ad27-2409875460d4",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    }
+   ],
+   "consumers": [
+    {
+     "id": "923e6d19-5a8c-439e-8ff4-d4f6e7a61f80",
+     "producerId": "76759751-bb10-420e-a5d5-517e1022f5ce",
+     "kind": "audio",
+     "transportId": "fe79626c-549a-41cb-bbc5-895627726798",
+     "subscriberId": "whep-1790644970841",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 15283
+    },
+    {
+     "id": "4da47204-fad9-492c-9fe0-31142f541ddb",
+     "producerId": "1b8a35a0-5904-45a4-bd2f-c9b87bf14cca",
+     "kind": "video",
+     "transportId": "fe79626c-549a-41cb-bbc5-895627726798",
+     "subscriberId": "whep-1790644970841",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 51196
+    },
+    {
+     "id": "6b0ba740-b584-46ca-bbd4-c052f60ce609",
+     "producerId": "12908d09-25c6-4da6-b67e-58679174cb2d",
+     "kind": "audio",
+     "transportId": "66b0f98c-991a-4739-8bc0-bbdfb149ebc8",
+     "subscriberId": "whep-1790644970978",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 14786
+    },
+    {
+     "id": "83025215-f360-4d16-938a-b44bd72cf509",
+     "producerId": "dc2f58aa-c2be-4de0-acc5-0bb49d00f485",
+     "kind": "video",
+     "transportId": "66b0f98c-991a-4739-8bc0-bbdfb149ebc8",
+     "subscriberId": "whep-1790644970978",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 48734
+    }
+   ]
+  }
+ },
+ "killedPid": "3505",
+ "killAt": 6673,
+ "sfuBackAfterMs": 22539,
+ "healthyAfterTriggerMs": 1596,
+ "hankRejoined": 33067,
+ "carolRejoined": 33294,
+ "after": {
+  "media": {
+   "arn": "arn:local:ivs:channel/85abc29c-ac1c-4d37-9977-c81b92cf1e86",
+   "producers": [
+    {
+     "id": "92f9a818-0401-4ddc-8600-853b31e14ade",
+     "kind": "audio",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "paused": false
+    },
+    {
+     "id": "de32af36-33e0-4f2c-bd88-3d08fee948fd",
+     "kind": "video",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "paused": false
+    },
+    {
+     "id": "4b143165-8f87-4bd5-82aa-9d310352f06f",
+     "kind": "audio",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "paused": false
+    },
+    {
+     "id": "1680f136-81a7-42bf-a729-e6ba4902d73a",
+     "kind": "video",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "paused": false
+    }
+   ],
+   "transports": [
+    {
+     "id": "af996299-56f0-4544-a66d-f0b5eeac2cca",
+     "direction": "producer",
+     "participantId": "fa0921a6-150d-514a-942e-e817c46e5fbd",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "37b2f331-8761-4935-9d76-3e0142a7b501",
+     "direction": "producer",
+     "participantId": "711050e0-a006-5180-a53f-ab65c5cf8fbd",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "e28e6345-ff86-470d-a58d-2cd173bc28e4",
+     "direction": "plain-thumbnail",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "56761faf-b84e-44db-a804-011781410660",
+     "direction": "consumer",
+     "participantId": "whep-1790645008008",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "4fb7b426-af14-4d31-9ca4-dd0800a91751",
+     "direction": "consumer",
+     "participantId": "whep-1790645008032",
+     "dtlsState": "connected"
+    },
+    {
+     "id": "ec897e70-3c18-48ba-982d-cea9d3586a71",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    },
+    {
+     "id": "d1e60871-d507-4d6d-8435-7923912cf91e",
+     "direction": "plain-hls",
+     "participantId": null,
+     "dtlsState": "unknown"
+    }
+   ],
+   "consumers": [
+    {
+     "id": "b1c960ab-057e-42c0-99f7-4487dcc38003",
+     "producerId": "92f9a818-0401-4ddc-8600-853b31e14ade",
+     "kind": "audio",
+     "transportId": "56761faf-b84e-44db-a804-011781410660",
+     "subscriberId": "whep-1790645008008",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 81311
+    },
+    {
+     "id": "c7587336-7cda-4cc6-b3f1-cc22fe48db12",
+     "producerId": "de32af36-33e0-4f2c-bd88-3d08fee948fd",
+     "kind": "video",
+     "transportId": "56761faf-b84e-44db-a804-011781410660",
+     "subscriberId": "whep-1790645008008",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 197834
+    },
+    {
+     "id": "4877502e-3f26-4460-831b-39164a74f901",
+     "producerId": "4b143165-8f87-4bd5-82aa-9d310352f06f",
+     "kind": "audio",
+     "transportId": "4fb7b426-af14-4d31-9ca4-dd0800a91751",
+     "subscriberId": "whep-1790645008032",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 81231
+    },
+    {
+     "id": "b809e013-9126-47df-b735-9a08f65acb51",
+     "producerId": "1680f136-81a7-42bf-a729-e6ba4902d73a",
+     "kind": "video",
+     "transportId": "4fb7b426-af14-4d31-9ca4-dd0800a91751",
+     "subscriberId": "whep-1790645008032",
+     "paused": false,
+     "producerPaused": false,
+     "currentLayers": null,
+     "preferredLayers": null,
+     "byteCount": 155821
+    }
+   ]
+  }
+ },
+ "afterVideo": {
+  "a1": {
+   "hank": {
+    "in": 149,
+    "out": 151,
+    "pli": 12,
+    "inW": 640,
+    "inH": 480,
+    "pcs": 2
+   },
+   "carol": {
+    "in": 149,
+    "out": 152,
+    "pli": 4,
+    "inW": 640,
+    "inH": 480,
+    "pcs": 2
+   }
+  },
+  "a2": {
+   "hank": {
+    "in": 199,
+    "out": 201,
+    "pli": 14,
+    "inW": 640,
+    "inH": 480,
+    "pcs": 2
+   },
+   "carol": {
+    "in": 198,
+    "out": 202,
+    "pli": 4,
+    "inW": 640,
+    "inH": 480,
+    "pcs": 2
+   }
+  }
+ },
+ "logs": [
+  "771 carol HTTP GET 404 http://localhost:13001/api/profiles/dev-e2e-carol-cqtby4",
+  "771 carol error Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "774 carol HTTP GET 400 http://localhost:13001/api/video/sessions/document/",
+  "774 carol error Failed to load resource: the server responded with a status of 400 (Bad Request)",
+  "849 carol info [pipelineDemo] window.__pipelineDemo.seed() / .clear() available",
+  "1597 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "1685 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "1782 hank HTTP GET 404 http://localhost:13001/api/profiles/dev-e2e-hank-cqtby4",
+  "1782 hank error Failed to load resource: the server responded with a status of 404 (Not Found)",
+  "1785 hank HTTP GET 400 http://localhost:13001/api/video/sessions/document/",
+  "1785 hank error Failed to load resource: the server responded with a status of 400 (Bad Request)",
+  "1923 hank info [pipelineDemo] window.__pipelineDemo.seed() / .clear() available",
+  "2150 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "2270 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "2397 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "2518 hank HTTP POST 201 http://localhost:13001/api/video/sessions",
+  "2561 hank HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/join",
+  "2566 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(0), remotes: Array(0)}",
+  "2596 carol info [useIncomingCalls] inbound {action: invite, callId: call-1790644969178-ttfmqg, callerId: dev-e2e-hank-cqtby4, localUserId: dev-e2e-carol-cqtby4, targetUserIds: Array(1)}",
+  "2596 carol info [useIncomingCalls] QUEUED {callId: call-1790644969178-ttfmqg, targeted: true, queueLenAfter: 1}",
+  "2596 carol info [useIncomingCalls] inbound {action: invite, callId: call-1790644969178-ttfmqg, callerId: dev-e2e-hank-cqtby4, localUserId: dev-e2e-carol-cqtby4, targetUserIds: Array(1)}",
+  "2596 carol info [useIncomingCalls] QUEUED {callId: call-1790644969178-ttfmqg, targeted: true, queueLenAfter: 1}",
+  "2607 hank HTTP GET 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/recording?lobbyName=dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "2769 hank info [useIncomingCalls] inbound {action: accepted, callId: call-1790644969178-ttfmqg, callerId: dev-e2e-carol-cqtby4, localUserId: dev-e2e-hank-cqtby4, targetUserIds: Array(1)}",
+  "2769 hank info [useIncomingCalls] inbound {action: accepted, callId: call-1790644969178-ttfmqg, callerId: dev-e2e-carol-cqtby4, localUserId: dev-e2e-hank-cqtby4, targetUserIds: Array(1)}",
+  "2770 hank info [HangoutSession] callee accepted — clearing ring state",
+  "2871 carol HTTP POST 200 http://localhost:13001/api/video/sessions",
+  "2871 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "3181 carol HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/join",
+  "3188 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(0), remotes: Array(0)}",
+  "3217 carol HTTP GET 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/recording?lobbyName=dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "3225 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(1), remotes: Array(0)}",
+  "3263 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "3411 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "3411 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(2), remotes: Array(1)}",
+  "3459 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "3463 carol info [StreamVideo] bind {streamId: fa0921a6-150d-514a-942e-e817c46e5fbd, tracks: Array(2)}",
+  "3547 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(2), remotes: Array(1)}",
+  "3550 hank info [StreamVideo] bind {streamId: 711050e0-a006-5180-a53f-ab65c5cf8fbd, tracks: Array(2)}",
+  "5379 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "5818 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "6683 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "6684 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(2), remotes: Array(1)}",
+  "6689 carol FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/whep/fe79626c-549a-41cb-bbc5-895627726798 net::ERR_ABORTED",
+  "6689 hank FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/whep/66b0f98c-991a-4739-8bc0-bbdfb149ebc8 net::ERR_ABORTED",
+  "7707 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "7707 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "7719 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "7719 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "8709 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "8710 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "8721 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "8721 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "9713 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "9713 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "9722 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "9722 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "10381 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "10714 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "10714 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "10724 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "10724 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "10815 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "11718 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "11718 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "11730 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "11730 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "12718 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "12718 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "12732 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "12732 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "13721 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "13721 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "13733 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "13734 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "14723 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "14723 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "14735 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "14736 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "15725 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "15725 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "15737 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "15760 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "16706 hank warning [lvs] Lost the connection to LVS (stage socket closed) for 10s",
+  "16706 carol warning [lvs] Lost the connection to LVS (stage socket closed) for 10s",
+  "16738 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "16739 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "16762 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "16765 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "17740 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "17740 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "17763 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "17767 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "18743 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "18743 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "18765 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "18770 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "19746 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "19746 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "19767 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "19771 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "20748 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "20750 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "20770 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "20773 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "21588 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "21684 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzs5iu, localUserId: dev-e2e-hank-cqtby4, members: Array(1), remotes: Array(0)}",
+  "21685 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzs5th, localUserId: dev-e2e-carol-cqtby4, members: Array(1), remotes: Array(0)}",
+  "21752 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "21754 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "21772 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "21775 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "22091 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "22754 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "22755 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "22773 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "22778 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "23758 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "23758 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "23778 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "23782 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "24759 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "24762 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "24781 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "24784 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "25763 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "25765 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "25783 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "25789 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "26766 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "26768 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "26786 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "26790 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "27771 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "27772 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "27792 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "27793 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "28774 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "28776 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "28797 carol error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "28797 hank error WebSocket connection to 'ws://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/ws' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED",
+  "39676 hank info [HangoutOverlay] user requested rejoin — restarting session",
+  "39737 hank FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/whip/536a9f4b-c5df-4cd0-adbf-c0ca508a642b net::ERR_ABORTED",
+  "39856 hank HTTP POST 200 http://localhost:13001/api/video/sessions",
+  "39863 hank HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/end",
+  "39868 carol info [HangoutOverlay] user requested rejoin — restarting session",
+  "39925 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "39954 carol HTTP POST 200 http://localhost:13001/api/video/sessions",
+  "39954 carol HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/end",
+  "39956 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "39963 hank HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/join",
+  "39963 carol FAIL DELETE http://localhost:3901/api/channels/arn%3Alocal%3Aivs%3Achannel%2F85abc29c-ac1c-4d37-9977-c81b92cf1e86/whip/95f942b6-d174-493e-a35f-dafc81f0a836 net::ERR_ABORTED",
+  "39966 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzsyco, localUserId: dev-e2e-hank-cqtby4, members: Array(0), remotes: Array(0)}",
+  "40030 hank HTTP GET 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/recording?lobbyName=dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "40031 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "40068 carol HTTP POST 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/join",
+  "40075 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzsygf, localUserId: dev-e2e-carol-cqtby4, members: Array(0), remotes: Array(0)}",
+  "40106 carol HTTP GET 200 http://localhost:13001/api/video/sessions/f45e7a42-b45e-4544-9b92-4a45b0882cd3/recording?lobbyName=dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "40111 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzsyco, localUserId: dev-e2e-hank-cqtby4, members: Array(1), remotes: Array(0)}",
+  "40129 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "40372 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzsygf, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "40373 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzsyco, localUserId: dev-e2e-hank-cqtby4, members: Array(1), remotes: Array(0)}",
+  "40385 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzsygf, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "40405 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzsyco, localUserId: dev-e2e-hank-cqtby4, members: Array(2), remotes: Array(1)}",
+  "40588 carol debug [layoutRemotes] render {localPid: dev-e2e-carol-cqtby4-mulzsygf, localUserId: dev-e2e-carol-cqtby4, members: Array(2), remotes: Array(1)}",
+  "40590 carol info [StreamVideo] bind {streamId: fa0921a6-150d-514a-942e-e817c46e5fbd, tracks: Array(2)}",
+  "40602 hank debug [layoutRemotes] render {localPid: dev-e2e-hank-cqtby4-mulzsyco, localUserId: dev-e2e-hank-cqtby4, members: Array(2), remotes: Array(1)}",
+  "40605 hank info [StreamVideo] bind {streamId: 711050e0-a006-5180-a53f-ab65c5cf8fbd, tracks: Array(2)}",
+  "41596 carol HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "42083 hank HTTP GET 200 http://localhost:13001/api/video/sessions/live",
+  "43015 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "43122 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "48016 hank HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4",
+  "48123 carol HTTP GET 200 http://localhost:13001/api/video/sessions/by-lobby/dm%3Adev-e2e-carol-cqtby4%3Adev-e2e-hank-cqtby4"
+ ],
+ "frames": {
+  "hank": [
+   {
+    "t": 2595,
+    "dir": "sent",
+    "key": "call.invite",
+    "data": "{\"service\":\"call\",\"action\":\"invite\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"callerId\":\"dev-e2e-hank-cqtby4\",\"callerName\":\"Hank Anderson\",\"target"
+   },
+   {
+    "t": 2770,
+    "dir": "recv",
+    "key": "call.accepted",
+    "data": "{\"callId\":\"call-1790644969178-ttfmqg\",\"callerId\":\"dev-e2e-carol-cqtby4\",\"targetUserIds\":[\"dev-e2e-hank-cqtby4\"],\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"correlationId\":\"6dd35989-9183"
+   },
+   {
+    "t": 3264,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\","
+   },
+   {
+    "t": 3431,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":true,\"correlationId\":\"dbe3294"
+   },
+   {
+    "t": 39735,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\","
+   },
+   {
+    "t": 39907,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":false,\"correlationId\":\"41f78a"
+   },
+   {
+    "t": 40379,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\","
+   },
+   {
+    "t": 40480,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":true,\"correlationId\":\"5241bcd"
+   }
+  ],
+  "carol": [
+   {
+    "t": 2596,
+    "dir": "recv",
+    "key": "call.invite",
+    "data": "{\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"callerId\":\"dev-e2e-hank-cqtby4\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-carol-cqtby4\"],\""
+   },
+   {
+    "t": 2782,
+    "dir": "sent",
+    "key": "call.accepted",
+    "data": "{\"service\":\"call\",\"action\":\"accepted\",\"callId\":\"call-1790644969178-ttfmqg\",\"callerId\":\"dev-e2e-carol-cqtby4\",\"targetUserIds\":[\"dev-e2e-hank-cqtby4\"],\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-c"
+   },
+   {
+    "t": 3272,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":true,\"correlationId\":\"ca29471d-"
+   },
+   {
+    "t": 3414,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4"
+   },
+   {
+    "t": 39774,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":false,\"correlationId\":\"72f9144f"
+   },
+   {
+    "t": 39925,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4"
+   },
+   {
+    "t": 40388,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-cqtby4\",\"userId\":\"dev-e2e-carol-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4"
+   },
+   {
+    "t": 40412,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-cqtby4\",\"userId\":\"dev-e2e-hank-cqtby4\",\"callId\":\"call-1790644969178-ttfmqg\",\"lobbyName\":\"dm:dev-e2e-carol-cqtby4:dev-e2e-hank-cqtby4\",\"inCall\":true,\"correlationId\":\"1c304bef-"
+   }
+  ]
+ }
+}

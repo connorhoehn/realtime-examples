@@ -1,0 +1,96 @@
+{
+ "ringing": {
+  "meta": "Calling Alice Chen (@e2e-alice-vbyk6m)…",
+  "phase": "calling",
+  "leave": "Cancel",
+  "shareDisabled": true
+ },
+ "afterAccept": [
+  {
+   "dt": 154,
+   "meta": "2 people · 00:00"
+  },
+  {
+   "dt": 416,
+   "meta": "2 people · 00:00"
+  },
+  {
+   "dt": 679,
+   "meta": "2 people · 00:00"
+  },
+  {
+   "dt": 951,
+   "meta": "2 people · 00:00"
+  },
+  {
+   "dt": 1210,
+   "meta": "2 people · 00:01"
+  },
+  {
+   "dt": 1466,
+   "meta": "2 people · 00:01"
+  },
+  {
+   "dt": 1724,
+   "meta": "2 people · 00:01"
+  },
+  {
+   "dt": 1982,
+   "meta": "2 people · 00:01"
+  },
+  {
+   "dt": 2240,
+   "meta": "2 people · 00:02"
+  },
+  {
+   "dt": 2498,
+   "meta": "2 people · 00:02"
+  },
+  {
+   "dt": 2758,
+   "meta": "2 people · 00:02"
+  },
+  {
+   "dt": 3016,
+   "meta": "2 people · 00:02"
+  }
+ ],
+ "hankRowsForAlice": [
+  {
+   "text": "AC Alice Chen (@e2e-alice-vbyk6m) LIVE",
+   "live": true,
+   "html": true
+  },
+  {
+   "text": "# audit-file-menu renamed 22:00 Alice Chen: asdf",
+   "live": false,
+   "html": false
+  }
+ ],
+ "invites": {
+  "hank": [
+   {
+    "dir": "sent",
+    "t": 235,
+    "targets": [
+     "dev-e2e-alice-vbyk6m"
+    ]
+   }
+  ],
+  "alice": [
+   {
+    "dir": "recv",
+    "t": 190,
+    "targets": [
+     "dev-e2e-alice-vbyk6m"
+    ]
+   }
+  ],
+  "bob": []
+ },
+ "users": {
+  "hank": "dev-e2e-hank-vbyk6m",
+  "alice": "dev-e2e-alice-vbyk6m",
+  "bob": "dev-e2e-bob-vbyk6m"
+ }
+}

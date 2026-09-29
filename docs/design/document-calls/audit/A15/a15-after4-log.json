@@ -1,0 +1,365 @@
+{
+ "tag": "after3-2",
+ "ends": [
+  {
+   "who": "hank",
+   "t": 6841,
+   "status": 200,
+   "url": "http://localhost:13001/api/video/sessions/cd5849d0-0994-4c5a-bc81-2ce6b4dbf3d4/end",
+   "body": "{\"remaining\":1,\"ended\":false,\"lvsDeferred\":true}"
+  },
+  {
+   "who": "carol",
+   "t": 7022,
+   "status": 200,
+   "url": "http://localhost:13001/api/video/sessions/cd5849d0-0994-4c5a-bc81-2ce6b4dbf3d4/end",
+   "body": "{\"remaining\":0,\"ended\":true,\"lvsDeferred\":true}"
+  }
+ ],
+ "timeline": [
+  {
+   "t": 29,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 290,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 551,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 845,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1124,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1408,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1674,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 1938,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2202,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2461,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2722,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 2983,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3260,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  },
+  {
+   "t": 3520,
+   "hank": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   },
+   "carol": {
+    "rowLive": false,
+    "cardLive": 0,
+    "lastCard": "📞 Call ended · 4s Hank Anderson started the call HA CJ"
+   }
+  }
+ ],
+ "beforeKill": {
+  "hank": {
+   "rowLive": true,
+   "cardLive": 1,
+   "lastCard": "📞 Call in progress Live · 0:00 · Hank Anderson and Carol Jo"
+  },
+  "carol": {
+   "rowLive": true,
+   "cardLive": 1,
+   "lastCard": "📞 Call in progress Live · 0:00 · Hank Anderson (@e2e-hank-j"
+  }
+ },
+ "killAt": 3716,
+ "leaveAt": 6939,
+ "clearedAfterLeaveMs": {
+  "hank": 29,
+  "carol": 29
+ },
+ "sfuBackAt": 12163,
+ "platformAfterSfuBack": {
+  "status": 200,
+  "sessionStatus": "ended",
+  "endedAt": "2026-09-29T02:02:53.924Z",
+  "participants": 0
+ },
+ "platformEndedAfterSfuBackMs": 13,
+ "platformAfterSfuBack8s": {
+  "status": 200,
+  "sessionStatus": "ended",
+  "endedAt": "2026-09-29T02:02:53.924Z",
+  "participants": 0
+ },
+ "liveListAfter": {
+  "lobbies": [],
+  "cached": true
+ },
+ "frames": {
+  "hank": [
+   {
+    "t": 2629,
+    "dir": "sent",
+    "key": "call.invite",
+    "data": "{\"service\":\"call\",\"action\":\"invite\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"callerId\":\"dev-e2e-hank-jd747p\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-c"
+   },
+   {
+    "t": 3120,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":true}"
+   },
+   {
+    "t": 3259,
+    "dir": "recv",
+    "key": "call.accepted",
+    "data": "{\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-carol-jd747p\",\"targetUserIds\":[\"dev-e2e-hank-jd747p\"],\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"correlationId\":\"9ed3968f-85dc-45f1-85b5-1e578ed54"
+   },
+   {
+    "t": 3726,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":true,\"correlationId\":\"ec3f8354-70ef-4fb9-b029-615"
+   },
+   {
+    "t": 6802,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"status\":\"left\",\"rea"
+   },
+   {
+    "t": 6802,
+    "dir": "sent",
+    "key": "call.ended",
+    "data": "{\"service\":\"call\",\"action\":\"ended\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-hank-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"targetUserIds\":[\"dev-e2e-hank-jd747p\"]}"
+   },
+   {
+    "t": 6802,
+    "dir": "sent",
+    "key": "call.cancelled",
+    "data": "{\"service\":\"call\",\"action\":\"cancelled\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-hank-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"targetUserIds\":[\"dev-e2e-carol-jd747p\"]}"
+   },
+   {
+    "t": 6802,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":false}"
+   },
+   {
+    "t": 6914,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"status\":\"left\",\"reason\":\"hung-up\",\"correlationId\":\"6549a9"
+   },
+   {
+    "t": 6930,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":false,\"correlationId\":\"1a6b43e4-594c-4eb6-ad98-ed"
+   }
+  ],
+  "carol": [
+   {
+    "t": 2638,
+    "dir": "recv",
+    "key": "call.invite",
+    "data": "{\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"callerId\":\"dev-e2e-hank-jd747p\",\"callerName\":\"Hank Anderson\",\"targetUserIds\":[\"dev-e2e-carol-jd747p\"],\"correlationId\":\"6c98"
+   },
+   {
+    "t": 3135,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":true,\"correlationId\":\"e1543c62-f86d-4b94-ad97-b28a1"
+   },
+   {
+    "t": 3264,
+    "dir": "sent",
+    "key": "call.accepted",
+    "data": "{\"service\":\"call\",\"action\":\"accepted\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-carol-jd747p\",\"targetUserIds\":[\"dev-e2e-hank-jd747p\"],\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\"}"
+   },
+   {
+    "t": 3720,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":true}"
+   },
+   {
+    "t": 6790,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"status\":\"left\",\"reason\":\"hung-up\",\"correlationId\":\"cd9336de"
+   },
+   {
+    "t": 6830,
+    "dir": "recv",
+    "key": "call.cancelled",
+    "data": "{\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-hank-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"targetUserIds\":[\"dev-e2e-carol-jd747p\"],\"correlationId\":\"efcaee6d-4b2b-4b97-a233-eeda5c0d3"
+   },
+   {
+    "t": 6902,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"status\":\"left\",\"r"
+   },
+   {
+    "t": 6902,
+    "dir": "sent",
+    "key": "call.ended",
+    "data": "{\"service\":\"call\",\"action\":\"ended\",\"callId\":\"call-1790647368509-joq2vy\",\"callerId\":\"dev-e2e-carol-jd747p\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"targetUserIds\":[\"dev-e2e-carol-jd747p\"]}"
+   },
+   {
+    "t": 6902,
+    "dir": "sent",
+    "key": "call.user-status",
+    "data": "{\"service\":\"call\",\"action\":\"user-status\",\"callerId\":\"dev-e2e-carol-jd747p\",\"userId\":\"dev-e2e-carol-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":false}"
+   },
+   {
+    "t": 6904,
+    "dir": "recv",
+    "key": "call.user-status",
+    "data": "{\"callerId\":\"dev-e2e-hank-jd747p\",\"userId\":\"dev-e2e-hank-jd747p\",\"callId\":\"call-1790647368509-joq2vy\",\"lobbyName\":\"dm:dev-e2e-carol-jd747p:dev-e2e-hank-jd747p\",\"inCall\":false,\"correlationId\":\"faa110ac-f23f-497f-b4fe-d9da"
+   }
+  ]
+ }
+}
