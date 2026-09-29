@@ -44,6 +44,13 @@ wrong until the stack proves otherwise.
   `docs/design/document-calls/audit/<id>/…` (downscaled PNGs, frame logs, JSON stats) — the validator checks the
   files exist.
 
+## Why E exists
+
+The shelf is going to the cloud. Locally the SFU is one host process and the gateway one pod, which proves
+correctness and nothing about scale. Section E exercises the shapes the manifests already describe (3–8 SFU pods,
+mesh pipes, TURN, per-pod public IPs, two gateway and platform replicas) so that "works at scale" is measured, not
+hoped.
+
 ## Rules
 
 - A fix lands in the repo that owns the defect: a missing or wrong visual → ui-components first (primitive, story,
@@ -110,6 +117,32 @@ wrong until the stack proves otherwise.
 | C5 | no dock-target leak | switch between 20 conversations while on a call: `dockTargets` in the hangout domain stays ≤ 2 entries and the shelf follows only the call's conversation. |
 | C6 | join smoothness | `join-smoothness` and `diag-join-choppiness` idioms on the shelf: first remote frame ≤ 2 s after `accepted`, no frame gaps > 500 ms in the first 10 s. |
 
+### E — it works at cloud scale (what the SFU and gateway ship with, exercised)
+
+What the cloud shape is (from the manifests, not assumed): LVS is a `StatefulSet sfu` of **3 replicas** (`k8s/base/sfu.yaml`) with
+an HPA **3 → 8** on the worst of `lvs_admission_gate_utilization` (target 0.70), `lvs_active_sessions` (target 25) and
+`lvs_mediasoup_worker_cpu_pct` (target 0.70) (`k8s/base/sfu-hpa.yaml`; needs prometheus-adapter for the two custom metrics);
+nodes are joined by **mesh pipes** (`src/mesh/MeshPipeManager.js`) with channel ownership and placement through the
+coordinator + Redis (`src/cluster/`, `src/placement/`); on EC2 each pod dual-announces its pod IP and a **per-pod Elastic
+IP** (`k8s/overlays/ec2/sfu-per-pod-eip.yaml`) and **coturn** sits behind an NLB (`coturn-loadbalancer-patch.yaml`); the
+browser gets TURN from `GET /api/ice-servers` (`src/api/ice-servers.js`), which `useLVSHangout` fetches on mount unless
+an explicit `rtcConfig` is passed. The gateway chart runs `replicaCount: 1` for gateway and platform-api
+(`k8s/helm/realtime-examples/values.yaml`) with LVS optional (lines ~147–153). LVS's own Tilt (`live-video-streaming/Tiltfile`,
+UI :10380) runs the k8s shape locally: `sfu` with 3 replicas + SEED_NODES + TURN in its patch, or 1 replica pinned by
+the local overlay — read it before E1. Load tooling in `live-video-streaming/scripts/`: `load-test.sh`, `fanout-bench.js`,
+`late-join-harness.js`, `soak-fullstack.sh`, `chaos-pod-kill.js`, `test-mesh-fanout.js`.
+
+| id | check | passes when |
+|---|---|---|
+| E1 | one lobby, one owner; two lobbies, two nodes | with ≥ 2 SFU pods (LVS Tilt, 3 replicas): every participant of one DM call lands on the channel's owner node (`/api/admin/diagnose/<arn>` on each pod; the coordinator's ownership), a second call is placed by load (`MediaSoupLoadPlacement`) and may land elsewhere, and both calls' shelves show live, advancing video. Record which pod owned what. |
+| E2 | a node dies, the call tells the truth | `scripts/chaos-pod-kill.js` (or `kubectl delete pod sfu-<n>`) on the owner of a live call: both shelves go `reconnecting` → "Lost the call" + Rejoin (A14's contract) within 5 s; Rejoin lands on a surviving pod with fresh consumers; the other call, on another pod, is untouched (its `framesDecoded` never stalls). |
+| E3 | TURN is real | the browser receives `iceServers` from `/api/ice-servers` (CDP: the request and a non-empty answer; `useLVSHangout` fetches it — prove the fetch, not the code); with UDP blocked in the browser (`--webrtc-ip-handling-policy=disable_non_proxied_udp` or `--force-webrtc-ip-handling-policy`) a call still connects through `relay` candidates (`getStats` `candidate-pair` `remoteCandidateType = relay`) via coturn; without a TURN the failure is a "Couldn't join" banner, not a black tile. |
+| E4 | announced addresses fit the cloud | on the EC2 overlay the SFU's candidates carry the per-pod EIP (dual-announce) and ICE-TCP has an announced address (`sfu-env-patch.yaml` notes it is missing — decide and record: set `MEDIASOUP_ANNOUNCED_IP_TCP` to the EIP, or document TCP-fallback as TURN-only); locally, a candidate dump from a real call shows the announced 127.0.0.1 pairs. Config review + one candidate dump. |
+| E5 | the gate refuses cleanly and HPA can see it | run the SFU with a low `ADMISSION_GATE_CAPACITY` (read `src/config` for the var): the join over capacity is refused at the API, the shelf shows a clear "The call is full — try again" error with Rejoin (not a black tile, not "peer hung up"), `lvs_admission_gate_rejected_total` increments, and `/api/metrics` exports all three HPA signals with the names the HPA names. |
+| E6 | capacity numbers for one node | N concurrent 2-person calls on one SFU node driven by headless contexts or `scripts/load-test.sh` / `fanout-bench.js` (pick what reaches the WHIP/WHEP path the app uses): N = 5, 10, 20 — per call join latency p50/p95 (`accepted` → first remote frame), per-consumer bytes/s, `lvs_mediasoup_worker_cpu_pct`, worker count, and the point where the gate or CPU says stop. Write the numbers down; they are the HPA targets' justification. No cross-talk: a tile never shows another lobby's person. |
+| E7 | two of everything on the gateway side | gateway 2 replicas AND platform-api 2 replicas (`tilt args --gateway-replicas=2 --platform-replicas=2`): C3's script passes; `useLiveLobbies` (the arrival list) agrees on both platform replicas; a call started on one gateway pod and ended on the other clears LIVE (A15) on both. Restore 1/1 after. |
+| E8 | the cloud values exist | the realtime-examples chart carries the LVS Service URL for the browser (`VITE_VIDEO_ENDPOINT` at build time or a runtime config the shell reads), the platform-api → LVS URL and admin token, the TURN static secret / public URL for coturn, and the ICE port ranges the Service exposes; `k8s/README.md` (or the chart's values comments) says where each comes from. If a value has nowhere to live yet, add it to the chart with a comment; this row is `gap` until a fresh `helm template` renders them. |
+
 ### D — it deploys
 
 | id | check | passes when |
@@ -124,7 +157,7 @@ wrong until the stack proves otherwise.
    `style={{` in the shelf files.
 2. Stack: frontend, gateway, platform-api and LVS answer; if any is down the script fails on that line and nothing
    below can pass — bring the stack up first, that is the first task.
-3. Ledger: every id A1–A10, A11–A17, B1–B8, C1–C6, D1–D2 has a row; no row is `gap`; every `matches` / `fixed` row names an
+3. Ledger: every id A1–A10, A11–A17, B1–B8, C1–C6, D1–D2, E1–E8 has a row; no row is `gap`; every `matches` / `fixed` row names an
    evidence path that exists under `docs/design/document-calls/audit/<id>/`; every `fixed` row names a commit that
    exists in the repo it points at.
 4. Specs: `e2e/tests/calls/chat-call-shelf*.spec.ts` exist (the audit writes them: at least A1, A3, A4, A6, B1, B3)
@@ -139,4 +172,5 @@ wrong until the stack proves otherwise.
 2. A1–A9 with CDP frame logs and screenshots; fix as you go; write the shelf specs.
 3. B1–B8 with LVS stats snapshots and `getStats`; SFU fixes go to live-video-streaming.
 4. C1–C6, then C3's two-replica script.
-5. D1–D2. Run the full validator. Update `CHAT-CALL-SHELF-PLAN.md` status.
+5. E1–E8 (cloud scale) — E1/E2/E5/E6 on LVS's own Tilt with 3 SFU pods; E7 on this Tilt with 2/2 replicas; E3/E4/E8 config + one live proof each.
+6. D1–D2. Run the full validator. Update `CHAT-CALL-SHELF-PLAN.md` status.

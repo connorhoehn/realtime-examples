@@ -36,6 +36,14 @@ Evidence lives under `docs/design/document-calls/audit/<id>/`.
 | C4 | C | Render and CPU budget: HangoutShelfDock ≤ 2 renders/s idle; long tasks ≤ 1/min; worker CPU recorded | gap | — | — |
 | C5 | C | No dock-target leak across 20 conversation switches | gap | — | — |
 | C6 | C | Join smoothness: first remote frame ≤ 2 s; no gaps > 500 ms in the first 10 s | gap | — | — |
+| E1 | E | One lobby one owner node; two lobbies may split across SFU pods; both live | gap | — | — |
+| E2 | E | Owner pod killed → reconnecting → Lost the call + Rejoin on a survivor; other call untouched | gap | — | — |
+| E3 | E | TURN from /api/ice-servers is fetched and used; relay-only call connects | gap | — | — |
+| E4 | E | Announced addresses (EIP dual-announce, ICE-TCP) fit the EC2 overlay; candidate dump | gap | — | — |
+| E5 | E | Admission gate refuses cleanly with a shelf error; HPA metrics exported | gap | — | — |
+| E6 | E | Single-node capacity numbers: N=5/10/20 calls, join p50/p95, bytes/s, worker CPU | gap | — | — |
+| E7 | E | Gateway 2 + platform-api 2 replicas: C3 script passes; LIVE clears across pods | gap | — | — |
+| E8 | E | Chart values for LVS URL, admin token, TURN, ICE ports render in helm template | gap | — | — |
 | D1 | D | VITE_VIDEO_ENDPOINT from chart/Tilt, ICE-TCP :40001 reachable, LVS /health as readiness | matches | docs/design/document-calls/audit/D1/wiring.md | — |
 | D2 | D | Plan status names the live-check result; SPEC §2.2 conversation-shelf note | gap | — | — |
 
