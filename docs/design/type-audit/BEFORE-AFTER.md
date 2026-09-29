@@ -48,8 +48,11 @@ judged on its own scale). 16px is the app brand ("WebSocket Gateway") and the me
 
 ## Open, not violations
 
-- `Button`'s `font-semibold` is dropped by `cn` (`font-[inherit]` merges it away), so every library
-  button renders at the inherited 400 while hand-rolled ones (composer Send) are 600. Left as is: fixing
-  it makes every button in every consumer semibold — a decision for the user.
+- ~~`Button`'s `font-semibold` is dropped by `cn` (`font-[inherit]` merges it away)~~ — **closed 2026-09-29,
+  ui-components 2.407.24 (`f7500393`)**: `cn` now files `font-[inherit]` as a font-family class (Tailwind v4
+  compiles it to `font-family`, tailwind-merge had filed it as a weight), so `font-semibold` survives on every
+  Button variant × size (`BUTTON_WEIGHT`), and the hand-rolled controls (composer Send/caret, Commands and
+  Context triggers, Workflow trigger, menu triggers, CallDock device toggles) use the same weight. One weight
+  for every button in every consumer; pinned here in the same commit.
 - ui-components `src/__tests__/packaging.test.ts` fails on origin/main (doc-editor's tiptap/cmdk peers
   moved from dynamic to static) — predates this audit.
