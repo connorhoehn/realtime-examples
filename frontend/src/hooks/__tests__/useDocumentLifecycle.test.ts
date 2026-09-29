@@ -498,3 +498,44 @@ describe('useDocumentLifecycle — terminal and legacy plumbing', () => {
     expect(result.current.legacyClaim).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// A 404 on the read is the quiet default, not a banner. platform-api answers
+// "Document not found" both when it has no row and when the caller may not
+// read the document; the dev gateway's example identities can still open the
+// page, so the page must not lead with a red "could not be loaded".
+// ---------------------------------------------------------------------------
+
+describe('useDocumentLifecycle — no lifecycle this caller can read (404)', () => {
+  it('sets unavailable with no error, no lifecycle and no actions — and does not retry', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonErr(404, 'Document not found'));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    expect(result.current.error).toBeNull();
+    expect(result.current.lifecycle).toBeNull();
+    expect(result.current.availableActions).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a later 200 clears unavailable', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonErr(404, 'Document not found'))
+      .mockResolvedValue(getResponse(['submit_for_review'], view({ status: 'draft' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.unavailable).toBe(true));
+    await act(async () => { await result.current.refresh(); });
+    expect(result.current.unavailable).toBe(false);
+    expect(result.current.lifecycle?.status).toBe('draft');
+    expect(result.current.availableActions).toEqual(['submit_for_review']);
+  });
+
+  it('a 500 is still an error (a read that retries), not unavailable', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonErr(500, 'boom')));
+    const { result } = renderLifecycle();
+    await waitFor(() => expect(result.current.error).not.toBeNull());
+    expect(result.current.unavailable).toBe(false);
+    expect(result.current.error?.lead).toBe('The document status could not be loaded.');
+  });
+});

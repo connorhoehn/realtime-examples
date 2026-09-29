@@ -367,6 +367,16 @@ export interface UseDocumentLifecycleReturn {
   transitioning: boolean;
   /** Last failure, from either a load or a transition. */
   error: LifecycleFailure | null;
+  /**
+   * The platform answered 404 for this document's lifecycle: it has no review
+   * status THIS caller can read. platform-api says "not found" both for a
+   * document it has no row for and for one the caller may not read under
+   * `document:read` (it never tells a stranger which) — while the dev
+   * gateway's example identities can open any document's CRDT. Neither is a
+   * failure of the page: it is the quiet default — no status pill, no banner,
+   * review actions disabled with this as the reason. Cleared by a 200.
+   */
+  unavailable: boolean;
   clearError: () => void;
   /**
    * Attempt a transition. Resolves with the outcome; never rejects, so a
@@ -388,6 +398,7 @@ export function useDocumentLifecycle(
   const [loading, setLoading] = useState(false);
   const [transitioning, setTransitioning] = useState(false);
   const [error, setError] = useState<LifecycleFailure | null>(null);
+  const [unavailable, setUnavailable] = useState(false);
 
   // The double-submit guard MUST be a ref: two clicks in the same tick both
   // read the pre-render value of `transitioning` and both would pass.
@@ -426,6 +437,16 @@ export function useDocumentLifecycle(
       });
       if (seq !== requestSeqRef.current) return;
 
+      if (res.status === 404) {
+        // No lifecycle this caller can read — the quiet default, not an
+        // error (see `unavailable`). No retry: a 404 is an answer.
+        setLifecycle(null);
+        setAvailableActions([]);
+        setOutstandingReviews([]);
+        setError(null);
+        setUnavailable(true);
+        return;
+      }
       if (!res.ok) {
         {
           const { message, code } = await readServerError(res);
@@ -443,6 +464,7 @@ export function useDocumentLifecycle(
       setAvailableActions(data.availableActions ?? []);
       setOutstandingReviews(data.outstandingReviews ?? []);
       setError(null);
+      setUnavailable(false);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       // A read that could not reach the platform (a restart, a blip) is not
@@ -467,6 +489,7 @@ export function useDocumentLifecycle(
       setLifecycle(null);
       setAvailableActions([]);
       setOutstandingReviews([]);
+      setUnavailable(false);
       return;
     }
     void load();
@@ -608,6 +631,7 @@ export function useDocumentLifecycle(
       loading,
       transitioning,
       error,
+      unavailable,
       clearError,
       transition,
       refresh: load,
@@ -623,6 +647,7 @@ export function useDocumentLifecycle(
       loading,
       transitioning,
       error,
+      unavailable,
       clearError,
       transition,
       load,

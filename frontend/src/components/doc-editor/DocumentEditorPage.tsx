@@ -274,6 +274,9 @@ export function deriveCallAffordance(
  * lock on a slow network is a worse lie than a moment of optimism, and every
  * write is authorized server-side regardless of what this returns.
  */
+/** Tooltip on the greyed review action when the platform has no lifecycle this caller can read. */
+export const LIFECYCLE_UNAVAILABLE_REASON = 'This document has no review status you can see, so it cannot be sent for review from here.';
+
 export function isDocumentLocked(status: DocumentLifecycleStatus): boolean {
   return status === 'finalized' || status === 'approved';
 }
@@ -2826,6 +2829,9 @@ function DocumentEditorPageBody({
           lifecycleLegacyClaim={docLifecycle.legacyClaim}
           lifecycleActions={docLifecycle.availableActions}
           lifecycleLoading={docLifecycle.loading}
+          // A 404 on the lifecycle read is the quiet default, not a banner:
+          // no pill, and the review action greyed with the reason.
+          {...(docLifecycle.unavailable ? { lifecycleUnavailableReason: LIFECYCLE_UNAVAILABLE_REASON } : {})}
           lifecycleBusy={docLifecycle.transitioning}
           lifecycleError={docLifecycle.error}
           onDismissLifecycleError={docLifecycle.clearError}
