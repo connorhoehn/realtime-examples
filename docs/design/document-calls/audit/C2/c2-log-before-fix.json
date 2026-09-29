@@ -1,0 +1,117 @@
+{
+ "what": "4-member group DM (hank rings carol, bob, alice), all docked on the shelf at 1280×720, idle: microphones live but silent",
+ "talking": false,
+ "at": "2026-09-29T03:08:40.628Z",
+ "idleSeconds": 60.2,
+ "minutes": 1.003,
+ "clients": [
+  {
+   "as": "hank",
+   "frames": {
+    "total": 24,
+    "perMinute": [
+     24
+    ],
+    "perClientPerMinute": 23.94,
+    "sentPerMinute": 12.97,
+    "byKey": {
+     "sent crdt.getDocumentPresence": 6,
+     "recv crdt.documentPresence": 6,
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 4,
+     "recv pong.?": 4,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "carol",
+   "frames": {
+    "total": 24,
+    "perMinute": [
+     24
+    ],
+    "perClientPerMinute": 23.94,
+    "sentPerMinute": 12.97,
+    "byKey": {
+     "sent crdt.getDocumentPresence": 6,
+     "recv crdt.documentPresence": 6,
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 4,
+     "recv pong.?": 4,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "bob",
+   "frames": {
+    "total": 24,
+    "perMinute": [
+     24
+    ],
+    "perClientPerMinute": 23.94,
+    "sentPerMinute": 12.97,
+    "byKey": {
+     "sent crdt.getDocumentPresence": 6,
+     "recv crdt.documentPresence": 6,
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 4,
+     "recv pong.?": 4,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "alice",
+   "frames": {
+    "total": 24,
+    "perMinute": [
+     24
+    ],
+    "perClientPerMinute": 23.94,
+    "sentPerMinute": 12.97,
+    "byKey": {
+     "sent crdt.getDocumentPresence": 6,
+     "recv crdt.documentPresence": 6,
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 4,
+     "recv pong.?": 4,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  }
+ ]
+}

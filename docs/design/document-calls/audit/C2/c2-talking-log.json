@@ -1,0 +1,109 @@
+{
+ "what": "4-member group DM (hank rings carol, bob, alice), all docked on the shelf at 1280×720, every mic carrying the fixture's 440 Hz tone (all four talking)",
+ "talking": true,
+ "at": "2026-09-29T03:23:53.990Z",
+ "idleSeconds": 60.1,
+ "minutes": 1.002,
+ "clients": [
+  {
+   "as": "hank",
+   "frames": {
+    "total": 8,
+    "perMinute": [
+     8
+    ],
+    "perClientPerMinute": 7.98,
+    "sentPerMinute": 4.99,
+    "byKey": {
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 2,
+     "recv pong.?": 2,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "carol",
+   "frames": {
+    "total": 8,
+    "perMinute": [
+     8
+    ],
+    "perClientPerMinute": 7.98,
+    "sentPerMinute": 4.99,
+    "byKey": {
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 2,
+     "recv pong.?": 2,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "bob",
+   "frames": {
+    "total": 8,
+    "perMinute": [
+     8
+    ],
+    "perClientPerMinute": 7.98,
+    "sentPerMinute": 4.99,
+    "byKey": {
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 2,
+     "recv pong.?": 2,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  },
+  {
+   "as": "alice",
+   "frames": {
+    "total": 8,
+    "perMinute": [
+     8
+    ],
+    "perClientPerMinute": 7.98,
+    "sentPerMinute": 4.99,
+    "byKey": {
+     "sent presence.heartbeat": 2,
+     "sent ping.?": 2,
+     "recv pong.?": 2,
+     "sent presence.subscribe": 1,
+     "recv presence.subscribed": 1
+    }
+   },
+   "callStatus": {
+    "count": 0,
+    "perMinute": 0
+   },
+   "admissionRefusals": [],
+   "meta": "4 people · 01:20",
+   "chrome": "shelf"
+  }
+ ]
+}

@@ -1,0 +1,942 @@
+{
+ "what": "4-member group DM (hank rings carol, bob, alice), all docked on the shelf at 1280×720, every mic carrying the fixture's 440 Hz tone (all four talking)",
+ "talking": true,
+ "at": "2026-09-29T03:23:53.990Z",
+ "idleSeconds": 60.1,
+ "minutes": 1.002,
+ "method": "renders: React DevTools global hook injected by addInitScript; a component counts once per commit in which its committed fiber has PerformedWork (DevTools didFiberRender), bailed-out subtrees skipped. long tasks: PerformanceObserver(\"longtask\"). CPU: /api/metrics every 10 s + ps.",
+ "clients": [
+  {
+   "as": "hank",
+   "renders": {
+    "HangoutShelfDock": 360,
+    "perSecond": 5.985,
+    "tileRenders": 1440,
+    "byTile": {
+     "tile:call-tile-27fbeb14-c401-51f3-94c2-a57071a4ffdf": 360,
+     "tile:call-tile-1da1136b-f3e8-5b31-ab7d-769425ca08c4": 360,
+     "tile:call-tile-9100a195-cc48-51d8-9d76-84bcbfba8d34": 360,
+     "tile:call-tile-dev-e2e-hank-jslg33-mum423lf": 360
+    },
+    "changedProps": {
+     "activeSpeakerId": 300,
+     "durationSeconds": 60
+    },
+    "renderHookError": null,
+    "hookRecords": 3001,
+    "topRenderedComponentsWholeSession": [
+     [
+      "c",
+      3257
+     ],
+     [
+      "r",
+      2773
+     ],
+     [
+      "p",
+      2706
+     ],
+     [
+      "g",
+      2594
+     ],
+     [
+      "zt",
+      2059
+     ],
+     [
+      "a",
+      1848
+     ],
+     [
+      "l",
+      1296
+     ],
+     [
+      "Ir",
+      1018
+     ],
+     [
+      "s",
+      778
+     ],
+     [
+      "d",
+      766
+     ],
+     [
+      "t_",
+      650
+     ],
+     [
+      "S",
+      648
+     ],
+     [
+      "i",
+      623
+     ],
+     [
+      "HangoutSessionBody",
+      546
+     ],
+     [
+      "vt",
+      546
+     ],
+     [
+      "m",
+      512
+     ],
+     [
+      "HangoutShelfDock2",
+      509
+     ],
+     [
+      "$r",
+      509
+     ],
+     [
+      "y",
+      509
+     ],
+     [
+      "Rt",
+      507
+     ],
+     [
+      "Ge",
+      292
+     ],
+     [
+      "o",
+      270
+     ],
+     [
+      "E",
+      211
+     ],
+     [
+      "Zn",
+      202
+     ],
+     [
+      "w",
+      175
+     ],
+     [
+      "LVSHangoutSessionProvider",
+      139
+     ],
+     [
+      "r_",
+      130
+     ],
+     [
+      "Ae",
+      128
+     ],
+     [
+      "h",
+      116
+     ],
+     [
+      "ErrorBoundary",
+      106
+     ],
+     [
+      "f",
+      98
+     ],
+     [
+      "WorkGraphWorkspaceProvider",
+      96
+     ],
+     [
+      "RenderedRoute",
+      96
+     ],
+     [
+      "MessagesPageBody",
+      75
+     ],
+     [
+      "h_",
+      75
+     ],
+     [
+      "QuickOpenPalette",
+      75
+     ],
+     [
+      "Pe",
+      75
+     ],
+     [
+      "Ready",
+      75
+     ],
+     [
+      "Le",
+      75
+     ],
+     [
+      "ShareDocumentPicker",
+      75
+     ]
+    ]
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "carol",
+   "renders": {
+    "HangoutShelfDock": 334,
+    "perSecond": 5.553,
+    "tileRenders": 1336,
+    "byTile": {
+     "tile:call-tile-27fbeb14-c401-51f3-94c2-a57071a4ffdf": 334,
+     "tile:call-tile-1da1136b-f3e8-5b31-ab7d-769425ca08c4": 334,
+     "tile:call-tile-a734d591-ebd5-5391-8832-4d36f23cc184": 334,
+     "tile:call-tile-dev-e2e-carol-jslg33-mum423tw": 334
+    },
+    "changedProps": {
+     "activeSpeakerId": 274,
+     "durationSeconds": 60
+    },
+    "renderHookError": null,
+    "hookRecords": 2736,
+    "topRenderedComponentsWholeSession": [
+     [
+      "c",
+      3013
+     ],
+     [
+      "r",
+      2558
+     ],
+     [
+      "p",
+      2553
+     ],
+     [
+      "g",
+      2445
+     ],
+     [
+      "zt",
+      1885
+     ],
+     [
+      "a",
+      1695
+     ],
+     [
+      "l",
+      1237
+     ],
+     [
+      "Ir",
+      926
+     ],
+     [
+      "d",
+      765
+     ],
+     [
+      "s",
+      730
+     ],
+     [
+      "t_",
+      630
+     ],
+     [
+      "i",
+      629
+     ],
+     [
+      "S",
+      599
+     ],
+     [
+      "HangoutSessionBody",
+      498
+     ],
+     [
+      "vt",
+      498
+     ],
+     [
+      "m",
+      466
+     ],
+     [
+      "HangoutShelfDock2",
+      463
+     ],
+     [
+      "$r",
+      463
+     ],
+     [
+      "y",
+      463
+     ],
+     [
+      "Rt",
+      456
+     ],
+     [
+      "Ge",
+      290
+     ],
+     [
+      "o",
+      277
+     ],
+     [
+      "E",
+      208
+     ],
+     [
+      "Zn",
+      202
+     ],
+     [
+      "w",
+      183
+     ],
+     [
+      "Ae",
+      133
+     ],
+     [
+      "LVSHangoutSessionProvider",
+      129
+     ],
+     [
+      "r_",
+      126
+     ],
+     [
+      "h",
+      116
+     ],
+     [
+      "ErrorBoundary",
+      104
+     ],
+     [
+      "WorkGraphWorkspaceProvider",
+      97
+     ],
+     [
+      "RenderedRoute",
+      96
+     ],
+     [
+      "f",
+      85
+     ],
+     [
+      "MessagesPageBody",
+      74
+     ],
+     [
+      "h_",
+      74
+     ],
+     [
+      "QuickOpenPalette",
+      74
+     ],
+     [
+      "Pe",
+      74
+     ],
+     [
+      "Ready",
+      74
+     ],
+     [
+      "Le",
+      74
+     ],
+     [
+      "ShareDocumentPicker",
+      74
+     ]
+    ]
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "bob",
+   "renders": {
+    "HangoutShelfDock": 357,
+    "perSecond": 5.935,
+    "tileRenders": 1428,
+    "byTile": {
+     "tile:call-tile-27fbeb14-c401-51f3-94c2-a57071a4ffdf": 357,
+     "tile:call-tile-9100a195-cc48-51d8-9d76-84bcbfba8d34": 357,
+     "tile:call-tile-a734d591-ebd5-5391-8832-4d36f23cc184": 357,
+     "tile:call-tile-dev-e2e-bob-jslg33-mum423yt": 357
+    },
+    "changedProps": {
+     "activeSpeakerId": 297,
+     "durationSeconds": 60
+    },
+    "renderHookError": null,
+    "hookRecords": 2953,
+    "topRenderedComponentsWholeSession": [
+     [
+      "c",
+      3148
+     ],
+     [
+      "r",
+      2715
+     ],
+     [
+      "p",
+      2564
+     ],
+     [
+      "g",
+      2483
+     ],
+     [
+      "zt",
+      2026
+     ],
+     [
+      "a",
+      1769
+     ],
+     [
+      "l",
+      1220
+     ],
+     [
+      "Ir",
+      996
+     ],
+     [
+      "s",
+      754
+     ],
+     [
+      "d",
+      732
+     ],
+     [
+      "S",
+      627
+     ],
+     [
+      "t_",
+      620
+     ],
+     [
+      "i",
+      608
+     ],
+     [
+      "HangoutSessionBody",
+      527
+     ],
+     [
+      "vt",
+      527
+     ],
+     [
+      "m",
+      501
+     ],
+     [
+      "HangoutShelfDock2",
+      498
+     ],
+     [
+      "$r",
+      498
+     ],
+     [
+      "y",
+      498
+     ],
+     [
+      "Rt",
+      491
+     ],
+     [
+      "Ge",
+      265
+     ],
+     [
+      "o",
+      260
+     ],
+     [
+      "E",
+      194
+     ],
+     [
+      "Zn",
+      192
+     ],
+     [
+      "w",
+      181
+     ],
+     [
+      "Ae",
+      134
+     ],
+     [
+      "r_",
+      124
+     ],
+     [
+      "LVSHangoutSessionProvider",
+      123
+     ],
+     [
+      "h",
+      105
+     ],
+     [
+      "ErrorBoundary",
+      99
+     ],
+     [
+      "WorkGraphWorkspaceProvider",
+      90
+     ],
+     [
+      "RenderedRoute",
+      90
+     ],
+     [
+      "f",
+      72
+     ],
+     [
+      "MessagesPageBody",
+      68
+     ],
+     [
+      "h_",
+      68
+     ],
+     [
+      "QuickOpenPalette",
+      68
+     ],
+     [
+      "Pe",
+      68
+     ],
+     [
+      "Ready",
+      68
+     ],
+     [
+      "Le",
+      68
+     ],
+     [
+      "ShareDocumentPicker",
+      68
+     ]
+    ]
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "alice",
+   "renders": {
+    "HangoutShelfDock": 306,
+    "perSecond": 5.087,
+    "tileRenders": 1224,
+    "byTile": {
+     "tile:call-tile-1da1136b-f3e8-5b31-ab7d-769425ca08c4": 306,
+     "tile:call-tile-9100a195-cc48-51d8-9d76-84bcbfba8d34": 306,
+     "tile:call-tile-a734d591-ebd5-5391-8832-4d36f23cc184": 306,
+     "tile:call-tile-dev-e2e-alice-jslg33-mum4241u": 306
+    },
+    "changedProps": {
+     "durationSeconds": 60,
+     "activeSpeakerId": 246
+    },
+    "renderHookError": null,
+    "hookRecords": 2505,
+    "topRenderedComponentsWholeSession": [
+     [
+      "c",
+      2725
+     ],
+     [
+      "r",
+      2343
+     ],
+     [
+      "p",
+      2309
+     ],
+     [
+      "g",
+      2219
+     ],
+     [
+      "zt",
+      1731
+     ],
+     [
+      "a",
+      1533
+     ],
+     [
+      "l",
+      1111
+     ],
+     [
+      "Ir",
+      842
+     ],
+     [
+      "d",
+      739
+     ],
+     [
+      "s",
+      678
+     ],
+     [
+      "i",
+      613
+     ],
+     [
+      "S",
+      541
+     ],
+     [
+      "t_",
+      540
+     ],
+     [
+      "HangoutSessionBody",
+      452
+     ],
+     [
+      "vt",
+      452
+     ],
+     [
+      "m",
+      424
+     ],
+     [
+      "HangoutShelfDock2",
+      421
+     ],
+     [
+      "$r",
+      421
+     ],
+     [
+      "y",
+      421
+     ],
+     [
+      "Rt",
+      416
+     ],
+     [
+      "Ge",
+      261
+     ],
+     [
+      "o",
+      257
+     ],
+     [
+      "Zn",
+      201
+     ],
+     [
+      "w",
+      187
+     ],
+     [
+      "E",
+      184
+     ],
+     [
+      "Ae",
+      136
+     ],
+     [
+      "LVSHangoutSessionProvider",
+      114
+     ],
+     [
+      "r_",
+      108
+     ],
+     [
+      "h",
+      99
+     ],
+     [
+      "ErrorBoundary",
+      86
+     ],
+     [
+      "WorkGraphWorkspaceProvider",
+      77
+     ],
+     [
+      "RenderedRoute",
+      77
+     ],
+     [
+      "f",
+      68
+     ],
+     [
+      "MessagesPageBody",
+      67
+     ],
+     [
+      "h_",
+      67
+     ],
+     [
+      "QuickOpenPalette",
+      67
+     ],
+     [
+      "Pe",
+      67
+     ],
+     [
+      "Ready",
+      67
+     ],
+     [
+      "Le",
+      67
+     ],
+     [
+      "ShareDocumentPicker",
+      67
+     ]
+    ]
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  }
+ ],
+ "workerCpu4People": {
+  "summary": {
+   "lvs_mediasoup_worker_cpu_pct": {
+    "min": 0.02400000000000091,
+    "max": 0.025799999999998137,
+    "mean": 0.02
+   },
+   "workerCpuFromSecondsTotalPct": 2.46,
+   "wallSeconds": 60,
+   "psWorkers": [
+    [
+     2.5,
+     0,
+     0,
+     3
+    ],
+    [
+     2.6,
+     0,
+     0,
+     2.5
+    ],
+    [
+     2.4,
+     0,
+     0,
+     2.4
+    ],
+    [
+     2.5,
+     0,
+     0,
+     2.4
+    ],
+    [
+     2.4,
+     0,
+     0.1,
+     2.8
+    ],
+    [
+     2.3,
+     0,
+     0,
+     2.3
+    ],
+    [
+     2.5,
+     0,
+     0,
+     2.9
+    ]
+   ],
+   "psNode": [
+    3.9,
+    2.4,
+    2.2,
+    5.7,
+    5.7,
+    5.9,
+    5.5
+   ]
+  },
+  "samples": [
+   {
+    "t": 1790652173641,
+    "cpuPct": 0.02459508098380275,
+    "cpuSeconds": 34.617,
+    "activeSessions": 32,
+    "ps": {
+     "node": 3.9,
+     "workers": [
+      2.5,
+      0,
+      0,
+      3
+     ]
+    }
+   },
+   {
+    "t": 1790652183785,
+    "cpuPct": 0.025194961007797972,
+    "cpuSeconds": 34.87,
+    "activeSessions": 32,
+    "ps": {
+     "node": 2.4,
+     "workers": [
+      2.6,
+      0,
+      0,
+      2.5
+     ]
+    }
+   },
+   {
+    "t": 1790652193926,
+    "cpuPct": 0.02419516096780546,
+    "cpuSeconds": 35.117,
+    "activeSessions": 32,
+    "ps": {
+     "node": 2.2,
+     "workers": [
+      2.4,
+      0,
+      0,
+      2.4
+     ]
+    }
+   },
+   {
+    "t": 1790652204067,
+    "cpuPct": 0.024795040991800684,
+    "cpuSeconds": 35.361999999999995,
+    "activeSessions": 32,
+    "ps": {
+     "node": 5.7,
+     "workers": [
+      2.5,
+      0,
+      0,
+      2.4
+     ]
+    }
+   },
+   {
+    "t": 1790652214206,
+    "cpuPct": 0.025799999999998137,
+    "cpuSeconds": 35.61599999999999,
+    "activeSessions": 32,
+    "ps": {
+     "node": 5.7,
+     "workers": [
+      2.4,
+      0,
+      0.1,
+      2.8
+     ]
+    }
+   },
+   {
+    "t": 1790652224347,
+    "cpuPct": 0.02400000000000091,
+    "cpuSeconds": 35.857,
+    "activeSessions": 32,
+    "ps": {
+     "node": 5.9,
+     "workers": [
+      2.3,
+      0,
+      0,
+      2.3
+     ]
+    }
+   },
+   {
+    "t": 1790652233641,
+    "cpuPct": 0.024200000000000443,
+    "cpuSeconds": 36.096,
+    "activeSessions": 32,
+    "ps": {
+     "node": 5.5,
+     "workers": [
+      2.5,
+      0,
+      0,
+      2.9
+     ]
+    }
+   }
+  ]
+ },
+ "sfuStats": {
+  "rooms": {
+   "rooms": 1,
+   "participants": 4,
+   "producers": 8,
+   "consumers": 0
+  },
+  "transports": {
+   "webRtcTransports": 16,
+   "producers": 8,
+   "consumers": 24
+  }
+ }
+}

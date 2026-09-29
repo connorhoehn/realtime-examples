@@ -1,0 +1,303 @@
+{
+ "what": "4-member group DM (hank rings carol, bob, alice), all docked on the shelf at 1280×720, idle: microphones live but silent",
+ "talking": false,
+ "at": "2026-09-29T02:57:35.062Z",
+ "idleSeconds": 60.1,
+ "minutes": 1.002,
+ "method": "renders: React DevTools global hook injected by addInitScript; a component counts once per commit in which its committed fiber has PerformedWork (DevTools didFiberRender), bailed-out subtrees skipped. long tasks: PerformanceObserver(\"longtask\"). CPU: /api/metrics every 10 s + ps.",
+ "clients": [
+  {
+   "as": "hank",
+   "renders": {
+    "HangoutShelfDock": 95,
+    "perSecond": 1.58,
+    "tileRenders": 380,
+    "byTile": {
+     "tile:call-tile-9521addf-9ba9-50b7-9ac3-1aee3df0b187": 95,
+     "tile:call-tile-c013e30e-ec32-58bd-a010-30d3ba410f75": 95,
+     "tile:call-tile-a43c9465-853e-5b01-bd6b-e106bd480652": 95,
+     "tile:call-tile-dev-e2e-hank-nvtmru-mum349cz": 95
+    },
+    "changedProps": {
+     "durationSeconds,extras,onPopOut,onRejoin": 60,
+     "extras,onDeviceChange,onLeave,onPopOut,onRejoin,onToggleCamera,onToggleMute": 19,
+     "extras,onPopOut,onRejoin": 8,
+     "extras,onLeave,onPopOut,onRejoin": 8
+    },
+    "renderHookError": null,
+    "hookRecords": 916
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "carol",
+   "renders": {
+    "HangoutShelfDock": 93,
+    "perSecond": 1.546,
+    "tileRenders": 372,
+    "byTile": {
+     "tile:call-tile-9521addf-9ba9-50b7-9ac3-1aee3df0b187": 93,
+     "tile:call-tile-c013e30e-ec32-58bd-a010-30d3ba410f75": 93,
+     "tile:call-tile-d306477a-afcc-50bd-a543-fd042c67db42": 93,
+     "tile:call-tile-dev-e2e-carol-nvtmru-mum349mt": 93
+    },
+    "changedProps": {
+     "durationSeconds,extras,onPopOut,onRejoin": 60,
+     "extras,onDeviceChange,onLeave,onPopOut,onRejoin,onToggleCamera,onToggleMute": 19,
+     "extras,onPopOut,onRejoin": 6,
+     "extras,onLeave,onPopOut,onRejoin": 8
+    },
+    "renderHookError": null,
+    "hookRecords": 869
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "bob",
+   "renders": {
+    "HangoutShelfDock": 86,
+    "perSecond": 1.43,
+    "tileRenders": 344,
+    "byTile": {
+     "tile:call-tile-9521addf-9ba9-50b7-9ac3-1aee3df0b187": 86,
+     "tile:call-tile-a43c9465-853e-5b01-bd6b-e106bd480652": 86,
+     "tile:call-tile-d306477a-afcc-50bd-a543-fd042c67db42": 86,
+     "tile:call-tile-dev-e2e-bob-nvtmru-mum349qa": 86
+    },
+    "changedProps": {
+     "durationSeconds,extras,onPopOut,onRejoin": 53,
+     "durationSeconds,extras,onDeviceChange,onLeave,onPopOut,onRejoin,onToggleCamera,onToggleMute": 7,
+     "extras,onDeviceChange,onLeave,onPopOut,onRejoin,onToggleCamera,onToggleMute": 12,
+     "extras,onPopOut,onRejoin": 6,
+     "extras,onLeave,onPopOut,onRejoin": 8
+    },
+    "renderHookError": null,
+    "hookRecords": 811
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  },
+  {
+   "as": "alice",
+   "renders": {
+    "HangoutShelfDock": 95,
+    "perSecond": 1.58,
+    "tileRenders": 380,
+    "byTile": {
+     "tile:call-tile-c013e30e-ec32-58bd-a010-30d3ba410f75": 95,
+     "tile:call-tile-a43c9465-853e-5b01-bd6b-e106bd480652": 95,
+     "tile:call-tile-d306477a-afcc-50bd-a543-fd042c67db42": 95,
+     "tile:call-tile-dev-e2e-alice-nvtmru-mum349sf": 95
+    },
+    "changedProps": {
+     "durationSeconds,extras,onPopOut,onRejoin": 60,
+     "extras,onDeviceChange,onLeave,onPopOut,onRejoin,onToggleCamera,onToggleMute": 19,
+     "extras,onPopOut,onRejoin": 8,
+     "extras,onLeave,onPopOut,onRejoin": 8
+    },
+    "renderHookError": null,
+    "hookRecords": 833
+   },
+   "longTasks": {
+    "count": 0,
+    "perMinute": 0,
+    "list": []
+   }
+  }
+ ],
+ "workerCpu4People": {
+  "summary": {
+   "lvs_mediasoup_worker_cpu_pct": {
+    "min": 0.025600000000000022,
+    "max": 0.028394321135772737,
+    "mean": 0.03
+   },
+   "workerCpuFromSecondsTotalPct": 2.75,
+   "wallSeconds": 60,
+   "psWorkers": [
+    [
+     0,
+     1.4,
+     2.5,
+     0
+    ],
+    [
+     0,
+     1.4,
+     2.4,
+     0
+    ],
+    [
+     0,
+     1.5,
+     2.7,
+     0
+    ],
+    [
+     0,
+     1.5,
+     2.8,
+     0
+    ],
+    [
+     0,
+     1.5,
+     2.8,
+     0
+    ],
+    [
+     0,
+     1.7,
+     2.8,
+     0
+    ],
+    [
+     0,
+     1.4,
+     2.4,
+     0
+    ]
+   ],
+   "psNode": [
+    4,
+    3.8,
+    3.9,
+    3,
+    2.5,
+    9.6,
+    4.6
+   ]
+  },
+  "samples": [
+   {
+    "t": 1790650594741,
+    "cpuPct": 0.025600000000000022,
+    "cpuSeconds": 5.104,
+    "activeSessions": 32,
+    "ps": {
+     "node": 4,
+     "workers": [
+      0,
+      1.4,
+      2.5,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650604887,
+    "cpuPct": 0.027194561087782464,
+    "cpuSeconds": 5.367,
+    "activeSessions": 32,
+    "ps": {
+     "node": 3.8,
+     "workers": [
+      0,
+      1.4,
+      2.4,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650615029,
+    "cpuPct": 0.02679999999999989,
+    "cpuSeconds": 5.6339999999999995,
+    "activeSessions": 32,
+    "ps": {
+     "node": 3.9,
+     "workers": [
+      0,
+      1.5,
+      2.7,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650625171,
+    "cpuPct": 0.0275944811037794,
+    "cpuSeconds": 5.9110000000000005,
+    "activeSessions": 32,
+    "ps": {
+     "node": 3,
+     "workers": [
+      0,
+      1.5,
+      2.8,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650635316,
+    "cpuPct": 0.027605521104220827,
+    "cpuSeconds": 6.188,
+    "activeSessions": 32,
+    "ps": {
+     "node": 2.5,
+     "workers": [
+      0,
+      1.5,
+      2.8,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650645464,
+    "cpuPct": 0.02779444111177769,
+    "cpuSeconds": 6.472,
+    "activeSessions": 32,
+    "ps": {
+     "node": 9.6,
+     "workers": [
+      0,
+      1.7,
+      2.8,
+      0
+     ]
+    }
+   },
+   {
+    "t": 1790650654741,
+    "cpuPct": 0.028394321135772737,
+    "cpuSeconds": 6.752999999999999,
+    "activeSessions": 32,
+    "ps": {
+     "node": 4.6,
+     "workers": [
+      0,
+      1.4,
+      2.4,
+      0
+     ]
+    }
+   }
+  ]
+ },
+ "sfuStats": {
+  "rooms": {
+   "rooms": 1,
+   "participants": 4,
+   "producers": 8,
+   "consumers": 0
+  },
+  "transports": {
+   "webRtcTransports": 16,
+   "producers": 8,
+   "consumers": 24
+  }
+ }
+}
