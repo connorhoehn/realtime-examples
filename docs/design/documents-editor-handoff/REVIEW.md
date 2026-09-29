@@ -1345,3 +1345,48 @@ side is tracked in the NFR doc (`docs/design/nfr/active-now-and-decks.md`), not 
 | The verdict outbox is per browser: if its keepalive POST also fails, it is replayed only when that browser reopens the page | Open (NFR #214 "Left"). |
 | Marks written under a legacy shared key (before #213) are refused a server-side resolve (409) and settle in the page only when one run holds the key | Open by design (NFR #213); old pages can keep marks nobody can resolve server-side. |
 | Closed-tab accept/reject and the linked comment's verdict reply | Fixed (NFR #201): exactly one verdict reply, 10/10 on 2 replicas. |
+
+## One type scale on the Documents surface (2026-09-29)
+
+Reported 07:19 with a screenshot: "there is inconsistent type too". The Workspace rail (`NavRail`)
+drew the `railType` scale (2.398.0 — the smaller one the user preferred) while the DOCUMENTS rail
+beside it drew 15px, and the editor head mixed 15px tabs with 14px crumbs that asked for 13px.
+Fixed in ui-components 2.407.13 (`0aaa4beb`) and realtime-examples `a26da055`: the explorer's quick
+views, trees and Manage list use the new `ConversationShelf` / `TreeView size="rail"`,
+`WorkspaceRail heading="label"` is the rail group label, `EditorShell` tabs are `Tabs md` (the
+section band's `NavTabs` size) and its folder path is `Breadcrumbs size="sm"` (the "Saved …"
+line's step). The title stays on the mockup's 20px bold (documents-detail PLAN §Head).
+
+Measured live (Playwright computed style, `/documents/cffb0961…?type=page` — "audit-file-menu
+renamed" under Sprint planning / Meetings — at 1640×960; `scripts/dev/visual-audit.mjs --surfaces
+documents-list,documents-folders` shot light/dark at 1640×960 and 1280×720, same sizes):
+
+| Element | Before | After | Step |
+|---|---|---|---|
+| Workspace rail items (Documents, Inbox…) | 13px/500, 36px rows | 13px/500, 36px rows | `RAIL_ITEM_TEXT` |
+| Workspace rail labels (WORKSPACE, WORK) | 11px/600 caps | 11px/600 caps | `RAIL_GROUP_LABEL` |
+| DOCUMENTS rail heading | 15px/600 caps | 11px/600 caps | `RAIL_GROUP_LABEL` |
+| DOCUMENTS count (180) | 11px chip | 11px/500 plain | `RAIL_GROUP_COUNT` |
+| All documents / Recent / Shared with me | 15px/400–500, 36px | 13px/500, 36px | `RAIL_ITEM_TEXT` |
+| FOLDERS / MANAGE / TRASH labels | 11px/600 caps | 11px/600 caps | `RAIL_GROUP_LABEL` |
+| Folder tree rows | 15px/400, 32px rows | 13px/500, 36px rows | `RAIL_ITEM_TEXT` + 36px pitch |
+| Tree counts / ages (10, 4d) | 13px | 12px/500 | `RAIL_ITEM_COUNT` |
+| Templates / Data types | 15px/400, 36px | 13px/500, 36px | `RAIL_ITEM_TEXT` |
+| Document title | 20px/700 | 20px/700 | EditorShell `md` (mockup) |
+| Tabs (Editor, Comments, Versions, History) | 15px/500 | 14px/500 | `Tabs md` = `NavTabs` |
+| Folder path (Sprint planning / Meetings) | 14px/400 | 13px/400 | `Breadcrumbs sm` |
+| "Saved 4 days ago", Draft pill | 13px | 13px | meta step |
+
+Same pass, the red "The document status could not be loaded. Document not found" banner: platform-api
+answers 404 on `GET /api/documents/:id/lifecycle` when the caller may not read the document under
+`document:read` (the document is dev-connor's with no editors/viewers; the screenshot session was a
+random example identity). The dev gateway lets example identities open any CRDT
+(`authorizeDocumentOperation` falls back to the channel rule outside production), so the editor
+worked under an error. Every gateway-created document has its `crdt-documents` row and a missing
+lifecycle row reads as implicit draft, so there is no unregistered-record path. `ef13fa53`: a 404 is
+the quiet default — no pill, no banner, More › Review › "Submit for review" disabled with the reason
+(`lifecycleUnavailableReason`, ui-components 2.407.13). Verified live: the screenshot's document
+as another identity (no banner, disabled row), a fresh page as its creator (200, Draft pill) and the
+same page as someone else (no banner, disabled row). The visual audit's remaining FAILs on these
+surfaces are unrelated: a 400 console error and the composer dock's 12px Send beside 15px toolbar
+controls.
