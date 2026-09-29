@@ -628,7 +628,7 @@ describe('useWebSocket', () => {
   // -------------------------------------------------------------------------
 
   describe('heartbeat', () => {
-    it('sends a ping frame every 15s while connected', () => {
+    it('sends a ping frame every 30s while connected', () => {
       renderHook(() => useWebSocket({ config: makeConfig() }));
       // Heartbeat arms only once the session handshake promotes the
       // connection to 'connected' (realtime-modules >=0.15.0).
@@ -640,15 +640,15 @@ describe('useWebSocket', () => {
         .filter((m) => m.type === 'ping').length;
       expect(pingsBefore).toBe(0);
 
-      // After 15s — exactly one ping.
-      act(() => { vi.advanceTimersByTime(15_001); });
+      // After 30s — exactly one ping.
+      act(() => { vi.advanceTimersByTime(30_001); });
       const pingsAfter1 = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
         .filter((m) => m.type === 'ping').length;
       expect(pingsAfter1).toBe(1);
 
-      // After another 15s — two pings.
-      act(() => { vi.advanceTimersByTime(15_000); });
+      // After another 30s — two pings.
+      act(() => { vi.advanceTimersByTime(30_000); });
       const pingsAfter2 = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
         .filter((m) => m.type === 'ping').length;
@@ -658,7 +658,7 @@ describe('useWebSocket', () => {
     it('pings carry a numeric ts field', () => {
       renderHook(() => useWebSocket({ config: makeConfig() }));
       connect();
-      act(() => { vi.advanceTimersByTime(15_001); });
+      act(() => { vi.advanceTimersByTime(30_001); });
       const ping = MockWebSocket.sentMessages
         .map((m) => JSON.parse(m))
         .find((m) => m.type === 'ping');
@@ -666,7 +666,7 @@ describe('useWebSocket', () => {
       expect(typeof ping.ts).toBe('number');
     });
 
-    it('treats the socket as dead and reconnects when no inbound frame for 30s', () => {
+    it('treats the socket as dead and reconnects when no inbound frame for 65s', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
@@ -675,9 +675,9 @@ describe('useWebSocket', () => {
 
       const initialCount = MockWebSocket.instances.length;
 
-      // Advance 35s with NO further inbound frames. Heartbeat watchdog
-      // checks every 5s and trips at the first check past 30s.
-      act(() => { vi.advanceTimersByTime(35_000); });
+      // Advance 70s with NO further inbound frames. Heartbeat watchdog
+      // checks every 5s and trips at the first check past 65s.
+      act(() => { vi.advanceTimersByTime(70_000); });
 
       // A new WS instance should have been created by libReconnect.
       expect(MockWebSocket.instances.length).toBeGreaterThan(initialCount);
@@ -691,12 +691,12 @@ describe('useWebSocket', () => {
       act(() => { ws.open(); });
       const initialCount = MockWebSocket.instances.length;
 
-      // 20s in — send a pong to refresh inbound timestamp.
-      act(() => { vi.advanceTimersByTime(20_000); });
+      // 50s in — send a pong to refresh inbound timestamp.
+      act(() => { vi.advanceTimersByTime(50_000); });
       act(() => { ws.receiveMessage({ type: 'pong', ts: Date.now() }); });
 
-      // Another 20s — still under the 30s threshold from the pong.
-      act(() => { vi.advanceTimersByTime(20_000); });
+      // Another 50s — still under the 65s threshold from the pong.
+      act(() => { vi.advanceTimersByTime(50_000); });
       expect(MockWebSocket.instances.length).toBe(initialCount);
       expect(result.current.connectionState).toBe('connected');
     });
@@ -874,8 +874,8 @@ describe('useWebSocket', () => {
       window.addEventListener('websocket:resync', listener);
 
       try {
-        // Silent-drop: no inbound for >30s.
-        act(() => { vi.advanceTimersByTime(35_000); });
+        // Silent-drop: no inbound for >65s.
+        act(() => { vi.advanceTimersByTime(70_000); });
 
         // libReconnect should have fired; a new WS exists.
         const ws2 = MockWebSocket.instances[MockWebSocket.instances.length - 1];

@@ -127,9 +127,16 @@ const MAX_RETRIES = 5;
  * every HEARTBEAT_INTERVAL_MS and assume the socket is dead if no frame of
  * ANY kind arrives within HEARTBEAT_TIMEOUT_MS — at which point we close
  * and let the library's reconnect ladder take over.
+ *
+ * 30 s, not 15 s: a docked, idle client's whole wire budget is 10 frames a
+ * minute (shelf audit C2), and ping + pong at 15 s spent 8 of them. The
+ * gateway's own liveness is the protocol ping every 10 s
+ * (WS_LIVENESS_PING_INTERVAL_MS), so this one only has to catch a server
+ * that vanished without closing. The timeout rides out one lost pong (a
+ * 60 s gap) and trips at the next 5 s check after 65 s.
  */
-const HEARTBEAT_INTERVAL_MS = 15_000;
-const HEARTBEAT_TIMEOUT_MS = 30_000;
+const HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_TIMEOUT_MS = 65_000;
 
 /**
  * After a death-triggered reconnect, if the prior connection had been
@@ -500,7 +507,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     libSendMessage(msg);
   }, [libSendMessage, subscribeKey]);
 
-  // ---- Heartbeat: every 15s send `{type:'ping', ts}`. If no inbound
+  // ---- Heartbeat: every 30s send `{type:'ping', ts}`. If no inbound
   // frame of ANY kind in HEARTBEAT_TIMEOUT_MS, treat the socket as dead
   // and force a reconnect. The library's onclose-driven reconnect ladder
   // (1s, 2s, 4s, 8s, capped via maxReconnectMs) then takes over.

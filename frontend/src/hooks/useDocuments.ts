@@ -152,10 +152,6 @@ export interface UseDocumentsReturn {
   refreshPresence: () => void;
 }
 
-// If no push-based presence arrives within this window, start polling.
-const PRESENCE_PUSH_TIMEOUT_MS = 15_000;
-// Polling interval once fallback is activated.
-const PRESENCE_POLL_INTERVAL_MS = 10_000;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -202,10 +198,6 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   const [loading, setLoading] = useState(true);
 
   // ---- Refs ----------------------------------------------------------------
-  const presencePollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pushTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** Set to true once we receive at least one push-based presence message. */
-  const receivedPushRef = useRef(false);
   /**
    * Titles this hook instance asked to be created as PAGES, still waiting for
    * the server to hand back an id.
@@ -241,7 +233,6 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
     const unregister = onMessage((msg: GatewayMessage) => {
       // Handle push-based documents:presence (broadcast from server on sub/unsub/disconnect)
       if (msg.type === 'documents:presence') {
-        receivedPushRef.current = true;
         const docs = msg.documents as Array<{ documentId: string; users: DocumentPresenceUser[] }> | undefined;
         if (docs) {
           const presenceMap: Record<string, DocumentPresenceUser[]> = {};
@@ -329,7 +320,7 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
         return;
       }
 
-      // Legacy poll-based response (kept for backwards compatibility)
+      // The reply to `getDocumentPresence` (the fetch on connect, refreshPresence).
       if (msg.action === 'documentPresence') {
         const incoming = msg.presence as Record<string, DocumentPresenceUser[]> | undefined;
         if (incoming) {
@@ -351,35 +342,20 @@ export function useDocuments(options: UseDocumentsOptions): UseDocumentsReturn {
   useEffect(() => {
     if (connectionState !== 'connected') return;
 
-    receivedPushRef.current = false;
-
-    // Request document list on connect (slight delay to ensure WS is fully ready)
+    // Presence after this is pushed: the gateway broadcasts
+    // `documents:presence` to every client on each subscribe, unsubscribe
+    // and disconnect (DocumentPresenceService.broadcastPresence, across
+    // nodes). No push for a while means nobody opened or left a document —
+    // not a gateway that cannot push — so there is no fallback poll: it
+    // fired on every quiet page after 15 s and cost 12 frames a minute per
+    // client forever (shelf audit C2).
     const fetchTimer = setTimeout(() => {
       sendMessageRef.current({ service: 'crdt', action: 'listDocuments' });
       sendMessageRef.current({ service: 'crdt', action: 'getDocumentPresence' });
     }, 100);
-    const cleanupFetch = () => clearTimeout(fetchTimer);
-
-    // Wait for push-based presence. If none arrives within the timeout, start polling.
-    pushTimeoutRef.current = setTimeout(() => {
-      if (!receivedPushRef.current) {
-        // No push received — activate fallback polling
-        presencePollRef.current = setInterval(() => {
-          sendMessageRef.current({ service: 'crdt', action: 'getDocumentPresence' });
-        }, PRESENCE_POLL_INTERVAL_MS);
-      }
-    }, PRESENCE_PUSH_TIMEOUT_MS);
 
     return () => {
-      cleanupFetch();
-      if (pushTimeoutRef.current !== null) {
-        clearTimeout(pushTimeoutRef.current);
-        pushTimeoutRef.current = null;
-      }
-      if (presencePollRef.current !== null) {
-        clearInterval(presencePollRef.current);
-        presencePollRef.current = null;
-      }
+      clearTimeout(fetchTimer);
       // Reset state when disconnected
       setDocuments([]);
       setPresence({});
