@@ -7,7 +7,7 @@
 // portal host as the 'panel' and 'row' chromes; this file only maps the
 // overlay's state onto `CallDockProps`. Nothing about the call changes here.
 
-import { useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ReactNode } from 'react';
 import {
   CallDock,
   type CallDockParticipant,
@@ -78,7 +78,13 @@ export interface HangoutShelfDockProps {
   onRejoin: () => void;
 }
 
-export function HangoutShelfDock({
+/**
+ * Memoised: the overlay re-renders several times a second (members re-derived
+ * on its 1 Hz tick, WHEP health, the speaker detector). The shelf renders when
+ * one of its own props changes — the clock once a second — and the overlay
+ * hands it stable handlers and extras (C4 of the shelf audit).
+ */
+export const HangoutShelfDock = memo(function HangoutShelfDock({
   title,
   phase,
   callingTo,
@@ -197,6 +203,6 @@ export function HangoutShelfDock({
       data-testid="call-dock"
     />
   );
-}
+});
 
 export default HangoutShelfDock;

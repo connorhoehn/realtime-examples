@@ -1466,12 +1466,24 @@ function HangoutSessionBody({
     return () => clearTimeout(t);
   }, [isTargeted, resumed, ringingLabel, isJoined, remoteMembers.length, calleeAccepted, onEnd, onCalleeNoAnswer, callId, lobbyName, targetUserIds]);
 
-  const { activeSpeakerId } = useActiveSpeaker({
-    participants: [
-      ...(localMember ? [{ participantId: localMember.participantId, streams: localMember.streams }] : []),
-      ...remoteMembers.map(p => ({ participantId: p.participantId, streams: p.streams })),
-    ],
-  });
+  // The detector rebuilds its audio graph (a source + analyser per person)
+  // whenever `participants` changes identity, so it gets a list that only
+  // changes when a person or a stream does — not on every overlay render
+  // (the member list is re-derived on each 1 Hz tick and WHEP health bump).
+  const speakerSig = [
+    ...(localMember ? [localMember] : []),
+    ...remoteMembers,
+  ].map((m) => `${m.participantId}=${m.streams.map((st) => st.id).join('+')}`).join('|');
+  const speakerMembersRef = useRef({ localMember, remoteMembers });
+  speakerMembersRef.current = { localMember, remoteMembers };
+  const speakerParticipants = useMemo(() => {
+    const { localMember: me, remoteMembers: others } = speakerMembersRef.current;
+    return [
+      ...(me ? [{ participantId: me.participantId, streams: me.streams }] : []),
+      ...others.map(p => ({ participantId: p.participantId, streams: p.streams })),
+    ];
+  }, [speakerSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const { activeSpeakerId } = useActiveSpeaker({ participants: speakerParticipants });
 
   // Build layout participants. ParticipantTile is purely presentational —
   // we pre-render <video> elements with srcObject attached.
@@ -2457,9 +2469,20 @@ function HangoutSessionBody({
   // The shelf's own People button and gear already open the People and
   // Devices tabs; repeating them in the toggles drew two gears side by side
   // and pushed the controls over the title at 1280×720. The pane keeps all tabs.
+  //
+  // The toggles never draw a tab's content, and `sidePanelTabs` is rebuilt
+  // whenever any panel body changes (the call chat, the roster), so the
+  // toggles get content-free tabs that change only when a toggle would.
+  const toggleTabsRef = useRef(sidePanelTabs);
+  toggleTabsRef.current = sidePanelTabs;
+  const toggleTabsSig = sidePanelTabs
+    .map((t) => `${t.id}:${t.label}:${t.toggleTestId ?? ''}`)
+    .join('|');
   const shelfToggleTabs = useMemo(
-    () => sidePanelTabs.filter((t) => t.id !== 'people' && t.id !== 'devices'),
-    [sidePanelTabs],
+    () => toggleTabsRef.current
+      .filter((t) => t.id !== 'people' && t.id !== 'devices')
+      .map((t) => ({ ...t, content: null })),
+    [toggleTabsSig],
   );
   const shelfSide = shelfDocked ? dockSidePanel ?? null : null;
   const shelfPageTab = shelfSide ? shelfSide.activeTab : null;
@@ -2491,6 +2514,49 @@ function HangoutSessionBody({
     handleSidePanelTabChange(tab);
     if (tab) onDockTo?.(null);
   }, [shelfOnTabChange, handleSidePanelTabChange, onDockTo]);
+  // The shelf is memoised (C4: ≤ 2 renders/s docked idle). Its handlers come
+  // from hooks whose identities churn with the call's state, so it gets
+  // stable wrappers that always call the latest one, and its extras are
+  // rebuilt only when what they show changes.
+  const shelfLatest = useRef({ handleToggleMute, handleToggleCamera, handleToggleScreenShare, handleDeviceChange, handleEnd, onDockTo, onRejoin, sendCallReaction });
+  shelfLatest.current = { handleToggleMute, handleToggleCamera, handleToggleScreenShare, handleDeviceChange, handleEnd, onDockTo, onRejoin, sendCallReaction };
+  const shelfToggleMute = useCallback(() => shelfLatest.current.handleToggleMute(), []);
+  const shelfToggleCamera = useCallback(() => shelfLatest.current.handleToggleCamera(), []);
+  const shelfToggleScreenShare = useCallback(() => shelfLatest.current.handleToggleScreenShare(), []);
+  const shelfDeviceChange = useCallback((next: DevicePreferences) => shelfLatest.current.handleDeviceChange(next), []);
+  const shelfLeave = useCallback(() => shelfLatest.current.handleEnd(), []);
+  const shelfPopOut = useCallback(() => shelfLatest.current.onDockTo?.(null), []);
+  const shelfRejoin = useCallback(() => shelfLatest.current.onRejoin?.(), []);
+  const shelfReact = useCallback(
+    (...args: Parameters<typeof sendCallReaction>) => shelfLatest.current.sendCallReaction(...args),
+    [],
+  );
+  const shelfRecordingArmed = recordingChip.armed;
+  const shelfRecordingActive = recordingChip.active;
+  const shelfExtras = useMemo(() => (
+    <>
+      <ReactionPickerButton
+        tone="surface"
+        onReact={shelfReact}
+        emojis={CALL_REACTION_EMOJIS}
+        align="right"
+      />
+      <RecordingChip armed={shelfRecordingArmed} active={shelfRecordingActive} />
+      <CallSidePanelToggles
+        tone="surface"
+        tabs={shelfToggleTabs}
+        activeTab={activeSidePanelTab}
+        onTabChange={changeShelfSideTab}
+      />
+    </>
+  ), [shelfReact, shelfRecordingArmed, shelfRecordingActive, shelfToggleTabs, activeSidePanelTab, changeShelfSideTab]);
+  const shelfScreenSharer = useMemo(
+    () => (remoteScreenSharer
+      ? { id: remoteScreenSharer.participantId, name: remoteScreenSharer.displayName || safeDisplayName(undefined, remoteScreenSharer.userId) }
+      : null),
+    [remoteScreenSharer],
+  );
+  const shelfEffectsAvailable = sidePanelTabs.some((t) => t.id === 'effects');
 
   // When expanded, render ExpandableCallWidget — it owns its own chrome
   // (header w/ mode buttons + controls strip + drag/resize handles +
@@ -2574,41 +2640,23 @@ function HangoutSessionBody({
           local={layoutLocal}
           remotes={layoutRemotes}
           activeSpeakerId={activeSpeakerId}
-          screenSharer={remoteScreenSharer
-            ? { id: remoteScreenSharer.participantId, name: remoteScreenSharer.displayName || safeDisplayName(undefined, remoteScreenSharer.userId) }
-            : null}
+          screenSharer={shelfScreenSharer}
           screenShare={shelfScreenShare}
           isMuted={isMuted}
           isCameraOn={isCameraOn}
           isScreenSharing={isScreenSharing}
-          onToggleMute={handleToggleMute}
-          onToggleCamera={handleToggleCamera}
-          onToggleScreenShare={handleToggleScreenShare}
+          onToggleMute={shelfToggleMute}
+          onToggleCamera={shelfToggleCamera}
+          onToggleScreenShare={shelfToggleScreenShare}
           devicePreferences={devicePreferences}
-          onDeviceChange={handleDeviceChange}
+          onDeviceChange={shelfDeviceChange}
           sideTab={activeSidePanelTab}
           onSideTabChange={changeShelfSideTab}
-          effectsAvailable={sidePanelTabs.some((t) => t.id === 'effects')}
-          extras={
-            <>
-              <ReactionPickerButton
-                tone="surface"
-                onReact={sendCallReaction}
-                emojis={CALL_REACTION_EMOJIS}
-                align="right"
-              />
-              <RecordingChip armed={recordingChip.armed} active={recordingChip.active} />
-              <CallSidePanelToggles
-                tone="surface"
-                tabs={shelfToggleTabs}
-                activeTab={activeSidePanelTab}
-                onTabChange={changeShelfSideTab}
-              />
-            </>
-          }
-          onPopOut={() => onDockTo?.(null)}
-          onLeave={handleEnd}
-          onRejoin={() => onRejoin?.()}
+          effectsAvailable={shelfEffectsAvailable}
+          extras={shelfExtras}
+          onPopOut={shelfPopOut}
+          onLeave={shelfLeave}
+          onRejoin={shelfRejoin}
         />
       </div>
     );
