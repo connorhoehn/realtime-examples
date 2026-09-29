@@ -2,7 +2,8 @@
 //
 // `/agent <instruction> [--model x] [<N>k]` — turn a line of chat into a
 // planned pipeline that runs, continuously, in a cloud workspace on a context
-// budget, and hand the chat column over to it as a lab.
+// budget, and open its lab beside the chat (the `lab` side pane) while the
+// conversation — and any call docked in it — stays where it is.
 //
 // WHY THE CLIENT PARSES AT ALL, when the server re-parses and wins.
 //
@@ -107,7 +108,7 @@ export function agentCommand(deps: Pick<AppChatCommandDeps, 'apiBaseUrl'>): Chat
     trigger: '/agent',
     label: 'Start an agent loop',
     hint: 'in a cloud computer · budgeted',
-    description: 'What happens: the instruction is planned into steps, each step becomes an agent node in a generated pipeline, and they run one after another in a single cloud workspace until each meets its acceptance. Leading /words are step hints, a trailing `200k` sets the context budget, `--model` picks the model. The chat column becomes the lab while it runs.',
+    description: 'What happens: the instruction is planned into steps, each step becomes an agent node in a generated pipeline, and they run one after another in a single cloud workspace until each meets its acceptance. Leading /words are step hints, a trailing `200k` sets the context budget, `--model` picks the model. Its card streams progress in the thread and its lab opens beside the chat.',
     async run(ctx) {
       const argumentText = ctx.argumentText.trim();
       const parsed = parseAgentCommand(argumentText);

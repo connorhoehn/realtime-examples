@@ -73,6 +73,8 @@ import { runPanelRef } from '../chat/runPanel';
 import { loadTypes } from '../hooks/useDocumentTypes';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { useAgentLoop } from '../hooks/useAgentLoop';
+import { agentRunLoopOf, useAgentLoopCards } from '../hooks/useAgentLoopCards';
+import { LEGACY_LAB_PARAM, labPanelRef, labRunIdOf, migrateLabSearch } from '../chat/labPanel';
 import { refreshAgentLoopFleets, useAgentLoopFleet } from '../work-graph/agentLoopFleet';
 import { CHAT_COMPOSER_MODES, chatComposerMode, composerProcessesOf, composerSendOptionsFor, conversationIsWorking } from '../chat/composerModes';
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
@@ -1400,20 +1402,25 @@ function MessagesPageBody() {
     else window.open(result.href, '_blank', 'noopener,noreferrer');
   }, [openSidePanel, openDocument]);
   /**
-   * LAB MODE — the chat column, lent to a running agent loop.
+   * THE LAB PANE — a running agent loop, BESIDE the conversation.
    *
-   * `?lab=<runId>` on the conversation route IS the mode: it is in the URL so
-   * the state survives a reload and can be linked, the same way a side panel
-   * is. While it is set, the message list and the composer are replaced by
-   * `ChatLabShell` and the conversation is one press away.
+   * A loop is a thing happening in this conversation, the way a call is, and
+   * it gets the call's tiers rather than the column (LAB-PANE-PLAN.md): a card
+   * in the transcript that streams the phase, the lab as the right-hand side
+   * pane (`?panel=lab:<runId>`, the same column the call's People pane, the
+   * run and the work graph use), and `ChatLabPill` above the composer while
+   * the loop is live and its pane is closed. The message list, the composer
+   * and the call shelf never leave. Until 2026-09-28 `?lab=<runId>` swapped
+   * the whole column for the shell — with a call docked that hid the call,
+   * and without one it hid every realtime update for the planner's 20–40 s.
+   * An old `?lab=` link is rewritten to the pane on arrival (below).
    *
-   * `openLoops` is the MEMORY behind that, keyed by conversation. "Back to
-   * chat" drops the param but the loop keeps running, so the composer has to
-   * keep offering a way back to it — that is `ChatLabPill`, and this map is
-   * what tells it there is one. Deliberately per-conversation: two threads can
-   * each have a loop, and the pill in one must never open the other's.
+   * `openLoops` is the MEMORY behind the pill, keyed by conversation. Closing
+   * the pane does not end the loop, so the composer keeps a way back to it.
+   * Deliberately per-conversation: two threads can each have a loop, and the
+   * pill in one must never open the other's.
    */
-  const labRunId = searchParams.get('lab');
+  const labRunId = labRunIdOf(sidePanel);
   const [openLoops, setOpenLoops] = useState<Record<string, string>>({});
   const openLab = useCallback((runId: string, channel?: string | null) => {
     const where = channel === undefined ? activeChannel : channel;
@@ -1421,21 +1428,17 @@ function MessagesPageBody() {
     // A loop this tab just started: the shared fleet re-reads now rather than
     // on its 30 s safety poll (NFR #10), so the composer's process shows up.
     refreshAgentLoopFleets();
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.set('lab', runId);
-      return next;
-    });
-  }, [setSearchParams, activeChannel]);
-  const closeLab = useCallback(() => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev);
-      next.delete('lab');
-      return next;
-    });
-  }, [setSearchParams]);
+    openSidePanel(labPanelRef(runId));
+  }, [openSidePanel, activeChannel]);
+  const closeLab = closeSidePanel;
+  // `?lab=<runId>` is retired: a link written before the pane opens the pane,
+  // once, replacing the history entry so Back does not bounce through it.
+  useEffect(() => {
+    if (!searchParams.has(LEGACY_LAB_PARAM)) return;
+    setSearchParams((prev) => migrateLabSearch(prev) ?? prev, { replace: true });
+  }, [searchParams, setSearchParams]);
   // A lab reached by a pasted link, not by typing the command: remember it too,
-  // or "Back to chat" would lose the run the link was about.
+  // or closing the pane would lose the run the link was about.
   useEffect(() => {
     if (!labRunId || !activeChannel) return;
     setOpenLoops((prev) => (prev[activeChannel] === labRunId ? prev : { ...prev, [activeChannel]: labRunId }));
@@ -2289,8 +2292,9 @@ function MessagesPageBody() {
         // would a shared document or a call.
         chat.send(outcome.echo ?? content, { ...(extra ?? {}), ...outcome.card, kind: 'agent-run', runId: outcome.runId, pipelineId: outcome.pipelineId });
         // A loop's card carries `lab`, and a loop is the one run you are
-        // meant to WATCH rather than wait for — so the column becomes the lab
-        // the moment the run exists, in the conversation it was typed in.
+        // meant to WATCH rather than wait for — so its lab opens as the side
+        // pane the moment the run exists, in the conversation it was typed
+        // in. The thread, the composer and the call shelf stay.
         if (outcome.card && typeof outcome.card === 'object' && 'lab' in outcome.card) {
           openLab(outcome.runId, channel ?? activeChannelRef.current);
         }
@@ -3028,13 +3032,41 @@ function MessagesPageBody() {
    * exactly nothing.
    */
   // Not `labRunId`: the pill in the composer shows the SAME numbers as the
-  // lab's status line, so the summary has to keep being polled after "Back to
-  // chat". Polling stops on its own once the run is terminal.
+  // lab's status line, so the summary has to keep being polled after the pane
+  // closes. Polling stops on its own once the run is terminal.
   const agentLoop = useAgentLoop({
     apiBaseUrl: PLATFORM_API_URL,
     idToken: identity.idToken,
     runId: labRunId ?? rememberedLoopId ?? null,
   });
+
+  /**
+   * The loop cards in the transcript, live. A `/agent` card (its metadata
+   * carries `lab`) shows the phase, the clock, the steps and the budget in
+   * place, and "Open lab" opens the pane — so nothing has to take the
+   * conversation's place to say the planner is still thinking. The run the
+   * pane / pill is already reading is served from `agentLoop` rather than
+   * read twice; the rest are the newest few in the loaded transcript
+   * (`useAgentLoopCards`), never every historical run.
+   */
+  const watchedLoopId = labRunId ?? rememberedLoopId ?? null;
+  const loopCardRunIds = useMemo(
+    () => [
+      ...chat.messages.map((m) => m.metadata as Record<string, unknown> | undefined),
+      ...localMessages.map((m) => m.metadata),
+    ]
+      .filter((md): md is Record<string, unknown> => !!md && md.kind === 'agent-run' && typeof md.runId === 'string' && md.lab !== undefined && md.lab !== false)
+      .map((md) => md.runId as string)
+      .filter((runId) => runId !== watchedLoopId),
+    [chat.messages, localMessages, watchedLoopId],
+  );
+  const loopCardStatus = useAgentLoopCards({ apiBaseUrl: PLATFORM_API_URL, idToken: identity.idToken, runIds: loopCardRunIds });
+  const agentLoopStatus = useCallback((runId: string) => {
+    if (runId !== watchedLoopId) return loopCardStatus(runId);
+    // A summary that cannot be read at all claims no phase.
+    if (!agentLoop.loop && agentLoop.error) return undefined;
+    return agentRunLoopOf(agentLoop.loop);
+  }, [watchedLoopId, loopCardStatus, agentLoop.loop, agentLoop.error]);
 
   /**
    * What the lab says about itself, derived rather than remembered.
@@ -3072,10 +3104,12 @@ function MessagesPageBody() {
   const labNotice = (!agentLoop.loop && agentLoop.error) ? agentLoop.error : agentLoop.notice;
   /**
    * The pill the composer keeps while a loop this conversation started is
-   * still open. Only when the column is NOT already the lab — a pill under a
-   * lab would offer to open what you are looking at.
+   * still live and its pane is closed — a pill beside an open lab would offer
+   * to open what you are looking at, and a finished loop is reached from its
+   * card's "Open lab".
    */
-  const labLoopPill = (!labRunId && rememberedLoopId) ? (
+  const labLoopLive = !!rememberedLoopId && !['done', 'failed', 'stopped', 'budget'].includes(agentLoop.status);
+  const labLoopPill = (!labRunId && labLoopLive && rememberedLoopId) ? (
     <ChatLabPill
       status={agentLoop.status}
       contextTokens={agentLoop.loop?.contextTokens ?? 0}
@@ -3119,7 +3153,7 @@ function MessagesPageBody() {
     personId: identity.userId,
     day: localCalendarDay(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-    enabled: !!activeChannel && !labRunId,
+    enabled: !!activeChannel,
   });
   const channelLoops = useMemo(
     () => chatFleet.loops.filter((loop) => loop.chatChannel === activeChannel),
@@ -3138,7 +3172,7 @@ function MessagesPageBody() {
   const conversationWorking = useMemo(() => conversationIsWorking(channelLoops), [channelLoops]);
 
   // No Terminal in a conversation (`CHAT_COMPOSER_MODES`): a running loop's
-  // shell is its lab's (`ChatLabShell`), one press away on the process line.
+  // shell is its lab pane's (`ChatLabShell`), one press away on the process line.
 
   /**
    * "Send as agent task" is the Send button's own alternative, and it does
@@ -3261,6 +3295,40 @@ function MessagesPageBody() {
     // The call's side panel (CallSidePanel, portaled in by the overlay while
     // the shelf is docked here): it brings its own header, tabs and close.
     <div ref={setCallSideSlot} className="flex h-full min-h-0 w-full" data-testid="chat-call-side-panel" />
+  ) : labRunId ? (
+    // The agent loop's lab (`?panel=lab:<runId>`), in the pane the call's
+    // People/Devices panel uses — never in place of the thread. The shell's
+    // pane variant brings its own status line, Close and Escape; everything it
+    // shows is what the run REPORTS (a fallback plan, a tail that will not
+    // open, a mock runtime arrive as `notice`, said out loud).
+    <ChatLabShell
+      key={labRunId}
+      variant="pane"
+      className="h-full min-h-0 w-full border-l border-code-border"
+      title={labTitle}
+      status={agentLoop.status}
+      model={agentLoop.loop?.model ?? 'unknown'}
+      contextBudgetTokens={agentLoop.loop?.contextBudgetTokens ?? 0}
+      contextTokens={agentLoop.loop?.contextTokens ?? 0}
+      iterations={agentLoop.loop?.iterations ?? 0}
+      {...(labPlanSource ? { planSource: labPlanSource } : {})}
+      steps={agentLoop.steps}
+      events={agentLoop.events}
+      onInstruct={(text) => agentLoop.instruct(text)}
+      onStop={() => { void agentLoop.stop(); }}
+      onBackToChat={closeLab}
+      onOpenRun={agentLoop.loop ? () => navigate(`/pipelines/${encodeURIComponent(agentLoop.loop!.pipelineId)}/runs/${encodeURIComponent(agentLoop.loop!.runId)}`) : undefined}
+      onOpenGraph={openOwnWorkGraph}
+      {...(labShell ? { shell: labShell } : {})}
+      {...(labNotice ? { notice: labNotice } : {})}
+      // Who else is watching this loop (NFR #174): presence on
+      // `loop:<runId>`, which the gateway admits on the SAME run
+      // rule as the run channel and the graph (#172) — an owner,
+      // a document reader, or a viewer the run is shared with
+      // through a work graph.
+      headerAccessory={<WorkNodeViewers channel={`loop:${agentLoop.loop?.runId ?? labRunId}`} />}
+      data-testid="chat-lab-shell"
+    />
   ) : sidePanel?.kind === 'work-graph' ? (
     <section
       aria-label="Active work"
@@ -3919,47 +3987,6 @@ function MessagesPageBody() {
                   onOpenRecording={(recordingId) => navigate(`/social/recordings/${recordingId}`)}
                   onJumpToMessage={jumpToMessage}
                 >
-                  {labRunId ? (
-                    /* LAB MODE. The message list and the composer are gone for
-                       as long as `?lab=` is set — not hidden behind a tab, not
-                       squeezed above a console. A loop has a status line, a
-                       budget it is spending, a plan and a log, and the only
-                       place in this page with the height for all four is the
-                       column the conversation was in. "Back to chat" gives it
-                       straight back and the loop keeps running.
-
-                       Everything shown is what the run REPORTS: a planner that
-                       fell back to one step, a tail that will not open, a mock
-                       runtime — each of those arrives as `notice` and is said
-                       out loud rather than smoothed over. */
-                    <ChatLabShell
-                      key={labRunId}
-                      className="min-h-0 flex-1"
-                      title={labTitle}
-                      status={agentLoop.status}
-                      model={agentLoop.loop?.model ?? 'unknown'}
-                      contextBudgetTokens={agentLoop.loop?.contextBudgetTokens ?? 0}
-                      contextTokens={agentLoop.loop?.contextTokens ?? 0}
-                      iterations={agentLoop.loop?.iterations ?? 0}
-                      {...(labPlanSource ? { planSource: labPlanSource } : {})}
-                      steps={agentLoop.steps}
-                      events={agentLoop.events}
-                      onInstruct={(text) => agentLoop.instruct(text)}
-                      onStop={() => { void agentLoop.stop(); }}
-                      onBackToChat={closeLab}
-                      onOpenRun={agentLoop.loop ? () => navigate(`/pipelines/${encodeURIComponent(agentLoop.loop!.pipelineId)}/runs/${encodeURIComponent(agentLoop.loop!.runId)}`) : undefined}
-                      onOpenGraph={openOwnWorkGraph}
-                      {...(labShell ? { shell: labShell } : {})}
-                      {...(labNotice ? { notice: labNotice } : {})}
-                      // Who else is watching this loop (NFR #174): presence on
-                      // `loop:<runId>`, which the gateway admits on the SAME run
-                      // rule as the run channel and the graph (#172) — an owner,
-                      // a document reader, or a viewer the run is shared with
-                      // through a work graph.
-                      headerAccessory={<WorkNodeViewers channel={labRunId ? `loop:${agentLoop.loop?.runId ?? labRunId}` : null} />}
-                      data-testid="chat-lab-shell"
-                    />
-                  ) : (
                   /* The chat column's backdrop is decided in ONE place, and
                      this is it: the wrapper sits around the composer ONLY (see
                      the `composer` prop below), so Agent and Terminal mode
@@ -3986,6 +4013,10 @@ function MessagesPageBody() {
                     // Beside the chat, not away from it: the condensed run
                     // opens in the side pane; the full page is its footer's
                     // "Open full run".
+                    // An agent loop's card streams where the loop is and
+                    // opens its lab in the side pane — beside the thread.
+                    agentLoopStatus={agentLoopStatus}
+                    onOpenLab={(runId) => openLab(runId)}
                     onOpenRun={(runId) => {
                       const run = agentRuns.find((r) => r.runId === runId);
                       openSidePanel(runPanelRef(run?.pipelineId ?? 'document-agent-edit', runId));
@@ -4207,8 +4238,8 @@ function MessagesPageBody() {
                           // message, so the control lives in the composer's
                           // toolbar with attach and emoji — not as a loose
                           // pill under it. Offered only where documents exist.
-                          // A loop that is still running after "Back to chat"
-                          // has to stay ONE press away, or the button reads as
+                          // A loop that is still running after its lab pane
+                          // closes has to stay ONE press away, or the button reads as
                           // "abandon it". `ChatLabPill` is the library's own
                           // one-line form of the lab's status line — the same
                           // dot, the same budget maths — and it rides the
@@ -4253,7 +4284,6 @@ function MessagesPageBody() {
                       </ChatColumnSurface>
                     }
                   />
-                  )}
                   {/* The app's own viewer for a `/deck --preview` slide. The
                       bytes are markup the server rendered and handed back in
                       the card — there is no URL a new tab could open. */}

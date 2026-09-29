@@ -121,6 +121,10 @@ Routes (same handlers/semantics as `/api/devbox`, service principal instead of a
 
 ## 4. ui-components: the chat box becomes the lab (`social/ChatLabShell.tsx`, root export)
 
+> **Corrected 2026-09-28** (`LAB-PANE-PLAN.md`): the lab no longer replaces the message list +
+> composer — with a call docked it hid the call shelf too. It opens as the `lab` side pane
+> (`ChatLabShell variant="pane"`) beside a conversation that stays; the loop's card streams in the thread.
+
 `ChatLabShell` replaces the message list + composer inside the chat column while a loop is
 open. Composed from `PaneStatusLine`/`shortModelName`, `DotMeter`, `LogStream`, `ShellTerminal`
 (lazy, only when `shell` is provided), `Badge`, `Button`, `Tabs`. Tailwind tokens only.
@@ -152,6 +156,10 @@ Also export `ChatLabPill` (small inline pill "Agent loop · running · 42k/200k"
 composer's chip row so a running loop stays reachable after "Back to chat".
 
 ## 5. Host (realtime-examples `frontend/`) — after the Active Now host agent lands
+
+> **Corrected 2026-09-28** (`LAB-PANE-PLAN.md`): `?lab=<runId>` and the column swap are retired —
+> the outcome opens `?panel=lab:<runId>` (an old `?lab=` link is rewritten to it), the loop's
+> `AgentRunCard` shows the live phase with "Open lab", and the pill shows while the pane is closed.
 - `frontend/src/chat/commands/agentCommand.ts` (`/agent`, parses section 1, dispatches to
   `POST /api/chat/commands/agent/run` with `extra`), registered in `buildAppChatCommands`.
 - Outcome `{ kind:'run', runId, lab:true }` → MessagesPage stores `lab=<runId>` in the URL for

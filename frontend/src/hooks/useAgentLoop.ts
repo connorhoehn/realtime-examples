@@ -350,7 +350,7 @@ export interface UseAgentLoopResult {
   downloadFile: (fileId: string, name?: string) => void;
 }
 
-async function readJson<T>(res: Response): Promise<T> {
+export async function readJson<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     let message = body;

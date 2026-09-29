@@ -31,7 +31,15 @@ node detailed nodes so they work; ui-components backs all UI, no hand rolling"; 
 ppt detail card in the activity node view actually works; a skill that builds a representative deck from
 mock project/transcript data with a quick preview; a presentation document type that can edit" (§12).
 
-## State at 2026-09-22 09:30 (read this first)
+## State at 2026-09-28 — the lab is a side pane (read this first)
+
+`/agent …` no longer takes the chat column. The loop is a card in the transcript that streams the phase
+(Planning… with a clock → Running step 2 of 4 → Done), the lab opens as the `lab` side pane
+(`?panel=lab:<runId>`, `ChatLabShell variant="pane"`), and `ChatLabPill` stays above the composer while the
+loop is live and its pane is closed. The message list, the composer and a docked call shelf never leave.
+Old `?lab=<runId>` links are rewritten to the pane. Plan and reasoning: `LAB-PANE-PLAN.md`.
+
+## State at 2026-09-22 09:30
 
 **Non-functional requirements (2026-09-22 evening):** `docs/design/nfr/active-now-and-decks.md` measures
 latency, fan-out, multi-node correctness, payload, presence and cost for Active Now, agent loops and the deck
