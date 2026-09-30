@@ -279,4 +279,47 @@ describe('useActiveCallResume', () => {
         await new Promise((r) => setTimeout(r, 20));
         expect(result.current.activeCall).toBeNull();
     });
+
+    // A15 — a resume fetch that goes out just after this tab starts/accepts a
+    // call returns that very call. It must not wait behind the overlay and
+    // pop "Reconnect to your call?" once the user hangs up.
+    it('GATE (A15): a live candidate on the lobby this tab is on never surfaces', async () => {
+        const call = makeResumeCall();
+        vi.spyOn(globalThis, 'fetch' as any).mockResolvedValue({ ok: true, json: async () => ({ calls: [call] }) } as any);
+        const bus = makeBus('live');
+        let lobby: string | null = call.lobbyName;
+        const { result, rerender } = renderHook(() => useActiveCallResume({
+            idToken: 'token-x', localUserId: 'hank', onMessage: bus.onMessage, sendMessage: bus.sendMessage,
+            initialDelayMs: 0, validateTimeoutMs: 200, currentLobbyName: lobby,
+        }));
+        await waitFor(() => expect(bus.sent.some((m) => m.action === 'status')).toBe(true));
+        await new Promise((r) => setTimeout(r, 20));
+        expect(result.current.activeCall).toBeNull();
+        // Hang up: the dialog must still not appear.
+        lobby = null;
+        rerender();
+        expect(result.current.activeCall).toBeNull();
+        // Session-only: nothing durable, no server forget.
+        expect(bus.sent.some((m) => m.action === 'forget')).toBe(false);
+        expect(window.localStorage.getItem('calls:resume-dismissed:v1') ?? '').not.toContain(call.callId);
+    });
+
+    it('GATE (A15): a surfaced candidate is cleared when this tab joins its lobby, and stays cleared after', async () => {
+        const call = makeResumeCall();
+        vi.spyOn(globalThis, 'fetch' as any).mockResolvedValue({ ok: true, json: async () => ({ calls: [call] }) } as any);
+        const bus = makeBus('live');
+        let lobby: string | null = null;
+        const { result, rerender } = renderHook(() => useActiveCallResume({
+            idToken: 'token-x', localUserId: 'hank', onMessage: bus.onMessage, sendMessage: bus.sendMessage,
+            initialDelayMs: 0, validateTimeoutMs: 200, currentLobbyName: lobby,
+        }));
+        await waitFor(() => expect(result.current.activeCall?.callId).toBe('call-1'));
+        lobby = call.lobbyName;
+        rerender();
+        expect(result.current.activeCall).toBeNull();
+        lobby = null;
+        rerender();
+        expect(result.current.activeCall).toBeNull();
+        expect(bus.sent.some((m) => m.action === 'forget')).toBe(false);
+    });
 });

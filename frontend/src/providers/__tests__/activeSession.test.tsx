@@ -14,7 +14,11 @@ import { act, render } from '@testing-library/react';
 // The provider imports the whole call-overlay surface at module scope
 // (HangoutOverlay pulls the SFU client in). None of it is rendered here —
 // only <HangoutDomainProvider> is mounted — so stub it out.
-vi.mock('../../components/hangout/HangoutOverlay', () => ({ HangoutOverlay: () => null }));
+// The overlay's onClose is how a hang-up reaches the provider; keep it.
+let overlayOnClose: (() => void) | null = null;
+vi.mock('../../components/hangout/HangoutOverlay', () => ({
+  HangoutOverlay: (p: { onClose: () => void }) => { overlayOnClose = p.onClose; return null; },
+}));
 vi.mock('../../components/hangout/CallEndedNotice', () => ({ CallEndedNotice: () => null }));
 vi.mock('../../components/hangout/IncomingCallToast', () => ({ IncomingCallToast: () => null }));
 vi.mock('../../components/hangout/ResumeCallController', () => ({ ResumeCallController: () => null }));
@@ -71,7 +75,7 @@ vi.mock('@connorhoehn/realtime-modules/client/hangout-rooms', () => ({
   }),
 }));
 
-import { HangoutDomainProvider, useActiveSession, useHangoutDomain } from '../HangoutDomainProvider';
+import { HangoutDomainOverlays, HangoutDomainProvider, useActiveSession, useHangoutDomain } from '../HangoutDomainProvider';
 import type { ActiveSessionApi, VideoDockTarget } from '../../contexts/activeSession';
 
 type Domain = ReturnType<typeof useHangoutDomain>;
@@ -226,5 +230,38 @@ describe('video dock registry', () => {
 
     expect(domain.dockTargets).toHaveLength(1);
     expect(domain.dockTargets[0].label).toBe('Document gutter (remounted)');
+  });
+});
+
+describe('call roster — our own entry (A15)', () => {
+  // The overlays host the call chrome, whose onClose is the hang-up.
+  function mount() {
+    render(
+      <HangoutDomainProvider>
+        <Probe />
+        <HangoutDomainOverlays />
+      </HangoutDomainProvider>,
+    );
+  }
+  it('GATE: hanging up takes us off the roster that a mid-call status answer put us on', () => {
+    mount();
+    act(() => domain.openHangout('dm:alice:me', ['alice'], ['Alice']));
+    // The resume check's `status` answered while the call was live: it lists us.
+    seedRoster('dm:alice:me', ['me', 'alice']);
+    expect(domain.inCallUserCalls.get('me')?.lobbyName).toBe('dm:alice:me');
+    // Alice's leave reaches us as a user-status; ours never does (sender-excluded).
+    dispatch({ type: 'call', action: 'user-status', data: { userId: 'alice', inCall: false } });
+    act(() => overlayOnClose!());
+    // Before: `me` stayed on it — the rail kept the DM LIVE, the header "1 in call".
+    expect(domain.inCallUserCalls.has('me')).toBe(false);
+    expect(domain.inCallUserIds.has('me')).toBe(false);
+  });
+
+  it('leaves our entry for a lobby our session is not on alone (a call in another tab)', () => {
+    mount();
+    seedRoster('dm:bob:me', ['me', 'bob'], 'call-other');
+    act(() => domain.openHangout('dm:alice:me', ['alice'], ['Alice']));
+    act(() => overlayOnClose!());
+    expect(domain.inCallUserCalls.get('me')?.lobbyName).toBe('dm:bob:me');
   });
 });

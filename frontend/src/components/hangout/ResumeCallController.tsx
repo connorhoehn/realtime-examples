@@ -29,6 +29,7 @@ export function ResumeCallController({
   sendMessage,
   openHangout,
   hangoutOpen,
+  currentLobbyName = null,
   resolveDisplayName,
 }: {
   idToken: string | null;
@@ -47,6 +48,9 @@ export function ResumeCallController({
     joinCallId?: string,
   ) => void;
   hangoutOpen: boolean;
+  /** The lobby this browser's own call is on, if any. A resumable call on
+   *  it is the call you are in — never offered back to you (A15). */
+  currentLobbyName?: string | null;
   /** Presence-backed userId → displayName lookup. Null/undefined result
    *  falls through to the resume API's own name fields. */
   resolveDisplayName?: (userId: string) => string | null;
@@ -56,6 +60,7 @@ export function ResumeCallController({
     localUserId: userId,
     onMessage,
     sendMessage,
+    currentLobbyName,
   });
 
   const resolve = (uid: string): string | null => {

@@ -1,0 +1,5621 @@
+{
+  "frames": [
+    {
+      "dir": "recv",
+      "key": "presence.set",
+      "t": 1790740776219,
+      "frame": {
+        "type": "presence",
+        "action": "set",
+        "presence": {
+          "clientId": "4a133b30-282a-43a0-acc2-042dd447f48f",
+          "userId": "dev-e2e-hank-kuc6zz",
+          "status": "online",
+          "metadata": {
+            "connected": true,
+            "userId": "dev-e2e-hank-kuc6zz",
+            "displayName": "Hank Anderson"
+          },
+          "channels": [],
+          "nodeId": "local",
+          "timestamp": "2026-09-30T03:59:36.201Z",
+          "lastSeen": "2026-09-30T03:59:36.201Z",
+          "lastHeartbeat": 1790740776201
+        },
+        "timestamp": "2026-09-30T03:59:36.201Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "activity.subscribed",
+      "t": 1790740776237,
+      "frame": {
+        "type": "activity",
+        "action": "subscribed",
+        "channelId": "activity:broadcast",
+        "timestamp": "2026-09-30T03:59:36.203Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "session.?",
+      "t": 1790740776237,
+      "frame": {
+        "type": "session",
+        "status": "connected",
+        "clientId": "4a133b30-282a-43a0-acc2-042dd447f48f",
+        "sessionToken": "0a59352d-5163-4571-8b40-7cd2fb1f0302",
+        "restored": true,
+        "nodeId": "wsg-realtime-examples-gateway-7857fc684f-x5nbg-1-1790739043412-c7054894",
+        "enabledServices": [
+          "chat",
+          "presence",
+          "cursor",
+          "reaction",
+          "crdt",
+          "pipeline",
+          "call",
+          "room",
+          "activity",
+          "social",
+          "document-events",
+          "ingest",
+          "subscribe",
+          "fileupload",
+          "notification"
+        ],
+        "timestamp": "2026-09-30T03:59:36.203Z"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "subscribe.subscribe",
+      "t": 1790740776237,
+      "frame": {
+        "service": "subscribe",
+        "action": "subscribe",
+        "channel": "captions:14dcf144ba412d5ed5734c3f"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "subscribe.subscribed",
+      "t": 1790740776258,
+      "frame": {
+        "type": "subscribe",
+        "action": "subscribed",
+        "channel": "captions:14dcf144ba412d5ed5734c3f"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.leave",
+      "t": 1790740776267,
+      "frame": {
+        "service": "chat",
+        "action": "leave",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "presence.unsubscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "presence",
+        "action": "unsubscribe",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.status",
+      "t": 1790740776267,
+      "frame": {
+        "service": "call",
+        "action": "status",
+        "lobbyName": "global-hangout"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "document-folders.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "document-folders",
+        "action": "subscribe",
+        "requestId": "24319b4b-291a-457c-9e00-ec9e235ccf41"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "room.subscribe-index",
+      "t": 1790740776267,
+      "frame": {
+        "service": "room",
+        "action": "subscribe-index"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "pipeline.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "pipeline",
+        "action": "subscribe",
+        "channel": "pipeline:all"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.join",
+      "t": 1790740776267,
+      "frame": {
+        "service": "chat",
+        "action": "join",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "presence.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "presence",
+        "action": "subscribe",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "presence.set",
+      "t": 1790740776267,
+      "frame": {
+        "service": "presence",
+        "action": "set",
+        "status": "online",
+        "metadata": {
+          "displayName": "Hank Anderson",
+          "userId": "dev-e2e-hank-kuc6zz"
+        },
+        "channels": [
+          "general"
+        ]
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "cursor.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "cursor",
+        "action": "subscribe",
+        "channel": "general",
+        "mode": "freeform"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "crdt.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "crdt",
+        "action": "subscribe",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "reaction",
+        "action": "subscribe",
+        "channel": "general"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "activity.subscribe",
+      "t": 1790740776267,
+      "frame": {
+        "service": "activity",
+        "action": "subscribe",
+        "channelId": "activity:broadcast"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "activity.getHistory",
+      "t": 1790740776267,
+      "frame": {
+        "service": "activity",
+        "action": "getHistory",
+        "channelId": "activity:broadcast",
+        "limit": 100
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.left",
+      "t": 1790740776271,
+      "frame": {
+        "type": "chat",
+        "action": "left",
+        "channel": "general",
+        "timestamp": "2026-09-30T03:59:36.304Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "presence.unsubscribed",
+      "t": 1790740776286,
+      "frame": {
+        "type": "presence",
+        "action": "unsubscribed",
+        "channel": "general",
+        "timestamp": "2026-09-30T03:59:36.304Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "call.active-call",
+      "t": 1790740776286,
+      "frame": {
+        "type": "call",
+        "action": "active-call",
+        "data": {
+          "lobbyName": "global-hangout",
+          "active": false
+        },
+        "timestamp": "2026-09-30T03:59:36.305Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "room.occupancy-delta",
+      "t": 1790740776286,
+      "frame": {
+        "type": "room",
+        "action": "occupancy-delta",
+        "data": {
+          "deltas": []
+        },
+        "timestamp": "2026-09-30T03:59:36.306Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "error.?",
+      "t": 1790740776286,
+      "frame": {
+        "type": "error",
+        "service": "chat",
+        "channel": "general",
+        "error": {
+          "code": "not-a-member",
+          "message": "You are not a member of this channel",
+          "service": "chat",
+          "clientId": "4a133b30-282a-43a0-acc2-042dd447f48f",
+          "channel": "general"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "pipeline.subscribed",
+      "t": 1790740776301,
+      "frame": {
+        "type": "pipeline",
+        "action": "subscribed",
+        "channel": "pipeline:all",
+        "scope": "viewer",
+        "timestamp": "2026-09-30T03:59:36.314Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "document-folders:list.?",
+      "t": 1790740776302,
+      "frame": {
+        "type": "document-folders:list",
+        "requestId": "24319b4b-291a-457c-9e00-ec9e235ccf41",
+        "orgId": "dev-org",
+        "channel": "doc-folders:dev-org",
+        "folders": [
+          {
+            "id": "fld_b6e5bfa09149dfee099bc2bc",
+            "name": "Archive",
+            "parentFolderId": "fld_c1c22386f4f244ea3673e09d",
+            "position": 1,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T23:48:49.529Z",
+            "updatedAt": "2026-09-23T23:48:49.529Z",
+            "version": 1,
+            "count": 85,
+            "directCount": 85
+          },
+          {
+            "id": "fld_16042276dc2ef5f1d8d2dbf6",
+            "name": "Meetings",
+            "parentFolderId": "fld_b95416fecacd3a201845eb9f",
+            "position": 1,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.763Z",
+            "updatedAt": "2026-09-23T17:33:19.763Z",
+            "version": 1,
+            "count": 5,
+            "directCount": 5
+          },
+          {
+            "id": "fld_b95416fecacd3a201845eb9f",
+            "name": "Sprint planning",
+            "parentFolderId": null,
+            "position": 1,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.734Z",
+            "updatedAt": "2026-09-23T17:33:19.734Z",
+            "version": 1,
+            "count": 10,
+            "directCount": 0
+          },
+          {
+            "id": "fld_c9595ec7313a842b6c35e26f",
+            "name": "Auth migration",
+            "parentFolderId": null,
+            "position": 2,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.820Z",
+            "updatedAt": "2026-09-23T17:33:19.820Z",
+            "version": 1,
+            "count": 2,
+            "directCount": 2
+          },
+          {
+            "id": "fld_52c6cc1efd4c3374825fa4b9",
+            "name": "Release assets",
+            "parentFolderId": "fld_b95416fecacd3a201845eb9f",
+            "position": 2,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.792Z",
+            "updatedAt": "2026-09-23T17:33:19.792Z",
+            "version": 1,
+            "count": 5,
+            "directCount": 5
+          },
+          {
+            "id": "fld_c48f7bb7ff5d35a10aadb249",
+            "name": "Archive",
+            "parentFolderId": "fld_3d73b68068a6e239c8ea27a5",
+            "position": 3,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T18:30:14.296Z",
+            "updatedAt": "2026-09-23T23:48:49.500Z",
+            "version": 2,
+            "count": 6,
+            "directCount": 6
+          },
+          {
+            "id": "fld_c1c22386f4f244ea3673e09d",
+            "name": "Audit Renderers",
+            "parentFolderId": null,
+            "position": 3,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.848Z",
+            "updatedAt": "2026-09-23T17:33:19.848Z",
+            "version": 1,
+            "count": 88,
+            "directCount": 3
+          },
+          {
+            "id": "fld_3d73b68068a6e239c8ea27a5",
+            "name": "Research",
+            "parentFolderId": null,
+            "position": 4,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T17:33:19.879Z",
+            "updatedAt": "2026-09-23T17:33:19.879Z",
+            "version": 1,
+            "count": 6,
+            "directCount": 0
+          },
+          {
+            "id": "fld_09be02d73db15c2bfce7a0a5",
+            "name": "Observability",
+            "parentFolderId": null,
+            "position": 6,
+            "createdBy": "dev-connor",
+            "createdAt": "2026-09-23T18:30:14.379Z",
+            "updatedAt": "2026-09-23T18:30:14.379Z",
+            "version": 1,
+            "count": 12,
+            "directCount": 12
+          }
+        ],
+        "documents": [
+          {
+            "documentId": "audit-171-own-1790219591853",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 34,
+            "version": 1
+          },
+          {
+            "documentId": "2967c994-bb08-4169-82c6-b6d95003de7d",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "212a513f-b2f4-4497-9ad3-40e43531e099",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "2e5263c5-7d10-41cd-bbc1-f639cfc8ffce",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "f2b978c2-5a9f-41aa-8fd5-98cfd369fa96",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "d5e24e83-2a9f-4196-a7f3-711e8bb0ea2f",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "8facac26-9699-47f7-9884-873a6c080906",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "5e516ae0-5d0e-4b4b-a5a3-40cfc7e62819",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "47aca23d-c71e-47a9-bb3e-1792bd4286a0",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "e55ded7e-c6d8-4a3b-828d-4cd5d4c0e1b2",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "f3881677-3039-4693-9d38-1993638afa60",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "c1ceb4e7-aa06-4707-9141-6e831feb39b9",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "ad97b315-9af1-49e5-be65-83b7ecd9d443",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "1a8bfce4-c3b6-56da-9edf-2717b3fb82a2",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "65c56cf2-1e99-5c0e-a703-4cd366beaa06",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "94ab8fdd-bf1f-5e10-92b1-f0d23a1c4afe",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "a64e9cc9-ff0a-5470-a4ad-ddc7a6afdf22",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "54b89120-0f1e-514f-a0a0-854d851d820e",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "c2e5e170-9b73-4a95-b77a-b71e1f8544f0",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "99b7b804-1dd2-408b-98bc-a2d433d4f410",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "179abff3-cd45-4f20-9726-4f41b4854036",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "e03c7ef2-3104-419c-ad7d-ad6910a5b3d3",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "3a6e5bd5-feff-46ad-9ced-41c7315b1974",
+            "folderId": "fld_c9595ec7313a842b6c35e26f",
+            "position": 1,
+            "version": 2
+          },
+          {
+            "documentId": "6042d765-f4a1-48be-a2bb-00987e342642",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "e175439d-d255-4e0f-95d0-669b8d5a1dfa",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "6baaeaa0-434a-47a6-ba9f-3ac15384a02e",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "90bae7a6-f0a5-4438-b5d3-fb7d12d78e15",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "618e14f9-6f50-4f2d-8cca-bd7c39dbf581",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "0cd3f628-dd6e-475f-a5a5-5c32f4c104c7",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "4b7635df-03e6-4192-85eb-13eb6bffc81b",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "9d190219-f442-47d5-92f5-f571b9c58f23",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b7102712-9034-4cf5-9a39-51ccd54bf202",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "537422d4-b8aa-4a08-b3da-2d38bfa2ad55",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "910e232e-0a60-4c69-ad41-bee1181fccac",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "0e75d03c-3492-4ea7-a1ba-c304d1a76d17",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "30208ac3-e878-4e72-835e-f43b2d7a1052",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "15239162-2199-471e-8eb8-8612c60b31c4",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "9e0bba4d-0f08-4612-b756-1d12571a53a5",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "3df4d3c1-c6bf-48ca-aee0-2f8a33133397",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "dd00fa12-91f9-4b59-b4a6-6a2ca0cadfee",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "420d1b01-9206-4b1b-a2d1-4c6e52fc4742",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "98b5d058-03f4-4f2c-99ea-215cd65a30f9",
+            "folderId": "fld_c9595ec7313a842b6c35e26f",
+            "position": 2,
+            "version": 3
+          },
+          {
+            "documentId": "064b7327-e22a-4071-9228-1a0a61a84def",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "19f2ff9a-6c68-4daf-b282-27d3fbba1480",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "75b27c15-7756-4407-a736-1cb19689bf4e",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "f4ca0c8a-b245-4486-9ca6-b9d40948c60c",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "4b2af00c-627b-419f-9b25-2ea21bc776f6",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "c0f4d38d-29b1-4d8f-961d-5bdb11a049e0",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "3e3900cc-3e97-4d6a-b4ba-1a0ef0d15d7d",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "cbd4fa64-7a68-4457-9436-e34365714316",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "active-now-2026-09-25-sprint-review",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "active-now-2026-09-25-release-plan",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "c21ab1e9-76d0-4cef-996a-1ac31bbb16e9",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "fd07c647-ece8-4355-9f04-051434b93a2b",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "74a0770c-f1f8-4795-8e1d-86ff1fa9e497",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b5666e8b-1954-42ce-87b9-43bc48cf2ef4",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "ad3a82c2-4594-4f0d-aa5c-becebe22cb9b",
+            "folderId": "fld_c9595ec7313a842b6c35e26f",
+            "position": 1,
+            "version": 2,
+            "trashedAt": "2026-09-25T09:04:05.219Z",
+            "trashedBy": "dev-connor"
+          },
+          {
+            "documentId": "9ed5ac28-7633-49aa-83db-5d49e1ce36aa",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b5c9b759-c0ad-4c4f-bb85-97d8ea160472",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "89060433-76a5-47f8-82bf-3d0f8d9094f5",
+            "folderId": "fld_16042276dc2ef5f1d8d2dbf6",
+            "position": 5,
+            "version": 1
+          },
+          {
+            "documentId": "0395a2f9-db5f-4a37-98dc-109e9b2adf34",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "f4eb65a1-0d78-43a2-8ea6-909d2ccab578",
+            "folderId": "fld_16042276dc2ef5f1d8d2dbf6",
+            "position": 4,
+            "version": 3
+          },
+          {
+            "documentId": "cffb0961-0c13-4678-b981-808a47f52a00",
+            "folderId": "fld_16042276dc2ef5f1d8d2dbf6",
+            "position": 3,
+            "version": 1
+          },
+          {
+            "documentId": "0a9b178c-4d05-4044-a3b3-33ba254202dd",
+            "folderId": null,
+            "position": 0,
+            "version": 2
+          },
+          {
+            "documentId": "f67944cf-90c2-4848-a000-0c65b01d02fd",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "42175c7a-f570-422a-b2a0-ed245482e7df",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "78cca30a-f902-4c6d-b726-2c20c146be86",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "2a1fc43e-29ad-4350-bdcc-5024ad8b468b",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "active-now-2026-09-24-sprint-review",
+            "folderId": "fld_52c6cc1efd4c3374825fa4b9",
+            "position": 1,
+            "version": 1
+          },
+          {
+            "documentId": "f76d979e-4512-43bf-a2f5-5db2820c2d47",
+            "folderId": "fld_52c6cc1efd4c3374825fa4b9",
+            "position": 3,
+            "version": 5
+          },
+          {
+            "documentId": "a6bdfab2-eb64-4bd0-89f0-9bdea11f4c8c",
+            "folderId": "fld_16042276dc2ef5f1d8d2dbf6",
+            "position": 2,
+            "version": 1
+          },
+          {
+            "documentId": "02e18866-7f9c-43de-b38a-e10cb841366c",
+            "folderId": "fld_16042276dc2ef5f1d8d2dbf6",
+            "position": 1,
+            "version": 2
+          },
+          {
+            "documentId": "active-now-2026-09-24-release-plan",
+            "folderId": "fld_52c6cc1efd4c3374825fa4b9",
+            "position": 2,
+            "version": 1
+          },
+          {
+            "documentId": "6e0bcd0a-3866-4693-9abc-3b544583f773",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "8cbd4a66-8e90-406d-b720-8ef29983cd06",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 47,
+            "version": 1
+          },
+          {
+            "documentId": "5ef61246-e1e4-4850-a265-75643f797a4a",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 60,
+            "version": 1
+          },
+          {
+            "documentId": "92a9d24a-952d-493f-8de4-d32adbbd64d5",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 45,
+            "version": 1
+          },
+          {
+            "documentId": "eff763d0-4351-40e7-acec-2fa3e1ca9867",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 5,
+            "version": 1
+          },
+          {
+            "documentId": "cfc663c9-bbc6-4407-b6f7-d5df289d8648",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 18,
+            "version": 1
+          },
+          {
+            "documentId": "8c320ed7-cd32-410e-93b8-774dc97d35b5",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 48,
+            "version": 1
+          },
+          {
+            "documentId": "d57bb740-bf36-494b-b441-345bd1f28534",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 13,
+            "version": 1
+          },
+          {
+            "documentId": "70dc80c2-5fe7-44e9-b694-8df1fa613ce7",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 56,
+            "version": 1
+          },
+          {
+            "documentId": "04f2b962-156a-4818-94a6-c73563f1d596",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 83,
+            "version": 1
+          },
+          {
+            "documentId": "539b4b54-d1e8-4f51-a963-836f3dc47ccd",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 67,
+            "version": 1
+          },
+          {
+            "documentId": "ee819201-88db-4b17-aaac-78546738dbd6",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 6,
+            "version": 1
+          },
+          {
+            "documentId": "cfc76036-b0b2-475a-872b-0dc28b938ad4",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 17,
+            "version": 1
+          },
+          {
+            "documentId": "7dabc1c0-207c-403e-9d66-c32dda6b5dd7",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 53,
+            "version": 1
+          },
+          {
+            "documentId": "c84326c8-f471-4659-b79d-ce14fbf93cec",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 20,
+            "version": 1
+          },
+          {
+            "documentId": "d7102003-a0db-4f9b-a510-ae34392159a1",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 11,
+            "version": 1
+          },
+          {
+            "documentId": "8fca28cd-2a2d-4a26-8522-9651fb905597",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 46,
+            "version": 1
+          },
+          {
+            "documentId": "2daf3fc3-4f79-4d08-ba24-71fe45bce409",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 73,
+            "version": 1
+          },
+          {
+            "documentId": "0e1ffff6-6a96-4039-8a09-5daee59ab6c0",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 79,
+            "version": 1
+          },
+          {
+            "documentId": "bb9ba7c2-f897-4ff5-8ab6-90810000fd94",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 24,
+            "version": 1
+          },
+          {
+            "documentId": "f8d70b4d-1566-4990-a343-7d8fb3e9aa61",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 3,
+            "version": 1
+          },
+          {
+            "documentId": "a56d987c-3178-4a8a-9ebd-0fb99eb593d3",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 39,
+            "version": 1
+          },
+          {
+            "documentId": "1dafe4a0-2f33-41ab-ae20-40bf64a978b4",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 78,
+            "version": 1
+          },
+          {
+            "documentId": "59e0b3bd-368c-48b4-9f14-2e1a900f5dd2",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 63,
+            "version": 1
+          },
+          {
+            "documentId": "35dfe2cb-ab54-4ef1-a033-dd1d2402e303",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 72,
+            "version": 1
+          },
+          {
+            "documentId": "fe6c5dbb-324d-4bc8-9486-67a83491092f",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 1,
+            "version": 1
+          },
+          {
+            "documentId": "be0a9878-6a91-46dc-b062-4dcb0367d24e",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 23,
+            "version": 1
+          },
+          {
+            "documentId": "3f73454c-b63a-4d29-805c-568ce7088daa",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 70,
+            "version": 1
+          },
+          {
+            "documentId": "d87ae497-ae48-4989-bdc4-0f73828f03dd",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 10,
+            "version": 1
+          },
+          {
+            "documentId": "acae43d5-fa82-4c20-8217-0fc8de4f29d3",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 37,
+            "version": 1
+          },
+          {
+            "documentId": "2447258a-4c79-4c61-8a1a-58b1289fd425",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 76,
+            "version": 1
+          },
+          {
+            "documentId": "dc699489-ce15-4366-ad85-e04c98fe5c64",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 9,
+            "version": 1
+          },
+          {
+            "documentId": "55fc7758-a9f1-4dbe-82a7-b922cffb1567",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 66,
+            "version": 1
+          },
+          {
+            "documentId": "972a091a-f9cc-4486-af47-a124e8b5d7e6",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 41,
+            "version": 1
+          },
+          {
+            "documentId": "9389c254-a77e-4dff-b794-4c5a65feebf4",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 44,
+            "version": 1
+          },
+          {
+            "documentId": "a8c6f2d4-6453-4acc-b895-6eee27500b80",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 38,
+            "version": 1
+          },
+          {
+            "documentId": "42e04e48-b9b1-4c3c-99e4-48ccd6810ea9",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 69,
+            "version": 1
+          },
+          {
+            "documentId": "8345a9a1-8a09-4cb1-8738-42aa112cca0d",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 50,
+            "version": 1
+          },
+          {
+            "documentId": "2a43cdea-9620-4d2e-96c5-0bb7b85c548f",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 74,
+            "version": 1
+          },
+          {
+            "documentId": "fc326663-15ea-4fd6-a0ca-8502908b2a41",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 2,
+            "version": 1
+          },
+          {
+            "documentId": "bf62f143-b268-4084-a2cf-b79408b690b0",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 22,
+            "version": 1
+          },
+          {
+            "documentId": "01a64b3e-04de-4142-a5c2-bd137f11c040",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 84,
+            "version": 1
+          },
+          {
+            "documentId": "d3d53069-9b99-44d7-b19f-527fd8ee191b",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 14,
+            "version": 1
+          },
+          {
+            "documentId": "65849c60-519b-4fff-8376-0d02678e1ea5",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 58,
+            "version": 1
+          },
+          {
+            "documentId": "dd711ebd-ccdc-49db-865b-46ee76c82f32",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 8,
+            "version": 1
+          },
+          {
+            "documentId": "00df6154-ebea-4914-b0a8-95a72fb3bd7a",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 85,
+            "version": 1
+          },
+          {
+            "documentId": "audit-nfr4-1790136724",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 26,
+            "version": 5
+          },
+          {
+            "documentId": "ad1aae5d-e971-4b40-9514-53545513a30d",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 36,
+            "version": 1
+          },
+          {
+            "documentId": "7fbd181e-d22f-4ad7-90e2-368ffb3f3dc1",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 52,
+            "version": 1
+          },
+          {
+            "documentId": "371bf52e-9bdd-4876-a519-c45977836638",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 71,
+            "version": 1
+          },
+          {
+            "documentId": "8946338f-6a22-491c-8831-1b8f3c46a9f2",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 49,
+            "version": 1
+          },
+          {
+            "documentId": "audit-l31-legacy-1790226000",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 29,
+            "version": 1
+          },
+          {
+            "documentId": "1ebe1c8a-ba6e-4b6d-9c8f-0b1a40486dab",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 77,
+            "version": 1
+          },
+          {
+            "documentId": "audit-29c-1790220807-private",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 31,
+            "version": 1
+          },
+          {
+            "documentId": "audit-29c-1790220807-doc",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 33,
+            "version": 1
+          },
+          {
+            "documentId": "audit-29c-1790220807-new",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 32,
+            "version": 1
+          },
+          {
+            "documentId": "5a79d13a-5858-47a5-8d39-971a1238220d",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 62,
+            "version": 1
+          },
+          {
+            "documentId": "audit-171-1790219578387",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 35,
+            "version": 1
+          },
+          {
+            "documentId": "bfb242d0-88b0-44e9-a1a3-51c584c2c450",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 21,
+            "version": 2
+          },
+          {
+            "documentId": "57cab3d8-3420-4c46-9026-83b38001b0f2",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 65,
+            "version": 1
+          },
+          {
+            "documentId": "d293c8b2-25fc-4776-89cc-28c02476e2c8",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 16,
+            "version": 1
+          },
+          {
+            "documentId": "9c0897c9-3b2d-4890-882f-ab7358cf600b",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 40,
+            "version": 2
+          },
+          {
+            "documentId": "0a03dfe7-20eb-47f6-8aba-864d2bee5ce7",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 81,
+            "version": 2
+          },
+          {
+            "documentId": "069124aa-a111-4288-a453-82504489bccc",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 82,
+            "version": 2
+          },
+          {
+            "documentId": "cf60c9c4-4d73-40ae-8f47-299d33d6fa62",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 19,
+            "version": 2
+          },
+          {
+            "documentId": "60cf215e-12fe-4034-9700-53b1dae0eadf",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 59,
+            "version": 3
+          },
+          {
+            "documentId": "d3d31b6b-a0b4-4a9f-bc90-c0245f39425e",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 15,
+            "version": 2
+          },
+          {
+            "documentId": "0d5e4ef0-5262-4fbb-9c9c-3a1f9bf00376",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 80,
+            "version": 3
+          },
+          {
+            "documentId": "dd852d0f-b4a4-4072-bdf6-33b7cae0fb71",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 7,
+            "version": 2
+          },
+          {
+            "documentId": "71301c4a-f85a-415c-bc6a-b914330f1309",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 55,
+            "version": 3
+          },
+          {
+            "documentId": "5d2e8e57-9a26-482f-8241-b89e811df7b2",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 61,
+            "version": 5
+          },
+          {
+            "documentId": "48e3ac6e-d1b2-4607-aeea-0b8fc003a9d5",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 68,
+            "version": 5
+          },
+          {
+            "documentId": "d6132d67-747a-4be4-a3b2-f0013b1af505",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 12,
+            "version": 4
+          },
+          {
+            "documentId": "72a800aa-6e85-4383-b416-5ab382b512f9",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 54,
+            "version": 5
+          },
+          {
+            "documentId": "audit-deck-1790063881",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 30,
+            "version": 5
+          },
+          {
+            "documentId": "7d3d1c0d-f72b-4914-9f24-33b6013efa7e",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "e0f58d93-f998-4d29-96b4-f32e6cfcbe99",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1018,
+            "version": 1
+          },
+          {
+            "documentId": "f5e5654e-2627-4fe7-8a4e-243d8a323fb6",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1017,
+            "version": 1
+          },
+          {
+            "documentId": "b4402371-243a-4a7d-834d-590954adf366",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1016,
+            "version": 1
+          },
+          {
+            "documentId": "9b737f01-bb17-4966-9daf-065be366ef9a",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1015,
+            "version": 1
+          },
+          {
+            "documentId": "8f07af36-6daa-40a1-a8a1-9cbd334ca6e3",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1014,
+            "version": 1
+          },
+          {
+            "documentId": "ae299442-353e-4324-b405-ce5bb5d2e729",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1013,
+            "version": 1
+          },
+          {
+            "documentId": "3d639876-11b7-4aad-b1af-775c5a240e41",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1012,
+            "version": 1
+          },
+          {
+            "documentId": "04105512-23e2-4e6c-8a21-d6ac73403e0c",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1011,
+            "version": 1
+          },
+          {
+            "documentId": "c53b58c3-c027-4430-8207-729003b9ecbd",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1010,
+            "version": 1
+          },
+          {
+            "documentId": "300f80a1-31a6-48c2-b545-77c2c519d4d7",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1009,
+            "version": 1
+          },
+          {
+            "documentId": "25c9b3fa-0b6b-469c-87bb-6a1cb99a5579",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1008,
+            "version": 1
+          },
+          {
+            "documentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "folderId": "fld_09be02d73db15c2bfce7a0a5",
+            "position": 1007,
+            "version": 1
+          },
+          {
+            "documentId": "f784dc26-6cff-4497-ae4e-7b2583f8157d",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 4,
+            "version": 3
+          },
+          {
+            "documentId": "7fce1fd0-ccff-493d-99e3-53768dad76a0",
+            "folderId": "fld_c1c22386f4f244ea3673e09d",
+            "position": 1,
+            "version": 2
+          },
+          {
+            "documentId": "beeca980-0155-4fdf-99ec-618dbf26c337",
+            "folderId": "fld_c1c22386f4f244ea3673e09d",
+            "position": 2,
+            "version": 2
+          },
+          {
+            "documentId": "active-now-2026-09-23-sprint-review",
+            "folderId": "fld_52c6cc1efd4c3374825fa4b9",
+            "position": 1,
+            "version": 2
+          },
+          {
+            "documentId": "active-now-2026-09-23-release-plan",
+            "folderId": "fld_52c6cc1efd4c3374825fa4b9",
+            "position": 2,
+            "version": 2
+          },
+          {
+            "documentId": "62cab04e-7de8-494c-8700-2eca72555ed1",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "audit-nfr61-1790147230",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 25,
+            "version": 5
+          },
+          {
+            "documentId": "audit-nfr36-1790143756",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 27,
+            "version": 5
+          },
+          {
+            "documentId": "6cdfcbaf-95f6-4205-933a-b0a98f497ea1",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 57,
+            "version": 5
+          },
+          {
+            "documentId": "120bc350-b09c-4cd8-b9b8-785ca6296c28",
+            "folderId": "fld_c1c22386f4f244ea3673e09d",
+            "position": 3,
+            "version": 28
+          },
+          {
+            "documentId": "c6faf344-e911-4de2-aaaa-a1cd3088de07",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 2,
+            "version": 2
+          },
+          {
+            "documentId": "f7794566-7cc9-4b1a-ac83-8bffd3143087",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 1,
+            "version": 2
+          },
+          {
+            "documentId": "598b54ca-6aeb-452c-853a-d0eb0bc813b9",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 64,
+            "version": 5
+          },
+          {
+            "documentId": "audit-nfr-race-1790128431",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 28,
+            "version": 5
+          },
+          {
+            "documentId": "827fc952-670f-427a-b601-337cdc00cd48",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 51,
+            "version": 5
+          },
+          {
+            "documentId": "active-now-2026-09-22-sprint-review",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 1001,
+            "version": 2
+          },
+          {
+            "documentId": "active-now-2026-09-22-release-plan",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 1003,
+            "version": 2
+          },
+          {
+            "documentId": "244e561b-285a-4bff-8fba-b2c1230620ed",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 75,
+            "version": 5
+          },
+          {
+            "documentId": "6a059926-ffe8-420e-b359-cf2da56ea237",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "9499755f-a914-44a8-94ae-0438c73218cd",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 43,
+            "version": 5
+          },
+          {
+            "documentId": "96038664-eb4f-43a5-b4cd-9469996f2b33",
+            "folderId": "fld_b6e5bfa09149dfee099bc2bc",
+            "position": 42,
+            "version": 5
+          },
+          {
+            "documentId": "fc5006ee-2061-4afa-a072-06f5a2490570",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "a3d00891-1076-4e07-a31a-802dce825645",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b482d298-2e15-480d-9716-626c4bb1677a",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "bd71a915-9a6c-4edb-a72a-9d72cc33371f",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "47acbce5-570e-44b6-bf51-773dda34a8da",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "dff5caed-e7b2-4f17-8987-37a38b130bd0",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "9c47c93d-73c3-42d9-965b-383999bee09e",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "30dec435-1c56-472f-9a1a-144f47d54ffc",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "active-now-2026-09-21-sprint-review",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 1002,
+            "version": 2
+          },
+          {
+            "documentId": "deck-durability-check",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "0f405352-ccba-4952-b906-c744fdf0f8a7",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "f57b1eb8-25ca-481e-a54c-1ed56f0eac3a",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b7380c6e-f164-4cfd-826e-6c81c9dd8258",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "71cd5430-c32e-45d6-b578-e464f7345def",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "7855644e-ff12-4da7-87e5-a700931603a6",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "041beb79-0073-4fa6-9489-86db087f0087",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "3efa1629-12e4-4330-8260-c957cd83f65d",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "16941c39-6691-458d-baf7-0e75ed0e1c13",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "474964b5-298a-4cd1-b0f4-1c54e53312d5",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "db367b69-5250-4bf8-a2ea-1646cb807830",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "bd538ad5-0b46-4930-b581-57ea6f0195e4",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "33ca69e1-5b72-49aa-b277-bc4fc59077c1",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "38f22928-928b-4d65-8f61-40e8e996903c",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "b451f69f-e0d7-4b70-8d43-4f0841bdf721",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "37746d8b-7740-45ee-94ac-57dd46410d39",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "9d9fff04-efa4-49bc-9af5-f8fe9db3f09b",
+            "folderId": null,
+            "position": 0,
+            "version": 0
+          },
+          {
+            "documentId": "active-now-2026-09-21-release-plan",
+            "folderId": "fld_c48f7bb7ff5d35a10aadb249",
+            "position": 1004,
+            "version": 2
+          }
+        ],
+        "unfiledCount": 90,
+        "totalCount": 208,
+        "trashedCount": 1
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "presence.set",
+      "t": 1790740776302,
+      "frame": {
+        "type": "presence",
+        "action": "set",
+        "presence": {
+          "clientId": "4a133b30-282a-43a0-acc2-042dd447f48f",
+          "userId": "dev-e2e-hank-kuc6zz",
+          "status": "online",
+          "metadata": {
+            "userId": "dev-e2e-hank-kuc6zz",
+            "displayName": "Hank Anderson"
+          },
+          "channels": [
+            "general"
+          ],
+          "nodeId": "local",
+          "timestamp": "2026-09-30T03:59:36.317Z",
+          "lastSeen": "2026-09-30T03:59:36.317Z",
+          "lastHeartbeat": 1790740776317
+        },
+        "timestamp": "2026-09-30T03:59:36.323Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "presence.subscribed",
+      "t": 1790740776302,
+      "frame": {
+        "type": "presence",
+        "action": "subscribed",
+        "channel": "general",
+        "presence": [
+          {
+            "clientId": "58fb8456-2b4a-4f28-a46c-8b1e541abe07",
+            "userId": "dev-alice",
+            "status": "offline",
+            "metadata": {
+              "userId": "dev-alice",
+              "displayName": "Alice Chen"
+            },
+            "channels": [
+              "general"
+            ],
+            "nodeId": "local",
+            "timestamp": "2026-09-30T03:48:14.122Z",
+            "lastSeen": "2026-09-30T03:59:10.870Z",
+            "lastHeartbeat": 1790740750870
+          },
+          {
+            "clientId": "97b84d2a-5e90-44a9-9622-ee251f3383ce",
+            "userId": "dev-e2e-carol-kuc6zz",
+            "status": "online",
+            "metadata": {
+              "userId": "dev-e2e-carol-kuc6zz",
+              "displayName": "Carol Johnson"
+            },
+            "channels": [
+              "general"
+            ],
+            "nodeId": "local",
+            "timestamp": "2026-09-30T03:59:35.112Z",
+            "lastSeen": "2026-09-30T03:59:35.112Z",
+            "lastHeartbeat": 1790740775112
+          },
+          {
+            "clientId": "4a133b30-282a-43a0-acc2-042dd447f48f",
+            "userId": "dev-e2e-hank-kuc6zz",
+            "status": "online",
+            "metadata": {
+              "userId": "dev-e2e-hank-kuc6zz",
+              "displayName": "Hank Anderson"
+            },
+            "channels": [
+              "general"
+            ],
+            "nodeId": "local",
+            "timestamp": "2026-09-30T03:59:36.317Z",
+            "lastSeen": "2026-09-30T03:59:36.317Z",
+            "lastHeartbeat": 1790740776317
+          }
+        ],
+        "timestamp": "2026-09-30T03:59:36.324Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "cursor.subscribed",
+      "t": 1790740776302,
+      "frame": {
+        "type": "cursor",
+        "action": "subscribed",
+        "channel": "general",
+        "cursors": [],
+        "timestamp": "2026-09-30T03:59:36.325Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.subscribed",
+      "t": 1790740776302,
+      "frame": {
+        "type": "crdt",
+        "action": "subscribed",
+        "channel": "general",
+        "timestamp": "2026-09-30T03:59:36.326Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt:snapshot.?",
+      "t": 1790740776302,
+      "frame": {
+        "type": "crdt:snapshot",
+        "channel": "general",
+        "snapshot": "AAA=",
+        "timestamp": "2026-09-30T03:59:36.326Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_subscribed",
+      "t": 1790740776302,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_subscribed",
+        "success": true,
+        "data": {
+          "channel": "general",
+          "message": "Subscribed to reactions in channel: general",
+          "availableReactions": [
+            "❤️",
+            "😂",
+            "👍",
+            "👎",
+            "😮",
+            "😢",
+            "😡",
+            "🎉",
+            "🔥",
+            "⚡",
+            "💯",
+            "🚀"
+          ]
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "activity.history",
+      "t": 1790740776312,
+      "frame": {
+        "type": "activity",
+        "action": "history",
+        "events": [],
+        "channelId": "activity:broadcast",
+        "timestamp": "2026-09-30T03:59:36.329Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "activity.subscribed",
+      "t": 1790740776312,
+      "frame": {
+        "type": "activity",
+        "action": "subscribed",
+        "channelId": "activity:broadcast",
+        "timestamp": "2026-09-30T03:59:36.329Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_history",
+      "t": 1790740776312,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_history",
+        "success": true,
+        "data": {
+          "channel": "general",
+          "reactions": []
+        }
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "crdt.listDocuments",
+      "t": 1790740776362,
+      "frame": {
+        "service": "crdt",
+        "action": "listDocuments"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "crdt.getDocumentPresence",
+      "t": 1790740776362,
+      "frame": {
+        "service": "crdt",
+        "action": "getDocumentPresence"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentPresence",
+      "t": 1790740776378,
+      "frame": {
+        "type": "crdt",
+        "action": "documentPresence",
+        "presence": {}
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentList",
+      "t": 1790740776395,
+      "frame": {
+        "type": "crdt",
+        "action": "documentList",
+        "documents": [
+          {
+            "parentId": null,
+            "id": "audit-171-own-1790219591853",
+            "title": "audit-171 reader-owned",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-reader",
+            "createdByName": null,
+            "createdAt": "2026-09-24T03:13:11.853Z",
+            "updatedAt": "2026-09-30T03:59:36.412Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "2967c994-bb08-4169-82c6-b6d95003de7d",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-wwqnim",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T03:36:12.615Z",
+            "updatedAt": "2026-09-30T03:36:12.615Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-wwqnim:dev-e2e-hank-wwqnim"
+          },
+          {
+            "parentId": null,
+            "id": "212a513f-b2f4-4497-9ad3-40e43531e099",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-xcotui",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T03:23:10.862Z",
+            "updatedAt": "2026-09-30T03:23:10.862Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-xcotui:dev-e2e-hank-xcotui"
+          },
+          {
+            "parentId": null,
+            "id": "2e5263c5-7d10-41cd-bbc1-f639cfc8ffce",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-jd1vq3",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T03:19:20.113Z",
+            "updatedAt": "2026-09-30T03:19:20.113Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-jd1vq3:dev-e2e-hank-jd1vq3"
+          },
+          {
+            "parentId": null,
+            "id": "f2b978c2-5a9f-41aa-8fd5-98cfd369fa96",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-jd4xo3",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T03:01:44.211Z",
+            "updatedAt": "2026-09-30T03:01:44.211Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-jd4xo3:dev-e2e-hank-jd4xo3"
+          },
+          {
+            "parentId": null,
+            "id": "d5e24e83-2a9f-4196-a7f3-711e8bb0ea2f",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-pivc36",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:53:17.683Z",
+            "updatedAt": "2026-09-30T02:53:17.683Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-pivc36:dev-e2e-hank-pivc36"
+          },
+          {
+            "parentId": null,
+            "id": "8facac26-9699-47f7-9884-873a6c080906",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-w2umiy",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:51:51.045Z",
+            "updatedAt": "2026-09-30T02:51:51.045Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-w2umiy:dev-e2e-hank-w2umiy"
+          },
+          {
+            "parentId": null,
+            "id": "5e516ae0-5d0e-4b4b-a5a3-40cfc7e62819",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-6vxl6t",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:50:31.517Z",
+            "updatedAt": "2026-09-30T02:50:31.517Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-6vxl6t:dev-e2e-hank-6vxl6t"
+          },
+          {
+            "parentId": null,
+            "id": "47aca23d-c71e-47a9-bb3e-1792bd4286a0",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-29es0p",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:45:45.783Z",
+            "updatedAt": "2026-09-30T02:45:45.783Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-29es0p:dev-e2e-hank-29es0p"
+          },
+          {
+            "parentId": null,
+            "id": "e55ded7e-c6d8-4a3b-828d-4cd5d4c0e1b2",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-cy2gwv",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:41:32.469Z",
+            "updatedAt": "2026-09-30T02:41:32.469Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-cy2gwv:dev-e2e-hank-cy2gwv"
+          },
+          {
+            "parentId": null,
+            "id": "f3881677-3039-4693-9d38-1993638afa60",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-stqzqs",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:39:11.211Z",
+            "updatedAt": "2026-09-30T02:39:11.211Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-stqzqs:dev-e2e-hank-stqzqs"
+          },
+          {
+            "parentId": null,
+            "id": "c1ceb4e7-aa06-4707-9141-6e831feb39b9",
+            "title": "pizza oven 2",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-30T02:35:29.360Z",
+            "updatedAt": "2026-09-30T02:35:29.360Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-alice:dev-grace",
+            "editors": [
+              "dev-alice",
+              "dev-grace"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "ad97b315-9af1-49e5-be65-83b7ecd9d443",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-cyufbo",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:30:08.637Z",
+            "updatedAt": "2026-09-30T02:30:08.637Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-cyufbo:dev-e2e-hank-cyufbo"
+          },
+          {
+            "parentId": null,
+            "id": "1a8bfce4-c3b6-56da-9edf-2717b3fb82a2",
+            "title": "Summarize gateway changes",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-30T02:14:19.166Z",
+            "updatedAt": "2026-09-30T02:14:19.166Z",
+            "icon": "",
+            "description": "",
+            "channel": "general",
+            "editors": [
+              "dev-frank",
+              "dev-alice",
+              "dev-bob",
+              "dev-carol",
+              "dev-connor",
+              "dev-dave",
+              "dev-eve",
+              "dev-grace",
+              "dev-hank",
+              "dev-nora"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "65c56cf2-1e99-5c0e-a703-4cd366beaa06",
+            "title": "Analyze and report root causes",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-30T02:14:17.268Z",
+            "updatedAt": "2026-09-30T02:14:17.268Z",
+            "icon": "",
+            "description": "",
+            "channel": "general",
+            "editors": [
+              "dev-frank",
+              "dev-alice",
+              "dev-bob",
+              "dev-carol",
+              "dev-connor",
+              "dev-dave",
+              "dev-eve",
+              "dev-grace",
+              "dev-hank",
+              "dev-nora"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "94ab8fdd-bf1f-5e10-92b1-f0d23a1c4afe",
+            "title": "Report intermittent failures and causes",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-30T02:14:15.237Z",
+            "updatedAt": "2026-09-30T02:14:15.237Z",
+            "icon": "",
+            "description": "",
+            "channel": "general",
+            "editors": [
+              "dev-frank",
+              "dev-alice",
+              "dev-bob",
+              "dev-carol",
+              "dev-connor",
+              "dev-dave",
+              "dev-eve",
+              "dev-grace",
+              "dev-hank",
+              "dev-nora"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "a64e9cc9-ff0a-5470-a4ad-ddc7a6afdf22",
+            "title": "Report findings to Frank",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-30T02:14:13.472Z",
+            "updatedAt": "2026-09-30T02:14:13.472Z",
+            "icon": "",
+            "description": "",
+            "channel": "general",
+            "editors": [
+              "dev-frank",
+              "dev-alice",
+              "dev-bob",
+              "dev-carol",
+              "dev-connor",
+              "dev-dave",
+              "dev-eve",
+              "dev-grace",
+              "dev-hank",
+              "dev-nora"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "54b89120-0f1e-514f-a0a0-854d851d820e",
+            "title": "pizza oven",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-30T02:14:11.722Z",
+            "updatedAt": "2026-09-30T02:14:11.722Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-alice:dev-grace",
+            "editors": [
+              "dev-alice",
+              "dev-grace"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "c2e5e170-9b73-4a95-b77a-b71e1f8544f0",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-e6xmss",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T02:05:12.955Z",
+            "updatedAt": "2026-09-30T02:05:12.955Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-e6xmss:dev-e2e-hank-e6xmss"
+          },
+          {
+            "parentId": null,
+            "id": "99b7b804-1dd2-408b-98bc-a2d433d4f410",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-kslf7d",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T01:45:32.797Z",
+            "updatedAt": "2026-09-30T01:45:32.797Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-kslf7d:dev-e2e-hank-kslf7d"
+          },
+          {
+            "parentId": null,
+            "id": "179abff3-cd45-4f20-9726-4f41b4854036",
+            "title": "Proposed-edit probe (scratch)",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-30T01:36:47.374Z",
+            "updatedAt": "2026-09-30T01:36:47.374Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "e03c7ef2-3104-419c-ad7d-ad6910a5b3d3",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-bfq95n",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T01:09:27.079Z",
+            "updatedAt": "2026-09-30T01:09:27.079Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-bfq95n:dev-e2e-hank-bfq95n"
+          },
+          {
+            "parentId": null,
+            "id": "3a6e5bd5-feff-46ad-9ced-41c7315b1974",
+            "title": "Auth architecture",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:29:59.941Z",
+            "updatedAt": "2026-09-30T00:40:45.712Z",
+            "icon": "",
+            "description": "Token flow and session boundaries",
+            "editors": [
+              "dev-alice",
+              "dev-frank",
+              "dev-bob",
+              "dev-carol"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "6042d765-f4a1-48be-a2bb-00987e342642",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-5554sj",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-30T00:35:02.846Z",
+            "updatedAt": "2026-09-30T00:35:02.846Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-5554sj:dev-e2e-hank-5554sj"
+          },
+          {
+            "parentId": null,
+            "id": "e175439d-d255-4e0f-95d0-669b8d5a1dfa",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-3ylo4s",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T14:33:59.244Z",
+            "updatedAt": "2026-09-29T14:33:59.244Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-3ylo4s:dev-e2e-hank-3ylo4s"
+          },
+          {
+            "parentId": null,
+            "id": "6baaeaa0-434a-47a6-ba9f-3ac15384a02e",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-uuvrbc",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T14:17:59.677Z",
+            "updatedAt": "2026-09-29T14:17:59.677Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-uuvrbc:dev-e2e-hank-uuvrbc"
+          },
+          {
+            "parentId": null,
+            "id": "90bae7a6-f0a5-4438-b5d3-fb7d12d78e15",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-pmv9g1",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T13:36:05.520Z",
+            "updatedAt": "2026-09-29T13:36:05.520Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-pmv9g1:dev-e2e-hank-pmv9g1"
+          },
+          {
+            "parentId": null,
+            "id": "618e14f9-6f50-4f2d-8cca-bd7c39dbf581",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-4i1e9e",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T12:25:12.733Z",
+            "updatedAt": "2026-09-29T12:25:12.733Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-4i1e9e:dev-e2e-hank-4i1e9e"
+          },
+          {
+            "parentId": null,
+            "id": "0cd3f628-dd6e-475f-a5a5-5c32f4c104c7",
+            "title": "Composer verify deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-29T11:46:05.645Z",
+            "updatedAt": "2026-09-29T11:46:05.645Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "4b7635df-03e6-4192-85eb-13eb6bffc81b",
+            "title": "lifecycle-probe 1790682086350",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-hank",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T11:41:26.406Z",
+            "updatedAt": "2026-09-29T11:41:26.406Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "9d190219-f442-47d5-92f5-f571b9c58f23",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-7o3j6u",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T05:50:33.734Z",
+            "updatedAt": "2026-09-29T05:50:33.734Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-7o3j6u:dev-e2e-hank-7o3j6u"
+          },
+          {
+            "parentId": null,
+            "id": "b7102712-9034-4cf5-9a39-51ccd54bf202",
+            "title": "pizza oven",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-dave",
+            "createdByName": "Dave Williams",
+            "createdAt": "2026-09-29T05:39:30.047Z",
+            "updatedAt": "2026-09-29T05:39:30.047Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-dave:dev-eve",
+            "editors": [
+              "dev-dave",
+              "dev-eve"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "537422d4-b8aa-4a08-b3da-2d38bfa2ad55",
+            "title": "pizza oven",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-dave",
+            "createdByName": "Dave Williams",
+            "createdAt": "2026-09-29T05:30:52.684Z",
+            "updatedAt": "2026-09-29T05:30:52.684Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-dave:dev-eve",
+            "editors": [
+              "dev-dave",
+              "dev-eve"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "910e232e-0a60-4c69-ad41-bee1181fccac",
+            "title": "Composer verify page",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-29T05:18:01.022Z",
+            "updatedAt": "2026-09-29T05:22:54.857Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "0e75d03c-3492-4ea7-a1ba-c304d1a76d17",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-3s75wn",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T05:13:13.378Z",
+            "updatedAt": "2026-09-29T05:13:13.378Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-3s75wn:dev-e2e-hank-3s75wn"
+          },
+          {
+            "parentId": null,
+            "id": "30208ac3-e878-4e72-835e-f43b2d7a1052",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-em2ecx",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T05:06:43.229Z",
+            "updatedAt": "2026-09-29T05:06:43.229Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-em2ecx:dev-e2e-hank-em2ecx"
+          },
+          {
+            "parentId": null,
+            "id": "15239162-2199-471e-8eb8-8612c60b31c4",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-jkfb6n",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T04:59:51.158Z",
+            "updatedAt": "2026-09-29T04:59:51.158Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-jkfb6n:dev-e2e-hank-jkfb6n"
+          },
+          {
+            "parentId": null,
+            "id": "9e0bba4d-0f08-4612-b756-1d12571a53a5",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-yyqq6d",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T04:54:13.707Z",
+            "updatedAt": "2026-09-29T04:54:13.707Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-yyqq6d:dev-e2e-hank-yyqq6d"
+          },
+          {
+            "parentId": null,
+            "id": "3df4d3c1-c6bf-48ca-aee0-2f8a33133397",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-yhurtd",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-29T02:32:40.940Z",
+            "updatedAt": "2026-09-29T02:32:40.940Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-yhurtd:dev-e2e-hank-yhurtd"
+          },
+          {
+            "parentId": null,
+            "id": "dd00fa12-91f9-4b59-b4a6-6a2ca0cadfee",
+            "title": "Untitled whiteboard",
+            "type": "diagram",
+            "status": "draft",
+            "createdBy": "dev-grace",
+            "createdByName": "Grace Wilson",
+            "createdAt": "2026-09-29T01:21:03.782Z",
+            "updatedAt": "2026-09-29T01:21:03.782Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-alice:dev-grace"
+          },
+          {
+            "parentId": null,
+            "id": "420d1b01-9206-4b1b-a2d1-4c6e52fc4742",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-l7efw0",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-28T23:15:00.716Z",
+            "updatedAt": "2026-09-28T23:15:00.716Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-l7efw0:dev-e2e-hank-l7efw0"
+          },
+          {
+            "parentId": null,
+            "id": "98b5d058-03f4-4f2c-99ea-215cd65a30f9",
+            "title": "Migration brief",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-23T23:48:49.458Z",
+            "updatedAt": "2026-09-28T23:05:18.338Z",
+            "icon": "",
+            "description": "Tenant migration plan and release rollback requirements.",
+            "editors": [
+              "dev-alice",
+              "dev-frank",
+              "dev-bob",
+              "dev-carol"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "064b7327-e22a-4071-9228-1a0a61a84def",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-4dvlyg",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-28T22:53:30.231Z",
+            "updatedAt": "2026-09-28T22:53:30.231Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-4dvlyg:dev-e2e-hank-4dvlyg"
+          },
+          {
+            "parentId": null,
+            "id": "19f2ff9a-6c68-4daf-b282-27d3fbba1480",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-3z3t9w",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-28T21:47:15.356Z",
+            "updatedAt": "2026-09-28T21:47:15.356Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-3z3t9w:dev-e2e-hank-3z3t9w"
+          },
+          {
+            "parentId": null,
+            "id": "75b27c15-7756-4407-a736-1cb19689bf4e",
+            "title": "Untitled",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-oqccol",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-28T21:46:05.766Z",
+            "updatedAt": "2026-09-28T21:46:05.766Z",
+            "icon": "📄",
+            "description": "",
+            "channel": "chat:dm:dev-e2e-carol-oqccol:dev-e2e-hank-oqccol"
+          },
+          {
+            "parentId": null,
+            "id": "f4ca0c8a-b245-4486-9ca6-b9d40948c60c",
+            "title": "audit-l38-count-1790355450312",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T16:57:30.358Z",
+            "updatedAt": "2026-09-25T16:57:41.159Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "4b2af00c-627b-419f-9b25-2ea21bc776f6",
+            "title": "audit-l38-count-1790355413369",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T16:56:53.413Z",
+            "updatedAt": "2026-09-25T16:56:53.767Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "c0f4d38d-29b1-4d8f-961d-5bdb11a049e0",
+            "title": "audit-l38-count-1790355393690",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T16:56:33.736Z",
+            "updatedAt": "2026-09-25T16:56:45.556Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "3e3900cc-3e97-4d6a-b4ba-1a0ef0d15d7d",
+            "title": "audit-l38-provisional-1790354323886",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T16:38:43.969Z",
+            "updatedAt": "2026-09-25T16:38:44.060Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "cbd4fa64-7a68-4457-9436-e34365714316",
+            "title": "audit-l38-merge",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T16:37:25.110Z",
+            "updatedAt": "2026-09-25T16:37:25.141Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-25-sprint-review",
+            "title": "Sprint review",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T13:00:00.000Z",
+            "updatedAt": "2026-09-25T13:31:00.000Z",
+            "icon": "",
+            "description": "Sprint review presentation",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-25-release-plan",
+            "title": "Release plan",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T13:00:00.000Z",
+            "updatedAt": "2026-09-25T13:08:00.000Z",
+            "icon": "📄",
+            "description": "Project documents",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "c21ab1e9-76d0-4cef-996a-1ac31bbb16e9",
+            "title": "Room notes 0w4wp1",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-0w4wp1",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-25T10:15:54.066Z",
+            "updatedAt": "2026-09-25T10:15:54.066Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "fd07c647-ece8-4355-9f04-051434b93a2b",
+            "title": "Probe notes 0d6o2b",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-0d6o2b",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-25T10:13:37.363Z",
+            "updatedAt": "2026-09-25T10:13:37.363Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "74a0770c-f1f8-4795-8e1d-86ff1fa9e497",
+            "title": "Probe notes 028035",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-028035",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-25T10:13:27.447Z",
+            "updatedAt": "2026-09-25T10:13:27.447Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "b5666e8b-1954-42ce-87b9-43bc48cf2ef4",
+            "title": "Room notes 0v2r1y",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-e2e-hank-0v2r1y",
+            "createdByName": "Hank Anderson",
+            "createdAt": "2026-09-25T10:10:53.262Z",
+            "updatedAt": "2026-09-25T10:10:53.262Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "ad3a82c2-4594-4f0d-aa5c-becebe22cb9b",
+            "title": "Auth architecture (lane C ring loop)",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T07:35:59.272Z",
+            "updatedAt": "2026-09-25T08:09:37.025Z",
+            "icon": "",
+            "description": "Token flow and session boundaries",
+            "editors": [
+              "dev-alice",
+              "dev-frank",
+              "dev-bob",
+              "dev-carol"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "9ed5ac28-7633-49aa-83db-5d49e1ce36aa",
+            "title": "audit-chat-default-1",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T05:43:19.916Z",
+            "updatedAt": "2026-09-25T05:43:19.916Z",
+            "icon": "",
+            "description": "audit"
+          },
+          {
+            "parentId": null,
+            "id": "b5c9b759-c0ad-4c4f-bb85-97d8ea160472",
+            "title": "audit-file-menu renamed — audit-file-menu template",
+            "type": "audit-file-menu template",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T02:53:53.082Z",
+            "updatedAt": "2026-09-25T02:53:53.082Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "89060433-76a5-47f8-82bf-3d0f8d9094f5",
+            "title": "audit-file-menu renamed — Presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T02:47:43.787Z",
+            "updatedAt": "2026-09-25T02:48:17.678Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "0395a2f9-db5f-4a37-98dc-109e9b2adf34",
+            "title": "audit-file-menu renamed — Summary",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T02:43:00.342Z",
+            "updatedAt": "2026-09-25T02:43:00.342Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "f4eb65a1-0d78-43a2-8ea6-909d2ccab578",
+            "title": "audit-file-menu renamed (copy)",
+            "type": "Meeting Notes",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T02:41:39.639Z",
+            "updatedAt": "2026-09-25T02:41:39.639Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "cffb0961-0c13-4678-b981-808a47f52a00",
+            "title": "audit-file-menu renamed",
+            "type": "Meeting Notes",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T02:23:12.400Z",
+            "updatedAt": "2026-09-25T02:40:50.790Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "0a9b178c-4d05-4044-a3b3-33ba254202dd",
+            "title": "audit-copytrash-mugck3us (copy)",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T02:33:52.694Z",
+            "updatedAt": "2026-09-25T02:33:52.694Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "f67944cf-90c2-4848-a000-0c65b01d02fd",
+            "title": "audit-copytrash-mugck3us",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T02:33:52.599Z",
+            "updatedAt": "2026-09-25T02:33:52.599Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "42175c7a-f570-422a-b2a0-ed245482e7df",
+            "title": "audit-copytrash-mugbz5ik",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T02:17:34.999Z",
+            "updatedAt": "2026-09-25T02:17:34.999Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "78cca30a-f902-4c6d-b726-2c20c146be86",
+            "title": "audit-replydock-1790299610620",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T01:26:50.854Z",
+            "updatedAt": "2026-09-25T01:26:50.854Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "2a1fc43e-29ad-4350-bdcc-5024ad8b468b",
+            "title": "audit-l2-upload",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T01:15:57.623Z",
+            "updatedAt": "2026-09-25T01:15:57.623Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-24-sprint-review",
+            "title": "Sprint review",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T13:00:00.000Z",
+            "updatedAt": "2026-09-25T00:57:14.311Z",
+            "icon": "",
+            "description": "Previous release review: progress, risks, and next steps.",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "f76d979e-4512-43bf-a2f5-5db2820c2d47",
+            "title": "Launch checklist",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-23T23:48:49.430Z",
+            "updatedAt": "2026-09-25T00:57:14.297Z",
+            "icon": "",
+            "description": "Release checks for testing, rollout, and support readiness."
+          },
+          {
+            "parentId": null,
+            "id": "a6bdfab2-eb64-4bd0-89f0-9bdea11f4c8c",
+            "title": "Sprint notes",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-23T23:48:49.381Z",
+            "updatedAt": "2026-09-25T00:57:14.283Z",
+            "icon": "",
+            "description": "What shipped this sprint, remaining work, and release blockers."
+          },
+          {
+            "parentId": null,
+            "id": "02e18866-7f9c-43de-b38a-e10cb841366c",
+            "title": "Planning sync transcript",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:29:59.910Z",
+            "updatedAt": "2026-09-25T00:57:14.271Z",
+            "icon": "",
+            "description": "Release scope agreed; export performance needs a follow-up."
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-24-release-plan",
+            "title": "Release plan",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T13:00:00.000Z",
+            "updatedAt": "2026-09-25T00:57:14.256Z",
+            "icon": "📄",
+            "description": "Launch milestones, outstanding risks, and accountable owners.",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "6e0bcd0a-3866-4693-9abc-3b544583f773",
+            "title": "Create a 6-slide sprint review from these documents",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-25T00:46:10.047Z",
+            "updatedAt": "2026-09-25T00:47:46.511Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "8cbd4a66-8e90-406d-b720-8ef29983cd06",
+            "title": "audit-l3-gamma",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T00:44:35.139Z",
+            "updatedAt": "2026-09-25T00:44:35.139Z",
+            "icon": "",
+            "description": "L3 multi-source deck audit source"
+          },
+          {
+            "parentId": null,
+            "id": "5ef61246-e1e4-4850-a265-75643f797a4a",
+            "title": "audit-l3-beta",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T00:44:35.111Z",
+            "updatedAt": "2026-09-25T00:44:35.111Z",
+            "icon": "",
+            "description": "L3 multi-source deck audit source"
+          },
+          {
+            "parentId": null,
+            "id": "92a9d24a-952d-493f-8de4-d32adbbd64d5",
+            "title": "audit-l3-alpha",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-25T00:44:35.079Z",
+            "updatedAt": "2026-09-25T00:44:35.079Z",
+            "icon": "",
+            "description": "L3 multi-source deck audit source"
+          },
+          {
+            "parentId": null,
+            "id": "eff763d0-4351-40e7-acec-2fa3e1ca9867",
+            "title": "audit-l35-rev-05",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.206Z",
+            "updatedAt": "2026-09-25T00:20:04.131Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "cfc663c9-bbc6-4407-b6f7-d5df289d8648",
+            "title": "audit-l35-rev-07",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.209Z",
+            "updatedAt": "2026-09-25T00:20:03.731Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "8c320ed7-cd32-410e-93b8-774dc97d35b5",
+            "title": "audit-l35-rev-03",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.209Z",
+            "updatedAt": "2026-09-25T00:19:58.031Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "d57bb740-bf36-494b-b441-345bd1f28534",
+            "title": "audit-l35-rev-09",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.221Z",
+            "updatedAt": "2026-09-25T00:19:55.256Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "70dc80c2-5fe7-44e9-b694-8df1fa613ce7",
+            "title": "audit-l35-rev-10",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:32.546Z",
+            "updatedAt": "2026-09-25T00:19:45.267Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "04f2b962-156a-4818-94a6-c73563f1d596",
+            "title": "audit-l35-rev-04",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:22.255Z",
+            "updatedAt": "2026-09-25T00:19:42.496Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "539b4b54-d1e8-4f51-a963-836f3dc47ccd",
+            "title": "audit-l35-rev-02",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.214Z",
+            "updatedAt": "2026-09-25T00:19:38.274Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "ee819201-88db-4b17-aaac-78546738dbd6",
+            "title": "audit-l35-rev-08",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:02:28.223Z",
+            "updatedAt": "2026-09-25T00:19:38.270Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "cfc76036-b0b2-475a-872b-0dc28b938ad4",
+            "title": "audit-l35-rev-06",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:27.762Z",
+            "updatedAt": "2026-09-25T00:19:36.967Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "7dabc1c0-207c-403e-9d66-c32dda6b5dd7",
+            "title": "audit-l37-carol-host",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-carol",
+            "createdByName": "Carol Local",
+            "createdAt": "2026-09-25T00:16:06.862Z",
+            "updatedAt": "2026-09-25T00:16:06.862Z",
+            "icon": "",
+            "description": "Loop 37 audit item"
+          },
+          {
+            "parentId": null,
+            "id": "c84326c8-f471-4659-b79d-ce14fbf93cec",
+            "title": "audit-l37-host",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-25T00:16:06.659Z",
+            "updatedAt": "2026-09-25T00:16:06.659Z",
+            "icon": "",
+            "description": "Loop 37 audit item"
+          },
+          {
+            "parentId": null,
+            "id": "d7102003-a0db-4f9b-a510-ae34392159a1",
+            "title": "audit-l37-dep",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-25T00:16:06.566Z",
+            "updatedAt": "2026-09-25T00:16:06.566Z",
+            "icon": "",
+            "description": "Loop 37 audit item"
+          },
+          {
+            "parentId": null,
+            "id": "8fca28cd-2a2d-4a26-8522-9651fb905597",
+            "title": "audit-l36-rev-b",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T23:14:28.953Z",
+            "updatedAt": "2026-09-24T23:14:38.513Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "2daf3fc3-4f79-4d08-ba24-71fe45bce409",
+            "title": "audit-l36-keep-b",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T23:14:27.982Z",
+            "updatedAt": "2026-09-24T23:14:28.149Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "0e1ffff6-6a96-4039-8a09-5daee59ab6c0",
+            "title": "audit-l36-breaker",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T22:26:11.570Z",
+            "updatedAt": "2026-09-24T23:09:27.073Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "bb9ba7c2-f897-4ff5-8ab6-90810000fd94",
+            "title": "audit-l36-rev",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T22:17:41.578Z",
+            "updatedAt": "2026-09-24T22:17:53.198Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "f8d70b4d-1566-4990-a343-7d8fb3e9aa61",
+            "title": "audit-l36-keep",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T22:17:36.339Z",
+            "updatedAt": "2026-09-24T22:17:36.377Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "a56d987c-3178-4a8a-9ebd-0fb99eb593d3",
+            "title": "audit-l35-keep-b",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T12:05:36.726Z",
+            "updatedAt": "2026-09-24T12:05:36.888Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "1dafe4a0-2f33-41ab-ae20-40bf64a978b4",
+            "title": "audit-l35-keep",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T11:41:55.966Z",
+            "updatedAt": "2026-09-24T11:41:56.704Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "59e0b3bd-368c-48b4-9f14-2e1a900f5dd2",
+            "title": "audit-l35-rev-01",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:06:16.596Z",
+            "updatedAt": "2026-09-24T11:26:27.610Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "35dfe2cb-ab54-4ef1-a033-dd1d2402e303",
+            "title": "audit-l35-rev-13",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:50.735Z",
+            "updatedAt": "2026-09-24T11:22:43.582Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "fe6c5dbb-324d-4bc8-9486-67a83491092f",
+            "title": "audit-l35-rev-12",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:50.090Z",
+            "updatedAt": "2026-09-24T11:22:33.290Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "be0a9878-6a91-46dc-b062-4dcb0367d24e",
+            "title": "audit-l35-rev-20",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:50.765Z",
+            "updatedAt": "2026-09-24T11:22:28.483Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "3f73454c-b63a-4d29-805c-568ce7088daa",
+            "title": "audit-l35-rev-17",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:19.136Z",
+            "updatedAt": "2026-09-24T11:22:17.281Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "d87ae497-ae48-4989-bdc4-0f73828f03dd",
+            "title": "audit-l35-rev-14",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:14.655Z",
+            "updatedAt": "2026-09-24T11:19:48.958Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "acae43d5-fa82-4c20-8217-0fc8de4f29d3",
+            "title": "audit-l35-rev-16",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:18.598Z",
+            "updatedAt": "2026-09-24T11:18:45.207Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "2447258a-4c79-4c61-8a1a-58b1289fd425",
+            "title": "audit-l35-rev-11",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:04:35.547Z",
+            "updatedAt": "2026-09-24T11:11:10.150Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "dc699489-ce15-4366-ad85-e04c98fe5c64",
+            "title": "audit-l35-rev-19",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:38.306Z",
+            "updatedAt": "2026-09-24T11:11:08.646Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "55fc7758-a9f1-4dbe-82a7-b922cffb1567",
+            "title": "audit-l35-rev-15",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:17.770Z",
+            "updatedAt": "2026-09-24T11:11:03.739Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "972a091a-f9cc-4486-af47-a124e8b5d7e6",
+            "title": "audit-l35-rev-18",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:05:37.489Z",
+            "updatedAt": "2026-09-24T11:08:20.541Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "9389c254-a77e-4dff-b794-4c5a65feebf4",
+            "title": "audit-l35-rev-01",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:03:57.484Z",
+            "updatedAt": "2026-09-24T10:04:02.215Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "a8c6f2d4-6453-4acc-b895-6eee27500b80",
+            "title": "audit-l35-rev-01",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T10:03:35.659Z",
+            "updatedAt": "2026-09-24T10:03:40.089Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "42e04e48-b9b1-4c3c-99e4-48ccd6810ea9",
+            "title": "audit-l34-2pod-b",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T09:32:14.907Z",
+            "updatedAt": "2026-09-24T09:32:14.929Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "8345a9a1-8a09-4cb1-8738-42aa112cca0d",
+            "title": "audit-l34-2pod-a",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T09:31:28.641Z",
+            "updatedAt": "2026-09-24T09:31:28.675Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "2a43cdea-9620-4d2e-96c5-0bb7b85c548f",
+            "title": "audit-l34-runless-f",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T09:21:05.164Z",
+            "updatedAt": "2026-09-24T09:28:13.118Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "fc326663-15ea-4fd6-a0ca-8502908b2a41",
+            "title": "audit-l34-runless-b",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T09:04:52.857Z",
+            "updatedAt": "2026-09-24T09:04:53.100Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "bf62f143-b268-4084-a2cf-b79408b690b0",
+            "title": "audit-l34-runless",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T09:03:13.909Z",
+            "updatedAt": "2026-09-24T09:03:13.909Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "01a64b3e-04de-4142-a5c2-bd137f11c040",
+            "title": "audit-l33-brief",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T08:43:01.798Z",
+            "updatedAt": "2026-09-24T08:43:01.819Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "d3d53069-9b99-44d7-b19f-527fd8ee191b",
+            "title": "audit-l33-recording",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T08:42:51.363Z",
+            "updatedAt": "2026-09-24T08:42:51.379Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "65849c60-519b-4fff-8376-0d02678e1ea5",
+            "title": "audit-l33-doc",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T08:42:45.714Z",
+            "updatedAt": "2026-09-24T08:42:45.746Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "dd711ebd-ccdc-49db-865b-46ee76c82f32",
+            "title": "audit-l34-run-isolation",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T07:59:50.316Z",
+            "updatedAt": "2026-09-24T07:59:50.316Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "00df6154-ebea-4914-b0a8-95a72fb3bd7a",
+            "title": "audit-l33-offline-sync-brief",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T07:59:46.743Z",
+            "updatedAt": "2026-09-24T07:59:46.743Z",
+            "icon": "📄",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-nfr4-1790136724",
+            "title": "audit-deck-2355",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T04:12:04.831Z",
+            "updatedAt": "2026-09-24T07:27:11.767Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "ad1aae5d-e971-4b40-9514-53545513a30d",
+            "title": "audit-l33-share-1790233856",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T07:11:03.818Z",
+            "updatedAt": "2026-09-24T07:11:04.743Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "7fbd181e-d22f-4ad7-90e2-368ffb3f3dc1",
+            "title": "audit-l33-comment-agent",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T06:57:11.879Z",
+            "updatedAt": "2026-09-24T06:57:11.879Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "371bf52e-9bdd-4876-a519-c45977836638",
+            "title": "audit-loop31-ppt",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T05:59:29.366Z",
+            "updatedAt": "2026-09-24T06:25:46.110Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "8946338f-6a22-491c-8831-1b8f3c46a9f2",
+            "title": "audit-loop31-ppt",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T05:59:29.021Z",
+            "updatedAt": "2026-09-24T05:59:29.069Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "audit-l31-legacy-1790226000",
+            "title": "audit-l31-legacy",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T05:06:20.845Z",
+            "updatedAt": "2026-09-24T05:16:36.307Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "1ebe1c8a-ba6e-4b6d-9c8f-0b1a40486dab",
+            "title": "audit-loop30-risks",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T04:02:05.835Z",
+            "updatedAt": "2026-09-24T04:16:24.175Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "audit-29c-1790220807-private",
+            "title": "audit 29c frank only",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T03:43:03.400Z",
+            "updatedAt": "2026-09-24T03:43:03.400Z",
+            "icon": "📄",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-29c-1790220807-doc",
+            "title": "audit 29c shared",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T03:43:03.400Z",
+            "updatedAt": "2026-09-24T03:43:03.400Z",
+            "icon": "📄",
+            "description": "",
+            "editors": [
+              "dev-grace"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "audit-29c-1790220807-new",
+            "title": "audit 29c new page",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T03:43:03.400Z",
+            "updatedAt": "2026-09-24T03:43:03.400Z",
+            "icon": "📄",
+            "description": "",
+            "editors": [
+              "dev-grace"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "5a79d13a-5858-47a5-8d39-971a1238220d",
+            "title": "audit-p29-1790219551",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T03:12:38.554Z",
+            "updatedAt": "2026-09-24T03:42:10.512Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-171-1790219578387",
+            "title": "audit-171 review gate",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-24T03:12:58.387Z",
+            "updatedAt": "2026-09-24T03:12:58.387Z",
+            "icon": "",
+            "description": "",
+            "editors": [
+              "dev-grace"
+            ]
+          },
+          {
+            "parentId": null,
+            "id": "bfb242d0-88b0-44e9-a1a3-51c584c2c450",
+            "title": "audit-p28b-1790215331",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T02:02:20.299Z",
+            "updatedAt": "2026-09-24T02:44:31.958Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "57cab3d8-3420-4c46-9026-83b38001b0f2",
+            "title": "audit-wsjb-comment-agent",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-24T02:24:23.156Z",
+            "updatedAt": "2026-09-24T02:24:23.156Z",
+            "icon": "",
+            "description": "WS-J lane B audit page"
+          },
+          {
+            "parentId": null,
+            "id": "d293c8b2-25fc-4776-89cc-28c02476e2c8",
+            "title": "audit-wsj-anchors",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "connor Local",
+            "createdAt": "2026-09-24T02:12:37.174Z",
+            "updatedAt": "2026-09-24T02:12:37.174Z",
+            "icon": "",
+            "description": "WS-J anchor audit"
+          },
+          {
+            "parentId": null,
+            "id": "9c0897c9-3b2d-4890-882f-ab7358cf600b",
+            "title": "audit-p28-1790215157",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T01:59:26.166Z",
+            "updatedAt": "2026-09-24T02:01:50.124Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "0a03dfe7-20eb-47f6-8aba-864d2bee5ce7",
+            "title": "audit-nfr163-l28",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T01:53:47.063Z",
+            "updatedAt": "2026-09-24T02:01:15.015Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "069124aa-a111-4288-a453-82504489bccc",
+            "title": "audit-nfr161-alice-1790213107",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-alice",
+            "createdByName": "Alice Chen",
+            "createdAt": "2026-09-24T01:25:15.202Z",
+            "updatedAt": "2026-09-24T01:27:07.533Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "cf60c9c4-4d73-40ae-8f47-299d33d6fa62",
+            "title": "audit-nfr161-1790213032",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T01:24:00.724Z",
+            "updatedAt": "2026-09-24T01:24:36.671Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "60cf215e-12fe-4034-9700-53b1dae0eadf",
+            "title": "audit-nfr150-1790211519135",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "dev-connor@local.dev",
+            "createdAt": "2026-09-24T00:58:39.212Z",
+            "updatedAt": "2026-09-24T00:58:39.212Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "d3d31b6b-a0b4-4a9f-bc90-c0245f39425e",
+            "title": "audit-nfr154-1790209555715",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "dev-connor@local.dev",
+            "createdAt": "2026-09-24T00:25:55.793Z",
+            "updatedAt": "2026-09-24T00:25:55.793Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "0d5e4ef0-5262-4fbb-9c9c-3a1f9bf00376",
+            "title": "audit-l26-scope",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T00:02:27.606Z",
+            "updatedAt": "2026-09-24T00:24:27.418Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "dd852d0f-b4a4-4072-bdf6-33b7cae0fb71",
+            "title": "audit-l26-legacy",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-24T00:11:52.471Z",
+            "updatedAt": "2026-09-24T00:21:10.022Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "71301c4a-f85a-415c-bc6a-b914330f1309",
+            "title": "audit-nfr149-1790208999772",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "dev-connor@local.dev",
+            "createdAt": "2026-09-24T00:16:39.855Z",
+            "updatedAt": "2026-09-24T00:16:39.855Z",
+            "icon": "",
+            "description": "",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "5d2e8e57-9a26-482f-8241-b89e811df7b2",
+            "title": "audit-l25-race",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-23T23:03:33.963Z",
+            "updatedAt": "2026-09-23T23:18:43.991Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "48e3ac6e-d1b2-4607-aeea-0b8fc003a9d5",
+            "title": "audit-l25-planning-call",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "dev-frank@local.dev",
+            "createdAt": "2026-09-23T23:02:25.341Z",
+            "updatedAt": "2026-09-23T23:02:25.360Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "d6132d67-747a-4be4-a3b2-f0013b1af505",
+            "title": "audit-l25-release-plan",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "dev-frank@local.dev",
+            "createdAt": "2026-09-23T23:01:40.994Z",
+            "updatedAt": "2026-09-23T23:02:15.046Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "72a800aa-6e85-4383-b416-5ab382b512f9",
+            "title": "audit-l25-release-plan",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-user-r9j6nm",
+            "createdByName": "dev-user-r9j6nm@local.dev",
+            "createdAt": "2026-09-23T23:01:01.733Z",
+            "updatedAt": "2026-09-23T23:01:01.733Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-deck-1790063881",
+            "title": "audit-deck-check",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T07:58:01.535Z",
+            "updatedAt": "2026-09-23T22:28:24.021Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "7d3d1c0d-f72b-4914-9f24-33b6013efa7e",
+            "title": "Q2 Sprint Planning - Meeting Summary — deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T19:56:40.726Z",
+            "updatedAt": "2026-09-23T19:56:40.764Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "e0f58d93-f998-4d29-96b4-f32e6cfcbe99",
+            "title": "Dashboard parity audit",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.596Z",
+            "updatedAt": "2026-09-23T18:30:00.629Z",
+            "icon": "",
+            "description": "Old versus new, panel by panel"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "f5e5654e-2627-4fe7-8a4e-243d8a323fb6",
+            "title": "Instrument the gateway with OpenTelemetry",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.547Z",
+            "updatedAt": "2026-09-23T18:30:00.589Z",
+            "icon": "",
+            "description": "SDK, context propagation"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "b4402371-243a-4a7d-834d-590954adf366",
+            "title": "ADR: tail-sampling policy",
+            "type": "decision",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.511Z",
+            "updatedAt": "2026-09-23T18:30:00.541Z",
+            "icon": "⚖️",
+            "description": "What we keep, and why"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "9b737f01-bb17-4966-9daf-065be366ef9a",
+            "title": "Collector fleet rollout",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.475Z",
+            "updatedAt": "2026-09-23T18:30:00.505Z",
+            "icon": "",
+            "description": "One collector per node"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "8f07af36-6daa-40a1-a8a1-9cbd334ca6e3",
+            "title": "Cost-aware retention",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.443Z",
+            "updatedAt": "2026-09-23T18:30:00.469Z",
+            "icon": "",
+            "description": "Retention by value, not by age"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "ae299442-353e-4324-b405-ce5bb5d2e729",
+            "title": "Tune tail sampling",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.398Z",
+            "updatedAt": "2026-09-23T18:30:00.436Z",
+            "icon": "",
+            "description": "Keep errors and slow traces"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "3d639876-11b7-4aad-b1af-775c5a240e41",
+            "title": "Span-metrics connector",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.362Z",
+            "updatedAt": "2026-09-23T18:30:00.390Z",
+            "icon": "",
+            "description": "RED metrics from traces"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "04105512-23e2-4e6c-8a21-d6ac73403e0c",
+            "title": "Fix dropped span exports",
+            "type": "bug",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.329Z",
+            "updatedAt": "2026-09-23T18:30:00.355Z",
+            "icon": "",
+            "description": "Exporter queue overflows under load"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "c53b58c3-c027-4430-8207-729003b9ecbd",
+            "title": "Configure retention policies",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.286Z",
+            "updatedAt": "2026-09-23T18:30:00.322Z",
+            "icon": "",
+            "description": "Hot, warm and archive tiers"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "300f80a1-31a6-48c2-b545-77c2c519d4d7",
+            "title": "Set SLO alert thresholds",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.217Z",
+            "updatedAt": "2026-09-23T18:30:00.243Z",
+            "icon": "",
+            "description": "Burn-rate alerts per service"
+          },
+          {
+            "parentId": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "id": "25c9b3fa-0b6b-469c-87bb-6a1cb99a5579",
+            "title": "Decommission legacy StatsD bridge",
+            "type": "story",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:30:00.187Z",
+            "updatedAt": "2026-09-23T18:30:00.212Z",
+            "icon": "",
+            "description": "Service-by-service migration"
+          },
+          {
+            "parentId": null,
+            "id": "21f738b0-92ae-4d2c-83ef-0e77ce29ff0e",
+            "title": "Observability Platform",
+            "type": "initiative",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Local",
+            "createdAt": "2026-09-23T18:29:59.965Z",
+            "updatedAt": "2026-09-23T18:29:59.965Z",
+            "icon": "",
+            "description": "Metrics, traces and alerts on OpenTelemetry"
+          },
+          {
+            "parentId": null,
+            "id": "f784dc26-6cff-4497-ae4e-7b2583f8157d",
+            "title": "audit-ws-e-work-item",
+            "type": "Document",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T18:09:09.082Z",
+            "updatedAt": "2026-09-23T18:09:09.082Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "7fce1fd0-ccff-493d-99e3-53768dad76a0",
+            "title": "audit-po-1790176511",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-23T15:16:05.964Z",
+            "updatedAt": "2026-09-23T15:19:03.178Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "beeca980-0155-4fdf-99ec-618dbf26c337",
+            "title": "audit-e2e-1790150600",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-23T08:08:28.256Z",
+            "updatedAt": "2026-09-23T14:19:41.157Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-23-sprint-review",
+            "title": "Sprint review",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T13:00:00.000Z",
+            "updatedAt": "2026-09-23T13:31:00.000Z",
+            "icon": "",
+            "description": "Sprint review presentation",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-23-release-plan",
+            "title": "Release plan",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T13:00:00.000Z",
+            "updatedAt": "2026-09-23T13:08:00.000Z",
+            "icon": "📄",
+            "description": "Project documents",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "62cab04e-7de8-494c-8700-2eca72555ed1",
+            "title": "nfr80 probe 2026-09-23T10:12:16.121Z",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "nfr80-owner",
+            "createdByName": "nfr80-owner@local.dev",
+            "createdAt": "2026-09-23T10:12:16.193Z",
+            "updatedAt": "2026-09-23T10:12:16.193Z",
+            "icon": "📄",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-nfr61-1790147230",
+            "title": "NFR 61 audit deck r1",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T07:07:10.263Z",
+            "updatedAt": "2026-09-23T07:07:10.762Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-nfr36-1790143756",
+            "title": "NFR 36 audit deck r1",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T06:09:16.561Z",
+            "updatedAt": "2026-09-23T06:09:51.450Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "6cdfcbaf-95f6-4205-933a-b0a98f497ea1",
+            "title": "audit-deck-2355",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T23:53:21.043Z",
+            "updatedAt": "2026-09-23T04:26:15.015Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "120bc350-b09c-4cd8-b9b8-785ca6296c28",
+            "title": "audit-ws1-diagram",
+            "type": "Diagram",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T02:51:04.362Z",
+            "updatedAt": "2026-09-23T02:51:04.362Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "c6faf344-e911-4de2-aaaa-a1cd3088de07",
+            "title": "audit-legacy-seedcheck-1790131831161",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T02:50:32.743Z",
+            "updatedAt": "2026-09-23T02:50:32.743Z",
+            "icon": "📄",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "f7794566-7cc9-4b1a-ac83-8bffd3143087",
+            "title": "audit-legacy-sectioned-1790131831161",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T02:50:31.225Z",
+            "updatedAt": "2026-09-23T02:50:31.225Z",
+            "icon": "📄",
+            "description": "audit: sectioned deprecation check"
+          },
+          {
+            "parentId": null,
+            "id": "598b54ca-6aeb-452c-853a-d0eb0bc813b9",
+            "title": "audit-deck-2115",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T01:17:03.331Z",
+            "updatedAt": "2026-09-23T02:34:17.149Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "audit-nfr-race-1790128431",
+            "title": "audit NFR race",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T01:53:51.815Z",
+            "updatedAt": "2026-09-23T02:25:57.103Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "827fc952-670f-427a-b601-337cdc00cd48",
+            "title": "audit-as-carry",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-23T00:22:17.147Z",
+            "updatedAt": "2026-09-23T00:22:17.147Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-22-sprint-review",
+            "title": "Sprint review",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T13:00:00.000Z",
+            "updatedAt": "2026-09-22T13:31:00.000Z",
+            "icon": "",
+            "description": "Sprint review presentation",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-22-release-plan",
+            "title": "Release plan",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T13:00:00.000Z",
+            "updatedAt": "2026-09-22T13:08:00.000Z",
+            "icon": "📄",
+            "description": "Project documents",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "244e561b-285a-4bff-8fba-b2c1230620ed",
+            "title": "audit-skill-070534",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T11:05:45.889Z",
+            "updatedAt": "2026-09-22T11:06:24.422Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "6a059926-ffe8-420e-b359-cf2da56ea237",
+            "title": "Frank Davis · Sep 22, 08",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T10:58:58.950Z",
+            "updatedAt": "2026-09-22T10:58:58.950Z",
+            "icon": "",
+            "description": "",
+            "channel": "chat:dm:dev-connor:dev-frank"
+          },
+          {
+            "parentId": null,
+            "id": "9499755f-a914-44a8-94ae-0438c73218cd",
+            "title": "Audit Renderers",
+            "type": "Audit Renderers",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T09:00:56.436Z",
+            "updatedAt": "2026-09-22T09:00:56.436Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "96038664-eb4f-43a5-b4cd-9469996f2b33",
+            "title": "audit-renderers",
+            "type": "Meeting Notes",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T08:58:38.184Z",
+            "updatedAt": "2026-09-22T08:58:38.184Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "fc5006ee-2061-4afa-a072-06f5a2490570",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T06:24:38.219Z",
+            "updatedAt": "2026-09-22T06:24:38.219Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "a3d00891-1076-4e07-a31a-802dce825645",
+            "title": "Fixture agenda — create a meeting with the platform team and create a ppt based on that meeting a",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T06:24:36.529Z",
+            "updatedAt": "2026-09-22T06:24:36.529Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "b482d298-2e15-480d-9716-626c4bb1677a",
+            "title": "Create PPT from meeting and board",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T06:16:21.054Z",
+            "updatedAt": "2026-09-22T06:16:21.054Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "bd71a915-9a6c-4edb-a72a-9d72cc33371f",
+            "title": "Build presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T06:07:27.667Z",
+            "updatedAt": "2026-09-22T06:07:27.667Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "47acbce5-570e-44b6-bf51-773dda34a8da",
+            "title": "Fixture agenda — create a meeting with the platform team and create a ppt based on that meeting a",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T06:07:26.243Z",
+            "updatedAt": "2026-09-22T06:07:26.243Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "dff5caed-e7b2-4f17-8987-37a38b130bd0",
+            "title": "Fixture agenda — create a meeting with the platform team and create a ppt based on that meeting a",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T05:56:59.089Z",
+            "updatedAt": "2026-09-22T05:57:00.483Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "9c47c93d-73c3-42d9-965b-383999bee09e",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T05:46:10.801Z",
+            "updatedAt": "2026-09-22T05:46:10.801Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "30dec435-1c56-472f-9a1a-144f47d54ffc",
+            "title": "Fixture agenda — create a meeting with the platform team and create a ppt based on that meeting a",
+            "type": "page",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T05:34:34.867Z",
+            "updatedAt": "2026-09-22T05:34:34.867Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-21-sprint-review",
+            "title": "Sprint review",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-21T13:00:00.000Z",
+            "updatedAt": "2026-09-22T05:06:50.924Z",
+            "icon": "",
+            "description": "Sprint review presentation",
+            "channel": "general"
+          },
+          {
+            "parentId": null,
+            "id": "deck-durability-check",
+            "title": "Durability check",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-user",
+            "createdByName": null,
+            "createdAt": "2026-09-22T05:04:41.653Z",
+            "updatedAt": "2026-09-22T05:04:41.653Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "0f405352-ccba-4952-b906-c744fdf0f8a7",
+            "title": "Create PowerPoint presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:59:20.954Z",
+            "updatedAt": "2026-09-22T04:59:20.954Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "f57b1eb8-25ca-481e-a54c-1ed56f0eac3a",
+            "title": "Build release risks presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:58:53.627Z",
+            "updatedAt": "2026-09-22T04:58:53.627Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "b7380c6e-f164-4cfd-826e-6c81c9dd8258",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:46:35.660Z",
+            "updatedAt": "2026-09-22T04:46:35.660Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "71cd5430-c32e-45d6-b578-e464f7345def",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:36:48.061Z",
+            "updatedAt": "2026-09-22T04:36:48.061Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "7855644e-ff12-4da7-87e5-a700931603a6",
+            "title": "Create PowerPoint presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:24:35.470Z",
+            "updatedAt": "2026-09-22T04:24:35.470Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "041beb79-0073-4fa6-9489-86db087f0087",
+            "title": "Build presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:24:05.480Z",
+            "updatedAt": "2026-09-22T04:24:05.480Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "3efa1629-12e4-4330-8260-c957cd83f65d",
+            "title": "Build presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:08:20.500Z",
+            "updatedAt": "2026-09-22T04:08:20.500Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "16941c39-6691-458d-baf7-0e75ed0e1c13",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T04:05:47.158Z",
+            "updatedAt": "2026-09-22T04:05:47.158Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "474964b5-298a-4cd1-b0f4-1c54e53312d5",
+            "title": "Build presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T03:58:37.676Z",
+            "updatedAt": "2026-09-22T03:58:37.676Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "db367b69-5250-4bf8-a2ea-1646cb807830",
+            "title": "Create PowerPoint presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T03:39:05.354Z",
+            "updatedAt": "2026-09-22T03:39:05.354Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "bd538ad5-0b46-4930-b581-57ea6f0195e4",
+            "title": "Release readiness readout",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-22T03:35:44.856Z",
+            "updatedAt": "2026-09-22T03:35:44.888Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "33ca69e1-5b72-49aa-b277-bc4fc59077c1",
+            "title": "Create PowerPoint presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T03:32:35.899Z",
+            "updatedAt": "2026-09-22T03:32:35.899Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "38f22928-928b-4d65-8f61-40e8e996903c",
+            "title": "Create PowerPoint presentation",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T03:23:45.923Z",
+            "updatedAt": "2026-09-22T03:23:45.923Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "b451f69f-e0d7-4b70-8d43-4f0841bdf721",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T03:17:22.022Z",
+            "updatedAt": "2026-09-22T03:17:22.022Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "37746d8b-7740-45ee-94ac-57dd46410d39",
+            "title": "Create presentation deck",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T02:53:33.371Z",
+            "updatedAt": "2026-09-22T02:53:33.371Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "9d9fff04-efa4-49bc-9af5-f8fe9db3f09b",
+            "title": "Create platform team PPT",
+            "type": "presentation",
+            "status": "draft",
+            "createdBy": "dev-frank",
+            "createdByName": "Frank Davis",
+            "createdAt": "2026-09-22T02:39:10.636Z",
+            "updatedAt": "2026-09-22T02:39:10.636Z",
+            "icon": "",
+            "description": ""
+          },
+          {
+            "parentId": null,
+            "id": "active-now-2026-09-21-release-plan",
+            "title": "Release plan",
+            "type": "custom",
+            "status": "draft",
+            "createdBy": "dev-connor",
+            "createdByName": "Connor Hoehn",
+            "createdAt": "2026-09-21T13:00:00.000Z",
+            "updatedAt": "2026-09-21T13:08:00.000Z",
+            "icon": "📄",
+            "description": "Project documents",
+            "channel": "general"
+          }
+        ]
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.join",
+      "t": 1790740776494,
+      "frame": {
+        "service": "chat",
+        "action": "join",
+        "channel": "__chat_noop__"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.joined",
+      "t": 1790740776498,
+      "frame": {
+        "type": "chat",
+        "action": "joined",
+        "channel": "__chat_noop__",
+        "timestamp": "2026-09-30T03:59:36.505Z"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.leave",
+      "t": 1790740776582,
+      "frame": {
+        "service": "chat",
+        "action": "leave",
+        "channel": "__chat_noop__"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.join",
+      "t": 1790740776582,
+      "frame": {
+        "service": "chat",
+        "action": "join",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.subscribe",
+      "t": 1790740776582,
+      "frame": {
+        "service": "reaction",
+        "action": "subscribe",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.receipts",
+      "t": 1790740776582,
+      "frame": {
+        "service": "chat",
+        "action": "receipts",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.members",
+      "t": 1790740776582,
+      "frame": {
+        "service": "chat",
+        "action": "members",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.left",
+      "t": 1790740776588,
+      "frame": {
+        "type": "chat",
+        "action": "left",
+        "channel": "__chat_noop__",
+        "timestamp": "2026-09-30T03:59:36.597Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.joined",
+      "t": 1790740776617,
+      "frame": {
+        "type": "chat",
+        "action": "joined",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "timestamp": "2026-09-30T03:59:36.599Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.receipts",
+      "t": 1790740776617,
+      "frame": {
+        "type": "chat",
+        "action": "receipts",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "enabled": true,
+        "limit": 20,
+        "receipts": [],
+        "timestamp": "2026-09-30T03:59:36.602Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.members",
+      "t": 1790740776617,
+      "frame": {
+        "type": "chat",
+        "action": "members",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "open": false,
+        "members": [
+          {
+            "userId": "dev-e2e-carol-kuc6zz",
+            "role": "member",
+            "addedBy": "dev-e2e-carol-kuc6zz",
+            "addedAt": "",
+            "historyFrom": null
+          },
+          {
+            "userId": "dev-e2e-hank-kuc6zz",
+            "role": "member",
+            "addedBy": "dev-e2e-hank-kuc6zz",
+            "addedAt": "",
+            "historyFrom": null
+          }
+        ],
+        "timestamp": "2026-09-30T03:59:36.602Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_subscribed",
+      "t": 1790740776617,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_subscribed",
+        "success": true,
+        "data": {
+          "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Subscribed to reactions in channel: chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "availableReactions": [
+            "❤️",
+            "😂",
+            "👍",
+            "👎",
+            "😮",
+            "😢",
+            "😡",
+            "🎉",
+            "🔥",
+            "⚡",
+            "💯",
+            "🚀"
+          ]
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_history",
+      "t": 1790740776617,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_history",
+        "success": true,
+        "data": {
+          "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "reactions": []
+        }
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "crdt.updateDocumentMeta",
+      "t": 1790740776838,
+      "frame": {
+        "service": "crdt",
+        "action": "updateDocumentMeta",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": {
+          "activeCallSessionId": "4a2d4504-1259-4ca0-94ff-e48db09bca9b"
+        }
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.join",
+      "t": 1790740776870,
+      "frame": {
+        "service": "chat",
+        "action": "join",
+        "channel": "__chat_noop__"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.invite",
+      "t": 1790740776870,
+      "frame": {
+        "service": "call",
+        "action": "invite",
+        "callId": "call-1790740776148-mtx3vj",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "callerName": "Hank Anderson",
+        "targetUserIds": [
+          "dev-e2e-carol-kuc6zz"
+        ]
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentMetaUpdated",
+      "t": 1790740776870,
+      "frame": {
+        "type": "crdt",
+        "action": "documentMetaUpdated",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": null
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.joined",
+      "t": 1790740776877,
+      "frame": {
+        "type": "chat",
+        "action": "joined",
+        "channel": "__chat_noop__",
+        "timestamp": "2026-09-30T03:59:36.905Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "call.accepted",
+      "t": 1790740776983,
+      "frame": {
+        "type": "call",
+        "action": "accepted",
+        "data": {
+          "callId": "call-1790740776148-mtx3vj",
+          "callerId": "dev-e2e-carol-kuc6zz",
+          "targetUserIds": [
+            "dev-e2e-hank-kuc6zz"
+          ],
+          "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "correlationId": "f6311d5c-debe-48c9-836a-b8799a2ae7f9"
+        },
+        "timestamp": "2026-09-30T03:59:37.011Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.message",
+      "t": 1790740776990,
+      "frame": {
+        "type": "chat",
+        "action": "message",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "message": {
+          "id": "munktmphg64iv9bax7",
+          "clientId": "system",
+          "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Hank Anderson started a call",
+          "metadata": {
+            "kind": "call",
+            "callId": "call-1790740776148-mtx3vj",
+            "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+            "live": true,
+            "startedAt": "2026-09-30T03:59:37.011Z",
+            "participants": [
+              {
+                "userId": "dev-e2e-hank-kuc6zz",
+                "displayName": "Hank Anderson"
+              },
+              {
+                "userId": "dev-e2e-carol-kuc6zz",
+                "displayName": "Carol Johnson"
+              }
+            ],
+            "displayName": "Hank Anderson",
+            "system": true
+          },
+          "timestamp": "2026-09-30T03:59:37.013Z"
+        },
+        "timestamp": "2026-09-30T03:59:37.013Z",
+        "_meta": {
+          "seq": 1,
+          "nodeId": "wsg-realtime-examples-gateway-7857fc684f-x5nbg-1-1790739043412-c7054894",
+          "timestamp": "2026-09-30T03:59:37.015Z"
+        }
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.read",
+      "t": 1790740777005,
+      "frame": {
+        "service": "chat",
+        "action": "read",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "messageId": "munktmphg64iv9bax7",
+        "at": "2026-09-30T03:59:37.013Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.readReceipt",
+      "t": 1790740777016,
+      "frame": {
+        "type": "chat",
+        "action": "readReceipt",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "userId": "dev-e2e-hank-kuc6zz",
+        "displayName": "Hank Anderson",
+        "readAt": "2026-09-30T03:59:37.013Z",
+        "updatedAt": "2026-09-30T03:59:37.048Z",
+        "timestamp": "2026-09-30T03:59:37.048Z",
+        "_meta": {
+          "seq": 2,
+          "nodeId": "wsg-realtime-examples-gateway-7857fc684f-x5nbg-1-1790739043412-c7054894",
+          "timestamp": "2026-09-30T03:59:37.053Z"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.readReceipt",
+      "t": 1790740777040,
+      "frame": {
+        "type": "chat",
+        "action": "readReceipt",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "userId": "dev-e2e-carol-kuc6zz",
+        "displayName": "Carol Johnson",
+        "readAt": "2026-09-30T03:59:37.013Z",
+        "updatedAt": "2026-09-30T03:59:37.076Z",
+        "timestamp": "2026-09-30T03:59:37.076Z",
+        "_meta": {
+          "seq": 3,
+          "nodeId": "wsg-realtime-examples-gateway-7857fc684f-x5nbg-1-1790739043412-c7054894",
+          "timestamp": "2026-09-30T03:59:37.082Z"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentMetaUpdated",
+      "t": 1790740777130,
+      "frame": {
+        "type": "crdt",
+        "action": "documentMetaUpdated",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": null
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.leave",
+      "t": 1790740777150,
+      "frame": {
+        "service": "chat",
+        "action": "leave",
+        "channel": "__chat_noop__"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.subscribe",
+      "t": 1790740777150,
+      "frame": {
+        "service": "reaction",
+        "action": "subscribe",
+        "channel": "call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.subscribe",
+      "t": 1790740777150,
+      "frame": {
+        "service": "reaction",
+        "action": "subscribe",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.join",
+      "t": 1790740777150,
+      "frame": {
+        "service": "chat",
+        "action": "join",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.user-status",
+      "t": 1790740777150,
+      "frame": {
+        "service": "call",
+        "action": "user-status",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "userId": "dev-e2e-hank-kuc6zz",
+        "callId": "call-1790740776148-mtx3vj",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "inCall": true
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.left",
+      "t": 1790740777160,
+      "frame": {
+        "type": "chat",
+        "action": "left",
+        "channel": "__chat_noop__",
+        "timestamp": "2026-09-30T03:59:37.196Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_subscribed",
+      "t": 1790740777176,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_subscribed",
+        "success": true,
+        "data": {
+          "channel": "call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Subscribed to reactions in channel: call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "availableReactions": [
+            "❤️",
+            "😂",
+            "👍",
+            "👎",
+            "😮",
+            "😢",
+            "😡",
+            "🎉",
+            "🔥",
+            "⚡",
+            "💯",
+            "🚀"
+          ]
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_subscribed",
+      "t": 1790740777182,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_subscribed",
+        "success": true,
+        "data": {
+          "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Subscribed to reactions in channel: chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "availableReactions": [
+            "❤️",
+            "😂",
+            "👍",
+            "👎",
+            "😮",
+            "😢",
+            "😡",
+            "🎉",
+            "🔥",
+            "⚡",
+            "💯",
+            "🚀"
+          ]
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_history",
+      "t": 1790740777182,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_history",
+        "success": true,
+        "data": {
+          "channel": "call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "reactions": []
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_history",
+      "t": 1790740777182,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_history",
+        "success": true,
+        "data": {
+          "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "reactions": []
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.joined",
+      "t": 1790740777182,
+      "frame": {
+        "type": "chat",
+        "action": "joined",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "timestamp": "2026-09-30T03:59:37.212Z"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.status",
+      "t": 1790740777190,
+      "frame": {
+        "service": "call",
+        "action": "status",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "call.active-call",
+      "t": 1790740777196,
+      "frame": {
+        "type": "call",
+        "action": "active-call",
+        "data": {
+          "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "active": true,
+          "callId": "call-1790740776148-mtx3vj",
+          "callerId": "dev-e2e-hank-kuc6zz",
+          "callerName": "Hank Anderson",
+          "startedAt": "2026-09-30T03:59:36.899Z",
+          "participantUserIds": [
+            "dev-e2e-hank-kuc6zz",
+            "dev-e2e-carol-kuc6zz"
+          ],
+          "participantCount": 2
+        },
+        "timestamp": "2026-09-30T03:59:37.236Z"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "crdt.updateDocumentMeta",
+      "t": 1790740777317,
+      "frame": {
+        "service": "crdt",
+        "action": "updateDocumentMeta",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": {
+          "activeCallSessionId": ""
+        }
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.user-status",
+      "t": 1790740777317,
+      "frame": {
+        "service": "call",
+        "action": "user-status",
+        "callId": "call-1790740776148-mtx3vj",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "userId": "dev-e2e-hank-kuc6zz",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "status": "left",
+        "reason": "hung-up"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.ended",
+      "t": 1790740777317,
+      "frame": {
+        "service": "call",
+        "action": "ended",
+        "callId": "call-1790740776148-mtx3vj",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "targetUserIds": [
+          "dev-e2e-hank-kuc6zz"
+        ]
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.cancelled",
+      "t": 1790740777317,
+      "frame": {
+        "service": "call",
+        "action": "cancelled",
+        "callId": "call-1790740776148-mtx3vj",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "targetUserIds": [
+          "dev-e2e-carol-kuc6zz"
+        ]
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.unsubscribe",
+      "t": 1790740777317,
+      "frame": {
+        "service": "reaction",
+        "action": "unsubscribe",
+        "channel": "call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "reaction.unsubscribe",
+      "t": 1790740777317,
+      "frame": {
+        "service": "reaction",
+        "action": "unsubscribe",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "chat.leave",
+      "t": 1790740777317,
+      "frame": {
+        "service": "chat",
+        "action": "leave",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+      }
+    },
+    {
+      "dir": "sent",
+      "key": "call.user-status",
+      "t": 1790740777317,
+      "frame": {
+        "service": "call",
+        "action": "user-status",
+        "callerId": "dev-e2e-hank-kuc6zz",
+        "userId": "dev-e2e-hank-kuc6zz",
+        "callId": "call-1790740776148-mtx3vj",
+        "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "inCall": false
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentMetaUpdated",
+      "t": 1790740777318,
+      "frame": {
+        "type": "crdt",
+        "action": "documentMetaUpdated",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": null
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_unsubscribed",
+      "t": 1790740777334,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_unsubscribed",
+        "success": true,
+        "data": {
+          "channel": "call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Unsubscribed from reactions in channel: call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "reaction.reaction_unsubscribed",
+      "t": 1790740777334,
+      "frame": {
+        "type": "reaction",
+        "action": "reaction_unsubscribed",
+        "success": true,
+        "data": {
+          "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Unsubscribed from reactions in channel: chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.messageUpdated",
+      "t": 1790740777334,
+      "frame": {
+        "type": "chat",
+        "action": "messageUpdated",
+        "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "message": {
+          "id": "munktmphg64iv9bax7",
+          "clientId": "system",
+          "channel": "chat:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "message": "Hank Anderson started a call",
+          "metadata": {
+            "kind": "call",
+            "callId": "call-1790740776148-mtx3vj",
+            "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+            "live": false,
+            "startedAt": "2026-09-30T03:59:37.011Z",
+            "participants": [
+              {
+                "userId": "dev-e2e-hank-kuc6zz",
+                "displayName": "Hank Anderson"
+              },
+              {
+                "userId": "dev-e2e-carol-kuc6zz",
+                "displayName": "Carol Johnson"
+              }
+            ],
+            "displayName": "Hank Anderson",
+            "system": true,
+            "endedAt": "2026-09-30T03:59:37.347Z",
+            "durationMs": 336
+          },
+          "timestamp": "2026-09-30T03:59:37.013Z"
+        },
+        "timestamp": "2026-09-30T03:59:37.357Z",
+        "_meta": {
+          "seq": 4,
+          "nodeId": "wsg-realtime-examples-gateway-7857fc684f-x5nbg-1-1790739043412-c7054894",
+          "timestamp": "2026-09-30T03:59:37.357Z"
+        }
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "chat.left",
+      "t": 1790740777343,
+      "frame": {
+        "type": "chat",
+        "action": "left",
+        "channel": "chat:call:dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "timestamp": "2026-09-30T03:59:37.361Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "call.user-status",
+      "t": 1790740777343,
+      "frame": {
+        "type": "call",
+        "action": "user-status",
+        "data": {
+          "callId": "call-1790740776148-mtx3vj",
+          "callerId": "dev-e2e-carol-kuc6zz",
+          "userId": "dev-e2e-carol-kuc6zz",
+          "lobbyName": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+          "status": "left",
+          "reason": "hung-up",
+          "correlationId": "b5bfe948-4720-4e13-8365-e83650b088c5"
+        },
+        "timestamp": "2026-09-30T03:59:37.365Z"
+      }
+    },
+    {
+      "dir": "recv",
+      "key": "crdt.documentMetaUpdated",
+      "t": 1790740777343,
+      "frame": {
+        "type": "crdt",
+        "action": "documentMetaUpdated",
+        "documentId": "dm:dev-e2e-carol-kuc6zz:dev-e2e-hank-kuc6zz",
+        "meta": null
+      }
+    }
+  ],
+  "socketEvents": [
+    {
+      "t": 1790740775450,
+      "kind": "closed"
+    },
+    {
+      "t": 1790740775450,
+      "kind": "closed"
+    },
+    {
+      "t": 1790740776168,
+      "kind": "created",
+      "url": "ws://localhost:18080/?sessionToken=0a59352d-5163-4571-8b40-7cd2fb1f0302"
+    }
+  ]
+}

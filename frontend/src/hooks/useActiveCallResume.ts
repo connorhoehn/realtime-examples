@@ -76,6 +76,17 @@ export interface UseActiveCallResumeOptions {
     initialDelayMs?: number;
     /** Override the status-validation reply budget (ms). Default 3500. */
     validateTimeoutMs?: number;
+    /**
+     * The lobby this browser's own call is on right now, if any. A candidate
+     * on that lobby is the call you are IN, not one to resume: it is
+     * suppressed for the session whichever lands first — the validation or
+     * the join (A15). The accepted echo cannot cover this alone: a fetch
+     * that goes out a moment after you start or accept a call returns that
+     * call, validates `live` after the echo has passed, and used to sit
+     * behind the open overlay until you hung up — then pop "Reconnect to
+     * your call?" over the call you had just left.
+     */
+    currentLobbyName?: string | null;
 }
 
 export interface UseActiveCallResumeReturn {
@@ -153,6 +164,7 @@ export function useActiveCallResume({
     sendMessage,
     initialDelayMs = 800,
     validateTimeoutMs = 3500,
+    currentLobbyName = null,
 }: UseActiveCallResumeOptions): UseActiveCallResumeReturn {
     const [activeCall, setActiveCall] = useState<ResumableCall | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
@@ -178,6 +190,8 @@ export function useActiveCallResume({
     useEffect(() => { onMessageRef.current = onMessage; }, [onMessage]);
     const localUserIdRef = useRef(localUserId);
     useEffect(() => { localUserIdRef.current = localUserId; }, [localUserId]);
+    const currentLobbyRef = useRef(currentLobbyName);
+    useEffect(() => { currentLobbyRef.current = currentLobbyName; }, [currentLobbyName]);
 
     /** Mark a callId dismissed everywhere it can resurrect from: local
      *  memory, localStorage, and the server's durable resume index. */
@@ -300,7 +314,11 @@ export function useActiveCallResume({
                 // a modal over the app.
                 const verdict = await validateCandidate(next);
                 if (cancelled) return;
-                if (verdict === 'live') {
+                if (verdict === 'live' && currentLobbyRef.current === next.lobbyName) {
+                    // Already on it in this tab: session-only, so a later
+                    // refresh mid-call can still offer it.
+                    sessionDismissedRef.current.add(next.callId);
+                } else if (verdict === 'live') {
                     setActiveCall(next);
                 } else if (verdict === 'stale') {
                     console.info('[useActiveCallResume] dropping stale resumable call', {
@@ -371,6 +389,14 @@ export function useActiveCallResume({
         });
         return unregister;
     }, [onMessage, localUserId, dismissDurably]);
+
+    // The other order: the candidate validated first, then this tab joined
+    // its lobby (the overlay only hides the dialog while it is open).
+    useEffect(() => {
+        if (!activeCall || !currentLobbyName || activeCall.lobbyName !== currentLobbyName) return;
+        sessionDismissedRef.current.add(activeCall.callId);
+        setActiveCall(null);
+    }, [activeCall, currentLobbyName]);
 
     const durationMs = activeCall ? activeCall.durationMs : 0;
 

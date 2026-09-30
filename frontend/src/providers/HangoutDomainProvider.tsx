@@ -48,6 +48,7 @@ import { VoicemailRecorder } from '@connorhoehn/ui-components/video';
 import type { CallRef } from '../components/hangout/HangoutOverlay';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
+import { applyRosterFrame, dropOwnMembership, type CallRoster } from '../components/hangout/callRoster';
 import { shouldKnockToJoin } from '@connorhoehn/realtime-modules/call';
 
 // ---------------------------------------------------------------------------
@@ -443,7 +444,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // broadcasts call.user-status when joining/leaving; we accumulate
   // here and pass down to the sidebar as a Set so user rows can show
   // an in-call indicator + click-to-join the existing lobby.
-  const [inCallUserIds, setInCallUserIds] = useState<Map<string, { lobbyName: string; callId: string }>>(new Map());
+  const [inCallUserIds, setInCallUserIds] = useState<CallRoster>(new Map());
   // W10 — stable Set memo for the sidebar's has() lookups.
   const inCallUserIdSet = useMemo(() => new Set(inCallUserIds.keys()), [inCallUserIds]);
 
@@ -483,57 +484,10 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!onMessage) return;
+    // `user-status` + the `active-call` seed (a tab that opened after a call
+    // started heard no user-status). See callRoster.ts.
     const unregister = onMessage((msg) => {
-      if ((msg as unknown as { type?: string }).type !== 'call') return;
-      const m = msg as unknown as { type: string; action?: string; data?: Record<string, unknown> };
-
-      // `user-status` frames only tell us about joins/leaves that happen
-      // while we're connected. A tab that opens AFTER a call started
-      // missed every one of them, so it believed nobody was on a call —
-      // no in-call dots in the sidebar, no call chip in the header.
-      // ActiveCallDiscoveryController already asks "is a call running?"
-      // on every (re)connect; its reply carries the full participant
-      // list, so seed from that too. Live frames still own the updates
-      // from here on.
-      if (m.action === 'active-call') {
-        const d = m.data ?? {};
-        const lobbyName = typeof d.lobbyName === 'string' ? d.lobbyName : '';
-        const callId = typeof d.callId === 'string' ? d.callId : '';
-        const participantUserIds = Array.isArray(d.participantUserIds)
-          ? (d.participantUserIds as unknown[]).filter((u): u is string => typeof u === 'string')
-          : [];
-        if (!lobbyName) return;
-        setInCallUserIds((prev) => {
-          const next = new Map(prev);
-          // Drop this lobby's stale membership before re-seeding, so a
-          // call that ended (active:false) clears rather than lingering.
-          for (const [uid, call] of prev) {
-            if (call.lobbyName === lobbyName) next.delete(uid);
-          }
-          if (d.active === true && callId) {
-            for (const uid of participantUserIds) next.set(uid, { lobbyName, callId });
-          }
-          return next;
-        });
-        return;
-      }
-
-      if (m.action !== 'user-status') return;
-      const data = m.data ?? {};
-      const targetUserId = typeof data.userId === 'string' ? data.userId : null;
-      if (!targetUserId) return;
-      setInCallUserIds((prev) => {
-        const next = new Map(prev);
-        if (data.inCall === true) {
-          next.set(targetUserId, {
-            lobbyName: typeof data.lobbyName === 'string' ? data.lobbyName : '',
-            callId: typeof data.callId === 'string' ? data.callId : '',
-          });
-        } else {
-          next.delete(targetUserId);
-        }
-        return next;
-      });
+      setInCallUserIds((prev) => applyRosterFrame(prev, msg as unknown as Parameters<typeof applyRosterFrame>[1]));
     });
     return unregister;
   }, [onMessage]);
@@ -757,6 +711,19 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // over-claiming invites the click that drops a call mid-negotiation.
 
   const sessionLobby = hangout.open ? hangout.lobbyName : null;
+
+  // Our own entry on the roster (an `active-call` answered while we were on
+  // the call lists us) is never removed by the gateway: our `user-status`
+  // leave is not echoed back to us. So our session leaving a lobby removes
+  // it here — otherwise a hung-up call stays LIVE in the rail and the header
+  // chip for good (A15).
+  const prevSessionLobbyRef = useRef<string | null>(null);
+  useEffect(() => {
+    const prev = prevSessionLobbyRef.current;
+    prevSessionLobbyRef.current = sessionLobby;
+    if (!prev || prev === sessionLobby) return;
+    setInCallUserIds((roster) => dropOwnMembership(roster, userId, prev));
+  }, [sessionLobby, userId]);
 
   // One pass over the roster: who else is here, which call this is, and
   // whether the gateway has confirmed US on it.
@@ -1235,6 +1202,7 @@ export function HangoutDomainOverlays() {
         sendMessage={sendMessage}
         openHangout={openHangout}
         hangoutOpen={hangout.open}
+        currentLobbyName={hangout.open ? hangout.lobbyName : null}
         resolveDisplayName={resolveDisplayName}
       />
 
