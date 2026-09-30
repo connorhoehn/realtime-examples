@@ -347,7 +347,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
         // next loop is easy to spot — use the setter-callback form to
         // sidestep the stale-closure capture of `persistedSessionToken`.
         setPersistedSessionToken((prev) => {
-          if (import.meta.env?.DEV && prev && prev !== tok) {
+          if (import.meta.env.DEV && prev && prev !== tok) {
             // eslint-disable-next-line no-console
             console.warn(
               '[useWebSocket] session token rotated by gateway — if you see this fire repeatedly the loop is real',
@@ -675,7 +675,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const isDev =
-      (import.meta as { env?: { DEV?: boolean } }).env?.DEV === true;
+      import.meta.env.DEV === true;
     if (!isDev) return;
     (window as unknown as { __wsForTest?: unknown }).__wsForTest = {
       close: (_code?: number) => {

@@ -140,7 +140,7 @@ export interface UseTranscriptResult {
 }
 
 const PLATFORM_API_URL =
-  (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
+  (import.meta.env as Record<string, string | undefined>).VITE_PLATFORM_API_URL ?? '/api';
 
 /** Fallback wait when the server sends no `retryAfterMs`. */
 const DEFAULT_POLL_MS = 5_000;

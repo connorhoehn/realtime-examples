@@ -14,7 +14,8 @@ const rooms_ = vi.hoisted(() => ({ updateRoom: vi.fn().mockResolvedValue({}), re
 const updateRoom = rooms_.updateRoom;
 vi.mock('@connorhoehn/realtime-modules/client/hangout-rooms', () => ({ updateRoom: rooms_.updateRoom }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected', clientId: 'c1', currentChannel: 'general' }),
   useGatewayOptional: () => null,
   useChatReadReceipts: () => ({

@@ -23,7 +23,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // the socket is not open — so whether the page checks this is the difference
 // between a broadcast the room hears about and one it never does.
 let gatewayConnection = 'connected';
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({
     send: vi.fn(),
     onMessage: () => () => {},

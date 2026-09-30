@@ -128,7 +128,7 @@ function formatDuration(totalSec: number): string {
 
 
 const PLATFORM_API_URL =
-  (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
+  (import.meta.env as Record<string, string | undefined>).VITE_PLATFORM_API_URL ?? '/api';
 
 export function RecordingsPage() {
   const { idToken } = useIdentityContext();
@@ -452,8 +452,7 @@ export function RecordingsPage() {
   // Prepend VITE_VIDEO_ENDPOINT so it resolves against the LVS pod.
   // S3/etc backends return absolute URLs — leave those untouched.
   const VIDEO_ENDPOINT =
-    (import.meta as { env?: { VITE_VIDEO_ENDPOINT?: string } }).env
-      ?.VITE_VIDEO_ENDPOINT ?? '';
+    (import.meta.env as Record<string, string | undefined>).VITE_VIDEO_ENDPOINT ?? '';
   const resolveThumbUrl = (u?: string): string | undefined => {
     if (!u) return undefined;
     if (/^https?:\/\//i.test(u)) return u;

@@ -18,7 +18,8 @@ const h = vi.hoisted(() => ({
   onSend: null as null | ((text: string) => void),
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({
     send: vi.fn(),
     onMessage: () => () => {},

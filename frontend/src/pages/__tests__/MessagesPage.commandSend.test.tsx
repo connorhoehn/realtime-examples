@@ -9,7 +9,8 @@ const h = vi.hoisted(() => ({
   commands: [{ trigger: '/doc', label: 'Ask the doc agent', run: vi.fn() }],
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected', clientId: 'c1' }),
   useGatewayOptional: () => null,
   useChatReadReceipts: () => ({ receipts: [], enabled: false, reason: 'disabled', limit: 0, loading: false, markRead: vi.fn(), readersOf: () => [], readCountOf: () => 0, refresh: vi.fn() }),

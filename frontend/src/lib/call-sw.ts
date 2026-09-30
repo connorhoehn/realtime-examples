@@ -69,7 +69,7 @@ export async function initCallSw(): Promise<CallSwHandle> {
     },
     async subscribePush(idToken: string) {
       if (!reg) return null;
-      const vapid = (import.meta as any).env?.VITE_WEB_PUSH_VAPID_PUBLIC_KEY;
+      const vapid = (import.meta.env as Record<string, string | undefined>).VITE_WEB_PUSH_VAPID_PUBLIC_KEY;
       if (!vapid) return null;
       if (typeof Notification === 'undefined') return null;
       let perm = Notification.permission;
@@ -90,7 +90,7 @@ export async function initCallSw(): Promise<CallSwHandle> {
         // Best-effort register the subscription with the gateway.
         // The endpoint persists it server-side so push-notify can
         // route incoming-call events to this user's devices.
-        const apiBase = (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
+        const apiBase = (import.meta.env as Record<string, string | undefined>).VITE_PLATFORM_API_URL ?? '/api';
         await fetch(`${apiBase}/api/push/subscriptions`, {
           method: 'POST',
           headers: {

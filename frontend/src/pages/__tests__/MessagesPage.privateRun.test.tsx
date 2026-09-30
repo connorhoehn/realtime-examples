@@ -35,7 +35,8 @@ const h = vi.hoisted(() => ({
   lastPanelProps: null as null | { messages: unknown[]; localMessages?: StubLocalMessage[]; agentRunStatus?: (runId: string) => unknown },
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({
     send: vi.fn(),
     onMessage: () => () => {},

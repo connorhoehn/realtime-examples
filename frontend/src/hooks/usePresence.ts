@@ -125,7 +125,7 @@ const STALE_SWEEP_INTERVAL_MS = 15_000;
 
 function getGatewayHttpBase(): string | null {
   try {
-    const wsUrl = (import.meta as { env?: { VITE_WS_URL?: string } }).env?.VITE_WS_URL;
+    const wsUrl = (import.meta.env as Record<string, string | undefined>).VITE_WS_URL;
     if (!wsUrl) return null;
     const u = new URL(wsUrl);
     const httpProto = u.protocol === 'wss:' ? 'https:' : 'http:';

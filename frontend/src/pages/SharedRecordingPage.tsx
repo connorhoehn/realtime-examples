@@ -44,7 +44,7 @@ import {
 } from '../hooks/useComposedUrlRefresh';
 
 const PLATFORM_API_URL =
-  (import.meta as any).env?.VITE_PLATFORM_API_URL ?? '/api';
+  (import.meta.env as Record<string, string | undefined>).VITE_PLATFORM_API_URL ?? '/api';
 
 /** The path a minted `shareUrl` points at. Kept next to the matcher below. */
 export const SHARE_PATH_PREFIX = '/recordings/share/';

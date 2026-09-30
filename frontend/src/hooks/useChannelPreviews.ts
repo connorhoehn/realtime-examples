@@ -35,7 +35,7 @@ const PREVIEW_MAX = 140;
 
 function gatewayHttpBase(): string | null {
   try {
-    const wsUrl = (import.meta as { env?: { VITE_WS_URL?: string } }).env?.VITE_WS_URL;
+    const wsUrl = (import.meta.env as Record<string, string | undefined>).VITE_WS_URL;
     if (!wsUrl) return null;
     const u = new URL(wsUrl);
     return `${u.protocol === 'wss:' ? 'https:' : 'http:'}//${u.host}`;
@@ -132,6 +132,12 @@ export function useChannelPreviews(opts: {
       }),
     ).then((results) => {
       if (cancelled) return;
+      // Nothing answered (the gateway is down, or every read failed): keep
+      // the same Map. A fresh one re-rendered the page, which rebuilds the
+      // rail's channel list, which makes the same channels stale again — a
+      // read loop against a gateway that is not there, as fast as fetch can
+      // reject (MessagesPage hung under test once VITE_WS_URL was set).
+      if (results.every((r) => r === null)) return;
       setPreviews((prev) => {
         const next = new Map(prev);
         for (const r of results) {

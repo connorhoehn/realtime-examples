@@ -751,7 +751,7 @@ function HangoutSessionBody({
       action: next ? 'subscribe' : 'unsubscribe',
       channel: captionChannel,
     });
-    const apiBase = (import.meta as { env?: { VITE_PLATFORM_API_URL?: string } }).env?.VITE_PLATFORM_API_URL
+    const apiBase = (import.meta.env as Record<string, string | undefined>).VITE_PLATFORM_API_URL
       ?? 'http://localhost:13001';
     void fetch(`${apiBase}/api/video/captions`, {
       method: 'POST',

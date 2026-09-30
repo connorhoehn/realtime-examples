@@ -23,7 +23,8 @@ let notifications: Array<Record<string, unknown>> = [];
 vi.mock('../../contexts/NotificationsContext', () => ({
   useSharedNotifications: () => ({ notifications, markAsRead }),
 }));
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({ send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected' }),
   useGatewayOptional: () => null,
   // The composer uploads attachments over HTTP before sending. These tests are

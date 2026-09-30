@@ -91,3 +91,25 @@ if (typeof window !== 'undefined') {
     (Text.prototype as any).getBoundingClientRect = emptyRect;
   }
 }
+
+// The unit suite has no server. Under vitest, `fetch` is Node's, which (a)
+// cannot resolve a relative URL at all — `/api/v2/pipelines/…` rejects with
+// "Failed to parse URL", a TypeError no client's network-error check
+// recognises — and (b) with a developer's `.env` present, reaches whatever is
+// listening on VITE_PLATFORM_API_URL (the live :13001 stack), so a suite's
+// outcome depended on the checkout and on what was running. A browser with no
+// server rejects with `TypeError: Failed to fetch`; every client's offline
+// fallback (pipelines' localStorage cache, run history) is written against
+// that. So any request a test has not stubbed fails exactly that way, and
+// fast. Tests that need a response stub `fetch` themselves (vi.stubGlobal /
+// vi.spyOn), which replaces this for that test; `data:` and `blob:` URLs are
+// local and still go to the real fetch.
+{
+  const realFetch = globalThis.fetch?.bind(globalThis);
+  const offlineFetch: typeof fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (realFetch && /^(data|blob):/.test(url)) return realFetch(input, init);
+    return Promise.reject(new TypeError(`Failed to fetch (the unit suite has no server; stub fetch for ${url})`));
+  };
+  Object.defineProperty(globalThis, 'fetch', { value: offlineFetch, writable: true, configurable: true });
+}

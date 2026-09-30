@@ -33,7 +33,7 @@ import { execSync } from 'child_process';
 import { createUserPair, type UserHandle } from '../../fixtures';
 import { GatewayFrameRecorder } from '../../helpers/gatewayFrames';
 import { Hangout } from '../../page-objects';
-import { SfuVerifier } from '../../verifiers';
+import { DdbVerifier, SfuVerifier } from '../../verifiers';
 
 const SHELF = '[data-testid="hangout-overlay"][data-chrome="shelf"]';
 
@@ -120,6 +120,36 @@ async function restoreSfu(): Promise<void> {
   if (await sfuUp()) return;
   execSync('tilt trigger lvs-sfu --port=11350');
   await expect.poll(sfuUp, { timeout: 90_000, intervals: [500] }).toBe(true);
+}
+/**
+ * Wait until platform-api's SFU circuit breaker (src/lib/sfu-breaker.ts:
+ * opens after 5 failures, half-opens 30 s later, one success closes it) lets
+ * calls through again. An SFU outage — A14's in chat-call-shelf-sfu, or this
+ * file's A15 — opens it, and a call created inside that window fails with
+ * "Call failed"; a fixed 35 s sleep from the kill was not enough, because the
+ * breaker opens on the LAST failure (retries keep failing until the SFU is
+ * back), not at the kill.
+ *
+ * platform-api's /health does not report the breaker, so this reads it the
+ * way a call does: GET /api/video/sessions/:id/recording goes through the
+ * breaker (a 503 while it is open, 502/504 while the SFU is still down) and,
+ * once the reset has passed, is the half-open probe whose success closes it.
+ * Any session record of `lobby` serves — it never changes state.
+ */
+async function waitForSfuBreakerClosed(user: UserHandle, lobby: string, sessionId?: string): Promise<void> {
+  await restoreSfu();
+  const sid = sessionId
+    ?? (await new DdbVerifier().listVideoSessions(lobby)).map((r) => r.sessionId).find((v): v is string => typeof v === 'string');
+  // No call has ever been made in this lobby this run: nothing to probe with,
+  // and the breaker was last exercised elsewhere. The SFU is up; go on.
+  if (!sid) return;
+  await expect.poll(async () => {
+    const r = await fetch(
+      `http://localhost:13001/api/video/sessions/${sid}/recording?lobbyName=${encodeURIComponent(lobby)}`,
+      { headers: { Authorization: `Bearer ${devToken(user.userId)}` } },
+    ).catch(() => null);
+    return r?.status ?? 0;
+  }, { timeout: 90_000, intervals: [1_000], message: "platform-api's SFU breaker closed (a video call reaches LVS)" }).toBeLessThan(500);
 }
 /** A dev bearer platform-api accepts for `userId` (SKIP_AUTH dev stack). */
 function devToken(userId: string): string {
@@ -428,6 +458,9 @@ test.describe('calls/chat-call-shelf', () => {
     let killedAt = 0;
     hank.page.on('response', (r) => { if (/\/api\/video\/sessions\/[^/]+\/end/.test(r.url())) ends.push({ status: r.status(), url: r.url() }); });
     try {
+      // Never start inside an earlier outage's breaker window (A14 runs just
+      // before this file): the call would fail to be created, not hang up.
+      await waitForSfuBreakerClosed(hank, dmLobby(hank, carol));
       await openDm(carol, hank);
       await openDm(hank, carol);
       await startDmCall(hank, carol);
@@ -435,6 +468,18 @@ test.describe('calls/chat-call-shelf', () => {
       const peerOfHank = carol.displayName.split(' ')[0];
       const peerOfCarol = hank.displayName.split(' ')[0];
       await expect.poll(async () => (await liveState(hank.page, peerOfHank)).rowLive, { timeout: 30_000 }).toBe(true);
+      // The outage must hit an ESTABLISHED call. Killing the SFU the moment
+      // the row read LIVE caught it mid-setup ~1 run in 4: carol's client was
+      // still subscribing (it hit the dead SFU and sent /end at once), and
+      // hank's Leave went out as a ring `cancelled`, so neither side's LIVE
+      // was cleared by a hang-up. Both shelves on 2 people, both seats on the
+      // SFU, and a running clock first.
+      await expect(carol.page.getByTestId('call-dock-meta')).toContainText('2 people', { timeout: 15_000 });
+      const sfu = new SfuVerifier();
+      const ch = await sfu.channelForLobby(dmLobby(hank, carol));
+      expect(ch, 'SFU channel for the DM lobby').not.toBeNull();
+      await expect.poll(async () => (await sfu.channelState(ch!.arn)).participantIds.length, { timeout: 30_000 }).toBe(2);
+      await expect.poll(() => shelfClockSeconds(hank.page), { timeout: 10_000 }).toBeGreaterThanOrEqual(2);
 
       killSfu();
       killedAt = Date.now();
@@ -457,10 +502,11 @@ test.describe('calls/chat-call-shelf', () => {
         return ((await r.json().catch(() => null)) as { status?: string } | null)?.status ?? null;
       }, { timeout: 90_000, intervals: [2_000], message: 'platform record reconciled to ended' }).toBe('ended');
     } finally {
-      await restoreSfu();
-      // platform-api's SFU circuit breaker opened on the outage; the next
-      // call cannot be created until its 30 s reset.
-      if (killedAt) await hank.page.waitForTimeout(Math.max(0, killedAt + 35_000 - Date.now())).catch(() => {});
+      // This outage opened the breaker; leave it closed for the next test
+      // (A16 creates a call at once).
+      const sid = ends[0] ? /sessions\/([^/]+)\/end/.exec(ends[0].url)?.[1] : undefined;
+      if (killedAt) await waitForSfuBreakerClosed(hank, dmLobby(hank, carol), sid);
+      else await restoreSfu();
       await cleanup(pair);
     }
   });

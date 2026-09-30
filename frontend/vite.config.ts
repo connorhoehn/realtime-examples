@@ -360,6 +360,21 @@ export default defineConfig(() => {
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/test-setup.ts'],
+    // The suite's endpoints, fixed. Vitest also loads the developer's
+    // `.env`/`.env.local`, so without these a module-level base URL
+    // (`PLATFORM_API_URL`, the gateway's HTTP base, …) was `http://localhost:…`
+    // in a set-up checkout and '' in a fresh clone or worktree — where the
+    // hooks that no-op without a base (api health, active-call resume, the
+    // presence snapshot, channel previews, the deck reads) never fetched and
+    // their suites timed out. These override the files, so every checkout runs
+    // the same suite. Nothing is listening on them: `fetch` is offline under
+    // test (src/test-setup.ts) and each suite stubs what it expects.
+    env: {
+      VITE_PLATFORM_API_URL: 'http://platform-api.test',
+      VITE_SOCIAL_API_URL: 'http://platform-api.test',
+      VITE_WS_URL: 'ws://gateway.test',
+      VITE_VIDEO_ENDPOINT: 'http://sfu.test',
+    },
     // e2e/ and e2e-integration/ are Playwright, not Vitest — skip so `vitest run` doesn't choke.
     exclude: ['e2e/**', 'e2e-integration/**', 'node_modules/**', 'dist/**'],
     server: {

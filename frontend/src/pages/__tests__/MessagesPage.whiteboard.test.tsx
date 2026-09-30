@@ -14,7 +14,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const pinState = vi.hoisted(() => ({ error: undefined as Error | undefined }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({
     send: vi.fn(), onMessage: () => () => {}, connectionState: 'connected',
     clientId: 'c1', currentChannel: 'general',

@@ -22,7 +22,8 @@ const h = vi.hoisted(() => ({
   lastPanelProps: null as null | { onOpenRun?: (runId: string) => void; highlightedMessageId?: string | null },
 }));
 
-vi.mock('@connorhoehn/realtime-modules/client', () => ({
+vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
   useGateway: () => ({
     send: vi.fn(),
     onMessage: () => () => {},
