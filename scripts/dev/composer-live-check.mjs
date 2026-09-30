@@ -38,7 +38,7 @@ const rec = (k, ok, v) => { results.push({ k, ok, v }); console.log(ok ? 'OK  ' 
 async function page(theme, [w,h]) {
   const ctx = await b.newContext({ viewport: { width: w, height: h } });
   await ctx.addInitScript(t => { try { localStorage.setItem('wsg-theme', t); } catch {} }, theme);
-  const p = await ctx.newPage(); p.on('pageerror', e => console.log('PAGEERR', e.message)); return p;
+  const p = await ctx.newPage(); p.on('pageerror', e => console.log('PAGEERR', e.message, (e.stack ?? '').split('\n').slice(1, 8).join(' | '))); return p;
 }
 async function shot(p, sel, name) {
   const r = await p.locator(sel).first().boundingBox();
@@ -101,16 +101,19 @@ async function proposal(theme, vp) {
   }
   await p.goto(`http://localhost:15174/documents/${PROPOSE_DOC}?type=page&as=alice`);
   await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
-  const s = await st(p, 'page-composer');
-  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText().catch(() => '')).trim();
-  rec(`proposal ${tag} arrives in Agent ("${pill}")`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
   const slot = '[data-testid="editor-shell-proposal"]';
   const item = (status) => `${slot} [data-testid="proposed-edit-strip-item"][data-status="${status}"]`;
   // The run's suggestion marks in the page (not the composer).
   const marks = () => p.evaluate(() => [...document.querySelectorAll('[data-suggestion-user*="~"]')].filter((e) => !e.closest('[data-testid="page-composer-dock"]')).length);
   const before = await marks();
-  await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(300);
-  await p.keyboard.type(`Add one short sentence at the end noting this page was checked on ${tag}.`);
+  await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(500);
+  const s = await st(p, 'page-composer');
+  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText({ timeout: 3000 }).catch(() => '')).trim();
+  rec(`proposal ${tag} arrives in Agent ("${pill}")`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
+  // 20 ms a key: zero-delay synthetic typing trips a pre-existing update loop in
+  // RichChatComposer's Agent mode (onUpdate → setState, "Maximum update depth").
+  // A fresh token each run: an instruction the page already satisfies is a no-op run, which proposes nothing.
+  await p.keyboard.type(`Add one short sentence at the end noting this page was checked on ${tag} (check ${Date.now().toString(36)}).`, { delay: 20 });
   await p.keyboard.press('Enter');
   const streaming = await p.waitForSelector(item('streaming'), { timeout: 15000 }).then(() => true, () => false);
   rec(`proposal ${tag} streaming item in editor-shell-proposal`, streaming);
@@ -118,7 +121,8 @@ async function proposal(theme, vp) {
   if (PROPOSE_STUB) { await p.close(); return; }
   const ready = await p.waitForSelector(item('ready'), { timeout: 150000 }).then(() => true, () => false);
   const readyCount = await p.locator(item('ready')).count();
-  rec(`proposal ${tag} ready item(s) arrive`, ready, `ready=${readyCount}`);
+  const task = (await p.locator('[data-testid="page-task-strip"]').first().innerText().catch(() => '')).replace(/\n/g, ' ');
+  rec(`proposal ${tag} ready item(s) arrive`, ready, `ready=${readyCount} task="${task}"`);
   if (!ready) { await p.close(); return; }
   await p.waitForTimeout(800);
   const withMarks = await marks();
@@ -173,14 +177,15 @@ for (const theme of THEMES) for (const vp of VPS) {
   await p.goto(`http://localhost:15174/documents/${DOC}?type=page&as=alice`);
   await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
   s = await st(p, 'page-composer'); rec(`doc ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-idle-${tag}`);
-  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText().catch(() => '')).trim();
-  rec(`doc ${tag} arrives in Agent mode`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
+  rec(`doc ${tag} arrives in Agent mode`, s.mode === 'agent', JSON.stringify({ mode: s.mode }));
   await noPageOverflow(p, `doc ${tag} idle`);
   await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(600);
   s = await st(p, 'page-composer');
   const chip = await p.locator('[data-testid="page-composer-references-item"]').innerText().catch(() => null);
   const wf = await p.locator('[data-testid="page-composer-dock-workflow"]').count();
-  rec(`doc ${tag} focus expands + chip + workflow`, s.collapsed === 'false' && !!chip && wf > 0, JSON.stringify({ ...s, chip, wf })); await shot(p, '[data-testid="page-composer-dock"]', `doc-focus-${tag}`);
+  rec(`doc ${tag} focus expands + chip + workflow`, s.collapsed === 'false' && !!chip && wf > 0, JSON.stringify({ ...s, chip, wf }));
+  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText({ timeout: 3000 }).catch(() => '')).trim();
+  rec(`doc ${tag} mode control reads "Agent"`, pill === 'Agent', JSON.stringify({ pill })); await shot(p, '[data-testid="page-composer-dock"]', `doc-focus-${tag}`);
   await noPageOverflow(p, `doc ${tag} focused`);
   await p.locator('[data-testid="page-composer-input"]').evaluate(e => e.blur()); await p.waitForTimeout(700);
   s = await st(p, 'page-composer'); rec(`doc ${tag} blur empty collapses`, s.collapsed === 'true', JSON.stringify(s));

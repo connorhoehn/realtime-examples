@@ -100,7 +100,7 @@ describe('useDocumentComposer — the agent-edit run as proposed edits', () => {
     expect(latest?.proposals.map((p) => p.status)).toEqual(['streaming']);
   });
 
-  it('completed: one ready proposal per change — insert keeps its range, a replace or delete replaces it; summary from the run', async () => {
+  it('completed: one ready proposal per change — insert keeps its range, a replace or delete replaces it; summary is the instruction', async () => {
     const { rerender } = render(ui());
     await act(async () => { await h.props!.onSend(message('Tighten the scope'), CTX); });
     h.suggestions = [
@@ -114,9 +114,9 @@ describe('useDocumentComposer — the agent-edit run as proposed edits', () => {
     h.status = { phase: 'completed', detail: 'Suggested 3 changes', suggestion: { key: `agent:haiku~${RUN}@1`, applied: 3 } } as AgentRunStatus;
     rerender(ui());
     expect(latest?.proposals).toEqual([
-      { id: `canvas:body::agent:haiku~${RUN}@1`, kind: 'replace', anchor: { from: 4, to: 40 }, content: { text: 'Scope: auth only.' }, summary: 'Suggested 3 changes', status: 'ready' },
-      { id: `canvas:body::agent:haiku~${RUN}.2@1`, kind: 'insert', anchor: { from: 80, to: 120 }, content: { text: 'Risks\nToken expiry' }, summary: 'Suggested 3 changes', status: 'ready' },
-      { id: `canvas:body::agent:haiku~${RUN}.3@1`, kind: 'replace', anchor: { from: 130, to: 150 }, content: { text: 'Removes “TBD”' }, summary: 'Suggested 3 changes', status: 'ready' },
+      { id: `canvas:body::agent:haiku~${RUN}@1`, kind: 'replace', anchor: { from: 4, to: 40 }, content: { text: 'Scope: auth only.' }, summary: 'Tighten the scope', status: 'ready' },
+      { id: `canvas:body::agent:haiku~${RUN}.2@1`, kind: 'insert', anchor: { from: 80, to: 120 }, content: { text: 'Risks\nToken expiry' }, summary: 'Tighten the scope', status: 'ready' },
+      { id: `canvas:body::agent:haiku~${RUN}.3@1`, kind: 'replace', anchor: { from: 130, to: 150 }, content: { text: 'Removes “TBD”' }, summary: 'Tighten the scope', status: 'ready' },
     ]);
     expect(latest?.onApplyAll).toBeTypeOf('function');
     expect(latest?.onDiscardAll).toBeTypeOf('function');

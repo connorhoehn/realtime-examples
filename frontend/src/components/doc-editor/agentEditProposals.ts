@@ -15,7 +15,8 @@
 //
 //   run queued / running / awaiting approval  → one `streaming` proposal,
 //                                               summary = the instruction
-//   run completed, marks under the run's key  → one `ready` proposal per mark
+//   run completed, marks under the run's key  → one `ready` proposal per mark,
+//                                               summary = the instruction
 //   run completed, marks not yet replicated   → still `streaming`
 //   run failed / rejected / a no-op           → nothing (the task strip says why)
 
@@ -60,10 +61,6 @@ export function proposalFromSuggestion(s: DocumentSuggestion, summary: string | 
   };
 }
 
-/** What a completed run said about itself, else the instruction. */
-export function runSummary(runStatus: AgentRunStatus | undefined, instruction: string): string {
-  return runStatus?.detail?.trim() || runStatus?.stepLabel?.trim() || instruction;
-}
 
 export interface AgentEditProposalsInput {
   runId: string;
@@ -88,7 +85,9 @@ export function agentEditProposals({
   if (inFlight) return streamingHidden ? [] : [streaming];
   if (phase !== 'completed' || runStatus?.noop) return [];
 
-  const summary = runSummary(runStatus, instruction);
+  // The instruction, not the run's detail: a completed document-agent run
+  // reports "Done", which says nothing about the edit being reviewed.
+  const summary = instruction;
   const live = runSuggestions(runId, suggestions);
   const ready = live
     .filter((s) => !verdicts[suggestionProposalId(s)])
