@@ -60,6 +60,7 @@ import { deckPreviewFromMetadata, deckPreviewNote, svgDataUri, type DeckPreviewC
 import { saveDeckRevision } from '../components/doc-editor/deckApi';
 import { createPresentationRow, presentationOpenPath } from '../components/doc-editor/useCreatePresentation';
 import { commandArgumentFromMessageDocuments } from '../chat/commands/deps';
+import { conversationTabToSearch, conversationViewFromTab } from '../chat/conversationTab';
 import { useServerChatCommands, useServerCommandTriggers } from '../chat/commands/serverCommands';
 import {
   buildAppSidePanelRenderers,
@@ -1315,7 +1316,14 @@ function MessagesPageBody() {
   // here because the shelf reads it: the dock slot lives in the Chat view's
   // panel, so on any other view the call floats instead of docking into a
   // panel nobody can see (it did — no call controls at all on Documents).
-  const [view, setView] = useState<ConversationFeature>('chat');
+  //
+  // The view is in the URL (`?tab=documents`) so it can be linked to and
+  // survives a reload; `?tab=files` — Files are listed inside Documents now —
+  // lands on Documents (chat/conversationTab.ts).
+  const view = conversationViewFromTab(searchParams.get('tab'));
+  const setView = useCallback((next: ConversationFeature) => {
+    setSearchParams((prev) => conversationTabToSearch(next, prev), { replace: true });
+  }, [setSearchParams]);
   // Activity / Mentions from the rail's shelf (see "A destination from the
   // shelf" below) replace
   // the conversation too, so they float the call the same way.
