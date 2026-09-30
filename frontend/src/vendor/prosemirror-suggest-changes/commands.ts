@@ -8,6 +8,9 @@
 //   * When a single suggestion is targeted, the specific Mark instance is
 //     removed rather than every mark of that type — otherwise accepting one
 //     author's edit silently deletes the other author's suggestion.
+//   * A textblock the suggestion made WHOLE is removed with it (see
+//     `removeWholeBlocks`), not emptied: rejecting an inserted paragraph, heading
+//     or list removes the block, and accepting a deleted one does the same.
 //
 // Accept and reject are deliberately ORDINARY ProseMirror steps on `state.tr`.
 // They are not custom transactions and carry no custom step types, so y-sync
@@ -23,6 +26,69 @@ import { sameSuggestion, suggestionIdentityOf, type SuggestionIdentity } from '.
 import { suggestChangesKey } from './plugin';
 import { findSuggestionMark, getSuggestionMarks } from './utils';
 import { ZERO_WIDTH_SPACE } from './zeroWidthSpace';
+
+/**
+ * Fork addition. Remove every textblock whose whole content carries `markType`
+ * (for `suggestionId`, or any author when none is given), together with any
+ * wrapper it was the only content of — a list item, then the list.
+ *
+ * Upstream marks a new block by anchoring its boundary in the block before it,
+ * so a revert's range crosses the boundary and joins the block away. A block a
+ * collaborator wrote straight into the Y.Doc — the document agent's proposed
+ * heading, paragraph, list, table — has no such anchor: only its text is
+ * marked. Deleting the text alone left the block behind: an empty heading, and
+ * (before platform-api marked lists) every bullet of a rejected run. The server
+ * resolves a review the same way (`resolveSuggestion` in documentAgentOps), so
+ * both paths now leave the same page.
+ *
+ * Runs BEFORE the text pass: that pass maps its positions through these
+ * deletions and skips what is gone, and its cross-block walk
+ * (`findSuggestionMarkEnd`) no longer strays into a block that is going anyway.
+ * A removal the schema would refuse (the document's only block) becomes the
+ * parent's default block instead — an empty paragraph, what an empty page is.
+ */
+function removeWholeBlocks(tr: Transform, markType: MarkType, suggestionId?: SuggestionIdentity): void {
+  const starts: number[] = [];
+  tr.doc.descendants((node, pos) => {
+    if (!node.isTextblock) return true;
+    let whole = node.childCount > 0;
+    node.forEach((child) => {
+      if (!findSuggestionMark(child.marks, markType, suggestionId)) whole = false;
+    });
+    if (whole) starts.push(pos);
+    return false;
+  });
+  // Back to front: a removal never moves a block before it.
+  for (let i = starts.length - 1; i >= 0; i--) {
+    const pos = starts[i] as number;
+    const node = tr.doc.nodeAt(pos);
+    if (!node) continue;
+    const $pos = tr.doc.resolve(pos);
+    let depth = $pos.depth;
+    let from = pos;
+    let to = pos + node.nodeSize;
+    while (depth > 0 && $pos.node(depth).childCount === 1) {
+      from = $pos.before(depth);
+      to = $pos.after(depth);
+      depth--;
+    }
+    const $from = tr.doc.resolve(from);
+    const index = $from.index();
+    if (!$from.parent.canReplace(index, index + 1)) {
+      // The parent needs a block here — the document's last one. Put back the
+      // block an empty parent starts with (a paragraph), so a rejected heading
+      // or list on an empty page leaves the page as it was; a block already of
+      // that type is simply emptied by the text pass.
+      const fill = $from.parent.contentMatchAt(index).defaultType?.createAndFill();
+      const current = tr.doc.nodeAt(from);
+      if (fill && current && fill.type !== current.type && $from.parent.canReplaceWith(index, index + 1, fill.type)) {
+        tr.replaceWith(from, to, fill);
+      }
+      continue;
+    }
+    tr.delete(from, to);
+  }
+}
 
 /**
  * Given a node and a transform, add steps to the transform that apply all marks
@@ -188,8 +254,9 @@ function applyModificationsToTransform(
 export function applySuggestionsToNode(node: Node): Node {
   const { deletion, insertion } = getSuggestionMarks(node.type.schema);
   const transform = new Transform(node);
+  removeWholeBlocks(transform, deletion);
   applySuggestionsToTransform(node, transform, insertion, deletion);
-  applyModificationsToTransform(node, transform, 1);
+  applyModificationsToTransform(transform.doc, transform, 1);
   return transform.doc;
 }
 
@@ -197,6 +264,7 @@ export function applySuggestionsToNode(node: Node): Node {
 export function revertSuggestionsToNode(node: Node): Node {
   const { deletion, insertion } = getSuggestionMarks(node.type.schema);
   const transform = new Transform(node);
+  removeWholeBlocks(transform, insertion);
   applySuggestionsToTransform(node, transform, deletion, insertion);
   applyModificationsToTransform(transform.doc, transform, -1);
   return transform.doc;
@@ -229,6 +297,7 @@ export function applySuggestionsToRange(doc: Node, from: number, to: number) {
 export function applySuggestions(state: EditorState, dispatch?: EditorView['dispatch']): boolean {
   const { deletion, insertion } = getSuggestionMarks(state.schema);
   const tr = state.tr;
+  removeWholeBlocks(tr, deletion);
   applySuggestionsToTransform(state.doc, tr, insertion, deletion);
   applyModificationsToTransform(tr.doc, tr, 1);
   tr.setMeta(suggestChangesKey, { skip: true });
@@ -258,6 +327,7 @@ export function applySuggestion(
   return (state, dispatch) => {
     const { deletion, insertion } = getSuggestionMarks(state.schema);
     const tr = state.tr;
+    if (from === undefined && to === undefined) removeWholeBlocks(tr, deletion, suggestionId);
     applySuggestionsToTransform(state.doc, tr, insertion, deletion, suggestionId, from, to);
     applyModificationsToTransform(tr.doc, tr, 1, suggestionId, from, to);
     if (!tr.steps.length) return false;
@@ -276,6 +346,7 @@ export function applySuggestion(
 export function revertSuggestions(state: EditorState, dispatch?: EditorView['dispatch']): boolean {
   const { deletion, insertion } = getSuggestionMarks(state.schema);
   const tr = state.tr;
+  removeWholeBlocks(tr, insertion);
   applySuggestionsToTransform(state.doc, tr, deletion, insertion);
   applyModificationsToTransform(tr.doc, tr, -1);
   tr.setMeta(suggestChangesKey, { skip: true });
@@ -305,6 +376,7 @@ export function revertSuggestion(
   return (state, dispatch) => {
     const { deletion, insertion } = getSuggestionMarks(state.schema);
     const tr = state.tr;
+    if (from === undefined && to === undefined) removeWholeBlocks(tr, insertion, suggestionId);
     applySuggestionsToTransform(state.doc, tr, deletion, insertion, suggestionId, from, to);
     applyModificationsToTransform(tr.doc, tr, -1, suggestionId, from, to);
     if (!tr.steps.length) return false;
