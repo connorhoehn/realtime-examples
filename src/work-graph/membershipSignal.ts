@@ -1,8 +1,8 @@
 // NFR #105: a chat membership write signals the Active Now access re-check.
 //
 // Chat membership is written on the gateway (realtime-modules ChatService →
-// DdbChatMembershipStore), not the platform, so the platform's grant signal
-// (NFR #21) never fires for it: a viewer removed from the audience
+// chat-members via realtime-modules' DynamoChatMembershipStore), not the
+// platform, so the platform's grant signal (NFR #21) never fires for it: a viewer removed from the audience
 // conversation kept their stream until the 60 s safety pass. This wrapper
 // publishes the same content-free `work-graph.access.changed` signal the
 // platform publishes for grants, naming the viewer whose memberships changed.

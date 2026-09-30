@@ -46,7 +46,7 @@
  * small by design (they stop being useful past a dozen), so there is no GSI and
  * no pagination.
  *
- * Same construction shape as DdbChatStore and DdbConversationsStore: options
+ * Same construction shape as the other gateway chat adapters: options
  * bag, injected AWS-SDK v3 client, resolved table name.
  */
 

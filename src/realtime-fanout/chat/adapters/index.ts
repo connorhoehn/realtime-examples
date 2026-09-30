@@ -1,11 +1,10 @@
 // realtime-fanout/chat/adapters/index.ts
-// Barrel for the gateway-side adapter that implements the
-// `@connorhoehn/realtime-modules/chat` ChatStore contract using AWS-SDK v3.
-
-export { DdbChatStore } from './DdbChatStore';
-export type { DdbChatStoreOpts } from './DdbChatStore';
-export { DdbChatMembershipStore } from './DdbChatMembershipStore';
-export type { DdbChatMembershipStoreOpts } from './DdbChatMembershipStore';
+// Barrel for the gateway-side chat adapters. The chat tables themselves
+// (chat-messages, chat-conversations, chat-members, chat-reads) are
+// realtime-modules' DynamoChatStore (`@connorhoehn/realtime-modules/server/
+// stores/dynamo`, rm >= 0.99.0); what stays here is the app's own: per-channel
+// table routing, the decorators, the conversation-state PATCH parser, and the
+// reactions / pins tables the library does not own.
 
 export { ChannelAwareChatStore } from './ChannelAwareChatStore';
 export type { ChannelAwareChatStoreOpts } from './ChannelAwareChatStore';
@@ -16,8 +15,6 @@ export type {
     IsLocalFn as ChatStoreIsLocalFn,
 } from './OwnershipGatedChatStore';
 
-export { DdbConversationsStore } from './DdbConversationsStore';
-export type { DdbConversationsStoreOptions, ConversationRow, ConversationStatePatch } from './DdbConversationsStore';
 export { parseConversationPatch, MUTE_FOREVER_MS } from './conversationStatePatch';
 export type { ParsedConversationPatch } from './conversationStatePatch';
 
@@ -38,9 +35,3 @@ export type { DdbPinsStoreOpts, PinnedMessage } from './DdbPinsStore';
 
 export { DdbMessageReactionsStore } from './DdbMessageReactionsStore';
 export type { DdbMessageReactionsStoreOpts } from './DdbMessageReactionsStore';
-
-// DdbChatReadReceiptsStore — one read CURSOR per (channel, person): how far
-// they have read, not a row per message they have seen. Separate from
-// chat-members on purpose; see the file header.
-export { DdbChatReadReceiptsStore } from './DdbChatReadReceiptsStore';
-export type { DdbChatReadReceiptsStoreOpts, ChatReadReceiptRow } from './DdbChatReadReceiptsStore';

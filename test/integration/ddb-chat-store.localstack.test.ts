@@ -1,6 +1,8 @@
 // test/integration/ddb-chat-store.localstack.test.ts
 //
-// Real DynamoDB integration tests for DdbChatStore.
+// Real DynamoDB integration tests for the chat-messages store the gateway
+// writes through: realtime-modules' DynamoMessagesTable (this app's
+// DdbChatStore until rm 0.99.0).
 //
 // Requires a live DynamoDB endpoint. Set LOCALSTACK_ENDPOINT (or the
 // legacy DDB_ENDPOINT alias used by the dev scripts) to target LocalStack:
@@ -21,7 +23,7 @@ import {
   DeleteTableCommand,
   waitUntilTableExists,
 } from '@aws-sdk/client-dynamodb';
-import { DdbChatStore } from '../../src/realtime-fanout/chat/adapters/DdbChatStore';
+import { DynamoMessagesTable } from '@connorhoehn/realtime-modules/server/stores/dynamo';
 
 // ---------------------------------------------------------------------------
 // Skip guard — tests require a real DynamoDB endpoint.
@@ -69,16 +71,16 @@ async function createChatTable(client: DynamoDBClient, tableName: string): Promi
 // ---------------------------------------------------------------------------
 
 (skip ? describe.skip : describe)(
-  'DdbChatStore — real LocalStack integration',
+  'chat-messages store — real LocalStack integration',
   () => {
     let client: DynamoDBClient;
-    let store: DdbChatStore;
+    let store: DynamoMessagesTable;
     const tableName = `test-chat-${Date.now()}`;
 
     beforeAll(async () => {
       client = makeClient(LOCALSTACK_ENDPOINT!);
       await createChatTable(client, tableName);
-      store = new DdbChatStore({ ddbClient: client, tableName });
+      store = new DynamoMessagesTable({ client, tableName });
     });
 
     afterAll(async () => {

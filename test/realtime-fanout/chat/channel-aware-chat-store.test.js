@@ -11,7 +11,7 @@
 //   - registerChannelTable is idempotent (second call with same channel is a no-op).
 //   - Constructor throws on missing ddbClient or defaultTableName.
 //
-// Strategy: mock DdbChatStore so we can observe which instance received each
+// Strategy: a recording DDB client, so we can observe which table received each
 // call without needing a real DDB client.
 
 'use strict';

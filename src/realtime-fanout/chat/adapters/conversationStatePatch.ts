@@ -1,7 +1,7 @@
 // realtime-fanout/chat/adapters/conversationStatePatch.ts
 /**
  * The body of `PATCH /api/chat/conversations/:channel`, read into the shape
- * `DdbConversationsStore` writes.
+ * realtime-modules' `DynamoConversationsStore` writes.
  *
  * Pure and separate from the route so the validation has tests that do not
  * need a server, a socket or a DDB client: every rule below is a decision
@@ -13,7 +13,7 @@
  * second flag, so one comparison answers "is this muted right now?".
  */
 
-import type { ConversationStatePatch } from './DdbConversationsStore';
+import type { ConversationStatePatch } from '@connorhoehn/realtime-modules/server/stores/dynamo';
 
 /** How long "mute" lasts when no end is given: long enough to mean "until I unmute". */
 export const MUTE_FOREVER_MS = 100 * 365 * 24 * 60 * 60 * 1000;

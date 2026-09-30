@@ -88,19 +88,20 @@ import {
 
 // Realtime-fanout domain services
 import { ChatService } from '@connorhoehn/realtime-modules/chat';
-import { changedMessageIndexMembers } from './realtime-fanout/chat/adapters/conversationIndexMembers';
+import {
+    DynamoChatStore,
+    type DynamoConversationsStore,
+    type DynamoChatReadReceiptStore,
+} from '@connorhoehn/realtime-modules/server/stores/dynamo';
 import {
     ChannelAwareChatStore,
-    DdbConversationsStore,
     parseConversationPatch,
     DdbMessageReactionsStore,
     DdbPinsStore,
     OwnershipGatedChatStore,
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
-import { DdbChatMembershipStore } from './realtime-fanout/chat/adapters/DdbChatMembershipStore';
 import { withMembershipAccessSignal } from './work-graph/membershipSignal';
-import { DdbChatReadReceiptsStore } from './realtime-fanout/chat/adapters/DdbChatReadReceiptsStore';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -311,7 +312,7 @@ class DistributedWebSocketServer {
     // Per-channel ChatStore router — allows operator-supplied tableName from
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
-    _conversationsStore: DdbConversationsStore | null;
+    _conversationsStore: DynamoConversationsStore | null;
 
     /**
      * A card the SERVER posted into a DM (a call card, a document card) is
@@ -324,10 +325,8 @@ class DistributedWebSocketServer {
      * held back by the index.
      */
     _indexSystemMessage(channel: string, posted: any): void {
-        if (!posted?.id || !this._conversationsStore) return;
-        const members = changedMessageIndexMembers(channel, undefined, []);
-        if (!members.length) return;
-        void this._conversationsStore.recordMessage({ channel, members, message: posted }).catch(() => { /* logged inside */ });
+        if (!this._conversationsStore) return;
+        void this._conversationsStore.recordSystemMessage(channel, posted).catch(() => { /* logged inside */ });
     }
 
     /**
@@ -377,7 +376,7 @@ class DistributedWebSocketServer {
     _pinsStore: DdbPinsStore | null;
     // Read receipts: one cursor per (channel, person). Same reasoning as the
     // two above — state that outlives the connection that wrote it.
-    _readReceiptsStore: DdbChatReadReceiptsStore | null;
+    _readReceiptsStore: DynamoChatReadReceiptStore | null;
     // PR-W2.2: late-bound RoomOwnershipService handle. The CRDT snapshot
     // gate consults this via a closure; it stays null until the singleton
     // resolves in `_attachPeerMessagingWhenReady`, at which point all
@@ -934,8 +933,13 @@ class DistributedWebSocketServer {
 
         if (config.server.enabledServices.includes('chat')) {
             // Gateway wires three concerns at the adapter layer:
-            //   1. ChatStore — DdbChatStore preserves the chat-messages table
-            //      wire format (channelId PK + messageId SK + 90d TTL).
+            //   1. Persistence — realtime-modules' DynamoChatStore (rm >= 0.99.0,
+            //      extracted from this gateway's own repositories, same four
+            //      tables, keys, item shapes and 90d TTL; its parity test
+            //      replays this app's commands). Messages go through the
+            //      app's decorators below (per-channel tables, @-mentions,
+            //      the ownership gate); conversations, members and reads are
+            //      the store's own.
             //   2. authz — enforceChannelPermission interceptor (handles
             //      userContext + checkChannelPermission + rich AUTHZ_CHANNEL_DENIED
             //      error frames via the service's own sendError).
@@ -945,6 +949,18 @@ class DistributedWebSocketServer {
             //      untouched and lazily rehydrate on the next handleGetHistory.
             //      onGained is a no-op (chat does not pre-warm).
             const chatTableName = tableName(process.env.DYNAMODB_CHAT_TABLE || 'chat-messages');
+            // Names are resolved here (DDB_TABLE_PREFIX included), so no
+            // tablePrefix is passed.
+            const chatTables = new DynamoChatStore({
+                client: this.dynamoClient,
+                tables: {
+                    messages: chatTableName,
+                    conversations: tableName(process.env.DYNAMODB_CHAT_CONVERSATIONS_TABLE || 'chat-conversations'),
+                    members: tableName(process.env.DYNAMODB_CHAT_MEMBERS_TABLE || 'chat-members'),
+                    reads: tableName(process.env.DYNAMODB_CHAT_READS_TABLE || 'chat-reads'),
+                },
+                logger: this.logger,
+            });
             // ChannelAwareChatStore routes per-channel writes to the DDB table
             // specified in the ChatRoom CRD (spec.persistence.tableName). Falls
             // back to the global DYNAMODB_CHAT_TABLE for channels without a CR.
@@ -957,13 +973,9 @@ class DistributedWebSocketServer {
                 logger: this.logger,
             });
             this._channelAwareChatStore = channelAwareChatStore;
-            // DM conversations index — written from the ChatService
-            // onDmMessage seam, read by GET /api/chat/conversations.
-            this._conversationsStore = new DdbConversationsStore({
-                ddbClient: this.dynamoClient,
-                tableName: tableName(process.env.DYNAMODB_CHAT_CONVERSATIONS_TABLE || 'chat-conversations'),
-                logger: this.logger,
-            });
+            // Conversations index — maintained by chatOptions()' hooks below,
+            // read by GET /api/chat/conversations.
+            this._conversationsStore = chatTables.conversations;
             // Reactions and pins are chat state, but they are not the chat
             // service's business: reactions belong to ReactionService (wired
             // below as its durable store) and pins are read and written over
@@ -984,11 +996,7 @@ class DistributedWebSocketServer {
             // refers to. Without this the chat service falls back to its own
             // in-memory store, which dies with the node and is invisible to
             // the other nodes' replays.
-            this._readReceiptsStore = new DdbChatReadReceiptsStore({
-                ddbClient: this.dynamoClient,
-                tableName: tableName(process.env.DYNAMODB_CHAT_READS_TABLE || 'chat-reads'),
-                logger: this.logger,
-            });
+            this._readReceiptsStore = chatTables.reads;
             // PR-W2.9: wrap the per-channel router with the ownership gate.
             // `ChatService.handleSendMessage` fires `chatStore.putMessage`
             // on whichever gateway node received the inbound WS frame; under
@@ -1042,24 +1050,42 @@ class DistributedWebSocketServer {
             });
             // Who is in each channel and from when they may read it. A channel
             // with no rows is open (every channel's behaviour before this);
-            // the first "add people" closes it. See DdbChatMembershipStore.
+            // the first "add people" closes it (chat-members).
             // NFR #105: every committed membership write signals the Active
             // Now access re-check for that viewer on whichever replica holds
             // their streams (see membershipSignal.ts).
-            const ddbMembershipStore = new DdbChatMembershipStore({
-                ddbClient: this.dynamoClient,
-                tableName: tableName(process.env.DYNAMODB_CHAT_MEMBERS_TABLE || 'chat-members'),
-                logger: this.logger,
-            });
             const membershipStore = this.pubSub
-                ? withMembershipAccessSignal(ddbMembershipStore, (topic, payload) => this.pubSub!.publish(topic, payload), this.logger)
-                : ddbMembershipStore;
+                ? withMembershipAccessSignal(chatTables.members, (topic, payload) => this.pubSub!.publish(topic, payload), this.logger)
+                : chatTables.members;
+            // chatOptions() wires the conversations index on every hook: a
+            // DM send indexes both members, a channel send the sender and
+            // recipients, an edit / delete / patched card re-indexes (a DM's
+            // pair, never just the sender; a delete previews "Message
+            // deleted"), a join seeds the audience, channelAudience reads
+            // the channel-index GSI, and read receipts go to chat-reads. The
+            // app adds only the notifications; its chatStore and
+            // membershipStore replace the store's with the decorated ones.
+            const chatOptions = chatTables.chatOptions({
+                // onDmMessage — push a notification to the OTHER members
+                // (sender excluded), which lights unread badges.
+                onDmMessage: (info) => this._notifyChatMembers(info, 'dm notification failed'),
+                // Rooms and named channels (realtime-modules >= 0.46.2): the
+                // same notification for a closed channel's members / an open
+                // channel's subscribers, sender excluded by the service, so a
+                // member who is not looking gets an unread count and the
+                // rail re-sorts — the way a dm always did.
+                onChannelMessage: (info) => this._notifyChatMembers(info, 'channel notification failed'),
+                // An edit or a delete notifies nobody — a change to what was
+                // said is not new traffic — so onMessageChanged is the
+                // store's alone.
+            });
             const chatService: any = new ChatService({
+                ...chatOptions,
+                chatStore,
+                membershipStore,
                 messageRouter: this.messageRouter,
                 logger: this.logger,
                 metricsCollector: this.metricsCollector,
-                chatStore,
-                membershipStore,
                 authz: (clientId: string, channel: string): boolean => {
                     // enforceChannelPermission already calls service.sendError on
                     // denial with the rich AUTHZ_CHANNEL_DENIED envelope. The
@@ -1078,9 +1104,8 @@ class DistributedWebSocketServer {
                 //     message from the connection's authenticated context
                 //     (same registry lookup the call-service spoof guard
                 //     uses) and drives chat:dm:* membership enforcement.
-                //   onDmMessage — maintains the per-user conversations
-                //     index and pushes a notification to the OTHER members
-                //     (sender excluded), which lights unread badges.
+                //     (onDmMessage and the other index hooks come from
+                //     chatOptions above.)
                 identityResolver: (clientId: string) => {
                     const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
                     const ctx = entry?.metadata?.userContext;
@@ -1090,52 +1115,6 @@ class DistributedWebSocketServer {
                         displayName: (ctx.displayName ?? ctx.name ?? undefined) as string | undefined,
                     };
                 },
-                onDmMessage: (info: { channel: string; members: string[]; message: any }) => {
-                    void this._conversationsStore?.recordMessage(info).catch(() => { /* logged inside */ });
-                    this._notifyChatMembers(info, 'dm notification failed');
-                },
-                // Rooms and named channels (realtime-modules >= 0.46.2): the
-                // same notification for a closed channel's members / an open
-                // channel's subscribers, sender excluded by the service, so a
-                // member who is not looking gets an unread count and the
-                // rail re-sorts — the way a dm always did. The conversations
-                // index is written too, for the row's preview and recency.
-                onChannelMessage: (info: { channel: string; members: string[]; message: any }) => {
-                    const sender = info.message?.userId as string | undefined;
-                    const indexed = { ...info, members: Array.from(new Set([...(sender ? [sender] : []), ...info.members])) };
-                    void this._conversationsStore?.recordMessage(indexed).catch(() => { /* logged inside */ });
-                    this._notifyChatMembers(info, 'channel notification failed');
-                },
-                // Who has ever joined an open channel: recorded on join, read
-                // back as the channel's audience when a message lands, so the
-                // person on another page still gets the unread.
-                // An edit or a delete (realtime-modules >= 0.48.0): the row's
-                // preview follows the message it shows. Nobody is notified —
-                // a change to what was said is not new traffic.
-                onMessageChanged: (info: { channel: string; kind: 'edited' | 'deleted'; message: any }) => {
-                    void (async () => {
-                        const sender = info.message?.userId as string | undefined;
-                        const recipients: string[] = typeof chatService?._channelMessageRecipients === 'function' && !info.channel.startsWith('chat:dm')
-                            ? await chatService._channelMessageRecipients(info.channel, sender)
-                            : [];
-                        // A DM's members are its name — never just the sender,
-                        // which rewrote the sender's row to a conversation with
-                        // nobody (conversationIndexMembers.ts).
-                        const members = changedMessageIndexMembers(info.channel, sender, recipients);
-                        const shown = info.kind === 'deleted' ? { ...info.message, message: 'Message deleted' } : info.message;
-                        await this._conversationsStore?.recordMessage({ channel: info.channel, members, message: shown });
-                    })().catch(() => { /* logged inside */ });
-                },
-                onChannelJoin: (info: { channel: string; userId: string }) => {
-                    void this._conversationsStore?.recordJoin(info.channel, info.userId).catch(() => { /* logged inside */ });
-                },
-                channelAudience: async (channel: string): Promise<string[]> =>
-                    (await this._conversationsStore?.listUsersForChannel(channel)) ?? [],
-                // Read receipts. Omitted, the service answers `read` and
-                // `receipts` as unsupported rather than failing — a deployment
-                // without the store is a deployment without receipts, not a
-                // broken chat.
-                ...(this._readReceiptsStore ? { readReceiptStore: this._readReceiptsStore } : {}),
             });
             if (process.env.ACTIVE_NOW_WORK_GRAPH_ENABLED === 'true') {
                 const serviceAuthSecret = (process.env.SERVICE_AUTH_SECRET || '').trim();

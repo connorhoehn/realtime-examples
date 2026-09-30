@@ -1,7 +1,9 @@
 // realtime-fanout/chat/adapters/ChannelAwareChatStore.ts
 //
 // Router-layer ChatStore implementation that routes read/write calls to the
-// correct per-channel DdbChatStore based on operator-supplied configuration.
+// correct per-channel messages table based on operator-supplied configuration.
+// Each table is realtime-modules' DynamoMessagesTable (the `chat-messages`
+// shape DynamoChatStore reads and writes, rm >= 0.99.0).
 //
 // Motivation:
 //   ChatRoom CRDs allow a per-room DDB table name via spec.persistence.tableName.
@@ -9,16 +11,16 @@
 //   DYNAMODB_CHAT_TABLE — making the "per-channel persistence" CRD claim false.
 //
 // Design:
-//   - A single fallback DdbChatStore is constructed from the global table name.
+//   - A single fallback table is constructed from the global table name.
 //   - When the control-plane publishes a ChatRoom config that includes a
-//     tableName, registerChannelTable() creates a dedicated DdbChatStore for
+//     tableName, registerChannelTable() creates a dedicated table store for
 //     that channel and subsequent ops are routed to it.
 //   - unregisterChannel() removes routing on CRD deletion; ops fall back to
 //     the default store.
 //   - All ChatStore methods are transparently delegated to the resolved store.
 
 import type { ChatStore, ChatMessage, ChatMessagePatch } from '@connorhoehn/realtime-modules/chat';
-import { DdbChatStore } from './DdbChatStore';
+import { DynamoMessagesTable } from '@connorhoehn/realtime-modules/server/stores/dynamo';
 
 export interface ChannelAwareChatStoreOpts {
   /** Table name used when no per-channel config has been registered. */
@@ -30,8 +32,8 @@ export interface ChannelAwareChatStoreOpts {
 }
 
 export class ChannelAwareChatStore implements ChatStore {
-  private readonly defaultStore: DdbChatStore;
-  private readonly storesByChannel = new Map<string, DdbChatStore>();
+  private readonly defaultStore: DynamoMessagesTable;
+  private readonly storesByChannel = new Map<string, DynamoMessagesTable>();
   private readonly opts: ChannelAwareChatStoreOpts;
 
   constructor(opts: ChannelAwareChatStoreOpts) {
@@ -42,10 +44,9 @@ export class ChannelAwareChatStore implements ChatStore {
       throw new Error('ChannelAwareChatStore: defaultTableName is required');
     }
     this.opts = opts;
-    this.defaultStore = new DdbChatStore({
-      ddbClient: opts.ddbClient,
+    this.defaultStore = new DynamoMessagesTable({
+      client: opts.ddbClient,
       tableName: opts.defaultTableName,
-      logger: opts.logger,
     });
   }
 
@@ -62,10 +63,9 @@ export class ChannelAwareChatStore implements ChatStore {
       // Already registered — skip silently; same table assumed.
       return;
     }
-    this.storesByChannel.set(channel, new DdbChatStore({
-      ddbClient: this.opts.ddbClient,
+    this.storesByChannel.set(channel, new DynamoMessagesTable({
+      client: this.opts.ddbClient,
       tableName,
-      logger: this.opts.logger,
     }));
     this.opts.logger?.info?.(
       `[ChannelAwareChatStore] registered channel "${channel}" → table "${tableName}"`,
@@ -105,7 +105,7 @@ export class ChannelAwareChatStore implements ChatStore {
   // Private
   // ---------------------------------------------------------------------------
 
-  private resolve(channel: string): DdbChatStore {
+  private resolve(channel: string): DynamoMessagesTable {
     return this.storesByChannel.get(channel) ?? this.defaultStore;
   }
 }

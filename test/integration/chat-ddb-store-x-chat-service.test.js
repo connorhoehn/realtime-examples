@@ -1,7 +1,9 @@
 // test/integration/chat-ddb-store-x-chat-service.test.js
 //
-// Seam test: gateway-side `DdbChatStore` adapter composed with the lifted
-// `ChatService` from `@connorhoehn/realtime-modules/chat`.
+// Seam test: the chat-messages table store the gateway writes through
+// (realtime-modules' `DynamoMessagesTable`, the `DdbChatStore` this app
+// used to own until rm 0.99.0) composed with `ChatService` from
+// `@connorhoehn/realtime-modules/chat`.
 //
 // Why this file exists: prior to this test the DDB adapter was
 // shape-only smoke tested (per test-coverage-debt-2026-05-19 audit,
@@ -45,7 +47,7 @@
 
 'use strict';
 
-const { DdbChatStore } = require('../../src/realtime-fanout/chat/adapters');
+const { DynamoMessagesTable } = require('@connorhoehn/realtime-modules/server/stores/dynamo');
 const { ChatService } = require('@connorhoehn/realtime-modules/chat');
 
 // ---- Fixtures ------------------------------------------------------------
@@ -136,7 +138,7 @@ function makeStubDdbClient() {
 function makeWiredService(opts = {}) {
     const ddbClient = opts.ddbClient || makeStubDdbClient();
     const tableName = 'chat-messages-test';
-    const store = new DdbChatStore({ ddbClient, tableName });
+    const store = new DynamoMessagesTable({ client: ddbClient, tableName });
     const router = new MockRouter();
     const logger = new NoopLogger();
     const svc = new ChatService({
@@ -149,7 +151,7 @@ function makeWiredService(opts = {}) {
 
 // ---- Tests --------------------------------------------------------------
 
-describe('DdbChatStore × ChatService — send roundtrip', () => {
+describe('chat-messages store × ChatService — send roundtrip', () => {
     test('handleSendMessage emits a PutItemCommand with the gateway-origin DDB schema', async () => {
         const { svc, ddbClient, router, tableName } = makeWiredService();
 
@@ -190,7 +192,7 @@ describe('DdbChatStore × ChatService — send roundtrip', () => {
     });
 });
 
-describe('DdbChatStore × ChatService — history fetch', () => {
+describe('chat-messages store × ChatService — history fetch', () => {
     test('getChannelHistory emits a QueryCommand and returns chronological (oldest-first)', async () => {
         const { svc, ddbClient, tableName } = makeWiredService();
 
@@ -254,7 +256,7 @@ describe('DdbChatStore × ChatService — history fetch', () => {
     });
 });
 
-describe('DdbChatStore × ChatService — metadata roundtrip', () => {
+describe('chat-messages store × ChatService — metadata roundtrip', () => {
     test('non-empty metadata is JSON-encoded on put and JSON-decoded on query', async () => {
         const { svc, ddbClient } = makeWiredService();
         svc.clientChannels.addSubscription('client-A', 'room-md');
@@ -284,7 +286,7 @@ describe('DdbChatStore × ChatService — metadata roundtrip', () => {
     });
 });
 
-describe('DdbChatStore × ChatService — empty history', () => {
+describe('chat-messages store × ChatService — empty history', () => {
     test('adapter returns [] for an unknown channel, service returns [] (not undefined/null)', async () => {
         const { svc, ddbClient } = makeWiredService();
 
@@ -297,7 +299,7 @@ describe('DdbChatStore × ChatService — empty history', () => {
     });
 });
 
-describe('DdbChatStore × ChatService — store error propagation', () => {
+describe('chat-messages store × ChatService — store error propagation', () => {
     test('PutItem rejection bubbles out of _persistMessage and lands in logger.error via handleSendMessage', async () => {
         const ddbClient = {
             send: jest.fn().mockImplementation((command) => {
