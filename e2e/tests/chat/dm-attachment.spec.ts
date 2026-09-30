@@ -12,7 +12,7 @@
 //      The PUT /api/uploads/:id is 200 and no send-error alert shows.
 //   2. The transcript shows it as an attachment card.
 //   3. The DM's Documents tab lists it (a `channel-file` row).
-//   4. hank sees the image render, and his bearer downloads the same bytes.
+//   4. hank sees the image render, and his download is the same bytes.
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -77,6 +77,14 @@ test.describe('chat/dm-attachment', () => {
       ).toBeVisible({ timeout: 15_000 });
 
       // ── 4. hank can open and download it ─────────────────────────────
+      // The card fetches the bytes with hank's own bearer (the upload GET is
+      // tenant-scoped by the token's org, which mintDevJwt does not carry —
+      // so the proof is the browser's download, not a minted-token fetch).
+      const fileId = new URL(attachment!.url, GATEWAY).pathname.split('/').pop()!;
+      const download = hank.waitForResponse(
+        (r) => r.request().method() === 'GET' && r.url().includes(`/api/uploads/${fileId}`),
+        { timeout: 30_000 },
+      );
       await hank.goto(`/social/chat/dm/${pair.a.userId}?as=${pair.b.asParam}`);
       const hankImg = hank.getByTestId('dm-thread').getByTestId('attachment-bubble-image').last();
       await expect(hankImg).toBeVisible({ timeout: 20_000 });
@@ -85,11 +93,9 @@ test.describe('chat/dm-attachment', () => {
         timeout: 15_000,
       }).toBeGreaterThan(0);
 
-      const url = new URL(attachment!.url, GATEWAY).toString();
-      const hankTok = mintDevJwt(pair.b.asParam);
-      const dl = await fetch(url, { headers: { Authorization: `Bearer ${hankTok.idToken}` } });
-      expect(dl.status, `hank GET ${url}`).toBe(200);
-      expect(Buffer.from(await dl.arrayBuffer()).equals(bytes), 'downloaded bytes differ from the upload').toBe(true);
+      const dl = await download;
+      expect(dl.status(), `hank GET ${dl.url()}`).toBe(200);
+      expect((await dl.body()).equals(bytes), 'downloaded bytes differ from the upload').toBe(true);
     } finally {
       await pair.disposeAll();
     }
