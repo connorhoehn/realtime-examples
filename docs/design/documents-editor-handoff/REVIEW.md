@@ -1472,3 +1472,40 @@ hover/focus like the row menu).
 Screenshots: `stacked-rail-33-{before,after}-{documents,page}-{light,dark}-{1280x720,1640x960}.png`,
 `stacked-rail-33-{before,after}-collapsed-light-1640x960.png` (Auth migration folded) and
 `stacked-rail-33-after-levels-light-1640x960.png`.
+
+## Documents: no horizontal overflow, no 400 on load (ui-components 2.407.35, realtime-modules 0.98.8, 2026-09-29)
+
+The two classes the visual audit had reported on every Documents shot since the stacked-rail entry above.
+
+**Horizontal overflow at 1280×720 (list 1587px, open page 1463px).** Not the composer. Measured with
+Playwright: every element past the window was an ancestor chain up to `<main>`; with `main { min-width: 0 }`
+injected, `scrollWidth` fell to 1280 on both surfaces and the only content wider than its box was the
+list's truncated snippet lines (min-content up to 1049px) and, on a page, the `DocumentToolbar` (it
+measures its own room, and the widened box told it everything fit). Root: ui-components
+`AppShell.tsx:180` — `<main>` is a `flex-1` item of the body row with the automatic minimum width, i.e.
+its content's min-content, so any nowrap line widened the page. Fix: `min-w-0` on `<main>`
+(ui-components **2.407.35**, `84fbc7cb`; pinned here in `6e476d1c`, now carried by 2.407.36). After it the
+toolbar measures 978px of room at 1280 and folds into ⋯; the docked composer fits its column on both
+surfaces. `scripts/dev/composer-live-check.mjs` now asserts `scrollWidth === clientWidth` on All
+documents and a page, idle and focused, light/dark × 1280×720/1640×960 (16 checks).
+
+**The 400 on every load.** CDP network log: `GET :13001/api/video/sessions/document/` (empty id) on
+`/documents` and the inbox (`/social/chat`), none on an open page. Caller: `DocumentCallController`
+(`frontend/src/components/doc-editor/call/DocumentCallController.tsx:84`) is mounted app-wide and passes
+`documentId: ''` until a document has been opened; realtime-modules `useDocumentCall` read the document
+listing and sent `call` `status` with an empty `lobbyName` regardless
+(`src/client/video/useDocumentCall.ts` — `readPlatformSession`, `sendStatus`, the discovery poll, the
+reconnect re-announce). Fix in the hook: `''` means no document yet — no listing read, no call read
+without a lobby, no `status` until an id arrives (realtime-modules **0.98.8**, `84904fd`, tag
+`realtime-modules-v0.98.8`; test: no PA read and no `status` with `''`, including after `refresh()`,
+both sent once the id arrives). Frontend pin only; the gateway's pin is unchanged (client-only fix).
+
+**Checks.** Live (:15174, both viewports): `/documents`, an open page and `/social/chat` — 0 console
+errors, 0 4xx, 0 empty-id requests or empty-lobby `status` frames, `scrollWidth === clientWidth`.
+`visual-audit.mjs --surfaces documents-list,documents-folders`: **12 FAIL → 0** (4 overflow + 8 console
+400). Full audit: 7 FAIL, none overflow or console — the presentation dock's type step (4) and the
+pipelines composer's placeholder contrast/type (3); `active-now-split` timed out waiting for its node.
+`composer-live-check.mjs` (ONLY=alldocs,doc): 0 failures. `npm run typecheck`, `npm run build` clean;
+vitest `src/components/doc-editor` 846/846 (the MessagesPage suites fail on unchanged main too — their
+`realtime-modules/client` mock lacks `useYjsDoc`). `type-audit.mjs` 17 paths, V1–V5 0.
+`chat-call-shelf` 13/14 on the full run, A15 (SFU-down hang-up) failed once and passed alone.
