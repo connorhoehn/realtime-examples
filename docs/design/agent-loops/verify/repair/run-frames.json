@@ -1,0 +1,383 @@
+[
+ {
+  "t": "11.2",
+  "as": "alice",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "send",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "message": "/agent Blank page title it pizza oven 2",
+   "metadata": {
+    "displayName": "Alice Chen",
+    "html": "<p>/agent Blank page title it pizza oven 2</p>",
+    "kind": "agent-run",
+    "command": "/agent",
+    "instruction": "Blank page title it pizza oven 2",
+    "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+    "pipelineId": "chat-agent-loop",
+    "agent": {
+     "userId": "agent:loop",
+     "displayName": "Agent loop"
+    },
+    "lab": {
+     "model": "sonnet",
+     "contextBudgetTokens": 200000,
+     "planSource": "pending",
+     "steps": []
+    },
+    "agentName": "Agent loop",
+    "agentUserId": "agent:loop"
+   }
+  }
+ },
+ {
+  "t": "11.4",
+  "as": "alice",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "sent",
+   "messageId": "munht5bb9oy56ryolie",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "timestamp": "2026-09-30T02:35:15.623Z"
+  }
+ },
+ {
+  "t": "11.4",
+  "as": "grace",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "message",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "message": {
+    "id": "munht5bb9oy56ryolie",
+    "clientId": "b8815cff-85f0-4ef6-b66c-d4d460ba1873",
+    "userId": "dev-alice",
+    "channel": "chat:dm:dev-alice:dev-grace",
+    "message": "/agent Blank page title it pizza oven 2",
+    "metadata": {
+     "html": "<p>/agent Blank page title it pizza oven 2</p>",
+     "kind": "agent-run",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven 2",
+     "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop",
+     "displayName": "Alice Chen"
+    },
+    "timestamp": "2026-09-30T02:35:15.623Z"
+   },
+   "timestamp": "2026-09-30T02:35:15.734Z",
+   "_meta": {
+    "seq": 3,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.734Z"
+   }
+  }
+ },
+ {
+  "t": "11.4",
+  "as": "alice",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "message",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "message": {
+    "id": "munht5bb9oy56ryolie",
+    "clientId": "b8815cff-85f0-4ef6-b66c-d4d460ba1873",
+    "userId": "dev-alice",
+    "channel": "chat:dm:dev-alice:dev-grace",
+    "message": "/agent Blank page title it pizza oven 2",
+    "metadata": {
+     "html": "<p>/agent Blank page title it pizza oven 2</p>",
+     "kind": "agent-run",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven 2",
+     "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop",
+     "displayName": "Alice Chen"
+    },
+    "timestamp": "2026-09-30T02:35:15.623Z"
+   },
+   "timestamp": "2026-09-30T02:35:15.734Z",
+   "_meta": {
+    "seq": 3,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.734Z"
+   }
+  }
+ },
+ {
+  "t": "11.4",
+  "as": "grace",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "read",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "messageId": "munht5bb9oy56ryolie",
+   "at": "2026-09-30T02:35:15.623Z"
+  }
+ },
+ {
+  "t": "11.5",
+  "as": "grace",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "userId": "dev-alice",
+   "displayName": "Alice Chen",
+   "readAt": "2026-09-30T02:35:15.623Z",
+   "updatedAt": "2026-09-30T02:35:15.798Z",
+   "timestamp": "2026-09-30T02:35:15.798Z",
+   "_meta": {
+    "seq": 4,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.826Z"
+   }
+  }
+ },
+ {
+  "t": "11.5",
+  "as": "grace",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "userId": "dev-grace",
+   "displayName": "Grace Wilson",
+   "readAt": "2026-09-30T02:35:15.623Z",
+   "updatedAt": "2026-09-30T02:35:15.826Z",
+   "timestamp": "2026-09-30T02:35:15.826Z",
+   "_meta": {
+    "seq": 5,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.863Z"
+   }
+  }
+ },
+ {
+  "t": "11.6",
+  "as": "alice",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "read",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "messageId": "munht5bb9oy56ryolie",
+   "at": "2026-09-30T02:35:15.623Z"
+  }
+ },
+ {
+  "t": "11.6",
+  "as": "alice",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "userId": "dev-alice",
+   "displayName": "Alice Chen",
+   "readAt": "2026-09-30T02:35:15.623Z",
+   "updatedAt": "2026-09-30T02:35:15.798Z",
+   "timestamp": "2026-09-30T02:35:15.798Z",
+   "_meta": {
+    "seq": 4,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.826Z"
+   }
+  }
+ },
+ {
+  "t": "11.6",
+  "as": "alice",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "readReceipt",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "userId": "dev-grace",
+   "displayName": "Grace Wilson",
+   "readAt": "2026-09-30T02:35:15.623Z",
+   "updatedAt": "2026-09-30T02:35:15.826Z",
+   "timestamp": "2026-09-30T02:35:15.826Z",
+   "_meta": {
+    "seq": 5,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:15.863Z"
+   }
+  }
+ },
+ {
+  "t": "13.2",
+  "as": "alice",
+  "dir": "sent",
+  "f": {
+   "service": "chat",
+   "action": "typing",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "typing": false
+  }
+ },
+ {
+  "t": "13.2",
+  "as": "grace",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "typing",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "clientId": "b8815cff-85f0-4ef6-b66c-d4d460ba1873",
+   "userId": "dev-alice",
+   "displayName": "Alice Chen",
+   "typing": false,
+   "timestamp": "2026-09-30T02:35:17.557Z",
+   "_meta": {
+    "seq": 6,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:17.557Z"
+   }
+  }
+ },
+ {
+  "t": "25.1",
+  "as": "grace",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "messageUpdated",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "message": {
+    "id": "munht5bb9oy56ryolie",
+    "clientId": "b8815cff-85f0-4ef6-b66c-d4d460ba1873",
+    "userId": "dev-alice",
+    "channel": "chat:dm:dev-alice:dev-grace",
+    "message": "Alice Chen created pizza oven 2",
+    "metadata": {
+     "html": "<p>/agent Blank page title it pizza oven 2</p>",
+     "kind": "document",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven 2",
+     "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop",
+     "displayName": "Alice Chen",
+     "documentId": "c1ceb4e7-aa06-4707-9141-6e831feb39b9",
+     "title": "pizza oven 2",
+     "icon": "📄",
+     "createdBy": "Alice Chen",
+     "createdById": "dev-alice",
+     "run": {
+      "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+      "pipelineId": "chat-agent-loop",
+      "summary": "“Blank page title it pizza oven 2” · Created by the agent for Alice Chen & Grace Wilson"
+     }
+    },
+    "timestamp": "2026-09-30T02:35:15.623Z",
+    "editedAt": "2026-09-30T02:35:29.428Z"
+   },
+   "timestamp": "2026-09-30T02:35:29.428Z",
+   "_meta": {
+    "seq": 7,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:29.434Z"
+   }
+  }
+ },
+ {
+  "t": "25.1",
+  "as": "alice",
+  "dir": "recv",
+  "f": {
+   "type": "chat",
+   "action": "messageUpdated",
+   "channel": "chat:dm:dev-alice:dev-grace",
+   "message": {
+    "id": "munht5bb9oy56ryolie",
+    "clientId": "b8815cff-85f0-4ef6-b66c-d4d460ba1873",
+    "userId": "dev-alice",
+    "channel": "chat:dm:dev-alice:dev-grace",
+    "message": "Alice Chen created pizza oven 2",
+    "metadata": {
+     "html": "<p>/agent Blank page title it pizza oven 2</p>",
+     "kind": "document",
+     "command": "/agent",
+     "instruction": "Blank page title it pizza oven 2",
+     "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+     "pipelineId": "chat-agent-loop",
+     "agent": {
+      "userId": "agent:loop",
+      "displayName": "Agent loop"
+     },
+     "lab": {
+      "model": "sonnet",
+      "contextBudgetTokens": 200000,
+      "planSource": "pending",
+      "steps": []
+     },
+     "agentName": "Agent loop",
+     "agentUserId": "agent:loop",
+     "displayName": "Alice Chen",
+     "documentId": "c1ceb4e7-aa06-4707-9141-6e831feb39b9",
+     "title": "pizza oven 2",
+     "icon": "📄",
+     "createdBy": "Alice Chen",
+     "createdById": "dev-alice",
+     "run": {
+      "runId": "6d9d3e5f-23c5-453e-b4d2-aa15d022bf2e",
+      "pipelineId": "chat-agent-loop",
+      "summary": "“Blank page title it pizza oven 2” · Created by the agent for Alice Chen & Grace Wilson"
+     }
+    },
+    "timestamp": "2026-09-30T02:35:15.623Z",
+    "editedAt": "2026-09-30T02:35:29.428Z"
+   },
+   "timestamp": "2026-09-30T02:35:29.428Z",
+   "_meta": {
+    "seq": 7,
+    "nodeId": "wsg-realtime-examples-gateway-776cc95ccc-rlqnq-1-1790735302231-6026f8c2",
+    "timestamp": "2026-09-30T02:35:29.434Z"
+   }
+  }
+ }
+]
