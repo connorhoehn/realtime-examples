@@ -266,3 +266,39 @@ describe('IncomingCallToast — Join carries the call', () => {
     expect(onJoin.mock.calls[0]![1]).toBe('call-group-1');
   });
 });
+
+// join-knock: a private (`dm:`) lobby admits the people it names, so a
+// knocker is recorded as a guest of the live call BEFORE the admit goes out —
+// otherwise their join is refused and no call appears for them.
+describe('IncomingCallToast — Admit lets the knocker in first', () => {
+  const knockFrame = () => ({
+    type: 'call',
+    action: 'invite',
+    data: {
+      callId: 'knock-1', callerId: 'bob', callerName: 'Bob',
+      lobbyName: 'dm:carol:hank', targetUserIds: ['carol'], knock: true,
+    },
+    timestamp: Date.now(),
+  } as unknown as GatewayMessage);
+
+  it('grants the guest, then sends the admit invite to the knocker', async () => {
+    const { onMessage, dispatch, sendMessage } = makeBus();
+    const admitGuest = vi.fn(async () => true);
+    render(<IncomingCallToast onMessage={onMessage} sendMessage={sendMessage} localUserId="carol" onJoin={vi.fn()} admitGuest={admitGuest} />);
+    await act(async () => { dispatch(knockFrame()); });
+    await act(async () => { screen.getByTestId('knock-admit').click(); });
+    expect(admitGuest).toHaveBeenCalledWith('dm:carol:hank', 'bob');
+    const admit = sendMessage.mock.calls.map((c) => c[0]).find((m) => m.admit === true);
+    expect(admit).toMatchObject({ service: 'call', action: 'invite', lobbyName: 'dm:carol:hank', targetUserIds: ['bob'] });
+    expect(admitGuest.mock.invocationCallOrder[0]).toBeLessThan(sendMessage.mock.invocationCallOrder.at(-1)!);
+  });
+
+  it('a refused grant sends no admit and leaves the knock on screen', async () => {
+    const { onMessage, dispatch, sendMessage } = makeBus();
+    render(<IncomingCallToast onMessage={onMessage} sendMessage={sendMessage} localUserId="carol" onJoin={vi.fn()} admitGuest={async () => false} />);
+    await act(async () => { dispatch(knockFrame()); });
+    await act(async () => { screen.getByTestId('knock-admit').click(); });
+    expect(sendMessage.mock.calls.map((c) => c[0]).find((m) => m.admit === true)).toBeUndefined();
+    expect(screen.getByTestId('knock-request-toast')).toBeTruthy();
+  });
+});

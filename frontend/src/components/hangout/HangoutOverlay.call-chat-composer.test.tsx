@@ -23,7 +23,7 @@
 // checked here is the WIRING, not the library's Tiptap behaviour.
 
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 
 const h = vi.hoisted(() => ({
@@ -244,8 +244,8 @@ function hookReturn() {
   };
 }
 
-function renderOverlay(sendMessage = vi.fn()) {
-  render(<HangoutOverlay open onClose={vi.fn()} sendMessage={sendMessage} onMessage={() => () => {}} />);
+function renderOverlay(sendMessage = vi.fn(), lobbyName?: string) {
+  render(<HangoutOverlay open onClose={vi.fn()} sendMessage={sendMessage} onMessage={() => () => {}} {...(lobbyName ? { lobbyName } : {})} />);
   return sendMessage;
 }
 
@@ -279,15 +279,41 @@ describe('HangoutOverlay — call chat composer', () => {
     expect(memberIds.has('dev-erin')).toBe(false);
   });
 
-  it('rings an off-call mention into the call rather than opening an add-to-chat step', () => {
+  it('rings an off-call mention into the call rather than opening an add-to-chat step', async () => {
     mockUseLVSHangout.mockReturnValue(hookReturn());
     const sendMessage = renderOverlay();
     fireEvent.click(screen.getByTestId('call-chat-mention-outsider'));
-    expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
       service: 'call',
       action: 'invite',
       targetUserIds: ['dev-erin'],
-    }));
+    })));
+  });
+
+  // join-knock: a private dm: lobby admits the people it names; an invitee
+  // outside it is made a guest of the live call before the ring goes out.
+  it('on a private DM call, grants the invitee as a guest before ringing them', async () => {
+    mockUseLVSHangout.mockReturnValue(hookReturn());
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('{}', { status: 200 }));
+    const sendMessage = renderOverlay(vi.fn(), 'dm:dev-dave:me-cognito-sub');
+    fireEvent.click(screen.getByTestId('call-chat-mention-outsider'));
+    await waitFor(() => expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({ action: 'invite', targetUserIds: ['dev-erin'] })));
+    const grant = fetchSpy.mock.calls.find(([u]) => String(u).endsWith('/api/video/sessions/guests'));
+    expect(grant).toBeTruthy();
+    expect(JSON.parse(String((grant![1] as RequestInit).body))).toEqual({ lobbyName: 'dm:dev-dave:me-cognito-sub', userIds: ['dev-erin'] });
+    fetchSpy.mockRestore();
+  });
+
+  it('on a private DM call, a refused grant rings nobody', async () => {
+    mockUseLVSHangout.mockReturnValue(hookReturn());
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (u) =>
+      new Response('{}', { status: String(u).endsWith('/api/video/sessions/guests') ? 404 : 200 }));
+    const sendMessage = renderOverlay(vi.fn(), 'dm:dev-dave:me-cognito-sub');
+    fireEvent.click(screen.getByTestId('call-chat-mention-outsider'));
+    await waitFor(() => expect(fetchSpy.mock.calls.some(([u]) => String(u).endsWith('/api/video/sessions/guests'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sendMessage.mock.calls.map((c) => c[0]).find((m) => m.action === 'invite' && (m.targetUserIds as string[] | undefined)?.includes('dev-erin'))).toBeUndefined();
+    fetchSpy.mockRestore();
   });
 
   it('says what the call chat is for when nothing has been said yet', () => {

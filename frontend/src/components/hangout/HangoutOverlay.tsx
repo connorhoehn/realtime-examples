@@ -77,6 +77,7 @@ import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReact
 import { useJoinedCallLog } from '../../hooks/useJoinedCallLog';
 import { captionWsChannel } from '../../lib/captionChannel';
 import { useIdentityContext } from '../../contexts/IdentityContext';
+import { grantCallGuests } from '../../utils/callAdmission';
 import { useMediaEffectsContextOptional } from '../../contexts/MediaEffectsContext';
 import { usePresenceContextOptional } from '../../contexts/PresenceContext';
 import type { VideoDockSidePanel } from '../../contexts/activeSession';
@@ -1753,8 +1754,17 @@ function HangoutSessionBody({
     return out;
   }, [presenceUsers, inCallUserCalls, lobbyName, identityUserId]);
 
-  const handleInvite = useCallback((userIds: string[]) => {
+  // A private (`dm:`) lobby admits the people its name lists; anyone else we
+  // invite is recorded as a guest of this live call FIRST, or their accept
+  // opens a session platform-api refuses (404) and no call ever appears for
+  // them (utils/callAdmission.ts). The ring waits for the grant.
+  const { idToken: inviteIdToken } = useIdentityContext();
+  const handleInvite = useCallback(async (userIds: string[]) => {
     if (userIds.length === 0) return;
+    if (!(await grantCallGuests(inviteIdToken, lobbyName, userIds))) {
+      toastCtx?.toast('Could not add them to this call', { type: 'error' });
+      return;
+    }
     try {
       sendMessage({
         service: 'call',
@@ -1783,7 +1793,7 @@ function HangoutSessionBody({
       console.warn('[HangoutSession] mid-call invite failed', e);
       toastCtx?.toast('Could not send the invite', { type: 'error' });
     }
-  }, [sendMessage, callId, lobbyName, identityUserId, displayName, inviteCandidates, toastCtx]);
+  }, [sendMessage, callId, lobbyName, identityUserId, displayName, inviteCandidates, toastCtx, inviteIdToken]);
 
   // CallWidget still needs CallWidgetParticipant[] for its own controls
   // logic (mute/camera display, "X in call" count) — strip it down.

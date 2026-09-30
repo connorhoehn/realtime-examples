@@ -1658,7 +1658,7 @@ function MessagesPageBody() {
   const peerCall = useMemo(() => {
     for (const p of activePeers) {
       const call = hangout?.inCallUserCalls.get(p.userId);
-      if (call) return call;
+      if (call) return { ...call, ownerId: p.userId, ownerName: p.displayName };
     }
     return null;
   }, [activePeers, hangout]);
@@ -1969,13 +1969,19 @@ function MessagesPageBody() {
     }
     if (callTargets.length === 0) return;
     if (peerCall) {
-      hangout.openHangout(
-        peerCall.lobbyName,
-        callTargets.map((t) => t.userId),
-        callTargets.map((t) => t.displayName),
+      // "Join the call" is a claim from presence, which can be stale, and the
+      // call may be someone else's private one. The provider's one Join path
+      // decides (utils/callAdmission.ts): walk in when this lobby names you,
+      // KNOCK when it is their private call (someone inside admits you), and
+      // ring this conversation's people when the call is already over. Opening
+      // the lobby straight away sent no knock and no ring — the header read
+      // "In call" over nothing, or "Calling…" that never rang anyone.
+      hangout.joinCallInProgress(peerCall.lobbyName, {
+        ownerId: peerCall.ownerId,
+        ownerName: peerCall.ownerName,
         audioOnly,
-        true,
-      );
+        ringFresh: () => hangout.callUsers(callTargets, audioOnly),
+      });
       return;
     }
     hangout.callUsers(callTargets, audioOnly);

@@ -48,6 +48,12 @@ export interface IncomingCallToastProps {
   onSwitch?: (lobbyName: string) => void;
   /** Someone admitted a knock we sent — join their lobby immediately. */
   onAdmitted?: (lobbyName: string) => void;
+  /** Lets the knocker into a private call before the admit goes out: a
+   *  `dm:` lobby admits the people it names, so a third person is recorded
+   *  as a guest of the live call first (utils/callAdmission.ts). Resolve
+   *  false and the admit is not sent (the knocker could not get in); the
+   *  knock stays on screen so Admit can be tried again. Absent = no grant. */
+  admitGuest?: (lobbyName: string, userId: string) => Promise<boolean>;
   /** A ring aged out unanswered — parent leaves a missed-call trace. */
   onMissed?: (callerName: string) => void;
   /** Our own display name — stamped on the admit-invite so the knocker's
@@ -193,6 +199,7 @@ export function IncomingCallToast({
   inCall = false,
   onSwitch,
   onAdmitted,
+  admitGuest,
   onMissed,
   localDisplayName,
 }: IncomingCallToastProps) {
@@ -360,7 +367,9 @@ export function IncomingCallToast({
               data-testid="knock-admit"
               variant="link"
               size="sm"
-              onClick={() => {
+              onClick={async () => {
+                const knock = current;
+                if (admitGuest && !(await admitGuest(knock.lobbyName, knock.callerId))) return;
                 try {
                   // Admission IS an invite — same verb, `admit: true` so
                   // the knocker's client joins straight through instead
@@ -371,8 +380,8 @@ export function IncomingCallToast({
                     callId: `admit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
                     callerId: localUserId,
                     callerName: localDisplayName || 'Someone',
-                    lobbyName: current.lobbyName,
-                    targetUserIds: [current.callerId],
+                    lobbyName: knock.lobbyName,
+                    targetUserIds: [knock.callerId],
                     admit: true,
                   });
                 } catch { /* fire-and-forget */ }

@@ -49,7 +49,7 @@ import type { CallRef } from '../components/hangout/HangoutOverlay';
 import { ResumeCallController } from '../components/hangout/ResumeCallController';
 import { ActiveCallDiscoveryController } from '../components/hangout/ActiveCallDiscoveryController';
 import { applyRosterFrame, dropOwnMembership, type CallRoster } from '../components/hangout/callRoster';
-import { shouldKnockToJoin } from '@connorhoehn/realtime-modules/call';
+import { joinInProgressAction, grantCallGuests } from '../utils/callAdmission';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -131,6 +131,18 @@ export interface HangoutDomainValue {
    *  progress inherits that call's settings, because they are not ours to
    *  redefine. */
   callUser: (targetUserId: string, targetName: string, audioOnly?: boolean) => void;
+  /**
+   * Join a call already in progress on `lobbyName` that you are not on — the
+   * DM header's "Join the call". Verifies the call is live, then walks in
+   * (you are named in the lobby, or it is open), knocks (someone else's
+   * private call — someone inside admits you), or, when the in-call marker
+   * was stale, runs `ringFresh` (ring the conversation's people). See
+   * utils/callAdmission.ts.
+   */
+  joinCallInProgress: (
+    lobbyName: string,
+    opts: { ownerId: string; ownerName: string; audioOnly?: boolean; ringFresh: () => void },
+  ) => void;
   /** Sidebar multi-select group-call handler. */
   callUsers: (
     targets: Array<{ userId: string; displayName: string }>,
@@ -584,6 +596,73 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
   // behavioural gain). Admission is an `invite` with `admit: true`.
   const knockRef = useRef<{ callId: string; lobbyName: string; name: string } | null>(null);
 
+  const knock = useCallback((lobbyName: string, fallbackTargetId: string, ownerName: string) => {
+    const me = userId;
+    if (!me) return;
+    const callId = `knock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // Ask everyone we know to be in that lobby, not just the person
+    // whose row was clicked — any participant can let you in, and the
+    // clicked user may be the one who is away from their keyboard.
+    const occupants: string[] = [];
+    for (const [uid, call] of inCallUserIds) {
+      if (call.lobbyName === lobbyName && uid !== me) occupants.push(uid);
+    }
+    knockRef.current = { callId, lobbyName, name: ownerName };
+    try {
+      sendMessage({
+        service: 'call',
+        action: 'invite',
+        callId,
+        callerId: me,
+        callerName: myDisplayName || 'Someone',
+        lobbyName,
+        targetUserIds: occupants.length > 0 ? occupants : [fallbackTargetId],
+        knock: true,
+      });
+    } catch { /* fire-and-forget */ }
+    toast(`Asked to join ${ownerName}'s call — waiting to be let in`, {
+      type: 'info',
+      durationMs: 6000,
+    });
+  }, [userId, inCallUserIds, sendMessage, toast, myDisplayName]);
+
+  // Join someone else's call in progress — the ONE path every "Join" on a
+  // call you are not yet on takes (the DM header, the sidebar 📞, the Call
+  // picker). utils/callAdmission.ts has the rule: verify the marker with a
+  // `status` round-trip; stale → heal it and ring (`ringFresh`); live and you
+  // are named in the lobby (or it is open) → walk in; live and private to
+  // others → knock. We are the JOINER when walking in (isJoiner=true), so
+  // the broadcast-invite-on-join effect stays off — without it every tab of
+  // the people already in the call would ring for a call they are on.
+  const joinCallInProgress = useCallback((
+    lobbyName: string,
+    opts: { ownerId: string; ownerName: string; audioOnly?: boolean; ringFresh: () => void },
+  ) => {
+    const me = userId;
+    if (!me) return;
+    void verifyLobbyActive(lobbyName).then((live) => {
+      const action = joinInProgressAction(lobbyName, me, live);
+      if (action === 'knock') {
+        knock(lobbyName, opts.ownerId, opts.ownerName);
+        return;
+      }
+      if (action === 'walk-in') {
+        openHangout(lobbyName, [], [], opts.audioOnly ?? false, true /* isJoiner */);
+        return;
+      }
+      console.info('[HangoutDomain] stale in-call entry for', lobbyName, '— ringing instead');
+      // Heal the map so the header and the sidebar dot stop lying too.
+      setInCallUserIds((prev) => {
+        const next = new Map(prev);
+        for (const [uid, call] of prev) {
+          if (call.lobbyName === lobbyName) next.delete(uid);
+        }
+        return next;
+      });
+      opts.ringFresh();
+    });
+  }, [userId, verifyLobbyActive, knock, openHangout]);
+
   const callUser = useCallback((targetUserId: string, targetName: string, audioOnly = false) => {
     // Both ends compute the same deterministic lobby name so
     // findOrCreate puts them in the same SFU channel.
@@ -593,73 +672,16 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
       const lobbyName = `dm:${[me, targetUserId].sort().join(':')}`;
       openHangout(lobbyName, [targetUserId], [targetName], audioOnly);
     };
-    const knock = (lobbyName: string) => {
-      const callId = `knock-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      // Ask everyone we know to be in that lobby, not just the person
-      // whose row was clicked — any participant can let you in, and the
-      // clicked user may be the one who is away from their keyboard.
-      const occupants: string[] = [];
-      for (const [uid, call] of inCallUserIds) {
-        if (call.lobbyName === lobbyName && uid !== me) occupants.push(uid);
-      }
-      knockRef.current = { callId, lobbyName, name: targetName };
-      try {
-        sendMessage({
-          service: 'call',
-          action: 'invite',
-          callId,
-          callerId: me,
-          callerName: myDisplayName || 'Someone',
-          lobbyName,
-          targetUserIds: occupants.length > 0 ? occupants : [targetUserId],
-          knock: true,
-        });
-      } catch { /* fire-and-forget */ }
-      toast(`Asked to join ${targetName}'s call — waiting to be let in`, {
-        type: 'info',
-        durationMs: 6000,
-      });
-    };
-    // W10 — if the target is already in a call, jump into
-    // THEIR lobby instead of computing a fresh dm: one.
-    // Lets you "join Alice's call in progress" with one
-    // click. In this case we're the JOINER (not initiating
-    // a fresh ring), so set isJoiner=true to suppress the
-    // broadcast-invite-on-join effect — without it, every
-    // tab of the target user (including the one already in
-    // the call) gets a fresh "Incoming call" toast and the
-    // in-call tab rings for a call it's already in.
+    // W10 — the target is already in a call: join THEIR lobby (or knock,
+    // or ring when the marker is stale) instead of computing a fresh dm:.
+    // Joining inherits that call's settings, so audioOnly stays off.
     const inCall = inCallUserIds.get(targetUserId);
     if (inCall && inCall.lobbyName) {
-      void verifyLobbyActive(inCall.lobbyName).then((live) => {
-        if (live) {
-          const lobby = inCall.lobbyName;
-          // Private + provably a party ⇒ walk in; otherwise knock. A hashed
-          // `dmg:` group proves nothing (the hash is one-way), so it knocks:
-          // a group that outgrew the channel-name cap must not become
-          // joinable by anyone who clicks a participant.
-          if (shouldKnockToJoin(lobby, me)) {
-            knock(lobby);
-            return;
-          }
-          openHangout(lobby, [], [], false, true /* isJoiner */);
-          return;
-        }
-        console.info('[HangoutDomain] stale in-call entry for', targetUserId, '— ringing instead');
-        // Heal the map so the sidebar dot stops lying too.
-        setInCallUserIds((prev) => {
-          const next = new Map(prev);
-          for (const [uid, call] of prev) {
-            if (call.lobbyName === inCall.lobbyName) next.delete(uid);
-          }
-          return next;
-        });
-        ringFresh();
-      });
+      joinCallInProgress(inCall.lobbyName, { ownerId: targetUserId, ownerName: targetName, ringFresh });
       return;
     }
     ringFresh();
-  }, [userId, inCallUserIds, openHangout, verifyLobbyActive, sendMessage, toast, myDisplayName]);
+  }, [userId, inCallUserIds, openHangout, joinCallInProgress]);
 
   // A knock we sent was refused. Without this the requester waits
   // forever on a "waiting to be let in" toast that never resolves.
@@ -895,6 +917,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    joinCallInProgress,
     joinRoomBySlug,
     endSession,
     activeSession,
@@ -918,6 +941,7 @@ export function HangoutDomainProvider({ children }: { children: ReactNode }) {
     joinHangoutRoom,
     callUser,
     callUsers,
+    joinCallInProgress,
     joinRoomBySlug,
     endSession,
     activeSession,
@@ -1180,6 +1204,11 @@ export function HangoutDomainOverlays() {
         inCall={hangout.open}
         forwarding={callForwarding}
         onSwitch={switchToCall}
+        admitGuest={async (lobbyName, knockerId) => {
+          const ok = await grantCallGuests(idToken, lobbyName, [knockerId]);
+          if (!ok) toast('Could not let them in — try Admit again', { type: 'error' });
+          return ok;
+        }}
         onAdmitted={(lobbyName) => {
           toast('You were let in', { type: 'success' });
           openHangout(lobbyName, [], [], audioOnlyForLobby(lobbyName), true /* isJoiner */);
