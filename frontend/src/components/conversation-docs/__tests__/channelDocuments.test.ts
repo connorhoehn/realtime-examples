@@ -62,6 +62,16 @@ describe('mergeChannelDocuments', () => {
     expect(out.map((d) => d.documentId)).toEqual(['d1']);
   });
 
+  // The list's icon is lost on a gateway restart; the card in the thread still has it.
+  it('takes a created-here row\'s glyph from its card when the list has none', () => {
+    const out = mergeChannelDocuments({
+      channel: CH,
+      documents: [created],
+      messages: [msg({ kind: 'document', documentId: 'd1', title: 'Created here', icon: '📄' })],
+    });
+    expect(out).toEqual([expect.objectContaining({ documentId: 'd1', icon: '📄' })]);
+  });
+
   it('also lists a document SHARED into the thread, though it was written elsewhere', () => {
     const out = mergeChannelDocuments({
       channel: CH,

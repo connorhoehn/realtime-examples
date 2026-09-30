@@ -166,7 +166,11 @@ export interface UseDocumentsReturn {
  * presentations in the explorer rendered an empty icon slot. The type is
  * persisted, so the default follows it.
  */
-const DEFAULT_ICON_BY_TYPE: Record<string, string> = { [PRESENTATION_TYPE]: PRESENTATION_ICON };
+// `page` is what an /agent loop's document step creates (platform-api
+// CREATED_DOCUMENT_ICON) and `diagram` a whiteboard (MessagesPage's New
+// whiteboard): without them a conversation's Documents tab showed the same
+// generic glyph for a page and a whiteboard after any gateway restart.
+const DEFAULT_ICON_BY_TYPE: Record<string, string> = { [PRESENTATION_TYPE]: PRESENTATION_ICON, page: '📄', diagram: '🧭' };
 
 export function withTypeIcon(doc: DocumentInfo): DocumentInfo {
   if (doc.icon) return doc;

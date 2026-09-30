@@ -117,13 +117,19 @@ export function mergeChannelDocuments({
   const rows = new Map<string, ChannelDocumentItem>();
   const editorsFor = (id: string) => (presence?.[id] ?? []).length;
 
+  // The glyph a card in the thread carries, for a row whose list entry has
+  // none (the list's icon is lost on a gateway restart).
+  const cardIcon = new Map<string, string>();
+  for (const ref of sharedDocumentRefs(messages)) if (ref.icon) cardIcon.set(ref.documentId, ref.icon);
+
   // Created here.
   for (const d of documents) {
     if (!d.channel || d.channel !== channel) continue;
+    const icon = d.icon || cardIcon.get(d.id);
     rows.set(d.id, {
       documentId: d.id,
       title: d.title,
-      ...(d.icon ? { icon: d.icon } : {}),
+      ...(icon ? { icon } : {}),
       ...(d.createdBy
         ? { createdBy: resolveCreator ? resolveCreator(d.createdBy) : d.createdBy }
         : {}),
