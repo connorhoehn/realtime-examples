@@ -37,6 +37,12 @@ async function establishPrivateCall(
   await hank.openHangout(b);
   await carol.acceptIncomingCall();
   await hank.waitForRemoteCount(1, 25_000);
+  // Carol's side too. Identities are shared across the tests in a run, so
+  // the SFU session for this `dm:` lobby is found again, and a tile left by
+  // an earlier test's hard-closed tab (a closed context sends no Leave; the
+  // SFU reaps it later) satisfies Hank's count before Carol has joined —
+  // switching away then left before Hank was ever told she was in.
+  await carol.waitForRemoteCount(1, 25_000);
   return { hank, carol };
 }
 

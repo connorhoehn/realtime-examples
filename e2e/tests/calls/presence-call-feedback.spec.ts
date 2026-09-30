@@ -74,11 +74,15 @@ test.describe('calls/presence-call-feedback', () => {
         undefined,
         { timeout: 8_000 },
       );
+      // The row's own LIVE badge, not a text match: the row's preview is the
+      // last message, and an earlier call's card ("… started a call") runs
+      // into the badge as "callLive", which /\blive\b/ does not match.
       await expect(
         pair.a.page
           .locator('li', { has: pair.a.page.getByTestId(`dm-rail-list-row-menu-chat:${ghostLobby}`) })
-          .getByTestId('conversation-row'),
-      ).toContainText(/\blive\b/i, { timeout: 8_000 });
+          .getByTestId('conversation-row')
+          .getByTestId('conversation-live'),
+      ).toBeVisible({ timeout: 8_000 });
 
       // The ghost dies → the lobby has no live members. The marker
       // stays (that's the bug's precondition).
