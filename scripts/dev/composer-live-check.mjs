@@ -110,10 +110,10 @@ async function proposal(theme, vp) {
   const s = await st(p, 'page-composer');
   const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText({ timeout: 3000 }).catch(() => '')).trim();
   rec(`proposal ${tag} arrives in Agent ("${pill}")`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
-  // 20 ms a key: zero-delay synthetic typing trips a pre-existing update loop in
-  // RichChatComposer's Agent mode (onUpdate → setState, "Maximum update depth").
+  // Zero-delay typing on purpose: ui-components 2.407.39 fixed the Agent-mode
+  // update loop ("Maximum update depth") that fast synthetic typing used to trip.
   // A fresh token each run: an instruction the page already satisfies is a no-op run, which proposes nothing.
-  await p.keyboard.type(`Add one short sentence at the end noting this page was checked on ${tag} (check ${Date.now().toString(36)}).`, { delay: 20 });
+  await p.keyboard.type(`Add one short sentence at the end noting this page was checked on ${tag} (check ${Date.now().toString(36)}).`);
   await p.keyboard.press('Enter');
   const streaming = await p.waitForSelector(item('streaming'), { timeout: 15000 }).then(() => true, () => false);
   rec(`proposal ${tag} streaming item in editor-shell-proposal`, streaming);
