@@ -5,10 +5,15 @@
 // is a fact about the reader's access and the document's lifecycle; this
 // derives it, and the header states it.
 //
-// There is no permissions store yet (the share dialog says so), so the only
-// role the app can know is owner-or-not: the owner is `meta.createdBy` and
-// everyone else who can reach the link edits. When roles arrive they plug in
-// at `accessRoleOf`, and nothing else changes.
+// The role follows the platform's `document:edit` rule — the owner, or a user
+// in the document's `editors` — from what the page already has: the owner
+// (`meta.createdBy`), the documents list's `editors` for this document, and
+// the lifecycle read, whose 404 means the platform will not let this caller
+// even `document:read` it (the dev gateway still serves the page). Anyone
+// else who can reach the page reads it. Where the page cannot tell yet (the
+// list has not loaded, no owner on record) it stays an editor: a spurious
+// lock is a worse lie than a moment of optimism, and every write goes through
+// the server anyway. When roles arrive they plug in at `accessRoleOf`.
 
 import type { DocumentMeta, ViewMode } from '../../types/document';
 import type { DocumentLifecycleStatus } from '../../hooks/useDocumentLifecycle';
@@ -27,10 +32,42 @@ export interface DocumentAccessMode {
   reason: string;
 }
 
-export function accessRoleOf(userId: string, meta: Pick<DocumentMeta, 'createdBy'> | null | undefined): AccessRole {
-  if (meta?.createdBy && meta.createdBy === userId) return 'owner';
-  return 'editor';
+export interface AccessEvidence {
+  /**
+   * Who the document is shared with for editing (the documents list's
+   * `editors`, owner excluded). `[]` for a listed document shared with no one;
+   * `null`/absent while the page cannot tell (no list, or not in it yet).
+   */
+  editors?: readonly string[] | null;
+  /** The lifecycle read answered 404: the platform does not let this caller read the document. */
+  lifecycleUnavailable?: boolean;
 }
+
+/**
+ * The reader's role. `userIds` are every id the reader goes by (the page's
+ * socket-scoped `userId` and the identity's person id — the owner is recorded
+ * by the latter).
+ */
+export function accessRoleOf(
+  userIds: string | readonly (string | null | undefined)[],
+  meta: Pick<DocumentMeta, 'createdBy'> | null | undefined,
+  evidence: AccessEvidence = {},
+): AccessRole {
+  const ids = (typeof userIds === 'string' ? [userIds] : userIds).filter((id): id is string => !!id);
+  const owner = meta?.createdBy;
+  if (owner && ids.includes(owner)) return 'owner';
+  if (evidence.lifecycleUnavailable) return 'viewer';
+  if (!owner || evidence.editors == null) return 'editor';
+  return evidence.editors.some((id) => ids.includes(id)) ? 'editor' : 'viewer';
+}
+
+/** Whether the role may change the document's content — the platform's `document:edit`. */
+export function roleCanEdit(role: AccessRole): boolean {
+  return role === 'owner' || role === 'editor';
+}
+
+/** Agent mode's reason, for a reader: the agent edits the page, which a reader cannot. */
+export const READER_AGENT_REASON = 'You can read this page — ask an editor to run the agent.';
 
 export function modeForAccess({ role, status }: { role: AccessRole; status: DocumentLifecycleStatus }): DocumentAccessMode {
   if (status === 'finalized') {

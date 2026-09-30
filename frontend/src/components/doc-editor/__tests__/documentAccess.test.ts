@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accessRoleOf, modeForAccess, modeFromSearch } from '../documentAccess';
+import { accessRoleOf, modeForAccess, modeFromSearch, roleCanEdit } from '../documentAccess';
 
 describe('modeForAccess', () => {
   it('lets the owner and an editor edit a draft', () => {
@@ -23,10 +23,26 @@ describe('modeForAccess', () => {
 });
 
 describe('accessRoleOf', () => {
-  it('knows the owner, and calls everyone else an editor for now', () => {
+  it('knows the owner, by any id the reader goes by', () => {
     expect(accessRoleOf('u1', { createdBy: 'u1' })).toBe('owner');
+    expect(accessRoleOf(['sock-1', 'u1'], { createdBy: 'u1' }, { editors: [], lifecycleUnavailable: true })).toBe('owner');
+  });
+  it('stays an editor while the page cannot tell', () => {
     expect(accessRoleOf('u2', { createdBy: 'u1' })).toBe('editor');
-    expect(accessRoleOf('u2', null)).toBe('editor');
+    expect(accessRoleOf('u2', null, { editors: [] })).toBe('editor');
+  });
+  it("follows document:edit: someone in the list's editors edits, anyone else reads", () => {
+    expect(accessRoleOf('u2', { createdBy: 'u1' }, { editors: ['u2'] })).toBe('editor');
+    expect(accessRoleOf('u2', { createdBy: 'u1' }, { editors: ['u3'] })).toBe('viewer');
+    expect(accessRoleOf('u2', { createdBy: 'u1' }, { editors: [] })).toBe('viewer');
+  });
+  it('reads a document whose lifecycle the platform will not show them (404)', () => {
+    expect(accessRoleOf('u2', { createdBy: 'u1' }, { lifecycleUnavailable: true })).toBe('viewer');
+    expect(accessRoleOf('u2', null, { lifecycleUnavailable: true })).toBe('viewer');
+  });
+  it('only the owner and editors may edit', () => {
+    expect(roleCanEdit('owner') && roleCanEdit('editor')).toBe(true);
+    expect(roleCanEdit('viewer') || roleCanEdit('commenter')).toBe(false);
   });
 });
 

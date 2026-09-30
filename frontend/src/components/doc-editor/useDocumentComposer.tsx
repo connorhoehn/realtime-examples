@@ -16,8 +16,9 @@
 //                  deck from this page" in the Page actions menu drafts a
 //                  presentation from the page (`/api/deck/fixture
 //                  {from:{documentId}}`) and opens it. Off with the reason
-//                  where the host says so (a diagram): the composer then opens
-//                  in Chat.
+//                  where the host says so (a diagram), and for a reader
+//                  (`canEdit: false` — agent-edit needs document:edit): the
+//                  composer then opens in Chat.
 //   Chat (⌥1)      the page's conversation (the room it is read in). Sent
 //                  through the conversation panel's own send — the same
 //                  `useChat` join, the same `/doc` command router — so there is
@@ -125,6 +126,7 @@ import {
   useCommentReplyTarget,
 } from './canvas/commentAgentHandoff';
 import { CommentReplyField } from './canvas/CommentReplyField';
+import { READER_AGENT_REASON } from './documentAccess';
 
 const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const clip = (text: string, max = 48) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
@@ -162,6 +164,13 @@ export interface UseDocumentComposerOptions {
   surface?: 'page' | 'diagram';
   /** Set when no pipeline can edit this document: Agent is then off and says this. */
   agentUnavailableReason?: string;
+  /**
+   * Whether the viewer may edit this document (the page's access — see
+   * documentAccess.ts). Default true. A reader is not offered Agent: it is
+   * listed but off with `READER_AGENT_REASON`, the composer opens in Chat,
+   * and no proposed-edit strip is ever drawn. Replies still work.
+   */
+  canEdit?: boolean;
   /** Offers `/workflow <pipeline>` and `Workflow ⌄` (R6). */
   workflows?: boolean;
   /** The file kind, so the picker lists this kind's pipelines first. Default `page`. */
@@ -199,7 +208,8 @@ export function useDocumentComposer({
   onTaskChange,
   onProposalsChange,
   surface = 'page',
-  agentUnavailableReason,
+  agentUnavailableReason: hostAgentReason,
+  canEdit = true,
   requestEdit = requestAgentEdit,
   apiBaseUrl = PLATFORM_API_URL,
   workflows = false,
@@ -207,6 +217,8 @@ export function useDocumentComposer({
   workflowRequest,
 }: UseDocumentComposerOptions): DocumentComposerProps {
   const noun = surface === 'diagram' ? 'diagram' : 'page';
+  // A reader's reason comes first: whatever else is true, they cannot edit.
+  const agentUnavailableReason = canEdit ? hostAgentReason : READER_AGENT_REASON;
   const [task, setTask] = useState<PageTask | null>(null);
   const [hiddenTaskId, setHiddenTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -281,14 +293,14 @@ export function useDocumentComposer({
   }, [resolveProposal]);
   const proposalsKey = JSON.stringify(proposals);
   useEffect(() => {
-    onProposalsChange?.(proposalsRef.current.length === 0 ? null : {
+    onProposalsChange?.(proposalsRef.current.length === 0 || !canEdit ? null : {
       proposals: proposalsRef.current,
       onApply: onApplyProposal,
       onDiscard: onDiscardProposal,
       onApplyAll: onApplyAllProposals,
       onDiscardAll: onDiscardAllProposals,
     });
-  }, [proposalsKey, onProposalsChange, onApplyProposal, onDiscardProposal, onApplyAllProposals, onDiscardAllProposals]);
+  }, [proposalsKey, canEdit, onProposalsChange, onApplyProposal, onDiscardProposal, onApplyAllProposals, onDiscardAllProposals]);
   useEffect(() => () => onProposalsChange?.(null), [onProposalsChange]);
 
   // ── modes ────────────────────────────────────────────────────────────────

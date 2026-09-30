@@ -108,7 +108,7 @@ import { PLATFORM_API_URL } from '../../utils/platformApi';
 import WorkItemsPanel from './WorkItemsPanel';
 import { SuggestionModeProvider, useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 import { useCommentSuggestionVerdicts } from './canvas/useCommentSuggestionVerdicts';
-import { accessRoleOf, modeForAccess, modeFromSearch } from './documentAccess';
+import { accessRoleOf, modeForAccess, modeFromSearch, roleCanEdit } from './documentAccess';
 import { useHangoutDomainOptional } from '../../providers/HangoutDomainProvider';
 import DocumentSuggestionsPane from '../../editor/suggestions/DocumentSuggestionsPane';
 import { useDocumentImageUpload } from '../../hooks/useDocumentImageUpload';
@@ -1659,11 +1659,19 @@ function DocumentEditorPageBody({
   const isFinalized = isDocumentLocked(docLifecycle.status);
 
   // What this reader may do here, from their access and the lifecycle. It is
-  // stated in the header, not offered as a choice.
-  const access = useMemo(
-    () => modeForAccess({ role: accessRoleOf(userId, meta), status: docLifecycle.status }),
-    [userId, meta, docLifecycle.status],
-  );
+  // stated in the header, not offered as a choice. The role is the platform's
+  // document:edit rule read off what the page already has — the owner, the
+  // documents list's `editors`, a 404 on the lifecycle read (documentAccess.ts)
+  // — and everything that asks "may this person edit?" (the canvas lock, the
+  // work fields, the composer's Agent mode) asks `role`.
+  const documentsDomain = useDocumentsDomainOptional();
+  const listedDoc = documentsDomain?.documents.find((d) => d.id === documentId);
+  // A string, so nothing downstream re-renders on a new list array.
+  const role = accessRoleOf([userId, identityUserId], meta?.createdBy ? meta : listedDoc ?? meta, {
+    editors: listedDoc ? (listedDoc.editors ?? []) : null,
+    lifecycleUnavailable: docLifecycle.unavailable,
+  });
+  const access = useMemo(() => modeForAccess({ role, status: docLifecycle.status }), [role, docLifecycle.status]);
   useEffect(() => {
     setMode(urlMode ?? access.mode);
   }, [urlMode, access.mode]);
@@ -1872,7 +1880,6 @@ function DocumentEditorPageBody({
   // target page is created empty and a `document-transform` pipeline run fills
   // it as a collaborator — the original is never touched, which is what makes
   // this safe to put on every document.
-  const documentsDomain = useDocumentsDomainOptional();
   const transformer = useDocumentTransform(idToken);
   const currentTypeName = (meta?.documentType as string | undefined) ?? documentType ?? '';
   // A pipeline run into another type ("Transform to X" / ⋯ → Create from this
@@ -2503,8 +2510,7 @@ function DocumentEditorPageBody({
     const savedAgo = savedAt ? savedAgoLabel(savedAt) : undefined;
     const shellSaveState = saveState ?? (savedAgo ? { status: 'saved' as const, detail: savedAgo } : undefined);
     // Work fields follow the platform's document:edit rule — owner or editor.
-    const workRole = accessRoleOf(userId, meta);
-    const workReadOnly = workRole === 'owner' || workRole === 'editor'
+    const workReadOnly = roleCanEdit(role)
       ? undefined
       : 'Only the owner and editors can change this work item.';
     // The call's dock sits above the composer (SPEC §2.2): the composer keeps the bottom edge.
@@ -2518,6 +2524,8 @@ function DocumentEditorPageBody({
         documentId={documentId}
         documentTitle={composerTitle}
         {...(isDiagramDoc ? { surface: 'diagram' as const, fileKind: 'diagram' as const, agentUnavailableReason: DIAGRAM_AGENT_UNAVAILABLE } : {})}
+        // agent-edit needs document:edit: a reader gets Chat, Agent off with the reason.
+        canEdit={roleCanEdit(role)}
         workflows
         idToken={idToken}
         displayName={displayName}
