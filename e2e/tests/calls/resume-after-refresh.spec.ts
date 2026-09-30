@@ -46,7 +46,7 @@ test.describe('calls/resume-after-refresh', () => {
             }
 
             // 1. Hank opens the hangout overlay.
-            await hankHangout.openHangout();
+            await hankHangout.openHangout(pair.b);
 
             // 2. Bob's incoming-call toast appears + Bob accepts.
             await expect(bobHangout.acceptButton).toBeVisible({ timeout: 5_000 });

@@ -37,7 +37,7 @@ test.describe('calls/refresh-mid-call', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // Establish the call.
-      await hankHangout.openHangout();
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 15_000);

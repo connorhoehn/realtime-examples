@@ -10,15 +10,15 @@
 import { expect, test } from '@playwright/test';
 import { createClient as createRedisClient } from 'redis';
 import { createUserPair } from '../../fixtures';
-import { Hangout } from '../../page-objects';
+import { Hangout, dmLobbyName } from '../../page-objects';
 
 const SFU = 'http://localhost:3901';
 const REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:16379';
 
 interface DebugParticipant { id: string; userId?: string }
 
-async function channelState(): Promise<{ arn: string; participants: DebugParticipant[] } | null> {
-  const res = await fetch(`${SFU}/api/sessions/by-lobby/global-hangout`, {
+async function channelState(lobby: string): Promise<{ arn: string; participants: DebugParticipant[] } | null> {
+  const res = await fetch(`${SFU}/api/sessions/by-lobby/${encodeURIComponent(lobby)}`, {
     headers: { Authorization: 'Bearer admin' },
   });
   if (!res.ok) return null;
@@ -40,12 +40,15 @@ test.describe('calls/live-captions-plumbing', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
 
-      const chan = await channelState();
-      expect(chan, 'no SFU session for global-hangout').toBeTruthy();
+      // The call is the DM's (started from its header), so its SFU session
+      // is keyed by the DM lobby.
+      const lobby = dmLobbyName(pair.a, pair.b);
+      const chan = await channelState(lobby);
+      expect(chan, `no SFU session for ${lobby}`).toBeTruthy();
       const { arn, participants } = chan!;
       const hankP = participants.find((p) => p.userId === pair.a.userId);
       const carolP = participants.find((p) => p.userId === pair.b.userId);

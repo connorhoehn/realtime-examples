@@ -85,7 +85,7 @@ test.describe('diag/media-effects-audit', () => {
 
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await carol.waitForRemoteCount(1, 20_000);
 
@@ -130,12 +130,12 @@ test.describe('diag/media-effects-audit', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await carol.waitForRemoteCount(1, 20_000);
 
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
-      await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw before toggles');
       // Close the settings modal — its backdrop (correctly) blocks the
       // call controls while open.
@@ -179,13 +179,13 @@ test.describe('diag/media-effects-audit', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await carol.waitForRemoteCount(1, 20_000);
 
       // B&W alone first — the full-frame filter path.
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
-      await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw before blur');
 
       // Add blur. SEMANTICS (inherited from the VNL draw loop): when a
@@ -193,7 +193,7 @@ test.describe('diag/media-effects-audit', () => {
       // cutout only — the background keeps its own colors under blur.
       // The fake feed has no person, so the frame's colors legitimately
       // return; assert decoding continuity + asset loading, not grayness.
-      await pair.a.page.locator('[data-testid="effects-bg-blur"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-bg-blur');
       await pair.a.page.waitForTimeout(4000);
       console.log(`[T3] asset requests: ${assetHits.join(' | ') || 'NONE'}`);
       expect(
@@ -205,7 +205,7 @@ test.describe('diag/media-effects-audit', () => {
       expect(fps, 'remote stalled under blur').toBeGreaterThan(15);
 
       // Sprite on top (no face in fake feed — must no-op gracefully).
-      await pair.a.page.locator('[data-testid="effects-face-dog-ears"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-face-dog-ears');
       await pair.a.page.waitForTimeout(2000);
       const comboFps = await decodedFrames(pair.b.page, REMOTE, 3000);
       console.log(`[T3] combo decoded ${comboFps} frames in 3s`);
@@ -213,15 +213,15 @@ test.describe('diag/media-effects-audit', () => {
 
       // Rapid toggling: 8 alternations must not kill the track.
       for (let i = 0; i < 4; i++) {
-        await pair.a.page.locator('[data-testid="effects-filter-none"]').first().click();
+        await new Hangout(pair.a.page).applyEffect('effects-filter-none');
         await pair.a.page.waitForTimeout(150);
-        await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+        await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
         await pair.a.page.waitForTimeout(150);
       }
       // Turn everything off; color must return (proves live raw track).
-      await pair.a.page.locator('[data-testid="effects-filter-none"]').first().click();
-      await pair.a.page.locator('[data-testid="effects-bg-none"]').first().click();
-      await pair.a.page.locator('[data-testid="effects-face-none"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-none');
+      await new Hangout(pair.a.page).applyEffect('effects-bg-none');
+      await new Hangout(pair.a.page).applyEffect('effects-face-none');
       await waitSpread(pair.b.page, REMOTE, COLOR, 'color after rapid toggle + all-off', 15_000);
       console.log(`[T3] errors: ${errs.length ? errs.join(' | ') : 'none'}`);
     } finally {
@@ -234,11 +234,11 @@ test.describe('diag/media-effects-audit', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await carol.waitForRemoteCount(1, 20_000);
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
-      await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw in call 1');
       // Close the settings modal so the hang-up control is clickable.
       await pair.a.page.keyboard.press('Escape');
@@ -257,7 +257,7 @@ test.describe('diag/media-effects-audit', () => {
       await pair.b.page.waitForTimeout(500);
 
       // Call 2 — tray untouched.
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await carol.waitForRemoteCount(1, 20_000);
       await waitSpread(pair.b.page, REMOTE, GRAY, 'bw auto-applied in call 2', 15_000);
@@ -274,7 +274,7 @@ test.describe('diag/media-effects-audit', () => {
       const hank = new Hangout(trio.a.page);
       const carol = new Hangout(trio.b.page);
       const alice = new Hangout(trio.c.page);
-      await hank.openHangout();
+      await hank.openHangout([trio.b, trio.c]);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
       await hank.invite([trio.c.userId]);
@@ -284,7 +284,7 @@ test.describe('diag/media-effects-audit', () => {
       await alice.waitForRemoteCount(2, 25_000);
 
       await trio.a.page.locator('[data-testid="media-effects-open"]').first().click();
-      await trio.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+      await new Hangout(trio.a.page).applyEffect('effects-filter-bw');
 
       // Hank's tile must go gray for BOTH peers. Tiles aren't labeled by
       // spread-check selectors, so assert: each peer has at least one
@@ -337,9 +337,9 @@ test.describe('diag/media-effects-audit', () => {
       // Preview responds: baseline color → B&W → gray → none → color.
       const preview = '[data-testid="prejoin-camera-preview"], [data-testid="prejoin-effects-slot"] ~ * video, video';
       await waitSpread(pair.a.page, 'body', COLOR, 'green room preview color', 15_000).catch(() => {});
-      await pair.a.page.locator('[data-testid="effects-filter-bw"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
       await waitSpread(pair.a.page, 'body', GRAY, 'green room preview gray', 10_000);
-      await pair.a.page.locator('[data-testid="effects-filter-none"]').first().click();
+      await new Hangout(pair.a.page).applyEffect('effects-filter-none');
       await waitSpread(pair.a.page, 'body', COLOR, 'green room preview color back', 10_000);
       void preview;
     } finally {

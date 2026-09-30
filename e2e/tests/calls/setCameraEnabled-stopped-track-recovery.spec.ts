@@ -35,9 +35,6 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
   test('toggling camera off→on re-acquires a stopped local video track', async ({
     browser,
   }) => {
-    const ts = Date.now();
-    const lobbyName = `dm:set-cam-recover-${ts}`;
-
     const pair = await createUserPair(browser, {
       a: { as: 'hank' },
       b: { as: 'bob' },
@@ -48,7 +45,7 @@ test.describe('calls/setCameraEnabled-stopped-track-recovery', () => {
       const bobHangout = new Hangout(pair.b.page);
 
       // Bring up the 2-person call.
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
       await expect(bobHangout.acceptButton).toBeVisible({ timeout: 15_000 });
       await bobHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);

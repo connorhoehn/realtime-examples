@@ -1,7 +1,7 @@
 // GATE (2026-08-25 chat wave): person-to-person DM threads end to end.
 //
-//   1. hank starts a DM with carol from /messages (+ New chat → presence
-//      picker → pick carol) and sends a message.
+//   1. hank starts a DM with carol from the chat rail (New chat → people
+//      picker → pick carol → Start chat) and sends a message.
 //   2. carol's Messages tab lights an unread badge (gateway chat
 //      notification), the conversation row appears with a preview, and
 //      opening the thread shows the message live.
@@ -27,7 +27,9 @@ test.describe('chat/dm-threads', () => {
 
       // ── 1. hank starts the DM ────────────────────────────────────────
       await hank.goto(`/messages?as=${pair.a.asParam}`);
-      await hank.getByTestId('conversation-new-chat').click();
+      // The rail's "New chat" (`conversation-new-chat` is gone): the
+      // section action or the rail header's button, whichever is shown.
+      await hank.locator('[data-testid="rail-new-chat"], [data-testid="rail-new-chat-header"]').first().click();
       await hank.getByTestId('people-search').fill('carol');
       await hank
         .locator(`[data-testid="invite-candidate"][data-user-id="${pair.b.userId}"]`)
@@ -37,7 +39,7 @@ test.describe('chat/dm-threads', () => {
       // below also named a testid that does not exist anywhere in the app
       // (`dm-chat-panel`; the panel is `chat-panel`), the spec failed at the
       // same line either way and the gate has been red rather than wrong.
-      await hank.getByTestId('invite-to-call-confirm').click();
+      await hank.getByTestId('dm-people-picker-people-confirm').click();
       await expect(hank.getByTestId('chat-panel')).toBeVisible({ timeout: 10_000 });
 
       const msg = `hello carol ${Date.now().toString(36)}`;

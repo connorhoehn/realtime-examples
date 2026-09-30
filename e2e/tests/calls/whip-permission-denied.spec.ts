@@ -20,6 +20,7 @@
 // Rejoin banner — separate failure mode, separate spec).
 
 import { expect, test } from '@playwright/test';
+import { Hangout } from '../../page-objects';
 
 const BASE_URL =
   process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:15174';
@@ -64,9 +65,10 @@ test.describe('calls/whip-permission-denied', () => {
              is the real readiness signal. */
         });
 
-      const startBtn = page.getByRole('button', { name: /start hangout/i });
-      await startBtn.waitFor({ state: 'visible', timeout: 15_000 });
-      await startBtn.click();
+      // The shared lobby from the header Call picker (successor of the
+      // removed "Start hangout" button) — no one to ring, so the join is
+      // the first thing that touches the camera.
+      await new Hangout(page).clickSharedHangout();
 
       // Any visible alert / error banner should appear within 2s and
       // mention camera or microphone in a way the user can act on.

@@ -26,6 +26,7 @@
 
 import { expect, test } from '@playwright/test';
 import { createUser } from '../../fixtures';
+import { Hangout } from '../../page-objects';
 
 test.describe('calls/recording-pill-only-while-live', () => {
   test.setTimeout(90_000);
@@ -52,8 +53,11 @@ test.describe('calls/recording-pill-only-while-live', () => {
         });
       });
 
-      const startBtn = hank.page.getByRole('button', { name: /start hangout/i });
-      await startBtn.waitFor({ state: 'visible', timeout: 15_000 });
+      // A solo call in the shared lobby: the header Call picker's "Open
+      // the shared hangout instead" (the removed "Start hangout" button's
+      // successor).
+      const hangout = new Hangout(hank.page);
+      await hangout.callToolbarButton.waitFor({ state: 'visible', timeout: 15_000 });
 
       // Ordering probe: on a fast local rig the joining phase can be
       // <1s, so a wall-clock "sample for 1.5s and expect no pill" race
@@ -83,7 +87,7 @@ test.describe('calls/recording-pill-only-while-live', () => {
         w.__pillProbe = probe;
       });
 
-      await startBtn.click();
+      await hangout.clickSharedHangout();
 
       const pill = hank.page.locator('[data-testid="hangout-recording-pill"]');
 

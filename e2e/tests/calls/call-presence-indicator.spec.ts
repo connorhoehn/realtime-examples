@@ -32,7 +32,7 @@ test.describe('calls/call-presence-indicator', () => {
       const hankHangout = new Hangout(pair.a.page);
       const carolHangout = new Hangout(pair.b.page);
 
-      await hankHangout.openHangout();
+      await hankHangout.openSharedHangout();
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);
 

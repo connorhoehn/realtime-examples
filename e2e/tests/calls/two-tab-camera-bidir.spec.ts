@@ -33,7 +33,7 @@ test.describe('calls/two-tab-camera-bidir', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // Hank opens a hangout, Carol accepts.
-      await hankHangout.openHangout();
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 15_000 });
       await carolHangout.acceptIncomingCall();
 

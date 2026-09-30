@@ -27,6 +27,7 @@ import { WsClient } from '../clients/wsClient';
 import { TEST_USERS } from './dataSeeds';
 import { createUserPair } from './userContext';
 import { Hangout } from '../page-objects';
+import { mintDevJwt } from './identity';
 
 /**
  * Tell the page's WebSocket to drop. Requires the dev-only
@@ -263,6 +264,35 @@ export async function drainIncomingCallToasts(
  * ids, no timestamp) — recording assertions must therefore filter for
  * rows created AFTER the call started, not just "any row for the lobby".
  */
+/**
+ * Opts a persona in to having their calls recorded (profile `recordCalls`).
+ * A DM call records only when EVERY party has opted in — platform-api's
+ * recording decision says `dm-not-opted-in:<ids>` otherwise — so a spec
+ * about DM recordings has to consent for both people first.
+ */
+export async function optInToCallRecording(userName: string): Promise<void> {
+  const base = process.env.PLATFORM_API_URL ?? 'http://localhost:13001';
+  const id = mintDevJwt(userName);
+  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${id.idToken}` };
+  const created = await fetch(`${base}/api/profiles`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ displayName: id.displayName, recordCalls: true }),
+  });
+  if (created.ok) return;
+  if (created.status !== 409) {
+    throw new Error(`optInToCallRecording(${userName}): POST /api/profiles ${created.status} ${await created.text()}`);
+  }
+  const updated = await fetch(`${base}/api/profiles`, {
+    method: 'PUT',
+    headers,
+    body: JSON.stringify({ recordCalls: true }),
+  });
+  if (!updated.ok) {
+    throw new Error(`optInToCallRecording(${userName}): PUT /api/profiles ${updated.status} ${await updated.text()}`);
+  }
+}
+
 export interface RealDmCallResult {
   lobbyName: string;
   /** Wall-clock ms just before the call was initiated. */
@@ -280,6 +310,9 @@ export async function runRealDmCall(
   const caller = TEST_USERS[opts.callerKey];
   const callee = TEST_USERS[opts.calleeKey];
   const lobbyName = `dm:${[caller.userId, callee.userId].sort().join(':')}`;
+  // A DM call is recorded only with both people's consent.
+  await optInToCallRecording(opts.callerKey);
+  await optInToCallRecording(opts.calleeKey);
   const startedAtMs = Date.now();
 
   const pair = await createUserPair(browser, {
@@ -290,16 +323,10 @@ export async function runRealDmCall(
     const callerHangout = new Hangout(pair.a.page);
     const calleeHangout = new Hangout(pair.b.page);
 
-    // The presence row's 📞 button (CollapsibleSidebar) carries
-    // aria-label `Call <name>` — or `Join <name>'s call` when the callee
-    // already shows in-call (leftover presence from a prior spec; the
-    // join path lands in THEIR lobby which for a fresh pair is the same
-    // dm: lobby).
-    const callButton = pair.a.page
-      .getByRole('button', { name: new RegExp(`^(Call ${callee.name}|Join ${callee.name})`) })
-      .first();
-    await callButton.waitFor({ state: 'visible', timeout: 15_000 });
-    await callButton.click();
+    // The caller rings from their DM's header (the presence row's
+    // "Call <name>" button is gone). A DM call's lobby is the DM's own
+    // `dm:<sorted ids>` — `lobbyName` above.
+    await callerHangout.openHangout(pair.b);
 
     // Callee accepts the targeted invite.
     await expect(calleeHangout.acceptButton).toBeVisible({ timeout: 15_000 });

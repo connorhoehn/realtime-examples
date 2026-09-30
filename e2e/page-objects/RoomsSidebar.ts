@@ -1,11 +1,14 @@
 import type { Page, Locator } from '@playwright/test';
+import { Hangout } from './Hangout';
 
 /**
- * RoomsSidebar — drives the channels/rooms list in the left sidebar.
+ * RoomsSidebar — rooms as the app lists them today: rows in the chat rail
+ * (`dm-rail`, /social/chat), one per `room:<slug>` conversation, each with
+ * a row menu `dm-rail-list-row-menu-room:<slug>`. The `/hangout` room
+ * sidebar (`app-sidebar`, `room-row-<slug>`) is gone.
  *
- * Each room row exposes a member count badge and a "joined" pill. Tests
- * use getRoomBadge() to assert membership transitions after another user
- * joins via createRoom() / joinRoom().
+ * Joining a room means entering its call, which today is the room
+ * header's call button (Hangout.openRoomCall).
  */
 export interface RoomBadge {
   count: number;
@@ -21,12 +24,37 @@ export interface CreateRoomOptions {
 export class RoomsSidebar {
   constructor(public readonly page: Page) {}
 
-  /** The persistent sidebar nav. Prefers the explicit app-sidebar
-   *  testid (which carries the Rooms section), falling back to the
-   *  first nav region for older layouts. */
+  /** The chat rail that lists rooms (and DMs / channels). */
   get sidebar(): Locator {
-    const tagged = this.page.locator('[data-testid="app-sidebar"]');
-    return tagged;
+    return this.page.getByTestId('dm-rail');
+  }
+
+  /** The rail row (the `<li>`) for a room, by slug. */
+  roomRow(slug: string): Locator {
+    return this.page.locator('li', {
+      has: this.page.getByTestId(`dm-rail-list-row-menu-room:${slug}`),
+    });
+  }
+
+  /** Lands on /social/chat when the rail is not on screen, then expands
+   *  every "Show N more" so a quiet (new, empty) room is listed. */
+  private async showWholeRail(): Promise<void> {
+    if ((await this.sidebar.count()) === 0) {
+      let as = '';
+      try {
+        const v = new URL(this.page.url()).searchParams.get('as');
+        if (v) as = `?as=${encodeURIComponent(v)}`;
+      } catch { /* keep the tab's stored identity */ }
+      await this.page.goto(`/social/chat${as}`);
+      await this.sidebar.waitFor({ state: 'visible', timeout: 15_000 });
+    }
+    const more = this.sidebar.getByTestId('conversation-show-more');
+    for (let i = 0; i < (await more.count()); i++) {
+      const b = more.nth(i);
+      if (/^\s*Show \d+ more/i.test((await b.innerText().catch(() => '')) ?? '')) {
+        await b.click().catch(() => {});
+      }
+    }
   }
 
   /** "+ New room" button (or whatever the FE labels it). */
@@ -69,19 +97,12 @@ export class RoomsSidebar {
   }
 
   /**
-   * Joins an existing room by slug. The sidebar exposes a clickable row
-   * per room — clicking activates the channel and registers presence.
+   * Joins an existing room by slug: opens the room's conversation and
+   * enters its call from the room header. The call is popped out to the
+   * floating overlay, the chrome the room specs read.
    */
   async joinRoom(slug: string): Promise<void> {
-    const row = this.sidebar
-      .locator(`[data-room-slug="${slug}"], [data-testid="room-row-${slug}"]`)
-      .first();
-    if (await row.count()) {
-      await row.click();
-      return;
-    }
-    // Fallback: match by visible text.
-    await this.sidebar.getByText(slug, { exact: false }).first().click();
+    await new Hangout(this.page).openRoomCall(slug);
   }
 
   /**
@@ -90,16 +111,14 @@ export class RoomsSidebar {
    * without depending on the underlying CRDT timing.
    */
   async getRoomBadge(slug: string): Promise<RoomBadge> {
-    const row = this.sidebar
-      .locator(`[data-room-slug="${slug}"], [data-testid="room-row-${slug}"]`)
-      .first();
+    await this.showWholeRail();
+    const row = this.roomRow(slug).first();
     if (!(await row.count())) {
       return { count: 0, joined: false };
     }
-    // HangoutRoomRow exposes the live occupancy as the `data-room-active-count`
-    // attribute on the row itself (see integrations/realtime-modules/
-    // HangoutRoomRow.tsx). Fall back to the legacy inline member-count
-    // text for older layouts.
+    // The rail row carries no occupancy count; a call in the room shows
+    // as its LIVE pill. `count` stays for older layouts that exposed
+    // `data-room-active-count` / a member-count element.
     const attrCount = await row.getAttribute('data-room-active-count');
     let count = 0;
     if (attrCount !== null) {
@@ -109,13 +128,14 @@ export class RoomsSidebar {
         (await row
           .locator('[data-testid="room-member-count"], .member-count')
           .first()
-          .innerText()
+          .innerText({ timeout: 1_000 })
           .catch(() => '0')) ?? '0';
       count = Number.parseInt(countText.replace(/[^0-9]/g, ''), 10) || 0;
     }
     const joined =
       (await row.getAttribute('data-joined')) === 'true' ||
-      (await row.locator('[data-testid="joined-pill"]').count()) > 0;
+      (await row.locator('[data-testid="joined-pill"]').count()) > 0 ||
+      /\blive\b/i.test(await row.innerText().catch(() => ''));
     return { count, joined };
   }
 
@@ -125,15 +145,13 @@ export class RoomsSidebar {
    * after the gateway broadcasts the room.created event.
    */
   async getVisibleRooms(): Promise<string[]> {
-    const rows = this.sidebar.locator(
-      '[data-testid^="room-row"], [data-room-slug]'
+    await this.showWholeRail();
+    return this.sidebar.evaluate((rail) =>
+      Array.from(rail.querySelectorAll('[data-testid^="dm-rail-list-row-menu-room:"]')).map((menu) => {
+        const slug = (menu.getAttribute('data-testid') ?? '').replace('dm-rail-list-row-menu-room:', '');
+        const text = ((menu.closest('li') as HTMLElement | null)?.innerText ?? '').trim().replace(/\s+/g, ' ');
+        return `${slug} ${text}`.trim();
+      }),
     );
-    const count = await rows.count();
-    const out: string[] = [];
-    for (let i = 0; i < count; i++) {
-      const txt = (await rows.nth(i).innerText()).trim();
-      if (txt) out.push(txt);
-    }
-    return out;
   }
 }

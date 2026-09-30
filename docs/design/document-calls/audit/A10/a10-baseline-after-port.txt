@@ -1,0 +1,161 @@
+A10 after the entry-point port — e2e/tests/calls + e2e/tests/hangout + e2e/tests/chat, workers=1, chromium
+realtime-examples origin/main b766fa4b + the port (DM header / room header / header Call picker entries, shelf-aware Hangout page object)
+run 2026-09-30: full set (23.0 min) + a rerun of the document-call files, whose beforeAll seed needs frontend/node_modules (absent in a fresh worktree) and of the flaky set
+Result: 110 passed, 12 failed, 12 skipped (134). Entry-point failures: 0 (was 45 of 106 in calls+hangout; chat's dm-threads, paginate-history, history-on-resubscribe now pass).
+
+Entry points used: DM call = /social/chat/dm/<peer>?as=… then [data-testid=dm-thread-video-call] (audio: dm-thread-audio-call); group call = /social/chat/dm/<a>,<b>; room call = /social/chat/c/room:<slug> then dm-thread-call; shared lobby (global-hangout) = header start-call-button → call-picker-open-hangout; answer = incoming-call-toast accept; knock/join = DM header when it reads "Join the call".
+Fixture fix: mintDevJwt now carries org_id dev-org like the browser — REST-created rooms were landing in platform-api's default-org and 404'd on join. DM recordings need both parties opted in (profile recordCalls) — optInToCallRecording().
+
+REMAINING FAILURES (12) — product defects unless marked:
+  tests/calls/busy-and-consent.spec.ts:59 › calls/busy-and-consent › a private call cannot be barged into — you knock, and someone lets you in
+      cause: DEFECT knock: Bob's DM-header "Join the call" on Carol's private DM call sends no knock (no knock-request-toast for Carol); Bob's toolbar reads "In call" with no call UI. (Once, in-suite, Hank's own ring overlay did not attach in 15 s.)
+  tests/calls/busy-and-consent.spec.ts:109 › calls/busy-and-consent › a declined knock tells the person who asked
+      cause: DEFECT knock: same — no knock reaches Carol, so there is nothing to decline.
+  tests/calls/call-outlives-one-participant.spec.ts:86 › calls/call-outlives-one-participant › a 3-person call survives one participant hanging up
+      cause: DEFECT knock: the third person cannot get in — no knock-admit ever appears for Carol.
+  tests/calls/call-outlives-one-participant.spec.ts:137 › calls/call-outlives-one-participant › closing one tab does not end the call for the others
+      cause: DEFECT knock: same setup failure as above.
+  tests/calls/chat-lab-pane.spec.ts:74 › calls/chat-lab-pane › L1: /agent on a docked DM call opens the lab as a pane; the shelf, the thread and the composer stay
+      cause: NOT an entry-point spec (shelf-era, not in the A10 debt): closing the /agent lab pane leaves chat-lab-shell mounted (expected 0). Fails 2/2.
+  tests/calls/dm-recording-transcript.spec.ts:56 › calls/dm-recording-transcript › real DM call produces transcript.json via the opensuperwhisper engine
+      cause: UNCONFIRMED transcript pipeline: the DM call records (composed.mp4 written) but no transcript.json appears within 150 s although the transcription-worker-host Tilt resource is up. Needs LVS_RECORDINGS_DIR pointed at the main checkout when run from a worktree.
+  tests/calls/live-captions-plumbing.spec.ts:36 › calls/live-captions-plumbing › caption lines flow Redis → overlay → chat
+      cause: DEFECT (intermittent) captions: the speaker's self-probe line lands in the call chat twice (expected exactly 1). Failed in-suite, passed standalone once.
+  tests/calls/media-effects-lifecycle.spec.ts:126 › diag/media-effects-audit › T2: camera off/on keeps the filter; screen share is never filtered
+      cause: DEFECT effects: applying B&W right after the call connects leaves the peer's remote tile with no decoded video (videoWidth 0 for 10 s+). Deterministic in 3 runs; media-effects.spec (which waits for color first) passes.
+  tests/calls/media-effects-lifecycle.spec.ts:232 › diag/media-effects-audit › T4: effects chosen in call 1 auto-apply in call 2
+      cause: DEFECT effects: same blank remote tile after applying B&W in call 1.
+  tests/calls/mid-call-invite.spec.ts:31 › calls/mid-call-invite › hank invites bob into a call already in progress with carol
+      cause: DEFECT third-party join: Bob receives the mid-call invite and accepts, but no call mounts for him within 15 s (a non-member cannot enter a DM call).
+  tests/calls/presence-call-feedback.spec.ts:32 › calls/presence-call-feedback › stale in-call marker: presence-list call still rings, shows the pill, and surfaces decline
+      cause: DEFECT stale in-call marker: with a dead user-status marker, the DM header offers Join; pressing it shows "Calling Carol…" but never sends Carol an invite (no incoming-call-invite-toast).
+  tests/hangout/no-ghost-tiles.spec.ts:31 › hangout/no-ghost-tiles › alice force-closes her tab; hank sees 2-in-call within 6s, no UUID tiles
+      cause: DEFECT group call: in a 3-person group-DM call, force-closing one tab ends the call for the other two (card: "Call ended"), so Hank sees 0 remote tiles instead of 1.
+
+FLAKY (counted as passed; failed in the full run, passed on rerun):
+  tests/calls/active-call-discovery.spec.ts:23 — passed on rerun; failed first-in-suite (Alice's Join did not mount the call)
+  tests/calls/active-call-discovery.spec.ts:71 — passed on rerun; failed first-in-suite (Carol got no shared-hangout ring toast)
+
+PASSED (110) / SKIPPED (12):
+  PASS  tests/calls/active-call-discovery.spec.ts:23 › calls/active-call-discovery › alice connects after the call starts, discovers it via the banner, joins
+  PASS  tests/calls/active-call-discovery.spec.ts:71 › calls/active-call-discovery › "Not now" dismisses the banner for this callId
+  PASS  tests/calls/autoplay-block-recovery.spec.ts:44 › calls/autoplay-block-recovery › carol's spotlight surfaces tap-to-unmute chip on autoplay block; one click recovers playback
+  SKIP  tests/calls/backgrounded-tab.spec.ts:32 › calls/backgrounded-tab › hank backgrounds tab for 30s, returns, and Bob video recovers within 10s
+  PASS  tests/calls/busy-and-consent.spec.ts:137 › calls/busy-and-consent › a second call arriving mid-call shows a busy toast whose Switch actually switches
+  PASS  tests/calls/call-card-only-dm-in-rail.spec.ts:26 › a call-card-only DM › keeps its rail row after you leave it and after a reload, on both sides
+  PASS  tests/calls/call-chat.spec.ts:13 › calls/call-chat › both peers converse over the call channel
+  PASS  tests/calls/call-ended-notice.spec.ts:23 › calls/call-ended-notice › when the only other person hangs up, the survivor is told
+  PASS  tests/calls/call-presence-indicator.spec.ts:24 › calls/call-presence-indicator › a late arrival sees how many people are on the call
+  PASS  tests/calls/call-reactions.spec.ts:34 › calls/call-reactions › reaction fans out live and lands in the backend capture
+  PASS  tests/calls/camera-toggle-no-flicker.spec.ts:31 › calls/camera-toggle-no-flicker › 5 rapid camera toggles never leave a phantom tile on peer
+  PASS  tests/calls/camera-toggle.spec.ts:23 › calls/camera-toggle › carol toggles camera; hank sees avatar within 1s, video back within 2s
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:158 › calls/chat-call-shelf-sfu › B1: one session, a producer per track, N−1 consumers per producer; dock → pop out → dock never re-subscribes
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:211 › calls/chat-call-shelf-sfu › B2: camera off pauses the producer and its consumers, the peer stops decoding; camera on resumes
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:249 › calls/chat-call-shelf-sfu › B3: leaving from the shelf and a hard tab close both release the leaver's transports; the channel ends with none
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:294 › calls/chat-call-shelf-sfu › B4: a screen share shows in the sharer's shelf tile for every peer; one screen producer, N−1 consumers, then none
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:339 › calls/chat-call-shelf-sfu › A14: an SFU outage is reconnecting → Lost the call + Rejoin (never a hang-up); Rejoin re-subscribes and the effect's frames flow again
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:412 › calls/chat-call-shelf-sfu › B5: shelf tiles get the lowest simulcast layer; popped out the same consumer goes full resolution; back, low again
+  PASS  tests/calls/chat-call-shelf-sfu.spec.ts:450 › calls/chat-call-shelf-sfu › B8: a mid-call 401 from LVS shows Lost the call + Rejoin inside the shelf; Rejoin brings the call back
+  PASS  tests/calls/chat-call-shelf.spec.ts:133 › calls/chat-call-shelf › A1: a DM call docks as the shelf above the composer on both sides, and the wire stays quiet
+  PASS  tests/calls/chat-call-shelf.spec.ts:209 › calls/chat-call-shelf › A3: pop out keeps the same streams; leaving and returning re-docks once
+  PASS  tests/calls/chat-call-shelf.spec.ts:264 › calls/chat-call-shelf › A4: the call side pane opens beside the shelf, follows the URL both ways, and never undocks it
+  PASS  tests/calls/chat-call-shelf.spec.ts:335 › calls/chat-call-shelf › A6: leaving from the shelf removes it, keeps the composer, ends the card, frees the SFU seat
+  PASS  tests/calls/chat-call-shelf.spec.ts:384 › calls/chat-call-shelf › A11: a ring reads "Calling <name>…" with no clock or count, then 2 people from the accept
+  PASS  tests/calls/chat-call-shelf.spec.ts:422 › calls/chat-call-shelf › A15: hanging up with the SFU down clears LIVE and the card within 3 s; the record ends when the SFU is back
+  PASS  tests/calls/chat-call-shelf.spec.ts:468 › calls/chat-call-shelf › A16: reload + Reconnect rejoins the same call — the card stays live past the rejoin grace
+  PASS  tests/calls/chat-lab-pane.spec.ts:133 › calls/chat-lab-pane › L2: an old ?lab=<runId> link opens the lab as the pane
+  PASS  tests/calls/composer-under-shelf.spec.ts:87 › composer under a docked call › DM alice ↔ bob: shelf flush above the ContextComposer, collapse/expand under it
+  SKIP  tests/calls/composer-under-shelf.spec.ts:109 › composer under a docked call › document page: call dock flush above the ContextComposer, collapse/expand under it
+  SKIP  tests/calls/diag-join-choppiness.spec.ts:108 › calls/diag-join-choppiness › sample decode continuity for 22s after a peer joins
+  PASS  tests/calls/dm-invite-accept.spec.ts:25 › calls/dm-invite-accept › hank invites carol, both join with display names + active SFU producers
+  PASS  tests/calls/dm-recording-in-list.spec.ts:47 › calls/dm-recording-in-list › DM call (dm: lobby) shows up in /api/recordings AND the /recordings page
+  PASS  tests/calls/document-call-incoming.spec.ts:33 › calls/document-call-incoming dark 1280x720 › popover copy, Join call (dark 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:33 › calls/document-call-incoming dark 1672x941 › popover copy, Join call (dark 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:33 › calls/document-call-incoming light 1280x720 › popover copy, Join call (light 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:33 › calls/document-call-incoming light 1672x941 › popover copy, Join call (light 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:81 › calls/document-call-incoming dark 1280x720 › a failed join shows Couldn't join the call; Try again joins (dark 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:81 › calls/document-call-incoming dark 1672x941 › a failed join shows Couldn't join the call; Try again joins (dark 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:81 › calls/document-call-incoming light 1280x720 › a failed join shows Couldn't join the call; Try again joins (light 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:81 › calls/document-call-incoming light 1672x941 › a failed join shows Couldn't join the call; Try again joins (light 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:108 › calls/document-call-incoming dark 1280x720 › Not now → Declined; expiry → Didn't answer + missed log (dark 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:108 › calls/document-call-incoming dark 1672x941 › Not now → Declined; expiry → Didn't answer + missed log (dark 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:108 › calls/document-call-incoming light 1280x720 › Not now → Declined; expiry → Didn't answer + missed log (light 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:108 › calls/document-call-incoming light 1672x941 › Not now → Declined; expiry → Didn't answer + missed log (light 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:131 › calls/document-call-incoming dark 1280x720 › busy: compact popover with Switch (dark 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:131 › calls/document-call-incoming dark 1672x941 › busy: compact popover with Switch (dark 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:131 › calls/document-call-incoming light 1280x720 › busy: compact popover with Switch (light 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:131 › calls/document-call-incoming light 1672x941 › busy: compact popover with Switch (light 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:150 › calls/document-call-incoming dark 1280x720 › offline invitee gets a notification (dark 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:150 › calls/document-call-incoming dark 1672x941 › offline invitee gets a notification (dark 1672x941)
+  PASS  tests/calls/document-call-incoming.spec.ts:150 › calls/document-call-incoming light 1280x720 › offline invitee gets a notification (light 1280x720)
+  PASS  tests/calls/document-call-incoming.spec.ts:150 › calls/document-call-incoming light 1672x941 › offline invitee gets a notification (light 1672x941)
+  PASS  tests/calls/document-call-resume.spec.ts:33 › calls/document-call-resume dark 1280x720 › refresh mid-call resumes the dock (dark 1280x720)
+  PASS  tests/calls/document-call-resume.spec.ts:33 › calls/document-call-resume dark 1672x941 › refresh mid-call resumes the dock (dark 1672x941)
+  PASS  tests/calls/document-call-resume.spec.ts:33 › calls/document-call-resume light 1280x720 › refresh mid-call resumes the dock (light 1280x720)
+  PASS  tests/calls/document-call-resume.spec.ts:33 › calls/document-call-resume light 1672x941 › refresh mid-call resumes the dock (light 1672x941)
+  SKIP  tests/calls/document-call-resume.spec.ts:52 › calls/document-call-resume dark 1280x720 › two gateway replicas deliver the ring (dark 1280x720)
+  SKIP  tests/calls/document-call-resume.spec.ts:52 › calls/document-call-resume dark 1672x941 › two gateway replicas deliver the ring (dark 1672x941)
+  SKIP  tests/calls/document-call-resume.spec.ts:52 › calls/document-call-resume light 1280x720 › two gateway replicas deliver the ring (light 1280x720)
+  SKIP  tests/calls/document-call-resume.spec.ts:52 › calls/document-call-resume light 1672x941 › two gateway replicas deliver the ring (light 1672x941)
+  PASS  tests/calls/document-call-settings.spec.ts:46 › calls/document-call-settings dark 1280x720 › audio & video tab (dark 1280x720)
+  PASS  tests/calls/document-call-settings.spec.ts:46 › calls/document-call-settings dark 1672x941 › audio & video tab (dark 1672x941)
+  PASS  tests/calls/document-call-settings.spec.ts:46 › calls/document-call-settings light 1280x720 › audio & video tab (light 1280x720)
+  PASS  tests/calls/document-call-settings.spec.ts:46 › calls/document-call-settings light 1672x941 › audio & video tab (light 1672x941)
+  PASS  tests/calls/document-call-settings.spec.ts:111 › calls/document-call-settings dark 1280x720 › effects reach the wire, Cancel reverts (dark 1280x720)
+  PASS  tests/calls/document-call-settings.spec.ts:111 › calls/document-call-settings dark 1672x941 › effects reach the wire, Cancel reverts (dark 1672x941)
+  PASS  tests/calls/document-call-settings.spec.ts:111 › calls/document-call-settings light 1280x720 › effects reach the wire, Cancel reverts (light 1280x720)
+  PASS  tests/calls/document-call-settings.spec.ts:111 › calls/document-call-settings light 1672x941 › effects reach the wire, Cancel reverts (light 1672x941)
+  PASS  tests/calls/document-call.spec.ts:29 › calls/document-call dark 1280x720 › start drawer matches mockup 01 (dark 1280x720)
+  PASS  tests/calls/document-call.spec.ts:29 › calls/document-call dark 1672x941 › start drawer matches mockup 01 (dark 1672x941)
+  PASS  tests/calls/document-call.spec.ts:29 › calls/document-call light 1280x720 › start drawer matches mockup 01 (light 1280x720)
+  PASS  tests/calls/document-call.spec.ts:29 › calls/document-call light 1672x941 › start drawer matches mockup 01 (light 1672x941)
+  PASS  tests/calls/document-call.spec.ts:74 › calls/document-call dark 1280x720 › denied permission disables Mic on (dark 1280x720)
+  PASS  tests/calls/document-call.spec.ts:74 › calls/document-call dark 1672x941 › denied permission disables Mic on (dark 1672x941)
+  PASS  tests/calls/document-call.spec.ts:74 › calls/document-call light 1280x720 › denied permission disables Mic on (light 1280x720)
+  PASS  tests/calls/document-call.spec.ts:74 › calls/document-call light 1672x941 › denied permission disables Mic on (light 1672x941)
+  PASS  tests/calls/document-call.spec.ts:92 › calls/document-call dark 1280x720 › start, ring, join, tiles, mute, present, follow, leave, end (dark 1280x720)
+  PASS  tests/calls/document-call.spec.ts:92 › calls/document-call dark 1672x941 › start, ring, join, tiles, mute, present, follow, leave, end (dark 1672x941)
+  PASS  tests/calls/document-call.spec.ts:92 › calls/document-call light 1280x720 › start, ring, join, tiles, mute, present, follow, leave, end (light 1280x720)
+  PASS  tests/calls/document-call.spec.ts:92 › calls/document-call light 1672x941 › start, ring, join, tiles, mute, present, follow, leave, end (light 1672x941)
+  PASS  tests/calls/ghost-session-eviction.spec.ts:37 › calls/ghost-session-eviction › force-closed bob tabs do not survive as ghost fan-out targets
+  PASS  tests/calls/ice-restart-mid-call.spec.ts:33 › calls/ice-restart-mid-call › shows reconnecting banner during a network drop, recovers when restored
+  PASS  tests/calls/invite-delivery-ground-truth.spec.ts:41 › calls/invite-delivery-ground-truth › planned == delivered == 1 for a one-to-one DM invite
+  PASS  tests/calls/invite-delivery-ground-truth.spec.ts:126 › calls/invite-delivery-ground-truth › bob's UI surfaces the incoming-call toast within 3s
+  PASS  tests/calls/invite-delivery-ground-truth.spec.ts:168 › calls/invite-delivery-ground-truth › invite is replayed when bob reconnects within 30s
+  PASS  tests/calls/invite-queue-fifo.spec.ts:25 › calls/invite-queue-fifo › two-deep invite queue is FIFO (A first, B second, dismissals advance head)
+  PASS  tests/calls/join-smoothness.spec.ts:45 › calls/join-smoothness › the remote tile decodes continuously through the join window
+  PASS  tests/calls/late-join.spec.ts:24 › calls/late-join › carol joins last; sees hank + bob with correct names within 2s
+  SKIP  tests/calls/late-localUserId-self-filter.spec.ts:26 › calls/late-localUserId-self-filter › invite arriving before identity hydrates still reaches the queue
+  PASS  tests/calls/leave-eviction.spec.ts:45 › calls/leave-eviction › a departed peer stops being rendered within seconds, not the SFU timeout
+  PASS  tests/calls/leave-eviction.spec.ts:129 › calls/leave-eviction › a silently-dead socket is detected by the liveness sweep and announced to peers
+  PASS  tests/calls/media-effects-lifecycle.spec.ts:74 › diag/media-effects-audit › T1: persisted effects apply at JOIN and the join window stays smooth
+  PASS  tests/calls/media-effects-lifecycle.spec.ts:171 › diag/media-effects-audit › T3: blur loads vendored assets; combo + rapid toggling stay alive
+  PASS  tests/calls/media-effects-lifecycle.spec.ts:269 › diag/media-effects-audit › T5: three-person call — both remotes see the filtered tile
+  PASS  tests/calls/media-effects-lifecycle.spec.ts:321 › diag/media-effects-audit › T6: green room renders the tray and the preview responds
+  PASS  tests/calls/media-effects.spec.ts:83 › calls/media-effects › B&W filter reaches the remote peer and reverts cleanly
+  PASS  tests/calls/recording-composed-playback.spec.ts:48 › calls/recording-composed-playback › DM call playback exposes a composed single-stream (composedUrl or playlistUrl)
+  PASS  tests/calls/recording-identity-isolation.spec.ts:46 › calls/recording-identity-isolation › a test call records for its isolated identity but never for the shared dev user
+  PASS  tests/calls/recording-pill-only-while-live.spec.ts:34 › calls/recording-pill-only-while-live › REC pill stays hidden during join phase, appears once connected
+  PASS  tests/calls/refresh-mid-call.spec.ts:23 › calls/refresh-mid-call › carol refreshes mid-call; UI restores via active-invite replay
+  PASS  tests/calls/resume-after-refresh.spec.ts:25 › calls/resume-after-refresh › hank refreshes mid-call → ResumeCallDialog appears → Reconnect re-joins
+  PASS  tests/calls/ring-timeout.spec.ts:30 › calls/ring-timeout › after 65s with no answer, callee toast auto-dismisses and caller returns to no-peer state
+  PASS  tests/calls/screen-share.spec.ts:23 › calls/screen-share › hank starts/stops screen share; carol spotlight tracks correctly
+  PASS  tests/calls/setCameraEnabled-stopped-track-recovery.spec.ts:35 › calls/setCameraEnabled-stopped-track-recovery › toggling camera off→on re-acquires a stopped local video track
+  SKIP  tests/calls/shelf-scale-audit.spec.ts:250 › calls/shelf-scale-audit › C1: seven people on the shelf at 1280×720 — +N overflow, control row intact, "7 people"; worker CPU with 7
+  SKIP  tests/calls/shelf-scale-audit.spec.ts:330 › calls/shelf-scale-audit › C2+C4: four people docked idle for 5 minutes — wire cost, renders, long tasks, worker CPU
+  SKIP  tests/calls/shelf-scale-audit.spec.ts:415 › calls/shelf-scale-audit › C5: twenty conversation switches on a call — dock targets ≤ 2, the shelf only on the call's conversation
+  SKIP  tests/calls/shelf-scale-audit.spec.ts:521 › calls/shelf-scale-audit › C6: join smoothness on the shelf — first remote frame ≤ 2 s after accepted, no gap > 500 ms in 10 s
+  PASS  tests/calls/stale-resume-dismissal.spec.ts:62 › calls/stale-resume-dismissal › dismissed resume dialog stays dead: same tab, reload, and fresh session
+  PASS  tests/calls/three-person.spec.ts:23 › calls/three-person › hank starts broadcast; carol + bob join; all three see all three
+  PASS  tests/calls/two-tab-camera-bidir.spec.ts:23 › calls/two-tab-camera-bidir › hank ↔ carol — both tabs render variance-positive remote video
+  PASS  tests/calls/whip-permission-denied.spec.ts:31 › calls/whip-permission-denied › surfaces a friendly camera/microphone-denied banner — not raw NotAllowedError
+  PASS  tests/calls/ws-reconnect-mid-invite.spec.ts:35 › calls/ws-reconnect-mid-invite › bob's invite is delivered after a mid-flight WS reconnect
+  PASS  tests/chat/cross-replica-message.spec.ts:36 › chat/cross-replica-message › hank send → bob receives the broadcast frame on the same channel
+  PASS  tests/chat/dm-threads.spec.ts:22 › chat/dm-threads › DM thread: send, notify, reply, authz, index
+  PASS  tests/chat/history-on-resubscribe.spec.ts:39 › chat/history-on-resubscribe › same user, same channel, reconnected socket → history re-fetch returns identical messages
+  PASS  tests/chat/paginate-history.spec.ts:38 › chat/paginate-history › 50-message backlog returns in ascending timestamp order to a fresh subscriber
+  PASS  tests/chat/per-channel-isolation.spec.ts:34 › chat/per-channel-isolation › subscriber of channel A does not see messages broadcast into channel B
+  PASS  tests/hangout/camera-toggle-recover.spec.ts:30 › hangout/camera-toggle-recover › hank toggles camera off then on; carol still sees hank video
+  PASS  tests/hangout/multi-user-hangout-join.spec.ts:39 › hangout/multi-user-hangout-join › hank + carol both join pre-created hangout; both render variance-positive remote video
+  PASS  tests/hangout/no-uuid-labels.spec.ts:30 › hangout/no-uuid-labels › hank+carol see each other by display name; no UUID labels render
+  PASS  tests/hangout/pre-created-hangout-join.spec.ts:39 › hangout/pre-created-hangout-join › single user joins pre-created hangout; local tile renders variance-positive video

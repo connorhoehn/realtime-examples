@@ -56,14 +56,7 @@ test.describe('chat/paginate-history', () => {
       for (let i = 0; i < N; i++) {
         const body = `msg-${i.toString().padStart(3, '0')}-${Date.now()}`;
         sentBodies.push(body);
-        sender.send('chat', 'send', { channel, message: body });
-        await sender.waitFor(
-          (msg) =>
-            msg.type === 'chat' &&
-            msg.action === 'sent' &&
-            msg.channel === channel,
-          5_000,
-        );
+        await sender.chat.sendAndAwaitAck(channel, body, 5_000);
       }
 
       // Reader requests history WITHOUT joining first — `history` is a

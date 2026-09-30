@@ -41,7 +41,7 @@ function countRemoteTiles(): number {
 }
 
 /**
- * Builds the audit's exact topology: Hank rings Carol from the sidebar
+ * Builds the audit's exact topology: Hank rings Carol from their DM header
  * (private `dm:<hank>:<carol>` lobby), then Bob asks to join and Carol
  * admits him. Three people, one shared lobby.
  */
@@ -60,25 +60,18 @@ async function buildThreePersonDmCall(trio: {
   await drainIncomingCallToasts(trio.b.page).catch(() => 0);
   await drainIncomingCallToasts(trio.c.page).catch(() => 0);
 
-  const callBtn = trio.a.page.locator(`[data-testid="presence-call-${trio.b.userId}"]`);
-  await callBtn.waitFor({ state: 'visible', timeout: 25_000 });
-  await callBtn.click();
+  // Bob is looking at his DM with Carol when her call starts (the header
+  // learns about her call from the live broadcast).
+  await bob.openDm(trio.b);
+  await hank.openHangout(trio.b);
   await carol.acceptIncomingCall();
   await hank.waitForRemoteCount(1, 25_000);
 
-  // Bob asks to join Carol's (now private, 2-party) call. Wait for his
-  // sidebar row to learn she's busy before clicking, otherwise the click
-  // rings her fresh instead of knocking.
-  await trio.c.page
-    .waitForFunction(
-      (uid) => {
-        const b = document.querySelector(`[data-testid="presence-call-${uid}"]`);
-        return !!b && /join/i.test(b.getAttribute('aria-label') ?? '');
-      },
-      trio.b.userId,
-      { timeout: 25_000 },
-    );
-  await trio.c.page.locator(`[data-testid="presence-call-${trio.b.userId}"]`).click();
+  // Bob asks to join Carol's (now private, 2-party) call. Wait for their
+  // DM header to learn she's busy ("Join the call") before clicking,
+  // otherwise the click rings her fresh instead of knocking.
+  await bob.waitForJoinOffer();
+  await bob.startVideoButton.click();
   await trio.b.page.locator('[data-testid="knock-admit"]').click({ timeout: 25_000 });
 
   await bob.waitForRemoteCount(2, 30_000);

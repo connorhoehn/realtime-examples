@@ -28,9 +28,8 @@ test.describe('calls/call-ended-notice', () => {
       const carol = new Hangout(pair.b.page);
       await drainIncomingCallToasts(pair.b.page).catch(() => 0);
 
-      const callBtn = pair.a.page.locator(`[data-testid="presence-call-${pair.b.userId}"]`);
-      await callBtn.waitFor({ state: 'visible', timeout: 25_000 });
-      await callBtn.click();
+      // Hank rings Carol from their DM header.
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 25_000);
 

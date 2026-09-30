@@ -53,9 +53,9 @@ test.describe('calls/autoplay-block-recovery', () => {
       const hankHangout = new Hangout(pair.a.page);
       const carolHangout = new Hangout(pair.b.page);
 
-      await hankHangout.openHangout();
+      await hankHangout.openHangout(pair.b, { chrome: 'expanded' }); // the spotlight lives in the expanded window
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
-      await carolHangout.acceptIncomingCall();
+      await carolHangout.acceptIncomingCall({ chrome: 'expanded' });
       await hankHangout.waitForRemoteCount(1, 15_000);
 
       // Chromium's autoplay policy can't be tripped through this flow:

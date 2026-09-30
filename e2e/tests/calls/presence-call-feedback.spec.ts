@@ -12,8 +12,8 @@
 // call is dead.
 //
 // Gates:
-//   1. With a stale in-call marker seeded for Carol, Hank's presence-
-//      list call still SENDS a real invite (Carol's toast appears, and
+//   1. With a stale in-call marker seeded for Carol, Hank's call from
+//      their DM header (which reads "Join the call") still SENDS a real invite (Carol's toast appears, and
 //      it's the TARGETED toast — distinct testid, finding 5) and shows
 //      the caller the `calling-pill` while ringing.
 //   2. Carol declines from the toast → Hank gets a visible "declined"
@@ -23,7 +23,7 @@ import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
 import { drainIncomingCallToasts } from '../../fixtures/lifecycle-helpers';
-import { Hangout } from '../../page-objects';
+import { Hangout, dmLobbyName } from '../../page-objects';
 import { WsClient } from '../../clients/wsClient';
 
 test.describe('calls/presence-call-feedback', () => {
@@ -47,21 +47,38 @@ test.describe('calls/presence-call-feedback', () => {
       // A ghost tab of Carol's broadcasts "I'm in a call" for a lobby
       // that will be dead by the time Hank calls — exactly what a
       // crashed call leaves behind (the inCall:false never arrives).
+      // Hank is looking at his DM with Carol before the stale state lands
+      // (a navigation after it would start from a fresh roster).
+      const hank = new Hangout(pair.a.page);
+      await hank.openDm(pair.b);
+
       ghost = await WsClient.connectAs({ userName: 'carol' });
-      const ghostLobby = `dm:ghost-${Date.now()}`;
+      // The stale call is in Hank and Carol's own DM lobby — the one the
+      // DM header would "join" — so the stale marker shows exactly where
+      // Hank is about to call from.
+      const ghostLobby = dmLobbyName(pair.a, pair.b);
       ghost.send('call', 'user-status', {
-        callId: `${ghostLobby}-call`,
+        callId: `${ghostLobby}-ghost-${Date.now()}`,
         lobbyName: ghostLobby,
         userId: TEST_USERS.carol.userId,
         callerId: TEST_USERS.carol.userId,
         inCall: true,
       });
 
-      // Hank's sidebar reflects the (stale) in-call state — proves the
-      // seed landed before we click.
+      // Hank's view reflects the (stale) in-call state — proves the seed
+      // landed before we click. The presence row's "In a call" badge is
+      // gone; today the DM header offers "Join the call" and the DM's rail
+      // row wears LIVE.
+      await pair.a.page.waitForFunction(
+        () => /join/i.test(document.querySelector('[data-testid="dm-thread-video-call"]')?.getAttribute('aria-label') ?? ''),
+        undefined,
+        { timeout: 8_000 },
+      );
       await expect(
-        pair.a.page.locator('[aria-label="In a call"]').first(),
-      ).toBeVisible({ timeout: 8_000 });
+        pair.a.page
+          .locator('li', { has: pair.a.page.getByTestId(`dm-rail-list-row-menu-chat:${ghostLobby}`) })
+          .getByTestId('conversation-row'),
+      ).toContainText(/\blive\b/i, { timeout: 8_000 });
 
       // The ghost dies → the lobby has no live members. The marker
       // stays (that's the bug's precondition).
@@ -69,15 +86,14 @@ test.describe('calls/presence-call-feedback', () => {
       ghost = null;
       await pair.a.page.waitForTimeout(500);
 
-      // --- 1. Hank calls Carol from the presence list ------------------
-      const callButton = pair.a.page.locator(
-        `[data-testid="presence-call-${TEST_USERS.carol.userId}"]`,
-      );
-      await expect(callButton).toBeVisible({ timeout: 8_000 });
-      await callButton.click();
+      // --- 1. Hank calls Carol from the DM header ----------------------
+      await hank.startVideoButton.click();
 
-      // GATE: the caller sees "Calling…" feedback while ringing.
-      const pill = pair.a.page.locator('[data-testid="calling-pill"]');
+      // GATE: the caller sees "Calling…" feedback while ringing (the
+      // floating chrome's pill, or the shelf's calling phase).
+      const pill = pair.a.page.locator(
+        '[data-testid="calling-pill"], [data-testid="call-dock"][data-phase="calling"]',
+      ).first();
       await expect(pill).toBeVisible({ timeout: 25_000 });
 
       // GATE: a real invite reached Carol — and it's the TARGETED toast

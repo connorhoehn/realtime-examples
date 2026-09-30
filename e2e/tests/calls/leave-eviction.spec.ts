@@ -56,7 +56,7 @@ test.describe('calls/leave-eviction', () => {
       const carol = new Hangout(trio.b.page);
       const bob = new Hangout(trio.c.page);
 
-      await hank.openHangout();
+      await hank.openHangout([trio.b, trio.c]);
       await carol.acceptIncomingCall();
       await bob.acceptIncomingCall();
 

@@ -105,6 +105,12 @@ export function mintDevJwt(
     email,
     given_name: first,
     family_name: last,
+    // Same tenant as the browser's dev identity (useAuth.ts mints
+    // `org_id: VITE_DEV_ORGANIZATION_ID || 'dev-org'`). Without it
+    // platform-api files REST-created rooms/recordings under its
+    // `default-org`, where the browser user can never reach them (a room
+    // made here 404'd on the browser's /api/rooms/<slug>/join).
+    org_id: process.env.E2E_DEV_ORGANIZATION_ID ?? 'dev-org',
     // Far-future exp — matches mintDevIdentity in useAuth.ts.
     exp: 9999999999,
   };

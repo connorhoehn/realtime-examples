@@ -45,7 +45,7 @@ test.describe('calls/three-person', () => {
 
       // Hank opens a broadcast hangout (empty targetUserIds → all online
       // peers can join via the hangout button / toast).
-      await hankHangout.openHangout();
+      await hankHangout.openHangout([trio.b, trio.c]);
 
       // Carol joins.
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });

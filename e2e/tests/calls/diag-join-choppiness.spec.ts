@@ -154,7 +154,7 @@ test.describe('calls/diag-join-choppiness', () => {
       await pair.a.page.waitForTimeout(2_000);
       await pair.b.page.waitForTimeout(2_000);
 
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
 
       // Probe both sides the moment the second party is in.

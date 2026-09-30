@@ -31,9 +31,6 @@ test.describe('hangout/no-ghost-tiles', () => {
   test('alice force-closes her tab; hank sees 2-in-call within 6s, no UUID tiles', async ({
     browser,
   }) => {
-    const ts = Date.now();
-    const lobbyName = `dm:ghost-${ts}`;
-
     const trio = await createUserTrio(browser, {
       a: { as: 'hank' },
       b: { as: 'carol' },
@@ -48,7 +45,8 @@ test.describe('hangout/no-ghost-tiles', () => {
       const aliceHangout = new Hangout(trio.c.page);
 
       // Hank opens the call, Carol + Alice accept.
-      await hankHangout.openHangout(lobbyName);
+      // Expanded: the window chrome carries the "<n> in call" count.
+      await hankHangout.openHangout([trio.b, trio.c], { chrome: 'expanded' });
 
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 10_000 });
       await carolHangout.acceptIncomingCall();

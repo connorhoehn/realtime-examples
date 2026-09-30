@@ -310,6 +310,49 @@ export class WsClient {
     });
   }
 
+  // ── Chat sugar ---------------------------------------------------------
+
+  chat = {
+    /**
+     * Send one message and resolve with ITS `sent` ack.
+     *
+     * `waitFor` scans the whole buffer, so a bare "action === 'sent'"
+     * predicate re-matches the FIRST ack forever: every later send resolves
+     * at once and the caller races ahead of the store. The ack carries only
+     * the server's `messageId`, so correlate in two steps: the sender's own
+     * echo (`chat/message`, whose body is unique per call) names the id,
+     * then the ack for exactly that id. A store failure comes back as an
+     * error frame carrying the same id and rejects.
+     */
+    sendAndAwaitAck: async (
+      channel: string,
+      body: string,
+      timeoutMs: number = DEFAULT_WAIT_FOR_TIMEOUT_MS,
+    ): Promise<{ messageId: string; timestamp?: string }> => {
+      const seen = new Set(this.buffer);
+      const fresh = (msg: GatewayMessage) => !seen.has(msg);
+      this.send('chat', 'send', { channel, message: body });
+      const echo = await this.waitFor((msg) => {
+        if (!fresh(msg) || msg.type !== 'chat' || msg.action !== 'message' || msg.channel !== channel) return false;
+        const m = msg.message as { message?: unknown } | undefined;
+        return !!m && m.message === body;
+      }, timeoutMs);
+      const messageId = String((echo.message as { id?: unknown }).id ?? '');
+      if (!messageId) throw new Error(`chat.sendAndAwaitAck: echo for "${body}" carries no id`);
+      const ack = await this.waitFor((msg) => {
+        if (!fresh(msg)) return false;
+        if (msg.type === 'chat' && msg.action === 'sent') return msg.messageId === messageId;
+        // The error envelope nests `messageId` differently across gateway
+        // versions; the id is a unique string, so a substring match is exact.
+        return msg.type === 'error' && JSON.stringify(msg).includes(messageId);
+      }, timeoutMs);
+      if (ack.action !== 'sent') {
+        throw new Error(`chat.sendAndAwaitAck: "${body}" was not stored: ${JSON.stringify(ack)}`);
+      }
+      return { messageId, timestamp: ack.timestamp as string | undefined };
+    },
+  };
+
   // ── Call sugar ---------------------------------------------------------
 
   call = {

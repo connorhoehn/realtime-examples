@@ -30,9 +30,6 @@ test.describe('hangout/camera-toggle-recover', () => {
   test('hank toggles camera off then on; carol still sees hank video', async ({
     browser,
   }) => {
-    const ts = Date.now();
-    const lobbyName = `dm:toggle-${ts}`;
-
     const pair = await createUserPair(browser, {
       a: { as: 'hank' },
       b: { as: 'carol' },
@@ -44,7 +41,7 @@ test.describe('hangout/camera-toggle-recover', () => {
 
       // Bring up the 2-person call. Same pattern as dm-invite-accept:
       // Hank opens, Carol accepts the incoming-call toast.
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
 
@@ -104,7 +101,7 @@ test.describe('hangout/camera-toggle-recover', () => {
 
         // Try the most specific selectors first.
         const selfView = overlay.querySelector(
-          '[data-testid="local-self-view"], [data-local-tile], [data-self-view]'
+          '[data-testid="local-tile"], [data-testid="local-self-view"], [data-local-tile], [data-self-view]'
         );
         const scope: ParentNode = selfView ?? overlay;
         const video = scope.querySelector('video') as HTMLVideoElement | null;

@@ -55,7 +55,7 @@ test.describe('calls/ice-restart-mid-call', () => {
         Patched.prototype = Orig.prototype;
         w.RTCPeerConnection = Patched;
       });
-      await hankHangout.openHangout();
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 15_000);

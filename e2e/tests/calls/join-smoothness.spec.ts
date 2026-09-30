@@ -47,7 +47,7 @@ test.describe('calls/join-smoothness', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
 

@@ -1,19 +1,27 @@
 import type { Page, Locator } from '@playwright/test';
 
 /**
- * Hangout — wraps the in-channel video overlay (HangoutOverlay.tsx).
+ * Hangout — drives a call from the places the app starts one today, and
+ * reads the call chrome (HangoutOverlay.tsx) whichever form it takes.
  *
- * The overlay is mounted via the AppLayout floating "Start hangout" /
- * "Start audio call" buttons (both carry aria-label hooks). Once open,
- * it renders a tile grid of remote peers + a controls bar. Selectors
- * lean on aria-labels and roles so a Tailwind refactor doesn't break
- * the suite.
+ * Entry points (2026-09): the header "Start hangout" button and the
+ * per-person presence 📞 are gone (15cf3dd8). A call starts from the
+ * conversation it belongs to:
+ *   - a DM or group DM: the thread header's `dm-thread-video-call` /
+ *     `dm-thread-audio-call` (ConversationSurface, testId `dm-thread`).
+ *     Once someone in the conversation is on a call they read "Join the
+ *     call …" and join it instead of ringing.
+ *   - a room: the room header's single `dm-thread-call` (a room decides
+ *     audio vs video itself).
+ *   - the callee answers from `incoming-call-toast`.
+ * On the conversation, the call docks as the shelf above the composer
+ * (`[data-testid="hangout-overlay"][data-chrome="shelf"]`); anywhere else
+ * — or after "Pop out" — it is the floating overlay with the tile grid.
  *
- * Tile structure: each remote peer renders a <video> bound to the
- * incoming MediaStream, wrapped in a container that exposes the peer's
- * display name. We probe the <video> readyState + srcObject to
- * differentiate "video tile" vs. "avatar placeholder" without a
- * dedicated data-testid.
+ * The older specs were written against the floating chrome (remote-tile,
+ * spotlight, the tile grid), so `openHangout` pops the caller's call out
+ * by default; pass `{ chrome: 'shelf' }` to stay docked. The readers below
+ * (getRemoteTiles, hangUp) understand both.
  */
 export interface RemoteTile {
   name: string;
@@ -25,6 +33,26 @@ export interface RemoteTile {
 export interface SpotlightContent {
   type: 'screen' | 'camera' | null;
   sourceUserName?: string;
+}
+
+/** Someone to call: a userId (`dev-…`) or anything carrying one (UserHandle). */
+export type CallPeer = string | { userId: string };
+
+export interface OpenCallOptions {
+  /** Where the caller's call should end up. `floating` (default) pops the
+   *  shelf out so the tile grid the older specs read is on screen. */
+  chrome?: 'floating' | 'expanded' | 'shelf';
+}
+
+const SHELF = '[data-testid="hangout-overlay"][data-chrome="shelf"]';
+
+function peerIds(to: CallPeer | CallPeer[]): string[] {
+  return (Array.isArray(to) ? to : [to]).map((p) => (typeof p === 'string' ? p : p.userId));
+}
+
+/** The lobby a DM (or group DM) call lives in: `dm:<sorted member ids>`. */
+export function dmLobbyName(...members: CallPeer[]): string {
+  return `dm:${peerIds(members).sort().join(':')}`;
 }
 
 export class Hangout {
@@ -51,14 +79,131 @@ export class Hangout {
     return kind === 'avatar';
   }
 
-  /** "Start hangout" button in the channel header. */
+  /** The DM / group-DM header's video call button ("Start a video call",
+   *  or "Join the call with video" once someone here is on a call). */
   get startVideoButton(): Locator {
-    return this.page.getByRole('button', { name: /start hangout/i });
+    return this.page.getByTestId('dm-thread-video-call');
   }
 
-  /** "Start audio call" button in the channel header. */
+  /** The DM / group-DM header's audio call button. */
   get startAudioButton(): Locator {
-    return this.page.getByRole('button', { name: /start audio call/i });
+    return this.page.getByTestId('dm-thread-audio-call');
+  }
+
+  /** A room header's single call button (the room picks audio vs video). */
+  get roomCallButton(): Locator {
+    return this.page.getByTestId('dm-thread-call');
+  }
+
+  /** The shelf form of the call (docked above the composer). */
+  get shelf(): Locator {
+    return this.page.locator(SHELF);
+  }
+
+  /** `?as=` of the current tab, so a navigation keeps the same identity
+   *  even in a page that never stored one. */
+  private asSuffix(): string {
+    try {
+      const as = new URL(this.page.url()).searchParams.get('as');
+      return as ? `?as=${encodeURIComponent(as)}` : '';
+    } catch {
+      return '';
+    }
+  }
+
+  /** Opens the DM (one peer) or group DM (several) with `to`. */
+  async openDm(to: CallPeer | CallPeer[]): Promise<void> {
+    const ids = peerIds(to);
+    await this.page.goto(`/social/chat/dm/${ids.join(',')}${this.asSuffix()}`);
+    await this.page.getByTestId('chat-panel-composer-slot').waitFor({ timeout: 20_000 });
+  }
+
+  /**
+   * Waits until the open DM's header offers to JOIN a call (someone in the
+   * conversation is on one) rather than start a ring — today's stand-in
+   * for the removed presence row's "Join <name>'s call". Open the DM
+   * BEFORE the call starts: the header learns about other people's calls
+   * from live `user-status` broadcasts, which a freshly loaded page missed.
+   */
+  async waitForJoinOffer(timeoutMs = 25_000): Promise<void> {
+    await this.page.waitForFunction(
+      () => /join/i.test(document.querySelector('[data-testid="dm-thread-video-call"]')?.getAttribute('aria-label') ?? ''),
+      undefined,
+      { timeout: timeoutMs },
+    );
+  }
+
+  /** Opens a room's conversation (`room:<slug>`). */
+  async openRoom(slug: string): Promise<void> {
+    await this.page.goto(`/social/chat/c/room:${encodeURIComponent(slug)}${this.asSuffix()}`);
+    await this.roomCallButton.waitFor({ state: 'visible', timeout: 20_000 });
+  }
+
+  /** The lobby the mounted call is in (`data-lobby-name` on the overlay). */
+  async lobbyName(): Promise<string | null> {
+    return this.page.locator('[data-testid="hangout-overlay"]').first().getAttribute('data-lobby-name', { timeout: 5_000 }).catch(() => null);
+  }
+
+  /** Pops a docked call out to the floating overlay. No-op when the call
+   *  is not on the shelf. */
+  async popOut(): Promise<void> {
+    if ((await this.shelf.count()) === 0) return;
+    await this.page.getByTestId('call-dock-popout').click({ timeout: 10_000 });
+    await this.shelf.waitFor({ state: 'detached', timeout: 10_000 });
+    await this.overlay.waitFor({ state: 'attached', timeout: 10_000 });
+  }
+
+  private async settle(opts: OpenCallOptions): Promise<void> {
+    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
+    const chrome = opts.chrome ?? 'floating';
+    if (chrome !== 'shelf') await this.keepFloating();
+    if (chrome === 'expanded') await this.expand();
+  }
+
+  /** The floating widget → the expanded window (full control bar: screen
+   *  share, "<n> in call", the spotlight). No-op when already expanded. */
+  async expand(): Promise<void> {
+    const overlay = this.page.locator('[data-testid="hangout-overlay"]').first();
+    if ((await overlay.getAttribute('data-chrome').catch(() => null)) === 'expanded') return;
+    const btn = this.page.getByTestId('call-widget-expand-button');
+    if (await btn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await btn.click();
+      await this.page.locator('[data-testid="hangout-overlay"][data-chrome="expanded"]').waitFor({ timeout: 10_000 });
+    }
+  }
+
+  /**
+   * Picks one media effect (`effects-filter-bw`, `effects-bg-blur`, …).
+   * Effects are previewed first and go live on Apply, so a pick is the
+   * tile plus Apply. Opens the Effects tab when it is not showing.
+   */
+  async applyEffect(testId: string): Promise<void> {
+    const tile = this.page.locator(`[data-testid="${testId}"]`).first();
+    if (!(await tile.isVisible().catch(() => false))) {
+      await this.page.locator('[data-testid="media-effects-open"]').first().click();
+    }
+    await tile.click({ timeout: 5_000 });
+    const apply = this.page.getByTestId('media-effects-preview-apply');
+    if (await apply.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await apply.click({ timeout: 5_000 });
+    }
+  }
+
+  /** Pops the call out and makes sure it stays out: a room call mounts
+   *  floating for a beat and docks once the join settles, so one look is
+   *  not enough. Returns once the call has been off the shelf for 1.5 s. */
+  async keepFloating(timeoutMs = 10_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    let offSince = Date.now();
+    while (Date.now() < deadline) {
+      if ((await this.shelf.count()) > 0) {
+        await this.popOut();
+        offSince = Date.now();
+      } else if (Date.now() - offSince >= 1_500) {
+        return;
+      }
+      await this.page.waitForTimeout(150);
+    }
   }
 
   /** "Accept" / "Join" button on the incoming-call toast. Scoped to the
@@ -130,25 +275,59 @@ export class Hangout {
   }
 
   /**
-   * Opens the hangout overlay. If lobbyName is provided and the UI
-   * exposes a lobby-picker, callers should override; for now this just
-   * clicks the channel header's "Start hangout" button.
+   * Starts a video call from the DM header: rings `to` (one peer → their
+   * DM, several → the group DM, which rings everyone in it). Without `to`
+   * the call starts from whatever conversation is already open.
    */
-  async openHangout(_lobbyName?: string): Promise<void> {
-    await this.startVideoButton.click();
-    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
+  async openHangout(to?: CallPeer | CallPeer[], opts: OpenCallOptions = {}): Promise<void> {
+    if (to !== undefined) await this.openDm(to);
+    await this.startVideoButton.click({ timeout: 15_000 });
+    await this.settle(opts);
   }
 
-  async openAudioCall(): Promise<void> {
-    await this.startAudioButton.click();
-    await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
+  /** The audio twin of openHangout (the header's audio button). */
+  async openAudioCall(to?: CallPeer | CallPeer[], opts: OpenCallOptions = {}): Promise<void> {
+    if (to !== undefined) await this.openDm(to);
+    await this.startAudioButton.click({ timeout: 15_000 });
+    await this.settle(opts);
+  }
+
+  /** The app header's one Call control (opens the people picker). */
+  get callToolbarButton(): Locator {
+    return this.page.getByTestId('start-call-button');
+  }
+
+  /** Clicks through to the shared `global-hangout` lobby — the header Call
+   *  picker's "Open the shared hangout instead" (the ambient lobby the
+   *  removed "Start hangout" button opened). Does not wait for the call:
+   *  a spec driving a failure path reads whatever comes up. */
+  async clickSharedHangout(): Promise<void> {
+    await this.callToolbarButton.click({ timeout: 15_000 });
+    await this.page.getByTestId('call-picker-open-hangout').click({ timeout: 10_000 });
+  }
+
+  /** Opens the shared `global-hangout` lobby from the header Call picker. */
+  async openSharedHangout(opts: OpenCallOptions = {}): Promise<void> {
+    await this.clickSharedHangout();
+    await this.settle(opts);
+  }
+
+  /** Enters a room's call from the room header. */
+  async openRoomCall(slug: string, opts: OpenCallOptions = {}): Promise<void> {
+    await this.openRoom(slug);
+    await this.roomCallButton.click({ timeout: 15_000 });
+    await this.settle(opts);
   }
 
   /** Accepts an incoming-call toast. */
-  async acceptIncomingCall(): Promise<void> {
+  async acceptIncomingCall(opts: { chrome?: 'floating' | 'expanded' | 'shelf' | 'as-is' } = {}): Promise<void> {
     await this.acceptButton.waitFor({ state: 'visible', timeout: 15_000 });
     await this.acceptButton.click();
     await this.overlay.waitFor({ state: 'attached', timeout: 15_000 });
+    // Answering on the conversation docks the call; the older specs read
+    // the floating grid, so they ask for it. Default: leave it where it is.
+    if (opts.chrome === 'floating' || opts.chrome === 'expanded') await this.keepFloating();
+    if (opts.chrome === 'expanded') await this.expand();
   }
 
   /** Hangs up and dismisses the overlay. Fail-fast contract: an
@@ -163,6 +342,7 @@ export class Hangout {
       // Button vanished between the count and the click — same no-op.
       clicked = false;
     });
+    await this.confirmLeave();
     await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {
       // Some flows route the overlay to a "Call ended" terminal state
       // rather than fully unmounting — that's fine.
@@ -183,7 +363,17 @@ export class Hangout {
       throw new Error('Hangout.hangUpOrThrow: no overlay mounted — nothing to hang up');
     }
     await this.hangUpButton.first().click({ timeout: 5_000 });
+    await this.confirmLeave();
     await this.overlay.waitFor({ state: 'detached', timeout: 10_000 }).catch(() => {});
+  }
+
+  /** The shelf asks "leave or end for everyone" only when there is a
+   *  choice to make; answer Leave when it does. */
+  private async confirmLeave(): Promise<void> {
+    const confirm = this.page.getByTestId('call-dock-leave-confirm-leave');
+    if (await confirm.isVisible({ timeout: 750 }).catch(() => false)) {
+      await confirm.click({ timeout: 2_000 }).catch(() => {});
+    }
   }
 
   async toggleCamera(): Promise<void> {
@@ -195,6 +385,8 @@ export class Hangout {
   }
 
   async startScreenShare(): Promise<void> {
+    // The compact widget has no share control; the expanded window does.
+    if (!(await this.screenShareButton.first().isVisible().catch(() => false))) await this.expand();
     await this.screenShareButton.click();
   }
 
@@ -223,6 +415,16 @@ export class Hangout {
       let tiles = Array.from(
         overlay.querySelectorAll('[data-testid="remote-tile"]'),
       );
+      if (tiles.length === 0) {
+        // The shelf (CallDock) renders its own tiles: `call-tile-<id>`,
+        // with `data-is-local` / `data-peer-name` / `data-track-kind`.
+        tiles = Array.from(
+          overlay.querySelectorAll('[data-testid="call-dock-tiles"] [data-testid^="call-tile-"]'),
+        ).filter((e) => {
+          const id = e.getAttribute('data-testid') ?? '';
+          return id !== 'call-tile-row' && !id.endsWith('-ring') && e.getAttribute('data-is-local') !== 'true';
+        });
+      }
       if (tiles.length === 0) {
         const legacy = '[data-peer-id]:not([data-is-local="true"]), .hangout-tile';
         tiles = Array.from(overlay.querySelectorAll(legacy));
@@ -307,7 +509,7 @@ export class Hangout {
    *  a time; .first() covers the transition frame. */
   get inviteOpenButton(): Locator {
     return this.overlay
-      .locator('[data-testid="invite-to-call-open"], [data-testid="add-participant-button"]')
+      .locator('[data-testid="invite-to-call-open"], [data-testid="add-participant-button"], [data-testid="call-people-open"]')
       .first();
   }
 
@@ -317,7 +519,7 @@ export class Hangout {
     // InviteToCallDialog testid is kept for any legacy mounts. The
     // candidate rows + confirm button keep their testids either way.
     return this.page
-      .locator('[data-testid="invite-to-call-dialog"], [data-testid="call-settings-dialog"]')
+      .locator('[data-testid="invite-to-call-dialog"], [data-testid="call-settings-dialog"], [data-testid="call-people-panel"]')
       .first();
   }
 
@@ -339,9 +541,14 @@ export class Hangout {
     for (const userId of userIds) {
       await this.inviteCandidate(userId).click({ timeout: 5_000 });
     }
-    await this.page
-      .locator('[data-testid="invite-to-call-confirm"]')
-      .click({ timeout: 5_000 });
+    await this.inviteConfirmButton.click({ timeout: 5_000 });
+  }
+
+  /** The invite picker's confirm (People tab: `invite-to-call-dialog-confirm`). */
+  get inviteConfirmButton(): Locator {
+    return this.page
+      .locator('[data-testid="invite-to-call-confirm"], [data-testid="invite-to-call-dialog-confirm"]')
+      .first();
   }
 
   /**

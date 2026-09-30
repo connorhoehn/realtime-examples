@@ -85,7 +85,7 @@ test.describe('calls/media-effects', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
       await carol.waitForRemoteCount(1, 20_000);
@@ -100,10 +100,7 @@ test.describe('calls/media-effects', () => {
 
       // Hank enables the B&W filter via the effects tray.
       await pair.a.page.locator('[data-testid="media-effects-open"]').first().click();
-      await pair.a.page
-        .locator('[data-testid="effects-filter-bw"]')
-        .first()
-        .click({ timeout: 5_000 });
+      await new Hangout(pair.a.page).applyEffect('effects-filter-bw');
 
       // 1. Local pipeline live.
       await waitForSpread(pair.a.page, localTile, GRAY, 'grayscale on hank self-view');
@@ -111,10 +108,7 @@ test.describe('calls/media-effects', () => {
       await waitForSpread(pair.b.page, remoteTile, GRAY, 'grayscale on carol remote tile');
 
       // 3. Deactivate → raw track swapped back, color returns for carol.
-      await pair.a.page
-        .locator('[data-testid="effects-filter-none"]')
-        .first()
-        .click({ timeout: 5_000 });
+      await new Hangout(pair.a.page).applyEffect('effects-filter-none');
       await waitForSpread(pair.b.page, remoteTile, COLORFUL, 'color restored on carol remote tile');
 
       // Effects must never disturb the peer count (a republish that

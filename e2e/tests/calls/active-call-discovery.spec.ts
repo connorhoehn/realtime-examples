@@ -34,7 +34,7 @@ test.describe('calls/active-call-discovery', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // Hank opens the broadcast hangout; Carol accepts the ring.
-      await hankHangout.openHangout();
+      await hankHangout.openSharedHangout();
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);
@@ -78,7 +78,7 @@ test.describe('calls/active-call-discovery', () => {
     try {
       const hankHangout = new Hangout(pair.a.page);
       const carolHangout = new Hangout(pair.b.page);
-      await hankHangout.openHangout();
+      await hankHangout.openSharedHangout();
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 5_000 });
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);

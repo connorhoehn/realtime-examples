@@ -42,7 +42,7 @@ test.describe('calls/mid-call-invite', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // ── Hank + Carol get a call running ───────────────────────────
-      await hankHangout.openHangout();
+      await hankHangout.openHangout(pair.b);
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);
 
@@ -65,7 +65,9 @@ test.describe('calls/mid-call-invite', () => {
       // a stacked row of its own, which is exactly what this catches.
       const inRow = await pair.a.page.evaluate(() => {
         const add = document.querySelector(
-          '[data-testid="invite-to-call-open"], [data-testid="add-participant-button"]',
+          // Adding people is the People control today (the in-call picker
+          // lives in its tab); the older add-participant controls are kept.
+          '[data-testid="invite-to-call-open"], [data-testid="add-participant-button"], [data-testid="call-people-open"]',
         );
         const hangup = document.querySelector('[data-testid="hangup-button"], [data-testid="media-controls-leave"]');
         if (!add || !hangup) return { found: false, sameRow: false, sameSize: false };
@@ -104,9 +106,7 @@ test.describe('calls/mid-call-invite', () => {
 
       // ── Invite Bob ────────────────────────────────────────────────
       await hankHangout.inviteCandidate(TEST_USERS.bob.userId).click();
-      await pair.a.page
-        .locator('[data-testid="invite-to-call-confirm"]')
-        .click();
+      await hankHangout.inviteConfirmButton.click();
 
       // Bob is RUNG (toast), not merely offered a discovery banner.
       await expect(bobHangout.acceptButton).toBeVisible({ timeout: 10_000 });

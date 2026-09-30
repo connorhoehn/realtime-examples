@@ -20,7 +20,8 @@ import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';
 import { createRestClient } from '../../clients';
 import { DdbVerifier } from '../../verifiers';
-import { Hangout } from '../../page-objects';
+import { optInToCallRecording } from '../../fixtures/lifecycle-helpers';
+import { Hangout, dmLobbyName } from '../../page-objects';
 
 interface RecordingRow {
   recordingId?: string;
@@ -45,11 +46,15 @@ test.describe('calls/recording-identity-isolation', () => {
   test('a test call records for its isolated identity but never for the shared dev user', async ({ browser }) => {
     const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
     expect(pair.a.userId, 'fixtures must default to isolated identities').toMatch(/^dev-e2e-hank-/);
+    // The call is a DM (started from the DM header), and a DM call records
+    // only when both people have opted in.
+    await optInToCallRecording(pair.a.asParam);
+    await optInToCallRecording(pair.b.asParam);
     const callStartedAt = new Date().toISOString();
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
       // Hold long enough for the recorder to capture real segment bytes.
@@ -68,7 +73,7 @@ test.describe('calls/recording-identity-isolation', () => {
     while (Date.now() < deadline && !mine) {
       const { items } = await asIsolated.recordings.list({ limit: 50 });
       mine = (items as RecordingRow[]).find(
-        (r) => (r.startedAt ?? '') >= callStartedAt && r.lobbyName === 'global-hangout',
+        (r) => (r.startedAt ?? '') >= callStartedAt && r.lobbyName === dmLobbyName(pair.a, pair.b),
       );
       if (!mine) await new Promise((r) => setTimeout(r, 2_000));
     }

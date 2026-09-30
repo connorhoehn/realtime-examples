@@ -1,6 +1,6 @@
 // e2e/tests/calls/dm-invite-accept.spec.ts
 //
-// Scenario: Hank DMs Carol via the hangout overlay. Carol sees the
+// Scenario: Hank calls Carol from their DM's header. Carol sees the
 // incoming-call toast, joins, and both peers render real display names
 // while the SFU shows two participants with active audio + video
 // producers. Asserts the full caller → callee accept path end-to-end:
@@ -14,7 +14,7 @@
 import { expect, test } from '@playwright/test';
 import { createUserPair } from '../../fixtures';
 import { TEST_USERS } from '../../fixtures/dataSeeds';
-import { Hangout } from '../../page-objects';
+import { Hangout, dmLobbyName } from '../../page-objects';
 import { SfuVerifier } from '../../verifiers';
 
 test.describe('calls/dm-invite-accept', () => {
@@ -30,16 +30,9 @@ test.describe('calls/dm-invite-accept', () => {
       b: { as: 'carol' },
     });
 
-    // The current AppLayout header opens the canonical "global-hangout"
-    // lobby (no UI-level DM picker is yet exposed in the e2e harness —
-    // see backlog: hangout DM-picker affordance). Hank's invite carries
-    // this lobby name in the call.invite payload, and Carol's
-    // IncomingCallToast joins the SAME lobby. The dm:<a>|<b> namespace
-    // is only used when calls are initiated via the presence list's
-    // per-user call button (no testid hook yet). Keep `lobbyName` here
-    // matched to what the header actually emits so the SFU verifier
-    // resolves the right channel.
-    const lobbyName = 'global-hangout';
+    // The call starts from the DM header, so it lives in the DM's own
+    // lobby (`dm:<sorted ids>`) — the SFU verifier resolves that channel.
+    const lobbyName = dmLobbyName(pair.a, pair.b);
     const sfu = new SfuVerifier();
 
     try {
@@ -47,7 +40,7 @@ test.describe('calls/dm-invite-accept', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // 1. Hank opens the hangout overlay (DM call to Carol).
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
 
       // 2. Carol's incoming-call toast appears within 3s.
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 3_000 });

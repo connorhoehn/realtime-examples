@@ -15,7 +15,7 @@ test.describe('calls/call-chat', () => {
     try {
       const hank = new Hangout(pair.a.page);
       const carol = new Hangout(pair.b.page);
-      await hank.openHangout();
+      await hank.openHangout(pair.b);
       await carol.acceptIncomingCall();
       await hank.waitForRemoteCount(1, 20_000);
 
@@ -41,7 +41,7 @@ test.describe('calls/call-chat', () => {
       const input = pair.a.page
         .locator('[data-testid="call-chat-panel"]')
         .first()
-        .locator('input, textarea')
+        .locator('input, textarea, [contenteditable="true"]')
         .first();
       await input.fill(msg);
       await input.press('Enter');
@@ -58,7 +58,7 @@ test.describe('calls/call-chat', () => {
       const carolInput = pair.b.page
         .locator('[data-testid="call-chat-panel"]')
         .first()
-        .locator('input, textarea')
+        .locator('input, textarea, [contenteditable="true"]')
         .first();
       await carolInput.fill(reply);
       await carolInput.press('Enter');

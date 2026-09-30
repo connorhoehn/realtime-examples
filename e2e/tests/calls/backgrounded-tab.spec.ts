@@ -43,9 +43,6 @@ test.describe('calls/backgrounded-tab', () => {
         'hook is wired.',
     );
 
-    const ts = Date.now();
-    const lobbyName = `dm:bg-tab-${ts}`;
-
     const pair = await createUserPair(browser, {
       a: { as: 'hank' },
       b: { as: 'bob' },
@@ -55,7 +52,7 @@ test.describe('calls/backgrounded-tab', () => {
       const hankHangout = new Hangout(pair.a.page);
       const bobHangout = new Hangout(pair.b.page);
 
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
       await expect(bobHangout.acceptButton).toBeVisible({ timeout: 15_000 });
       await bobHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);

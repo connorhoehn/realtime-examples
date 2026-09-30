@@ -25,7 +25,7 @@ import { drainIncomingCallToasts } from '../../fixtures/lifecycle-helpers';
 import { Hangout } from '../../page-objects';
 import { WsClient } from '../../clients';
 
-/** Hank rings Carol from the sidebar; she answers. Leaves them in a
+/** Hank rings Carol from their DM header; she answers. Leaves them in a
  *  private `dm:<hank>:<carol>` lobby. */
 async function establishPrivateCall(
   a: { page: import('@playwright/test').Page },
@@ -34,25 +34,23 @@ async function establishPrivateCall(
   const hank = new Hangout(a.page);
   const carol = new Hangout(b.page);
   await drainIncomingCallToasts(b.page).catch(() => 0);
-  const callBtn = a.page.locator(`[data-testid="presence-call-${b.userId}"]`);
-  await callBtn.waitFor({ state: 'visible', timeout: 25_000 });
-  await callBtn.click();
+  await hank.openHangout(b);
   await carol.acceptIncomingCall();
   await hank.waitForRemoteCount(1, 25_000);
   return { hank, carol };
 }
 
-/** Waits until this tab's sidebar row for `userId` reports them in a
- *  call — the precondition for the knock path. */
-async function waitForBusyRow(page: import('@playwright/test').Page, userId: string) {
-  await page.waitForFunction(
-    (uid) => {
-      const b = document.querySelector(`[data-testid="presence-call-${uid}"]`);
-      return !!b && /join/i.test(b.getAttribute('aria-label') ?? '');
-    },
-    userId,
-    { timeout: 25_000 },
-  );
+/** Waits until this tab's DM header (opened beforehand with
+ *  `new Hangout(page).openDm(...)`) reports the peer in a call ("Join the
+ *  call") — the precondition for the knock path. (The per-person presence
+ *  📞 that used to carry this is gone.) */
+async function waitForBusyRow(page: import('@playwright/test').Page) {
+  await new Hangout(page).waitForJoinOffer();
+}
+
+/** Asks to join `userId`'s call from the DM header's Join. */
+async function knock(page: import('@playwright/test').Page) {
+  await new Hangout(page).startVideoButton.click();
 }
 
 test.describe('calls/busy-and-consent', () => {
@@ -69,11 +67,13 @@ test.describe('calls/busy-and-consent', () => {
 
     try {
       await drainIncomingCallToasts(trio.c.page).catch(() => 0);
+      // Bob is looking at his DM with Carol when her call starts.
+      await new Hangout(trio.c.page).openDm(trio.b);
       await establishPrivateCall(trio.a, trio.b);
       const bob = new Hangout(trio.c.page);
 
-      await waitForBusyRow(trio.c.page, trio.b.userId);
-      await trio.c.page.locator(`[data-testid="presence-call-${trio.b.userId}"]`).click();
+      await waitForBusyRow(trio.c.page);
+      await knock(trio.c.page);
 
       // THE GATE: clicking does NOT put Bob in the call. Somebody inside
       // has to say yes first.
@@ -115,10 +115,11 @@ test.describe('calls/busy-and-consent', () => {
 
     try {
       await drainIncomingCallToasts(trio.c.page).catch(() => 0);
+      await new Hangout(trio.c.page).openDm(trio.b);
       await establishPrivateCall(trio.a, trio.b);
 
-      await waitForBusyRow(trio.c.page, trio.b.userId);
-      await trio.c.page.locator(`[data-testid="presence-call-${trio.b.userId}"]`).click();
+      await waitForBusyRow(trio.c.page);
+      await knock(trio.c.page);
       await trio.b.page.locator('[data-testid="knock-decline"]').click({ timeout: 20_000 });
 
       await expect(trio.c.page.getByText(/declined your request to join/i).first())

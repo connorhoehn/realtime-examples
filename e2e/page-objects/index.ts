@@ -1,6 +1,9 @@
 export { AppShell } from './AppShell';
 export {
   Hangout,
+  dmLobbyName,
+  type CallPeer,
+  type OpenCallOptions,
   type RemoteTile,
   type SpotlightContent,
 } from './Hangout';

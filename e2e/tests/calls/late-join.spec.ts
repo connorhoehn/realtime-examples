@@ -36,7 +36,7 @@ test.describe('calls/late-join', () => {
       const bobHangout = new Hangout(trio.c.page);
 
       // T+0: Hank opens.
-      await hankHangout.openHangout();
+      await hankHangout.openHangout([trio.b, trio.c]);
 
       // T+5: Bob joins.
       await trio.a.page.waitForTimeout(5_000);

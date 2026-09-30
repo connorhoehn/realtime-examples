@@ -30,9 +30,6 @@ test.describe('hangout/no-uuid-labels', () => {
   test('hank+carol see each other by display name; no UUID labels render', async ({
     browser,
   }) => {
-    const ts = Date.now();
-    const lobbyName = `dm:label-${ts}`;
-
     const pair = await createUserPair(browser, {
       a: { as: 'hank' },
       b: { as: 'carol' },
@@ -43,7 +40,7 @@ test.describe('hangout/no-uuid-labels', () => {
       const carolHangout = new Hangout(pair.b.page);
 
       // Stand up the call.
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 10_000 });
       await carolHangout.acceptIncomingCall();
 

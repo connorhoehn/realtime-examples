@@ -31,9 +31,6 @@ test.describe('calls/camera-toggle-no-flicker', () => {
   test('5 rapid camera toggles never leave a phantom tile on peer', async ({
     browser,
   }) => {
-    const ts = Date.now();
-    const lobbyName = `dm:toggle-flicker-${ts}`;
-
     const pair = await createUserPair(browser, {
       a: { as: 'hank' },
       b: { as: 'carol' },
@@ -43,7 +40,7 @@ test.describe('calls/camera-toggle-no-flicker', () => {
       const hankHangout = new Hangout(pair.a.page);
       const carolHangout = new Hangout(pair.b.page);
 
-      await hankHangout.openHangout(lobbyName);
+      await hankHangout.openHangout(pair.b);
       await expect(carolHangout.acceptButton).toBeVisible({ timeout: 10_000 });
       await carolHangout.acceptIncomingCall();
       await hankHangout.waitForRemoteCount(1, 20_000);
