@@ -239,7 +239,7 @@ import { OutboxDrainLease, createChatTableLeaseStore } from './work-graph/outbox
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { resolveReconnection, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
+const { resolveReconnection, refuseRestoreOverLiveSocket, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
 
 // Configuration
 const config = {
@@ -3099,9 +3099,20 @@ class DistributedWebSocketServer {
             });
 
             try {
-                const resolved = await resolveReconnection(
-                    req,
-                    this.sessionService,
+                // One socket per clientId: a token whose clientId is still
+                // held by a live local socket (a duplicated tab, a scratch
+                // client reusing the browser's URL) gets a fresh clientId
+                // instead of silently taking the identity over. No await
+                // between this and registerLocalClient below on the restore
+                // path. See refuseRestoreOverLiveSocket.
+                const resolved = await refuseRestoreOverLiveSocket(
+                    await resolveReconnection(
+                        req,
+                        this.sessionService,
+                        this.logger,
+                        this.metricsCollector
+                    ),
+                    this.messageRouter,
                     this.logger,
                     this.metricsCollector
                 );

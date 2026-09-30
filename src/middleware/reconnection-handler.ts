@@ -61,6 +61,21 @@ async function resolveReconnection(
         logger.warn('Invalid or expired session token, treating as new connection');
     }
 
+    return freshConnection();
+}
+
+/**
+ * Default wait for the holder of a restored clientId to answer a ping
+ * (RECONNECT_LIVE_PROBE_MS). Only paid when the clientId is still held by an
+ * OPEN local socket; a refresh or url-change reconnect finds the old socket
+ * already closing and never waits.
+ */
+const DEFAULT_LIVE_PROBE_MS = (() => {
+    const n = parseInt(process.env.RECONNECT_LIVE_PROBE_MS || '', 10);
+    return Number.isFinite(n) && n >= 0 ? n : 1500;
+})();
+
+function freshConnection(): ReconnectionResult {
     return {
         clientId: crypto.randomUUID(),
         sessionToken: null,
@@ -69,6 +84,68 @@ async function resolveReconnection(
         subscriptions: [],
         sessionAgeMs: null,
     };
+}
+
+/**
+ * One socket per clientId. A sessionToken restore is honoured only when the
+ * clientId's previous socket is gone. Without this, a second socket that
+ * presents the same token (a duplicated tab — sessionStorage is copied with
+ * it — or a scratch client that reused the browser's URL) silently took over
+ * the clientId: registerLocalClient overwrote the entry, so authorize
+ * results, error replies and call frames went to the newcomer, the
+ * browser's own invite was refused with nothing on its screen, and closing
+ * the newcomer "fixed" it.
+ *
+ * The reconnect protocol has no takeover intent, so a still-live holder
+ * keeps the clientId and the newcomer is treated as a new connection (fresh
+ * clientId, fresh session). The holder is asked with a protocol ping
+ * (messageRouter.probeLocalSocket):
+ *   - absent / closed → restore (refresh, page reload, url-change reconnect,
+ *     StrictMode double-connect: the old socket is already closing).
+ *   - unresponsive    → restore (network blip: the old socket is half-open
+ *     and the liveness sweep will reap it; its close then skips teardown via
+ *     the takeover guard in server.ts).
+ *   - live            → refuse; issue a new clientId.
+ *
+ * Local only: a holder on another node is not probed (probeLocalSocket
+ * answers 'absent'), which keeps the pre-existing behaviour there.
+ */
+async function refuseRestoreOverLiveSocket(
+    resolved: ReconnectionResult,
+    messageRouter: any,
+    logger: any,
+    metricsCollector: any = null,
+    probeTimeoutMs: number = DEFAULT_LIVE_PROBE_MS,
+): Promise<ReconnectionResult> {
+    if (!resolved.restored) return resolved;
+    if (!messageRouter || typeof messageRouter.probeLocalSocket !== 'function') return resolved;
+
+    let state: string;
+    try {
+        state = await messageRouter.probeLocalSocket(resolved.clientId, probeTimeoutMs);
+    } catch {
+        state = 'absent';
+    }
+
+    if (state !== 'live') {
+        if (state === 'unresponsive') {
+            logger.info('sessionToken restore over an unresponsive socket; restoring the clientId', {
+                clientId: resolved.clientId,
+            });
+        }
+        return resolved;
+    }
+
+    const fresh = freshConnection();
+    logger.warn('sessionToken presented by a second live socket; issued a new clientId', {
+        heldClientId: resolved.clientId,
+        newClientId: fresh.clientId,
+    });
+    if (metricsCollector) {
+        try { metricsCollector.recordReconnectionFailure('second_live_socket'); } catch (e) { /* fail open */ }
+        try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+    }
+    return fresh;
 }
 
 /**
@@ -227,7 +304,12 @@ async function handleReconnection(
     logger: any,
     metricsCollector: any = null,
 ): Promise<{ clientId: string; sessionToken: string | null; userContext: any | null; restored: boolean }> {
-    const resolved = await resolveReconnection(req, sessionService, logger, metricsCollector);
+    const resolved = await refuseRestoreOverLiveSocket(
+        await resolveReconnection(req, sessionService, logger, metricsCollector),
+        messageRouter,
+        logger,
+        metricsCollector,
+    );
 
     if (!resolved.restored) {
         return {
@@ -275,4 +357,4 @@ async function handleReconnection(
     };
 }
 
-export { handleReconnection, resolveReconnection, restoreSubscriptions };
+export { handleReconnection, resolveReconnection, refuseRestoreOverLiveSocket, restoreSubscriptions };

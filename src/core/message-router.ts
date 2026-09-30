@@ -2100,6 +2100,63 @@ class MessageRouter {
   }
 
   /**
+   * Asynchronous liveness probe for the socket that currently holds a local
+   * clientId. Used before a sessionToken restore re-points the clientId at a
+   * new socket: a restore over a socket that is still in use silently moves
+   * the client's identity (authorize results, error replies, call frames) to
+   * the newcomer, so the reconnection path must know whether the holder is
+   * really gone.
+   *
+   *   'absent'       — no local entry for this clientId.
+   *   'closed'       — the holder's readyState is not OPEN, or it closed
+   *                    while we waited (a refresh / url-change reconnect:
+   *                    the browser's close frame is already in).
+   *   'live'         — the holder answered a protocol ping within timeoutMs
+   *                    (another tab or a second client using the same token).
+   *                    Also returned for a holder that cannot be probed (no
+   *                    ping on a test fake), matching isClientLive's trust.
+   *   'unresponsive' — OPEN but silent for timeoutMs: a half-open socket
+   *                    after a network blip that the liveness sweep has not
+   *                    reaped yet.
+   *
+   * Protocol pings, not JSON: browsers answer them from the network stack
+   * even in a throttled background tab (see the liveness sweep in server.ts).
+   */
+  probeLocalSocket(
+    clientId: string,
+    timeoutMs: number = 1500,
+  ): Promise<'absent' | 'closed' | 'live' | 'unresponsive'> {
+    const local: any = this.localClients.get(clientId);
+    if (!local || !local.ws) return Promise.resolve('absent');
+    const ws: any = local.ws;
+    const rs = ws.readyState;
+    if (typeof rs === 'number' && rs !== 1) return Promise.resolve('closed');
+    if (typeof ws.ping !== 'function' || typeof ws.once !== 'function') {
+      return Promise.resolve('live');
+    }
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (result: 'closed' | 'live' | 'unresponsive') => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        try { ws.removeListener?.('pong', onPong); } catch { /* ignore */ }
+        try { ws.removeListener?.('close', onClose); } catch { /* ignore */ }
+        resolve(result);
+      };
+      const onPong = () => finish('live');
+      const onClose = () => finish('closed');
+      const timer = setTimeout(() => {
+        const now = ws.readyState;
+        finish(typeof now === 'number' && now !== 1 ? 'closed' : 'unresponsive');
+      }, Math.max(0, timeoutMs));
+      ws.once('pong', onPong);
+      ws.once('close', onClose);
+      try { ws.ping(); } catch { finish('closed'); }
+    });
+  }
+
+  /**
    * Subscribe to a Redis channel for routing messages
    */
   async subscribeToRedisChannel(channel: string): Promise<void> {
