@@ -42,13 +42,17 @@ async function expand() {
 }
 
 describe('useDocumentComposer in the real ContextComposer', () => {
-  it('Chat mode with a conversation: the muted "/ commands" and the paperclip', async () => {
+  it('arrives in Agent mode even with a conversation; Chat is ⌥1 away with the muted "/ commands" and the paperclip', async () => {
     render(<DocumentComposerHarness documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={vi.fn(async () => true)} chatChannel="doc:d1" />);
     expect(screen.getByTestId('page-composer-dock')).toBeTruthy();
-    // Arrives as the one-line idle row; focus brings the card.
+    // Arrives as the one-line idle row, in Agent mode; focus brings the card.
     expect(composer()).toHaveAttribute('data-collapsed', 'true');
+    expect(composer()).toHaveAttribute('data-mode', 'agent');
     await expand();
     expect(composer()).toHaveAttribute('data-collapsed', 'false');
+    // ⌥1: Chat.
+    await act(async () => { fireEvent.keyDown(composer().querySelector('.ProseMirror')!, { altKey: true, code: 'Digit1', key: '¡' }); });
+    await waitFor(() => expect(composer()).toHaveAttribute('data-mode', 'chat'));
     await waitFor(() => expect(screen.getByTestId('page-composer-commands-hint').textContent).toBe('/ commands'));
     expect(screen.getByRole('button', { name: 'Attach files' })).toBeTruthy();
   });

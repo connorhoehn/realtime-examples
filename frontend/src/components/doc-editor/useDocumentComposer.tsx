@@ -9,21 +9,36 @@
 //
 // ## Modes
 //
+//   Agent (⌥2)     the default (the cross-app decision: a document page's dock
+//                  opens in Agent mode). The document agent:
+//                  `POST /api/documents/:id/agent-edit`, the pipeline `/doc`
+//                  runs. Its edit comes back as PROPOSALS — see below. "Make a
+//                  deck from this page" in the Page actions menu drafts a
+//                  presentation from the page (`/api/deck/fixture
+//                  {from:{documentId}}`) and opens it. Off with the reason
+//                  where the host says so (a diagram): the composer then opens
+//                  in Chat.
 //   Chat (⌥1)      the page's conversation (the room it is read in). Sent
 //                  through the conversation panel's own send — the same
 //                  `useChat` join, the same `/doc` command router — so there is
-//                  one chat socket per page, not two. The default even
-//                  before the page has a conversation: the editor host then
-//                  passes an `onChatSend` that starts one on the first
-//                  message. Off, with the reason, only when a host passes no
-//                  `onChatSend` at all.
-//   Agent (⌥2)     the document agent: `POST /api/documents/:id/agent-edit`,
-//                  the pipeline `/doc` runs. "Make a deck from this page" in
-//                  the Page actions menu drafts a presentation from the page
-//                  (`/api/deck/fixture {from:{documentId}}`) and opens it.
+//                  one chat socket per page, not two. Available even before the
+//                  page has a conversation: the editor host then passes an
+//                  `onChatSend` that starts one on the first message. Off, with
+//                  the reason, only when a host passes no `onChatSend` at all.
 //   Terminal (⌥3)  off on a page: a terminal line goes to a RUNNING agent
 //                  loop, and nothing attaches one to a page yet. The reason
 //                  says so. A diagram does not offer it (the context's modes).
+//
+// ## Proposed edits (the agent's reply, in the canvas)
+//
+// The agent-edit run writes its change into the page as suggestion marks keyed
+// by the run. `agentEditProposals` maps them to ui-components'
+// `ProposedEditStrip`: one `streaming` proposal while the run works, then one
+// `ready` proposal per change. Apply / Discard resolve the change through the
+// suggestion registry's `acceptOne` / `rejectOne` — the Suggestions tab's own
+// path, so the tab and the strip read and write the same marks. The host draws
+// the strip in `EditorShell.proposal` from `onProposalsChange`. No Revise: the
+// agent-edit route takes an instruction only, not a proposal to revise.
 //
 // ## Reply (a margin card's Reply)
 //
@@ -61,7 +76,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Banner, TaskStrip } from '@connorhoehn/ui-components';
-import { CommentHandoffBar } from '@connorhoehn/ui-components/doc-editor';
+import { CommentHandoffBar, type ProposedEdit, type ProposedEditStripProps } from '@connorhoehn/ui-components/doc-editor';
+import { useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
+import { suggestionKeyRunId } from '../../editor/suggestions/runSuggestionKey';
+import { agentEditProposals, runSuggestions, streamingProposalId, suggestionProposalId, type ProposalVerdict } from './agentEditProposals';
 import {
   matchComposerCommand,
   type ComposedMessage,
@@ -134,6 +152,12 @@ export interface UseDocumentComposerOptions {
   runHref?: (pipelineId: string, runId: string) => string;
   /** Called when the current task changes — the page hands it to the workbench. */
   onTaskChange?: (task: DocumentTaskReport | null) => void;
+  /**
+   * The agent's proposed edits, for the host's `EditorShell.proposal`
+   * (`ProposedEditStrip`). `null` when there is nothing to show. Called only
+   * when a proposal changed; the handlers are stable.
+   */
+  onProposalsChange?: (proposals: DocumentProposals | null) => void;
   /** What the composer sits under. Default `page`. */
   surface?: 'page' | 'diagram';
   /** Set when no pipeline can edit this document: Agent is then off and says this. */
@@ -148,6 +172,9 @@ export interface UseDocumentComposerOptions {
   requestEdit?: typeof requestAgentEdit;
   apiBaseUrl?: string;
 }
+
+/** The strip's props this hook owns — spread onto `ProposedEditStrip`. */
+export type DocumentProposals = Pick<ProposedEditStripProps, 'proposals' | 'onApply' | 'onDiscard' | 'onApplyAll' | 'onDiscardAll'>;
 
 /** The `ContextComposer` props this hook owns. */
 export type DocumentComposerProps = Pick<ContextComposerProps,
@@ -170,6 +197,7 @@ export function useDocumentComposer({
   onOpenRun,
   runHref,
   onTaskChange,
+  onProposalsChange,
   surface = 'page',
   agentUnavailableReason,
   requestEdit = requestAgentEdit,
@@ -200,6 +228,69 @@ export function useDocumentComposer({
   useEffect(() => { onTaskChange?.(reportRef.current); }, [reportKey, onTaskChange]);
   useEffect(() => () => onTaskChange?.(null), [onTaskChange]);
 
+  // ── proposed edits: the run's suggestion marks, as the strip's proposals ──
+  const suggestionRegistry = useSuggestionModeOptional();
+  const documentSuggestions = useDocumentSuggestions();
+  const editRunId = task?.kind === 'edit' ? task.runId : null;
+  const [verdicts, setVerdicts] = useState<Record<string, ProposalVerdict>>({});
+  const [applied, setApplied] = useState<ProposedEdit[]>([]);
+  const [streamingHidden, setStreamingHidden] = useState(false);
+  useEffect(() => { setVerdicts({}); setApplied([]); setStreamingHidden(false); }, [editRunId]);
+  const proposals = useMemo(() => (task?.kind === 'edit'
+    ? agentEditProposals({ runId: task.runId, instruction: task.instruction, runStatus, suggestions: documentSuggestions, verdicts, applied, streamingHidden })
+    : []), [task, runStatus, documentSuggestions, verdicts, applied, streamingHidden]);
+  const proposalsRef = useRef(proposals);
+  proposalsRef.current = proposals;
+  // A verdict on this run's marks — from the strip or from the Suggestions tab
+  // — settles its proposal: an accepted one shows "Applied" for a moment.
+  useEffect(() => {
+    if (!suggestionRegistry || !editRunId) return undefined;
+    return suggestionRegistry.onResolved(({ suggestionKey, sectionId, decision }) => {
+      if (suggestionKeyRunId(suggestionKey) !== editRunId) return;
+      const id = suggestionProposalId({ sectionId, key: suggestionKey });
+      setVerdicts((current) => ({ ...current, [id]: decision === 'accept' ? 'applied' : 'discarded' }));
+      const was = proposalsRef.current.find((p) => p.id === id);
+      if (decision === 'accept' && was) setApplied((current) => [...current.filter((p) => p.id !== id), { ...was, status: 'applied' }]);
+    });
+  }, [suggestionRegistry, editRunId]);
+  useEffect(() => {
+    if (applied.length === 0) return undefined;
+    const timer = setTimeout(() => setApplied([]), 4000);
+    return () => clearTimeout(timer);
+  }, [applied]);
+  const resolveProposal = useCallback((id: string, decision: 'accept' | 'reject') => {
+    if (!editRunId) return;
+    if (id === streamingProposalId(editRunId)) { if (decision === 'reject') setStreamingHidden(true); return; }
+    if (!suggestionRegistry) return;
+    const suggestion = runSuggestions(editRunId, suggestionRegistry.suggestions()).find((s) => suggestionProposalId(s) === id);
+    if (!suggestion) return;
+    try {
+      if (decision === 'accept') suggestionRegistry.acceptOne(suggestion);
+      else suggestionRegistry.rejectOne(suggestion);
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : 'The proposed edit could not be resolved.');
+    }
+  }, [editRunId, suggestionRegistry]);
+  const onApplyProposal = useCallback((id: string) => resolveProposal(id, 'accept'), [resolveProposal]);
+  const onDiscardProposal = useCallback((id: string) => resolveProposal(id, 'reject'), [resolveProposal]);
+  const onApplyAllProposals = useCallback(() => {
+    for (const p of proposalsRef.current) if (p.status === 'ready') resolveProposal(p.id, 'accept');
+  }, [resolveProposal]);
+  const onDiscardAllProposals = useCallback(() => {
+    for (const p of proposalsRef.current) if (p.status === 'ready' || p.status === 'streaming') resolveProposal(p.id, 'reject');
+  }, [resolveProposal]);
+  const proposalsKey = JSON.stringify(proposals);
+  useEffect(() => {
+    onProposalsChange?.(proposalsRef.current.length === 0 ? null : {
+      proposals: proposalsRef.current,
+      onApply: onApplyProposal,
+      onDiscard: onDiscardProposal,
+      onApplyAll: onApplyAllProposals,
+      onDiscardAll: onDiscardAllProposals,
+    });
+  }, [proposalsKey, onProposalsChange, onApplyProposal, onDiscardProposal, onApplyAllProposals, onDiscardAllProposals]);
+  useEffect(() => () => onProposalsChange?.(null), [onProposalsChange]);
+
   // ── modes ────────────────────────────────────────────────────────────────
   const modes = useMemo<ComposerMode[]>(() => (surface === 'diagram' ? ['chat', 'agent'] : ['chat', 'agent', 'terminal']), [surface]);
   const availability = useMemo(() => {
@@ -215,7 +306,8 @@ export function useDocumentComposer({
     };
     return { ...withAgent, disabledModes: withAgent.disabledModes.filter((m) => modes.includes(m)) };
   }, [onChatSend, agentUnavailableReason, noun, modes]);
-  const [requestedMode, setMode] = useState<ComposerMode>('chat');
+  // Agent by default; `editorModeFallback` drops to Chat where Agent is off.
+  const [requestedMode, setMode] = useState<ComposerMode>('agent');
   const mode = editorModeFallback(requestedMode, availability);
   // Every mode off (a diagram with no conversation): the placeholder says why,
   // and a send is refused with the same sentence. Not `disabled`: a disabled

@@ -4,7 +4,7 @@
 // Switches between editor, ack (review), and reader modes.
 // Accepts WebSocket and identity props from the parent layout.
 
-import { useState, useEffect, useCallback, useContext, useRef, useMemo, type DragEvent } from 'react';
+import { useState, useEffect, useCallback, useContext, useRef, useMemo, type DragEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { VideoDockSlot, FloatingDockBar } from '@connorhoehn/ui-components/doc-editor';
 import { CALL_DOCK_DRAG_TYPE } from '@connorhoehn/ui-components/video';
@@ -72,12 +72,12 @@ import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
 import { ContextComposer, type ComposerContext } from '@connorhoehn/ui-components/social/rich-composer';
 import { DIAGRAM_AGENT_UNAVAILABLE } from '../../chat/documentComposer';
-import { useDocumentComposer, type UseDocumentComposerOptions } from './useDocumentComposer';
+import { useDocumentComposer, type DocumentProposals, type UseDocumentComposerOptions } from './useDocumentComposer';
 import { WorkbenchStoreContext, useEditorShellBinding, type DocumentTaskReport } from './editorShellBinding';
 import { createPresentationFrom, presentationOpenPath } from './useCreatePresentation';
 import { runPagePath } from '../../chat/runPanel';
 import type { ChatAttachmentDescriptor } from '../../hooks/useChatAttachmentUpload';
-import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill } from '@connorhoehn/ui-components/doc-editor';
+import { EditorShell, WorkspaceDocumentHeaderNotices, DocumentLifecyclePill, ProposedEditStrip } from '@connorhoehn/ui-components/doc-editor';
 import DocumentCallHeaderButton from './call/DocumentCallHeaderButton';
 import DocumentCallAsideHost from './call/DocumentCallAsideHost';
 import { useDocumentCallPage } from './call/useDocumentCallPage';
@@ -626,7 +626,7 @@ export function DocumentBottomRowDock() {
  * the task, the draft, a comment reply — lives exactly as long as the footer
  * shows it, as the editor tabs mount and unmount it.
  */
-function PageComposer({ context, ...options }: UseDocumentComposerOptions & { context: ComposerContext }) {
+export function PageComposer({ context, ...options }: UseDocumentComposerOptions & { context: ComposerContext }) {
   const composer = useDocumentComposer(options);
   return (
     <ContextComposer
@@ -639,6 +639,20 @@ function PageComposer({ context, ...options }: UseDocumentComposerOptions & { co
       composerTestId="page-composer"
     />
   );
+}
+
+/**
+ * The agent's proposed edits for `EditorShell.proposal`: the composer reports
+ * them (`onProposalsChange`), the shell draws the strip between the page and
+ * the dock. `proposal` is undefined while there is nothing to show, so the
+ * shell renders no empty slot.
+ */
+export function usePageProposalSlot(): { proposal: ReactNode | undefined; onProposalsChange: (next: DocumentProposals | null) => void } {
+  const [proposals, setProposals] = useState<DocumentProposals | null>(null);
+  return {
+    proposal: proposals ? <ProposedEditStrip {...proposals} /> : undefined,
+    onProposalsChange: setProposals,
+  };
 }
 
 function DocumentEditorPageBody({
@@ -700,6 +714,8 @@ function DocumentEditorPageBody({
   // How many changes are proposed: the Suggestions tab in the side column
   // registers only when there is at least one, and wears the count.
   const suggestionCount = useDocumentSuggestions().length;
+  // The composer's Agent mode answers with proposed edits, drawn above the dock.
+  const pageProposalSlot = usePageProposalSlot();
 
   // Track window width for responsive TOC/video hiding
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1400);
@@ -2513,6 +2529,7 @@ function DocumentEditorPageBody({
         onOpenRun={(pipelineId, runId) => navigateTo(runPagePath(pipelineId, runId))}
         runHref={runPagePath}
         onTaskChange={reportPageTask}
+        onProposalsChange={pageProposalSlot.onProposalsChange}
         workflowRequest={workflowRequest}
       />
     ) : undefined;
@@ -2570,6 +2587,7 @@ function DocumentEditorPageBody({
           surface={onEditorTab ? 'workspace' : 'plain'}
           className="min-h-0 flex-1"
           {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
+          {...(onEditorTab && composer && pageProposalSlot.proposal ? { proposal: pageProposalSlot.proposal } : {})}
         >
           {onEditorTab ? (
             <>
@@ -2654,6 +2672,7 @@ function DocumentEditorPageBody({
         surface={onEditorTab ? 'workspace' : 'plain'}
         className="min-h-0 flex-1"
         {...((onEditorTab || onBriefTab) && composer ? { footer: <>{callDock}{composer}</> } : {})}
+          {...(onEditorTab && composer && pageProposalSlot.proposal ? { proposal: pageProposalSlot.proposal } : {})}
       >
         {onEditorTab ? (
           <>

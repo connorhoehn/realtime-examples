@@ -63,11 +63,14 @@ describe('useDocumentComposer', () => {
     expect(h.props?.modeUnavailableReasons).toEqual({ chat: CHAT_UNAVAILABLE_REASON, terminal: TERMINAL_UNAVAILABLE_REASON });
   });
 
-  it('with a conversation, Chat is the default and sends the text there', async () => {
+  it('with a conversation, Agent is still the default; Chat is one switch away and sends the text there', async () => {
     const onChatSend = vi.fn(async () => true);
     render(<PageComposer documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={onChatSend} />);
-    expect(h.props?.mode).toBe('chat');
+    expect(h.props?.mode).toBe('agent');
     expect(h.props?.disabledModes).toEqual(['terminal']);
+    expect(h.props?.modePlaceholders?.agent).toBe('Tell the agent what to change in “Plan”…');
+    await act(async () => { h.props!.onModeChange?.('chat'); });
+    expect(h.props?.mode).toBe('chat');
     let sent: unknown;
     await act(async () => { sent = await h.props!.onSend(message('  hello room '), CTX); });
     expect(sent).toBe(true);
@@ -83,6 +86,7 @@ describe('useDocumentComposer', () => {
   it('Chat mode with a conversation offers the paperclip; files upload on that channel and ride the message as attachments', async () => {
     const onChatSend = vi.fn(async () => true);
     render(<PageComposer documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={onChatSend} chatChannel="doc:d1" />);
+    await act(async () => { h.props!.onModeChange?.('chat'); });
     expect(h.props?.allowAttachments).toBe(true);
     expect(h.uploadChannel).toBe('doc:d1');
     let sent: unknown;
@@ -96,6 +100,7 @@ describe('useDocumentComposer', () => {
     const onChatSend = vi.fn(async () => true);
     h.uploadAll.mockRejectedValueOnce(new Error('upload timed out: big.bin'));
     render(<PageComposer documentId="d1" documentTitle="Plan" idToken="t" displayName="Connor" onChatSend={onChatSend} chatChannel="doc:d1" />);
+    await act(async () => { h.props!.onModeChange?.('chat'); });
     let sent: unknown;
     await act(async () => { sent = await h.props!.onSend({ ...message('here'), files: [file('big.bin')] }, CTX); });
     expect(sent).toBe(false);

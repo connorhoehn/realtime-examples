@@ -11,6 +11,13 @@
 // Usage: DOC=<page id> DECK=<presentation id> node scripts/dev/composer-live-check.mjs
 //        ONLY=alldocs,deck,pipelines (optional) runs just those surfaces
 //        (dm, doc, alldocs, deck, pipelines); DECK is needed only for `deck`.
+//        ONLY=proposal PROPOSE_DOC=<scratch page id> — Agent mode answers as a proposed edit:
+//        the page composer arrives in Agent ("Agent" on the mode control), an instruction
+//        sent shows a `streaming` item in `editor-shell-proposal`, then (real model)
+//        `ready` items, and Apply resolves the run's suggestion marks in the document.
+//        The page's content is CHANGED — pass a scratch page. PROPOSE_STUB=1 answers
+//        the agent-edit POST with a stub run id instead (no model): only the streaming
+//        item is checked then. Screenshots: docs/design/documents-editor-handoff/proposed-edit-*.png.
 // The in-call half is e2e/tests/calls/composer-under-shelf.spec.ts.
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -18,9 +25,11 @@ import { fileURLToPath } from 'node:url';
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { chromium } = createRequire(path.join(repo, 'frontend', 'package.json'))('playwright');
 const OUT = path.join(repo, 'docs', 'design', 'composer', 'verify') + '/';
-const DOC = process.env.DOC, DECK = process.env.DECK;
+const DOC = process.env.DOC, DECK = process.env.DECK, PROPOSE_DOC = process.env.PROPOSE_DOC, PROPOSE_STUB = process.env.PROPOSE_STUB === '1';
+const HANDOFF = path.join(repo, 'docs', 'design', 'documents-editor-handoff') + '/';
 const ONLY = new Set((process.env.ONLY ?? 'dm,doc,alldocs,deck,pipelines').split(',').map(x => x.trim()));
 if (ONLY.has('doc') && !DOC) throw new Error('DOC=<page id> required (or ONLY without doc)');
+if (ONLY.has('proposal') && !PROPOSE_DOC) throw new Error('PROPOSE_DOC=<scratch page id> required for proposal');
 if (ONLY.has('deck') && !DECK) throw new Error('DECK=<presentation id> required (or ONLY without deck)');
 const VPS = [[1280,720],[1640,960]], THEMES = ['light','dark'];
 const b = await chromium.launch();
@@ -82,11 +91,57 @@ async function surface(name, theme, vp, url, id, controls, menuItems = []) {
   await p.close();
 }
 
+// Agent mode → proposed edits on a scratch page (see the header).
+async function proposal(theme, vp) {
+  const tag = `${theme}-${vp[0]}x${vp[1]}`;
+  const p = await page(theme, vp);
+  if (PROPOSE_STUB) {
+    await p.route('**/agent-edit', (route) => route.fulfill({ status: 202, contentType: 'application/json',
+      body: JSON.stringify({ runId: `stub-${Date.now()}`, pipelineId: 'document-agent-edit', documentId: PROPOSE_DOC, agent: { userId: 'agent:haiku', displayName: 'Haiku' } }) }));
+  }
+  await p.goto(`http://localhost:15174/documents/${PROPOSE_DOC}?type=page&as=alice`);
+  await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
+  const s = await st(p, 'page-composer');
+  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText().catch(() => '')).trim();
+  rec(`proposal ${tag} arrives in Agent ("${pill}")`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
+  const slot = '[data-testid="editor-shell-proposal"]';
+  const item = (status) => `${slot} [data-testid="proposed-edit-strip-item"][data-status="${status}"]`;
+  // The run's suggestion marks in the page (not the composer).
+  const marks = () => p.evaluate(() => [...document.querySelectorAll('[data-suggestion-user*="~"]')].filter((e) => !e.closest('[data-testid="page-composer-dock"]')).length);
+  const before = await marks();
+  await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(300);
+  await p.keyboard.type(`Add one short sentence at the end noting this page was checked on ${tag}.`);
+  await p.keyboard.press('Enter');
+  const streaming = await p.waitForSelector(item('streaming'), { timeout: 15000 }).then(() => true, () => false);
+  rec(`proposal ${tag} streaming item in editor-shell-proposal`, streaming);
+  if (streaming) await p.screenshot({ path: HANDOFF + `proposed-edit-streaming-${tag}.png` });
+  if (PROPOSE_STUB) { await p.close(); return; }
+  const ready = await p.waitForSelector(item('ready'), { timeout: 150000 }).then(() => true, () => false);
+  const readyCount = await p.locator(item('ready')).count();
+  rec(`proposal ${tag} ready item(s) arrive`, ready, `ready=${readyCount}`);
+  if (!ready) { await p.close(); return; }
+  await p.waitForTimeout(800);
+  const withMarks = await marks();
+  await p.screenshot({ path: HANDOFF + `proposed-edit-ready-${tag}.png` });
+  await p.locator(item('ready')).first().locator('[data-testid="proposed-edit-strip-apply"]').click();
+  await p.waitForTimeout(1200);
+  const after = await marks();
+  const applied = await p.locator(item('applied')).count();
+  rec(`proposal ${tag} Apply changes the document`, applied > 0 && after < withMarks, JSON.stringify({ before, withMarks, after, applied }));
+  await p.screenshot({ path: HANDOFF + `proposed-edit-applied-${tag}.png` });
+  // Anything left: Discard, so the scratch page does not pile up suggestions.
+  for (let i = 0; i < 10 && await p.locator(item('ready')).count() > 0; i++) {
+    await p.locator(item('ready')).first().locator('[data-testid="proposed-edit-strip-discard"]').click(); await p.waitForTimeout(400);
+  }
+  await p.close();
+}
+
 for (const theme of THEMES) for (const vp of VPS) {
   const tag = `${theme}-${vp[0]}x${vp[1]}`;
   if (ONLY.has('alldocs')) await surface('alldocs', theme, vp, 'http://localhost:15174/documents?as=alice', 'alldocs-composer', ['alldocs-composer-references-action', 'alldocs-composer-dock-workflow']);
   if (ONLY.has('deck')) await surface('deck', theme, vp, `http://localhost:15174/documents/${DECK}?type=presentation&as=alice`, 'presentation-composer', ['presentation-composer-scope'], ['deck-action-create-slide', 'deck-action-whole-deck']);
   if (ONLY.has('pipelines')) await surface('pipelines', theme, vp, 'http://localhost:15174/pipelines?as=alice', 'pipelines-composer', ['pipelines-send-option', 'pipelines-composer-insert']);
+  if (ONLY.has('proposal')) await proposal(theme, vp);
   let p, s;
   if (ONLY.has('dm')) {
   // DM
@@ -118,6 +173,8 @@ for (const theme of THEMES) for (const vp of VPS) {
   await p.goto(`http://localhost:15174/documents/${DOC}?type=page&as=alice`);
   await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
   s = await st(p, 'page-composer'); rec(`doc ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-idle-${tag}`);
+  const pill = (await p.locator('[data-testid="page-composer-mode-label"]').first().innerText().catch(() => '')).trim();
+  rec(`doc ${tag} arrives in Agent mode`, s.mode === 'agent' && pill === 'Agent', JSON.stringify({ mode: s.mode, pill }));
   await noPageOverflow(p, `doc ${tag} idle`);
   await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(600);
   s = await st(p, 'page-composer');
