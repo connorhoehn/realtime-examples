@@ -119,7 +119,10 @@ function killSfu(): void {
 async function restoreSfu(): Promise<void> {
   if (await sfuUp()) return;
   execSync('tilt trigger lvs-sfu --port=11350');
-  await expect.poll(sfuUp, { timeout: 90_000, intervals: [500] }).toBe(true);
+  // Tilt's restart of the host SFU has measured 85–95 s under a loaded
+  // stack (two A15 runs on 2026-09-30 timed out at 90 s with the SFU up
+  // seconds later), so allow three minutes.
+  await expect.poll(sfuUp, { timeout: 180_000, intervals: [500] }).toBe(true);
 }
 /**
  * Wait until platform-api's SFU circuit breaker (src/lib/sfu-breaker.ts:
@@ -451,7 +454,7 @@ test.describe('calls/chat-call-shelf', () => {
 
   test('A15: hanging up with the SFU down clears LIVE and the card within 3 s; the record ends when the SFU is back', async ({ browser }) => {
     test.skip(!!process.env.CI, 'kills the host SFU (local Tilt stack only)');
-    test.setTimeout(240_000);
+    test.setTimeout(360_000);
     const pair = await createUserPair(browser, { a: { as: 'hank' }, b: { as: 'carol' } });
     const { a: hank, b: carol } = pair;
     const ends: Array<{ status: number; url: string }> = [];

@@ -123,3 +123,15 @@ The coordinator asked about A1 (the callee never gets `call.invite` on the first
 run after a gateway pod redeploy). A15 is not the same mechanism. Nothing here
 involves gateway or Redis state surviving a restart. The only stale state was
 in the leaver's browser memory. I did not see A1's mechanism in these traces.
+
+## Live result
+
+A15 passed 5 of 5 consecutive runs on the live stack with the fixed frontend
+(`a15-leave-5x.txt`). Three earlier attempts are not counted, and none of them
+failed on the hang-up:
+
+- Two timed out in `restoreSfu`. Tilt's restart of the host SFU took about 90 s,
+  past the old 90 s poll, and the hang-up assertions had already passed. The
+  spec now polls for up to 180 s, and the test timeout is 360 s.
+- One failed in call setup while the gateway pod was redeploying. That matches
+  the A1 symptom the coordinator described, and I did not chase it.
