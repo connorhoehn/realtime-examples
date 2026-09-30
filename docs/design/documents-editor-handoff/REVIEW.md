@@ -1549,3 +1549,14 @@ Checks: `npm run typecheck`, `npm run build` clean; vitest `src/components/doc-e
 `src/editor/suggestions` 941/944 (deckApi and presentationDocumentPaging fail the same on unchanged
 main); `type-audit.mjs` 17 paths, V1–V5 0; `chat-call-shelf` 6/7 on the full run, A15 (SFU-down
 hang-up) failed once and passed alone.
+
+## 2026-09-29 — a reader is not offered Agent mode (67ae2984)
+
+/agent-edit needs document:edit, so the page composer now asks the page's one access answer
+(`documentAccess.ts` `accessRoleOf` → `roleCanEdit`, the same role that sets Read mode and locks
+the canvas): owner (`createdBy`, by socket or person id), the documents list's `editors`, and a 404
+on the lifecycle read. A reader opens in Chat; Agent is listed off with "You can read this page —
+ask an editor to run the agent."; `/doc` is off with the same reason; no proposed-edit strip. Live
+on :15174, "Composer verify page": alice (owner, lifecycle 200) → Agent, canvas editable; bob
+(lifecycle 404) → Chat, Agent disabled with the reason, canvas read-only. Screenshots:
+`reader-mode-{composer,menu}-{alice,bob}-light-1280x720.png`.
