@@ -13,7 +13,7 @@
 
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { GatewayContext, createGatewayRest } from '@connorhoehn/realtime-modules/client';
+import { GatewayContext, createGatewayRest, httpBaseFromSocketUrl } from '@connorhoehn/realtime-modules/client';
 import type { GatewayContextValue } from '@connorhoehn/realtime-modules/client';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 import type { UseWebSocketReturn } from '../hooks/useWebSocket';
@@ -81,6 +81,12 @@ export function GatewayBridgeProvider({
       onMessage,
       // The non-socket half: capability resolution.
       rest,
+      // Where a root-relative upload URL (`/api/uploads/<id>`, which is what
+      // the gateway issues) resolves, and the origin the upload bearer is
+      // scoped to. Without it useFileUpload has no base, `new URL()` throws
+      // "Invalid URL" before the PUT goes out, and every attachment send
+      // failed — the composer only said "Unable to send".
+      httpBase: wsUrl ? httpBaseFromSocketUrl(wsUrl) : null,
       // And the half that is neither socket nor REST: file bytes.
       //
       // An upload PUTs to the gateway's own HTTP surface, which checks that
@@ -91,7 +97,7 @@ export function GatewayBridgeProvider({
       // discarded.
       ...(idToken ? { authToken: idToken } : {}),
     };
-  }, [sendMessage, onMessage, ws, rest, idToken]);
+  }, [sendMessage, onMessage, ws, rest, idToken, wsUrl]);
 
   return (
     <GatewayContext.Provider value={value}>

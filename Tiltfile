@@ -90,6 +90,15 @@ LVS_RECORDINGS_DIR = os.getcwd() + '/.tilt-lvs-recordings'
 # Avoids DDB's 350 KB item-size cap and requires no cloud SDK (no S3).
 PIPELINE_IMAGES_DIR = os.getcwd() + '/.tilt-pipeline-images'
 
+# Hostpath for chat/document attachment bytes (the gateway's fileupload
+# FileBlobStore, FILEUPLOAD_BLOB_DIR). Without a mount the gateway wrote to
+# the library default /var/lib/gateway-uploads, which the image never created
+# and uid 1001 cannot mkdir under root-owned /var/lib: every PUT
+# /api/uploads/:id was a 500 (EACCES) and every attachment send failed. On
+# the host so an uploaded file survives the gateway pod being replaced (its
+# file-uploads DDB row would otherwise outlive the bytes and 404).
+GATEWAY_UPLOADS_DIR = os.getcwd() + '/.tilt-gateway-uploads'
+
 # --- managed-nosql-store (MNS) ---
 # DynamoDB wire-compatible local store. Runs alongside dynamodb-local
 # for isolated store development. Application traffic stays on the same
@@ -607,6 +616,12 @@ k8s_yaml(helm(
         'gateway.extraVolumes[0].name=aws-creds',
         'gateway.extraVolumes[0].hostPath.path=' + os.getenv('HOME', '/root') + '/.aws',
         'gateway.extraVolumes[0].hostPath.type=DirectoryOrCreate',
+        # Attachment bytes — see GATEWAY_UPLOADS_DIR. The mount is in
+        # values-tilt-dev.yaml (a --set list index would null the defaults).
+        'gateway.extraVolumes[1].name=gateway-uploads',
+        'gateway.extraVolumes[1].hostPath.path=' + GATEWAY_UPLOADS_DIR,
+        'gateway.extraVolumes[1].hostPath.type=DirectoryOrCreate',
+        'gateway.env.FILEUPLOAD_BLOB_DIR=/var/lib/gateway-uploads',
         # MQ wiring — both gateway and platform-api talk to the in-cluster
         # message-queue Service. Without these, pipeline run events have no
         # delivery path → no live annotations in the pipeline UI. Both

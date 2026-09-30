@@ -179,6 +179,8 @@ realtime-modules/
 coverage-tmp/
 # Tilt-built pipeline image blobs (local cache, UUID-named).
 .tilt-pipeline-images/
+# Tilt-mounted gateway attachment bytes (FILEUPLOAD_BLOB_DIR).
+.tilt-gateway-uploads/
 # Compiled output of scripts/create-scenario.ts — run via tsx, not the .js.
 scripts/create-scenario.js
 # Vendored MediaPipe wasm+models for camera media effects (blur / face FX).

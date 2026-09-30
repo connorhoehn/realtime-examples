@@ -23,6 +23,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useFileUpload } from '@connorhoehn/realtime-modules/client';
+import { ComposerSendError } from '@connorhoehn/ui-components';
 
 /** What one uploaded file looks like inside `metadata.attachments`. */
 export interface ChatAttachmentDescriptor {
@@ -47,6 +48,12 @@ interface Waiter {
 }
 
 export const CONVERSATION_CHANGED = 'Conversation changed; draft retained.';
+
+/** "Upload failed: <reason>" — the library's own HTTP errors already carry the prefix. */
+export function uploadFailure(reason: string | undefined): ComposerSendError {
+  const detail = (reason ?? '').replace(/^upload failed:?\s*/i, '').trim() || 'unknown error';
+  return new ComposerSendError(`Upload failed: ${detail}`);
+}
 
 /**
  * `channel` null means there is nowhere for a file to land (a page with no
@@ -90,14 +97,22 @@ export function useChatAttachmentUpload(
   /** Uploads one file and resolves once the gateway confirms it landed. */
   const uploadOne = useCallback(async (file: File): Promise<ChatAttachmentDescriptor> => {
     const target = channelRef.current;
-    if (!target) throw new Error('This document has no conversation to send files to yet.');
-    const state = await upload(file);
+    if (!target) throw new ComposerSendError('This document has no conversation to send files to yet.');
+    let state: Awaited<ReturnType<typeof upload>>;
+    try {
+      state = await upload(file);
+    } catch (err) {
+      throw uploadFailure(err instanceof Error ? err.message : String(err));
+    }
     if (channelRef.current !== target) throw new Error(CONVERSATION_CHANGED);
+    // upload() reports a failed byte transfer (a 4xx/5xx from PUT
+    // /api/uploads/:id, an unusable upload URL) as a failed state, not a throw.
+    if (state.status === 'failed') throw uploadFailure(state.error);
     const { transferId } = state;
-    if (!transferId) throw new Error(`upload returned no transfer id: ${file.name}`);
+    if (!transferId) throw uploadFailure(`no transfer id for ${file.name}`);
     return new Promise<ChatAttachmentDescriptor>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (pending.current.delete(transferId)) reject(new Error(`upload timed out: ${file.name}`));
+        if (pending.current.delete(transferId)) reject(uploadFailure(`timed out (${file.name})`));
       }, timeoutMs);
       pending.current.set(transferId, { resolve, reject, timer });
     });

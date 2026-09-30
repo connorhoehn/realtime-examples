@@ -293,7 +293,12 @@ RUN chown -R websocket:nodejs /app
 # directory, ownership included — and creates it root-owned when the image has
 # no such directory, so every blob write failed with EACCES while the service
 # still reported healthy. Create it owned by the runtime user.
-RUN mkdir -p /var/lib/document-uploads && chown websocket:nodejs /var/lib/document-uploads
+# /var/lib/gateway-uploads is the fileupload module's DEFAULT_BLOB_DIR — the
+# directory a deployment that sets no FILEUPLOAD_BLOB_DIR writes to. It was
+# never created, and uid 1001 cannot mkdir under root-owned /var/lib, so
+# every PUT /api/uploads/:id answered 500 EACCES and no attachment could send.
+RUN mkdir -p /var/lib/document-uploads /var/lib/gateway-uploads \
+    && chown websocket:nodejs /var/lib/document-uploads /var/lib/gateway-uploads
 USER websocket
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
