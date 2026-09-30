@@ -88,17 +88,18 @@ async function waitReady(page, timeout = 25_000) {
  * The mockups' explorer: only "Auth migration" open; every other root folder
  * (Sprint planning, Research, Audit Renderers…) folded. The expand state is
  * in memory only (DocumentExplorer seeds it open), so fold by keyboard:
- * focus the row, ArrowLeft.
+ * focus the folder's group heading (a StackedRail group), ArrowLeft.
  */
+const ROOT_FOLDER_HEADERS = '[data-testid="explorer-folders"] [data-testid^="explorer-folders-group-"][data-testid$="-header"]';
 export async function foldExplorer(page, keepOpen = ['Auth migration']) {
-  const rows = page.locator('[data-testid="explorer-folders"] [role="treeitem"][aria-level="1"][aria-expanded="true"]');
+  const rows = page.locator(`${ROOT_FOLDER_HEADERS}[aria-expanded="true"]`);
   for (let guard = 0; guard < 20; guard++) {
     const n = await rows.count();
     let folded = false;
     for (let i = 0; i < n; i++) {
       const row = rows.nth(i);
-      const name = ((await row.getAttribute('aria-label')) ?? (await row.innerText())).trim();
-      if (keepOpen.some((k) => name.startsWith(k))) continue;
+      const name = (await row.innerText()).trim();
+      if (keepOpen.some((k) => name.toLowerCase().startsWith(k.toLowerCase()))) continue;
       await row.focus();
       await page.keyboard.press('ArrowLeft');
       folded = true;
@@ -106,7 +107,7 @@ export async function foldExplorer(page, keepOpen = ['Auth migration']) {
     }
     if (!folded) break;
   }
-  const open = page.locator('[data-testid="explorer-folders"] [role="treeitem"][aria-level="1"]').filter({ hasText: keepOpen[0] }).first();
+  const open = page.locator(ROOT_FOLDER_HEADERS).filter({ hasText: new RegExp(`^${keepOpen[0]}`, 'i') }).first();
   if ((await open.getAttribute('aria-expanded').catch(() => null)) === 'false') { await open.focus(); await page.keyboard.press('ArrowRight'); }
   await page.evaluate(() => (document.activeElement instanceof HTMLElement) && document.activeElement.blur());
 }

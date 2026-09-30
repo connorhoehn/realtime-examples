@@ -1,7 +1,6 @@
 // The two derivations the explorer's rail and aside are built from. The frame
 // itself is ui-components' `ExplorerLayout` and is tested there.
 import { describe, expect, it } from 'vitest';
-import { renderToStaticMarkup } from 'react-dom/server';
 import { selectedDocumentId, activityForDocument, documentTreeNodes, filterDocumentsForQuery, planMove } from '../DocumentExplorer';
 import type { DocumentInfo } from '../../DocumentListPage';
 import type { ActivityEvent } from '../../../../hooks/useActivityBus';
@@ -38,8 +37,8 @@ describe('documentTreeNodes', () => {
     const nodes = documentTreeNodes([doc({ id: '1' }), doc({ id: '2' })], {
       '1': [{ userId: 'x', displayName: 'X', color: '#000' } as never],
     });
-    expect(nodes.find((n) => n.id === '1')?.badge).toBeTruthy();
-    expect(nodes.find((n) => n.id === '2')?.badge).toBeUndefined();
+    expect(nodes.find((n) => n.id === '1')?.presence?.map((u) => u.name)).toEqual(['X']);
+    expect(nodes.find((n) => n.id === '2')?.presence).toBeUndefined();
   });
 });
 
@@ -87,7 +86,7 @@ describe('documentTreeNodes — nesting', () => {
       'type:T<null', 'root<type:T', 'c1<root', 'c2<root', 'orphan<type:T',
     ]);
     // The folder counts every document of the type, nested or not.
-    expect(nodes[0]!.meta).toBe('4');
+    expect(nodes[0]!.meta).toBe(4);
   });
 
   it('carries a row status through', () => {
@@ -144,7 +143,7 @@ describe('filterDocumentsForQuery', () => {
 
 
 describe('document collaborators in the rail', () => {
-  it('hides self across tabs and renders one avatar per other backend identity', () => {
+  it('hides self across tabs and keeps one entry per other backend identity (drawn on the group heading)', () => {
     const presence = { d: [
       { userId: 'me', displayName: 'Me', color: '#111' },
       { userId: 'me', displayName: 'Me', color: '#111' },
@@ -152,16 +151,14 @@ describe('document collaborators in the rail', () => {
       { userId: 'peer', displayName: 'Ada', color: '#222', avatarUrl: '/ada.png' },
     ] };
     const row = documentTreeNodes([doc({})], presence, {}, 'me').find(n => n.id === 'd')!;
-    const html = renderToStaticMarkup(<>{row.badge}</>);
-    expect(html).toContain('Ada');
-    expect(html).toContain('/ada.png');
-    expect(html).not.toContain('Me');
-    expect(html).not.toContain(' here');
-    expect((html.match(/role="listitem"/g) ?? []).length).toBe(1);
+    expect(row.presence).toEqual([{ id: 'peer', name: 'Ada', color: '#222', avatarUrl: '/ada.png' }]);
+    // A profile photo from global presence fills in when the document's own entry has none.
+    const enriched = documentTreeNodes([doc({})], { d: [{ userId: 'peer', displayName: 'Ada', color: '#222' }] }, {}, 'me', { peer: '/p.png' }).find(n => n.id === 'd')!;
+    expect(enriched.presence?.[0]?.avatarUrl).toBe('/p.png');
     const alone = documentTreeNodes([doc({})], { d: presence.d.slice(0, 2) }, {}, 'me').find(n => n.id === 'd')!;
-    expect(alone.badge).toBeUndefined();
+    expect(alone.presence).toBeUndefined();
     const departed = documentTreeNodes([doc({})], {}, {}, 'me').find(n => n.id === 'd')!;
-    expect(departed.badge).toBeUndefined();
+    expect(departed.presence).toBeUndefined();
   });
 });
 

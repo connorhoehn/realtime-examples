@@ -362,7 +362,7 @@ function surfaces(ctx) {
         await gotoReady(page, '/documents?as=connor', '[data-testid="explorer-folders"]');
         await page.waitForTimeout(800);
         const id = await page.evaluate(() => {
-          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"]')]
+          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"][data-node-id]')]
             .find((el) => !el.getAttribute('data-testid').includes('folder:') && (el.textContent || '').trim().startsWith('Release plan'));
           return hit ? hit.getAttribute('data-testid').replace('explorer-folders-row-', '') : null;
         });
@@ -384,7 +384,7 @@ function surfaces(ctx) {
         await gotoReady(page, '/documents?as=connor', '[data-testid="explorer-folders"]');
         await page.waitForTimeout(800);
         const id = await page.evaluate((title) => {
-          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"]')]
+          const hit = [...document.querySelectorAll('[data-testid^="explorer-folders-row-"][data-node-id]')]
             .find((el) => (el.textContent || '').trim().startsWith(title));
           return hit ? hit.getAttribute('data-testid').replace('explorer-folders-row-', '') : null;
         }, WORK_DOC_TITLE);
@@ -473,7 +473,8 @@ async function main() {
   const docCache = new Map();
   const ctx = {
     // Documents are listed over the socket, so the id comes from the list page:
-    // rows are `explorer-documents-row-<uuid>` under a `row-type:<kind>` group.
+    // rows are `explorer-documents-row-<uuid>` (row controls carry data-node-id)
+    // under an `explorer-documents-group-type:<kind>` group.
     async findDoc(page, want) {
       const key = JSON.stringify(want);
       if (docCache.has(key)) return docCache.get(key);
@@ -484,7 +485,7 @@ async function main() {
       await page.evaluate(() => { try { localStorage.removeItem('documents:rail:groupBy'); } catch { /* fine */ } });
       await page.waitForTimeout(600);
       const id = await page.evaluate(({ title, kind }) => {
-        const rows = () => [...document.querySelectorAll('[data-testid^="explorer-documents-row-"]')];
+        const rows = () => [...document.querySelectorAll('[data-testid^="explorer-documents-row-"][data-node-id]')];
         const idOf = (el) => el.getAttribute('data-testid').replace('explorer-documents-row-', '');
         const docRows = () => rows().filter((el) => !idOf(el).startsWith('type:'));
         if (title) {
@@ -496,15 +497,14 @@ async function main() {
       let found = id;
       if (!found && want.kind) {
         // Expand the kind's group and take its first document.
-        const group = page.locator(`[data-testid="explorer-documents-row-type:${want.kind}"]`).first();
+        const group = page.locator(`[data-testid="explorer-documents-group-type:${want.kind}-header"]`).first();
         if (await group.count()) {
-          const before = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="explorer-documents-row-"]')].map((e) => e.getAttribute('data-testid')));
-          // The row's first button is the disclosure chevron; the row itself only selects.
-          const chevron = group.locator('button').first();
-          if (await chevron.count()) await chevron.click(); else await group.click();
+          const before = await page.evaluate(() => [...document.querySelectorAll('[data-testid^="explorer-documents-row-"][data-node-id]')].map((e) => e.getAttribute('data-testid')));
+          // The group heading is the disclosure; open it unless it already is.
+          if ((await group.getAttribute('aria-expanded')) !== 'true') await group.click();
           await page.waitForTimeout(700);
           found = await page.evaluate((prev) => {
-            const now = [...document.querySelectorAll('[data-testid^="explorer-documents-row-"]')].map((e) => e.getAttribute('data-testid'));
+            const now = [...document.querySelectorAll('[data-testid^="explorer-documents-row-"][data-node-id]')].map((e) => e.getAttribute('data-testid'));
             const fresh = now.filter((t) => !prev.includes(t) && !t.includes('row-type:'));
             return (fresh[0] ?? now.find((t) => !t.includes('row-type:')) ?? '').replace('explorer-documents-row-', '') || null;
           }, before);

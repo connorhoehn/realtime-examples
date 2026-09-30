@@ -30,9 +30,15 @@
 // than scattered as roots — a flat list of roots beside folders reads as two
 // lists.
 //
+// The rail is a `StackedRail` (ui-components): the Org app's concise stacked
+// rail — Views, then one group per folder (or per type), Trash, Manage — in
+// 13px rows with an age or a count at the right and no icons. Its drag is
+// pass-through, so what a drop means is decided here: `dropPositionIn` splits
+// the row under the pointer into before / into / after, and `planDrop` turns
+// that into a target parent + sibling index (folderTreeModel.ts).
+//
 // A drag is a write to the record, and what it writes depends on where it
-// lands (`TreeView.onReorder` reports `into` / `before` / `after` as a target
-// parent + sibling index):
+// lands:
 //
 //   onto a TYPE folder       → the document is RE-TYPED, and becomes a root
 //                              of that type. A folder you can drag into but
@@ -78,22 +84,20 @@
 // there is work. The counts come from `useInboxItems`, the same query the inbox
 // page runs, so the two can never disagree.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Outlet, useLocation, useNavigate, useParams } from 'react-router';
 import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
-  FolderIcon, MoreHorizontalIcon,
-  ConversationShelf, RailSectionHeader, Stack,
+  MoreHorizontalIcon,
+  Stack,
   DropdownMenu,
   formatCompactAge,
-  type ConversationShelfItem,
   Banner,
   ExplorerLayout,
   IconButton,
   PlusIcon,
-  ChevronIcon,
   PresenceAvatars,
   ConfirmDialog,
   ContextColumn,
@@ -101,13 +105,15 @@ import {
   Input,
   type ContextColumnState,
   type ContextColumnPanel,
-  InlinePlaceholder,
   RailSection,
-  TreeView,
+  StackedRail,
   ViewportFillRegion,
   useToastOptional,
   type DropdownMenuSection,
-  type TreeNode,
+  type StackedRailDataAttributes,
+  type StackedRailDragProps,
+  type StackedRailGroup,
+  type StackedRailRow,
 } from '@connorhoehn/ui-components';
 import { usePresenceContextOptional } from '../../../contexts/PresenceContext';
 import { useOptionalIdentity } from '../../../contexts/IdentityContext';
@@ -116,7 +122,7 @@ import { useDocumentsDomainOptional } from '../../../providers/DocumentsDomainPr
 import type { DocumentInfo, PresenceInfo } from '../DocumentListPage';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 import { useCarryDevIdentity } from '../../../utils/devIdentityLink';
-import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindFor, useReportedFileKinds, useWorkbenchAttention, type WorkbenchState } from '../editorShellBinding';
+import { WORKBENCH_PANEL_ID, WorkbenchStoreContext, createWorkbenchStore, fileKindFor, useReportedFileKinds, useWorkbenchAttention } from '../editorShellBinding';
 import { readWorkbenchState, writeWorkbenchState, type WorkbenchSurface } from './workbenchPreference';
 import { workbenchEntries, workbenchTabForEntry } from './workbenchEntries';
 import { shellStorage } from '../../sidebarPreference';
@@ -128,6 +134,7 @@ import {
   UNFILED,
   canDragFolderNode,
   canDropFolderNode,
+  dropPositionIn,
   folderIdOfNode,
   folderMoveTargets,
   folderNodeId,
@@ -135,10 +142,14 @@ import {
   folderStartsFolded,
   folderTreeNodes,
   isFolderNodeId,
+  planDrop,
   planFolderMove,
   recentDocuments,
   sharedWithMe,
+  type DropPosition,
+  type ExplorerNode,
   type FolderSort,
+  type RailPresence,
 } from './folderTreeModel';
 import { WorkListColumn, useWorkColumn } from './WorkListColumn';
 import { ScopeHeaderBinding } from './ScopeHeaderBinding';
@@ -224,36 +235,29 @@ export interface DocumentLeafContext {
   status?: Readonly<Record<string, 'pending' | 'moved'>>;
   currentUserId?: string | undefined;
   avatarUrls?: Readonly<Record<string, string>>;
-  revisionLabels?: Readonly<Record<string, string>>;
-  reportedKinds?: WorkbenchState['kinds'];
-  /**
-   * `always`: the compact age ("6h") sits at the row's right edge, as the
-   * Folders view draws it (documents-folders R2.3). Default `hover`: the
-   * version or "3h ago" shows only on hover or focus.
-   */
-  age?: 'hover' | 'always';
 }
 
-/** One document row: its kind mark, who else is in it, and when it changed. */
-export function documentLeafNode(doc: DocumentInfo, parentId: string | null, ctx: DocumentLeafContext): TreeNode {
+/**
+ * One document row: when it changed ("6h", at the row's right edge, as the
+ * Folders view has drawn it since documents-folders R2.3), who else is in it,
+ * and whether it is mid-move. No kind mark: the rail is words.
+ */
+export function documentLeafNode(doc: DocumentInfo, parentId: string | null, ctx: DocumentLeafContext): ExplorerNode {
   const others = [...new Map((ctx.presence[doc.id] ?? [])
     .filter((user) => user.userId && user.userId !== ctx.currentUserId)
     .map((user) => [user.userId, user])).values()];
   const status = ctx.status?.[doc.id];
-  const age = ctx.age === 'always' ? formatCompactAge(doc.updatedAt) : undefined;
-  // Quiet until the row is hovered or focused: the version when one is
-  // known (decks), else when it last changed.
-  const hoverMeta = ctx.age === 'always' ? ctx.revisionLabels?.[doc.id] : (ctx.revisionLabels?.[doc.id] ?? (relativeAgo(doc.updatedAt) || undefined));
+  const age = formatCompactAge(doc.updatedAt);
   return {
     id: doc.id,
     parentId,
     title: doc.title || 'Untitled',
-    icon: <FileKindMark kind={fileKindFor(doc.id, doc.type, ctx.reportedKinds ?? {})} size="sm" variant="glyph" />,
     ...(age ? { meta: age } : {}),
-    ...(hoverMeta ? { hoverMeta } : {}),
-    ...(others.length > 0 ? { badge: <PresenceAvatars size={20} maxVisible={3} users={others.map((user) => ({
-      id: user.userId, name: user.displayName, color: user.color, idle: user.idle, avatarUrl: user.avatarUrl ?? ctx.avatarUrls?.[user.userId],
-    }))} /> } : {}),
+    ...(others.length > 0 ? { presence: others.map((user): RailPresence => ({
+      id: user.userId, name: user.displayName, color: user.color,
+      ...(user.idle !== undefined ? { idle: user.idle } : {}),
+      ...((user.avatarUrl ?? ctx.avatarUrls?.[user.userId]) ? { avatarUrl: (user.avatarUrl ?? ctx.avatarUrls?.[user.userId])! } : {}),
+    })) } : {}),
     ...(status ? { status } : {}),
   };
 }
@@ -274,11 +278,7 @@ export function documentTreeNodes(
   status: Readonly<Record<string, 'pending' | 'moved'>> = {},
   currentUserId?: string,
   avatarUrls: Readonly<Record<string, string>> = {},
-  /** documentId → its newest revision label (`v4`), for decks whose revisions were read. */
-  revisionLabels: Readonly<Record<string, string>> = {},
-  /** documentId → what its open page reported it is (a legacy sectioned doc, an Excalidraw board). */
-  reportedKinds: WorkbenchState['kinds'] = {},
-): TreeNode[] {
+): ExplorerNode[] {
   const byId = new Map(documents.map((d) => [d.id, d]));
   const children = new Map<string, DocumentInfo[]>();
   const rootsByFolder = new Map<string, DocumentInfo[]>();
@@ -305,10 +305,10 @@ export function documentTreeNodes(
     return a.localeCompare(b);
   });
 
-  const nodes: TreeNode[] = [];
+  const nodes: ExplorerNode[] = [];
   const seen = new Set<string>();
-  const leaf = (doc: DocumentInfo, parentId: string): TreeNode =>
-    documentLeafNode(doc, parentId, { presence, status, currentUserId, avatarUrls, revisionLabels, reportedKinds });
+  const leaf = (doc: DocumentInfo, parentId: string): ExplorerNode =>
+    documentLeafNode(doc, parentId, { presence, status, currentUserId, avatarUrls });
   const walk = (doc: DocumentInfo, parentId: string) => {
     if (seen.has(doc.id)) return;
     seen.add(doc.id);
@@ -321,24 +321,11 @@ export function documentTreeNodes(
       parentId: null,
       isDir: true,
       title: folder === UNTYPED ? 'Untyped' : folder.slice('type:'.length),
-      icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
-      meta: String(countByFolder.get(folder) ?? 0),
+      meta: countByFolder.get(folder) ?? 0,
     });
     for (const doc of (rootsByFolder.get(folder) ?? []).slice().sort(byPosition)) walk(doc, folder);
   }
   return nodes;
-}
-
-/** "3h ago" from an ISO time; empty when the time is unreadable or in the future. */
-function relativeAgo(iso: string): string {
-  const ms = Date.now() - Date.parse(iso);
-  if (!Number.isFinite(ms) || ms < 0) return '';
-  const m = Math.floor(ms / 60_000);
-  if (m < 1) return 'just now';
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
 }
 
 /** What a drop writes. Exported so the arithmetic is testable without a tree. */
@@ -350,7 +337,7 @@ export interface DocumentMove {
 }
 
 /**
- * Turns `TreeView.onReorder`'s (target parent, sibling index) into a record
+ * Turns a drop's (target parent, sibling index) — `planDrop` — into a record
  * write, or `null` when there is nothing to write.
  */
 export function planMove(
@@ -556,8 +543,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const [query, setQuery] = useState('');
   const shown = useMemo(() => filterDocumentsForQuery(drawn, query), [drawn, query]);
   const tree = useMemo(
-    () => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls, revisionLabels, reportedKinds),
-    [shown, presence, status, identity?.userId, avatarUrls, revisionLabels, reportedKinds],
+    () => documentTreeNodes(shown, presence, status, identity?.userId, avatarUrls),
+    [shown, presence, status, identity?.userId, avatarUrls],
   );
   // Under a query every folder and every kept parent is open: a match you
   // have to dig for is not a search result.
@@ -614,8 +601,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     return out;
   }, [status, folderStore.placements]);
   const leafContext = useMemo(() => ({
-    presence, status: folderStatus, currentUserId: identity?.userId, avatarUrls, revisionLabels, reportedKinds, age: 'always' as const,
-  }), [presence, folderStatus, identity?.userId, avatarUrls, revisionLabels, reportedKinds]);
+    presence, status: folderStatus, currentUserId: identity?.userId, avatarUrls,
+  }), [presence, folderStatus, identity?.userId, avatarUrls]);
   const folderTree = useMemo(() => folderTreeNodes({
     tree: folderStore.tree,
     placements: folderStore.placements,
@@ -629,18 +616,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       parentId: parent,
       isDir: true,
       title: node.name,
-      icon: <FileKindMark kind="folder" size="sm" variant="glyph" />,
-      // A plain count at the row's end, like a document's age — the mockup's
-      // tree has no chips (WS-K).
-      meta: String(node.count),
+      // A plain count: the group heading's ("SPRINT PLANNING 10"), or a
+      // nested folder row's right edge, like a document's age.
+      meta: node.count,
     }),
     unfiled: (count) => ({
       id: UNFILED,
       parentId: null,
       isDir: true,
       title: 'Unfiled',
-      icon: <FileKindMark kind="page" size="sm" variant="glyph" />,
-      meta: String(count),
+      meta: count,
     }),
   }), [folderStore.tree, folderStore.placements, folderStore.unfiledCount, folderDocuments, query, folderSort, leafContext]);
   // Every folder starts open (the mockup's tree), once, when the list lands;
@@ -868,39 +853,16 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       else reportFolderResult(`Restoring “${doc.title || 'Untitled'}”`, r);
     });
   };
-  const trashMenu = (node: TreeNode): DropdownMenuSection[] | null => {
-    const doc = trashed.find((d) => d.id === node.id);
+  const trashMenu = (id: string): DropdownMenuSection[] | null => {
+    const doc = trashed.find((d) => d.id === id);
     if (!doc) return null;
     return [{ items: [
       { label: 'Restore', onSelect: () => restore(doc), 'data-testid': `explorer-trash-restore-${doc.id}` },
       { label: 'Open', onSelect: () => openDocument(doc.id) },
     ] }];
   };
-  const trashNodes = useMemo(
-    () => trashed.map((doc) => ({ ...documentLeafNode(doc, null, leafContext), meta: `Trashed ${new Date(doc.trashedAt).toLocaleDateString()}` })),
-    [trashed, leafContext],
-  );
-  const trashSection = trashed.length > 0 ? (
-    <Stack gap="xs" className="pt-3" data-testid="explorer-trash">
-      <RailSectionHeader
-        label={`Trash · ${trashed.length}`}
-        presentational={false}
-        actions={[{ label: trashOpen ? 'Hide the trash' : 'Show the trash', icon: <ChevronIcon dir={trashOpen ? 'down' : 'right'} size={14} />, onClick: () => setTrashOpen((v) => !v), 'data-testid': 'explorer-trash-toggle' }]}
-      />
-      {trashOpen && (
-        <TreeView
-          size="rail"
-          nodes={trashNodes}
-          selectedId={documentId ?? null}
-          onSelect={openDocument}
-          rowMenu={trashMenu}
-          data-testid="explorer-trash-list"
-        />
-      )}
-    </Stack>
-  ) : null;
 
-  const rowMenu = (node: TreeNode): DropdownMenuSection[] | null => {
+  const rowMenu = (node: { id: string }): DropdownMenuSection[] | null => {
     const folderId = folderIdOfNode(node.id);
     if (folderId) return folderRowMenu(folderId);
     const doc = documents.find((d) => d.id === node.id);
@@ -946,7 +908,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const QUICK_SHARED = 'quick:shared';
   // A plain list, no icons (the All documents mockup, WS-K): All documents,
   // then the two quick views.
-  const quickItems: ConversationShelfItem[] = [
+  const quickItems = [
     { id: VIEW_ALL, label: 'All documents' },
     { id: QUICK_RECENT, label: 'Recent' },
     { id: QUICK_SHARED, label: 'Shared with me' },
@@ -972,57 +934,248 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
     folderFailure ? { id: 'folder', text: folderFailure, clear: () => setFolderFailure(null) } : null,
   ].filter((f): f is { id: string; text: string; clear: () => void } => f !== null);
 
-  const documentsTree = (nodes: TreeNode[], opts: { expanded: string[]; onToggle: (id: string, open: boolean) => void; testId: string; drag?: 'types' | 'folders' }) => (
-    <TreeView
-      size="rail"
-      nodes={nodes}
-      selectedId={documentId ?? (opts.testId === 'explorer-folders' ? linkedFolderNode ?? null : null)}
-      onSelect={openDocument}
-      expanded={opts.expanded}
-      onToggle={opts.onToggle}
-      rowMenu={rowMenu}
-      {...(opts.drag === 'types' && updateDocumentMeta ? { onReorder: handleReorder } : {})}
-      {...(opts.drag === 'folders' ? { onReorder: handleFolderReorder, canDragNode: canDragFolderNode, canDropNode: canDropFolderNode } : {})}
-      data-testid={opts.testId}
-    />
+  // ---- The rail: one StackedRail --------------------------------------------
+  // Views, then the tree's root directories as groups (folders, or types),
+  // Trash, then Manage. Everything under a root is a row; nested folders and
+  // documents with children open in place. The test ids are the ones the
+  // scripts and the visual audit key on: `explorer-folders-row-<id>`,
+  // `explorer-documents-row-<id>`, `explorer-quick-row-<id>`.
+  const railMode: 'quick' | 'folders' | 'types' = quickView ? 'quick' : groupBy === 'folders' ? 'folders' : 'types';
+  const listTestId = railMode === 'quick' ? 'explorer-quick' : railMode === 'folders' ? 'explorer-folders' : 'explorer-documents';
+  const railNodes: readonly ExplorerNode[] = railMode === 'quick' ? quickTree : railMode === 'folders' ? folderTree : tree;
+  const openIds = useMemo(
+    () => new Set(railMode === 'folders' ? (folderExpandedForQuery ?? folderExpanded) : railMode === 'types' ? (expandedForQuery ?? expanded) : []),
+    [railMode, folderExpandedForQuery, folderExpanded, expandedForQuery, expanded],
   );
+  const setNodeOpen = railMode === 'folders' ? toggleFolderExpanded : toggleExpanded;
+  const childrenOf = useMemo(() => {
+    const out = new Map<string | null, ExplorerNode[]>();
+    for (const node of railNodes) {
+      const list = out.get(node.parentId) ?? [];
+      list.push(node);
+      out.set(node.parentId, list);
+    }
+    return out;
+  }, [railNodes]);
+  const nodeById = useMemo(() => new Map(railNodes.map((n) => [n.id, n])), [railNodes]);
+  const documentById = useMemo(() => new Map(documents.map((d) => [d.id, d])), [documents]);
 
-  const folderBody = quickView ? (
-    <Stack gap="xs" className="px-2 pb-3">
-      <RailSectionHeader label={quickView === 'recent' ? 'Recent' : 'Shared with me'} presentational={false} />
-      {quickTree.length === 0 ? (
-        <InlinePlaceholder data-testid="explorer-quick-empty">
-          {quickView === 'recent' ? 'Nothing you opened or edited yet.' : 'Nobody has shared a document with you.'}
-        </InlinePlaceholder>
-      ) : documentsTree(quickTree, { expanded: [], onToggle: () => {}, testId: 'explorer-quick' })}
-    </Stack>
-  ) : groupBy === 'folders' ? (
-    <Stack gap="xs" className="px-2 pb-3">
-      <RailSectionHeader
-        label="Folders"
-        presentational={false}
-        actions={[{ label: 'New folder', icon: <PlusIcon size={16} />, onClick: () => setFolderDialog({ mode: 'new', parentFolderId: null, name: '' }), 'data-testid': 'explorer-new-folder' }]}
+  // Presence lives on a group heading (StackedRail rows have no presence
+  // slot): everyone in any document under that folder or type, once each.
+  const presenceUnder = (id: string): RailPresence[] => {
+    const out = new Map<string, RailPresence>();
+    const walk = (parentId: string, depth: number) => {
+      if (depth > 32) return;
+      for (const node of childrenOf.get(parentId) ?? []) {
+        for (const user of node.presence ?? []) if (!out.has(user.id)) out.set(user.id, user);
+        walk(node.id, depth + 1);
+      }
+    };
+    walk(id, 0);
+    return [...out.values()];
+  };
+
+  // ---- Drag and drop (the rail passes it through; the rules are here) -------
+  const dragMode: 'folders' | 'types' | null = railMode === 'folders' ? 'folders' : railMode === 'types' && updateDocumentMeta ? 'types' : null;
+  // Held outside state: a render during dragstart can make the browser cancel
+  // the drag mid-gesture.
+  const dragRef = useRef<string | null>(null);
+  const [dropHint, setDropHint] = useState<{ id: string; position: DropPosition } | null>(null);
+  const canDropHere = (draggedId: string, targetId: string, position: DropPosition): boolean => {
+    const dragged = nodeById.get(draggedId);
+    const target = nodeById.get(targetId);
+    if (!dragged || !target || dragged.id === target.id || dragged.isDir) return false;
+    if (dragged.status === 'pending' || target.status === 'pending') return false;
+    // Folders: into a folder (or Unfiled), or beside a filed document.
+    if (dragMode === 'folders') return canDropFolderNode(dragged, target, position);
+    // Types: into a type (re-types it) or a document (nests it), or beside a document.
+    return position === 'into' || !target.isDir;
+  };
+  const dropOn = (targetId: string, position: DropPosition) => {
+    const draggedId = dragRef.current;
+    dragRef.current = null;
+    setDropHint(null);
+    if (!draggedId || !canDropHere(draggedId, targetId, position)) return;
+    const plan = planDrop(railNodes, draggedId, targetId, position);
+    if (!plan) return;
+    if (dragMode === 'folders') handleFolderReorder(draggedId, plan.parentId, plan.index);
+    else handleReorder(draggedId, plan.parentId, plan.index);
+  };
+  /** A row's (or, `whole`, a group heading's) drag wiring and `data-*`. */
+  const dragFor = (node: ExplorerNode, whole: boolean): StackedRailDragProps => {
+    const hint = dropHint?.id === node.id ? dropHint.position : undefined;
+    const data: StackedRailDataAttributes = { 'data-node-id': node.id, 'data-status': node.status, 'data-drop': hint };
+    if (!dragMode) return { data };
+    const positionOf = (event: DragEvent<HTMLElement>): DropPosition => {
+      if (whole) return 'into';
+      const rect = event.currentTarget.getBoundingClientRect();
+      return dropPositionIn(event.clientY - rect.top, rect.height);
+    };
+    const canDrag = canDragFolderNode(node) && node.status !== 'pending';
+    return {
+      data,
+      draggable: canDrag,
+      ...(canDrag ? {
+        onDragStart: (event: DragEvent<HTMLElement>) => {
+          dragRef.current = node.id;
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('text/plain', node.id);
+        },
+      } : {}),
+      onDragOver: (event) => {
+        const draggedId = dragRef.current;
+        if (!draggedId) return;
+        const position = positionOf(event);
+        if (!canDropHere(draggedId, node.id, position)) {
+          if (hint) setDropHint(null);
+          return;
+        }
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (hint !== position) setDropHint({ id: node.id, position });
+      },
+      onDragLeave: () => setDropHint((h) => (h?.id === node.id ? null : h)),
+      onDrop: (event) => {
+        event.preventDefault();
+        dropOn(node.id, positionOf(event));
+      },
+      onDragEnd: () => {
+        dragRef.current = null;
+        setDropHint(null);
+      },
+    };
+  };
+
+  /** The ⋯ for a row or a folder heading: the same sections as before. */
+  const menuFor = (id: string, title: string, sections: DropdownMenuSection[] | null): ReactNode =>
+    sections && sections.length > 0 ? (
+      <DropdownMenu
+        trigger={<MoreHorizontalIcon size={14} />}
+        triggerLabel={`Actions for ${title}`}
+        triggerTestId={`${listTestId}-menu-${id}`}
+        triggerClassName="h-6 w-6 border-transparent px-0 py-0"
+        align="end"
+        sections={sections}
+        data-testid={`${listTestId}-menu-panel-${id}`}
       />
-      {folderStore.loading ? (
-        <InlinePlaceholder>Loading folders…</InlinePlaceholder>
-      ) : folderTree.length === 0 ? (
-        query.trim()
-          ? <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
-          : <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
-      ) : documentsTree(folderTree, { expanded: folderExpandedForQuery ?? folderExpanded, onToggle: toggleFolderExpanded, testId: 'explorer-folders', drag: 'folders' })}
-      {trashSection}
-    </Stack>
-  ) : (
-    <Stack gap="xs" className="px-2 pb-3">
-      <RailSectionHeader label={`Types · ${documents.length}`} presentational={false} />
-      {documents.length === 0 ? (
-        <InlinePlaceholder>Nothing here yet.</InlinePlaceholder>
-      ) : tree.length === 0 ? (
-        <InlinePlaceholder data-testid="explorer-search-empty">No documents match “{query.trim()}”.</InlinePlaceholder>
-      ) : documentsTree(tree, { expanded: expandedForQuery ?? expanded, onToggle: toggleExpanded, testId: 'explorer-documents', drag: 'types' })}
-      {trashSection}
-    </Stack>
-  );
+    ) : undefined;
+
+  const toRow = (node: ExplorerNode): StackedRailRow => {
+    const kids = childrenOf.get(node.id) ?? [];
+    const folderId = folderIdOfNode(node.id);
+    const menu = menuFor(node.id, node.title, folderId ? folderRowMenu(folderId) : documentById.has(node.id) ? rowMenu(node) : null);
+    return {
+      id: node.id,
+      label: node.title,
+      ...(node.meta !== undefined ? { meta: node.meta } : {}),
+      // A document opens; a folder row (no page of its own) opens and closes.
+      ...(node.isDir ? {} : { onSelect: () => openDocument(node.id) }),
+      ...(kids.length > 0 ? { children: kids.map(toRow), open: openIds.has(node.id), onToggle: (open: boolean) => setNodeOpen(node.id, open) } : {}),
+      ...(node.status === 'pending' ? { pending: true } : {}),
+      ...(menu ? { menu } : {}),
+      testId: `${listTestId}-row-${node.id}`,
+      ...dragFor(node, false),
+    };
+  };
+
+  const viewsGroup: StackedRailGroup = {
+    id: 'views',
+    title: 'Views',
+    collapsible: false,
+    testId: 'explorer-views',
+    rows: quickItems.map((item) => ({
+      id: item.id,
+      label: item.label,
+      current: quickActive === item.id,
+      onSelect: () => onQuick(item.id),
+      testId: `explorer-views-row-${item.id}`,
+    })),
+  };
+  // Templates and Data types: the last group, one switch away under Folders and Types.
+  const manageGroup: StackedRailGroup = {
+    id: 'manage',
+    title: 'Manage',
+    collapsible: false,
+    testId: 'explorer-manage',
+    rows: [
+      { id: VIEW_TYPES, label: 'Templates' },
+      { id: VIEW_DATA_TYPES, label: 'Data types' },
+    ].map((item) => ({
+      ...item,
+      current: activeView === item.id,
+      onSelect: () => openView(item.id),
+      testId: `explorer-manage-row-${item.id}`,
+    })),
+  };
+  const dirGroups: StackedRailGroup[] = (childrenOf.get(null) ?? []).filter((node) => node.isDir).map((node) => {
+    const folderId = folderIdOfNode(node.id);
+    const users = presenceUnder(node.id);
+    // Groups have no row ⋯, so a root folder's menu (New folder inside…,
+    // Rename…, Delete) is its heading action.
+    const actions = folderId ? menuFor(node.id, node.title, folderRowMenu(folderId)) : undefined;
+    return {
+      id: node.id,
+      title: node.title,
+      ...(typeof node.meta === 'number' ? { count: node.meta } : {}),
+      open: openIds.has(node.id),
+      onToggle: (open: boolean) => setNodeOpen(node.id, open),
+      ...(users.length > 0 ? { trailing: <PresenceAvatars size={20} maxVisible={3} users={users} /> } : {}),
+      ...(actions ? { actions } : {}),
+      rows: (childrenOf.get(node.id) ?? []).map(toRow),
+      emptyLabel: 'No documents here.',
+      testId: `${listTestId}-group-${node.id}`,
+      ...dragFor(node, true),
+    };
+  });
+  const searchEmpty = <span data-testid="explorer-search-empty">No documents match “{query.trim()}”.</span>;
+  const statusGroup = (title: string, emptyLabel: ReactNode): StackedRailGroup => ({ id: 'status', title, collapsible: false, rows: [], emptyLabel, testId: `${listTestId}-status` });
+  const bodyGroups: StackedRailGroup[] = railMode === 'quick'
+    ? [{
+        id: 'quick',
+        title: quickView === 'recent' ? 'Recent' : 'Shared with me',
+        collapsible: false,
+        rows: quickTree.map(toRow),
+        emptyLabel: (
+          <span data-testid="explorer-quick-empty">
+            {quickView === 'recent' ? 'Nothing you opened or edited yet.' : 'Nobody has shared a document with you.'}
+          </span>
+        ),
+        testId: 'explorer-quick-group',
+      }]
+    : railMode === 'folders'
+      ? folderStore.loading ? [statusGroup('Folders', 'Loading folders…')]
+        : folderTree.length === 0 ? [statusGroup('Folders', query.trim() ? searchEmpty : 'Nothing here yet.')]
+        : dirGroups
+      : documents.length === 0 ? [statusGroup('Types', 'Nothing here yet.')]
+        : tree.length === 0 ? [statusGroup('Types', searchEmpty)]
+        : dirGroups;
+  // A trashed document is out of every list; here it can be opened (read) or
+  // restored. Collapsed until asked for.
+  const trashGroup: StackedRailGroup[] = railMode !== 'quick' && trashed.length > 0 ? [{
+    id: 'trash',
+    title: 'Trash',
+    count: trashed.length,
+    open: trashOpen,
+    onToggle: setTrashOpen,
+    testId: 'explorer-trash',
+    rows: trashed.map((doc) => {
+      const age = formatCompactAge(doc.trashedAt);
+      const menu = menuFor(doc.id, doc.title || 'Untitled', trashMenu(doc.id));
+      return {
+        id: doc.id,
+        label: doc.title || 'Untitled',
+        ...(age ? { meta: age } : {}),
+        onSelect: () => openDocument(doc.id),
+        ...(menu ? { menu } : {}),
+        testId: `explorer-trash-list-row-${doc.id}`,
+      };
+    }),
+  }] : [];
+  // The ready marker the scripts wait on (`explorer-folders`, …) goes on the
+  // rail once its tree is drawn, as it did when the tree was its own element.
+  const railReady = railMode === 'folders' ? !folderStore.loading && folderTree.length > 0
+    : railMode === 'types' ? tree.length > 0
+    : quickTree.length > 0;
 
   const rail = (
     <>
@@ -1041,12 +1194,15 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
           canWrite={!!idToken}
         />
       ) : (
-        <>
-          <Stack gap="none" className="px-3.5 pb-2">
-            <ConversationShelf compact plain size="rail" items={quickItems} activeId={quickActive} onSelect={onQuick} data-testid="explorer-views" />
-          </Stack>
-          {folderBody}
-        </>
+        <StackedRail
+          aria-label="Documents"
+          groups={[viewsGroup, ...bodyGroups, ...trashGroup, manageGroup]}
+          selectedId={documentId ?? (railMode === 'folders' ? linkedFolderNode ?? null : null)}
+          currentStyle="tint"
+          // The drop cue and the landed flash, keyed on the rows' data-*.
+          className="px-2 pb-3 [&_[data-drop=after]]:shadow-[inset_0_-2px_0_0_var(--color-primary)] [&_[data-drop=before]]:shadow-[inset_0_2px_0_0_var(--color-primary)] [&_[data-drop=into]]:ring-1 [&_[data-drop=into]]:ring-inset [&_[data-drop=into]]:ring-primary [&_[data-status=moved]]:bg-success/10"
+          data-testid={railReady ? listTestId : `${listTestId}-loading`}
+        />
       )}
     </>
   );
@@ -1304,26 +1460,17 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
               // The Work rail has no ⋯ (the mockup): its View switch and the
               // other views ride on the scope header's ⋯, after the scope's own.
               menu={[
-                ...(work.scope?.scopeDocId ? rowMenu({ id: work.scope.scopeDocId, title: '', parentId: null }) ?? [] : []),
+                ...(work.scope?.scopeDocId ? rowMenu({ id: work.scope.scopeDocId }) ?? [] : []),
                 ...railMenu,
               ]}
               folderPath={scopeFolderPath}
             />
           ),
           railWidth: 'lg' as const,
-        } : { railWidth: 'md' as const })}
+          // The Org app's stacked rail width (its /iq/library is `ms`, 264px).
+        } : { railWidth: 'ms' as const })}
         // No search field here: search lives in the main column (WS-K, lane L2).
-        // The Work column is a list to the bottom edge (the mockup); Templates
-        // and Data types stay one switch away, under Folders and Types.
-        railFooter={groupBy === 'status' ? undefined :
-          <Stack gap="xs">
-            <RailSectionHeader label="Manage" presentational={false} className="pt-0" />
-            <ConversationShelf compact size="rail" items={[
-              { id: VIEW_TYPES, label: 'Templates', icon: <FolderIcon /> },
-              { id: VIEW_DATA_TYPES, label: 'Data types', icon: <FolderIcon /> },
-            ]} activeId={activeView} onSelect={openView} data-testid="explorer-manage" />
-          </Stack>
-        }
+        // Templates and Data types are the rail's last group (Manage).
         {...(aside ? { aside } : {})}
         panePadding="none"
         // Beside at every width: the editor's composer is the window's last

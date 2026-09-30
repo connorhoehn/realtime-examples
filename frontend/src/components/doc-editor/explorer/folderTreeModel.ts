@@ -1,7 +1,8 @@
 // frontend/src/components/doc-editor/explorer/folderTreeModel.ts
 //
 // The Folders view of the explorer rail (documents-folders R2): real folder
-// records from `useDocumentFolders()` as a `TreeView`, each document under the
+// records from `useDocumentFolders()` as a flat node list the explorer draws
+// with `StackedRail` (root folders become its groups), each document under the
 // folder it is placed in, and "Unfiled" last for documents in no folder (R1.4:
 // a group in the tree, not a folder record — nothing is written to make it).
 //
@@ -10,8 +11,37 @@
 // without a socket.
 
 import type { DocumentFolderNode, DocumentFolderPlacement } from '@connorhoehn/realtime-modules/client';
-import type { TreeDropPosition, TreeNode } from '@connorhoehn/ui-components';
 import type { DocumentInfo } from '../DocumentListPage';
+
+/** Someone else in a document, as `PresenceAvatars` draws them. */
+export interface RailPresence {
+  id: string;
+  name: string;
+  color?: string;
+  idle?: boolean;
+  avatarUrl?: string;
+}
+
+/**
+ * One entry of the explorer's tree, flat (`parentId` links it up). A root
+ * directory is a `StackedRail` group; everything under it is a row. Pure data:
+ * no icons, no nodes — the explorer decides how it is drawn.
+ */
+export interface ExplorerNode {
+  id: string;
+  parentId: string | null;
+  isDir?: boolean;
+  title: string;
+  /** A count (folders) or a compact age (documents: "3h"). */
+  meta?: number | string;
+  /** A move in flight (`pending`) or just landed (`moved`). */
+  status?: 'pending' | 'moved';
+  /** Who else is in this document (never the viewer). */
+  presence?: RailPresence[];
+}
+
+/** Where a drop lands relative to the row under the pointer. */
+export type DropPosition = 'before' | 'after' | 'into';
 
 export const UNFILED = 'folders:unfiled';
 export const folderNodeId = (folderId: string) => `folder:${folderId}`;
@@ -65,12 +95,12 @@ export interface FolderTreeInput {
   unfiledCount: number;
   query?: string;
   sort?: FolderSort;
-  /** A document row, drawn by the host (icon, presence, meta). */
-  leaf: (doc: DocumentInfo, parentNodeId: string) => TreeNode;
-  /** A folder row, drawn by the host (icon, count chip). */
-  folder: (folder: DocumentFolderNode, parentNodeId: string | null) => TreeNode;
+  /** A document row, built by the host (presence, meta). */
+  leaf: (doc: DocumentInfo, parentNodeId: string) => ExplorerNode;
+  /** A folder row, built by the host (count). */
+  folder: (folder: DocumentFolderNode, parentNodeId: string | null) => ExplorerNode;
   /** The Unfiled row, drawn by the host. `count` is what the platform said. */
-  unfiled: (count: number) => TreeNode;
+  unfiled: (count: number) => ExplorerNode;
 }
 
 function orderDocs(docs: DocumentInfo[], sort: FolderSort, placements: FolderTreeInput['placements']): DocumentInfo[] {
@@ -89,7 +119,7 @@ function orderDocs(docs: DocumentInfo[], sort: FolderSort, placements: FolderTre
  * Folder rows, then document rows, in tree order. A query keeps matching
  * documents and the folders on the way to them, and drops empty branches.
  */
-export function folderTreeNodes(input: FolderTreeInput): TreeNode[] {
+export function folderTreeNodes(input: FolderTreeInput): ExplorerNode[] {
   const q = (input.query ?? '').trim().toLowerCase();
   const sort = input.sort ?? 'manual';
   const matches = (doc: DocumentInfo) => !q || (doc.title || 'Untitled').toLowerCase().includes(q);
@@ -116,7 +146,7 @@ export function folderTreeNodes(input: FolderTreeInput): TreeNode[] {
   const hasMatch = (node: DocumentFolderNode): boolean =>
     (byFolder.get(node.id)?.length ?? 0) > 0 || node.children.some(hasMatch);
 
-  const out: TreeNode[] = [];
+  const out: ExplorerNode[] = [];
   const walk = (node: DocumentFolderNode, parentNodeId: string | null) => {
     if (q && !hasMatch(node)) return;
     const id = folderNodeId(node.id);
@@ -135,12 +165,12 @@ export function folderTreeNodes(input: FolderTreeInput): TreeNode[] {
 }
 
 /** Documents are dragged; folders move from their menu. */
-export function canDragFolderNode(node: TreeNode): boolean {
+export function canDragFolderNode(node: ExplorerNode): boolean {
   return !node.isDir;
 }
 
 /** Into a folder (or Unfiled), or beside a document inside one. */
-export function canDropFolderNode(dragged: TreeNode, target: TreeNode, position: TreeDropPosition): boolean {
+export function canDropFolderNode(dragged: ExplorerNode, target: ExplorerNode, position: DropPosition): boolean {
   if (dragged.isDir) return false;
   if (position === 'into') return !!target.isDir;
   return !target.isDir && target.parentId !== null;
@@ -153,12 +183,12 @@ export interface PlannedFolderMove {
 }
 
 /**
- * Turns `TreeView.onReorder`'s (target parent, sibling index) into a
+ * Turns a drop (target parent + sibling index, see `planDrop`) into a
  * `moveDocument` call, or `null` when nothing changes. `nodes` is the tree as
  * drawn; `positionBetween` is realtime-modules' (injected so this stays pure).
  */
 export function planFolderMove(
-  nodes: readonly TreeNode[],
+  nodes: readonly ExplorerNode[],
   placements: Readonly<Record<string, DocumentFolderPlacement>>,
   documentId: string,
   targetParentNodeId: string | null,
@@ -172,7 +202,7 @@ export function planFolderMove(
   const at = Math.max(0, Math.min(index, children.length));
   const prev = children[at - 1];
   const next = children[at];
-  const posOf = (n: TreeNode | undefined) => (n && !n.isDir ? placements[n.id]?.position ?? null : null);
+  const posOf = (n: ExplorerNode | undefined) => (n && !n.isDir ? placements[n.id]?.position ?? null : null);
   const current = placements[documentId];
   const sameFolder = (current?.folderId ?? null) === folderId;
   if (sameFolder) {
@@ -181,6 +211,45 @@ export function planFolderMove(
     if (was === at) return null;
   }
   return { documentId, folderId, position: positionBetween(posOf(prev), posOf(next)) };
+}
+
+/**
+ * Where a drop on `targetId` at `position` lands, as (target parent, sibling
+ * index) — the arithmetic `TreeView` did before the rail became a
+ * `StackedRail` (whose drag is pass-through). `into` appends as the target's
+ * last child; `before` / `after` take the target's slot among its siblings,
+ * the dragged node left out. `null` for a drop onto itself or into its own
+ * subtree (that would orphan it), or on a node that is not drawn.
+ */
+export function planDrop(
+  nodes: readonly ExplorerNode[],
+  draggedId: string,
+  targetId: string,
+  position: DropPosition,
+): { parentId: string | null; index: number } | null {
+  if (draggedId === targetId) return null;
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const target = byId.get(targetId);
+  if (!target) return null;
+  const seen = new Set<string>();
+  for (let cursor: ExplorerNode | undefined = target; cursor?.parentId && !seen.has(cursor.id); cursor = byId.get(cursor.parentId)) {
+    seen.add(cursor.id);
+    if (cursor.parentId === draggedId) return null;
+  }
+  if (position === 'into') {
+    return { parentId: targetId, index: nodes.filter((n) => n.parentId === targetId && n.id !== draggedId).length };
+  }
+  const siblings = nodes.filter((n) => n.parentId === target.parentId && n.id !== draggedId).map((n) => n.id);
+  const at = siblings.indexOf(targetId);
+  if (at === -1) return null;
+  return { parentId: target.parentId, index: position === 'before' ? at : at + 1 };
+}
+
+/** Top third: before; bottom third: after; the middle: into. */
+export function dropPositionIn(offsetY: number, height: number): DropPosition {
+  if (offsetY < height / 3) return 'before';
+  if (offsetY > (height * 2) / 3) return 'after';
+  return 'into';
 }
 
 /** Every folder as a "Move to" target, with its path ("Sprint planning / Meetings"). */

@@ -57,8 +57,6 @@ describe('editorShellBinding', () => {
     // Only a changed report replaces the map, so kind subscribers do not re-render on repeats.
     store.reportFileKind('d', { kind: 'diagram', label: 'Excalidraw diagram' });
     expect(store.get().kinds).toBe(kinds);
-    const row = documentTreeNodes([doc({ id: 'd' })], {}, {}, undefined, {}, {}, kinds).find((n) => n.id === 'd')!;
-    expect((row.icon as { props: { kind: string } }).props.kind).toBe('diagram');
   });
 
   it('builds crumbs through the folder and ancestors, stopping on a cycle', () => {
@@ -112,13 +110,14 @@ describe('taskFromDeckRevise', () => {
 });
 
 describe('documentTreeNodes row meta', () => {
-  it('puts the deck version, else the update time, in hoverMeta, and a kind mark on every row', () => {
+  it('puts the compact age at every document row\'s right edge and a plain count on the type, with no icons (the stacked rail)', () => {
     const nodes = documentTreeNodes(
       [doc({ id: 'deck', type: 'presentation' }), doc({ id: 'page', type: 'Spec' })],
-      {}, {}, undefined, {}, { deck: 'v4' },
+      {},
     );
-    expect(nodes.find((n) => n.id === 'deck')?.hoverMeta).toBe('v4');
-    expect(nodes.find((n) => n.id === 'page')?.hoverMeta).toBe('3h ago');
-    expect(nodes.every((n) => n.icon)).toBe(true);
+    expect(nodes.find((n) => n.id === 'deck')?.meta).toBe('3h');
+    expect(nodes.find((n) => n.id === 'page')?.meta).toBe('3h');
+    expect(nodes.find((n) => n.id === 'type:presentation')?.meta).toBe(1);
+    expect(nodes.every((n) => !('icon' in n))).toBe(true);
   });
 });

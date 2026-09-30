@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { positionBetween, type DocumentFolderNode, type DocumentFolderPlacement } from '@connorhoehn/realtime-modules/client';
-import type { TreeNode } from '@connorhoehn/ui-components';
+import type { ExplorerNode } from '../folderTreeModel';
 import {
   UNFILED,
   canDropFolderNode,
+  dropPositionIn,
+  planDrop,
   folderChainNodeIds,
   isArchiveFolderName,
   folderStartsFolded,
@@ -62,8 +64,8 @@ describe('planFolderMove', () => {
     expect(planFolderMove(nodes, placements, 'b', 'c', 0, positionBetween)).toBeNull();
   });
   it('drops only into folders or beside filed documents', () => {
-    const f: TreeNode = { id: 'folder:x', parentId: null, isDir: true, title: 'x' };
-    const d: TreeNode = { id: 'd', parentId: 'folder:x', title: 'd' };
+    const f: ExplorerNode = { id: 'folder:x', parentId: null, isDir: true, title: 'x' };
+    const d: ExplorerNode = { id: 'd', parentId: 'folder:x', title: 'd' };
     expect(canDropFolderNode(d, f, 'into')).toBe(true);
     expect(canDropFolderNode(d, d, 'into')).toBe(false);
     expect(canDropFolderNode(d, f, 'before')).toBe(false);
@@ -71,6 +73,27 @@ describe('planFolderMove', () => {
   });
   it('lists every folder by path for "Move to"', () => {
     expect(folderMoveTargets(tree).map((t) => t.label)).toEqual(['Sprint planning', 'Sprint planning / Meetings', 'Research']);
+  });
+});
+
+describe('planDrop — what a drop on the rail means', () => {
+  const nodes = build();
+  it('into a folder appends; before/after take the target slot among its siblings, the dragged one left out', () => {
+    expect(planDrop(nodes, 'd', folderNodeId('mt'), 'into')).toEqual({ parentId: folderNodeId('mt'), index: 2 });
+    expect(planDrop(nodes, 'd', 'a', 'before')).toEqual({ parentId: folderNodeId('mt'), index: 1 });
+    expect(planDrop(nodes, 'd', 'a', 'after')).toEqual({ parentId: folderNodeId('mt'), index: 2 });
+    // b is at 0 among [b, a]; dropped after a it lands last (index 1 without itself).
+    expect(planDrop(nodes, 'b', 'a', 'after')).toEqual({ parentId: folderNodeId('mt'), index: 1 });
+  });
+  it('refuses a drop on itself, into its own subtree, or on a node that is not drawn', () => {
+    expect(planDrop(nodes, 'a', 'a', 'into')).toBeNull();
+    expect(planDrop(nodes, folderNodeId('sp'), folderNodeId('mt'), 'into')).toBeNull();
+    expect(planDrop(nodes, 'a', 'gone', 'before')).toBeNull();
+  });
+  it('splits a row into thirds', () => {
+    expect(dropPositionIn(2, 32)).toBe('before');
+    expect(dropPositionIn(16, 32)).toBe('into');
+    expect(dropPositionIn(30, 32)).toBe('after');
   });
 });
 

@@ -1390,3 +1390,35 @@ as another identity (no banner, disabled row), a fresh page as its creator (200,
 same page as someone else (no banner, disabled row). The visual audit's remaining FAILs on these
 surfaces are unrelated: a 400 console error and the composer dock's 12px Send beside 15px toolbar
 controls.
+
+## The Documents rail becomes the Org app's stacked rail (ui-components 2.407.30, 2026-09-29)
+
+Cross-app rail parity: the explorer's second column (`DocumentExplorer.tsx`) no longer draws a
+`TreeView size="rail"` with kind icons, per-row avatars and a `ConversationShelf`; it is one
+`StackedRail` — the concise stacked rail the Org app's /iq/library uses — with Views, one group
+per root folder (or per type in Types view), Trash and Manage. Measured on `/documents?as=connor`
+(Folders view) at 1280×720 and 1640×960, light and dark (the numbers are the same at both sizes):
+
+| Element | Before | After |
+|---|---|---|
+| Rail width | 300px (`railWidth="md"`) | 264px (`ms`, the Org catalog rail) |
+| Document / nested-folder row | 36px, 13px/500, kind icon | 32px, 13px/500, no icon (`RAIL_NAV_ITEM_CLASS`) |
+| Row age / count (4d, 5) | 12px | 12px (`RAIL_ITEM_COUNT`) |
+| Root folder (Sprint planning 10) | 36px tree row, 13px/500, folder icon | 32px group heading, 11px/600 caps, plain count (`RAIL_GROUP_LABEL`) |
+| All documents / Recent / Shared with me | shelf rows, no caption | 32px rows under a 28px VIEWS caption (11px/600 caps) |
+| FOLDERS caption + `+` | 11px/600 caps | gone — each root folder is its own caption; New folder is in the rail ⋯ and each folder's ⋯ |
+| Templates / Data types | pinned footer, folder icons | last group (MANAGE), words only |
+| Rail heading (DOCUMENTS 186, +, ⋯, ‹) | 11px/600 caps | unchanged |
+| Presence | avatars on each document row | avatars on the folder's heading (everyone in any document under it) |
+
+Screenshots: `stacked-rail-{before,after}-documents-{light,dark}-{1280x720,1640x960}.png` and
+`stacked-rail-{before,after}-page-*.png` (Auth architecture open, its row tinted current).
+
+Behaviour kept and checked live: drag a document before/after a sibling (the reorder wrote a new
+`positionBetween` position and the row came back when dragged again), drop a document on a folder
+heading (moved Auth migration → Observability and back; counts followed), the row ⋯ (Open, Versions,
+Rename, Move to, View details, Share to), keyboard (one tab stop, Up/Down across captions and rows,
+Left folds a folder), the current-row tint, Trash collapsed by default with its count. Drag is
+StackedRail's pass-through; the rules are the explorer's (`dropPositionIn`, `planDrop`,
+`canDropFolderNode`, `planFolderMove`, `planMove`), and the drop cue is two data attributes
+(`data-drop`, `data-status`) styled from the rail's class list.
