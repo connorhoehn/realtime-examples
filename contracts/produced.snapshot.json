@@ -1,7 +1,7 @@
 {
   "_meta": {
     "producer": "websocket-gateway",
-    "eventCatalogVersion": "0.8.0",
+    "eventCatalogVersion": "0.8.4",
     "count": 31
   },
   "produced": [
@@ -48,7 +48,7 @@
       "producer": [
         "websocket-gateway"
       ],
-      "schemaFingerprint": "07c28c1ef3368bca46f5f093a292d3f35538244723dd3fc600db6eb356877e2b"
+      "schemaFingerprint": "a1de2cd8a747a625dd2991c56b44c338604c4fa85b7a8aa55dfb9bd45301bca4"
     },
     {
       "name": "chat",

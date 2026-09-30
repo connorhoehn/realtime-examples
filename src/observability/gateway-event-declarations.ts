@@ -463,6 +463,7 @@ const DOMAIN_EVENT_DECLARATIONS: any[] = [
                 emoji: { type: 'string' },
                 effect: { type: 'string' },
                 at: { type: 'string', description: 'ISO-8601' },
+                orgId: { type: 'string', description: "The sender's org from its auth context (the reaction's org, not the reader's); absent for an org-less sender" },
             },
             required: ['reactionId', 'channel', 'lobbyName', 'emoji', 'at'],
             additionalProperties: true,

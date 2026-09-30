@@ -109,6 +109,7 @@ import { CursorService } from '@connorhoehn/realtime-modules/cursor';
 // Gateway owns the ownership-cleanup wire-up + the authorizeChannel
 // hook at the wiring site below.
 import { ReactionService } from '@connorhoehn/realtime-modules/reactions';
+import { callReactionRecorded, reactionSender } from './call/call-reaction';
 // CRDT Cut 2 / Wave 4: orchestrator now consumed from
 // @connorhoehn/realtime-modules/server. Gateway retains the concrete
 // DDB + Redis adapters and the authz hook.
@@ -1361,6 +1362,10 @@ class DistributedWebSocketServer {
                             displayName: (ctx.displayName ?? ctx.name ?? undefined) as string | undefined,
                         };
                     },
+                    //   resolveSender — the same identity, plus the sender's
+                    //     org: the auth context names it `orgId`, the library
+                    //     reads `org` (rm 0.99.0 hands it to onReaction only).
+                    resolveSender: reactionSender,
                     //   onReaction — durable capture for IN-CALL reactions only
                     //     (`call:`-prefixed channels). Publishes
                     //     `call:reaction.recorded` through the same event-catalog
@@ -1369,33 +1374,17 @@ class DistributedWebSocketServer {
                     //     retry/backoff tunables. Fire-and-forget: the library
                     //     invokes this AFTER broadcast and swallows failures, and
                     //     the retry promise never bubbles — a catalog outage can
-                    //     never break the live reaction fan-out.
+                    //     never break the live reaction fan-out. The payload
+                    //     carries `orgId` = the SENDER's org (reaction.org), which
+                    //     platform-api's consumer files the row under.
                     onReaction: (reaction: any) => {
-                        const channel = reaction?.channel;
-                        if (typeof channel !== 'string' || !channel.startsWith('call:')) return;
+                        const payload = callReactionRecorded(reaction);
+                        if (!payload) return;
                         // Catalog is wired asynchronously after service init;
                         // read lazily. Reactions before catalog startup simply
                         // skip the durable copy (matches activity semantics).
                         const catalog = this._eventCatalog;
                         if (!catalog || typeof catalog.publish !== 'function') return;
-                        // lobbyName: prefer the client-supplied metadata field —
-                        // the frontend hashes over-long channel names (chat-style
-                        // fallback), so the prefix-strip is only exact for short
-                        // lobbies. metadata.lobbyName round-trips the REAL lobby
-                        // so backend capture always joins against recordings.
-                        const metaLobby = (reaction.metadata as Record<string, unknown> | undefined)?.lobbyName;
-                        const payload: any = {
-                            reactionId: reaction.id,
-                            channel,
-                            lobbyName: typeof metaLobby === 'string' && metaLobby.length > 0
-                                ? metaLobby
-                                : channel.slice('call:'.length),
-                            userId: reaction.userId ?? null,
-                            emoji: reaction.emoji,
-                            at: reaction.timestamp,
-                        };
-                        if (reaction.displayName !== undefined) payload.displayName = reaction.displayName;
-                        if (reaction.effect !== undefined) payload.effect = reaction.effect;
                         void retryWithBackoff(
                             () => catalog.publish('call:reaction.recorded', payload) as Promise<void>,
                             {
