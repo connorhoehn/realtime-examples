@@ -1509,3 +1509,43 @@ pipelines composer's placeholder contrast/type (3); `active-now-split` timed out
 vitest `src/components/doc-editor` 846/846 (the MessagesPage suites fail on unchanged main too — their
 `realtime-modules/client` mock lacks `useYjsDoc`). `type-audit.mjs` 17 paths, V1–V5 0.
 `chat-call-shelf` 13/14 on the full run, A15 (SFU-down hang-up) failed once and passed alone.
+
+### Agent mode by default, answered as a proposed edit (ui-components 2.407.34 → pinned 2.407.36, 2026-09-29)
+
+The page composer (document and work-item contexts) now arrives in Agent mode; Chat is ⌥1 or the
+mode menu. A diagram, whose preset turns Agent off (`DIAGRAM_AGENT_UNAVAILABLE`), still falls back
+to Chat with the reason. An instruction goes to `POST /api/documents/:id/agent-edit` as before; the
+run's answer is now drawn in `EditorShell.proposal` (between the page and the dock) as
+`ProposedEditStrip`:
+
+- In flight (received / running / awaiting approval): one `streaming` item, summary = the instruction.
+  Its Cancel only hides it — there is no cancel route for a pipeline run.
+- Completed: one `ready` item per change. A change is a suggestion mark the run wrote
+  (`agent:haiku~<runId>[.n]@…`, one per section editor, the same rows the Suggestions tab lists):
+  `kind` insert for an insertion, replace for a replace / delete / format change; `anchor` = the
+  marks' `{from, to}`; `content.text` = the inserted blocks (a pure deletion previews
+  `Removes “…”`); `summary` = the instruction (the run's own detail is "Done").
+- Apply / Discard call the suggestion registry's `acceptOne` / `rejectOne` — the function the
+  Suggestions tab's Accept / Reject call — and a verdict in the tab settles the same item (the
+  registry's `onResolved`). Apply all / Discard all for more than one. An applied item shows
+  "Applied" for 4 s.
+- A failed, rejected or no-op run proposes nothing; the task strip under the strip says why.
+- No Revise: the agent-edit route takes an instruction only (no selection, no prior proposal).
+
+Live on :15174 as alice, real model (platform-api `/health` model check ok), scratch page
+`179abff3-…` ("Proposed-edit probe (scratch)"), light/dark × 1280×720/1640×960:
+`ONLY=proposal PROPOSE_DOC=… composer-live-check.mjs` 16/16 — arrives in Agent (mode control
+"Agent"), a `streaming` item in `editor-shell-proposal` within 15 s, a `ready` item in ~3 s, Apply
+resolves the run's mark in the page (marks 4 → 3) and the item reads Applied. `ONLY=doc` 0 failures
+(Agent on arrival at all four). Screenshots: `proposed-edit-{streaming,ready,applied}-{light,dark}-{1280x720,1640x960}.png`.
+
+Found on the way, not fixed here (ui-components): typing into the composer in Agent mode with
+zero-delay synthetic keystrokes throws "Maximum update depth exceeded" from RichChatComposer's
+`onUpdate`; reproduced on 6e476d1c (before this change) with Agent picked by hand, gone at 15 ms a
+key. The live check types at 20 ms. The task strip still reads "Suggested — review it on the page"
+after the proposal is applied.
+
+Checks: `npm run typecheck`, `npm run build` clean; vitest `src/components/doc-editor` +
+`src/editor/suggestions` 941/944 (deckApi and presentationDocumentPaging fail the same on unchanged
+main); `type-audit.mjs` 17 paths, V1–V5 0; `chat-call-shelf` 6/7 on the full run, A15 (SFU-down
+hang-up) failed once and passed alone.
