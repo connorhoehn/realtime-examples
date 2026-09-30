@@ -2,6 +2,7 @@
 // itself is ui-components' `ExplorerLayout` and is tested there.
 import { describe, expect, it } from 'vitest';
 import { selectedDocumentId, activityForDocument, documentTreeNodes, filterDocumentsForQuery, planMove } from '../DocumentExplorer';
+import { railPresenceFor, type ExplorerNode } from '../folderTreeModel';
 import type { DocumentInfo } from '../../DocumentListPage';
 import type { ActivityEvent } from '../../../../hooks/useActivityBus';
 
@@ -143,7 +144,7 @@ describe('filterDocumentsForQuery', () => {
 
 
 describe('document collaborators in the rail', () => {
-  it('hides self across tabs and keeps one entry per other backend identity (drawn on the group heading)', () => {
+  it('hides self across tabs and keeps one entry per other backend identity (drawn on the document row)', () => {
     const presence = { d: [
       { userId: 'me', displayName: 'Me', color: '#111' },
       { userId: 'me', displayName: 'Me', color: '#111' },
@@ -171,5 +172,39 @@ describe('document workspace routes', () => {
     }
     expect(selectedDocumentId('/documents/doc-123', { documentId: 'doc-123' })).toBe('doc-123');
     expect(selectedDocumentId('/documents', {})).toBeNull();
+  });
+});
+
+describe('railPresenceFor — who a rail entry shows at its right edge', () => {
+  const presence = {
+    a: [{ userId: 'ada', displayName: 'Ada', color: '#222' }],
+    b: [{ userId: 'ada', displayName: 'Ada', color: '#222' }, { userId: 'bob', displayName: 'Bob', color: '#333' }],
+  };
+  const docs = [doc({ id: 'a', type: 'Spec' }), doc({ id: 'b', type: 'Spec' }), doc({ id: 'c', type: 'Spec' })];
+  const nodes = documentTreeNodes(docs, presence, {}, 'me');
+  const childrenOf = new Map<string | null, ExplorerNode[]>();
+  for (const node of nodes) childrenOf.set(node.parentId, [...(childrenOf.get(node.parentId) ?? []), node]);
+  const folder = nodes.find((n) => n.isDir)!;
+  const byId = (id: string) => nodes.find((n) => n.id === id)!;
+
+  it('a document row shows who is in it, whether or not its group is open', () => {
+    expect(railPresenceFor(byId('a'), childrenOf, false).map((u) => u.name)).toEqual(['Ada']);
+    expect(railPresenceFor(byId('b'), childrenOf, true).map((u) => u.name)).toEqual(['Ada', 'Bob']);
+    expect(railPresenceFor(byId('c'), childrenOf, false)).toEqual([]);
+  });
+
+  it('a collapsed folder heading shows everyone under it, once each', () => {
+    expect(railPresenceFor(folder, childrenOf, false).map((u) => u.name)).toEqual(['Ada', 'Bob']);
+  });
+
+  it('an open folder heading shows nobody — its rows already do', () => {
+    expect(railPresenceFor(folder, childrenOf, true)).toEqual([]);
+  });
+
+  it('a collapsed folder reaches nested documents', () => {
+    const nested = documentTreeNodes([doc({ id: 'p', type: 'Spec' }), doc({ id: 'k', type: 'Spec', parentId: 'p' })], { k: presence.a }, {}, 'me');
+    const kids = new Map<string | null, ExplorerNode[]>();
+    for (const node of nested) kids.set(node.parentId, [...(kids.get(node.parentId) ?? []), node]);
+    expect(railPresenceFor(nested.find((n) => n.isDir)!, kids, false).map((u) => u.name)).toEqual(['Ada']);
   });
 });

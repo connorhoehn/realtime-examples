@@ -144,6 +144,7 @@ import {
   isFolderNodeId,
   planDrop,
   planFolderMove,
+  railPresenceFor,
   recentDocuments,
   sharedWithMe,
   type DropPosition,
@@ -960,19 +961,13 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   const nodeById = useMemo(() => new Map(railNodes.map((n) => [n.id, n])), [railNodes]);
   const documentById = useMemo(() => new Map(documents.map((d) => [d.id, d])), [documents]);
 
-  // Presence lives on a group heading (StackedRail rows have no presence
-  // slot): everyone in any document under that folder or type, once each.
-  const presenceUnder = (id: string): RailPresence[] => {
-    const out = new Map<string, RailPresence>();
-    const walk = (parentId: string, depth: number) => {
-      if (depth > 32) return;
-      for (const node of childrenOf.get(parentId) ?? []) {
-        for (const user of node.presence ?? []) if (!out.has(user.id)) out.set(user.id, user);
-        walk(node.id, depth + 1);
-      }
-    };
-    walk(id, 0);
-    return [...out.values()];
+  // Presence: a document row shows who is in it (the row's trailing slot); a
+  // folder shows everyone under it only while folded (`railPresenceFor`).
+  const presenceTrailing = (node: ExplorerNode, open: boolean): { trailing?: ReactNode } => {
+    const users = railPresenceFor(node, childrenOf, open);
+    return users.length > 0
+      ? { trailing: <PresenceAvatars size={20} maxVisible={3} users={users} /> }
+      : {};
   };
 
   // ---- Drag and drop (the rail passes it through; the rules are here) -------
@@ -1068,6 +1063,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       id: node.id,
       label: node.title,
       ...(node.meta !== undefined ? { meta: node.meta } : {}),
+      ...presenceTrailing(node, kids.length > 0 && openIds.has(node.id)),
       // A document opens; a folder row (no page of its own) opens and closes.
       ...(node.isDir ? {} : { onSelect: () => openDocument(node.id) }),
       ...(kids.length > 0 ? { children: kids.map(toRow), open: openIds.has(node.id), onToggle: (open: boolean) => setNodeOpen(node.id, open) } : {}),
@@ -1109,7 +1105,6 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
   };
   const dirGroups: StackedRailGroup[] = (childrenOf.get(null) ?? []).filter((node) => node.isDir).map((node) => {
     const folderId = folderIdOfNode(node.id);
-    const users = presenceUnder(node.id);
     // Groups have no row ⋯, so a root folder's menu (New folder inside…,
     // Rename…, Delete) is its heading action.
     const actions = folderId ? menuFor(node.id, node.title, folderRowMenu(folderId)) : undefined;
@@ -1119,7 +1114,7 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
       ...(typeof node.meta === 'number' ? { count: node.meta } : {}),
       open: openIds.has(node.id),
       onToggle: (open: boolean) => setNodeOpen(node.id, open),
-      ...(users.length > 0 ? { trailing: <PresenceAvatars size={20} maxVisible={3} users={users} /> } : {}),
+      ...presenceTrailing(node, openIds.has(node.id)),
       ...(actions ? { actions } : {}),
       rows: (childrenOf.get(node.id) ?? []).map(toRow),
       emptyLabel: 'No documents here.',
@@ -1199,8 +1194,10 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
           groups={[viewsGroup, ...bodyGroups, ...trashGroup, manageGroup]}
           selectedId={documentId ?? (railMode === 'folders' ? linkedFolderNode ?? null : null)}
           currentStyle="tint"
-          // The drop cue and the landed flash, keyed on the rows' data-*.
-          className="px-2 pb-3 [&_[data-drop=after]]:shadow-[inset_0_-2px_0_0_var(--color-primary)] [&_[data-drop=before]]:shadow-[inset_0_2px_0_0_var(--color-primary)] [&_[data-drop=into]]:ring-1 [&_[data-drop=into]]:ring-inset [&_[data-drop=into]]:ring-primary [&_[data-status=moved]]:bg-success/10"
+          // The drop cue and the landed flash, keyed on the rows' data-*. No
+          // side padding: the rows carry the Org rail's own 3px edge + 14px
+          // inset and span the rail edge to edge (2.407.33).
+          className="pb-3 [&_[data-drop=after]]:shadow-[inset_0_-2px_0_0_var(--color-primary)] [&_[data-drop=before]]:shadow-[inset_0_2px_0_0_var(--color-primary)] [&_[data-drop=into]]:ring-1 [&_[data-drop=into]]:ring-inset [&_[data-drop=into]]:ring-primary [&_[data-status=moved]]:bg-success/10"
           data-testid={railReady ? listTestId : `${listTestId}-loading`}
         />
       )}
@@ -1467,8 +1464,8 @@ export function DocumentExplorer({ documents, presence, counts, activityEvents, 
             />
           ),
           railWidth: 'lg' as const,
-          // The Org app's stacked rail width (its /iq/library is `ms`, 264px).
-        } : { railWidth: 'ms' as const })}
+          // The Org rail's width (SubNavLayout, 220px; ui-components 2.407.33).
+        } : { railWidth: 'xs' as const })}
         // No search field here: search lives in the main column (WS-K, lane L2).
         // Templates and Data types are the rail's last group (Manage).
         {...(aside ? { aside } : {})}

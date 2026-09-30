@@ -40,6 +40,32 @@ export interface ExplorerNode {
   presence?: RailPresence[];
 }
 
+/**
+ * Who a rail entry shows at its right edge (`StackedRailRow.trailing`, or a
+ * folder group's heading). A document shows who is in it, open or folded. A
+ * folder (a root group or a nested folder row) shows everyone in any document
+ * under it, once each, but only while it is folded: open, its document rows
+ * already show them, so nothing is shown twice and nothing is lost.
+ */
+export function railPresenceFor(
+  node: ExplorerNode,
+  childrenOf: ReadonlyMap<string | null, readonly ExplorerNode[]>,
+  open: boolean,
+): RailPresence[] {
+  if (!node.isDir) return node.presence ?? [];
+  if (open) return [];
+  const out = new Map<string, RailPresence>();
+  const walk = (parentId: string, depth: number) => {
+    if (depth > 32) return;
+    for (const child of childrenOf.get(parentId) ?? []) {
+      for (const user of child.presence ?? []) if (!out.has(user.id)) out.set(user.id, user);
+      walk(child.id, depth + 1);
+    }
+  };
+  walk(node.id, 0);
+  return [...out.values()];
+}
+
 /** Where a drop lands relative to the row under the pointer. */
 export type DropPosition = 'before' | 'after' | 'into';
 

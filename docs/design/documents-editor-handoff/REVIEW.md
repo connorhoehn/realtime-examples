@@ -1422,3 +1422,53 @@ Left folds a folder), the current-row tint, Trash collapsed by default with its 
 StackedRail's pass-through; the rules are the explorer's (`dropPositionIn`, `planDrop`,
 `canDropFolderNode`, `planFolderMove`, `planMove`), and the drop cue is two data attributes
 (`data-drop`, `data-status`) styled from the rail's class list.
+
+### The Org rail's geometry and presence back on rows (ui-components 2.407.33, 2026-09-29)
+
+ui-components pinned to `a1291afc` (2.407.33): StackedRail rows are the Org rail's SubNavLayout row
+(36px pitch, 3px edge + 14px inset, primary edge on the current row over the tint) and
+`StackedRailRow.trailing` exists. The explorer now sets `railWidth="xs"` (220px; one `ExplorerLayout`
+serves `/documents` and `/documents/:id`), drops its own `px-2` on the rail (the rows carry the inset
+and span the rail edge to edge), and draws presence through `railPresenceFor` (`folderTreeModel.ts`):
+a document row shows who is in it (`PresenceAvatars size={20} maxVisible={3}`, the pre-swap source
+and component) in its `trailing` slot; a folder (root group heading or nested folder row) shows
+everyone under it only while folded, so nothing is shown twice when open and nothing is lost when
+folded.
+
+Measured live on :15174 as alice (Playwright, light and dark; bob in Auth architecture, carol in
+Migration brief), the same at 1280×720 and 1640×960 on `/documents` and on Auth architecture open.
+x values are from the rail's left edge.
+
+| Element | Before (2.407.32) | After (2.407.33) |
+|---|---|---|
+| Rail width | 264px (`ms`) | 220px (`xs`) |
+| Row / heading pitch | 32px | 36px (row 36, heading 36) |
+| Level-0 row text x | 18 | 17 (3px edge + 14px) |
+| Folder caption caret x / label x | 18 / 36 | 17 / 35 |
+| Level-1 text x | 36 | 35 |
+| Level-2 text x | n/a | 53 (temporary folders Meetings › rail33 probe L1 › L2, created and deleted for the measurement; level-1 folder caret at 35) |
+| Font weight: non-current rows / current row / captions | 500 / 600 / 600 | 500 / 500 (tint + primary edge) / 600 |
+| Presence, Auth migration open | on the heading (BM, CJ), none on rows | on Auth architecture's row (BM, 20px, 14px from the row's right edge) and Migration brief's (CJ); none on the heading |
+| Presence, Auth migration collapsed | on the heading | on the heading (BM, CJ) |
+
+Frame (the Org reference: second rail flush, full height, trail in the pane header): the rail frame
+(`document-explorer-frame-rail`) is at x=0, top 53 (the app header's bottom, `app-shell-content`'s
+top) and bottom = the viewport bottom (720 / 960), before and after; no padded ancestor between the
+rail and `<main>` (all 0px); no breadcrumb row above the rail — on an open page the folder trail
+(`editor-shell-path-crumbs`, "Auth migration") sits in the pane header at x=539, y=71. Already 1:1,
+nothing changed.
+
+Checks: `type-audit.mjs` 17 paths, V1–V5 all 0; `visual-audit.mjs --surfaces
+documents-list,documents-folders` light/dark at 1640×960 and 1280×720 — 12 FAIL, none from the rail:
+the known 400 console error on every shot, and a horizontal overflow at 1280×720 (`<main>` 1587px on
+the list, 1463px on a page, driven by the composer's input line; it was 44px wider before this
+change, so it predates it); `chat-call-shelf` 14/14.
+
+Not 1:1 at 220px: the rail heading reads "DOCUM… 187" (the ExplorerLayout heading's label truncates
+beside its count and three 28px actions), and a folded group with presence plus its always-visible ⋯
+truncates its caption ("AUTH MIGRA…"). The second is queued in ui-components (reveal group actions on
+hover/focus like the row menu).
+
+Screenshots: `stacked-rail-33-{before,after}-{documents,page}-{light,dark}-{1280x720,1640x960}.png`,
+`stacked-rail-33-{before,after}-collapsed-light-1640x960.png` (Auth migration folded) and
+`stacked-rail-33-after-levels-light-1640x960.png`.
