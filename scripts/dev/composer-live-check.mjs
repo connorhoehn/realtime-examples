@@ -2,7 +2,8 @@
 // DM (/social/chat/dm/dev-hank) and a page (/documents/<DOC>?type=page) as alice,
 // light/dark × 1280x720/1640x960: idle row, focus expands, typing stays, blur folds,
 // Reply expands (DM), context chip + Workflow + Make a deck + Terminal gating (page),
-// Agent crossfades to the console. Screenshots to docs/design/composer/verify/.
+// Agent crossfades to the console. On All documents and the page: no horizontal
+// page overflow (scrollWidth === clientWidth) idle and focused, at both viewports. Screenshots to docs/design/composer/verify/.
 // Also the three composers moved onto ContextComposer after the first pass:
 // All documents (/documents), a presentation (/documents/<DECK>?type=presentation)
 // and /pipelines — idle 42 px row, focus expands with the surface's own controls,
@@ -40,6 +41,18 @@ const st = (p, id) => p.evaluate(id => { const e = document.querySelector(`[data
   return { collapsed: e?.getAttribute('data-collapsed'), mode: e?.getAttribute('data-mode'), h: Math.round(e?.getBoundingClientRect().height ?? -1),
     consoleTone: c ? [...c.attributes].filter(a => a.name.startsWith('data-')).map(a => a.name + '=' + a.value).join(' ') : null,
     bg: c ? getComputedStyle(c).backgroundColor : null }; }, id);
+// The composer wraps or shrinks inside its column; it never widens the page
+// (ui-components 2.407.35: AppShell's <main> is min-w-0 — before it, the
+// Documents list read 1587 and an open page 1463 at 1280x720).
+async function noPageOverflow(p, label) {
+  const o = await p.evaluate(() => {
+    const de = document.documentElement, cw = de.clientWidth;
+    let widest = null;
+    for (const el of document.querySelectorAll('body *')) { const r = el.getBoundingClientRect(); if (r.right > cw + 1 && (!widest || r.right > widest.right)) widest = { right: Math.round(r.right), tid: el.getAttribute('data-testid'), tag: el.tagName }; }
+    return { scrollWidth: de.scrollWidth, clientWidth: cw, widest };
+  });
+  rec(`${label} scrollWidth === clientWidth`, o.scrollWidth === o.clientWidth, JSON.stringify(o));
+}
 // One of the later three: idle row, focus (+ the surface's own controls), blur, Agent console.
 async function surface(name, theme, vp, url, id, controls, menuItems = []) {
   const tag = `${theme}-${vp[0]}x${vp[1]}`;
@@ -47,11 +60,13 @@ async function surface(name, theme, vp, url, id, controls, menuItems = []) {
   await p.goto(url);
   await p.waitForSelector(`[data-testid="${id}-input"]`, { timeout: 30000 }); await p.waitForTimeout(2500);
   let s = await st(p, id); rec(`${name} ${tag} idle collapsed 42px`, s.collapsed === 'true' && s.h === 42, JSON.stringify(s)); await shot(p, `[data-testid="${id}"]`, `${name}-idle-${tag}`);
+  await noPageOverflow(p, `${name} ${tag} idle`);
   await p.click(`[data-testid="${id}-input"]`); await p.waitForTimeout(600);
   s = await st(p, id);
   const found = {}; for (const c of controls) found[c] = await p.locator(`[data-testid="${c}"]`).count();
   rec(`${name} ${tag} focus expands + ${controls.join(' ')}`, s.collapsed === 'false' && controls.every(c => found[c] > 0), JSON.stringify({ ...s, found }));
   rec(`${name} ${tag} agent console`, s.mode === 'agent' && /data-active=true/.test(s.consoleTone ?? ''), JSON.stringify(s)); await shot(p, `[data-testid="${id}"]`, `${name}-focus-${tag}`);
+  await noPageOverflow(p, `${name} ${tag} focused`);
   if (menuItems.length) {
     await p.click(`[data-testid="${id}-mode-menu"]`); await p.waitForTimeout(400);
     const items = {}; for (const m of menuItems) items[m] = await p.locator(`[data-testid="${m}"]`).count();
@@ -103,11 +118,13 @@ for (const theme of THEMES) for (const vp of VPS) {
   await p.goto(`http://localhost:15174/documents/${DOC}?type=page&as=alice`);
   await p.waitForSelector('[data-testid="page-composer-input"]', { timeout: 30000 }); await p.waitForTimeout(2500);
   s = await st(p, 'page-composer'); rec(`doc ${tag} idle collapsed`, s.collapsed === 'true', JSON.stringify(s)); await shot(p, '[data-testid="page-composer-dock"]', `doc-idle-${tag}`);
+  await noPageOverflow(p, `doc ${tag} idle`);
   await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(600);
   s = await st(p, 'page-composer');
   const chip = await p.locator('[data-testid="page-composer-references-item"]').innerText().catch(() => null);
   const wf = await p.locator('[data-testid="page-composer-dock-workflow"]').count();
   rec(`doc ${tag} focus expands + chip + workflow`, s.collapsed === 'false' && !!chip && wf > 0, JSON.stringify({ ...s, chip, wf })); await shot(p, '[data-testid="page-composer-dock"]', `doc-focus-${tag}`);
+  await noPageOverflow(p, `doc ${tag} focused`);
   await p.locator('[data-testid="page-composer-input"]').evaluate(e => e.blur()); await p.waitForTimeout(700);
   s = await st(p, 'page-composer'); rec(`doc ${tag} blur empty collapses`, s.collapsed === 'true', JSON.stringify(s));
   await p.click('[data-testid="page-composer-input"]'); await p.waitForTimeout(300);
