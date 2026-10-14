@@ -17,6 +17,9 @@
 const PresenceService = require('../../src/realtime-fanout/presence-service');
 const { PRESENCE_TIMEOUT_MS } = require('../../src/config/constants');
 
+// Authenticated identity per connection (what the socket auth context holds).
+const AUTH_IDENTITY = { 'client-1': 'user-1' };
+
 class MockMessageRouter {
     constructor() {
         this.redisAvailable = true;
@@ -33,7 +36,8 @@ class MockMessageRouter {
     }
     // presence.set checks each channel against the socket's identity (NFR #176).
     getClientData(clientId) {
-        return { userContext: { userId: clientId, isAdmin: true, channels: [] } };
+        // The authenticated identity belongs to the socket, never the frame.
+        return { userContext: { userId: AUTH_IDENTITY[clientId] || clientId, isAdmin: true, channels: [] } };
     }
 }
 
@@ -119,8 +123,22 @@ describe('PresenceService shadow-write secondary path', () => {
         expect(call.entityId).toBe('presence:client-1');
         expect(call.options).toEqual({ ttlMs: PRESENCE_TIMEOUT_MS });
         expect(call.data.roomId).toBe('general');
+        // Recorded from the connection's authenticated identity.
         expect(call.data.userId).toBe('user-1');
         expect(typeof call.data.lastHeartbeat).toBe('number');
+    });
+
+    test('a frame claiming another user id is NOT honoured', async () => {
+        await presenceService.handleSetPresence('client-1', {
+            status: 'online',
+            metadata: { userId: 'victim-user' },
+            userId: 'victim-user',
+            channels: ['general'],
+        });
+
+        const call = registry._calls.propose[0];
+        expect(call.data.userId).toBe('user-1');
+        expect(call.data.userId).not.toBe('victim-user');
     });
 
     test('handleHeartbeat refreshes registry entry (falls back to updateEntity on second write)', async () => {

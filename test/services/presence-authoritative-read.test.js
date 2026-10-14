@@ -31,7 +31,9 @@ class MockMessageRouter {
     async unsubscribeFromChannel() {}
     // NFR #153: the reader is an admin on these rosters; `get {targetClientId}`
     // answers only through a channel the caller is subscribed to.
-    getClientData() { return { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:general', 'presence:room-42', 'presence:x'] }; }
+    // Other connections carry their own authenticated identity (client-B -> user-B);
+    // the frame's metadata.userId is never the source of truth.
+    getClientData(clientId) { return { userContext: { userId: clientId === 'reader-client' ? 'reader' : String(clientId).replace(/^client-/, 'user-'), isAdmin: true, channels: [] }, channels: ['presence:general', 'presence:room-42', 'presence:x'] }; }
     sendToClient(clientId, message) {
         this.sentMessages.push({ clientId, message });
     }
@@ -158,7 +160,7 @@ describe('PresenceService authoritative-read flag (WSG_PRESENCE_REGISTRY_AUTHORI
         // Capture the flag-OFF result first.
         await svc.handleSetPresence('client-B', {
             status: 'online',
-            metadata: { userId: 'user-B', display: 'B' },
+            metadata: { userId: 'someone-else', display: 'B' }, // spoofed; must not be honoured
             channels: ['room-42'],
         });
         const flagOff = await readPresence(svc, messageRouter, { targetClientId: 'client-B' });
@@ -171,7 +173,9 @@ describe('PresenceService authoritative-read flag (WSG_PRESENCE_REGISTRY_AUTHORI
         expect(flagOn.action).toBe('presence');
         expect(flagOn.data).toEqual(flagOff.data);
         expect(flagOn.data.status).toBe('online');
+        // Authenticated identity of client-B's socket.
         expect(flagOn.data.metadata.userId).toBe('user-B');
+        expect(flagOn.data.metadata.userId).not.toBe('someone-else');
         expect(flagOn.data.channels).toEqual(['room-42']);
 
         // Channel-scoped read also goes through the registry under flag-ON.
