@@ -8,7 +8,7 @@ See [QUICKSTART.md](./docs/QUICKSTART.md).
 
 ![WebSocket Gateway Demo](./assets/websocket_gateway_demo.gif)
 
-The first application built on a personal real-time toolkit. The gateway terminates WebSocket sessions, fans out signal events via Redis, and exercises shared libraries (`distributed-core`, `service-runtime`, `event-catalog`, `pipeline-runtime`, and the upcoming `realtime-modules`) end-to-end.
+The first application built on a personal real-time toolkit. The gateway terminates WebSocket sessions, fans out signal events via Redis, and exercises shared libraries (`distributed-core`, `service-runtime`, `event-catalog`, `pipeline-runtime`, and `realtime-modules`) end-to-end.
 
 See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.planning/ROADMAP.md) (v7.0) for the locked strategic shape.
 
@@ -22,7 +22,7 @@ See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.plannin
 
 Three deployables consume a shared set of in-process libraries. The gateway terminates WebSocket sessions; the platform-api owns control-plane REST + writes; message-queue is the durable bus. Ephemeral fan-out (presence, cursor, reaction, chat ticks) flows over Redis pub/sub; durable activity / pipeline / ingest / social writes flow through message-queue.
 
-As of CRDT Cut 2 (commits `f83b1b5` backend + `d304aaa` frontend), the CRDT engine is no longer in this repo — it lives in `@connorhoehn/realtime-modules` and the gateway consumes the `/server` and `/client` subpaths. Gateway-owned storage adapters (`DdbSnapshotStore`, `DdbMetadataStore`, `RedisHotCache`) at `src/realtime-fanout/crdt/adapters/` inject DDB + Redis into the library. Other services (chat, presence, reactions, ingest, social, activity, pipeline) were lifted into realtime-modules in Wave 2 but the gateway has **not** swapped to consume them yet — they still run from `src/services/` and `src/realtime-fanout/`.
+As of CRDT Cut 2 (commits `f83b1b5` backend + `d304aaa` frontend), the CRDT engine is no longer in this repo — it lives in `@connorhoehn/realtime-modules` and the gateway consumes the `/server` and `/client` subpaths. Gateway-owned storage adapters (`DdbSnapshotStore`, `DdbMetadataStore`, `RedisHotCache`) at `src/realtime-fanout/crdt/adapters/` inject DDB + Redis into the library. Other services (chat, presence, reactions, ingest, social, activity, pipeline) were lifted into realtime-modules in Wave 2; the gateway now imports realtime-modules in 34 files under `src/`, and the remaining gateway-local code lives in `src/services/` and `src/realtime-fanout/`.
 
 ```mermaid
 flowchart LR

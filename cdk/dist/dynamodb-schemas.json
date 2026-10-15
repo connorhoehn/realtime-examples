@@ -1,0 +1,1136 @@
+{
+  "_comment": "Gateway/platform table contract. Consumed by scripts/setup-dynamodb.sh, middleware foundation initialization and the opt-in ApplicationTables CDK construct. Existing default cloud stacks are not automatically changed.",
+  "schemaVersion": 1,
+  "tables": [
+    {
+      "tableName": "crdt-snapshots",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "timestamp",
+        "type": "N"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-profiles",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-relationships",
+      "hashKey": {
+        "name": "followerId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "followeeId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "followeeId-followerId-index",
+          "hashKey": {
+            "name": "followeeId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "followerId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "social-outbox",
+      "hashKey": {
+        "name": "outboxId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "pending-index",
+          "hashKey": {
+            "name": "pendingShard",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "outboxId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "social-rooms",
+      "hashKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-room-members",
+      "hashKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-roomId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "roomId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "social-groups",
+      "hashKey": {
+        "name": "groupId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-group-members",
+      "hashKey": {
+        "name": "groupId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-posts",
+      "hashKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "postId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "authorId-postId-index",
+          "hashKey": {
+            "name": "authorId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "postId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "social-comments",
+      "hashKey": {
+        "name": "postId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "commentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "social-likes",
+      "hashKey": {
+        "name": "targetId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "user-activity",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "timestamp",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "crdt-documents",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "crdt-document-folders",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "itemId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-messages",
+      "hashKey": {
+        "name": "channelId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "messageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-members",
+      "hashKey": {
+        "name": "channel",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-reads",
+      "hashKey": {
+        "name": "channel",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-conversations",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "channel",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "channel-index",
+          "hashKey": {
+            "name": "channel",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "chat-reactions",
+      "hashKey": {
+        "name": "channelId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "reactionKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "chat-pins",
+      "hashKey": {
+        "name": "channelId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "messageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "document-video-sessions",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sessionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "call-session-bindings",
+      "hashKey": {
+        "name": "callId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sessionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "sessionId-index",
+          "hashKey": {
+            "name": "sessionId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "lobbyName-index",
+          "hashKey": {
+            "name": "lobbyName",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "video-call-recordings",
+      "hashKey": {
+        "name": "callId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "recordingId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "recordingId-index",
+          "hashKey": {
+            "name": "recordingId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ],
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "video-call-recording-participants",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "startedAtRecordingId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "call-reactions",
+      "hashKey": {
+        "name": "lobbyKey",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sk",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "video-recording-share-links",
+      "hashKey": {
+        "name": "shareToken",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "section-items",
+      "hashKey": {
+        "name": "sectionKey",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "itemId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "assignee-status-index",
+          "hashKey": {
+            "name": "assignee",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "assigneeId-status-index",
+          "hashKey": {
+            "name": "assigneeId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "document-sections",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "sectionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "approval-workflows",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "workflowId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "workflowStatus",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "document-comments",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "commentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "sectionId-timestamp-index",
+          "hashKey": {
+            "name": "sectionId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "section-reviews",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "reviewKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-documentId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "sectionId-timestamp-index",
+          "hashKey": {
+            "name": "sectionId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "document-lifecycle",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-updatedAt-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "updatedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "document-review-requests",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "requestKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "reviewerId-createdAt-index",
+          "hashKey": {
+            "name": "reviewerId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "createdAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ],
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "document-types",
+      "hashKey": {
+        "name": "typeId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "typed-documents",
+      "hashKey": {
+        "name": "documentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-definitions",
+      "hashKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "pipelineId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-runs",
+      "hashKey": {
+        "name": "pipelineId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "runId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-startedAt-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "startedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "runId-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-audit",
+      "ttlAttribute": "ttlEpoch",
+      "hashKey": {
+        "name": "auditId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "actor-time-index",
+          "hashKey": {
+            "name": "actorUserId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "runId-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "timestamp",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-dlq",
+      "ttlAttribute": "ttl",
+      "hashKey": {
+        "name": "messageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "failedAt-index",
+          "hashKey": {
+            "name": "partitionKey",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "failedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-images",
+      "hashKey": {
+        "name": "imageId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-vision-results",
+      "hashKey": {
+        "name": "visionId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "analyzedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "run-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "analyzedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "media-catalog",
+      "hashKey": {
+        "name": "fileId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "time-index",
+          "hashKey": {
+            "name": "bucket",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "shotAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "burst-index",
+          "hashKey": {
+            "name": "burstId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "shotAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-judgments",
+      "hashKey": {
+        "name": "judgmentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-time-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "run-time-index",
+          "hashKey": {
+            "name": "runId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "rubric-time-index",
+          "hashKey": {
+            "name": "rubricId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "judgedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-judgment-rawtext",
+      "hashKey": {
+        "name": "judgmentId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST"
+    },
+    {
+      "tableName": "pipeline-judgment-aggregates",
+      "hashKey": {
+        "name": "aggregateKey",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "pipeline-day-index",
+          "hashKey": {
+            "name": "pipelineId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "dayBucket",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-writeback-events",
+      "hashKey": {
+        "name": "eventId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "statusUpdatedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "at",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "pipeline-writeback-conflicts",
+      "hashKey": {
+        "name": "conflictId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "status-index",
+          "hashKey": {
+            "name": "status",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "detectedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "documentId-index",
+          "hashKey": {
+            "name": "documentId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "detectedAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "hangout-rooms",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "orgId-slug-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "slug",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "orgId-lastActiveAt-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "lastActiveAt",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "teamId-index",
+          "hashKey": {
+            "name": "teamId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ],
+      "ttlAttribute": "ttl"
+    },
+    {
+      "tableName": "hangout-room-members",
+      "hashKey": {
+        "name": "roomId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-roomId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "roomId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "teams",
+      "hashKey": {
+        "name": "orgId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "teamId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "orgId-slug-index",
+          "hashKey": {
+            "name": "orgId",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "slug",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "team-members",
+      "hashKey": {
+        "name": "teamId",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "userId",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "userId-index",
+          "hashKey": {
+            "name": "userId",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "work-graph",
+      "hashKey": {
+        "name": "PK",
+        "type": "S"
+      },
+      "rangeKey": {
+        "name": "SK",
+        "type": "S"
+      },
+      "billing": "PAY_PER_REQUEST",
+      "gsi": [
+        {
+          "indexName": "work-graph-grant-lookup",
+          "hashKey": {
+            "name": "grantLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "grantLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "work-graph-collaboration-lookup",
+          "hashKey": {
+            "name": "collaborationLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "collaborationLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        },
+        {
+          "indexName": "work-graph-target-lookup",
+          "hashKey": {
+            "name": "targetLookupPk",
+            "type": "S"
+          },
+          "rangeKey": {
+            "name": "targetLookupSk",
+            "type": "S"
+          },
+          "projection": "ALL"
+        }
+      ]
+    },
+    {
+      "tableName": "file-uploads",
+      "hashKey": {
+        "name": "uploadId",
+        "type": "S"
+      },
+      "ttlAttribute": "ttl",
+      "billing": "PAY_PER_REQUEST"
+    }
+  ]
+}

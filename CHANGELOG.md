@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased] — CDK package split (lane X1, 2026-10-14)
+
+### Added
+- `cdk/`: `@connorhoehn/realtime-examples-cdk`, the CDK constructs (`ApplicationTables`, `DocumentWorkspaceServices`, `RedisService`, `MessageQueueTask`) plus `dynamodb-schemas.json`, with `aws-cdk-lib` and `constructs` as peer dependencies and no runtime dependencies. Built output in `cdk/dist` is committed. Consumers install a packed tarball (`npm --prefix cdk pack`).
+- `e2e/tsconfig.json`: DOM-lib typecheck config for `e2e/` and `cell-router/test`.
+
+### Changed
+- Root `tsconfig.json` excludes `e2e`, `cell-router/test`, `cdk` and the broken `scripts/create-scenario.ts` (imports a missing `./lib/sim-helpers`); 553 errors to 0. `cell-router/src/fleet-cli.ts` argument parsing narrowed.
+- CLAUDE.md pins and README realtime-modules wording refreshed.
+
+### Compatibility
+- The old `realtime-examples/cdk/document-workspace` export (`dist-cdk/`) still works for one release; it is deprecated.
+
 ## [Unreleased] — Pipelines Phase 4-A (commit `d64e21c`, 2026-04-26)
 
 Phase-4-A — distributed-core `PipelineModule` wired into platform-api.

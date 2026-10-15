@@ -1,5 +1,7 @@
 # realtime-examples — agent context
 
+**CDK constructs** (`ApplicationTables`, `DocumentWorkspaceServices`, `RedisService`, `MessageQueueTask`) are published as the dependency-free package `@connorhoehn/realtime-examples-cdk` from `cdk/` (see `cdk/README.md`). Rebuild with `npm --prefix cdk run build` and commit `cdk/dist` after touching `lib/*.ts` or `infra/dynamodb-schemas.json`.
+
 WebSocket gateway service. Local-dev via Tilt; consumes shared
 backing services (DDB-local + Redis) from
 `agent-hub/services/docker-compose.yml`.
@@ -81,19 +83,16 @@ backlog priorities.
 ## Dependencies (pinned)
 
 - **`distributed-core`** — `#52d1bb77…` = **v0.45.5** (root package.json;
-  checked 2026-09-22 — the 2026-08-16 sweep pinned v0.41.0 `#edcf6912…`, since
-  moved; the sibling checkout is ahead at v0.46.1). Sibling checkout at
+  checked 2026-10-14; sibling checkouts are ahead). Sibling checkout at
   `../distributed-core` for source inspection only — not used as a
   file pin. Prefer SHA pins over tag-pins (see memory:
   npm-tag-resolution-bug + feedback_avoid_tag_pins_when_tag_not_cut).
-- **`@connorhoehn/realtime-modules`** — `#e4cb8ebe…` = **0.15.2**.
-- **`@connorhoehn/service-runtime`** — `#b6d8579d…` = **v0.3.3**
+- **`@connorhoehn/realtime-modules`** — `#085580ab…` = **0.99.3** (root and frontend; checked 2026-10-14).
+- **`@connorhoehn/service-runtime`** — `#7a0e3387…` = **v0.4.0**
   (root export unchanged from 0.2.x; ./express + ./raw-http subpaths
   additive. Never pin v0.2.4 — its tag ships a broken
   `file:../distributed-core` dep that crashes npm arborist).
-- **`@connorhoehn/event-catalog`** — `#474ed44e…` = **0.3.59**
-  (EC repo has a v0.4.0 line — AdmissionHttpServer server rework —
-  not yet adopted by consumers).
+- **`@connorhoehn/event-catalog`** — `#5911f95e…` = **0.8.4** (the `connorhoehnslalom/event-catalog` fork)
 - **`@connorhoehn/ui-components`** — consumed by `frontend/`; see
   frontend/package.json for the pin.
 

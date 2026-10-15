@@ -1,29 +1,6 @@
 {
-  "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "strict": true,
-    "noImplicitAny": true,
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
-    "esModuleInterop": true,
-    "allowSyntheticDefaultImports": true,
-    "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true,
-    "isolatedModules": true,
-    "noEmit": true,
-    "types": ["node"]
-  },
-  "include": [
-    "playwright.config.ts",
-    "clients/**/*.ts",
-    "fixtures/**/*.ts",
-    "page-objects/**/*.ts",
-    "tests/**/*.ts",
-    "verifiers/**/*.ts"
-  ]
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "lib": ["es2022", "dom", "dom.iterable"], "noEmit": true, "noUncheckedIndexedAccess": false },
+  "include": ["./**/*.ts", "../cell-router/test/**/*.ts"],
+  "exclude": ["../node_modules"]
 }

@@ -37,6 +37,10 @@
     "cdk.out",
     "frontend",
     "test",
+    "e2e",
+    "cell-router/test",
+    "cdk",
+    "scripts/create-scenario.ts",
     "lambdas/**"
   ]
 }

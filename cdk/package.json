@@ -1,0 +1,21 @@
+{
+  "name": "@connorhoehn/realtime-examples-cdk",
+  "version": "0.1.0",
+  "description": "CDK constructs from realtime-examples (ApplicationTables, DocumentWorkspaceServices, RedisService, MessageQueueTask) and the DynamoDB schema manifest they read. No runtime dependencies.",
+  "license": "UNLICENSED",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./dynamodb-schemas.json": "./dist/dynamodb-schemas.json",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "peerDependencies": {
+    "aws-cdk-lib": "^2.100.0",
+    "constructs": "^10.0.0"
+  }
+}

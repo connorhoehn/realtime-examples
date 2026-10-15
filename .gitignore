@@ -196,3 +196,5 @@ tilt_config.json
 
 # LLVM coverage artifacts
 *.profraw
+!cdk/dist/
+!cdk/dist/**

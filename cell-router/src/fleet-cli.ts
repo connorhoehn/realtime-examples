@@ -46,9 +46,9 @@ interface ParsedArgs {
 function parseArgs(argv: string[]): ParsedArgs {
     const out: ParsedArgs = { positional: [] };
     for (let i = 0; i < argv.length; i++) {
-        const a = argv[i];
-        if (a === '--router') out.router = argv[++i];
-        else if (a === '--token') out.token = argv[++i];
+        const a = argv[i] ?? '';
+        if (a === '--router') out.router = argv[++i] ?? '';
+        else if (a === '--token') out.token = argv[++i] ?? '';
         else if (a.startsWith('--router=')) out.router = a.slice('--router='.length);
         else if (a.startsWith('--token=')) out.token = a.slice('--token='.length);
         else if (!out.cmd) out.cmd = a;
