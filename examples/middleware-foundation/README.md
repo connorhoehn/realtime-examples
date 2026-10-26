@@ -241,3 +241,48 @@ topology and are not a supported production deployment path for today's
 single-owner queue. No Kubernetes or AWS apply command was run in this audit.
 
 The authenticated document extension, including the package-exported CDK composition and durable upload volume, is documented in [DOCUMENT-WORKSPACE.md](DOCUMENT-WORKSPACE.md). The earlier 51-table acceptance snapshot above predates the added file-uploads schema.
+
+## Durable result and realtime projection (C9)
+
+`--durable-result` swaps the store for actual DynamoDB Local persisted to an
+owned volume (`compose.durable-result.yml`), runs message-queue on its
+transactional `ddb-v2` store and starts platform-api in
+`PLATFORM_RUNTIME_PROFILE=durable` with the work-graph pipeline on. It drives
+platform-api's own code through `durable-result-probe.cjs`, mounted into the
+platform-api container:
+
+```
+source publisher -> transactional outbox -> outbox drainer -> MQ (ddb-v2)
+  -> work-graph consumer -> conditional projection commit + its outbox row
+  -> projection-changed durable event + Redis signal
+```
+
+The probe only injects source records and reads authoritative rows. The gate
+checks one event marker per business event, contiguous projection revisions
+and no pending source outbox rows after each boundary:
+
+- steady state;
+- broker SIGKILL: `/health` 503 on `feature:event-catalog`, outbox rows wait, a
+  replaced broker drains them;
+- consumer SIGKILL and replacement mid-stream;
+- redelivery of an already-committed event (the lost-ACK case) twice;
+- store SIGKILL: `/health` 503 on `dynamodb`, publishes refused rather than
+  dropped, rows survive the store restart;
+- a stale completion refused by the conditional commit with rows unchanged;
+- a durable `work-graph.projection.changed.v1` for every revision and the Redis
+  signal at the final revision;
+- an undeclared durable profile refuses to start (exit 2).
+
+```bash
+export MQ_IMAGE=message-queue:<tested tag>
+export PLATFORM_API_IMAGE=platform-api:<tested tag>
+export REDIS_IMAGE=redis:7-alpine
+export DDB_LOCAL_IMAGE=amazon/dynamodb-local@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+python3 examples/middleware-foundation/acceptance.py --durable-result
+```
+
+Build both images from committed sources with BuildKit SSH forwarding
+(`--ssh default` or `--ssh default=<key>`); the output records each image's
+`org.opencontainers.image.revision`. The gateway's WebSocket delivery of the
+projection, managed-nosql-store as the store, broker replicas and AWS are not
+covered by this mode.

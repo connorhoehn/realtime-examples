@@ -18,6 +18,8 @@ import uuid
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--application', action='store_true', help='Also verify platform API teams across replacement')
+parser.add_argument('--durable-result', action='store_true',
+                    help='C9: outbox -> MQ -> consumer -> idempotent projection -> realtime signal on DynamoDB Local')
 args = parser.parse_args()
 
 os.environ.setdefault('MQ_SERVICE_AUTH_SECRET', secrets.token_urlsafe(32))
@@ -26,8 +28,10 @@ os.environ.setdefault('EVENT_CATALOG_AUTH_TOKEN', secrets.token_urlsafe(32))
 project = 'middleware-gate-' + uuid.uuid4().hex[:12]
 compose_file = str(Path(__file__).with_name('compose.yml'))
 base = ['docker', 'compose', '-p', project, '-f', compose_file]
-if args.application:
+if args.application or args.durable_result:
     base += ['--profile', 'application']
+if args.durable_result:
+    base[base.index(compose_file) + 1:base.index(compose_file) + 1] = ['-f', str(Path(__file__).with_name('compose.durable-result.yml'))]
 
 
 def compose(*args):
@@ -72,6 +76,10 @@ def ack(receipt, expect=200):
     from urllib.parse import quote
     return api('DELETE', '/queues/recovery/messages/' + quote(receipt, safe=''), expect=expect)
 
+
+if args.durable_result:
+    from durable_result import run as run_durable_result
+    sys.exit(run_durable_result(compose=compose, api=api, up=up, base=base, project=project))
 
 # Refuse missing or remote images before creating any resources.
 images = {}
