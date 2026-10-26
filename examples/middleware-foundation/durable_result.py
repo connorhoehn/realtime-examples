@@ -120,6 +120,10 @@ def run(*, compose, api, up, base, project):
         ready = wait_health(200)
         assert all(check['ok'] for check in ready['body']['checks'] if check['name'].startswith('feature:')), ready
         checks['durableProfileReady'] = sorted(c['name'] for c in ready['body']['checks'] if c['name'].startswith('feature:'))
+        for line in compose('logs', '--no-color', 'message-queue').splitlines():
+            if 'Queue runtime requirements satisfied' in line:
+                checks['brokerRuntime'] = json.loads(line.split('|', 1)[1])['runtime']
+        assert checks.get('brokerRuntime', {}).get('store') == 'ddb-v2', checks.get('brokerRuntime')
         probe('seed')
 
         subscriber = subprocess.Popen([*base, 'exec', '-T', 'redis', 'redis-cli', '--raw', 'SUBSCRIBE', SIGNAL_CHANNEL],

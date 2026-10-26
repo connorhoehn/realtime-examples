@@ -246,7 +246,9 @@ The authenticated document extension, including the package-exported CDK composi
 
 `--durable-result` swaps the store for actual DynamoDB Local persisted to an
 owned volume (`compose.durable-result.yml`), runs message-queue on its
-transactional `ddb-v2` store and starts platform-api in
+transactional `ddb-v2` store as `durable-single` with `NODE_ENV=production`
+(message-queue 0.5.2+; `MQ_PROFILE=local-ephemeral MQ_NODE_ENV=development`
+for older images) and starts platform-api in
 `PLATFORM_RUNTIME_PROFILE=durable` with the work-graph pipeline on. It drives
 platform-api's own code through `durable-result-probe.cjs`, mounted into the
 platform-api container:

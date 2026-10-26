@@ -42,11 +42,11 @@ services:
     restart: "no"
   message-queue:
     environment:
-      # ddb-v2 is the transactional delivery store. Its durable profiles stay
-      # rejected by the owner until this matrix passes, so it runs as a single
-      # local-ephemeral process here.
-      NODE_ENV: development
-      MESSAGE_QUEUE_PROFILE: local-ephemeral
+      # ddb-v2 is the transactional delivery store. message-queue 0.5.2+
+      # accepts it as durable-single in production once this matrix passed;
+      # MQ_PROFILE=local-ephemeral MQ_NODE_ENV=development reruns older images.
+      NODE_ENV: ${MQ_NODE_ENV:-production}
+      MESSAGE_QUEUE_PROFILE: ${MQ_PROFILE:-durable-single}
       MESSAGE_QUEUE_STORE: ddb-v2
       MESSAGE_QUEUE_DELIVERY_TABLE: mq-delivery
       AWS_ACCESS_KEY_ID: local
