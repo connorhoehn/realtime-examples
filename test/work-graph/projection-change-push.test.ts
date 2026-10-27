@@ -130,6 +130,30 @@ describe('push-driven work-graph live stream', () => {
     live.close();
   });
 
+  it('acts once on a revision announced twice (platform signal + durable re-broadcast)', () => {
+    const pubSub = fakePubSub();
+    let now = 1_000;
+    const changes = new PubSubProjectionChanges(pubSub, () => now);
+    const heard: unknown[] = [];
+    const unsubscribe = changes.subscribe((change) => heard.push(change));
+    const signal = { organizationId: 'dev-org', actorId: 'dev-connor', day: '2026-09-22', revision: 7 };
+    pubSub.emit(signal);
+    pubSub.emit(signal);
+    expect(heard).toHaveLength(1);
+    pubSub.emit({ ...signal, revision: 8 });
+    pubSub.emit({ ...signal, day: '2026-09-23' });
+    expect(heard).toHaveLength(3);
+    // Without a revision there is nothing to match: every signal counts.
+    pubSub.emit({ organizationId: 'dev-org', actorId: 'dev-connor' });
+    pubSub.emit({ organizationId: 'dev-org', actorId: 'dev-connor' });
+    expect(heard).toHaveLength(5);
+    // The memory is a minute, not forever.
+    now += 60_001;
+    pubSub.emit(signal);
+    expect(heard).toHaveLength(6);
+    unsubscribe();
+  });
+
   it('shares one pub/sub subscription across every open stream', async () => {
     const pubSub = fakePubSub();
     const changes = new PubSubProjectionChanges(pubSub);

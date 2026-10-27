@@ -194,6 +194,7 @@ import { DocWorkService } from './realtime-fanout/doc-work-service';
 const PipelineService = require('./services/pipeline-service') as any;
 import { PipelineBridge } from './pipeline-bridge/pipeline-bridge';
 import { startEventBusSubscriber } from './pipeline-bridge/event-bus-subscriber';
+import { startProjectionChangedConsumer } from './work-graph/projectionChangedConsumer';
 import { startMqClusterFanout } from './pipeline-bridge/mq-cluster-fanout';
 import { wirePlatformApiPipelineClient } from './pipeline-bridge/platform-api-pipeline-client';
 // FileUploadService: gateway-native file-upload lifecycle (closes the
@@ -223,6 +224,7 @@ import { CapabilityService } from './realtime-fanout/capability-service';
 import {
     PlatformWorkGraphClient,
     PubSubProjectionChanges,
+    WORK_GRAPH_PROJECTION_CHANGED_TOPIC,
     PubSubAccessChanges,
     WorkGraphCursorCodec,
     WorkGraphSubscriptionService,
@@ -2243,8 +2245,35 @@ class DistributedWebSocketServer {
                 if (role === 'subscriber') void workGraph.revalidateAll();
             };
             this.pubSub?.on('client-ready', onPubSubReady);
+            // The durable record of each projection change: drained here and
+            // re-broadcast to every replica, so a lost Redis signal is
+            // redelivered instead of waiting for the safety poll.
+            const queueUrl = (process.env.MESSAGE_QUEUE_URL || '').trim();
+            const pubSub = this.pubSub;
+            const projectionConsumer = queueUrl && pubSub
+                && (process.env.WORK_GRAPH_PROJECTION_CONSUMER || '').trim() !== 'off'
+                ? startProjectionChangedConsumer({
+                    queueServiceUrl: queueUrl,
+                    broadcast: ({ organizationId, actorId, day, revision }) =>
+                        pubSub.publish(WORK_GRAPH_PROJECTION_CHANGED_TOPIC, { organizationId, actorId, day, revision }),
+                    ...((process.env.MQ_SERVICE_AUTH_SECRET || '').trim() ? {
+                        serviceAuth: {
+                            secret: process.env.MQ_SERVICE_AUTH_SECRET!,
+                            serviceId: (process.env.SERVICE_AUTH_SERVICE_ID || '').trim() || 'realtime-examples',
+                        },
+                    } : {}),
+                    logger: {
+                        info: (message) => this.logger.info(message),
+                        warn: (message, fields) => this.logger.warn(message, fields),
+                    },
+                })
+                : null;
+            if (!projectionConsumer) {
+                this.logger.info('[work-graph] projection-changed queue not drained (needs MESSAGE_QUEUE_URL and Redis pub/sub)');
+            }
             const service = Object.assign(workGraph, {
                 shutdown: async () => {
+                    await projectionConsumer?.stop();
                     clearInterval(revalidation);
                     unsubscribeAccess?.();
                     this.pubSub?.off('client-ready', onPubSubReady);

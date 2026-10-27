@@ -82,18 +82,41 @@ export const WORK_GRAPH_PROJECTION_CHANGED_TOPIC = 'work-graph.projection.change
 export class PubSubProjectionChanges implements WorkGraphProjectionChanges {
   private readonly listeners = new Set<(change: WorkGraphProjectionChange) => void>();
   private subscriptionId: string | null = null;
+  /**
+   * Revisions already announced, with when they stop counting. The same
+   * revision arrives twice by design: platform-api's own signal and the
+   * durable consumer's re-broadcast. One poll per revision is enough.
+   */
+  private readonly announced = new Map<string, number>();
 
   constructor(private readonly pubSub: {
     subscribe(topic: string, handler: (topic: string, payload: unknown) => void): string;
     unsubscribe(id: string): void;
-  }) {}
+  }, private readonly now: () => number = Date.now) {}
+
+  private repeated(change: { organizationId: string; actorId: string; day?: unknown; revision?: unknown }): boolean {
+    // A signal without day and revision cannot be matched; it always counts.
+    if (typeof change.day !== 'string' || !Number.isSafeInteger(change.revision)) return false;
+    const key = JSON.stringify([change.organizationId, change.actorId, change.day, change.revision]);
+    const now = this.now();
+    if ((this.announced.get(key) ?? 0) > now) return true;
+    this.announced.delete(key);
+    this.announced.set(key, now + 60_000);
+    // Oldest first: drop what expired, and keep the map bounded regardless.
+    for (const [old, until] of this.announced) {
+      if (until > now && this.announced.size <= 4_096) break;
+      this.announced.delete(old);
+    }
+    return false;
+  }
 
   subscribe(listener: (change: WorkGraphProjectionChange) => void): () => void {
     this.listeners.add(listener);
     if (!this.subscriptionId) {
       this.subscriptionId = this.pubSub.subscribe(WORK_GRAPH_PROJECTION_CHANGED_TOPIC, (_topic, payload) => {
-        const change = payload as Partial<WorkGraphProjectionChange> | null;
+        const change = payload as (Partial<WorkGraphProjectionChange> & { day?: unknown; revision?: unknown }) | null;
         if (typeof change?.organizationId !== 'string' || typeof change.actorId !== 'string') return;
+        if (this.repeated(change as WorkGraphProjectionChange & { day?: unknown; revision?: unknown })) return;
         const parsed = { organizationId: change.organizationId, actorId: change.actorId };
         for (const each of [...this.listeners]) each(parsed);
       });

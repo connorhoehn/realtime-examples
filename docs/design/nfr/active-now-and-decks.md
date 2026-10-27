@@ -74,6 +74,15 @@ this: it is competing-consumer, so only one replica would hear each change, and 
 viewer's stream. The MQ event is still the durable record. Measured save → gateway replay: 1.9–2.4 s, almost
 all of it the MQ hop into the projection (document lifecycle → social outbox → MQ → consumer).
 
+**Update 2026-10-27:** the durable event now has a consumer. Each gateway drains
+`work-graph-projection-changed-v1` (competing with the other replicas) and re-broadcasts every
+change on the same pub/sub topic, acknowledging only once Redis accepted it
+(`src/work-graph/projectionChangedConsumer.ts`; `WORK_GRAPH_PROJECTION_CONSUMER=off` disables it).
+A change whose own signal was lost reaches every replica from the queue, and the queue no longer
+grows unread. `PubSubProjectionChanges` drops a repeated `(org, person, day, revision)` for a
+minute, so the second announcement costs no poll. Proven in the C9 harness: a gateway-published
+signal for every revision, queue and DLQ empty.
+
 **Recommend.** Subscribe the gateway to the projection-changed signal (Redis via
 `RedisPubSubManager`, which the gateway already runs, `RE/src/server.ts:555`) keyed by person/day, and
 replay only when a signal for that scope arrives. Keep a slow safety poll (30 s) for missed signals.

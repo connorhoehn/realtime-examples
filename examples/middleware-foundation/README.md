@@ -272,8 +272,10 @@ and no pending source outbox rows after each boundary:
 - store SIGKILL: `/health` 503 on `dynamodb`, publishes refused rather than
   dropped, rows survive the store restart;
 - a stale completion refused by the conditional commit with rows unchanged;
-- a durable `work-graph.projection.changed.v1` for every revision and the Redis
-  signal at the final revision;
+- a durable `work-graph.projection.changed.v1` for every revision, drained by
+  the gateway's consumer and re-broadcast on Redis (a gateway-published signal
+  per revision; the queue and its DLQ end empty), and the Redis signal at the
+  final revision;
 - an undeclared durable profile refuses to start (exit 2);
 - a WebSocket reader (`work-graph-ws-client.cjs`, its own container): snapshot
   over platform-api's HTTP route, then the gateway stream from its signed

@@ -10,8 +10,9 @@ Runs platform-api's own work-graph path end to end in an owned Compose project:
 Across a broker kill, a consumer kill, redelivery of an already-committed
 event, a store outage and a stale completion it checks the authoritative rows:
 one event marker per business event, contiguous projection revisions, no
-pending source outbox rows, a durable projection-changed event for every
-revision and the realtime signal, and that a WebSocket reader (snapshot, then
+pending source outbox rows, a projection-changed event for every revision
+drained by the gateway's durable consumer and re-broadcast on Redis (its queue
+and DLQ end empty), the realtime signal, and that a WebSocket reader (snapshot, then
 the gateway stream from its cursor) sees every revision as one contiguous
 watermark chain across gateway, broker, consumer and store kills. It also checks that the durable runtime
 profile reports each loss on /health and refuses to start undeclared.
@@ -154,19 +155,11 @@ def run(*, compose, api, up, base, project):
         return {'send': logs.count('/messages"') + logs.count('/messages/batch'),
                 'receive': logs.count('/messages/receive')}
 
-    def drain_projection_events():
-        revisions = []
-        while True:
-            body = api('POST', f'/queues/{PROJECTION_QUEUE}/messages/receive',
-                       {'max_number_of_messages': 10, 'visibility_timeout': 30})
-            messages = body['messages']
-            if not messages:
-                return revisions
-            for message in messages:
-                envelope = json.loads(message['body'])
-                revisions.append(int(envelope['payload']['revision']))
-                from urllib.parse import quote
-                api('DELETE', f'/queues/{PROJECTION_QUEUE}/messages/' + quote(message['receipt_handle'], safe=''))
+    def queue_depth(name):
+        """Live messages in a queue: ready, in flight, delayed (v2's own counts)."""
+        attrs = api('GET', f'/queues/{name}/attributes')['attributes']
+        return {key: int(attrs.get(key, '0')) for key in
+                ('ApproximateNumberOfMessages', 'ApproximateNumberOfMessagesNotVisible', 'ApproximateNumberOfMessagesDelayed')}
 
     try:
         refused = subprocess.run(['docker', 'run', '--rm', '--network', 'none',
@@ -198,7 +191,8 @@ def run(*, compose, api, up, base, project):
                 line = line.strip()
                 if line.startswith('{'):
                     try:
-                        signals.append(json.loads(line)['payload']['revision'])
+                        wire = json.loads(line)
+                        signals.append((wire['metadata']['publisherNodeId'], wire['payload']['revision']))
                     except (ValueError, KeyError):
                         pass
         threading.Thread(target=read_signals, daemon=True).start()
@@ -294,19 +288,27 @@ def run(*, compose, api, up, base, project):
         assert stale['refused'] == 'WorkGraphConcurrencyError' and stale['unchanged'], stale
         checks['staleCompletionRejected'] = True
 
-        # 7. Realtime projection: a durable projection-changed event for every
-        #    revision (redelivery may repeat one, never skip one) and the signal.
+        # 7. Realtime projection: the gateway's durable consumer drained a
+        #    projection-changed event for every revision (redelivery may repeat
+        #    one, never skip one) and re-broadcast each on Redis; nothing waits
+        #    in the queue or was dead-lettered.
         final = wait_count(len(expected))
-        revisions = []
+        everything = set(range(1, final['revision'] + 1))
         deadline = time.time() + 60
         while time.time() < deadline:
-            revisions += drain_projection_events()
-            if set(range(1, final['revision'] + 1)) <= set(revisions):
+            rebroadcast = {revision for node, revision in signals if not node.startswith('platform-api@')}
+            depth = queue_depth(PROJECTION_QUEUE)
+            if everything <= rebroadcast and not any(depth.values()):
                 break
-            time.sleep(2)
-        assert set(revisions) == set(range(1, final['revision'] + 1)), (sorted(revisions), final)
-        checks['projectionEventsCoverEveryRevision'] = {'revisions': final['revision'], 'delivered': len(revisions)}
-        assert signals and max(signals) == final['revision'], (signals, final)
+            time.sleep(1)
+        assert everything <= rebroadcast, ('not re-broadcast', sorted(everything - rebroadcast))
+        assert not any(depth.values()), ('projection queue not drained', depth)
+        dead = queue_depth(PROJECTION_QUEUE + '-dlq')
+        assert not any(dead.values()), ('projection events dead-lettered', dead)
+        checks['projectionEventsConsumedAndRebroadcast'] = {
+            'revisions': final['revision'], 'rebroadcast': len(rebroadcast & everything),
+            'queueDepth': depth, 'deadLettered': dead}
+        assert signals and max(revision for _, revision in signals) == final['revision'], (signals, final)
         checks['realtimeSignalReachedFinalRevision'] = True
         events = wait_reader(final['revision'])
         held, gaps = reader_chain(events)
