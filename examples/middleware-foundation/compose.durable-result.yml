@@ -47,10 +47,15 @@ services:
       # MQ_PROFILE=local-ephemeral MQ_NODE_ENV=development reruns older images.
       NODE_ENV: ${MQ_NODE_ENV:-production}
       MESSAGE_QUEUE_PROFILE: ${MQ_PROFILE:-durable-single}
+      # MQ_REPLICAS=2 runs two brokers behind the one service name (Docker DNS
+      # round-robin) as durable-replicated (message-queue 0.5.3+).
+      MESSAGE_QUEUE_REPLICAS: ${MQ_REPLICAS:-1}
       MESSAGE_QUEUE_STORE: ddb-v2
       MESSAGE_QUEUE_DELIVERY_TABLE: mq-delivery
       AWS_ACCESS_KEY_ID: local
       AWS_SECRET_ACCESS_KEY: local
+    deploy:
+      replicas: ${MQ_REPLICAS:-1}
     depends_on: !override
       mq-table-init:
         condition: service_completed_successfully
@@ -67,6 +72,7 @@ services:
       WORK_GRAPH_CURSOR_SECRET: ${WORK_GRAPH_CURSOR_SECRET:?Set a 32-byte work-graph cursor test secret}
       EVENT_CATALOG_URL: ""
       EVENT_CATALOG_AUTH_TOKEN: ""
+      SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:?Set a work-graph gateway service-auth test secret}
     volumes: !override
       - ./durable-result-probe.cjs:/app/durable-result-probe.cjs:ro
     depends_on: !override
@@ -81,3 +87,27 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+  gateway:
+    # Holds the reader's WebSocket: authorizes and replays through platform-api's
+    # internal work-graph routes on the projection-changed Redis signal.
+    environment:
+      ACTIVE_NOW_WORK_GRAPH_ENABLED: "true"
+      WORK_GRAPH_CURSOR_SECRET: ${WORK_GRAPH_CURSOR_SECRET:?Set a 32-byte work-graph cursor test secret}
+      SERVICE_AUTH_SECRET: ${SERVICE_AUTH_SECRET:?Set a work-graph gateway service-auth test secret}
+      # Boot-time requirement of the gateway's own source publisher; this
+      # matrix's events come from platform-api, so the id is never presented.
+      WORK_GRAPH_GATEWAY_CREDENTIAL_ID: gateway-c9
+      EVENT_CATALOG_URL: ""
+      EVENT_CATALOG_AUTH_TOKEN: ""
+  ws-client:
+    # The browser's stand-in, in its own container so it outlives every kill.
+    profiles: [application]
+    image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE to the tested gateway image}
+    command: [node, work-graph-ws-client.cjs]
+    working_dir: /app
+    volumes:
+      - ./work-graph-ws-client.cjs:/app/work-graph-ws-client.cjs:ro
+    # The image's HEALTHCHECK probes the gateway port, which a reader never opens.
+    healthcheck:
+      disable: true
+    restart: "no"

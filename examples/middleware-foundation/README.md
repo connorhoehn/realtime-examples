@@ -257,6 +257,7 @@ platform-api container:
 source publisher -> transactional outbox -> outbox drainer -> MQ (ddb-v2)
   -> work-graph consumer -> conditional projection commit + its outbox row
   -> projection-changed durable event + Redis signal
+  -> gateway replay -> a reader's WebSocket
 ```
 
 The probe only injects source records and reads authoritative rows. The gate
@@ -273,18 +274,29 @@ and no pending source outbox rows after each boundary:
 - a stale completion refused by the conditional commit with rows unchanged;
 - a durable `work-graph.projection.changed.v1` for every revision and the Redis
   signal at the final revision;
-- an undeclared durable profile refuses to start (exit 2).
+- an undeclared durable profile refuses to start (exit 2);
+- a WebSocket reader (`work-graph-ws-client.cjs`, its own container): snapshot
+  over platform-api's HTTP route, then the gateway stream from its signed
+  cursor. Its watermarks must form one contiguous chain to the final revision
+  across every kill above and a gateway SIGKILL (it reconnects with its last
+  cursor; the replay carries what it missed), and in steady state it must catch
+  up within 10 s of the commit, under the gateway's 30 s safety poll.
+
+`MQ_REPLICAS=2` (message-queue 0.5.3+) runs two brokers behind the one
+service name as `durable-replicated`. Each is SIGKILLed in turn and the
+survivor must finish the accepted events and the reader's revisions while the
+victim is down; every replica must have served receives.
 
 ```bash
 export MQ_IMAGE=message-queue:<tested tag>
 export PLATFORM_API_IMAGE=platform-api:<tested tag>
+export GATEWAY_IMAGE=realtime-examples:<tested tag>   # --target server-runtime
 export REDIS_IMAGE=redis:7-alpine
 export DDB_LOCAL_IMAGE=amazon/dynamodb-local@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
 python3 examples/middleware-foundation/acceptance.py --durable-result
 ```
 
-Build both images from committed sources with BuildKit SSH forwarding
+Build the three images from committed sources with BuildKit SSH forwarding
 (`--ssh default` or `--ssh default=<key>`); the output records each image's
-`org.opencontainers.image.revision`. The gateway's WebSocket delivery of the
-projection, managed-nosql-store as the store, broker replicas and AWS are not
-covered by this mode.
+`org.opencontainers.image.revision`. managed-nosql-store as the store,
+browser rendering and AWS are not covered by this mode.

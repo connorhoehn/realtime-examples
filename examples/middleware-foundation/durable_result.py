@@ -4,17 +4,24 @@ Runs platform-api's own work-graph path end to end in an owned Compose project:
 
   source publisher -> transactional outbox (DynamoDB) -> outbox drainer -> MQ
   (ddb-v2) -> work-graph consumer -> conditional projection commit with its
-  own outbox row -> projection-changed durable event + Redis signal.
+  own outbox row -> projection-changed durable event + Redis signal ->
+  gateway replay -> a reader's WebSocket.
 
 Across a broker kill, a consumer kill, redelivery of an already-committed
 event, a store outage and a stale completion it checks the authoritative rows:
 one event marker per business event, contiguous projection revisions, no
 pending source outbox rows, a durable projection-changed event for every
-revision and the realtime signal. It also checks that the durable runtime
+revision and the realtime signal, and that a WebSocket reader (snapshot, then
+the gateway stream from its cursor) sees every revision as one contiguous
+watermark chain across gateway, broker, consumer and store kills. It also checks that the durable runtime
 profile reports each loss on /health and refuses to start undeclared.
 
-Requires MQ_IMAGE, PLATFORM_API_IMAGE, REDIS_IMAGE and DDB_LOCAL_IMAGE present
+Requires MQ_IMAGE, PLATFORM_API_IMAGE, GATEWAY_IMAGE, REDIS_IMAGE and DDB_LOCAL_IMAGE present
 locally. No host ports, no cloud resources; removes only its own project.
+
+MQ_REPLICAS=2 runs the broker as durable-replicated: two processes behind one
+service name, and each is SIGKILLed in turn while the other must carry the
+outbox, consumer and projection traffic without waiting for the dead one.
 """
 import json
 import secrets
@@ -31,8 +38,12 @@ SIGNAL_CHANNEL = 'work-graph.projection.changed'
 def run(*, compose, api, up, base, project):
     os.environ.setdefault('MNS_IMAGE', os.environ.get('DDB_LOCAL_IMAGE', ''))
     os.environ.setdefault('WORK_GRAPH_CURSOR_SECRET', secrets.token_urlsafe(48))
+    os.environ.setdefault('SERVICE_AUTH_SECRET', secrets.token_urlsafe(48))
+    replicas = int(os.environ.setdefault('MQ_REPLICAS', '1'))
+    if replicas > 1:
+        os.environ.setdefault('MQ_PROFILE', 'durable-replicated')
     images = {}
-    for key in ('MQ_IMAGE', 'PLATFORM_API_IMAGE', 'REDIS_IMAGE', 'DDB_LOCAL_IMAGE'):
+    for key in ('MQ_IMAGE', 'PLATFORM_API_IMAGE', 'GATEWAY_IMAGE', 'REDIS_IMAGE', 'DDB_LOCAL_IMAGE'):
         inspected = json.loads(subprocess.check_output(['docker', 'image', 'inspect', os.environ[key]], text=True))[0]
         images[key] = {'ref': os.environ[key], 'id': inspected['Id'],
                        'revision': (inspected['Config'].get('Labels') or {}).get('org.opencontainers.image.revision')}
@@ -92,6 +103,57 @@ def run(*, compose, api, up, base, project):
         expected.append(result['eventId'])
         return result['event']
 
+    def reader_events():
+        out = compose('logs', '--no-color', '--no-log-prefix', 'ws-client')
+        events = []
+        for line in out.splitlines():
+            line = line.strip()
+            if line.startswith('{'):
+                try:
+                    events.append(json.loads(line))
+                except ValueError:
+                    pass
+        return events
+
+    def reader_chain(events):
+        """The watermark the reader holds after applying its frames in order.
+        A delta must continue exactly where the reader stands; a snapshot
+        (initial or after reset-required) restarts the chain from its watermark."""
+        held, gaps = None, []
+        for event in events:
+            if event['event'] == 'snapshot':
+                held = int(event['watermark'])
+            elif event['event'] == 'delta':
+                if held is None or int(event['previousWatermark']) != held:
+                    gaps.append((held, event['previousWatermark'], event['watermark']))
+                held = int(event['watermark'])
+            elif event['event'] == 'invalidate':
+                raise AssertionError(f'reader invalidated: {event}')
+        return held, gaps
+
+    def wait_reader(watermark, timeout=90):
+        deadline = time.time() + timeout
+        held = None
+        while time.time() < deadline:
+            events = reader_events()
+            held, gaps = reader_chain(events)
+            assert not gaps, ('reader watermark gap', gaps)
+            if held is not None and held >= watermark:
+                return events
+            time.sleep(1)
+        raise AssertionError(f'reader held {held}, expected {watermark}: {json.dumps(reader_events()[-20:])}')
+
+    def broker_containers():
+        ids = compose('ps', '-q', 'message-queue').split()
+        assert len(ids) == replicas, ('running broker replicas', ids)
+        return ids
+
+    def served(container):
+        """Queue sends and receives one broker process answered (pino-http lines)."""
+        logs = subprocess.run(['docker', 'logs', container], capture_output=True, text=True).stdout
+        return {'send': logs.count('/messages"') + logs.count('/messages/batch'),
+                'receive': logs.count('/messages/receive')}
+
     def drain_projection_events():
         revisions = []
         while True:
@@ -116,7 +178,7 @@ def run(*, compose, api, up, base, project):
         assert 'runtime profile requirements failed' in refused.stdout + refused.stderr
         checks['undeclaredDurableProfileRefused'] = True
 
-        up('dynamodb', 'ddb-init', 'mq-table-init', 'redis', 'message-queue', 'platform-api')
+        up('dynamodb', 'ddb-init', 'mq-table-init', 'redis', 'message-queue', 'platform-api', 'gateway')
         ready = wait_health(200)
         assert all(check['ok'] for check in ready['body']['checks'] if check['name'].startswith('feature:')), ready
         checks['durableProfileReady'] = sorted(c['name'] for c in ready['body']['checks'] if c['name'].startswith('feature:'))
@@ -125,6 +187,8 @@ def run(*, compose, api, up, base, project):
                 checks['brokerRuntime'] = json.loads(line.split('|', 1)[1])['runtime']
         assert checks.get('brokerRuntime', {}).get('store') == 'ddb-v2', checks.get('brokerRuntime')
         probe('seed')
+        up('ws-client')
+        wait_reader(0, timeout=60)
 
         subscriber = subprocess.Popen([*base, 'exec', '-T', 'redis', 'redis-cli', '--raw', 'SUBSCRIBE', SIGNAL_CHANNEL],
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
@@ -143,7 +207,11 @@ def run(*, compose, api, up, base, project):
         # 1. Steady state.
         publish('run-a', 'running'); publish('run-a', 'completed'); publish('run-b', 'running')
         wait_count(len(expected))
+        # Under the 30 s safety poll: the projection-changed signal drove it.
+        caught_up = time.time()
+        wait_reader(len(expected), timeout=10)
         checks['steadyState'] = len(expected)
+        checks['readerLagAfterCommitSeconds'] = round(time.time() - caught_up, 1)
 
         # 2. Broker killed: readiness drops on the mandatory catalog; accepted
         #    outbox rows wait in DynamoDB and drain once a new broker serves.
@@ -158,6 +226,25 @@ def run(*, compose, api, up, base, project):
         wait_count(len(expected))
         checks['brokerReplacedNoLossNoDuplicate'] = True
 
+        # 2b. Replicated: one broker at a time is SIGKILLed. The survivor serves
+        #     the same name; accepted events finish while the victim stays down.
+        if replicas > 1:
+            survivals = []
+            for index in range(replicas):
+                containers = broker_containers()
+                victim = containers[index]
+                subprocess.run(['docker', 'kill', '-s', 'SIGKILL', victim], check=True, capture_output=True)
+                publish(f'run-r{index}', 'running'); publish(f'run-r{index}', 'completed')
+                wait_count(len(expected))
+                wait_reader(len(expected))
+                survivals.append({'killed': victim[:12], 'events': len(expected)})
+                up('message-queue')
+                wait_health(200)
+            per_replica = {c[:12]: served(c) for c in broker_containers()}
+            assert all(v['receive'] > 0 for v in per_replica.values()), ('every replica must serve receives', per_replica)
+            checks['replicatedBrokerSurvivedEachLoss'] = {'replicas': replicas, 'survivals': survivals,
+                                                          'served': per_replica}
+
         # 3. Consumer process killed mid-stream and replaced.
         publish('run-c', 'completed'); publish('run-d', 'running'); publish('run-d', 'completed')
         compose('kill', '-s', 'SIGKILL', 'platform-api')
@@ -165,6 +252,17 @@ def run(*, compose, api, up, base, project):
         wait_health(200)
         wait_count(len(expected))
         checks['consumerReplacedNoLossNoDuplicate'] = True
+        wait_reader(len(expected))
+
+        # 3b. Gateway killed: the signals published meanwhile reach nobody. The
+        #     reader reconnects to the replacement with its last cursor and the
+        #     replay from that watermark carries what it missed.
+        compose('kill', '-s', 'SIGKILL', 'gateway')
+        publish('run-h', 'running'); publish('run-h', 'completed')
+        wait_count(len(expected))
+        up('gateway', replace=True)
+        wait_reader(len(expected))
+        checks['gatewayReplacedReaderCaughtUp'] = True
 
         # 4. Redelivery of results that already committed (the lost-ACK case):
         #    the same events arrive again through outbox and broker.
@@ -210,13 +308,23 @@ def run(*, compose, api, up, base, project):
         checks['projectionEventsCoverEveryRevision'] = {'revisions': final['revision'], 'delivered': len(revisions)}
         assert signals and max(signals) == final['revision'], (signals, final)
         checks['realtimeSignalReachedFinalRevision'] = True
+        events = wait_reader(final['revision'])
+        held, gaps = reader_chain(events)
+        assert held == final['revision'] and not gaps, (held, gaps)
+        tally = {}
+        for event in events:
+            tally[event['event']] = tally.get(event['event'], 0) + 1
+        checks['webSocketReaderReachedFinalRevision'] = {
+            'watermark': held, 'contiguous': True, 'frames': tally,
+            'resets': sorted({e.get('reason') for e in events if e['event'] == 'reset-required'} - {None})}
 
-        print(json.dumps({'project': project, 'images': images, 'businessEvents': len(expected),
+        print(json.dumps({'project': project, 'images': images, 'brokerReplicas': replicas,
+                          'businessEvents': len(expected),
                           'final': final, **checks, 'hostPorts': False, 'externalNetwork': False}, indent=2))
         return 0
     except Exception:
         try:
-            print(compose('logs', '--no-color', '--tail', '80', 'message-queue', 'platform-api'), file=sys.stderr)
+            print(compose('logs', '--no-color', '--tail', '80', 'message-queue', 'platform-api', 'gateway', 'ws-client'), file=sys.stderr)
         except Exception as log_error:
             print(f'Could not collect logs for {project}: {log_error}', file=sys.stderr)
         raise
