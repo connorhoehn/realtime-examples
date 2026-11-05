@@ -8,7 +8,7 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following TriggerConfig/LLMConfig/TransformConfig.
 
-import { Button, CodeEditor, FormField, Input, Stack } from '@connorhoehn/ui-components';
+import { Button, CodeEditor, FormField, Input, Stack } from '@connorhoehn/ui-components/shared';
 import type { ConditionNodeData } from '../../../../types/pipeline';
 import {
   isSupportedConditionExpression,

@@ -34,7 +34,7 @@ import {
   type StatusPillState,
   Tabs,
   type TabItem,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 
 import {
   PipelineEditorProvider,

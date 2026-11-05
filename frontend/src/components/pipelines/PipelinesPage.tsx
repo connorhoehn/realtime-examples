@@ -33,7 +33,7 @@ import {
   type PipelinesListEntry,
 } from '@connorhoehn/ui-components/pipelines';
 import { FilterChip, SectionLabel, Modal, Button, Stack, Inline, PresenceAvatars } from '@connorhoehn/ui-components/shared';
-import { useToast, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import { useToast, type DropdownMenuSection } from '@connorhoehn/ui-components/shared';
 import {
   usePipelineCatalog,
   useGatewayOptional,

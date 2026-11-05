@@ -24,7 +24,7 @@
 // index has one, in seconds, and with the actor's name only when it is not
 // the viewer.
 
-import { dayKeyOf, dayLabel } from '@connorhoehn/ui-components';
+import { dayKeyOf, dayLabel } from '@connorhoehn/ui-components/social';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
 import type { PendingApproval } from '../pipelines/hooks/usePendingApprovals';
 import type { CallLogEntry } from '../../hooks/useCallLog';

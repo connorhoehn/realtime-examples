@@ -22,7 +22,13 @@
 import type { SectionRendererProps } from '../types';
 import type { TaskItem } from '../../types/document';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Button, Checkbox, EmptyState, ProgressBar, Inline } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Checkbox,
+  EmptyState,
+  ProgressBar,
+  Inline,
+} from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 

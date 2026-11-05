@@ -60,15 +60,17 @@
 import { useMemo, useState, type RefObject } from 'react';
 import {
   ChatIcon,
-  ConversationList,
   EmptyState,
   PopoverForm,
-  QuoteBlock,
   SearchIcon,
   SearchInput,
-  type ConversationItem,
   type InlinePopoverPlacement,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import {
+  ConversationList,
+  QuoteBlock,
+  type ConversationItem,
+} from '@connorhoehn/ui-components/social';
 
 export interface ForwardMessageDialogProps {
   open: boolean;

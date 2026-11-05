@@ -28,7 +28,6 @@ import { useMemo } from 'react';
 import { useNavigate } from 'react-router';
 import {
   ActivityFeed,
-  AgentTaskCard,
   Button,
   Chip,
   DetailSection,
@@ -38,11 +37,10 @@ import {
   InlinePlaceholder,
   MetaLine,
   Stack,
-  Workbench,
   type AgentTaskStatus,
-  type WorkbenchTab,
   NoAccessState,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { AgentTaskCard, Workbench, type WorkbenchTab } from '@connorhoehn/ui-components';
 import { CommentThreadNode } from '@connorhoehn/ui-components/doc-editor';
 import {
   useDeckReviseStatus,

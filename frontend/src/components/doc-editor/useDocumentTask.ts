@@ -34,7 +34,7 @@
 // own safety net while a loop is running.
 
 import { useMemo } from 'react';
-import type { AgentTaskStatus } from '@connorhoehn/ui-components';
+import type { AgentTaskStatus } from '@connorhoehn/ui-components/shared';
 import {
   useAgentLoopRun,
   useDeckReviseStatus,

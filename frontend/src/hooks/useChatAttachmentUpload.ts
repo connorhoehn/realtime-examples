@@ -23,7 +23,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 import { useFileUpload } from '@connorhoehn/realtime-modules/client';
-import { ComposerSendError } from '@connorhoehn/ui-components';
+import { ComposerSendError } from '@connorhoehn/ui-components/social';
 
 /** What one uploaded file looks like inside `metadata.attachments`. */
 export interface ChatAttachmentDescriptor {

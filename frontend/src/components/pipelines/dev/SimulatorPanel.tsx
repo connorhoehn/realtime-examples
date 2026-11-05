@@ -33,7 +33,7 @@ import {
   type LogLine,
   type SelectOption,
   useToast,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import type { GatewayMessage } from '../../../types/gateway';
 import type { PipelineEventMap } from '../../../types/pipeline';

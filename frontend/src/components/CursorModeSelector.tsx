@@ -12,7 +12,7 @@
 // exact active/inactive toggle-group shape — instead of hand-rolled
 // style={{...}} literals (repo CLAUDE.md frontend rule).
 
-import { SegmentedControl } from '@connorhoehn/ui-components';
+import { SegmentedControl } from '@connorhoehn/ui-components/shared';
 import type { CursorMode } from '../hooks/useCursors';
 
 export type { CursorMode };

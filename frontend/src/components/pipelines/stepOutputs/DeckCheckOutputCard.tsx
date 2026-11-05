@@ -19,7 +19,7 @@
 //                     → "Changed: slide 1 subtitle" (what moved, from the two
 //                     specs); nothing moved at all → "Nothing to count".
 
-import { Card, Chip, Inline, Stack, Text } from '@connorhoehn/ui-components';
+import { Card, Chip, Inline, Stack, Text } from '@connorhoehn/ui-components/shared';
 import type { DeckCheckStepOutput } from '../../../types/pipeline';
 
 export interface DeckCheckOutputCardProps {

@@ -14,7 +14,7 @@
 // because Button doesn't forward a ref.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from '@connorhoehn/ui-components';
+import { Button } from '@connorhoehn/ui-components/shared';
 import { PhoneIcon, TranscribeIcon } from '@connorhoehn/ui-components/shared';
 import { CallPickerPopover } from './CallPickerPopover';
 import { matchToolbarShortcut, shortcutLabels } from './toolbarShortcuts';

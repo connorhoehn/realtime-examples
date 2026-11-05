@@ -33,7 +33,7 @@
 // dressed up as success.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { LabEvent, LabStatus, LabStep } from '@connorhoehn/ui-components';
+import type { LabEvent, LabStatus, LabStep } from '@connorhoehn/ui-components/social';
 import { useRunChannelSignal } from '../work-graph/runChannelSignal';
 
 /** The summary, exactly as `src/routes/agentLoops.ts::viewOf` shapes it. */

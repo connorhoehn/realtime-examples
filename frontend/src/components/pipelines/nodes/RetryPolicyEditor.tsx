@@ -9,7 +9,14 @@
 // 4cf1d0bc). Field vocabulary (RetryPolicy in types/pipeline.ts) and every
 // data-testid/behaviour are unchanged.
 
-import { Checkbox, Chip, FormField, Inline, NumberInput, Stack } from '@connorhoehn/ui-components';
+import {
+  Checkbox,
+  Chip,
+  FormField,
+  Inline,
+  NumberInput,
+  Stack,
+} from '@connorhoehn/ui-components/shared';
 import type { RetryPolicy } from '../../../types/pipeline';
 
 export interface RetryPolicyEditorProps {

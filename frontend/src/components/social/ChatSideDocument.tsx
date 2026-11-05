@@ -12,7 +12,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Button, EmptyState, Inline, LoadingState } from '@connorhoehn/ui-components';
+import { Button, EmptyState, Inline, LoadingState } from '@connorhoehn/ui-components/shared';
 import DocumentEditorPage from '../doc-editor/DocumentEditorPage';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';

@@ -9,8 +9,15 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following TriggerConfig/LLMConfig/AgentConfig.
 
-import { CodeEditor, FormField, Input, RadioGroup, Stack, Textarea } from '@connorhoehn/ui-components';
-import type { RadioOption } from '@connorhoehn/ui-components';
+import {
+  CodeEditor,
+  FormField,
+  Input,
+  RadioGroup,
+  Stack,
+  Textarea,
+} from '@connorhoehn/ui-components/shared';
+import type { RadioOption } from '@connorhoehn/ui-components/shared';
 import type { TransformNodeData, TransformType } from '../../../../types/pipeline';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 

@@ -28,7 +28,7 @@ import {
 } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { forwardingLabel, type ForwardingMode } from '../hooks/useCallForwarding';
-import { useToast } from '@connorhoehn/ui-components';
+import { useToast } from '@connorhoehn/ui-components/shared';
 import { AuthedAudio } from '@connorhoehn/ui-components/video';
 import { markVoicemailListened, voicemailAudioUrl } from '../hooks/useVoicemail';
 import { useHangoutDomain } from '../providers/HangoutDomainProvider';

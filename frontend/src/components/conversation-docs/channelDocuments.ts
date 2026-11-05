@@ -19,8 +19,8 @@
 // Pure on purpose. Everything here is exercised without a socket, a provider or
 // a rendered page, which is what makes the merge rules testable at all.
 
-import { documentRefFromMetadata } from '@connorhoehn/ui-components';
-import type { ChannelDocumentItem } from '@connorhoehn/ui-components';
+import { documentRefFromMetadata } from '@connorhoehn/ui-components/social';
+import type { ChannelDocumentItem } from '@connorhoehn/ui-components/social';
 
 // ---------------------------------------------------------------------------
 // Wire limits — mirrored from the gateway's config/constants.ts, the same way

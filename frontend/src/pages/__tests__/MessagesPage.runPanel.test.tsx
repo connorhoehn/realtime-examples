@@ -75,8 +75,8 @@ vi.mock('../../components/social/useConversationComposer', () => ({ useConversat
 vi.mock('../../components/social/ChatSideDocument', () => ({
   ChatSideDocument: () => <div data-testid="chat-side-document" />,
 }));
-// The page imports ChatPanel from the ROOT barrel, so that is what is stubbed.
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => ({
+// The page imports ChatPanel from the /social subpath, so that is what is stubbed.
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ChatPanel: (p: { onOpenRun?: (runId: string) => void; highlightedMessageId?: string | null }) => {
     h.lastPanelProps = p;

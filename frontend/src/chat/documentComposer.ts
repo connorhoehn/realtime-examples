@@ -6,7 +6,7 @@
 // so the mapping from a run's phase to words and the command list are
 // testable without a socket or a DOM.
 
-import type { AgentTaskStatus } from '@connorhoehn/ui-components';
+import type { AgentTaskStatus } from '@connorhoehn/ui-components/shared';
 import type { ComposedMessage, ComposerCommand } from '@connorhoehn/ui-components/social/rich-composer';
 import { chatCommandsToComposer, type AgentRunPhase, type ChatCommandScopeContext } from '@connorhoehn/ui-components/social';
 import { editorDocumentCommands } from './commands/editorCommands';

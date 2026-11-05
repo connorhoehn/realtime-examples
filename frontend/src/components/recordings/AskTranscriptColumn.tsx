@@ -28,7 +28,7 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Banner, Button, PageSection, useToastOptional } from '@connorhoehn/ui-components';
+import { Banner, Button, PageSection, useToastOptional } from '@connorhoehn/ui-components/shared';
 import { ContextComposer, type RichChatDraft } from '@connorhoehn/ui-components/social/rich-composer';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../../utils/platformApi';

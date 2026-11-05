@@ -43,7 +43,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
-import { Button, ImageLightbox } from '@connorhoehn/ui-components';
+import { Button, ImageLightbox } from '@connorhoehn/ui-components/shared';
 import { EditorShell, FollowModeBar, PresentationView, type PresentationRevision, type PresentationSourceOption } from '@connorhoehn/ui-components/doc-editor';
 import { useEditorShellBinding } from './editorShellBinding';
 import { useGatewayOptional } from '@connorhoehn/realtime-modules/client';

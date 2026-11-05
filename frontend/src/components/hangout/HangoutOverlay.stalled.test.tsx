@@ -59,25 +59,27 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   ReconnectingBanner: ({ show }: { show: boolean }) =>
     (show ? React.createElement('div', { 'data-testid': 'hangout-reconnecting-banner' }) : null),
   MuteWhileTalkingToast: () => null,
-}));
-
-// Banner/Button are NOT stubbed to null here — the banner's own text and its
-// Rejoin affordance are the thing under test.
-vi.mock('@connorhoehn/ui-components', () => ({
   // The REC chip (uic 2.234.0): HangoutOverlay renders it from this module in
   // both chromes. Stubbed to its contract — present iff armed or active — so
   // the pill-gating assertions below keep testing the overlay, not the chip.
   RecordingChip: ({ armed, active, 'data-testid': testId }: { armed: boolean; active: boolean; 'data-testid'?: string }) =>
     (armed || active ? <div data-testid={testId ?? 'recording-chip'} data-active={active ? 'true' : 'false'} /> : null),
-  useToastOptional: () => null,
-  Avatar: () => null,
-  InviteToCallDialog: () => null,
-  InviteCandidateList: () => null,
-  ChatPanel: () => null,
-  QuoteBlock: () => null,
-  FloatingPanel: () => null,
   ReactionOverlay: () => null,
   ReactionPickerButton: () => null,
+}));
+
+// Banner/Button are NOT stubbed to null here — the banner's own text and its
+// Rejoin affordance are the thing under test.
+vi.mock('@connorhoehn/ui-components', () => ({
+  InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useToastOptional: () => null,
+  Avatar: () => null,
+  FloatingPanel: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
   IconButton: () => null,
   Banner: ({
@@ -88,6 +90,12 @@ vi.mock('@connorhoehn/ui-components', () => ({
     children, onClick, 'data-testid': testId,
   }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
     React.createElement('button', { 'data-testid': testId, onClick }, children),
+}));
+
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ChatPanel: () => null,
+  QuoteBlock: () => null,
 }));
 
 vi.mock('../../hooks/useVideoCall', () => ({

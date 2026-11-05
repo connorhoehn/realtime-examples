@@ -12,7 +12,7 @@
 // affordance exists on this data (GatewayError carries no retry handle), so
 // none was added.
 
-import { InlineAlert, Stack } from '@connorhoehn/ui-components';
+import { InlineAlert, Stack } from '@connorhoehn/ui-components/shared';
 import { ERROR_CODE_DESCRIPTIONS } from './errorCodes';
 import type { GatewayError } from '../types/gateway';
 

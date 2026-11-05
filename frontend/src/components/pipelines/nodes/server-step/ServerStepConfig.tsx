@@ -13,7 +13,14 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following TriggerConfig/LLMConfig/AgentConfig/TransformConfig.
 
-import { Checkbox, Chip, FormField, Input, SectionLabel, Stack } from '@connorhoehn/ui-components';
+import {
+  Checkbox,
+  Chip,
+  FormField,
+  Input,
+  SectionLabel,
+  Stack,
+} from '@connorhoehn/ui-components/shared';
 import type { RetryPolicy } from '../../../../types/pipeline';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 import { useStepKinds } from '../../hooks/useStepKinds';

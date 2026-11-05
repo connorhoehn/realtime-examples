@@ -6,7 +6,15 @@
 // count — because forty frames of one moment is a wall, not a library.
 
 import { useMemo, useState } from 'react';
-import { Button, Chip, EmptyState, FilterChip, ImageThumbnail, PageHeader, SearchInput } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  FilterChip,
+  PageHeader,
+  SearchInput,
+} from '@connorhoehn/ui-components/shared';
+import { ImageThumbnail } from '@connorhoehn/ui-components';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useMediaCatalog, type MediaCatalogRow } from '../hooks/useMediaCatalog';
 import { useAuthedMediaSrc } from '../hooks/useAuthedAttachmentSrc';

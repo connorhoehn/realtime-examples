@@ -29,7 +29,7 @@ const h = vi.hoisted(() => ({
 }));
 
 // The thread composite, cut down to the one prop this test is about.
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => {
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,

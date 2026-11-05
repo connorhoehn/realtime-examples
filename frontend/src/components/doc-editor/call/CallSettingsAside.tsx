@@ -18,7 +18,7 @@ import {
   WrappedMediaEffectsPreviewPanel,
   mediaEffectsChangeCount,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { EmptyState } from '@connorhoehn/ui-components';
+import { EmptyState } from '@connorhoehn/ui-components/shared';
 import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { useDocumentCallOptional } from './documentCallContext';
 

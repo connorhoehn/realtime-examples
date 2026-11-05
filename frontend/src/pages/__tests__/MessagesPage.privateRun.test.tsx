@@ -96,8 +96,8 @@ vi.mock('../../components/social/ChatSideDocument', () => ({
 }));
 // The real panel is in the installed library, which predates `localMessages`;
 // this stub renders the same observable surface the library's tests cover.
-// The page imports ChatPanel from the ROOT barrel, so that is what is mocked.
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => ({
+// The page imports ChatPanel from the /social subpath, so that is what is mocked.
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ChatPanel: (p: { messages: unknown[]; localMessages?: StubLocalMessage[]; agentRunStatus?: (runId: string) => unknown; composer?: ReactNode }) => {
     h.lastPanelProps = p;

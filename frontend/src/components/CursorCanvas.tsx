@@ -13,7 +13,7 @@
 // and `--cursor-x`/`--cursor-y` CSS custom properties already defined for
 // CanvasCursorBoard in index.css (see 3a9d533e) — reused as-is here rather
 // than duplicated, since both components share the same bounded-canvas shape.
-import { Avatar, Card } from '@connorhoehn/ui-components';
+import { Avatar, Card } from '@connorhoehn/ui-components/shared';
 import type { RemoteCursor } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 

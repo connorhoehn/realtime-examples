@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import TriggerConfig from '../TriggerConfig';
 import { selectLabels } from '../../../../../test-utils/listboxSelect';
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 import type { TriggerNodeData } from '../../../../../types/pipeline';
 
 function show(data: Partial<TriggerNodeData> & { label?: string }) {

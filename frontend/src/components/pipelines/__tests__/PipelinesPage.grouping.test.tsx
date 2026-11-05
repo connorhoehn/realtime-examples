@@ -61,7 +61,7 @@ vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => {
   };
 });
 
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 import PipelinesPage, { parseStatusParam, parseHealthParam, parseGroupParam, hasFailures } from '../PipelinesPage';
 import { CATALOG_ENTRIES, NOW } from './fixtures/pipelineCatalog';
 

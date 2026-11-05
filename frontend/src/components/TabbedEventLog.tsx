@@ -6,7 +6,7 @@
 // <LogStream> primitives — no inline styles, no hand-rolled scroll/follow.
 
 import { useMemo, useState } from 'react';
-import { LogStream, Tabs, type LogLine, type TabItem } from '@connorhoehn/ui-components';
+import { LogStream, Tabs, type LogLine, type TabItem } from '@connorhoehn/ui-components/shared';
 import type { GatewayMessage } from '../types/gateway';
 
 export interface LogEntry {

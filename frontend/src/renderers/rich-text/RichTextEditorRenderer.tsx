@@ -5,7 +5,7 @@
 
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { InlinePlaceholder } from '@connorhoehn/ui-components';
+import { InlinePlaceholder } from '@connorhoehn/ui-components/shared';
 import { useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 
 export default function RichTextEditorRenderer({

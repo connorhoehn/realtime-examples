@@ -31,7 +31,14 @@ import {
   type WorkPatchBody,
   type WorkStatus,
 } from '@connorhoehn/realtime-modules/client';
-import type { ChipTone, WorkListChip, WorkListGroup, WorkListItem, WorkListPerson, WorkListSignal } from '@connorhoehn/ui-components';
+import type { ChipTone } from '@connorhoehn/ui-components/shared';
+import type {
+  WorkListChip,
+  WorkListGroup,
+  WorkListItem,
+  WorkListPerson,
+  WorkListSignal,
+} from '@connorhoehn/ui-components';
 import type { DocumentInfo } from '../DocumentListPage';
 
 // ---------------------------------------------------------------------------

@@ -6,7 +6,7 @@
 import type { CursorMode, RemoteCursor, TextSelectionData } from '../hooks/useCursors';
 import type { GatewayMessage } from '../types/gateway';
 
-import { ChatPanel } from '@connorhoehn/ui-components';
+import { ChatPanel } from '@connorhoehn/ui-components/social';
 import { Card, PageHeader, SectionLabel } from '@connorhoehn/ui-components/shared';
 import { CursorModeSelector } from './CursorModeSelector';
 import { CursorCanvas } from './CursorCanvas';

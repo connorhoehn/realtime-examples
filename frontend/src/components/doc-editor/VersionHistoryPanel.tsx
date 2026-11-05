@@ -9,7 +9,14 @@
 // bad input before it is committed. Both flows are ui-components dialogs now.
 
 import { useState } from 'react';
-import { Button, Chip, ConfirmDialog, Drawer, EmptyState, Input } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Chip,
+  ConfirmDialog,
+  Drawer,
+  EmptyState,
+  Input,
+} from '@connorhoehn/ui-components/shared';
 import type { VersionEntry, SnapshotSection } from '../../hooks/useVersionHistory';
 import { DiffViewer } from '@connorhoehn/ui-components/doc-editor';
 

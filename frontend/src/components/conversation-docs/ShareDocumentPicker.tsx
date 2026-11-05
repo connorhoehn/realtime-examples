@@ -20,15 +20,15 @@
 // Same move, same reasoning, as the Forward picker it was modelled on.
 
 import { useMemo, useState } from 'react';
+import { ChannelDocumentsPanel } from '@connorhoehn/ui-components/social';
 import {
-  ChannelDocumentsPanel,
   DocumentIcon,
   EmptyState,
   PopoverForm,
   SearchIcon,
   SearchInput,
-} from '@connorhoehn/ui-components';
-import type { ChannelDocumentItem } from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import type { ChannelDocumentItem } from '@connorhoehn/ui-components/social';
 import type { RefObject } from 'react';
 
 export interface ShareDocumentPickerProps {

@@ -85,7 +85,7 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
 
 // SUT and test helpers — imported AFTER mocks so the mocks apply.
 import PipelineEditorPage from '../PipelineEditorPage';
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 import { createPipeline } from '../persistence/pipelineStorage';
 // Since the C3 per-domain-provider refactor (18c47e20), PipelineEditorPage
 // expects the gateway EventStream + PipelineRuns providers above it (the app

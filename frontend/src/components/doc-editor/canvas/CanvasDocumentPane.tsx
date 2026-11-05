@@ -38,7 +38,7 @@ import {
   CommentGhostPopover,
   type CanvasUnsupportedForm,
 } from '@connorhoehn/ui-components/doc-editor';
-import { FileUploadDrop, PresenceAvatars } from '@connorhoehn/ui-components';
+import { FileUploadDrop, PresenceAvatars } from '@connorhoehn/ui-components/shared';
 import { DiagramMacro, ActionItemsMacro, HitlMacro, DecisionMacro, FieldMacro, LinksMacro, AttachmentMacro, DocumentLinkClick, refreshMacroViews, type DiagramMacroContext, type Attachment } from '@connorhoehn/ui-components/diagram';
 import type { HitlMirror } from '../../../hooks/useHitlMirror';
 import type { ActionItemMirror } from '../../../hooks/useActionItemMirror';

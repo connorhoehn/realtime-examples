@@ -32,7 +32,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 import type { Editor } from '@tiptap/react';
 import type * as Y from 'yjs';
-import { Button, IconButton, InlinePopover, Textarea } from '@connorhoehn/ui-components';
+import { Button, IconButton, InlinePopover, Textarea } from '@connorhoehn/ui-components/shared';
 import { useDocumentToolbarSize } from '@connorhoehn/ui-components/doc-editor';
 import {
   createAnchor,

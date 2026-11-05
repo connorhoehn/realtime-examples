@@ -33,7 +33,16 @@
 // chip with the handler's own notice, because a deck step downstream will cite
 // that page as a source.
 
-import { Button, Card, Chip, Inline, Prose, SkeletonCard, Stack, Text } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Card,
+  Chip,
+  Inline,
+  Prose,
+  SkeletonCard,
+  Stack,
+  Text,
+} from '@connorhoehn/ui-components/shared';
 import type { AgendaItem, AgendaStepOutput } from '../../../types/pipeline';
 
 export interface AgendaOutputCardProps {

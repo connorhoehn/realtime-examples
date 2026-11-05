@@ -34,7 +34,7 @@ import { mintRecordingShareLink, recordingIdsFromMessages, recordingPagePath, se
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { ActivePeopleGrid, AddToChatDialog, CreateChannelDialog, CreateTeamDialog, MembersPanel, NewChatDialog, RailSectionHeader, TeamChannelTree } from '@connorhoehn/ui-components/social';
 import { useChatMembers } from '../hooks/useChatMembers';
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import {
   ChatCommandProvider,
   ChatSidePanel,
@@ -81,12 +81,31 @@ import { CHAT_COMPOSER_MODES, chatComposerMode, composerProcessesOf, composerSen
 import { QuickOpenPalette, type QuickOpenCommand } from '../components/social/QuickOpenPalette';
 import { copyText, COPY_FAILED_MESSAGE } from '../utils/clipboard';
 import {
-  ActivityIcon, AtIcon, Avatar, ChatLabPill, ChatLabShell, ChatPanel, ConversationRail, EmptyState, IconButton, PlusIcon, SearchInput, type ConversationItem,
-} from '@connorhoehn/ui-components';
+  ActivityIcon,
+  AtIcon,
+  Avatar,
+  EmptyState,
+  IconButton,
+  PlusIcon,
+  SearchInput,
+} from '@connorhoehn/ui-components/shared';
 import {
-  Banner, Button, ConfirmDialog, HangoutPreJoinShell, ImageLightbox, Input, Modal,
-  ViewportFillRegion,
-} from '@connorhoehn/ui-components';
+  ChatLabPill,
+  ChatLabShell,
+  ChatPanel,
+  ConversationRail,
+  type ConversationItem,
+} from '@connorhoehn/ui-components/social';
+import {
+  Banner,
+  Button,
+  ConfirmDialog,
+  ImageLightbox,
+  Input,
+  Modal,
+} from '@connorhoehn/ui-components/shared';
+import { HangoutPreJoinShell } from '@connorhoehn/ui-components/video';
+import { ViewportFillRegion } from '@connorhoehn/ui-components';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
@@ -96,7 +115,7 @@ import {
   type ChannelFileItem,
   type ChannelMentionItem,
   type ConversationFeature,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/social';
 import {
   WrappedConversationSurface,
   WrappedStreamStage,

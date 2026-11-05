@@ -33,7 +33,7 @@ import {
   Select,
   Stack,
   Textarea,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { ActionNodeData, ActionType } from '../../../../types/pipeline';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 

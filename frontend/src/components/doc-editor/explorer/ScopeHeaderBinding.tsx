@@ -12,7 +12,12 @@
 
 import { useMemo } from 'react';
 import { useDocumentWork, WORK_STATUS_LABEL, type WorkStatus } from '@connorhoehn/realtime-modules/client';
-import { ScopeHeader, type BreadcrumbItem, type DropdownMenuSection, type StatusPillTone } from '@connorhoehn/ui-components';
+import { ScopeHeader } from '@connorhoehn/ui-components';
+import {
+  type BreadcrumbItem,
+  type DropdownMenuSection,
+  type StatusPillTone,
+} from '@connorhoehn/ui-components/shared';
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import type { DocumentInfo } from '../DocumentListPage';
 import type { WorkColumnState } from './WorkListColumn';

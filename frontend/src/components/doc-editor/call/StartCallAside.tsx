@@ -6,7 +6,7 @@
 // pre-check (`useMediaDevices`) and `useDocumentCall().start`.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { PickerDialog, useToastOptional } from '@connorhoehn/ui-components';
+import { PickerDialog, useToastOptional } from '@connorhoehn/ui-components/shared';
 import { StartCallDrawer } from '@connorhoehn/ui-components/video';
 import type { Participant } from '../../../types/document';
 import { useDocumentCallOptional } from './documentCallContext';

@@ -15,7 +15,7 @@
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import type { ConversationItem } from '@connorhoehn/ui-components';
+import type { ConversationItem } from '@connorhoehn/ui-components/social';
 import { ForwardMessageDialog } from '../../components/social/ForwardMessageDialog';
 import {
   composeForwardBody,

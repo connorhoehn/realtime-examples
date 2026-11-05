@@ -14,13 +14,12 @@ import { useCallback, useMemo } from 'react';
 import type {
   ChecklistItem,
   CommentListItem,
-  FileKind,
   LinkableDocument,
   LinkedItem,
-  StatusPillTone,
   WorkMetaOption,
   WorkPerson,
 } from '@connorhoehn/ui-components';
+import type { FileKind, StatusPillTone } from '@connorhoehn/ui-components/shared';
 import {
   newWorkItemId,
   orderedCriteria,

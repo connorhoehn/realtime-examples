@@ -1,7 +1,7 @@
 import { useCallback, useEffect } from 'react';
 import type { Node } from '@xyflow/react';
 import type { PipelineDefinition } from '../../../types/pipeline';
-import { IconButton, Toolbar } from '@connorhoehn/ui-components';
+import { IconButton, Toolbar } from '@connorhoehn/ui-components/shared';
 import { autoArrange } from './autoArrange';
 import { measuredSizes } from './layout/useAutoLayout';
 import { widthBudget } from './layout/widthBudget';

@@ -15,7 +15,7 @@
 // ui-components.css (this app has no Tailwind build of its own).
 
 import { useEffect } from 'react';
-import { IconButton } from '@connorhoehn/ui-components';
+import { IconButton } from '@connorhoehn/ui-components/shared';
 
 export interface CallEndedNoticeInfo {
   /** Display name of whoever left, when we know it. */

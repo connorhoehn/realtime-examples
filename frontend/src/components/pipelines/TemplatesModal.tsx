@@ -22,7 +22,16 @@
 // See PIPELINES_PLAN.md §18.3.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Card, Chip, EmptyState, Inline, Input, Modal, Stack } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Inline,
+  Input,
+  Modal,
+  Stack,
+} from '@connorhoehn/ui-components/shared';
 import { savePipeline } from './persistence/pipelineStorage';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { pipelineTemplates, type PipelineTemplate } from './templates';

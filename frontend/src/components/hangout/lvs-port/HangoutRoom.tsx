@@ -30,7 +30,7 @@ import {
   type PreJoinRosterEntry,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsTray } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Avatar, Banner, useToast } from '@connorhoehn/ui-components';
+import { Avatar, Banner, useToast } from '@connorhoehn/ui-components/shared';
 import {
   LVSHangoutSessionProvider,
   useLVSHangoutShared,

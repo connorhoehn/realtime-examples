@@ -15,7 +15,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('react-router', () => ({ useLocation: () => ({ pathname: '/documents/doc-1' }) }));
-vi.mock('@connorhoehn/ui-components', () => ({ useToast: () => ({ toast: h.toast }) }));
+vi.mock('@connorhoehn/ui-components/shared', () => ({ useToast: () => ({ toast: h.toast }) }));
 vi.mock('../../contexts/WebSocketContext', () => ({
   useWebSocketContext: () => ({ sendMessage: vi.fn(), onMessage: () => () => {}, connectionState: 'connected' }),
 }));

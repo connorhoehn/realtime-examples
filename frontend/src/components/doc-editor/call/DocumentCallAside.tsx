@@ -7,7 +7,8 @@
 // stays open across document navigation while the call lasts.
 
 import { useMemo, useState } from 'react';
-import { InviteToCallDialog, PickerDialog, useToastOptional } from '@connorhoehn/ui-components';
+import { InviteToCallDialog } from '@connorhoehn/ui-components';
+import { PickerDialog, useToastOptional } from '@connorhoehn/ui-components/shared';
 import { DocumentCallPanel } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';

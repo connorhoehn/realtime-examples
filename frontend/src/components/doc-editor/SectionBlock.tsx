@@ -31,7 +31,14 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Card, Chip, IconButton, Inline, Input, PresenceAvatars } from '@connorhoehn/ui-components';
+import {
+  Card,
+  Chip,
+  IconButton,
+  Inline,
+  Input,
+  PresenceAvatars,
+} from '@connorhoehn/ui-components/shared';
 import type { Section, TaskItem, Participant } from '../../types/document';
 import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
 import { getFieldType, getRenderer } from '../../renderers';

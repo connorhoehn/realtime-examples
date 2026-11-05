@@ -10,10 +10,19 @@
 // keeps a slow members response from repainting the next room, and leaving
 // the open room closes it.
 
-import { useRooms as useLibraryRooms, type UseRoomsOptions as LibraryUseRoomsOptions, type UseRoomsReturn } from '@connorhoehn/ui-components';
+import {
+  useRooms as useLibraryRooms,
+  type UseRoomsOptions as LibraryUseRoomsOptions,
+  type UseRoomsReturn,
+} from '@connorhoehn/ui-components/hooks';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 
-export type { RoomItem, RoomMemberItem, UseRoomsReturn, RoomsOnMessageFn as OnMessageFn } from '@connorhoehn/ui-components';
+export type {
+  RoomItem,
+  RoomMemberItem,
+  UseRoomsReturn,
+  RoomsOnMessageFn as OnMessageFn,
+} from '@connorhoehn/ui-components/hooks';
 
 export type UseRoomsOptions = Omit<LibraryUseRoomsOptions, 'baseUrl'>;
 

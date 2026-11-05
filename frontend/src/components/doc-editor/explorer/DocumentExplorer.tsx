@@ -90,30 +90,32 @@ import { useFullBleedRoute } from '../../AppLayout';
 import { DocumentAsideContext, type DocumentAsideApi, type DocumentAsidePanel } from './documentAside';
 import {
   ActivityFeed,
-  MoreHorizontalIcon,
   Stack,
   DropdownMenu,
-  formatCompactAge,
   Banner,
-  ExplorerLayout,
   IconButton,
   PlusIcon,
   PresenceAvatars,
   ConfirmDialog,
-  ContextColumn,
   FileKindMark,
   Input,
-  type ContextColumnState,
-  type ContextColumnPanel,
   RailSection,
   StackedRail,
-  ViewportFillRegion,
   useToastOptional,
   type DropdownMenuSection,
   type StackedRailDataAttributes,
   type StackedRailDragProps,
   type StackedRailGroup,
   type StackedRailRow,
+} from '@connorhoehn/ui-components/shared';
+import { MoreHorizontalIcon } from '@connorhoehn/ui-components/video';
+import {
+  formatCompactAge,
+  ExplorerLayout,
+  ContextColumn,
+  type ContextColumnState,
+  type ContextColumnPanel,
+  ViewportFillRegion,
 } from '@connorhoehn/ui-components';
 import { usePresenceContextOptional } from '../../../contexts/PresenceContext';
 import { useOptionalIdentity } from '../../../contexts/IdentityContext';

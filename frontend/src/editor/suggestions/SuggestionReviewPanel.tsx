@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import type { Editor } from '@tiptap/core';
-import { Switch } from '@connorhoehn/ui-components';
+import { Switch } from '@connorhoehn/ui-components/shared';
 import { SuggestionCard, SuggestionReviewList } from '@connorhoehn/ui-components/doc-editor';
 
 import { listSuggestions, type SuggestionSummary } from './listSuggestions';

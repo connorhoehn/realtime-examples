@@ -44,7 +44,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 // works only while the two spellings agree to the byte. They were two literals
 // in two repos, which is a drift hazard with a silent symptom: reword either
 // one and the de-duplication just stops, with nothing failing anywhere.
-import { forwardAttributionLine, type ForwardedFrom } from '@connorhoehn/ui-components';
+import { forwardAttributionLine, type ForwardedFrom } from '@connorhoehn/ui-components/social';
 import type { ConnectionState, GatewayMessage } from '../types/gateway';
 
 /** Mirrored from the gateway's config/constants.ts. Over it is a rejection. */

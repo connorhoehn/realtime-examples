@@ -1,6 +1,14 @@
 // frontend/src/components/LoginForm.tsx
 import { useState, type FormEvent } from 'react';
-import { Card, CardHeader, Stack, FormField, Input, Button, InlineAlert } from '@connorhoehn/ui-components';
+import {
+  Card,
+  CardHeader,
+  Stack,
+  FormField,
+  Input,
+  Button,
+  InlineAlert,
+} from '@connorhoehn/ui-components/shared';
 
 export interface LoginFormProps {
   status: 'loading' | 'unauthenticated' | 'authenticated';

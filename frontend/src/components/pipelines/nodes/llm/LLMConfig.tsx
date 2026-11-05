@@ -19,7 +19,7 @@ import {
   Slider,
   Stack,
   Textarea,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { LLMNodeData, LLMProvider } from '../../../../types/pipeline';
 import RetryPolicyEditor from '../RetryPolicyEditor';
 

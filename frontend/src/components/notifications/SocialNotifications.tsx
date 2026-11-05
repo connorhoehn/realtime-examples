@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { scrollToDocumentTarget } from '../doc-editor/canvas/scrollToDocumentTarget';
 import { useNavigate } from 'react-router';
-import { useToast } from '@connorhoehn/ui-components';
+import { useToast } from '@connorhoehn/ui-components/shared';
 import { useWebSocketContext } from '../../contexts/WebSocketContext';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import { useRooms } from '../../hooks/useRooms';

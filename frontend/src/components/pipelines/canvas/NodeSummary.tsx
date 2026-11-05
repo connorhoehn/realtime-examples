@@ -23,7 +23,7 @@
 // instead is the one fact nothing else could tell them: whether this server can
 // run the kind at all, which is what the step-kinds catalog answers.
 
-import { Card, Chip, Inline, Prose } from '@connorhoehn/ui-components';
+import { Card, Chip, Inline, Prose } from '@connorhoehn/ui-components/shared';
 
 import { useStepKinds } from '../hooks/useStepKinds';
 import type { KindStatus } from '../hooks/useStepKinds';

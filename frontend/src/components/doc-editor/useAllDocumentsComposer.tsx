@@ -30,7 +30,15 @@
 // deck pool and cites every source on its Sources slide.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Banner, PromptContextPicker, usePromptContext, readPromptContextDrag, PROMPT_CONTEXT_DRAG_TYPE, PROMPT_CONTEXT_LIMIT, type PromptContextItem } from '@connorhoehn/ui-components';
+import { Banner } from '@connorhoehn/ui-components/shared';
+import { PromptContextPicker } from '@connorhoehn/ui-components/social';
+import {
+  usePromptContext,
+  readPromptContextDrag,
+  PROMPT_CONTEXT_DRAG_TYPE,
+  PROMPT_CONTEXT_LIMIT,
+  type PromptContextItem,
+} from '@connorhoehn/ui-components/hooks';
 import {
   ContextComposer,
   type ComposedMessage,

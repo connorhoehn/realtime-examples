@@ -11,13 +11,12 @@
 // platform enforces (document:edit — owner or editor).
 
 import { useMemo } from 'react';
+import { Banner, Stack } from '@connorhoehn/ui-components/shared';
 import {
-  Banner,
   ChecklistSection,
   CommentList,
   LinkedItemsSection,
   OutcomeSection,
-  Stack,
   WorkItemMetaBar,
   type WorkPerson,
 } from '@connorhoehn/ui-components';

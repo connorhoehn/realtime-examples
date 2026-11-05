@@ -9,7 +9,15 @@
 
 import { useContext, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, FormField, Input, Select, Stack, Inline, useToast } from '@connorhoehn/ui-components';
+import {
+  Button,
+  FormField,
+  Input,
+  Select,
+  Stack,
+  Inline,
+  useToast,
+} from '@connorhoehn/ui-components/shared';
 import type { TriggerNodeData, TriggerType } from '../../../../types/pipeline';
 import { parseCron, nextFires } from '../../cron/cronUtils';
 import { PipelineEditorContext } from '../../context/PipelineEditorContext';

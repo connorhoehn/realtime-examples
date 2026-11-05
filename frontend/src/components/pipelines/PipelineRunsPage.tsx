@@ -30,7 +30,7 @@ import {
   SectionLabel,
   SkeletonCard,
   Stack,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { loadPipeline } from './persistence/pipelineStorageRemote';
 import { loadPipeline as loadPipelineLocal } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';

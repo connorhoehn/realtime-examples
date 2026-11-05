@@ -15,7 +15,7 @@ import {
   Inline,
   Stack,
   type ChipTone,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { ErrorCategory, PipelineRunError } from '../../../types/pipeline';
 
 // ---------------------------------------------------------------------------

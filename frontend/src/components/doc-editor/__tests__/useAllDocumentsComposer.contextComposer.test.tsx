@@ -3,7 +3,7 @@
 // focus with the "+" picker and `Workflow ⌄`, whose pick writes the command.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { promptContextStore, resetPromptContextStores } from '@connorhoehn/ui-components';
+import { promptContextStore, resetPromptContextStores } from '@connorhoehn/ui-components/hooks';
 import { AllDocumentsComposer } from '../useAllDocumentsComposer';
 
 vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({

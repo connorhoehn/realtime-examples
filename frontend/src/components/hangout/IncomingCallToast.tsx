@@ -7,7 +7,7 @@
 // the caller initiated (broadcast OR direct DM).
 
 import { useCallback, useEffect, useRef } from 'react';
-import { Button } from '@connorhoehn/ui-components';
+import { Button } from '@connorhoehn/ui-components/shared';
 import { CallStartedBanner } from '@connorhoehn/ui-components/video';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import type { GatewayMessage } from '../../types/gateway';

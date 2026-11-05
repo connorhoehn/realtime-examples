@@ -27,7 +27,7 @@ import {
   Slider,
   Switch,
   Textarea,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import {
   addMember as apiAddMember,
   archiveRoom as apiArchiveRoom,

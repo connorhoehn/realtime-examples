@@ -6,7 +6,7 @@ import {
   InlineMenu,
   SearchInput,
   SegmentedControl,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { DateRangeKey, StatusKey, TriggerKindKey } from './runsUtils';
 import { STATUS_KEYS, TRIGGER_KIND_KEYS, DATE_RANGE_KEYS } from './runsUtils';
 

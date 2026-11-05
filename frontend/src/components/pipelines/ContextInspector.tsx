@@ -26,7 +26,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
-import { Button, Chip, CODE_TONE_SOFT, IconButton, Input, Select, Tabs, Textarea, type TabItem } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Chip,
+  CODE_TONE_SOFT,
+  IconButton,
+  Input,
+  Select,
+  Tabs,
+  Textarea,
+  type TabItem,
+} from '@connorhoehn/ui-components/shared';
 import type { PipelineRun, StepAttempt, StepExecution } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';

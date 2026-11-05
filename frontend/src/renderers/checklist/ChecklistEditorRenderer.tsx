@@ -12,7 +12,7 @@
 // No data-testid attributes to preserve (none existed before).
 
 import { useRef, useEffect } from 'react';
-import { Button, Checkbox, Input } from '@connorhoehn/ui-components';
+import { Button, Checkbox, Input } from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';

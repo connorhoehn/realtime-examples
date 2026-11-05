@@ -39,23 +39,25 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useNavigate } from 'react-router';
 import {
   AgentTaskCard,
+  RunDraftPanel,
+  type AccessNoticeProps,
+  type ContextColumnPanel,
+  type RunDraftStatus,
+  type RunEstimate as PanelEstimate,
+  type RunDraftSourceItem,
+} from '@connorhoehn/ui-components';
+import {
   Banner,
   Button,
   Chip,
   FileKindMark,
   FormField,
   Inline,
-  RunDraftPanel,
   Stack,
   Textarea,
-  type AccessNoticeProps,
   type AgentTaskStatus,
-  type ContextColumnPanel,
-  type RunDraftStatus,
-  type RunEstimate as PanelEstimate,
-  type RunDraftSourceItem,
   type SelectOption,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { KIND_MARK } from '@connorhoehn/ui-components/pipelines';
 import {
   useRunDraft,

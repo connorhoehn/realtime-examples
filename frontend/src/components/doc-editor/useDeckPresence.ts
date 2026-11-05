@@ -26,7 +26,7 @@
 
 import { useEffect, useMemo } from 'react';
 import { usePresence, useGateway, type PresenceEntry } from '@connorhoehn/realtime-modules/client';
-import type { PresenceUser } from '@connorhoehn/ui-components';
+import type { PresenceUser } from '@connorhoehn/ui-components/shared';
 
 export interface DeckPresenceViewer extends PresenceUser {
   /** The slide this person has selected, when they said. */

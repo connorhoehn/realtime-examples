@@ -23,7 +23,7 @@
 // input to break.
 
 import { useEffect, useState, type ClipboardEvent, type SyntheticEvent } from 'react';
-import { Button, Chip, FileUploadDrop, Input } from '@connorhoehn/ui-components';
+import { Button, Chip, FileUploadDrop, Input } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 import {
   ALLOWED_MIME,

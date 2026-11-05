@@ -1,6 +1,14 @@
 // frontend/src/components/SignupForm.tsx
 import { useState, type FormEvent } from 'react';
-import { Card, CardHeader, Stack, FormField, Input, Button, InlineAlert } from '@connorhoehn/ui-components';
+import {
+  Card,
+  CardHeader,
+  Stack,
+  FormField,
+  Input,
+  Button,
+  InlineAlert,
+} from '@connorhoehn/ui-components/shared';
 
 export interface SignupFormProps {
   status: 'loading' | 'unauthenticated' | 'authenticated';

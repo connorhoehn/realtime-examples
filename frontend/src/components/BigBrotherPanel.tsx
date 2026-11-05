@@ -23,7 +23,7 @@ import {
   TableTh,
   TableHead,
   type LogLine,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { RoomItem } from '../hooks/useRooms';
 import type { ActivityEvent } from '../hooks/useActivityBus';
 import { usePresenceContext } from '../contexts/PresenceContext';

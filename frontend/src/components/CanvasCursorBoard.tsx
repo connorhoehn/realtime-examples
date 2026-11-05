@@ -19,7 +19,8 @@
 // exactly — the library's own precompiled `.cursor-canvas-grid` is NOT
 // theme-aware (fixed rgba(0,0,0,.05)) and would regress the dark-mode grid.
 import { useRef, useState, useCallback, useEffect } from 'react';
-import { Avatar, Card, Chip, ColorInput, FilterChip, Slider } from '@connorhoehn/ui-components';
+import { Avatar, Card, Chip, FilterChip, Slider } from '@connorhoehn/ui-components/shared';
+import { ColorInput } from '@connorhoehn/ui-components';
 import type { RemoteCursor, CanvasTool } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 

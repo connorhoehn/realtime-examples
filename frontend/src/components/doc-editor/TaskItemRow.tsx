@@ -26,7 +26,20 @@ import type { TaskItem } from '../../types/document';
 import { DEV_USERS, findUserByName, toAuthSubject } from '../../data/userDirectory';
 import type { DirectoryUser } from '../../data/userDirectory';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Avatar, Button, Checkbox, Chip, IconButton, Input, Inline, Select, StatusDot, TrashIcon, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  Chip,
+  IconButton,
+  Input,
+  Inline,
+  Select,
+  StatusDot,
+  TrashIcon,
+  toneVar,
+  type ChipTone,
+} from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 

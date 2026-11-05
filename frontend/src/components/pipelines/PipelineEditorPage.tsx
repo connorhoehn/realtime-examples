@@ -51,7 +51,7 @@ import {
   TagEditor,
   Textarea,
   useToast,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 
 import {
   EXECUTABLE_NODE_TYPES,

@@ -53,7 +53,7 @@ import {
   Select,
   Stack,
   Textarea,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { AgentNodeData } from '../../../../types/pipeline';
 import {
   AGENT_DEFAULT_MAX_TURNS,

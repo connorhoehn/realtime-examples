@@ -61,7 +61,19 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';
-import { Banner, ChannelHeader, ChatPanel, Chip, CloseIcon, Drawer, EmptyState, IconButton, PopOutIcon, PresenceAvatars, useToastOptional } from '@connorhoehn/ui-components';
+import {
+  Banner,
+  ChannelHeader,
+  Chip,
+  CloseIcon,
+  Drawer,
+  EmptyState,
+  IconButton,
+  PopOutIcon,
+  PresenceAvatars,
+  useToastOptional,
+} from '@connorhoehn/ui-components/shared';
+import { ChatPanel } from '@connorhoehn/ui-components/social';
 import { ConversationStart, type ConversationStartProps } from '@connorhoehn/ui-components/social';
 import {
   ChatCommandProvider,
@@ -94,7 +106,7 @@ import { useConversations } from '../../hooks/useConversations';
 import { isDmChatChannel } from '../../lib/dmChannel';
 import { useForwardMessage, type ForwardableMessage } from '../../hooks/useForwardMessage';
 import { ForwardMessageDialog } from '../social/ForwardMessageDialog';
-import type { ConversationItem } from '@connorhoehn/ui-components';
+import type { ConversationItem } from '@connorhoehn/ui-components/social';
 import { useChatReadReceipts, useGatewayOptional, usePins, useReactions, type UsePinsResult } from '@connorhoehn/realtime-modules/client';
 import { useJumpToMessage } from '../../hooks/useJumpToMessage';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';

@@ -17,7 +17,13 @@
 // too narrow to read as a graph.
 
 import { useMemo } from 'react';
-import { Button, Chip, EmptyState, SectionLabel, type ChipTone } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  SectionLabel,
+  type ChipTone,
+} from '@connorhoehn/ui-components/shared';
 
 import type {
   PipelineDefinition,

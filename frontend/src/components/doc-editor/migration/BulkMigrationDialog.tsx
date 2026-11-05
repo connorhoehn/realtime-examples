@@ -42,7 +42,7 @@ import {
   Chip,
   Modal,
   type ChipTone,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import DocumentMigrationWorker from './DocumentMigrationWorker';
 import { useCanvasSchemaProbe } from './useCanvasSchemaProbe';
 import type { DocumentMigrationResult, DocumentScanResult, MigrationOutcome } from './types';

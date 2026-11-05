@@ -6,7 +6,7 @@
 // classes, following ErrorPanel: the same InlineAlert tone="error" — the
 // danger-bg/border/fg tokens the hand-rolled box used to paint manually.
 
-import { InlineAlert } from '@connorhoehn/ui-components';
+import { InlineAlert } from '@connorhoehn/ui-components/shared';
 import type { GatewayError } from '../types/gateway';
 import { ERROR_CODE_DESCRIPTIONS } from './errorCodes';
 

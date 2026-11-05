@@ -6,7 +6,11 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ContextComposerProps } from '@connorhoehn/ui-components/social/rich-composer';
-import { promptContextStore, resetPromptContextStores, PROMPT_CONTEXT_DRAG_TYPE } from '@connorhoehn/ui-components';
+import {
+  promptContextStore,
+  resetPromptContextStores,
+  PROMPT_CONTEXT_DRAG_TYPE,
+} from '@connorhoehn/ui-components/hooks';
 import { AllDocumentsComposer } from '../useAllDocumentsComposer';
 import { DocumentAsideContext, type DocumentAsideApi } from '../explorer/documentAside';
 

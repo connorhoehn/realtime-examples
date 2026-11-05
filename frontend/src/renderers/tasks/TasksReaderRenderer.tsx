@@ -25,7 +25,16 @@ import { useState } from 'react';
 import type { TaskItem } from '../../types/document';
 import type { SectionRendererProps } from '../types';
 import { formatDayShort, isBeforeToday } from '../../lib/dateOnly';
-import { Avatar, Button, Checkbox, Chip, Select, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import {
+  Avatar,
+  Button,
+  Checkbox,
+  Chip,
+  Select,
+  StatusDot,
+  toneVar,
+  type ChipTone,
+} from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 

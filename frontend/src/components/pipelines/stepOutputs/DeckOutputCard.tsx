@@ -30,7 +30,15 @@
 // since an unreadable preview says nothing about the file.
 
 import { useCallback, useMemo, useState } from 'react';
-import { Button, Card, Chip, Inline, SkeletonCard, Stack, Text } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Card,
+  Chip,
+  Inline,
+  SkeletonCard,
+  Stack,
+  Text,
+} from '@connorhoehn/ui-components/shared';
 import { PresentationView, type PresentationRevision } from '@connorhoehn/ui-components/doc-editor';
 import type { DeckStepOutput } from '../../../types/pipeline';
 import type { PresentationRevisionView } from '../../doc-editor/presentationDocument';

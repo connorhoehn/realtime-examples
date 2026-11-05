@@ -19,11 +19,7 @@
 // three paint from design tokens, so they read correctly in both themes;
 // nothing here picks a colour.
 
-import {
-  EmptyState,
-  ErrorState,
-  LoadingState,
-} from '@connorhoehn/ui-components';
+import { EmptyState, ErrorState, LoadingState } from '@connorhoehn/ui-components/shared';
 
 /** LVS's compose-job vocabulary, as served by platform-api. */
 export type ComposeStatus =

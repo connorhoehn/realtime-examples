@@ -7,7 +7,13 @@
 // one opens the column to the workbench on that part.
 
 import type { ReactNode } from 'react';
-import { ActivityIcon, BranchIcon, CommentIcon, type ContextColumnEntry, type FileKind } from '@connorhoehn/ui-components';
+import {
+  ActivityIcon,
+  BranchIcon,
+  CommentIcon,
+  type FileKind,
+} from '@connorhoehn/ui-components/shared';
+import { type ContextColumnEntry } from '@connorhoehn/ui-components';
 import { PhoneIcon } from '@connorhoehn/ui-components/shared';
 import type { RunDraftPhase } from '@connorhoehn/realtime-modules/client/documents';
 import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';

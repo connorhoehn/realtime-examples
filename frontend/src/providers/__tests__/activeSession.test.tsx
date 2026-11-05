@@ -52,7 +52,7 @@ vi.mock('../../contexts/IdentityContext', () => ({
   useIdentityContext: () => ({ userId: 'me', idToken: null, displayName: 'Me' }),
 }));
 
-vi.mock('@connorhoehn/ui-components', () => ({ useToast: () => ({ toast: () => { /* */ } }) }));
+vi.mock('@connorhoehn/ui-components/shared', () => ({ useToast: () => ({ toast: () => { /* */ } }) }));
 
 vi.mock('../../hooks/useRoomsSubscription', () => ({
   useRoomsSubscription: () => ({

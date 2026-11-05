@@ -32,7 +32,8 @@
 // service was flapping — tells the reader something that is not true.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Button, ImageThumbnail, InlinePlaceholder, SkeletonCard, Text } from '@connorhoehn/ui-components';
+import { Button, InlinePlaceholder, SkeletonCard, Text } from '@connorhoehn/ui-components/shared';
+import { ImageThumbnail } from '@connorhoehn/ui-components';
 import { WorkGraphApiError, type WorkGraphApiClient } from './api';
 
 export interface PreviewScope {

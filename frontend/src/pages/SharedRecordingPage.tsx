@@ -35,7 +35,7 @@
 // here would turn a "watch this one video" link into a directory listing.
 
 import { useEffect, useState } from 'react';
-import { Banner, Button } from '@connorhoehn/ui-components';
+import { Banner, Button } from '@connorhoehn/ui-components/shared';
 import { RecordingPlayer } from '@connorhoehn/ui-components/video';
 import { RecordingMediaNotice } from '../components/recordings/RecordingMediaNotice';
 import {

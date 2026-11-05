@@ -11,7 +11,7 @@
 // Pure, so the list and the parse can be tested without a socket.
 
 import { createElement } from 'react';
-import { BranchIcon } from '@connorhoehn/ui-components';
+import { BranchIcon } from '@connorhoehn/ui-components/shared';
 import type { ComposerArgumentItem, ComposerCommand } from '@connorhoehn/ui-components/social/rich-composer';
 import type { PipelineDefinitionSummary } from '@connorhoehn/realtime-modules/client';
 

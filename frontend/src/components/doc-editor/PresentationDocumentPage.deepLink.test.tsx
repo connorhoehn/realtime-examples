@@ -10,7 +10,7 @@ vi.mock('@connorhoehn/ui-components/doc-editor', () => ({
   FollowModeBar: () => null,
   PresentationView: (props: any) => { seen.push({ revisionId: props.revisionId, slideIndex: props.slideIndex }); return null; },
 }));
-vi.mock('@connorhoehn/ui-components', () => ({ Button: () => null, ImageLightbox: () => null }));
+vi.mock('@connorhoehn/ui-components/shared', () => ({ Button: () => null, ImageLightbox: () => null }));
 vi.mock('@connorhoehn/realtime-modules/client', () => ({ useGatewayOptional: () => null }));
 vi.mock('./editorShellBinding', () => ({ useEditorShellBinding: () => null }));
 vi.mock('./useDeckPresence', () => ({ DeckPresenceSource: () => null, EMPTY_DECK_PRESENCE: { viewers: [] } }));

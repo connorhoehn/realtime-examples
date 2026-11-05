@@ -24,7 +24,7 @@ import {
   PageHeader,
   SearchInput,
   Select,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { HangoutRoomRow } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import {
   useHangoutRooms,

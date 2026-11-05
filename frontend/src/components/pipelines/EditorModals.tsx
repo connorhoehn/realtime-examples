@@ -1,4 +1,4 @@
-import { ConfirmDialog } from '@connorhoehn/ui-components';
+import { ConfirmDialog } from '@connorhoehn/ui-components/shared';
 import VersionDiffModal from './versions/VersionDiffModal';
 import SimulatorPanel from './dev/SimulatorPanel';
 import type { PipelineDefinition } from '../../types/pipeline';

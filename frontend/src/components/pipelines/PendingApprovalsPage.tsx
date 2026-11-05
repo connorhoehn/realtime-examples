@@ -29,7 +29,16 @@ import {
 import { loadPipeline } from './persistence/pipelineStorage';
 import { getPipelineRun } from '../../api/pipelineRuns';
 import { PLATFORM_API_URL } from '../../utils/platformApi';
-import { Button, Card, Chip, EmptyState, InlineAlert, PageHeader, SkeletonCard, Textarea } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  InlineAlert,
+  PageHeader,
+  SkeletonCard,
+  Textarea,
+} from '@connorhoehn/ui-components/shared';
 import type { Approver, PipelineDefinition } from '../../types/pipeline';
 import { platformAuthHeaders } from '../../api/platformAuth';
 

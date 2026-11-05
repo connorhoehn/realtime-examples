@@ -63,7 +63,7 @@ import {
   TableTh,
   Textarea,
   VisuallyHidden,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { useCustomFieldTypes } from '../../hooks/useCustomFieldTypes';
 import { getFieldTypes } from '../../renderers';
 import type { CustomFieldType } from '../../types/fieldType';

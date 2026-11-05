@@ -34,11 +34,7 @@ import {
   WrappedLVSHangoutLayout,
   type WrappedHangoutState,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import {
-  Banner,
-  Button,
-  EmptyState,
-} from '@connorhoehn/ui-components';
+import { Banner, Button, EmptyState } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 

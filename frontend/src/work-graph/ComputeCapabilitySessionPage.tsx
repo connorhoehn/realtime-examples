@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { useNavigateWithIdentity } from '../utils/devIdentityLink';
-import { Banner, Button, Card, CardHeader, Chip, Inline, SectionLabel, Stack, StatusPill } from '@connorhoehn/ui-components';
+import {
+  Banner,
+  Button,
+  Card,
+  CardHeader,
+  Chip,
+  Inline,
+  SectionLabel,
+  Stack,
+  StatusPill,
+} from '@connorhoehn/ui-components/shared';
 import { ChatSidePanelFrame } from '@connorhoehn/ui-components/social';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { PLATFORM_API_URL } from '../utils/platformApi';

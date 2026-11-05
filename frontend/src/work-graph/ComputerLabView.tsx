@@ -18,7 +18,12 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { ComputeProvider, ComputerLab } from '@connorhoehn/ui-components/compute';
-import { EmptyState, ErrorState, LoadingState, SuggestionCard } from '@connorhoehn/ui-components';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingState,
+  SuggestionCard,
+} from '@connorhoehn/ui-components/shared';
 import {
   computeStatusOfLoop,
   createAgentLoopComputeClient,

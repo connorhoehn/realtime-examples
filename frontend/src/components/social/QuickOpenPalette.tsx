@@ -18,7 +18,12 @@
 // page — without the caller reaching into it.
 
 import { useEffect } from 'react';
-import { CommandPalette, CommandPaletteProvider, useCommandPalette, type Command } from '@connorhoehn/ui-components';
+import {
+  CommandPalette,
+  CommandPaletteProvider,
+  useCommandPalette,
+  type Command,
+} from '@connorhoehn/ui-components/shared';
 
 export type { Command as QuickOpenCommand };
 

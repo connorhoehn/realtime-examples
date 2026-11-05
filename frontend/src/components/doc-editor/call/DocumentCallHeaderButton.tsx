@@ -5,7 +5,7 @@
 // in it (toggles the side panel), `Join · N` while one runs without you.
 // Same 40px bordered shape as the head's Share button beside it.
 
-import { Button, Inline } from '@connorhoehn/ui-components';
+import { Button, Inline } from '@connorhoehn/ui-components/shared';
 import { PhoneIcon } from '@connorhoehn/ui-components/shared';
 import { useDocumentCallOptional } from './documentCallContext';
 

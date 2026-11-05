@@ -11,7 +11,7 @@
 // and all TaskList behaviour are unchanged.
 
 import { useRef } from 'react';
-import { Button, InlinePlaceholder } from '@connorhoehn/ui-components';
+import { Button, InlinePlaceholder } from '@connorhoehn/ui-components/shared';
 import type { SectionRendererProps } from '../types';
 import TaskList from '../../components/doc-editor/TaskList';
 

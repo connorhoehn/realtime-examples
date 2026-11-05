@@ -57,7 +57,7 @@
 
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import {
   HITL_ITEM_CATEGORY,
   HITL_SENTINEL_SECTION,

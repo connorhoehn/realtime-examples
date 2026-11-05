@@ -60,17 +60,14 @@ import {
   CloseIcon,
   EmptyState,
   PageHeader,
-  FeedRow,
   LockIcon,
-  PauseIcon,
   PhoneIcon,
-  SparklesIcon,
   Spinner,
   Stack,
   TONE_SOFT,
-  conversationStamp,
-  fullTimestampLabel,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { FeedRow, conversationStamp, fullTimestampLabel } from '@connorhoehn/ui-components/social';
+import { PauseIcon, SparklesIcon } from '@connorhoehn/ui-components/video';
 import type {
   ActivityInboxDay, ActivityInboxItem, ActivityInboxKind, ActivityOutcome,
 } from './activityFeed';

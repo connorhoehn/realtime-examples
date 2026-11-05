@@ -20,7 +20,13 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import { IconButton, Inline, SectionLabel, Stack, Tooltip } from '@connorhoehn/ui-components';
+import {
+  IconButton,
+  Inline,
+  SectionLabel,
+  Stack,
+  Tooltip,
+} from '@connorhoehn/ui-components/shared';
 import { NodePalette } from '@connorhoehn/ui-components/pipelines';
 import type { NodeType } from '../../../types/pipeline';
 

@@ -21,7 +21,7 @@
 // (tone="info", matching TableCursorGrid's local highlight).
 
 import { useRef, useState, useCallback } from 'react';
-import { Card, Chip } from '@connorhoehn/ui-components';
+import { Card, Chip } from '@connorhoehn/ui-components/shared';
 import type { RemoteCursor, TextSelectionData } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 

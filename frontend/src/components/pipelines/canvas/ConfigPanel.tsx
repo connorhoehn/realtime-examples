@@ -26,14 +26,14 @@ import {
   EmptyState,
   IconButton,
   Inline,
-  InlinePanel,
   Prose,
   Stack,
   StatusPill,
   type StatusPillState,
   Tabs,
   type TabItem,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { InlinePanel } from '@connorhoehn/ui-components';
 import { usePipelineEditor } from '../context/PipelineEditorContext';
 import { PipelineRunsContext } from '../context/PipelineRunsContext';
 import { formatDuration } from '../utils/formatTime';

@@ -44,10 +44,13 @@ vi.mock('@connorhoehn/ui-components/video', async (importOriginal) => {
   };
 });
 
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, useToastOptional: () => null, ChatPanel: () => null };
-});
+vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()), useToastOptional: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()), ChatPanel: () => null,
+}));
 
 vi.mock('@connorhoehn/realtime-modules/client/video', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();

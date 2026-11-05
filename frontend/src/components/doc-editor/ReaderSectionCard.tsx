@@ -32,7 +32,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, TaskItem, CommentThread } from '../../types/document';
 import { TiptapEditor, type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Card, Chip, Disclosure, SectionLabel } from '@connorhoehn/ui-components';
+import { Card, Chip, Disclosure, SectionLabel } from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { getRenderer } from '../../renderers';

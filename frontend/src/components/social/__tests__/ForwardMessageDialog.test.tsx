@@ -13,7 +13,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { ChatPanel, type ConversationItem } from '@connorhoehn/ui-components';
+import { ChatPanel, type ConversationItem } from '@connorhoehn/ui-components/social';
 import { ForwardMessageDialog } from '../ForwardMessageDialog';
 import { openMessageActions } from '../../../test-utils/messageActions';
 import type { ForwardableMessage } from '../../../hooks/useForwardMessage';

@@ -32,7 +32,7 @@ import { useStepKinds } from '../hooks/useStepKinds';
 import { nodeTypes as registeredNodeTypes, SERVER_STEP_RF_TYPE } from '../nodes';
 import { colors } from '../../../constants/styles';
 import { AnimatedEdge } from '@connorhoehn/ui-components/pipelines';
-import { Button } from '@connorhoehn/ui-components';
+import { Button } from '@connorhoehn/ui-components/shared';
 import { payloadForEdge } from './edgePayload';
 import QuickInsertPopover from './QuickInsertPopover';
 import { useDevEditorBridge } from '../dev/useDevEditorBridge';

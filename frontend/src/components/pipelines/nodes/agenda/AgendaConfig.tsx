@@ -19,7 +19,7 @@
 // reason the deck's pinned spec is: this is the fixture path's output, and the
 // place to edit an agenda is the page the step writes.
 
-import { CodeEditor, FormField, Input, Chip, Stack } from '@connorhoehn/ui-components';
+import { CodeEditor, FormField, Input, Chip, Stack } from '@connorhoehn/ui-components/shared';
 import type { Agenda, AgendaNodeData } from '../../../../types/pipeline';
 
 export interface AgendaConfigProps {

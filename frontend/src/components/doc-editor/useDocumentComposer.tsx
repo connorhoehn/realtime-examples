@@ -76,7 +76,7 @@
 // No Stop either: there is no cancel route for a pipeline run.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Banner, TaskStrip } from '@connorhoehn/ui-components';
+import { Banner, TaskStrip } from '@connorhoehn/ui-components/shared';
 import { CommentHandoffBar, type ProposedEdit, type ProposedEditStripProps } from '@connorhoehn/ui-components/doc-editor';
 import { useDocumentSuggestions, useSuggestionModeOptional } from '../../editor/suggestions/SuggestionModeContext';
 import { suggestionKeyRunId } from '../../editor/suggestions/runSuggestionKey';

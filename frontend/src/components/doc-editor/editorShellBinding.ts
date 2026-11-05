@@ -58,7 +58,13 @@
 import { createContext, useCallback, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { DEFAULT_EDITOR_SHELL_TABS, type EditorShellProps, type EditorShellTab } from '@connorhoehn/ui-components/doc-editor';
-import type { AgentTaskStatus, BreadcrumbItem, FileKind, PresenceUser, WorkPerson } from '@connorhoehn/ui-components';
+import type {
+  AgentTaskStatus,
+  BreadcrumbItem,
+  FileKind,
+  PresenceUser,
+} from '@connorhoehn/ui-components/shared';
+import type { WorkPerson } from '@connorhoehn/ui-components';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useCarryDevIdentity } from '../../utils/devIdentityLink';

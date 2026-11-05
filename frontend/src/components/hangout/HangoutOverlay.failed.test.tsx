@@ -55,6 +55,15 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   ReconnectingBanner: ({ show }: { show: boolean }) =>
     show ? React.createElement('div', { 'data-testid': 'hangout-reconnecting-banner' }) : null,
   MuteWhileTalkingToast: () => null,
+  // The REC chip (uic 2.234.0): HangoutOverlay renders it from this module in
+  // both chromes. Stubbed to its contract — present iff armed or active — so
+  // the pill-gating assertions below keep testing the overlay, not the chip.
+  RecordingChip: ({ armed, active, 'data-testid': testId }: { armed: boolean; active: boolean; 'data-testid'?: string }) =>
+    (armed || active ? <div data-testid={testId ?? 'recording-chip'} data-active={active ? 'true' : 'false'} /> : null),
+  // Reactions chrome (2026-08-25): HangoutOverlay renders these from the
+  // same module, so a partial mock must list them or the render throws.
+  ReactionOverlay: () => null,
+  ReactionPickerButton: () => null,
 }));
 
 // Lightweight ui-components stubs — match the same pattern as the
@@ -64,27 +73,19 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 // the test-relevant surface: variant + title for Banner, onClick +
 // children + data-testid passthrough for Button.
 vi.mock('@connorhoehn/ui-components', () => ({
-  // The REC chip (uic 2.234.0): HangoutOverlay renders it from this module in
-  // both chromes. Stubbed to its contract — present iff armed or active — so
-  // the pill-gating assertions below keep testing the overlay, not the chip.
-  RecordingChip: ({ armed, active, 'data-testid': testId }: { armed: boolean; active: boolean; 'data-testid'?: string }) =>
-    (armed || active ? <div data-testid={testId ?? 'recording-chip'} data-active={active ? 'true' : 'false'} /> : null),
-  useToastOptional: () => null,
-  Avatar: () => null,
   // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
   // overlay phase/banner behaviour, not the picker.
   InviteToCallDialog: () => null,
   InviteCandidateList: () => null,
-  ChatPanel: () => null,
-  QuoteBlock: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useToastOptional: () => null,
+  Avatar: () => null,
   FloatingPanel: () => null,
-  // Reactions chrome (2026-08-25): HangoutOverlay renders these from the
-  // same module, so a partial mock must list them or the render throws.
-  ReactionOverlay: () => null,
-  ReactionPickerButton: () => null,
   IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
-  IconButton: () => null,
   Banner: ({
     variant,
     title,
@@ -120,6 +121,12 @@ vi.mock('@connorhoehn/ui-components', () => ({
       { onClick, 'data-testid': testId, 'data-variant': variant, 'data-size': size },
       children,
     ),
+}));
+
+vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  ChatPanel: () => null,
+  QuoteBlock: () => null,
 }));
 
 const mockUseLVSHangout = vi.fn();

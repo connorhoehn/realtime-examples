@@ -19,7 +19,7 @@ import {
   useChat,
   usePresence,
 } from '@connorhoehn/realtime-modules/client';
-import { Banner, Button } from '@connorhoehn/ui-components';
+import { Banner, Button } from '@connorhoehn/ui-components/shared';
 import { ChannelHeader, PageSection } from '@connorhoehn/ui-components/shared';
 import {
   WrappedChatPanel,

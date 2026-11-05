@@ -43,7 +43,12 @@
 // editor's composer.
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { DropdownMenu, TaskStrip, type AgentTaskStatus, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import {
+  DropdownMenu,
+  TaskStrip,
+  type AgentTaskStatus,
+  type DropdownMenuSection,
+} from '@connorhoehn/ui-components/shared';
 import {
   type ComposedMessage,
   type ComposerArgumentItem,

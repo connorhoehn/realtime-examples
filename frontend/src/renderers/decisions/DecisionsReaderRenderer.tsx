@@ -23,7 +23,14 @@
 //
 // Behaviour and grouping (Open / Decided / Vetoed) are unchanged.
 
-import { Button, Chip, EmptyState, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import {
+  Button,
+  Chip,
+  EmptyState,
+  StatusDot,
+  toneVar,
+  type ChipTone,
+} from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';

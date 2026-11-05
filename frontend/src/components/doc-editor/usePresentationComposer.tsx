@@ -35,7 +35,11 @@
 // revision from before the run, as a new revision.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SegmentedControl, TaskStrip, type DropdownMenuSection } from '@connorhoehn/ui-components';
+import {
+  SegmentedControl,
+  TaskStrip,
+  type DropdownMenuSection,
+} from '@connorhoehn/ui-components/shared';
 import type { DeckSlide, DeckSpec } from '@connorhoehn/ui-components/doc-editor';
 import type {
   ComposedMessage,

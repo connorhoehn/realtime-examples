@@ -31,7 +31,13 @@
 // copy, link, create-from, download, print — need only that the page is open.
 
 import { useCallback, useMemo, useState, type ReactElement } from 'react';
-import { ConfirmDialog, Input, PickerDialog, useToastOptional, type PickerDialogOption } from '@connorhoehn/ui-components';
+import {
+  ConfirmDialog,
+  Input,
+  PickerDialog,
+  useToastOptional,
+  type PickerDialogOption,
+} from '@connorhoehn/ui-components/shared';
 import type { DocumentFileActions } from '@connorhoehn/ui-components/doc-editor';
 import { usePipelineCatalog, putRunDraft } from '@connorhoehn/realtime-modules/client';
 import { useNavigateOptional } from '../../hooks/useNavigateOptional';

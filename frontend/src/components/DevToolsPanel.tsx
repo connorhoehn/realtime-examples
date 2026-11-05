@@ -7,7 +7,7 @@
 // panel), dismissal (close button, Escape, backdrop click), and initial
 // focus handling; AppLayout still controls mount/unmount via showDevTools.
 
-import { Drawer } from '@connorhoehn/ui-components';
+import { Drawer } from '@connorhoehn/ui-components/shared';
 import type { GatewayError } from '../types/gateway';
 import { ErrorDisplay } from './ErrorDisplay';
 import { ErrorPanel } from './ErrorPanel';

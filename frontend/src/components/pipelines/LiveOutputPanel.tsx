@@ -37,7 +37,7 @@
 // StatusDot's own `pulse` is the only animation now.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Chip, CodeBlock, StatusDot } from '@connorhoehn/ui-components';
+import { Button, Chip, CodeBlock, StatusDot } from '@connorhoehn/ui-components/shared';
 import type { PipelineEventMap } from '../../types/pipeline';
 import { useEventStream } from './context/EventStreamContext';
 import type { WildcardEvent } from './context/EventStreamContext';

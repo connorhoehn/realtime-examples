@@ -10,7 +10,7 @@
 // DocumentEditorPage.tsx) already does for the surrounding chrome.
 
 import { useState, useEffect, useCallback } from 'react';
-import { Button, SectionLabel, Stack, StatusDot } from '@connorhoehn/ui-components';
+import { Button, SectionLabel, Stack, StatusDot } from '@connorhoehn/ui-components/shared';
 
 interface Section {
   id: string;

@@ -20,7 +20,7 @@
 // GoLiveButton itself is the durable home for this chrome; this control is
 // what the page can render against the pinned release today.
 
-import { Button, Chip } from '@connorhoehn/ui-components';
+import { Button, Chip } from '@connorhoehn/ui-components/shared';
 
 export interface GoLiveHeaderControlProps {
   /** Actually broadcasting — media flowing, not merely a session object. */

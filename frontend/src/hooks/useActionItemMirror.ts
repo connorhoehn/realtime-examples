@@ -32,7 +32,7 @@
 
 import { useCallback, useEffect, useRef } from 'react';
 
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import {
   MACRO_ITEM_SENTINEL_SECTION,
   type ActionItemMirrorRow,

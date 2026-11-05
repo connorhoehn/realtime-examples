@@ -18,7 +18,7 @@ import {
   SectionLabel,
   Stack,
   type ChipTone,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 
 import type {
   PipelineDefinition,

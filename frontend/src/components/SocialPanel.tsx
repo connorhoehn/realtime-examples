@@ -28,7 +28,7 @@ import {
   Tabs,
   Textarea,
   type TabItem,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
 import { useSocialProfile, type ViewProfileResult } from '../hooks/useSocialProfile';

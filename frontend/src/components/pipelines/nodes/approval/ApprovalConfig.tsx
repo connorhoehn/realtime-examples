@@ -9,7 +9,18 @@
 // role support in a later phase).
 
 import { useState } from 'react';
-import { Chip, FormField, Input, RadioGroup, SectionLabel, Select, Stack, Inline, Textarea, UserPicker } from '@connorhoehn/ui-components';
+import {
+  Chip,
+  FormField,
+  Input,
+  RadioGroup,
+  SectionLabel,
+  Select,
+  Stack,
+  Inline,
+  Textarea,
+  UserPicker,
+} from '@connorhoehn/ui-components/shared';
 import type { ApprovalNodeData, Approver, ApprovalTimeoutAction } from '../../../../types/pipeline';
 import { usePresenceContext } from '../../../../contexts/PresenceContext';
 import { useIdentityContext } from '../../../../contexts/IdentityContext';

@@ -77,7 +77,7 @@ vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => {
 
 import { EventStreamProvider } from '../context/EventStreamContext';
 import { PipelineRunsProvider } from '../context/PipelineRunsContext';
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 import PipelinesPage from '../PipelinesPage';
 import { CATALOG_ENTRIES } from './fixtures/pipelineCatalog';
 import PendingApprovalsPage from '../PendingApprovalsPage';

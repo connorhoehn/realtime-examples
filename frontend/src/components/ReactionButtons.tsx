@@ -7,7 +7,7 @@
 // which already handles the disabled/opacity state) from ui-components,
 // per the repo CLAUDE.md frontend rule — no inline style={{...}} literals.
 
-import { IconButton, Inline } from '@connorhoehn/ui-components';
+import { IconButton, Inline } from '@connorhoehn/ui-components/shared';
 
 // ---------------------------------------------------------------------------
 // Props

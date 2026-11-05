@@ -7,7 +7,7 @@ import {
   Inline,
   SectionLabel,
   Stack,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import {
   WorkSharingControls,
   type WorkGraphEdgeData,

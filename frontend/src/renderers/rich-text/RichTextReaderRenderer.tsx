@@ -10,7 +10,7 @@
 // plus Tailwind v4 token classes for the callout's border/background — no
 // inline `style={{...}}`.
 
-import { Prose, InlinePlaceholder, Button } from '@connorhoehn/ui-components';
+import { Prose, InlinePlaceholder, Button } from '@connorhoehn/ui-components/shared';
 import type { SectionRendererProps } from '../types';
 import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
 

@@ -18,9 +18,8 @@
 // Read it there rather than restating it here, so the two cannot drift.
 
 import { useMemo } from 'react';
+import { Button, EmptyState } from '@connorhoehn/ui-components/shared';
 import {
-  Button,
-  EmptyState,
   ChangeReviewList,
   type ChangeReviewStatus,
   type ChangeReviewVerdict,

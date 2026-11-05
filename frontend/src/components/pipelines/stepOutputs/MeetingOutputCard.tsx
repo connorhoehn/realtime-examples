@@ -24,9 +24,16 @@
 
 import { useMemo } from 'react';
 import {
-  Button, Card, Chip, Inline, PresenceAvatars, SkeletonCard, Stack, Text,
+  Button,
+  Card,
+  Chip,
+  Inline,
+  PresenceAvatars,
+  SkeletonCard,
+  Stack,
+  Text,
   type PresenceAvatarUser,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { MeetingStepOutput } from '../../../types/pipeline';
 
 export interface MeetingOutputCardProps {

@@ -66,7 +66,8 @@ import DocumentHeader from './DocumentHeader';
 import DocumentAutomationsModal from './automation/DocumentAutomationsModal';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
-import { ChatIcon, DockedAside, FloatingCard, useToastOptional } from '@connorhoehn/ui-components';
+import { ChatIcon, useToastOptional } from '@connorhoehn/ui-components/shared';
+import { DockedAside, FloatingCard } from '@connorhoehn/ui-components';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';
@@ -101,7 +102,17 @@ import { scrollToDocumentTarget } from './canvas/scrollToDocumentTarget';
 import { AttachmentsPanel } from '@connorhoehn/ui-components/doc-editor';
 import SectionComments from './SectionComments';
 import TableOfContents from './TableOfContents';
-import { Button as UIButton, Banner, Card, CardHeader, EmptyState, IconButton, InfoIcon, Inline, PeopleIcon } from '@connorhoehn/ui-components';
+import {
+  Button as UIButton,
+  Banner,
+  Card,
+  CardHeader,
+  EmptyState,
+  IconButton,
+  InfoIcon,
+  Inline,
+  PeopleIcon,
+} from '@connorhoehn/ui-components/shared';
 import { BriefTab, WorkMetaBar } from './brief/BriefTab';
 import { savedAgoLabel } from './brief/savedAgo';
 import { PLATFORM_API_URL } from '../../utils/platformApi';

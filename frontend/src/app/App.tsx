@@ -3,7 +3,15 @@ import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
 import { useRef, useState, useCallback, useContext, useEffect, useMemo, lazy } from 'react';
 import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
-import { Stack, Breadcrumbs, Button, LoadingState, ErrorState, ToastProvider, useToast } from '@connorhoehn/ui-components';
+import {
+  Stack,
+  Breadcrumbs,
+  Button,
+  LoadingState,
+  ErrorState,
+  ToastProvider,
+  useToast,
+} from '@connorhoehn/ui-components/shared';
 import { Routes, Route, Navigate, useLocation, useParams, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { DockVideoContext } from '../components/AppLayout';
 import { useAuth } from '../hooks/useAuth';

@@ -6,7 +6,7 @@
 // old link, resolves to `documents` and nothing that points at it breaks.
 // No `tab`, or one that is not a view, is the chat itself.
 
-import type { ConversationFeature } from '@connorhoehn/ui-components';
+import type { ConversationFeature } from '@connorhoehn/ui-components/social';
 
 const VIEWS: readonly ConversationFeature[] = ['chat', 'files', 'documents', 'pins', 'members', 'mentions', 'calls'];
 

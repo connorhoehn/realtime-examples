@@ -15,7 +15,7 @@
 import {
   ShortcutsHelp as ShortcutsHelpOverlay,
   type ShortcutsHelpSection,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 
 export interface ShortcutsHelpProps {
   open: boolean;

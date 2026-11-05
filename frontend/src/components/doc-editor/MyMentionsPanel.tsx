@@ -16,7 +16,7 @@ import {
   Tabs,
   type ChipTone,
   type TabItem,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { MyItem, MentionItem, TaskAssignment } from '../../hooks/useMyMentionsAndTasks';
 
 // ---------------------------------------------------------------------------

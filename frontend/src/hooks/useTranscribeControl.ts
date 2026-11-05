@@ -32,7 +32,7 @@ import {
   attachTranscriptAsComment,
   type TranscriptReadyEvent,
 } from '@connorhoehn/realtime-modules/client/voice';
-import { useToast } from '@connorhoehn/ui-components';
+import { useToast } from '@connorhoehn/ui-components/shared';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useOptionalIdentity } from '../contexts/IdentityContext';
 import { buildCaptureSample } from '../lib/captureContext';

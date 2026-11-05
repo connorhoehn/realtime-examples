@@ -12,8 +12,9 @@
 // token classes, following TriggerConfig/LLMConfig/AgentConfig.
 
 import { useContext, useMemo } from 'react';
-import { Chip, FormField, InlinePanel, NumberInput, RadioGroup, Stack } from '@connorhoehn/ui-components';
-import type { RadioOption } from '@connorhoehn/ui-components';
+import { Chip, FormField, NumberInput, RadioGroup, Stack } from '@connorhoehn/ui-components/shared';
+import { InlinePanel } from '@connorhoehn/ui-components';
+import type { RadioOption } from '@connorhoehn/ui-components/shared';
 import type { JoinNodeData, JoinMode, JoinMergeStrategy } from '../../../../types/pipeline';
 import { PipelineEditorContext } from '../../context/PipelineEditorContext';
 

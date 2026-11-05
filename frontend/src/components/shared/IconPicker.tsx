@@ -10,7 +10,7 @@
 // hand-rolled HTML/CSS when a matching ui-components primitive exists),
 // this now just re-exports it rather than re-implementing the same popover
 // with InlineMenu/IconButton/Grid.
-export { IconPicker as default, type IconPickerProps } from '@connorhoehn/ui-components';
+export { IconPicker as default, type IconPickerProps } from '@connorhoehn/ui-components/shared';
 
 // Preserved for existing curated-list callers — identical to the ordering
 // baked into the library component's internal default.

@@ -9,7 +9,7 @@
 // Migrated off inline styles onto ui-components form composites + Tailwind
 // token classes, following JoinConfig/TriggerConfig/LLMConfig/AgentConfig.
 
-import { FormField, Input, NumberInput, Slider, Stack } from '@connorhoehn/ui-components';
+import { FormField, Input, NumberInput, Slider, Stack } from '@connorhoehn/ui-components/shared';
 import type { ForkNodeData } from '../../../../types/pipeline';
 
 export interface ForkConfigProps {

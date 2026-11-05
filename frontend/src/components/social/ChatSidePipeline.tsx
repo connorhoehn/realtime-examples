@@ -26,7 +26,7 @@ import type { PipelineDefinition, ValidationIssue } from '../../types/pipeline';
 import { loadPipeline } from '../pipelines/persistence/pipelineStorageRemote';
 import { validatePipeline } from '../pipelines/validation/validatePipeline';
 import PipelineOverview from '../pipelines/canvas/PipelineOverview';
-import { Card, Inline, StatusDot } from '@connorhoehn/ui-components';
+import { Card, Inline, StatusDot } from '@connorhoehn/ui-components/shared';
 import { colors } from '../../constants/styles';
 
 /** Loading / missing / failed states — a small status card, not a bare div. */

@@ -43,7 +43,7 @@
 // section rather than showing a dead one.
 
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import * as ShareToRoomModule from './useShareToRoom';
 import type { UseShareToRoomResult } from './useShareToRoom';
 import { useOptionalIdentity } from '../contexts/IdentityContext';

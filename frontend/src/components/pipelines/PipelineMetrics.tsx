@@ -21,7 +21,7 @@ import {
   PageHeader,
   SectionLabel,
   StatCard,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../../contexts/IdentityContext';
 
 // ---------------------------------------------------------------------------

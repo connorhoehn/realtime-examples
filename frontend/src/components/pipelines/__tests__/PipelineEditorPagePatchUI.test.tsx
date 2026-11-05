@@ -105,7 +105,7 @@ vi.mock('../persistence/pipelineStorageRemote', async () => {
 });
 
 import PipelineEditorPage from '../PipelineEditorPage';
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 import { createPipeline } from '../persistence/pipelineStorage';
 import { applyPatch } from '../../../api/pipelineBreakpointPatch';
 import {

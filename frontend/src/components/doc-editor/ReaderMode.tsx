@@ -28,7 +28,7 @@ import type { XmlFragment } from 'yjs';
 import * as Y from 'yjs';
 import type { Section, Participant, DocumentMeta, CommentThread } from '../../types/document';
 import { type CollaborationProvider } from '@connorhoehn/realtime-modules/adapters/tiptap';
-import { Avatar, Card, SectionLabel, StatusDot } from '@connorhoehn/ui-components';
+import { Avatar, Card, SectionLabel, StatusDot } from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { HeaderBanner, ExecutiveSummaryCard, generateSummaryBullets } from './ReaderSummary';

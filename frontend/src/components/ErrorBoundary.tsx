@@ -4,7 +4,7 @@
 // logs them, and displays a user-friendly fallback UI with a retry button.
 
 import { Component } from 'react';
-import { Button, EmptyState } from '@connorhoehn/ui-components';
+import { Button, EmptyState } from '@connorhoehn/ui-components/shared';
 import type { ReactNode, ErrorInfo } from 'react';
 
 export function isModuleLoadError(error: Error | null): boolean {

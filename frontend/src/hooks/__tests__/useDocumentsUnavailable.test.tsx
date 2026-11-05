@@ -5,7 +5,7 @@
  */
 import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ChatPanel } from '@connorhoehn/ui-components';
+import { ChatPanel } from '@connorhoehn/ui-components/social';
 
 const documents = [
   { id: 'doc-live', title: 'RFC', type: 'custom', createdBy: 'dev-eve' },

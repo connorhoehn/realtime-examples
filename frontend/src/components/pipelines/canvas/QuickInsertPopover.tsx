@@ -32,7 +32,7 @@ import {
   InlinePlaceholder,
   SearchInput,
   Stack,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { NodeType } from '../../../types/pipeline';
 
 // ---------------------------------------------------------------------------

@@ -40,13 +40,8 @@
 // join-in-progress path (private dm: lobbies ask; open lobbies walk in).
 
 import { useMemo, useState, type RefObject } from 'react';
-import {
-  InlinePopover,
-  InviteCandidateList,
-  SegmentedControl,
-  Button,
-  type InviteCandidate,
-} from '@connorhoehn/ui-components';
+import { InlinePopover, SegmentedControl, Button } from '@connorhoehn/ui-components/shared';
+import { InviteCandidateList, type InviteCandidate } from '@connorhoehn/ui-components';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 
 export type CallMode = 'video' | 'audio';

@@ -23,7 +23,7 @@ import {
   type DocumentCallAwarenessParticipant,
   type IncomingDocumentCall,
 } from '@connorhoehn/realtime-modules/client/video';
-import { useToastOptional } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../../../contexts/IdentityContext';
 import { useWebSocketContext } from '../../../contexts/WebSocketContext';
 import { usePeopleDirectory } from '../../../hooks/usePeopleDirectory';

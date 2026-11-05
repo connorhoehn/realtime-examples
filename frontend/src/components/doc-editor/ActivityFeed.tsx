@@ -18,7 +18,7 @@
 // logic here and swapped only the DOM for composites.
 
 import { useState } from 'react';
-import { Avatar, Button, Card, EmptyState, Inline } from '@connorhoehn/ui-components';
+import { Avatar, Button, Card, EmptyState, Inline } from '@connorhoehn/ui-components/shared';
 import type { Participant } from '../../types/document';
 import type { ActivityEvent } from '../../hooks/useActivityBus';
 import { activityPhrase } from '../shared/activityText';

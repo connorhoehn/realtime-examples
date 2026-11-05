@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { Button, InlineMenu } from '@connorhoehn/ui-components';
+import { Button, InlineMenu } from '@connorhoehn/ui-components/shared';
 
 interface NodeContextMenuState {
   nodeId: string;

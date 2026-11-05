@@ -13,7 +13,7 @@
 // translation, because the person reading this chip and the person reading
 // the LVS logs need to be talking about the same thing.
 
-import { Chip } from '@connorhoehn/ui-components';
+import { Chip } from '@connorhoehn/ui-components/shared';
 import type { ComposeStatus } from './RecordingMediaNotice';
 
 /**

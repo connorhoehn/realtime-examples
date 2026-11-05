@@ -15,7 +15,7 @@ import {
   TableTh,
   type CheckboxProps,
   type StatusPillState,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { ErrorCategory, PipelineRun, RunStatus } from '../../types/pipeline';
 import { formatDuration } from './utils/formatTime';
 import { statusChipVariant, errorCategoryTone } from './utils/statusColors';

@@ -20,7 +20,7 @@ import DocumentListPage, { type DocumentInfo } from '../DocumentListPage';
 import { IdentityProvider } from '../../../contexts/IdentityContext';
 import { roomFeedChannel } from '../../../hooks/useShareToRoom';
 import { rowMenuTrigger, setSearchDocs } from './documentSearchMock';
-import { resetPromptContextStores } from '@connorhoehn/ui-components';
+import { resetPromptContextStores } from '@connorhoehn/ui-components/hooks';
 
 vi.mock('@connorhoehn/realtime-modules/client', async (importOriginal) => ({
   ...(await importOriginal<object>()),

@@ -3,10 +3,20 @@
 // run one now, remove one. Everything here is a library composite.
 import { useMemo, useState } from 'react';
 import {
-  Banner, Button, Chip, EmptyState, FormField, IconButton, Input, Modal, Select, Stack, Textarea,
+  Banner,
+  Button,
+  Chip,
+  EmptyState,
+  FormField,
+  IconButton,
+  Input,
+  Modal,
+  Select,
+  Stack,
+  Textarea,
   CloseIcon,
-} from '@connorhoehn/ui-components';
-import { useToastOptional } from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import { CADENCE_PRESETS, CUSTOM_CADENCE, describeCadence, describeNextRun } from './cadence';
 import { useDocumentAutomations } from './useDocumentAutomations';
 

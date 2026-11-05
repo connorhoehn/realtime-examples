@@ -28,7 +28,7 @@
 // both files can reach).
 
 import { useState, useRef, useCallback } from 'react';
-import { Button, Chip, Inline, Textarea } from '@connorhoehn/ui-components';
+import { Button, Chip, Inline, Textarea } from '@connorhoehn/ui-components/shared';
 import type { CommentThread, Participant } from '../../types/document';
 import { MentionDropdown } from './MentionDropdown';
 import type { MentionDropdownHandle } from './MentionDropdown';

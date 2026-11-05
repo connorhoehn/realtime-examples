@@ -6,7 +6,13 @@ import {
   WorkNodePane,
   WORK_ACTIVITY_DEFAULT_MAX_EFFORTS,
 } from '@connorhoehn/ui-components/graph';
-import { CanvasPaneLayout, CollapsibleSection, ImageLightbox, InlineAlert, useToastOptional } from '@connorhoehn/ui-components';
+import { CanvasPaneLayout } from '@connorhoehn/ui-components';
+import {
+  CollapsibleSection,
+  ImageLightbox,
+  InlineAlert,
+  useToastOptional,
+} from '@connorhoehn/ui-components/shared';
 import type { WorkActivityPanelView } from '@connorhoehn/ui-components/graph';
 import { useGateway, useWorkGraph } from '@connorhoehn/realtime-modules/client';
 import type { ChatSidePanelApi, ChatSidePanelRef } from '@connorhoehn/ui-components/social';

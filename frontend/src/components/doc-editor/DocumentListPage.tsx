@@ -50,7 +50,9 @@ import {
   type DocumentResultItem,
   type DropdownMenuSection,
 } from '@connorhoehn/ui-components/shared';
-import { CallPresenceIndicator, ChevronIcon, PlusIcon, SlidersIcon, UploadIcon, usePromptContext } from '@connorhoehn/ui-components';
+import { CallPresenceIndicator } from '@connorhoehn/ui-components';
+import { ChevronIcon, PlusIcon, SlidersIcon, UploadIcon } from '@connorhoehn/ui-components/shared';
+import { usePromptContext } from '@connorhoehn/ui-components/hooks';
 import { useDocumentCallIndicators } from './call/useDocumentCallIndicators';
 import { NewDocumentModal, type DocumentShape, type NewDocumentModalProps } from '@connorhoehn/ui-components/doc-editor';
 import {

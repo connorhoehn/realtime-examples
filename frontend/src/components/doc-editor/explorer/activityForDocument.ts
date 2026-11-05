@@ -5,7 +5,7 @@
 // open. Shared by the explorer's list-view feed and the workbench's Activity
 // tab, so the two can never disagree about what happened.
 
-import type { ActivityFeedItem } from '@connorhoehn/ui-components';
+import type { ActivityFeedItem } from '@connorhoehn/ui-components/shared';
 import type { ActivityEvent } from '../../../hooks/useActivityBus';
 
 function relative(iso: string): string {

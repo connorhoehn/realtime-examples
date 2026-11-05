@@ -35,7 +35,7 @@ import { DocumentCallSessionReportContext } from '../components/doc-editor/call/
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { usePresenceContextOptional } from '../contexts/PresenceContext';
-import { useToast } from '@connorhoehn/ui-components';
+import { useToast } from '@connorhoehn/ui-components/shared';
 import { useRoomsSubscription, type UseRoomsSubscriptionResult } from '../hooks/useRoomsSubscription';
 import { PLATFORM_API_URL } from '../utils/platformApi';
 import { HangoutOverlay } from '../components/hangout/HangoutOverlay';

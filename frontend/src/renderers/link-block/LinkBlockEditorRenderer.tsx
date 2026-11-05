@@ -25,7 +25,7 @@
 // conveyed by placeholder text — while giving every input a real
 // accessible label instead of relying on the placeholder alone.
 
-import { Button, FormField, Inline, InlineAlert, Input } from '@connorhoehn/ui-components';
+import { Button, FormField, Inline, InlineAlert, Input } from '@connorhoehn/ui-components/shared';
 import type { SectionRendererProps } from '../types';
 
 interface LinkRow { label: string; url: string }

@@ -29,7 +29,7 @@ vi.mock('../../../api/pipelineDLQ', async () => {
 });
 
 import DLQInspector from '../DLQInspector';
-import { ToastProvider } from '@connorhoehn/ui-components';
+import { ToastProvider } from '@connorhoehn/ui-components/shared';
 
 const FAILED_RUN_ID = '4b1c2d3e-0000-4000-8000-000000000001';
 const DLQ_ID = `run-failed:${FAILED_RUN_ID}`;

@@ -51,7 +51,14 @@
 // revision's pictures, which would be a different deck wearing the same label.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Banner, Button, Card, CardHeader, EmptyState, type PresenceUser } from '@connorhoehn/ui-components';
+import {
+  Banner,
+  Button,
+  Card,
+  CardHeader,
+  EmptyState,
+  type PresenceUser,
+} from '@connorhoehn/ui-components/shared';
 import {
   EditorShell,
   PresentationEditor,

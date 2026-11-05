@@ -14,7 +14,16 @@
 // cursor's info-tone highlight and the "You" chip are fixed, non-dynamic
 // values, so they stay plain static Tailwind classes / a Chip.
 
-import { Avatar, Chip, Table, TableBody, TableHead, TableRow, TableTd, TableTh } from '@connorhoehn/ui-components';
+import {
+  Avatar,
+  Chip,
+  Table,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableTd,
+  TableTh,
+} from '@connorhoehn/ui-components/shared';
 import type { RemoteCursor } from '../hooks/useCursors';
 import { identityToColor, identityToInitials } from '../utils/identity';
 

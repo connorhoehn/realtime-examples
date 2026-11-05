@@ -27,7 +27,7 @@
 // onUpdateSection are unchanged.
 
 import { useState } from 'react';
-import { Button, FileUploadDrop } from '@connorhoehn/ui-components';
+import { Button, FileUploadDrop } from '@connorhoehn/ui-components/shared';
 import type { SectionRendererProps } from '../types';
 
 interface FileMeta {

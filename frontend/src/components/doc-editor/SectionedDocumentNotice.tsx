@@ -17,7 +17,7 @@
 //
 // See docs/design/documents-editor-handoff/DEPRECATION-sectioned-documents.md.
 
-import { Banner } from '@connorhoehn/ui-components';
+import { Banner } from '@connorhoehn/ui-components/shared';
 
 export const SECTIONED_DEPRECATION_MESSAGE =
   'This document format is deprecated. Convert to page to keep editing.';

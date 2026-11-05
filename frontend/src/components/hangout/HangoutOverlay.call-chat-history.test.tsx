@@ -97,27 +97,28 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   CallingStatusPill: () => null,
   ReconnectingBanner: () => null,
   MuteWhileTalkingToast: () => null,
-}));
-
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => {
-  const actual = await importOriginal<Record<string, unknown>>();
-  return {
-    ...actual,
     RecordingChip: () => null,
-    useToastOptional: () => null,
-    Avatar: () => null,
-    InviteToCallDialog: () => null,
-    InviteCandidateList: () => null,
-    FloatingPanel: () => null,
     ReactionOverlay: () => null,
     ReactionPickerButton: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+    InviteToCallDialog: () => null,
+    InviteCandidateList: () => null,
+}));
+
+vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+    useToastOptional: () => null,
+    Avatar: () => null,
+    FloatingPanel: () => null,
     IconButton: () => null,
     Banner: ({ children, 'data-testid': testId }: { children?: React.ReactNode; 'data-testid'?: string }) =>
       React.createElement('div', { 'data-testid': testId }, children),
     Button: ({ children, onClick, 'data-testid': testId }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
       React.createElement('button', { onClick, 'data-testid': testId }, children),
-  };
-});
+}));
 
 vi.mock('../../hooks/useVideoCall', () => ({
   useVideoCall: () => ({

@@ -12,7 +12,7 @@ import {
   TableRow,
   TableTd,
   TableTh,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { listPipelines } from './persistence/pipelineStorage';
 import { listRuns } from './persistence/runHistory';
 import { listPipelineRuns } from '../../api/pipelineRuns';

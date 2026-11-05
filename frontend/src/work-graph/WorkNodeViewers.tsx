@@ -18,7 +18,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useGatewayOptional, usePresence, type PresenceEntry } from '@connorhoehn/realtime-modules/client';
-import { PresenceAvatars, type PresenceUser } from '@connorhoehn/ui-components';
+import { PresenceAvatars, type PresenceUser } from '@connorhoehn/ui-components/shared';
 import type { WorkGraphApiClient } from './api';
 import { isComputeNode } from './compute';
 import type { ViewerWorkNode } from './contracts';

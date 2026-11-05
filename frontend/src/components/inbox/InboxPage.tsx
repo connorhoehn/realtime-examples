@@ -68,8 +68,6 @@ import {
   Button,
   Chip,
   ConsultCard,
-  InboxSection,
-  InboxSectionRow,
   Inline,
   InlineAlert,
   LiveRegion,
@@ -79,7 +77,8 @@ import {
   SegmentedControl,
   Stack,
   Textarea,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { InboxSection, InboxSectionRow } from '@connorhoehn/ui-components';
 
 import {
   useInboxItems,

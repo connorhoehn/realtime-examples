@@ -15,7 +15,15 @@
 // attributes to preserve (none existed before).
 
 import { useRef, useEffect } from 'react';
-import { Button, EmptyState, Input, Select, StatusDot, toneVar, type ChipTone } from '@connorhoehn/ui-components';
+import {
+  Button,
+  EmptyState,
+  Input,
+  Select,
+  StatusDot,
+  toneVar,
+  type ChipTone,
+} from '@connorhoehn/ui-components/shared';
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import type { SectionRendererProps } from '../types';

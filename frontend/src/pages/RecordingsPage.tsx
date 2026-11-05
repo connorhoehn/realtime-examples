@@ -16,7 +16,16 @@ import {
   PlaybackReactionsLayer,
   type RecordingListItem,
 } from '@connorhoehn/ui-components/video';
-import { Banner, Button, Card, Chip, PageHeader, PresenceAvatars, Switch, useToastOptional } from '@connorhoehn/ui-components';
+import {
+  Banner,
+  Button,
+  Card,
+  Chip,
+  PageHeader,
+  PresenceAvatars,
+  Switch,
+  useToastOptional,
+} from '@connorhoehn/ui-components/shared';
 import { RecordingExpiryDialog } from '@connorhoehn/ui-components/video';
 import { setRecordingExpiry } from '../hooks/useRecordingCards';
 import { useIdentityContext } from '../contexts/IdentityContext';

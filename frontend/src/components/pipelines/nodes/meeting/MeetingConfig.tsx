@@ -24,7 +24,7 @@
 // attendee list and a notice saying nobody was found, and the panel says so
 // rather than validating the name against a directory the editor cannot see.
 
-import { FormField, Input, NumberInput, Stack } from '@connorhoehn/ui-components';
+import { FormField, Input, NumberInput, Stack } from '@connorhoehn/ui-components/shared';
 import type { MeetingNodeData } from '../../../../types/pipeline';
 
 export interface MeetingConfigProps {

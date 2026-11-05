@@ -29,7 +29,7 @@ import {
   Textarea,
   type ChipTone,
   type StatusPillState,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import SectionComments from './SectionComments';
 import { getRenderer } from '../../renderers';
 import DefaultRenderer from '../../renderers/default/DefaultRenderer';

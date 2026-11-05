@@ -28,7 +28,7 @@ import {
   TableTd,
   TableTh,
   type StatusPillState,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 
 import { useCompareRuns } from './hooks/useCompareRuns';
 import { aggregateCost, formatUsd } from './cost/llmPricing';

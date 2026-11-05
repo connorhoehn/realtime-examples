@@ -22,13 +22,8 @@ import {
   useFeatureFlag,
   useNotifications,
 } from '@connorhoehn/realtime-modules/client';
-import {
-  Banner,
-  Card,
-  Chip,
-  Button,
-  ReactionsBar,
-} from '@connorhoehn/ui-components';
+import { Banner, Card, Chip, Button } from '@connorhoehn/ui-components/shared';
+import { ReactionsBar } from '@connorhoehn/ui-components/social';
 import { ChannelHeader, PageSection } from '@connorhoehn/ui-components/shared';
 import {
   WrappedChatPanel,

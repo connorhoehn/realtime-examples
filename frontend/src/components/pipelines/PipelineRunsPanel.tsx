@@ -16,7 +16,6 @@ import {
   Disclosure,
   EmptyState,
   IconButton,
-  InlinePanel,
   Inline,
   SectionLabel,
   Stack,
@@ -24,7 +23,8 @@ import {
   Tabs,
   TabPanel,
   type StatusPillState,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
+import { InlinePanel } from '@connorhoehn/ui-components';
 import {
   ImageLineageGraph,
   JudgmentResultViewer,

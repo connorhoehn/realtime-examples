@@ -37,7 +37,8 @@ import {
   type DevicePreferences,
 } from '@connorhoehn/ui-components/video';
 import { WrappedMediaEffectsPreviewPanel } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { EmptyState, Banner, Button, IconButton, RecordingChip } from '@connorhoehn/ui-components';
+import { EmptyState, Banner, Button, IconButton } from '@connorhoehn/ui-components/shared';
+import { RecordingChip } from '@connorhoehn/ui-components/video';
 import { useReactions } from '@connorhoehn/realtime-modules/client';
 import { useVideoCall } from '../../hooks/useVideoCall';
 import { constraintsFor, readDevicePreferences, useDevicePreferences, applySpeaker } from '../../hooks/useDevicePreferences';
@@ -71,7 +72,10 @@ import {
   type SessionMember,
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
-import { ChatPanel, InviteCandidateList, useToastOptional, ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components';
+import { ChatPanel } from '@connorhoehn/ui-components/social';
+import { InviteCandidateList } from '@connorhoehn/ui-components';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
+import { ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components/video';
 import { useChat as useCallChat } from '../../hooks/useChat';
 import { useCallReactions, CALL_REACTION_EMOJIS } from '../../hooks/useCallReactions';
 import { useJoinedCallLog } from '../../hooks/useJoinedCallLog';
