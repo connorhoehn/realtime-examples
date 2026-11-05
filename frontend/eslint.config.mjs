@@ -32,6 +32,11 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
+// Imported through the alias this repo installs the library under; the plugin
+// recognises library components from both `@connorhoehn/ui-components*` and
+// `@connorhoehnslalom/ui-components*` imports.
+import uiComponents from '@connorhoehn/ui-components/eslint-plugin';
+import { UI_BASELINE } from './eslint.ui-baseline.mjs';
 
 export default [
   // -------------------------------------------------------------------------
@@ -134,4 +139,23 @@ export default [
       ],
     },
   },
+
+  // -------------------------------------------------------------------------
+  // ui-components ESLint plugin — `configs.recommended` (2.501.0+):
+  // no raw <button>/<input>/<select>/<textarea>/<table>, no inline style, no
+  // arbitrary token values, explicit Button variants (errors), and no
+  // hand-rolled separators on page files (warn).
+  //
+  // Files that already broke a rule on adoption are listed with counts in
+  // `eslint.ui-baseline.mjs`; for those files only, those rules drop to
+  // `warn` so the tree passes. Every other file — including every new one —
+  // gets the errors. Fix a file, then delete its baseline entry
+  // (`node scripts/ui-eslint-baseline.mjs` regenerates the list).
+  // -------------------------------------------------------------------------
+  ...uiComponents.configs.recommended,
+  ...Object.entries(UI_BASELINE).map(([file, counts]) => ({
+    name: `ui-components/baseline/${file}`,
+    files: [file],
+    rules: Object.fromEntries(Object.keys(counts).map((rule) => [rule, 'warn'])),
+  })),
 ];

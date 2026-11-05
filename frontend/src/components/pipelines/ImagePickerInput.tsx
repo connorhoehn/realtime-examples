@@ -187,7 +187,6 @@ export default function ImagePickerInput({
           {!thumbLoaded && (
             <div aria-hidden="true" className="w-20 h-20 rounded-md shrink-0 bg-surface-hover animate-pulse" />
           )}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={thumbSrc}
             alt="Uploaded preview"

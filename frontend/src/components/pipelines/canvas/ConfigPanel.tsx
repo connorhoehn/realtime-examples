@@ -507,7 +507,6 @@ export default function ConfigPanel({ selectedIds }: ConfigPanelProps) {
                             className="flex cursor-pointer items-start gap-2.5 border-b border-border px-4 py-2.5 transition-colors hover:bg-surface-hover"
                           >
                             {visionImageId && (
-                              // eslint-disable-next-line jsx-a11y/alt-text
                               <img
                                 src={getImageUrl(visionImageId)}
                                 alt={`Run ${run.id.slice(0, 8)} input`}

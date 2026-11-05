@@ -67,6 +67,17 @@ backlog priorities.
   and inline `style={{...}}` BANNED. If a primitive is missing, ship
   it in `ui-components` first, then use it. See global
   `~/.claude/CLAUDE.md` for full enforcement rules.
+- **Before writing any frontend page, view, panel, table or form:** read
+  `frontend/node_modules/@connorhoehn/ui-components/docs/COMPONENT_INDEX.md`
+  (the package is installed under the alias `@connorhoehn/ui-components`; its
+  real name is `@connorhoehnslalom/ui-components`, so docs inside it use that
+  scope — import from the alias here), then follow the `ui-page-build` skill
+  (`frontend/node_modules/@connorhoehn/ui-components/skills/ui-page-build/SKILL.md`).
+  Start from a page template (`PageFrame`, `CollectionPage`,
+  `MasterDetailPage`, `DetailPage`, `DashboardPage`, `SettingsPage`), not a
+  blank component. `npm run lint` in `frontend/` runs the library's ESLint
+  plugin; existing offenders are baselined per file in
+  `frontend/eslint.ui-baseline.mjs` and new files must be clean.
 
 ## Local-dev
 
