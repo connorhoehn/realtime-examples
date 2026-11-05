@@ -45,7 +45,12 @@ jobs:
             echo "::error::Token rejected by connorhoehn/distributed-core. Set DC_REPO_TOKEN repo secret to a PAT with read access. See .planning/handoff/CI-SETUP.md"
             exit 1
           fi
-      - run: cd frontend && npm ci && npx tsc --noEmit
+      # `tsc --noEmit` checked nothing: frontend/tsconfig.json is solution-style
+      # (files: [], references), so only `tsc -b` builds a real program.
+      - run: cd frontend && npm ci && npm run typecheck
+      # ESLint, including the ui-components plugin's recommended rules
+      # (baselined offenders in frontend/eslint.ui-baseline.mjs warn; new files error).
+      - run: cd frontend && npm run lint
       # platform-api CI lives in the platform-api repo now
       - run: npm ci && node --check src/server.js # syntax check
       - run: npm run check:types-sync
