@@ -1,4 +1,4 @@
-// Copied from @connorhoehnslalom/ui-components src/test-utils/selectListbox.ts
+// Copied from @connorhoehnslalom/ui-components src/test-utils/listboxSelect.ts
 // (not shipped in the package). The library Select is a custom listbox since
 // 2.445.0: a role="combobox" trigger over a portalled role="listbox", no <select>.
 import { fireEvent, within, screen } from '@testing-library/react';

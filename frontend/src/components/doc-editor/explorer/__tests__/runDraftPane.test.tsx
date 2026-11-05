@@ -27,7 +27,7 @@ vi.mock('../../../../contexts/WebSocketContext', () => ({ useWebSocketContextOpt
 
 import { RunDraftPane, sourceItemsOf, estimateRows, panelStatusOf, pipelineModelFacts, taskStatusOf, useRunDraftPanel, RUN_DRAFT_PANEL_ID } from '../RunDraftPane';
 import { runDraftEntry, workbenchEntries } from '../workbenchEntries';
-import { chooseOption, selectValue } from '../../../../test-utils/selectListbox';
+import { chooseOption, selectValue } from '../../../../test-utils/listboxSelect';
 
 const PROBE = {
   id: 'audit-rollup-probe', name: 'audit rollup probe', status: 'published', kind: 'workflow', version: 1,

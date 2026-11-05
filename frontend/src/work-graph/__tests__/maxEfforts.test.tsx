@@ -49,7 +49,7 @@ vi.mock('../../contexts/IdentityContext', () => ({
 
 import { ActiveWorkGraphPanel } from '../WorkGraphPanel';
 import { WorkGraphWorkspaceProvider } from '../workspace';
-import { chooseOption } from '../../test-utils/selectListbox';
+import { chooseOption } from '../../test-utils/listboxSelect';
 
 const DAY = '2026-09-21';
 const TIMEZONE = 'America/New_York';

@@ -13,7 +13,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import AgentConfig from '../nodes/agent/AgentConfig';
-import { selectValues } from '../../../test-utils/selectListbox';
+import { selectValues } from '../../../test-utils/listboxSelect';
 import type { AgentNodeData } from '../../../types/pipeline';
 
 function baseData(overrides: Partial<AgentNodeData> = {}): AgentNodeData {
