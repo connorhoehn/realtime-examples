@@ -105,8 +105,8 @@ backlog priorities.
   `file:../distributed-core` dep that crashes npm arborist).
 - **`@connorhoehn/event-catalog`** — `#5911f95e…` = **0.8.4** (the `connorhoehnslalom/event-catalog` fork)
 - **`@connorhoehn/ui-components`** — consumed by `frontend/` under that alias;
-  the real package is `@connorhoehnslalom/ui-components`. Since 2.501.0
-  (2026-11-04) it is a `file:` pin to a checked-in tarball in
+  the real package is `@connorhoehnslalom/ui-components`. Since 2026-11-04 (currently
+  2.504.0) it is a `file:` pin to a checked-in tarball in
   `frontend/vendor/` (provenance and upgrade steps in `frontend/vendor/README.md`),
   not a git-sha pin. To ship a library change: `npm run build && npm pack` in
   ui-components, vendor the tarball, re-point `frontend/package.json`,
