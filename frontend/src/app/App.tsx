@@ -1,8 +1,8 @@
 import { WorkGraphWorkspaceProvider } from '../work-graph/workspace';
 import { workGraphCacheIdentity } from '../work-graph/cacheIdentity';
 // frontend/src/app/App.tsx
-import { useRef, useState, useCallback, useContext, useEffect, useMemo, lazy } from 'react';
-import { SharedRecordingPage, shareTokenFromPath } from '../pages/SharedRecordingPage';
+import { useRef, useState, useCallback, useContext, useEffect, useMemo, lazy, Suspense } from 'react';
+import { shareTokenFromPath } from '../pages/sharePath';
 import {
   Stack,
   Breadcrumbs,
@@ -34,7 +34,6 @@ import { GatewayBridgeProvider } from '../contexts/GatewayBridgeContext';
 import { NotificationsProvider } from '../contexts/NotificationsContext';
 import { useDocumentsDomain } from '../providers/DocumentsDomainProvider';
 import { usePeopleDirectory } from '../hooks/usePeopleDirectory';
-import { PresentationDocumentPage } from '../components/doc-editor/PresentationDocumentPage';
 import { useStickyEditOffer } from '../components/doc-editor/presentationDocument';
 import { useDeckRecordings, useDeckRowSummaries } from '../components/doc-editor/deckApi';
 import { presentationOpenPath, presentationSourceCandidates, useCreatePresentation } from '../components/doc-editor/useCreatePresentation';
@@ -84,6 +83,10 @@ if (import.meta.env.DEV) {
 }
 
 // Lazy-loaded views
+// Loaded on demand: the share page carries the recording player and the deck
+// editor the rich composer; neither belongs in the entry chunk.
+const SharedRecordingPage = lazy(() => import('../pages/SharedRecordingPage'));
+const PresentationDocumentPage = lazy(() => import('../components/doc-editor/PresentationDocumentPage'));
 const PanelsView = lazy(() => import('../components/PanelsView'));
 const BigBrotherPanel = lazy(() => import('../components/BigBrotherPanel').then(m => ({ default: m.BigBrotherPanel })));
 const DocumentEditorPage = lazy(() => import('../components/doc-editor/DocumentEditorPage'));
@@ -179,7 +182,13 @@ export function App() {
   // <Routes> is mounted several branches further down and this decision has
   // to happen above all of them.
   const shareToken = shareTokenFromPath(window.location.pathname);
-  if (shareToken) return <SharedRecordingPage shareToken={shareToken} />;
+  if (shareToken) {
+    return (
+      <Suspense fallback={<LoadingState label="Loading recording..." testId="app-loading-shared-recording" />}>
+        <SharedRecordingPage shareToken={shareToken} />
+      </Suspense>
+    );
+  }
 
   // Loading: session restore in progress
   if (auth.status === 'loading') {
@@ -1248,6 +1257,7 @@ function DocumentEditorRoute(props: {
     return (
       <EditorShellBindingContext.Provider value={shellBinding}>
       <div className="flex min-h-0 flex-1 flex-col">
+        <Suspense fallback={<LoadingState label="Loading presentation..." />}>
         <PresentationDocumentPage
           documentId={documentId}
           idToken={idToken}
@@ -1256,6 +1266,7 @@ function DocumentEditorRoute(props: {
           onSearchSources={searchPresentationSources}
           className="min-h-0 flex-1"
         />
+        </Suspense>
       </div>
       </EditorShellBindingContext.Provider>
     );
