@@ -10,6 +10,7 @@ import {
   BooleanEditorRenderer, BooleanReaderRenderer,
 } from '@connorhoehn/ui-components';
 import { registerRenderer, registerFieldType } from './registry';
+import { registerCustomFieldTypes } from '../hooks/useCustomFieldTypes';
 
 import tasksDef from './tasks/definition';
 import richTextDef from './rich-text/definition';
@@ -120,6 +121,10 @@ registerRenderer('diagram', 'reader', DiagramReaderRenderer);
 registerRenderer('link-block', 'editor', LinkBlockEditorRenderer);
 registerRenderer('link-block', 'ack',    LinkBlockReaderRenderer);
 registerRenderer('link-block', 'reader', LinkBlockReaderRenderer);
+
+// User-defined field types (localStorage) extend a base type, so they register
+// after every built-in definition above.
+registerCustomFieldTypes();
 
 export {
   registerRenderer,

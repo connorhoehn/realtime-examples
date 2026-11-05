@@ -55,12 +55,12 @@ import type { LogEntry } from '../components/TabbedEventLog';
 import type { ConnectionState, GatewayMessage, GatewayError } from '../types/gateway';
 import type { UseAuthReturn } from '../hooks/useAuth';
 
-// Register custom (user-defined) field types from localStorage into the renderer registry.
-// Must run after the built-in renderer barrel so base types are already registered.
-import '../renderers';
-import { registerCustomFieldTypes } from '../hooks/useCustomFieldTypes';
+// The field renderer registry (`../renderers`) is not imported here: it pulls the
+// ui-components root barrel (its scalar and reader renderers are root-only), and an
+// eager import put that whole barrel in the entry chunk. Every module that reads the
+// registry imports the barrel itself, so it loads with the lazy route that needs it,
+// and the barrel registers the user-defined field types once the base types exist.
 import { MediaCatalogPage } from '../pages/MediaCatalogPage';
-registerCustomFieldTypes();
 
 // Dev-only: expose a pipeline demo data seeder on `window.__pipelineDemo` so
 // developers can populate sample pipelines + run history from the browser
