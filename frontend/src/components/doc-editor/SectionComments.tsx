@@ -2,7 +2,7 @@
 //
 // Section-scoped comment panel. The per-comment threaded rendering
 // (mentions, nested replies, resolve/unresolve UX) lives in
-// `CommentThread.tsx` — this file composes it alongside the top-level
+// the library's `CommentThreadNode` — this file composes it alongside the top-level
 // draft input, sort toggle, empty-state copy, and expand/collapse chrome.
 //
 // Styling: `Button`/`Chip`/`Inline`/`Textarea` composites from
@@ -34,13 +34,13 @@ import { MentionDropdown } from './MentionDropdown';
 import type { MentionDropdownHandle } from './MentionDropdown';
 import { useMentionUsers } from '../../hooks/useMentionUsers';
 import type { MentionUser } from '../../hooks/useMentionUsers';
-import CommentThreadNode, {
+import { CommentThreadNode, countAllComments } from '@connorhoehn/ui-components/doc-editor';
+import {
   MENTION_INITIAL,
-  countAllComments,
   detectMention,
   insertMention,
   type MentionState,
-} from './CommentThread';
+} from './commentMentions';
 
 // ---------------------------------------------------------------------------
 // Props
