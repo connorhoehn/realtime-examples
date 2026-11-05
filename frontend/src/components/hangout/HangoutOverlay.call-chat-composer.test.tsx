@@ -158,11 +158,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 // Keeping ChatPanel, QuoteBlock and EmptyState REAL — that's the whole point
 // of this file. Everything else HangoutOverlay pulls from the package is
 // unrelated chrome, stubbed the same way the other hangout suites do.
-vi.mock('@connorhoehn/ui-components', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-    InviteToCallDialog: () => null,
-    InviteCandidateList: () => null,
-}));
+
 
 vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -174,6 +170,8 @@ vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
       React.createElement('div', { 'data-testid': testId }, children),
     Button: ({ children, onClick, 'data-testid': testId }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
       React.createElement('button', { onClick, 'data-testid': testId }, children),
+    InviteToCallDialog: () => null,
+    InviteCandidateList: () => null,
 }));
 
 vi.mock('../../hooks/useVideoCall', () => ({

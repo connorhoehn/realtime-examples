@@ -78,7 +78,7 @@ import {
   Stack,
   Textarea,
 } from '@connorhoehn/ui-components/shared';
-import { InboxSection, InboxSectionRow } from '@connorhoehn/ui-components';
+import { InboxSection, InboxSectionRow } from '@connorhoehn/ui-components/shared';
 
 import {
   useInboxItems,

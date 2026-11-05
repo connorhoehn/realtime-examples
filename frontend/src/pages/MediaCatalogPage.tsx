@@ -14,7 +14,7 @@ import {
   PageHeader,
   SearchInput,
 } from '@connorhoehn/ui-components/shared';
-import { ImageThumbnail } from '@connorhoehn/ui-components';
+import { ImageThumbnail } from '@connorhoehn/ui-components/shared';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useMediaCatalog, type MediaCatalogRow } from '../hooks/useMediaCatalog';
 import { useAuthedMediaSrc } from '../hooks/useAuthedAttachmentSrc';

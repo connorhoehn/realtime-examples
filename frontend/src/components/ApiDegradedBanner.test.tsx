@@ -6,7 +6,7 @@
 
 import { describe, it, expect, afterEach } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
-import { ApiDegradedBanner } from '@connorhoehn/ui-components';
+import { ApiDegradedBanner } from '@connorhoehn/ui-components/shared';
 import type { ApiHealthSnapshot } from '../hooks/useApiHealth';
 
 const ok: ApiHealthSnapshot = { status: 'ok', checks: {}, failing: [] };

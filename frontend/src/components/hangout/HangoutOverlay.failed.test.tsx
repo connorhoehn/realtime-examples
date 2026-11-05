@@ -72,12 +72,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 // vite can't resolve at test-time. The Banner/Button stubs preserve
 // the test-relevant surface: variant + title for Banner, onClick +
 // children + data-testid passthrough for Button.
-vi.mock('@connorhoehn/ui-components', () => ({
-  // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
-  // overlay phase/banner behaviour, not the picker.
-  InviteToCallDialog: () => null,
-  InviteCandidateList: () => null,
-}));
+
 
 vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -121,6 +116,10 @@ vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
       { onClick, 'data-testid': testId, 'data-variant': variant, 'data-size': size },
       children,
     ),
+  // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
+  // overlay phase/banner behaviour, not the picker.
+  InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
 }));
 
 vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({

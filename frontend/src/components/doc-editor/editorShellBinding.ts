@@ -64,7 +64,7 @@ import type {
   FileKind,
   PresenceUser,
 } from '@connorhoehn/ui-components/shared';
-import type { WorkPerson } from '@connorhoehn/ui-components';
+import type { WorkPerson } from '@connorhoehn/ui-components/shared';
 import { useDocumentsDomainOptional } from '../../providers/DocumentsDomainProvider';
 import { useOptionalIdentity } from '../../contexts/IdentityContext';
 import { useCarryDevIdentity } from '../../utils/devIdentityLink';

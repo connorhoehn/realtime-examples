@@ -62,12 +62,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   ReactionPickerButton: () => null,
 }));
 
-vi.mock('@connorhoehn/ui-components', () => ({
-    // Mid-call invite surface (2026-08-23) — stubbed; these tests assert
-    // REC-pill phase gating, not the picker.
-    InviteToCallDialog: () => null,
-  InviteCandidateList: () => null,
-}));
+
 
 vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -80,6 +75,10 @@ vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
         React.createElement('div', { 'data-testid': testId }, children),
     Button: ({ children, onClick, 'data-testid': testId }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
         React.createElement('button', { onClick, 'data-testid': testId }, children),
+    // Mid-call invite surface (2026-08-23) — stubbed; these tests assert
+    // REC-pill phase gating, not the picker.
+    InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
 }));
 
 vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({

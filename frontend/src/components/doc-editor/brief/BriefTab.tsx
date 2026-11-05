@@ -19,7 +19,7 @@ import {
   OutcomeSection,
   WorkItemMetaBar,
   type WorkPerson,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { UseDocumentWorkResult } from '@connorhoehn/realtime-modules/client';
 import type { CommentThread } from '../../../types/document';
 import type { DocumentInfo } from '../DocumentListPage';

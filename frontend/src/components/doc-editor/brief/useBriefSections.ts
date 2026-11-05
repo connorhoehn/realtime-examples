@@ -18,7 +18,7 @@ import type {
   LinkedItem,
   WorkMetaOption,
   WorkPerson,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { FileKind, StatusPillTone } from '@connorhoehn/ui-components/shared';
 import {
   newWorkItemId,

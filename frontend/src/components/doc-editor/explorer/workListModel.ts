@@ -38,7 +38,7 @@ import type {
   WorkListItem,
   WorkListPerson,
   WorkListSignal,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import type { DocumentInfo } from '../DocumentListPage';
 
 // ---------------------------------------------------------------------------

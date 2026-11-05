@@ -33,7 +33,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button, InlinePlaceholder, SkeletonCard, Text } from '@connorhoehn/ui-components/shared';
-import { ImageThumbnail } from '@connorhoehn/ui-components';
+import { ImageThumbnail } from '@connorhoehn/ui-components/shared';
 import { WorkGraphApiError, type WorkGraphApiClient } from './api';
 
 export interface PreviewScope {

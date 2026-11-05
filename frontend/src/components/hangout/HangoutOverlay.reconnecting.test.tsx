@@ -78,12 +78,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   ReactionPickerButton: () => null,
 }));
 
-vi.mock('@connorhoehn/ui-components', () => ({
-  // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
-  // overlay phase/banner behaviour, not the picker.
-  InviteToCallDialog: () => null,
-  InviteCandidateList: () => null,
-}));
+
 
 vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -98,6 +93,10 @@ vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   FloatingPanel: () => null,
   IconButton: () => null,
   EmptyState: ({ title }: { title?: string }) => React.createElement('div', null, title ?? null),
+  // Mid-call invite surface (2026-08-23). Stubbed: these tests assert
+  // overlay phase/banner behaviour, not the picker.
+  InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
 }));
 
 vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({

@@ -41,7 +41,7 @@
 
 import { useMemo, useState, type RefObject } from 'react';
 import { InlinePopover, SegmentedControl, Button } from '@connorhoehn/ui-components/shared';
-import { InviteCandidateList, type InviteCandidate } from '@connorhoehn/ui-components';
+import { InviteCandidateList, type InviteCandidate } from '@connorhoehn/ui-components/shared';
 import { usePeopleDirectory } from '../../hooks/usePeopleDirectory';
 
 export type CallMode = 'video' | 'audio';

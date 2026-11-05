@@ -6,7 +6,7 @@ import {
   WorkNodePane,
   WORK_ACTIVITY_DEFAULT_MAX_EFFORTS,
 } from '@connorhoehn/ui-components/graph';
-import { CanvasPaneLayout } from '@connorhoehn/ui-components';
+import { CanvasPaneLayout } from '@connorhoehn/ui-components/shared';
 import {
   CollapsibleSection,
   ImageLightbox,

@@ -40,7 +40,7 @@ import {
   type AgentTaskStatus,
   NoAccessState,
 } from '@connorhoehn/ui-components/shared';
-import { AgentTaskCard, Workbench, type WorkbenchTab } from '@connorhoehn/ui-components';
+import { AgentTaskCard, Workbench, type WorkbenchTab } from '@connorhoehn/ui-components/shared';
 import { CommentThreadNode } from '@connorhoehn/ui-components/doc-editor';
 import {
   useDeckReviseStatus,

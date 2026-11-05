@@ -67,7 +67,7 @@ import DocumentAutomationsModal from './automation/DocumentAutomationsModal';
 // Optional: this page is also mounted in tests with no ToastProvider above it,
 // and a missing provider should cost the toast, not the page.
 import { ChatIcon, useToastOptional } from '@connorhoehn/ui-components/shared';
-import { DockedAside, FloatingCard } from '@connorhoehn/ui-components';
+import { DockedAside, FloatingCard } from '@connorhoehn/ui-components/shared';
 import { FollowModeBar } from '@connorhoehn/ui-components/doc-editor';
 import VersionHistoryPanel from './VersionHistoryPanel';
 import ActivityFeed from './ActivityFeed';

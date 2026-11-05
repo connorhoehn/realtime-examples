@@ -18,7 +18,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { ActiveCallBanner } from '@connorhoehn/ui-components';
+import { ActiveCallBanner } from '@connorhoehn/ui-components/shared';
 import { useIncomingCalls } from '../../hooks/useIncomingCalls';
 import { isRawId } from '../../utils/identityDisplay';
 import type { GatewayMessage } from '../../types/gateway';

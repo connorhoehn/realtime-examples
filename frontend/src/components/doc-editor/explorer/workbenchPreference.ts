@@ -16,7 +16,7 @@
 // the explorer wrote before this file existed, so a remembered choice still
 // applies.
 
-import type { ContextColumnState } from '@connorhoehn/ui-components';
+import type { ContextColumnState } from '@connorhoehn/ui-components/shared';
 import type { SidebarStorageReader, SidebarStorageWriter } from '../../sidebarPreference';
 
 export type WorkbenchSurface = 'document' | 'list';

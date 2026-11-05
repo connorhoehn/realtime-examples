@@ -50,7 +50,7 @@ import {
   type DocumentResultItem,
   type DropdownMenuSection,
 } from '@connorhoehn/ui-components/shared';
-import { CallPresenceIndicator } from '@connorhoehn/ui-components';
+import { CallPresenceIndicator } from '@connorhoehn/ui-components/shared';
 import { ChevronIcon, PlusIcon, SlidersIcon, UploadIcon } from '@connorhoehn/ui-components/shared';
 import { usePromptContext } from '@connorhoehn/ui-components/hooks';
 import { useDocumentCallIndicators } from './call/useDocumentCallIndicators';

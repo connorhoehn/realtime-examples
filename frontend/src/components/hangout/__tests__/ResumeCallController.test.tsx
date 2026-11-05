@@ -14,7 +14,8 @@ import type { ResumableCall } from '../../../hooks/useActiveCallResume';
 
 // Capture the props handed to the ui-components dialog.
 const dialogProps: any[] = [];
-vi.mock('@connorhoehn/ui-components', () => ({
+vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
     ResumeCallDialog: (props: any) => {
         dialogProps.push(props);
         return null;

@@ -13,7 +13,7 @@ import {
   CommentIcon,
   type FileKind,
 } from '@connorhoehn/ui-components/shared';
-import { type ContextColumnEntry } from '@connorhoehn/ui-components';
+import { type ContextColumnEntry } from '@connorhoehn/ui-components/shared';
 import { PhoneIcon } from '@connorhoehn/ui-components/shared';
 import type { RunDraftPhase } from '@connorhoehn/realtime-modules/client/documents';
 import type { StoredDocumentTask, WorkbenchTabId } from '../editorShellBinding';

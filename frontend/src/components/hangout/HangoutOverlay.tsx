@@ -73,7 +73,7 @@ import {
 } from '@connorhoehn/lvs-react';
 import type { RosterParticipant } from '@connorhoehn/ui-components/video';
 import { ChatPanel } from '@connorhoehn/ui-components/social';
-import { InviteCandidateList } from '@connorhoehn/ui-components';
+import { InviteCandidateList } from '@connorhoehn/ui-components/shared';
 import { useToastOptional } from '@connorhoehn/ui-components/shared';
 import { ReactionOverlay, ReactionPickerButton } from '@connorhoehn/ui-components/video';
 import { useChat as useCallChat } from '../../hooks/useChat';

@@ -70,10 +70,7 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
 
 // Banner/Button are NOT stubbed to null here — the banner's own text and its
 // Rejoin affordance are the thing under test.
-vi.mock('@connorhoehn/ui-components', () => ({
-  InviteToCallDialog: () => null,
-  InviteCandidateList: () => null,
-}));
+
 
 vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
@@ -90,6 +87,8 @@ vi.mock('@connorhoehn/ui-components/shared', async (importOriginal) => ({
     children, onClick, 'data-testid': testId,
   }: { children?: React.ReactNode; onClick?: () => void; 'data-testid'?: string }) =>
     React.createElement('button', { 'data-testid': testId, onClick }, children),
+  InviteToCallDialog: () => null,
+  InviteCandidateList: () => null,
 }));
 
 vi.mock('@connorhoehn/ui-components/social', async (importOriginal) => ({

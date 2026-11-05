@@ -16,7 +16,7 @@
 //     Anything that still looks like a raw id/UUID collapses to
 //     "Someone" — raw identifiers never render.
 
-import { ResumeCallDialog } from '@connorhoehn/ui-components';
+import { ResumeCallDialog } from '@connorhoehn/ui-components/shared';
 import { isDocumentCallLobby } from '../doc-editor/call/documentCallModel';
 import { useActiveCallResume } from '../../hooks/useActiveCallResume';
 import { safeDisplayLabel } from '../../utils/identityDisplay';

@@ -45,7 +45,7 @@ import {
   type RunDraftStatus,
   type RunEstimate as PanelEstimate,
   type RunDraftSourceItem,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import {
   Banner,
   Button,

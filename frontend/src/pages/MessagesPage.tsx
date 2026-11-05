@@ -105,7 +105,7 @@ import {
   Modal,
 } from '@connorhoehn/ui-components/shared';
 import { HangoutPreJoinShell } from '@connorhoehn/ui-components/video';
-import { ViewportFillRegion } from '@connorhoehn/ui-components';
+import { ViewportFillRegion } from '@connorhoehn/ui-components/shared';
 import {
   ALL_CONVERSATION_FEATURES as CONVERSATION_FEATURES,
   callRefFromMetadata,
@@ -136,7 +136,7 @@ import { useHangoutDomainOptional } from '../providers/HangoutDomainProvider';
 import { updateRoom } from '@connorhoehn/realtime-modules/client/hangout-rooms';
 import { useDocumentsUnavailable } from '../hooks/useDocumentAvailability';
 import { useDocumentsDomainOptional } from '../providers/DocumentsDomainProvider';
-import { SplitPane } from '@connorhoehn/ui-components';
+import { SplitPane } from '@connorhoehn/ui-components/shared';
 import { useGateway } from '@connorhoehn/realtime-modules/client';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 import type { GatewayMessage } from '../types/gateway';

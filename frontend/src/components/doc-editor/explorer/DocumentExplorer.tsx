@@ -116,7 +116,7 @@ import {
   type ContextColumnState,
   type ContextColumnPanel,
   ViewportFillRegion,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import { usePresenceContextOptional } from '../../../contexts/PresenceContext';
 import { useOptionalIdentity } from '../../../contexts/IdentityContext';
 import { useDocumentShare, documentShareUrl } from '../../../hooks/useDocumentShare';

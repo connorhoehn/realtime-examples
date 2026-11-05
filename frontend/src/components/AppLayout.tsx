@@ -25,7 +25,11 @@ import { usePresenceContext } from '../contexts/PresenceContext';
 import { useSharedNotifications } from '../contexts/NotificationsContext';
 
 import { ConnectionPill, MoonIcon, SunIcon } from '@connorhoehn/ui-components/shared';
-import { ApiDegradedBanner, CallPresenceIndicator, NavTabs } from '@connorhoehn/ui-components';
+import {
+  ApiDegradedBanner,
+  CallPresenceIndicator,
+  NavTabs,
+} from '@connorhoehn/ui-components/shared';
 import { AppShell, Banner, Button, useToast } from '@connorhoehn/ui-components/shared';
 import { getDevIdentityOverrideIssue } from '../hooks/useAuth';
 import { summarizeActiveCall } from './hangout/activeCallSummary';

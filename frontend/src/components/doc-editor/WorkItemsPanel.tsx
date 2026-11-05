@@ -23,7 +23,7 @@ import {
   ChangeReviewList,
   type ChangeReviewStatus,
   type ChangeReviewVerdict,
-} from '@connorhoehn/ui-components';
+} from '@connorhoehn/ui-components/shared';
 import {
   ProposalCard,
   WorkItemRow,

@@ -17,7 +17,11 @@ import {
   type WorkListRow,
   type WorkRollup,
 } from '@connorhoehn/realtime-modules/client';
-import { WorkListView, type WorkListFilterFacet, type WorkListItem } from '@connorhoehn/ui-components';
+import {
+  WorkListView,
+  type WorkListFilterFacet,
+  type WorkListItem,
+} from '@connorhoehn/ui-components/shared';
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
 import type { DocumentInfo } from '../DocumentListPage';
 import {
