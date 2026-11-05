@@ -67,6 +67,7 @@ vi.mock('../../providers/HangoutDomainProvider', () => ({
 }));
 
 import MessagesPage from '../MessagesPage';
+import { openMessageActions } from '../../test-utils/messageActions';
 
 afterEach(cleanup);
 beforeEach(() => { dock_.session = { phase: 'live', inCall: true, lobbyName: 'room:design-guild' }; dock_.activeDockId = 'chat-canvas'; dock_.targets.length = 0; dock_.unregistered.clear(); dock_.dockTo.mockClear(); });
@@ -102,6 +103,7 @@ describe('the conversation composer (ContextComposer)', () => {
     expect(screen.queryByTestId('composer-workflow')).toBeNull();
     expect(screen.queryByTestId('rich-chat-surface-references')).toBeNull();
 
+    openMessageActions(screen.getAllByTestId('chat-message')[0]!);
     await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Reply' })[0]!); });
     await waitFor(() => expect(screen.getByTestId('composer-reply')).toHaveTextContent('Can you look at the deck?'));
     expect(screen.getByTestId('rich-chat-surface')).toHaveAttribute('data-collapsed', 'false');

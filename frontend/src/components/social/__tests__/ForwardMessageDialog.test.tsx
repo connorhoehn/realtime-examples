@@ -15,6 +15,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { ChatPanel, type ConversationItem } from '@connorhoehn/ui-components';
 import { ForwardMessageDialog } from '../ForwardMessageDialog';
+import { openMessageActions } from '../../../test-utils/messageActions';
 import type { ForwardableMessage } from '../../../hooks/useForwardMessage';
 
 afterEach(cleanup);
@@ -116,6 +117,7 @@ describe('the trigger, from a real click on the action bar', () => {
 
   it('reaches the host, which anchors the picker to it', () => {
     render(<Host />);
+    openMessageActions();
     fireEvent.click(screen.getByTestId('message-actions-forward'));
     expect(screen.getByTestId('anchored-to')).toHaveTextContent('message-actions-forward');
     expect(screen.getByTestId('forward-message-popover')).toBeInTheDocument();

@@ -20,6 +20,7 @@ import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/re
 import { GatewayContext } from '@connorhoehn/realtime-modules/client';
 import type { ReactNode } from 'react';
 import DocumentChatPanel from '../DocumentChatPanel';
+import { openMessageActions } from '../../../test-utils/messageActions';
 
 const h = vi.hoisted(() => ({
   messages: [] as Array<Record<string, unknown>>,
@@ -201,6 +202,7 @@ describe("pinning in a document's conversation", () => {
     );
 
     await waitFor(() => expect(rest.listPins).toHaveBeenCalledWith('room:design'));
+    openMessageActions();
     fireEvent.click(screen.getByTestId('message-actions-pin'));
 
     await waitFor(() => expect(rest.pin).toHaveBeenCalledWith(expect.objectContaining({
@@ -217,6 +219,7 @@ describe("pinning in a document's conversation", () => {
     ];
     render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
     expect(screen.getByTestId('document-chat-thread')).toBeTruthy();
+    openMessageActions();
     expect(screen.queryByTestId('message-actions-pin')).toBeNull();
   });
 });

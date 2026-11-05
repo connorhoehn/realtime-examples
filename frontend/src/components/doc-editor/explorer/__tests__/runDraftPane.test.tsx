@@ -27,6 +27,7 @@ vi.mock('../../../../contexts/WebSocketContext', () => ({ useWebSocketContextOpt
 
 import { RunDraftPane, sourceItemsOf, estimateRows, panelStatusOf, pipelineModelFacts, taskStatusOf, useRunDraftPanel, RUN_DRAFT_PANEL_ID } from '../RunDraftPane';
 import { runDraftEntry, workbenchEntries } from '../workbenchEntries';
+import { chooseOption, selectValue } from '../../../../test-utils/selectListbox';
 
 const PROBE = {
   id: 'audit-rollup-probe', name: 'audit rollup probe', status: 'published', kind: 'workflow', version: 1,
@@ -109,7 +110,8 @@ describe('RunDraftPane states', () => {
   it('model: disabled with its reason without agent steps; live with them, and Save sends the override', async () => {
     const r0 = run({ draft: draft(), phase: 'draft' });
     const first = renderPane(r0);
-    const probeModel = screen.getByTestId('run-draft-field-model').querySelector('select') as HTMLSelectElement;
+    // The model picker is the library listbox Select (2.445+): a combobox trigger, not a <select>.
+    const probeModel = screen.getByTestId('run-draft-field-model').querySelector('[data-ui-control="select"]') as HTMLButtonElement;
     expect(probeModel.disabled).toBe(true);
     expect(screen.getByTestId('run-draft-field-model').textContent).toContain('no agent step');
     first.unmount();
@@ -117,10 +119,10 @@ describe('RunDraftPane states', () => {
     catalogState.entries = [{ ...PROBE, id: 'agent-flow', name: 'agent flow', nodes: [{ data: { type: 'agent', model: 'haiku' } }] }];
     const r = run({ draft: draft({ pipelineId: 'agent-flow' }), phase: 'draft' });
     renderPane(r);
-    const select = screen.getByTestId('run-draft-field-model').querySelector('select') as HTMLSelectElement;
+    const select = screen.getByTestId('run-draft-field-model').querySelector('[data-ui-control="select"]') as HTMLButtonElement;
     expect(select.disabled).toBe(false);
-    expect(select.value).toBe('');
-    fireEvent.change(select, { target: { value: 'sonnet' } });
+    expect(selectValue(select)).toBe('');
+    chooseOption(select, 'sonnet');
     expect(screen.getByTestId('run-draft-status').textContent).toBe('Not saved');
     fireEvent.click(screen.getByTestId('run-draft-save'));
     await waitFor(() => expect(r.save).toHaveBeenCalledWith({ pipelineId: 'agent-flow', instruction: 'Roll up the probe', model: 'sonnet' }));

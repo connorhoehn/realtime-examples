@@ -13,6 +13,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act, waitFor } from '@testing-library/react';
 import DocumentChatPanel from '../DocumentChatPanel';
+import { openMessageActions } from '../../../test-utils/messageActions';
 import type { GatewayMessage } from '../../../types/gateway';
 
 // ---------------------------------------------------------------------------
@@ -352,6 +353,7 @@ describe('DocumentChatPanel', () => {
     }];
     render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
 
+    openMessageActions();
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     expect(screen.getByTestId('quote-block')).toHaveTextContent('does the canvas ship this week?');
 
@@ -374,6 +376,7 @@ describe('DocumentChatPanel', () => {
     }];
     render(<DocumentChatPanel {...base} channel="room:design" roomName="design" />);
 
+    openMessageActions();
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     expect(screen.getByTestId('quote-block')).toBeTruthy();
     fireEvent.click(screen.getByTestId('quote-block-dismiss'));

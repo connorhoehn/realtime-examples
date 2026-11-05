@@ -212,6 +212,7 @@ vi.mock('@connorhoehn/lvs-react', async () => {
 });
 
 import { HangoutOverlay } from './HangoutOverlay';
+import { openMessageActions } from '../../test-utils/messageActions';
 
 function hookReturn() {
   return {
@@ -330,6 +331,7 @@ describe('HangoutOverlay — call chat composer', () => {
     }];
     renderOverlay();
 
+    openMessageActions();
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     expect(screen.getByTestId('quote-block')).toHaveTextContent('can you screen share?');
 
@@ -349,6 +351,7 @@ describe('HangoutOverlay — call chat composer', () => {
     }];
     renderOverlay();
 
+    openMessageActions();
     fireEvent.click(screen.getByRole('button', { name: 'Reply' }));
     expect(screen.getByTestId('quote-block')).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('quote-block-dismiss'));

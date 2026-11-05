@@ -51,26 +51,13 @@ export interface SuggestChangesOptions {
   register?: (editor: Editor) => (() => void) | void;
 }
 
-declare module '@tiptap/core' {
-  interface Commands<ReturnType> {
-    suggestChanges: {
-      /** Turn suggestion mode on or off. */
-      setSuggestionMode: (enabled: boolean) => ReturnType;
-      /** Flip suggestion mode. */
-      toggleSuggestionMode: () => ReturnType;
-      /** Accept one suggestion: keep its insertions, remove its deletions. */
-      acceptSuggestion: (id: SuggestionIdentity) => ReturnType;
-      /** Reject one suggestion: drop its insertions, restore its deletions. */
-      rejectSuggestion: (id: SuggestionIdentity) => ReturnType;
-      /** Accept every suggestion in the document. */
-      acceptAllSuggestions: () => ReturnType;
-      /** Reject every suggestion in the document. */
-      rejectAllSuggestions: () => ReturnType;
-      /** Move the selection onto a suggestion. */
-      selectSuggestion: (id: SuggestionIdentity) => ReturnType;
-    };
-  }
-}
+// The `suggestChanges` command augmentation of `@tiptap/core` is declared by
+// @connorhoehn/ui-components (2.49x+), which absorbed this extension. Two
+// declarations of the same augmentation must use the IDENTICAL
+// `SuggestionIdentity` type (TS2717), and ours is the vendored copy's, so we
+// take the library's declaration instead of repeating it. The type-only
+// import guarantees it is in the program wherever this file is compiled.
+import type {} from '@connorhoehn/ui-components/doc-editor';
 
 interface SuggestChangesStorage {
   unregister?: (() => void) | undefined;

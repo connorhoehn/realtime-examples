@@ -93,34 +93,23 @@ backlog priorities.
   additive. Never pin v0.2.4 — its tag ships a broken
   `file:../distributed-core` dep that crashes npm arborist).
 - **`@connorhoehn/event-catalog`** — `#5911f95e…` = **0.8.4** (the `connorhoehnslalom/event-catalog` fork)
-- **`@connorhoehn/ui-components`** — consumed by `frontend/`; see
-  frontend/package.json for the pin.
+- **`@connorhoehn/ui-components`** — consumed by `frontend/` under that alias;
+  the real package is `@connorhoehnslalom/ui-components`. Since 2.501.0
+  (2026-11-04) it is a `file:` pin to a checked-in tarball in
+  `frontend/vendor/` (provenance and upgrade steps in `frontend/vendor/README.md`),
+  not a git-sha pin. To ship a library change: `npm run build && npm pack` in
+  ui-components, vendor the tarball, re-point `frontend/package.json`,
+  `npm install`, then verify the bytes and restart the dev server:
 
-  **Shipping a change to it takes four steps, and skipping any one of
-  them leaves the app running the old code with no error anywhere.**
-  This has cost real debugging time twice; the symptom is always "my fix
-  works in the library's tests and does nothing in the browser".
-
-  1. **Commit `dist/`, not just `src/`.** `dist/` is checked in (240
-     files) and the `prepare` script is `test -f dist/index.js || …`, so
-     it does NOT rebuild for a consumer. A SHA ships whatever build was
-     committed with it. Run `npm run build` and stage `dist` too.
-  2. **Re-pin, and check the pin afterwards.** `npm install` REWRITES
-     `package.json` to the SHA it resolved, and if its git cache has not
-     seen your commit yet it will quietly substitute a different one —
-     usually the previous HEAD. Always `grep ui-components package.json`
-     after installing and confirm it is still your SHA.
-  3. **Verify the bytes.** `shasum node_modules/@connorhoehn/ui-components/dist/pipelines.js`
-     against the same file in the ui-components checkout. Equal means the
-     right build is installed. Grepping for a function name proves
-     nothing — the bundle is minified and locals are renamed; object
-     PROPERTY names do survive, so grep one of those if you need a marker.
-  4. **Restart the dev server process.** `ui-components` is in
+  1. **Verify the bytes.** `shasum node_modules/@connorhoehn/ui-components/dist/pipelines.js`
+     against `tar -xOzf vendor/<tgz> package/dist/pipelines.js | shasum`.
+     Grepping for a function name proves nothing — the bundle is minified;
+     object PROPERTY names survive, so grep one of those if you need a marker.
+  2. **Restart the dev server process.** `ui-components` is in
      `optimizeDeps.exclude`, but Vite still caches its transform in
      memory. Deleting `node_modules/.vite` under a RUNNING server does
      nothing. Use Tilt (`tilt trigger frontend-dev`) and confirm the
-     resource actually reaches `updateStatus: ok` — it can sit on
-     `pending` indefinitely, and then it has not restarted anything.
+     resource actually reaches `updateStatus: ok`.
 
   To check what the server is really serving, without guessing:
 

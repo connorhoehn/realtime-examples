@@ -13,6 +13,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/react';
 import AgentConfig from '../nodes/agent/AgentConfig';
+import { selectValues } from '../../../test-utils/selectListbox';
 import type { AgentNodeData } from '../../../types/pipeline';
 
 function baseData(overrides: Partial<AgentNodeData> = {}): AgentNodeData {
@@ -227,8 +228,7 @@ describe('AgentConfig — runtime and context budget', () => {
 describe('AgentConfig — model', () => {
   it('offers tier aliases, not pinned model ids', () => {
     const { getByLabelText } = render(<AgentConfig data={baseData()} onChange={vi.fn()} />);
-    const select = getByLabelText('Model') as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(['sonnet', 'opus', 'haiku']);
+    expect(selectValues(getByLabelText('Model'))).toEqual(['sonnet', 'opus', 'haiku']);
   });
 
   it('changing the model emits the alias', () => {

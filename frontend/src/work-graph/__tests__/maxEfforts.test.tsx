@@ -1,5 +1,4 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type { ChatSidePanelRef } from '@connorhoehn/ui-components/social';
@@ -50,6 +49,7 @@ vi.mock('../../contexts/IdentityContext', () => ({
 
 import { ActiveWorkGraphPanel } from '../WorkGraphPanel';
 import { WorkGraphWorkspaceProvider } from '../workspace';
+import { chooseOption } from '../../test-utils/selectListbox';
 
 const DAY = '2026-09-21';
 const TIMEZONE = 'America/New_York';
@@ -113,12 +113,19 @@ describe('how many parallel activities the panel draws', () => {
   it('writes the reader’s choice into the panel URL, and clears it back to the default', async () => {
     const view = renderPanel();
     expect(await screen.findByTestId('work-activity-canvas')).toBeInTheDocument();
-    await userEvent.selectOptions(view.control(), 'all');
+    chooseOption(view.control(), 'all');
     expect(view.max()).toBe('0');
-    await userEvent.selectOptions(screen.getByTestId('work-activity-header-max-efforts'), '3');
+    chooseOption(screen.getByTestId('work-activity-header-max-efforts'), '3');
     expect(view.max()).toBe('3');
+    cleanup();
     // Back to the renderer's own default, which a link must not have to say.
-    await userEvent.selectOptions(screen.getByTestId('work-activity-header-max-efforts'), '2');
-    expect(view.max()).toBeNull();
+    // This harness passes the panel ref as a fixed prop, so the control keeps
+    // showing the value the panel was opened with; the library listbox Select
+    // (2.445+) ignores choosing the option it already shows, as the platform
+    // <select> never did. Open at 3 so choosing 2 is a real change.
+    const atThree = renderPanel('3');
+    expect(await screen.findByTestId('work-activity-canvas')).toBeInTheDocument();
+    chooseOption(atThree.control(), '2');
+    expect(atThree.max()).toBeNull();
   });
 });

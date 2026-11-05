@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import TriggerConfig from '../TriggerConfig';
+import { selectLabels } from '../../../../../test-utils/selectListbox';
 import { ToastProvider } from '@connorhoehn/ui-components';
 import type { TriggerNodeData } from '../../../../../types/pipeline';
 
@@ -53,6 +54,7 @@ describe('TriggerConfig — the authored label', () => {
 
   it('still offers the platform option in the type list', () => {
     show({ triggerType: 'manual' });
-    expect(screen.getByRole('option', { name: 'Started by the platform' })).toBeTruthy();
+    // The type picker is a listbox (ui-components 2.445+): its options exist only while open.
+    expect(selectLabels(screen.getByLabelText(/trigger type/i))).toContain('Started by the platform');
   });
 });
