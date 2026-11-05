@@ -75,7 +75,9 @@ backlog priorities.
   (`frontend/node_modules/@connorhoehn/ui-components/skills/ui-page-build/SKILL.md`).
   Start from a page template (`PageFrame`, `CollectionPage`,
   `MasterDetailPage`, `DetailPage`, `DashboardPage`, `SettingsPage`), not a
-  blank component. `npm run lint` in `frontend/` runs the library's ESLint
+  blank component. Import from the subpath the index names (`/shared`,
+  `/social`, `/video`…; `AppShell` and `ThemeProvider` are on `/shared`), not
+  the root barrel, which pulls every optional peer. `npm run lint` in `frontend/` runs the library's ESLint
   plugin; existing offenders are baselined per file in
   `frontend/eslint.ui-baseline.mjs` and new files must be clean.
 
@@ -106,7 +108,7 @@ backlog priorities.
 - **`@connorhoehn/event-catalog`** — `#5911f95e…` = **0.8.4** (the `connorhoehnslalom/event-catalog` fork)
 - **`@connorhoehn/ui-components`** — consumed by `frontend/` under that alias;
   the real package is `@connorhoehnslalom/ui-components`. Since 2026-11-04 (currently
-  2.504.0) it is a `file:` pin to a checked-in tarball in
+  2.505.0) it is a `file:` pin to a checked-in tarball in
   `frontend/vendor/` (provenance and upgrade steps in `frontend/vendor/README.md`),
   not a git-sha pin. To ship a library change: `npm run build && npm pack` in
   ui-components, vendor the tarball, re-point `frontend/package.json`,
