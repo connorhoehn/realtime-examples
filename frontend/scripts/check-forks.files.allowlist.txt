@@ -191,14 +191,11 @@ DEBT renderers/types.ts  # block-renderer fork, diverged vs ui-components/src/re
 #   26 entries
 # ---------------------------------------------------------------------------
 DEBT components/doc-editor/ActivityFeed.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/ActivityFeed.tsx
-DEBT components/doc-editor/CommentThread.test.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/__tests__/CommentThread.test.tsx
-DEBT components/doc-editor/CommentThread.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/CommentThread.tsx
 DEBT components/doc-editor/DocumentEditorPage.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/DocumentEditorPage.tsx
 DEBT components/doc-editor/DocumentHeader.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/DocumentHeader.tsx
 DEBT components/doc-editor/DocumentListPage.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/DocumentListPage.tsx
 DEBT components/doc-editor/MentionDropdown.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/MentionDropdown.tsx
 DEBT components/doc-editor/MyMentionsPanel.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/MyMentionsPanel.tsx
-DEBT components/doc-editor/ParticipantAvatars.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/ParticipantAvatars.tsx
 DEBT components/doc-editor/ReaderMode.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/ReaderMode.tsx
 DEBT components/doc-editor/ReaderSectionCard.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/ReaderSectionCard.tsx
 DEBT components/doc-editor/ReaderSummary.tsx  # doc-editor fork, diverged vs ui-components/src/components/doc-editor/ReaderSummary.tsx
@@ -274,8 +271,6 @@ DEBT components/ActivityPanel.tsx  # component fork, diverged vs ui-components/s
 DEBT components/AppLayout.tsx  # component fork, diverged vs ui-components/src/components/layout/AppLayout.tsx
 DEBT components/BigBrotherPanel.tsx  # component fork, diverged vs ui-components/src/components/misc/BigBrotherPanel.tsx
 DEBT components/CanvasCursorBoard.tsx  # component fork, diverged vs ui-components/src/components/collaboration/CanvasCursorBoard.tsx
-DEBT components/CollapsedIconStrip.tsx  # component fork, diverged vs ui-components/src/components/layout/CollapsedIconStrip.tsx
-DEBT components/CollapsibleSidebar.tsx  # component fork, diverged vs ui-components/src/components/layout/CollapsibleSidebar.tsx
 DEBT components/CursorCanvas.tsx  # component fork, diverged vs ui-components/src/components/collaboration/CursorCanvas.tsx
 DEBT components/CursorModeSelector.tsx  # component fork, diverged vs ui-components/src/components/collaboration/CursorModeSelector.tsx
 DEBT components/ErrorBoundary.tsx  # component fork, diverged vs ui-components/src/components/misc/ErrorBoundary.tsx

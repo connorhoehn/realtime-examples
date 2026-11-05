@@ -129,14 +129,6 @@ const ALLOW = [
       'but the redlining surface is being actively reworked; deciding that ' +
       'belongs to whoever owns doc-editor, not to a dead-code sweep.',
   },
-  {
-    file: 'src/components/doc-editor/ActivityFeed.tsx',
-    reason:
-      'Dead — the live sidebar feed is components/ActivityPanel.tsx, which has ' +
-      'its own useActivityFeed. dfd388d1 taught THIS one to describe eight ' +
-      'doc.* events and none of it reached a screen. Not deleted here only ' +
-      'because doc-editor/ is owned by another lane; hand it over.',
-  },
 ];
 
 const allowed = new Map(ALLOW.map((a) => [a.file, a.reason]));
@@ -157,7 +149,9 @@ function htmlEntries() {
 }
 
 const CODE_RE = /\.(tsx?|jsx?|mts|cts)$/;
-const isTest = (f) => /(^|\/)__tests__\//.test(f) || /\.(test|spec)\.[tj]sx?$/.test(f);
+// src/test-utils/ holds helpers shared by tests only (listbox Select, message
+// action popover); they are test code, not app modules.
+const isTest = (f) => /(^|\/)__tests__\//.test(f) || /\.(test|spec)\.[tj]sx?$/.test(f) || f.startsWith('src/test-utils/');
 
 // `git ls-files` is the file list because it excludes build output and
 // anything ignored. It reports the INDEX, though, so a file deleted in the

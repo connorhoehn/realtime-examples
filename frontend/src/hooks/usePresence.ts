@@ -83,7 +83,7 @@ export interface UsePresenceOptions {
   displayName: string;
   /** Local user's stable id (Cognito sub). Included in presence metadata so
    * other clients can target this user — required by the per-user call
-   * button in CollapsibleSidebar. */
+   * call button (originally in the retired CollapsibleSidebar). */
   userId?: string | null;
   /** Per-tab WebSocket clientId. When provided, the local user is
    *  optimistically added to the roster right after we send our

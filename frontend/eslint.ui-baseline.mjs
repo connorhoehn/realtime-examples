@@ -5,7 +5,7 @@
 // files only; new files get the recommended errors. Counts are a record, not
 // a ratchet ESLint enforces: re-run the script and review the diff.
 //
-// Totals: 35 files; button-explicit-variant 12, no-arbitrary-token-values 75, no-hand-rolled-separators 14, no-inline-style 22, no-raw-controls 1.
+// Totals: 34 files; button-explicit-variant 12, no-arbitrary-token-values 75, no-hand-rolled-separators 14, no-inline-style 21, no-raw-controls 1.
 export const UI_BASELINE = {
   "src/components/BigBrotherPanel.tsx": { "ui-components/no-arbitrary-token-values": 1, "ui-components/no-inline-style": 1 },
   "src/components/CanvasCursorBoard.tsx": { "ui-components/no-inline-style": 4 },
@@ -18,7 +18,6 @@ export const UI_BASELINE = {
   "src/components/TabbedEventLog.tsx": { "ui-components/no-arbitrary-token-values": 1 },
   "src/components/TableCursorGrid.tsx": { "ui-components/no-inline-style": 1 },
   "src/components/TextCursorEditor.tsx": { "ui-components/no-inline-style": 3 },
-  "src/components/doc-editor/CommentThread.tsx": { "ui-components/no-inline-style": 1 },
   "src/components/doc-editor/ReaderMode.tsx": { "ui-components/no-arbitrary-token-values": 1, "ui-components/no-inline-style": 1 },
   "src/components/doc-editor/ReaderSummary.tsx": { "ui-components/no-arbitrary-token-values": 3 },
   "src/components/doc-editor/ReviewMode.tsx": { "ui-components/no-arbitrary-token-values": 1, "ui-components/no-inline-style": 1 },
