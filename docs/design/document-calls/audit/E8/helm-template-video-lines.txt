@@ -1,1 +1,0 @@
-32:  VIDEO_API_URL: "http://sfu.live-streaming.svc.cluster.local:3001"

@@ -1,0 +1,201 @@
+{
+  "dashboard": {
+    "title": "Ingest Subsystem Observability",
+    "uid": "ingest-observability",
+    "version": 1,
+    "timezone": "browser",
+    "refresh": "10s",
+    "time": {
+      "from": "now-1h",
+      "to": "now"
+    },
+    "panels": [
+      {
+        "id": 1,
+        "type": "stat",
+        "title": "Queue Depth",
+        "targets": [
+          {
+            "expr": "ingest_queue_depth{service=\"social-api\"}",
+            "legendFormat": "Queued Items"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+        "fieldConfig": {
+          "defaults": {
+            "color": { "mode": "thresholds" },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "value": 0, "color": "green" },
+                { "value": 100, "color": "yellow" },
+                { "value": 500, "color": "red" }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 2,
+        "type": "stat",
+        "title": "Dead Letter Queue Depth",
+        "targets": [
+          {
+            "expr": "ingest_dlq_depth{service=\"social-api\"}",
+            "legendFormat": "Failed Items"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+        "fieldConfig": {
+          "defaults": {
+            "color": { "mode": "thresholds" },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "value": 0, "color": "green" },
+                { "value": 10, "color": "yellow" },
+                { "value": 50, "color": "red" }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 3,
+        "type": "timeseries",
+        "title": "Items Processed (by status)",
+        "targets": [
+          {
+            "expr": "rate(ingest_items_total{service=\"social-api\"}[5m])",
+            "legendFormat": "{{status}}"
+          }
+        ],
+        "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "drawStyle": "line",
+              "lineInterpolation": "smooth",
+              "fillOpacity": 10
+            }
+          }
+        }
+      },
+      {
+        "id": 4,
+        "type": "gauge",
+        "title": "Sync Duration (p95)",
+        "targets": [
+          {
+            "expr": "histogram_quantile(0.95, rate(ingest_sync_duration_seconds_bucket{service=\"social-api\"}[5m]))",
+            "legendFormat": "p95 Sync Duration"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 4, "w": 6, "h": 4 },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "s",
+            "color": { "mode": "thresholds" },
+            "thresholds": {
+              "mode": "absolute",
+              "steps": [
+                { "value": 0, "color": "green" },
+                { "value": 30, "color": "yellow" },
+                { "value": 60, "color": "red" }
+              ]
+            }
+          }
+        }
+      },
+      {
+        "id": 5,
+        "type": "histogram",
+        "title": "Mapping Confidence Distribution",
+        "targets": [
+          {
+            "expr": "ingest_mapping_confidence{service=\"social-api\"}",
+            "legendFormat": "Confidence"
+          }
+        ],
+        "gridPos": { "x": 6, "y": 4, "w": 6, "h": 4 },
+        "fieldConfig": {
+          "defaults": {
+            "unit": "percentunit",
+            "custom": {
+              "bucketSize": 0.1
+            }
+          }
+        }
+      },
+      {
+        "id": 6,
+        "type": "timeseries",
+        "title": "Sync Success vs Failure Rate",
+        "targets": [
+          {
+            "expr": "rate(ingest_items_total{service=\"social-api\",status=\"done\"}[5m])",
+            "legendFormat": "Success"
+          },
+          {
+            "expr": "rate(ingest_items_total{service=\"social-api\",status=\"failed\"}[5m])",
+            "legendFormat": "Failure"
+          }
+        ],
+        "gridPos": { "x": 0, "y": 8, "w": 12, "h": 6 },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "drawStyle": "line",
+              "lineInterpolation": "smooth",
+              "fillOpacity": 20
+            }
+          },
+          "overrides": [
+            {
+              "matcher": { "id": "byName", "options": "Failure" },
+              "properties": [{ "id": "color", "value": { "fixedColor": "red", "mode": "fixed" } }]
+            }
+          ]
+        }
+      },
+      {
+        "id": 7,
+        "type": "table",
+        "title": "Items by Status (last 5m)",
+        "targets": [
+          {
+            "expr": "sum by (status) (rate(ingest_items_total{service=\"social-api\"}[5m]))",
+            "format": "table",
+            "instant": true
+          }
+        ],
+        "gridPos": { "x": 12, "y": 8, "w": 12, "h": 6 },
+        "fieldConfig": {
+          "defaults": {
+            "custom": {
+              "align": "left"
+            }
+          }
+        },
+        "transformations": [
+          {
+            "id": "organize",
+            "options": {
+              "excludeByName": { "Time": true },
+              "indexByName": { "status": 0, "Value": 1 },
+              "renameByName": { "status": "Status", "Value": "Rate (items/s)" }
+            }
+          }
+        ]
+      }
+    ],
+    "templating": {
+      "list": []
+    },
+    "annotations": {
+      "list": []
+    }
+  },
+  "overwrite": false,
+  "message": "Ingest subsystem observability dashboard - tracks queue depth, sync duration, mapping confidence, and item processing rates"
+}

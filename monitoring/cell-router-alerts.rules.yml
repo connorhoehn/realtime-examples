@@ -1,0 +1,123 @@
+# Cell-router (control plane) — Prometheus recording + alerting rules
+#
+# Companion to .planning/gateway-alerts.rules.yml (which covers the gateway DATA
+# plane, wsg_*). This file covers the cell-ROUTER control plane — the stateless
+# org->cell resolver + shard registry that fronts the cell fleet. Metrics source:
+# cell-router/src/metrics.ts (cell_router_* family). Design context:
+# .agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md (GAP C — the router/registry is
+# the one un-bulkheaded tier; its outage is worse blast radius than any single
+# cell, so it must be observable + alertable).
+#
+# Multi-replica note: the router runs N stateless replicas behind a Service.
+# Counters are summed (rate) across replicas; scalar gauges (routable_cells,
+# registry_refresh_age, fleet_*) are ~identical across replicas (shared registry/
+# store) so we take max() — the freshest/most-routable view — to avoid one slow
+# replica skewing the signal.
+#
+# Drop into the Prometheus rule_files glob (NOT auto-loaded; operator-gated,
+# consistent with the existing rules file's posture). Assumes scrape job/label
+# job="cell-router"; adjust the selector to your scrape config.
+
+groups:
+  # ---------------------------------------------------------------------------
+  # Recording rules (evaluated first so alerts can reuse).
+  # ---------------------------------------------------------------------------
+  - name: cell-router-recording
+    interval: 30s
+    rules:
+      # Resolution error ratio over 5m: failed org->cell resolutions / total.
+      # A non-zero ratio means clients are failing to find their cell — a
+      # fleet-wide availability signal (the router is the front door).
+      - record: cellrouter:resolution_error:ratio5m
+        expr: |
+          sum(rate(cell_router_resolution_errors_total[5m]))
+          /
+          clamp_min(sum(rate(cell_router_resolutions_total[5m])), 1)
+
+      # Routable cells currently in the ring (freshest replica view).
+      - record: cellrouter:routable_cells:max
+        expr: max(cell_router_routable_cells)
+
+      # Cells in the FAILED state across the fleet (operator-attention signal).
+      - record: cellrouter:cells_failed:max
+        expr: max(cell_router_cells_by_status{status="failed"})
+
+      # Fleet connection-capacity utilisation: live / capacity (0..1).
+      - record: cellrouter:fleet_capacity:ratio
+        expr: |
+          max(cell_router_fleet_live_connections)
+          /
+          clamp_min(max(cell_router_fleet_connection_capacity), 1)
+
+  # ---------------------------------------------------------------------------
+  # Alerts.
+  # ---------------------------------------------------------------------------
+  - name: cell-router-alerts
+    rules:
+      # --- Availability: the front door is failing -------------------------
+      - alert: CellRouterResolutionErrorsHigh
+        expr: cellrouter:resolution_error:ratio5m > 0.01
+        for: 5m
+        labels:
+          severity: page
+        annotations:
+          summary: "cell-router failing >1% of org->cell resolutions"
+          description: >
+            The cell-router is failing to resolve clients to their owning cell
+            (>1% error ratio over 5m). Clients can't connect — fleet-wide impact.
+            Check the shard registry/store and the routable cell set.
+
+      - alert: CellRouterNoRoutableCells
+        expr: cellrouter:routable_cells:max == 0
+        for: 1m
+        labels:
+          severity: page
+        annotations:
+          summary: "cell-router has ZERO routable cells — total routing outage"
+          description: >
+            No active cells in the ring (all drained/saturated/failed, or the
+            shrink-guard is retaining an empty last-good set). New connections
+            cannot be placed. Investigate cell health + the registry immediately.
+
+      # --- Static stability: the control plane is serving a frozen view ----
+      - alert: CellRouterRegistryStale
+        expr: max(cell_router_registry_refresh_age_seconds) > 120
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cell-router registry view is stale (>120s since newest health stamp)"
+          description: >
+            The router is serving from a registry whose newest cell health stamp
+            is >120s old — the health poller may be stuck or the store
+            unreachable. Routing still works from last-good (static stability),
+            but drain/saturation/failed transitions won't be observed. Check the
+            poller + the registry store.
+
+      # --- A cell has faulted (bulkhead contained it, but needs attention) --
+      - alert: CellRouterCellFailed
+        expr: cellrouter:cells_failed:max > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} cell(s) in FAILED state"
+          description: >
+            One or more cells are faulted (unreachable or reporting a
+            fault-family readiness reason). New-org placement already excludes
+            them (fail-closed: existing orgs still resolve to their home cell).
+            Operator attention required — the poller clears 'failed' only on
+            sustained recovery.
+
+      # --- Elasticity: fleet nearing connection capacity -------------------
+      - alert: CellRouterFleetCapacityHigh
+        expr: cellrouter:fleet_capacity:ratio > 0.85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "cell fleet >85% of connection capacity"
+          description: >
+            Fleet-wide live connections are above 85% of summed capacity for
+            10m. New-org placement headroom is shrinking — provision additional
+            cells (ADD-EMPTY) before cells saturate.

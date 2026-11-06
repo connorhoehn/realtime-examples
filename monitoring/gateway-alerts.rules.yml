@@ -1,0 +1,266 @@
+# Gateway WS Data-Plane — Prometheus recording + alerting rules
+#
+# Implements the thresholds in .planning/gateway-slos.md against the metrics
+# in src/observability/metrics.ts (wsg_* / gateway_* families). Companion
+# dashboard: .planning/grafana-gateway-wsplane-dashboard.json
+#
+# Cell-aware: pod-local gauges/counters are rolled up `sum by (cell)` (or
+# `count by (cell)` for pod counts) in the recording rules so per-cell
+# rollups exist as first-class series — pod-local gauges are meaningless
+# un-summed. Single-cell deploys (CELL_ID unset) have no `cell` label; the
+# `sum by (cell)` collapses to a single label-less series there, which is the
+# correct fleet-wide rollup, so these rules work in both shapes.
+#
+# Drop this file into the Prometheus rule_files glob (it is NOT auto-loaded;
+# operator-gated, consistent with the D1/D2 CI/runbook posture).
+
+groups:
+  # ---------------------------------------------------------------------------
+  # Recording rules — per-cell rollups (evaluated first so alerts can reuse).
+  # ---------------------------------------------------------------------------
+  - name: gateway-wsplane-recording
+    interval: 30s
+    rules:
+      # Live connections summed per cell (gauge is pod-local).
+      - record: cell:wsg_live_connections:sum
+        expr: sum by (cell) (wsg_live_connections{service="gateway"})
+
+      # Pod count per cell (denominator for capacity headroom).
+      - record: cell:wsg_pods:count
+        expr: count by (cell) (wsg_live_connections{service="gateway"})
+
+      # Configured connection capacity summed per cell — the emitted
+      # MAX_TOTAL_CONNECTIONS per pod (wsg_connection_capacity gauge, #18
+      # follow-up). Replaces the hardcoded pods*65; self-describing under
+      # operator re-tune of the cap.
+      - record: cell:wsg_connection_capacity:sum
+        expr: sum by (cell) (wsg_connection_capacity{service="gateway"})
+
+      # Headroom fraction = live / configured capacity. 1.0 == at the wall.
+      # NOTE: MAX_TOTAL_CONNECTIONS should be set to the measured ~65/pod wall
+      # (finding #12); finding #18 flagged the old default of 2000 as ~30× high.
+      - record: cell:wsg_connection_headroom:ratio
+        expr: |
+          cell:wsg_live_connections:sum
+            /
+          clamp_min(cell:wsg_connection_capacity:sum, 1)
+
+      # Hinted-handoff queue depth summed per cell (gauge is pod-local).
+      - record: cell:gateway_hinted_handoff_queue_depth:sum
+        expr: sum by (cell) (gateway_hinted_handoff_queue_depth{service="gateway"})
+
+      # Lossless send-admission rejection ratio per cell (SLO 1 SLI).
+      - record: cell:wsg_send_admission_reject:ratio5m
+        expr: |
+          sum by (cell) (rate(wsg_send_admission_total{service="gateway",outcome="rejected"}[5m]))
+            /
+          clamp_min(sum by (cell) (rate(wsg_send_admission_total{service="gateway"}[5m])), 0.0001)
+
+      # Frames-shed rate summed per cell (egress health).
+      - record: cell:wsg_frames_shed:rate5m
+        expr: sum by (cell) (rate(wsg_frames_shed_total{service="gateway"}[5m]))
+
+      # Connection-rejection rate per cell and reason.
+      - record: cell:wsg_connection_rejections:rate5m
+        expr: sum by (cell, reason) (rate(wsg_connection_rejections_total{service="gateway"}[5m]))
+
+      # Coalesce ratio (in/out) per cell and frame_type (>1 == savings).
+      - record: cell:gateway_fanout_coalesce:ratio5m
+        expr: |
+          (
+            sum by (cell, frame_type) (rate(gateway_fanout_coalesce_absorbed_total{service="gateway"}[5m]))
+            +
+            sum by (cell, frame_type) (rate(gateway_fanout_coalesce_flushes_total{service="gateway"}[5m]))
+          )
+            /
+          clamp_min(sum by (cell, frame_type) (rate(gateway_fanout_coalesce_flushes_total{service="gateway"}[5m])), 0.0001)
+
+      # Server-side fan-out delivery latency p95 per cell (SLO 2 SLI). Reads
+      # the real wsg_fanout_delivery_latency_seconds histogram (#18 follow-up),
+      # NOT the old channel_publish publish-duration proxy.
+      - record: cell:wsg_fanout_delivery_latency:p95_5m
+        expr: |
+          histogram_quantile(0.95,
+            sum by (cell, le) (rate(wsg_fanout_delivery_latency_seconds_bucket{service="gateway"}[5m]))
+          )
+
+      # Max p99 event-loop lag per pod (SLO 6 SLI). Pod-local gauge — kept per
+      # node_id (NOT summed): each loop saturates independently. #18 follow-up.
+      - record: cell:wsg_event_loop_lag:max
+        expr: max by (cell, node_id) (wsg_event_loop_lag_seconds{service="gateway"})
+
+  # ---------------------------------------------------------------------------
+  # Alerting rules — implement the SLO thresholds.
+  # ---------------------------------------------------------------------------
+  - name: gateway-wsplane-alerts
+    rules:
+      # --- SLO 1: lossless delivery (user-impacting) ------------------------
+      - alert: GatewaySendAdmissionRejectionHigh
+        expr: cell:wsg_send_admission_reject:ratio5m > 0.01
+        for: 10m
+        labels:
+          severity: page
+          slo: lossless-delivery
+        annotations:
+          summary: "Lossless send-admission rejecting >1% in cell {{ $labels.cell }}"
+          description: >
+            {{ $value | humanizePercentage }} of chat/crdt publishes are being
+            rejected (SEND_REJECTED_OVERLOAD) over the last 5m in cell
+            {{ $labels.cell }}. SLO 1 target is <1% (>=99% admitted). The cell
+            is under-provisioned for its lossless load (EKS finding #15/#18:
+            900/s = 3 pods x 300/s ceiling). Scale the cell or reduce offered
+            load.
+
+      # --- SLO 4: cluster integrity (zero tolerance) ------------------------
+      - alert: GatewaySplitBrainDetected
+        expr: sum by (cell, from) (increase(cluster_split_brain_detected_total{service="gateway"}[5m])) > 0
+        for: 0m
+        labels:
+          severity: page
+          slo: cluster-integrity
+        annotations:
+          summary: "Split-brain detected in cell {{ $labels.cell }} (source={{ $labels.from }})"
+          description: >
+            cluster_split_brain_detected_total incremented (source
+            {{ $labels.from }}) in cell {{ $labels.cell }}. SLO 4 target is
+            ZERO. Partitioned pods can 503 readiness and zero out Service
+            endpoints (EKS findings #13/#14). Investigate gossip vs Redis peer
+            sets immediately.
+
+      # --- SLO 3: connection saturation -------------------------------------
+      - alert: GatewayConnectionsNearCapacity
+        expr: cell:wsg_connection_headroom:ratio > 0.80
+        for: 10m
+        labels:
+          severity: warning
+          slo: connection-capacity
+        annotations:
+          summary: "Cell {{ $labels.cell }} >80% of connection capacity"
+          description: >
+            Live connections are at {{ $value | humanizePercentage }} of the
+            configured capacity (Σ wsg_connection_capacity per cell — the
+            emitted MAX_TOTAL_CONNECTIONS, #18 follow-up) in cell
+            {{ $labels.cell }}. SLO 3 target is <80%. Scale the cell before the
+            wall — beyond it the system fails silently-slow (finding #12: p95
+            39s, zero errors). NOTE: the cap should be set to the measured
+            ~65/pod wall; finding #18 flagged the old default of 2000 as ~30×
+            too high.
+
+      - alert: GatewayReadinessSheddingFlapping
+        expr: sum by (cell) (increase(wsg_readiness_shedding_entered_total{service="gateway"}[10m])) >= 3
+        for: 0m
+        labels:
+          severity: page
+          slo: connection-capacity
+        annotations:
+          summary: "Readiness shedding flapping in cell {{ $labels.cell }}"
+          description: >
+            Pods in cell {{ $labels.cell }} entered connection-saturation
+            readiness shedding {{ $value }} times in 10m. Pods are hovering at
+            the connection ceiling (EKS finding #18). Add capacity or lower
+            MAX_TOTAL_CONNECTIONS to the measured wall (~65/pod) so shedding is
+            stable rather than oscillating.
+
+      # --- SLO 5: connection-admission error budget -------------------------
+      - alert: GatewayAdmissionGateSaturated
+        expr: sum by (cell) (rate(wsg_connection_rejections_total{service="gateway",reason="admission_gate"}[5m])) > 0.1
+        for: 10m
+        labels:
+          severity: warning
+          slo: admission-rejection
+        annotations:
+          summary: "In-flight handshake gate saturating in cell {{ $labels.cell }}"
+          description: >
+            admission_gate is rejecting {{ $value | humanize }} upgrades/s in
+            cell {{ $labels.cell }} over 5m. SLO 5 target is <0.1/s sustained.
+            Either real handshake-storm load or WS_MAX_CONCURRENT_HANDSHAKES is
+            too tight (EKS finding B3/#18).
+
+      # --- hinted-handoff drain health (multi-node) -------------------------
+      - alert: GatewayHintedHandoffQueueGrowing
+        expr: cell:gateway_hinted_handoff_queue_depth:sum > 500
+        for: 10m
+        labels:
+          severity: warning
+          slo: lossless-delivery
+        annotations:
+          summary: "Hinted-handoff queue not draining in cell {{ $labels.cell }}"
+          description: >
+            {{ $value }} owner-routed frames are queued for unreachable peers
+            in cell {{ $labels.cell }} and have not drained in 10m. An owner
+            peer is likely stuck unreachable; frames will eventually flush to
+            broadcast (expired/overflow) — degraded but not dropped. Check peer
+            reachability and ownership convergence.
+
+      # --- egress health (supports SLO 2) -----------------------------------
+      - alert: GatewayFramesShedSustainedHigh
+        expr: cell:wsg_frames_shed:rate5m > 50
+        for: 15m
+        labels:
+          severity: warning
+          slo: delivery-latency
+        annotations:
+          summary: "Sustained frame shedding in cell {{ $labels.cell }}"
+          description: >
+            {{ $value | humanize }} presence/cursor frames/s shed at the egress
+            funnel in cell {{ $labels.cell }} for 15m. Brief shedding is by
+            design (latest-wins), but sustained means consumers chronically
+            can't keep up (EKS finding #12/#18). Leading indicator for SLO 2
+            latency breach — add CPU/pods.
+
+      # --- SLO 2: delivery latency (real server-side fan-out histogram) -----
+      # Reads wsg_fanout_delivery_latency_seconds (sender-stamp→local-send,
+      # #18 follow-up) — the real egress tail, replacing the channel_publish
+      # publish-duration proxy. Warn at the 250ms target; page at the 1s
+      # CPU-throttle tail (finding #10 hit 3.4s at 500m limits).
+      - alert: GatewayDeliveryLatencyP95Warning
+        expr: cell:wsg_fanout_delivery_latency:p95_5m > 0.25
+        for: 15m
+        labels:
+          severity: warning
+          slo: delivery-latency
+        annotations:
+          summary: "Fan-out delivery p95 >250ms in cell {{ $labels.cell }}"
+          description: >
+            Server-side fan-out delivery p95 is {{ $value | humanizeDuration }}
+            in cell {{ $labels.cell }} (SLO 2 target <250ms; EKS scenario B
+            measured 191ms warm). Sustained — check coalescer state, CPU
+            headroom, and the event-loop-lag panel before it tips to the page
+            threshold.
+
+      - alert: GatewayDeliveryLatencyP95High
+        expr: cell:wsg_fanout_delivery_latency:p95_5m > 1
+        for: 10m
+        labels:
+          severity: page
+          slo: delivery-latency
+        annotations:
+          summary: "Fan-out delivery p95 >1s in cell {{ $labels.cell }}"
+          description: >
+            Server-side fan-out delivery p95 is {{ $value | humanizeDuration }}
+            in cell {{ $labels.cell }} (SLO 2 page threshold >1s). Indicates CPU
+            throttle tail (EKS finding #10: 500m limits drove p95 to 3.4s).
+            Raise/remove CPU limits or scale; confirm the coalescer is ON.
+
+      # --- SLO 6: event-loop saturation (the honest CPU wall) ---------------
+      # wsg_event_loop_lag_seconds is the PRIMARY signal driving readiness
+      # shedding (#18 follow-up; cross-ref #12/#16). Per-pod p99 lag sustained
+      # at/above WSG_READINESS_LAG_SHED_MS (250ms) == the pod is at its CPU
+      # ceiling and is shedding. Leading indicator for SLO 2 + SLO 3.
+      - alert: GatewayEventLoopLagHigh
+        expr: cell:wsg_event_loop_lag:max > 0.25
+        for: 5m
+        labels:
+          severity: page
+          slo: event-loop-saturation
+        annotations:
+          summary: "Event-loop p99 lag >250ms (shed threshold) in cell {{ $labels.cell }}"
+          description: >
+            Pod {{ $labels.node_id }} in cell {{ $labels.cell }} has p99
+            event-loop lag {{ $value | humanizeDuration }}, at/above the
+            WSG_READINESS_LAG_SHED_MS=250ms shed threshold for 5m. The loop is
+            CPU-starved (EKS finding #12: ~60-70 clients/half-core wall; #16:
+            /livez itself times out once starved) and the pod is marking itself
+            NotReady. Add CPU/pods or lower MAX_TOTAL_CONNECTIONS to the
+            measured wall. This is the canonical "pod out of CPU" signal and the
+            leading indicator for SLO 2 latency + SLO 3 saturation breaches.

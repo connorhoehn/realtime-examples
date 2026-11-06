@@ -1,6 +1,0 @@
-Running 4 tests using 1 worker
-  ✓  1 [chromium] › tests/calls/chat-call-shelf-sfu.spec.ts:112:7 › calls/chat-call-shelf-sfu › B1: one session, a producer per track, N−1 consumers per producer; dock → pop out → dock never re-subscribes (19.2s)
-  ✓  2 [chromium] › tests/calls/chat-call-shelf-sfu.spec.ts:165:7 › calls/chat-call-shelf-sfu › B2: camera off pauses the producer and its consumers, the peer stops decoding; camera on resumes (16.7s)
-  ✓  3 [chromium] › tests/calls/chat-call-shelf-sfu.spec.ts:203:7 › calls/chat-call-shelf-sfu › B3: leaving from the shelf and a hard tab close both release the leaver's transports; the channel ends with none (46.4s)
-  ✓  4 [chromium] › tests/calls/chat-call-shelf-sfu.spec.ts:248:7 › calls/chat-call-shelf-sfu › B4: a screen share shows in the sharer's shelf tile for every peer; one screen producer, N−1 consumers, then none (15.9s)
-  4 passed (1.7m)

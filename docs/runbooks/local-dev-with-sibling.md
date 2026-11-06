@@ -1,7 +1,6 @@
 # Local dev with a sibling repo (npm link)
 
-Replaces the Tilt-rsync-as-sibling-dep workflow that was deleted
-2026-05-28. Use this when you need to iterate on a sibling repo
+Use this when you need to iterate on a sibling repo
 (`realtime-modules`, `ui-components`, `distributed-core`,
 `event-catalog`, `service-runtime`, `message-queue`) and have the
 realtime-examples pick up the changes immediately.

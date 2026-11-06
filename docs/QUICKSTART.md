@@ -74,10 +74,6 @@ Creates demo ChatRoom, CollabDoc, Pipeline, and Hangout session records.
 Auth is skipped (`SKIP_AUTH=true`) so no credentials are needed for
 local dev.
 
-> **TODO**: `scripts/seed-dev.sh` (thin wrapper around `seed-all.sh`
-> with sane defaults printed to stdout) is planned but not yet shipped.
-> Use `seed-all.sh` directly in the meantime.
-
 ## Step 4 — Start the frontend (30 sec)
 
 The frontend runs host-side for hot-reload (not in Docker):
@@ -112,10 +108,7 @@ open the same document URL in two browser tabs.
 - Type in tab 1
 - Characters appear in tab 2 within ~50 ms (CRDT sync over WebSocket)
 
-> **TODO**: `/collab-demo` route is not yet registered in the router.
-> `frontend/src/pages/CollabDocDemoPage.tsx` exists but needs a `<Route
-> path="/collab-demo">` entry in `App.tsx`. Use `/documents/:id` in the
-> meantime.
+A second demo is at **http://localhost:15174/collab-demo**.
 
 ### Pipelines
 
@@ -128,14 +121,8 @@ Or browse all pipelines at **http://localhost:15174/pipelines**.
 
 ### Video hangouts
 
-> **TODO**: `/hangout-demo` route is not yet registered in the router.
-> `frontend/src/pages/HangoutDemoPage.tsx` exists but needs a `<Route
-> path="/hangout-demo">` entry in `App.tsx`. Track in the next frontend
-> wave.
-
-Interim: the hangout feature uses the `video:demo-hangout` channel. You
-can reach it manually once the route is wired, or test via the social
-tab at `/social`.
+Open **http://localhost:15174/hangout-demo** in two tabs and join the same
+`video:demo-hangout` channel, or use the social tab at `/social`.
 
 ## Troubleshooting
 

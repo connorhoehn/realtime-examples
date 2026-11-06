@@ -639,5 +639,3 @@ docker compose -f docker-compose.local.yml down
   — end-to-end guide for wiring a new consumer app against the platform libraries.
 - **Enable durable pipeline events** — set `MESSAGE_QUEUE_URL=http://localhost:3000`
   in the gateway env and start message-queue (`cd /Users/dev/Projects/message-queue && npm run dev`).
-- **Add a second app (OrgIQ)** — see `APP-2-ORGIQ-ADOPTION-AUDIT.md` for wiring
-  `realtime-modules` hooks against the gateway's HTTP + WS surface.

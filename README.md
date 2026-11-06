@@ -1,308 +1,121 @@
-# WebSocket Gateway
+# realtime-examples
 
-## Get started in 10 minutes
+A reference application for a realtime stack. It pairs a React frontend built on
+`ui-components` and `realtime-modules` with a WebSocket gateway and its supporting
+services, and it ships the AWS CDK constructs used to deploy them. The gateway
+terminates WebSocket sessions, fans out events through Redis, and keeps durable
+state in DynamoDB.
 
-See [QUICKSTART.md](./docs/QUICKSTART.md).
+## What's in the repo
 
----
+- `src/` - the WebSocket gateway: realtime fan-out, CRDT document sync, the pipeline bridge and call support.
+- `frontend/` - the React + Vite web client.
+- `cdk/` - the `@connorhoehn/realtime-examples-cdk` package of reusable CDK constructs.
+- `lib/`, `bin/` - CDK stacks and the CDK app entry point for deploying the gateway to AWS.
+- `cell-router/` - a thin router that maps an organization to the gateway cell that owns it.
+- `k8s/`, `helm/` - Helm charts and manifests for local Kubernetes and cluster deployments.
+- `docker/`, `config/` - Dockerfiles for the media and signaling services, plus environment presets.
+- `lambdas/` - Lambda functions for activity logging, CRDT snapshots and outbox relay.
+- `infra/`, `schemas/`, `contracts/` - the DynamoDB table manifest, the pipeline JSON Schema, and the produced-event snapshot.
+- `monitoring/` - Prometheus alert rules and Grafana dashboards.
+- `examples/` - an adopter quickstart, a durable middleware stack, and sample custom resources.
+- `test/`, `e2e/` - Jest tests for the gateway, and Playwright end-to-end tests that run against the local cluster.
+- `scripts/` - seed data, development helpers and consistency checks.
+- `docs/` - guides, runbooks and reference notes (see Documentation below).
 
-![WebSocket Gateway Demo](./assets/websocket_gateway_demo.gif)
+## Getting started
 
-The first application built on a personal real-time toolkit. The gateway terminates WebSocket sessions, fans out signal events via Redis, and exercises shared libraries (`distributed-core`, `service-runtime`, `event-catalog`, `pipeline-runtime`, and `realtime-modules`) end-to-end.
+Prerequisites: Node.js 20 or later, Docker with Compose, and an SSH key with
+GitHub access (several dependencies are installed from GitHub repositories).
 
-See [Toolkit + Apps](#toolkit--apps) below and [`.planning/ROADMAP.md`](.planning/ROADMAP.md) (v7.0) for the locked strategic shape.
-
-## Features
-- **WebSocket Server**: Real-time bidirectional communication
-- **Redis Pub/Sub**: Message broadcasting across multiple server instances
-- **AWS CDK**: Infrastructure as Code for AWS deployment
-- **Docker**: Containerized application for easy deployment
-
-## Architecture
-
-Three deployables consume a shared set of in-process libraries. The gateway terminates WebSocket sessions; the platform-api owns control-plane REST + writes; message-queue is the durable bus. Ephemeral fan-out (presence, cursor, reaction, chat ticks) flows over Redis pub/sub; durable activity / pipeline / ingest / social writes flow through message-queue.
-
-As of CRDT Cut 2 (commits `f83b1b5` backend + `d304aaa` frontend), the CRDT engine is no longer in this repo — it lives in `@connorhoehn/realtime-modules` and the gateway consumes the `/server` and `/client` subpaths. Gateway-owned storage adapters (`DdbSnapshotStore`, `DdbMetadataStore`, `RedisHotCache`) at `src/realtime-fanout/crdt/adapters/` inject DDB + Redis into the library. Other services (chat, presence, reactions, ingest, social, activity, pipeline) were lifted into realtime-modules in Wave 2; the gateway now imports realtime-modules in 34 files under `src/`, and the remaining gateway-local code lives in `src/services/` and `src/realtime-fanout/`.
-
-```mermaid
-flowchart LR
-  classDef deploy fill:#f0f8ff,stroke:#268bd2,stroke-width:2px
-  classDef lib fill:#fff8e1,stroke:#b58900,stroke-dasharray: 4 2
-  classDef bus fill:#fce5cd,stroke:#cc0000
-  classDef client fill:#e8f5e9,stroke:#43a047
-  classDef external fill:#f5f5f5,stroke:#888,stroke-dasharray: 6 3
-  classDef adapter fill:#ede7f6,stroke:#5e35b1
-  classDef pending fill:#fff3e0,stroke:#fb8c00,stroke-dasharray: 3 3
-
-  FE[Frontend<br/>Browser / WebSocket<br/>imports realtime-modules/client<br/>+ adapters/tiptap]
-  class FE client
-
-  subgraph Deployables
-    GW[realtime-examples<br/>signal-plane edge]
-    PAPI[platform-api<br/>control plane / REST]
-    MQ[message-queue<br/>durable bus]
-  end
-  class GW,PAPI,MQ deploy
-
-  subgraph GWInternal[Gateway in-repo modules]
-    ADAPT[crdt/adapters<br/>DdbSnapshotStore + DdbMetadataStore<br/>+ RedisHotCache]
-    GWSVC[src/services + src/realtime-fanout<br/>chat / presence / reactions / ingest<br/>social / activity / pipeline<br/>lifted to RM Wave 2 — swap pending]
-  end
-  class ADAPT adapter
-  class GWSVC pending
-
-  subgraph Libraries[Shared libraries in-process]
-    DC[distributed-core<br/>HLC / Raft / registries]
-    SR[service-runtime<br/>auth + observability + webhook-sig]
-    EC[event-catalog<br/>schema registry library-only]
-    PR[pipeline-runtime<br/>bridge + worker router]
-    RM[realtime-modules<br/>/server CRDTService + stores<br/>/client useCRDT + provider<br/>/adapters/tiptap]
-  end
-  class DC,SR,EC,PR,RM lib
-
-  subgraph Infra[Backing services]
-    Redis[Redis pub/sub<br/>ephemeral signals]
-    DDB[DynamoDB<br/>durable state]
-  end
-  class Redis bus
-  class DDB bus
-
-  FE -->|wss| GW
-  FE -->|REST| PAPI
-  FE -.import.-> RM
-
-  GW <-->|HTTP + webhooks| PAPI
-  PAPI -->|enqueue durable| MQ
-  GW -->|enqueue durable| MQ
-  MQ -->|deliver| PAPI
-
-  GW --- ADAPT
-  GW --- GWSVC
-  ADAPT -->|inject SnapshotStore<br/>MetadataStore + HotCache| RM
-
-  GW --- DC
-  GW --- SR
-  GW --- EC
-  GW --- RM
-  PAPI --- DC
-  PAPI --- SR
-  PAPI --- EC
-  PAPI --- PR
-  PAPI --- RM
-
-  ADAPT --- DDB
-  ADAPT --- Redis
-  GW --- Redis
-  PAPI --- DDB
-  MQ --- DDB
-
-  LVS[live-video-streaming<br/>separate AWS-resident product]
-  class LVS external
-  PAPI -. video session mint .-> LVS
-```
-
-![Cursor Demo](./assets/cursor_multimode.gif)
-
-CRDT lives in `realtime-modules`; the rest of the realtime stack (chat, presence, cursor, reaction, ingest, social, activity, pipeline) is still hosted in-repo and scheduled for follow-up Wave 2 swaps. See `.planning/ROADMAP.md` (v7.0) for the remaining extraction waves.
-
-## Usage (realtime-modules consumption)
-
-**Backend** (`src/server.ts` — wires gateway-owned adapters into the library's `CRDTService`):
-
-```ts
-import { CRDTService } from '@connorhoehn/realtime-modules/server';
-import {
-  DdbSnapshotStore,
-  DdbMetadataStore,
-  RedisHotCache,
-} from './realtime-fanout/crdt/adapters';
-
-const crdtService = new CRDTService({
-  messageRouter,
-  snapshotStore: new DdbSnapshotStore({ /* ddb client + table */ }),
-  metadataStore: new DdbMetadataStore({ /* ddb client + table */ }),
-  hotCache: new RedisHotCache({ /* redis client */ }),
-});
-```
-
-**Frontend** (renderers + collaborative components):
-
-```ts
-import { useCRDT, GatewayProvider } from '@connorhoehn/realtime-modules/client';
-import { TiptapEditor } from '@connorhoehn/realtime-modules/adapters/tiptap';
-```
-
-See [`realtime-modules/docs/ADOPTION-GUIDE.md`](./realtime-modules/docs/ADOPTION-GUIDE.md) for the full integration pattern, including config knobs, snapshot/checkpoint cadence, and consumer expectations for non-CRDT modules once their swaps land.
-
-## Toolkit + Apps
-
-The platform is a small set of **deployables** that consume a larger set of **libraries**. The gateway is the first app; `aws-agentcore` / OrgIQ is the likely second.
-
-**Deployables (3):**
-- `realtime-examples` — this repo; signal-plane edge
-- `platform-api` — control plane / REST
-- `message-queue` — durable bus
-
-**Libraries (5):**
-- `distributed-core` — primitives (HLC, Raft, eviction timers, presence registry, ...)
-- `service-runtime` — auth + observability + webhook signing
-- `event-catalog` — schema registry (library-only; the `:3010` server is retired)
-- `pipeline-runtime` — bridge types + worker router + wire bridge
-- `realtime-modules` *(in scaffold)* — CRDT, presence, cursor, reactions lifted out of the gateway
-
-**Separate product:**
-- `live-video-streaming` — AWS-resident; not part of the toolkit roadmap
-
-The v6.0 "M3 deployable split" of the gateway is **killed, not deferred**. v7.0 is the realtime-modules toolkit extraction in three waves; see `.planning/ROADMAP.md` and `.agent/CONSTITUTION.md`.
-
-## Development
-
-### Local Dev (no AWS required)
-
-Runs the gateway + Redis in Docker with fake Cognito credentials. Auth rejects all tokens — useful for observing logs and server behaviour without connecting clients.
+Fastest path, the whole stack in containers:
 
 ```bash
-make dev-local        # start gateway + Redis
-make dev-local-stop   # stop
+make dev-local            # gateway, Redis, DynamoDB Local and the sibling services; no AWS account needed
+make dev-local-stop       # stop it
 ```
 
-**URLs:**
-| Endpoint | URL |
-|----------|-----|
-| Health | http://localhost:8080/health |
-| Cluster info | http://localhost:8080/cluster |
-| Stats | http://localhost:8080/stats |
+The full walk-through, including the sibling repositories the compose stack
+builds, is in [docs/QUICKSTART.md](docs/QUICKSTART.md).
 
-**Document types after a DDB wipe:** the dev stack's dynamodb-local is
-in-memory (no `-dbPath`/volume), so a DDB pod restart wipes every table —
-including the document types behind `/documents`. Re-seed the starter set any
-time with `node scripts/seed-document-types.mjs` (idempotent by name).
+Running the pieces directly:
 
----
-
-### AWS Testing (real Cognito auth)
-
-Runs the gateway locally against your real AWS Cognito user pool. Generates a test user automatically — no credentials to manage.
-
-**First time setup:**
 ```bash
-make gen-env    # discovers Cognito pool, creates test user, writes .env.real
+npm install               # gateway dependencies
+npm run dev               # gateway and frontend together (needs Redis and DynamoDB Local running)
+npm run dev:gw            # gateway only
+
+cd frontend
+npm install
+npm run dev               # Vite dev server on http://localhost:15174
 ```
 
-**Every run:**
+Build, test and lint:
+
 ```bash
-make dev-real   # starts Redis (Docker), starts gateway, fetches JWT, prints wscat command
+# gateway (repo root)
+npm run build             # compile the server
+npm test                  # unit tests
+npm run test:integration  # integration tests
+npm run lint              # lint (npm run lint:fix to fix)
+npm run check:types-sync  # confirm shared types match the sibling libraries
+
+# frontend
+cd frontend
+npm run typecheck         # use this rather than a bare tsc --noEmit
+npm run lint
+npm test                  # Vitest
+npm run build
+npm run test:e2e          # Playwright tests
 ```
 
-Output includes a ready-to-use connect command:
-```
-wscat -c "ws://localhost:8080?token=<JWT>"
-```
+Local Kubernetes with Tilt, which is what the end-to-end tests expect (see [k8s/README.md](k8s/README.md) and [e2e/README.md](e2e/README.md)):
 
-**Send a message once connected:**
 ```bash
-{"service":"chat","action":"send","channel":"public:test","data":{"text":"hello"}}
+colima start --kubernetes
+tilt up --port=11350
 ```
 
-**URLs:**
-| Endpoint | URL |
-|----------|-----|
-| Health | http://localhost:8080/health |
-| Cluster info | http://localhost:8080/cluster |
-| Stats | http://localhost:8080/stats |
-| WebSocket | ws://localhost:8080?token=\<JWT\> |
+## The cdk package
 
-**Re-run `make gen-env` any time to:**
-- Rotate test credentials
-- Pick up new infrastructure after `cdk deploy`
+`cdk/` publishes `@connorhoehn/realtime-examples-cdk`. It exports the constructs
+`ApplicationTables`, `DocumentWorkspaceServices`, `RedisService` and
+`MessageQueueTask`, plus `dynamodb-schemas.json`, the manifest that
+`ApplicationTables` reads. It has no runtime dependencies and expects
+`aws-cdk-lib` and `constructs` as peers.
 
----
+Other projects consume it as a packed tarball rather than from npm:
 
-### Deployment
 ```bash
-cdk deploy --all     # Deploy infrastructure
+npm --prefix cdk run build                           # after editing lib/*.ts or infra/dynamodb-schemas.json
+npm --prefix cdk pack --pack-destination <consumer>/vendor
 ```
 
-## Configuration
+The consumer then points a `file:vendor/...tgz` dependency at the tarball. The
+built output in `cdk/dist` is committed alongside the source. Details are in
+[cdk/README.md](cdk/README.md).
 
-### Required Environment Variables
-- `COGNITO_REGION`: AWS region for Cognito
-- `COGNITO_USER_POOL_ID`: Cognito user pool ID
-- `REDIS_ENDPOINT`: Redis hostname (default: localhost)
-- `PORT`: WebSocket server port (default: 8080)
+## Related repositories
 
-### Optional Features
+- [connorhoehn/realtime-modules](https://github.com/connorhoehn/realtime-modules) - server and client modules for chat, presence, CRDT documents, reactions and more.
+- [connorhoehn/service-runtime](https://github.com/connorhoehn/service-runtime) - shared service runtime: auth, observability and request signing.
+- [connorhoehnslalom/event-catalog](https://github.com/connorhoehnslalom/event-catalog) - the event schema registry library.
+- [connorhoehnslalom/ui-components](https://github.com/connorhoehnslalom/ui-components) - the React component library the frontend is built on.
+- [connorhoehn/live-video-streaming](https://github.com/connorhoehn/live-video-streaming) - the video streaming service used for calls and hangouts.
+- [connorhoehn/distributed-core](https://github.com/connorhoehn/distributed-core) - clustering and coordination primitives used by the gateway.
 
-#### IVS Chat (Persistent Chat with Moderation)
+The full local stack also builds `platform-api` and `message-queue` from sibling
+checkouts; [docs/QUICKSTART.md](docs/QUICKSTART.md) lists them. The `cdk/`
+package is vendored by [connorhoehnslalom/aws-agentcore](https://github.com/connorhoehnslalom/aws-agentcore).
 
-By default, the gateway uses ephemeral in-memory chat with 100 messages per channel stored in an LRU cache. For persistent chat history and content moderation, enable AWS IVS Chat integration.
+## Documentation
 
-**To enable:**
-1. Deploy IVS Chat stack: `cdk deploy IvsChatStack`
-2. Set environment variable: `IVS_CHAT_ROOM_ARN=<room-arn-from-cdk-output>`
-3. Redeploy gateway: `cdk deploy WebSocketGatewayStack --force`
-
-**What it provides:**
-- Persistent chat history (stored in AWS IVS backend)
-- Lambda-based content moderation (profanity filtering)
-- Message delivery guarantees
-- Cost: ~$1.62 per 1M messages (vs $0 for in-memory)
-
-**Migration:** To preserve existing in-memory chat history when enabling IVS Chat, see `scripts/migrate-chat-to-ivs.js`
-
-**Full deployment guide:** [.planning/phases/05-enhanced-reliability-optional/IVS-DEPLOYMENT.md](.planning/phases/05-enhanced-reliability-optional/IVS-DEPLOYMENT.md)
-
-## WebSocket API
-```javascript
-// Simple message
-ws.send("Hello, World!");
-
-// Pub/Sub message
-ws.send(JSON.stringify({
-  channel: "chat-channel",
-  message: "Hello!",
-  timestamp: new Date().toISOString()
-}));
-```
-
-## File Structure
-```
-├── bin/                              # CDK app entry point
-├── lib/                              # CDK infrastructure code
-├── src/                              # Application code
-│   ├── server.ts                     # WebSocket server entry
-│   ├── core/                         # Core services
-│   ├── services/                     # Chat, presence, reactions, ingest,
-│   │                                 #   social, activity, pipeline
-│   │                                 #   (lifted to realtime-modules Wave 2;
-│   │                                 #    swap pending)
-│   └── realtime-fanout/
-│       └── crdt/adapters/            # DdbSnapshotStore, DdbMetadataStore,
-│                                     #   RedisHotCache — gateway-owned
-│                                     #   storage adapters injected into
-│                                     #   realtime-modules/server CRDTService
-├── realtime-modules/                 # In-repo package directory for the
-│                                     #   @connorhoehn/realtime-modules
-│                                     #   library (CRDT swap consumer)
-├── test/clients/                     # WebSocket test clients
-└── Makefile                          # Automation commands
-```
-
-## Integration tests (optional)
-
-### M3 end-to-end (requires kind)
-```bash
-./scripts/test-integration-m3.sh
-```
-
-Validates: operator publishes RealtimeChannel config → gateway subscribes via ControlPlaneChannel → WS clients connect + exchange messages on the dynamically-registered channel.
-
-The test file (`test/integration/m3-end-to-end-kind.test.js`) contains two layers:
-
-- **Layer A (in-process, always runs)** — FakeRedis + mock WS clients; no cluster needed.  Runs as part of `npm test`.
-- **Layer B (kind-based, opt-in)** — real kubectl + kind cluster + real WS clients over TCP.  Gated by `KUBECONFIG` or `CI_HAS_KIND`.
-
-Skip check (no cluster required):
-```bash
-NODE_OPTIONS=--max-old-space-size=2048 npx jest test/integration/m3-end-to-end-kind --maxWorkers=1
-```
+- [docs/QUICKSTART.md](docs/QUICKSTART.md) - boot the whole stack locally and try each feature.
+- [docs/guides/build-an-app.md](docs/guides/build-an-app.md) - build a new app on the platform libraries.
+- [docs/guides/deploy-platform.md](docs/guides/deploy-platform.md) - deploy the platform to a local cluster.
+- [docs/operations.md](docs/operations.md) - cross-repository health checks.
+- [docs/chat-command-plugins.md](docs/chat-command-plugins.md) - add slash commands on the client and server.
+- [docs/DOCUMENT-GRANTS.md](docs/DOCUMENT-GRANTS.md) - scoped, short-lived access to a single document.
+- [docs/runbooks/](docs/runbooks/) - Docker build targets, Tilt recovery, working against a sibling checkout, and cluster credentials for pipeline steps.
+- [cell-router/README.md](cell-router/README.md), [examples/adopter-quickstart/README.md](examples/adopter-quickstart/README.md), [examples/middleware-foundation/README.md](examples/middleware-foundation/README.md) - package and example READMEs.
+- [CHANGELOG.md](CHANGELOG.md) - release history.

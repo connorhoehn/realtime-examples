@@ -1,7 +1,7 @@
 # cell-router (Phase 1 + Phase 2)
 
-The thin front layer for the **cell / bulkhead** scaling architecture
-(`.agent/CELL-ARCHITECTURE-DESIGN-2026-06-13.md`). Phase-1 scope is the
+The thin front layer for the **cell / bulkhead** scaling architecture.
+Phase-1 scope is the
 **smallest correct thing that proves the bulkhead thesis**: 2 cells + a
 static-ring router. **Phase-2** adds a **dynamic, saturation-aware** shard
 registry — see [Phase 2](#phase-2--dynamic-shard-registry--saturation-aware-placement).
@@ -92,7 +92,7 @@ ring — `draining` / `saturated` cells are excluded from routing.
    PORT=8082 SKIP_AUTH=true DDB_TABLE_PREFIX=cell2 ... npm start
    ```
    (In real Phase-1 these are two `values-eks-shape2.yaml` Helm releases —
-   the Helm wiring is owned by another agent; see "Phase-1 deploy wiring" below.)
+   see "Phase-1 deploy wiring" below for the Helm wiring.)
 
 2. **Start the router** pointed at both cells:
    ```
@@ -250,9 +250,9 @@ Flags `--router` / `--token` override the env vars.
   per-source counts, `routable_cells`, `registry_refresh_age_seconds`,
   `cells_by_status{status}`, per-cell + fleet `live_connections`/`connection_capacity`,
   `drain_writes_total`.
-- **Rules + alerts:** [`.planning/cell-router-alerts.rules.yml`](../.planning/cell-router-alerts.rules.yml)
+- **Rules + alerts:** [`monitoring/cell-router-alerts.rules.yml`](../monitoring/cell-router-alerts.rules.yml)
   (resolution-errors-high, no-routable-cells, registry-stale, cell-failed, capacity-high).
-- **Dashboard:** [`.planning/grafana-cell-router-dashboard.json`](../.planning/grafana-cell-router-dashboard.json).
+- **Dashboard:** [`monitoring/grafana-cell-router-dashboard.json`](../monitoring/grafana-cell-router-dashboard.json).
 
 ## Deploy to Kubernetes (Phase-1)
 

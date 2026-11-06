@@ -1,7 +1,0 @@
-ui-components d8848c82 (2.401.0): npx vitest run DocumentCallComposites.test.tsx DocumentHeaderCall.test.tsx
-
- Test Files  2 passed (2)
-      Tests  41 passed (41)
-   Start at  18:08:26
-   Duration  2.14s (transform 1.42s, setup 133ms, import 1.77s, tests 405ms, environment 644ms)
-

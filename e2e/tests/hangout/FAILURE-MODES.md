@@ -3,7 +3,7 @@
 Reference catalog for the pre-created-hangout-join + multi-user-hangout-join
 specs in this directory. Each entry below names a class of failure the
 specs are shaped to surface. Update with the root cause + the commit that
-fixed it the first time each fires, so the next agent doesn't have to
+fixed it the first time each fires, so the next person doesn't have to
 re-discover the diagnosis.
 
 Format per entry: `Date — short root cause — commit SHA`.

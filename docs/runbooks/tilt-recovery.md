@@ -1,6 +1,6 @@
 # Tilt local-dev recovery runbook
 
-How to recover from common stuck states when running `tilt up` against colima + k3s + the lvs-sfu / gateway stack. Pulled from incidents through 2026-06-01.
+How to recover from common stuck states when running `tilt up` against colima + k3s + the lvs-sfu / gateway stack. Pulled from past incidents.
 
 ## Quick triage
 
@@ -97,7 +97,7 @@ grep -n "MEDIASOUP_ANNOUNCED_IP" Tiltfile
 
 **Cause:** React.StrictMode in `frontend/src/main.tsx` double-invokes effects in dev. The WS hook in `frontend/src/hooks/useWebSocket.ts` re-opens on every effect re-run; the loser of each race shows as `closed before established`. Gateway absorbs these fine (each is a clean Redis lookup).
 
-**Disposition:** Cosmetic in dev; harmless in prod (StrictMode doesn't apply there). Wave 1 of `.agent/WAVE-PLAN-2026-06-01.md` includes a real fix.
+**Disposition:** Cosmetic in dev; harmless in prod (StrictMode doesn't apply there).
 
 ## §7 — Missing DynamoDB tables / documents unavailable
 

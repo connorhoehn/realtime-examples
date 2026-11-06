@@ -4,15 +4,9 @@ A getting-started guide for the capability platform. This guide walks through
 the end-to-end path for building an app with chat, presence, and collaborative
 document editing on top of the platform's shared libraries and services.
 
-> **Maturity disclaimer — read this first.** Feature CRDs (Section 4) are
-> designed but not implemented — they are M2/M3 work on the 9-month roadmap.
-> `realtime-modules` v0.7.0 ships the four missing hooks (`useChat`,
-> `usePresence`, `useReactions`, `useActivity`) as part of M1 foundation
-> cleanup. `service-runtime` v0.2.0 adds JWT, CORS, graceful shutdown, and the
-> config loader described in Section 5. Until CRDs ship, feature wiring is done
-> manually in gateway's `server.ts`. This guide is deliberately forward-looking
-> so you build to the stable API surface today and get operator-managed
-> infrastructure for free when the CRDs land.
+> Feature CRDs (Section 4) are not available yet. Until they are, wire
+> features manually in the gateway's `src/server.ts` (Section 4.1). The
+> hooks and service-runtime pieces in Sections 2, 3 and 5 are available now.
 
 ---
 
@@ -232,8 +226,8 @@ Cognito validation.
 
 ## Section 4 — Backend declarations (CRDs)
 
-> **Status: designed, not yet implemented.** This section describes the
-> `platform.connorhoehn.dev/v1alpha1` feature-CRD subsystem planned for M2/M3.
+> **Not yet available.** This section describes the planned
+> `platform.connorhoehn.dev/v1alpha1` feature-CRD subsystem.
 > The design document lives at
 > `dc-k8s-operator/docs/feature-crds-design.md`. Until CRDs ship, wire
 > features manually in `realtime-examples/src/server.ts` (see Section 4.1
@@ -415,16 +409,9 @@ Deployments, Services, and HPA rules. The feature CRD subsystem
 (`platform.connorhoehn.dev/v1alpha1`) described in Section 4 is a planned
 extension of the same operator binary.
 
-Current state (M1 phase): the operator is in cleanup — DC pin is being bumped
-from v0.20 to v0.34, six dead controllers are being retired, and vocabulary
-drift in the Workload kind is being fixed. Once M1 is closed, the operator is
-the stable deploy target for all three deployables (gateway, platform-api,
-message-queue).
-
 For now, the recommended production path is:
 1. Build a Docker image (each repo has a `Dockerfile`).
 2. Apply the existing `k8s/` manifests in each repo with `kubectl apply`.
-3. Watch for the operator CRD path to land in M2/M3.
 
 ---
 
@@ -432,32 +419,8 @@ For now, the recommended production path is:
 
 | Resource | Location |
 |---|---|
-| Platform vision and 9-month roadmap | `.agent/VISION-2026-05-22.md` (gateway repo) |
 | Feature CRD design | `dc-k8s-operator/docs/feature-crds-design.md` |
 | FeatureBundle design | `event-catalog/docs/feature-bundles-design.md` |
 | `realtime-modules` adoption guide | `realtime-modules/docs/ADOPTION-GUIDE.md` |
 | `ui-components` demo app | `ui-components/` repo root — run `npm run storybook` |
-| Gateway HTTP API routes | `.agent/wave6-research/` (channel publish, presence/chat/activity history) |
-| DC consolidation audit | `.agent/dc-consolidation-audit-2026-05-19.md` |
 
----
-
-## Section 8 — Maturity matrix
-
-| Capability | Status | Notes |
-|---|---|---|
-| `GatewaySocketProvider` + `useWebSocket` | Shipped, stable | v0.7.0 |
-| `useChat` / `usePresence` / `useReactions` / `useActivity` | Shipped in v0.7.0 (M1) | Previously advertised but missing; now real |
-| `useCRDT` + `SharedTextEditor` | Shipped, stable | Yjs peer required |
-| `useAgentStream` | Shipped v0.2.0+ | AG-UI v0.1.x with CUSTOM event workarounds |
-| `service-runtime` v0.2.0 (JWT, CORS, shutdown, config loader) | M1 in progress | v0.1.29 is on npm today; v0.2.0 adds JWT + CORS + config loader |
-| `ui-components` shell composites (AppShell, ChannelHeader, PresenceAvatars, etc.) | M1 in progress | v2.4.0 is stable; shell composite additions are M1 work |
-| Feature CRDs (`ChatRoom`, `PresenceGroup`, `CollaborativeDocument`) | Partial — ChatRoom `spec.persistence.tableName` is LIVE | ChatRoom per-channel table routing shipped; PresenceGroup + CollaborativeDocument CRDs are M2/M3 |
-| Operator feature-CRD reconciliation | Designed, not implemented | M2/M3 |
-| FeatureBundles in event-catalog | Designed, not implemented | M2 |
-| LVS video (self-hosted MediaSoup) | M1 path decision made (Path B) | 3–5 week integration; gateway uses VNL/IVS in production today |
-
-The guide targets the stable surface that exists today (v0.7.0 hooks, v0.2.0
-service-runtime) and the forward-looking CRD API so your code survives the
-operator landing without changes. Sections marked M2/M3 are aspirational — use
-the manual wiring callouts until the operator work closes.

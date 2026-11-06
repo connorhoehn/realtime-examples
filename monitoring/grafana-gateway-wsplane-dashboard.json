@@ -1,0 +1,389 @@
+{
+  "title": "Gateway — WS Data Plane",
+  "uid": "gateway-ws-dataplane",
+  "description": "WebSocket data-plane health: fan-out coalescing, egress shedding, lossless send-admission, connection admission/saturation, event-loop-lag (CPU wall, #18 follow-up), server-side fan-out delivery latency, hinted-handoff, split-brain, readiness shedding. Metrics emitted at /internal/metrics (wsg_* / gateway_* families). Pod-local gauges are summed by cell where meaningful (event-loop lag is kept per-pod). See gateway-slos.md + gateway-alerts.rules.yml.",
+  "tags": ["gateway", "websocket", "data-plane", "slo"],
+  "schemaVersion": 30,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-1h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "DS_PROMETHEUS",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {},
+        "hide": 0
+      },
+      {
+        "name": "cell",
+        "label": "Cell",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+        "query": "label_values(wsg_live_connections{service=\"gateway\"}, cell)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": { "text": "All", "value": "$__all" },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Coalesce Ratio (in/out) by frame type",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "(absorbed + flushes) / flushes. 1.0 == coalescer saved nothing; >1 means frames were collapsed before fan-out. EKS finding B measured ratio 1.85 (−40% frame volume, −94% p95).",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "none", "min": 1, "decimals": 2 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "( sum by (frame_type) (rate(gateway_fanout_coalesce_absorbed_total{service=\"gateway\",cell=~\"$cell\"}[5m])) + sum by (frame_type) (rate(gateway_fanout_coalesce_flushes_total{service=\"gateway\",cell=~\"$cell\"}[5m])) ) / clamp_min(sum by (frame_type) (rate(gateway_fanout_coalesce_flushes_total{service=\"gateway\",cell=~\"$cell\"}[5m])), 0.0001)",
+          "legendFormat": "coalesce ratio {{frame_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Frames Shed Rate by frame type",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_frames_shed_total: latest-wins (presence/cursor) frames dropped at the per-socket egress funnel because ws.bufferedAmount exceeded the watermark. Sustained non-zero == pods at the egress wall (slow receivers / CPU throttle).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": { "unit": "fps", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (frame_type) (rate(wsg_frames_shed_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "shed {{frame_type}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Send Admission — admitted vs rejected (chat/crdt)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_send_admission_total: lossless inbound publishes (chat send / crdt update) admitted or rejected by the node-wide token bucket. Rejections ARE user-visible backpressure (SEND_REJECTED_OVERLOAD frames). EKS finding #15/#18.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "ops", "min": 0 },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*rejected.*" },
+            "properties": [ { "id": "color", "value": { "mode": "fixed", "fixedColor": "red" } } ]
+          }
+        ]
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (outcome, frame_class) (rate(wsg_send_admission_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "{{outcome}} {{frame_class}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Send-Admission Rejection Ratio (chat/crdt)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "rejected / (admitted + rejected) per frame_class. This is the SLO error budget for lossless delivery. EKS finding #15 measured ~22% steady reject above the 900/s (3×300) ceiling; SLO target keeps this <1% over 30d.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (frame_class) (rate(wsg_send_admission_total{service=\"gateway\",cell=~\"$cell\",outcome=\"rejected\"}[5m])) / clamp_min(sum by (frame_class) (rate(wsg_send_admission_total{service=\"gateway\",cell=~\"$cell\"}[5m])), 0.0001)",
+          "legendFormat": "reject ratio {{frame_class}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Connection Rejections by reason",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_connection_rejections_total: WS upgrade attempts refused before auth by the admission layer. reason ∈ total_limit (MAX_TOTAL_CONNECTIONS, 503), ip_limit (MAX_CONNECTIONS_PER_IP, 429), admission_gate (in-flight handshake gate, 503). Sustained total_limit == cell at connection capacity.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "fieldConfig": {
+        "defaults": { "unit": "cps", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (reason) (rate(wsg_connection_rejections_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Live Connections vs Capacity (per cell)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_live_connections summed per cell (pod-local gauge — meaningless un-summed). The dashed capacity series sums wsg_connection_capacity (the configured MAX_TOTAL_CONNECTIONS per pod, #18 follow-up) per cell — self-describing, no hardcoded ×65. EKS finding #12 put the real half-core wall at ~60-70 clients/pod; watch the gap close.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": [
+          {
+            "matcher": { "id": "byRegexp", "options": ".*capacity.*" },
+            "properties": [
+              { "id": "custom.lineStyle", "value": { "fill": "dash", "dash": [10, 10] } },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "orange" } }
+            ]
+          }
+        ]
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (wsg_live_connections{service=\"gateway\",cell=~\"$cell\"})",
+          "legendFormat": "live {{cell}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (wsg_connection_capacity{service=\"gateway\",cell=~\"$cell\"})",
+          "legendFormat": "capacity {{cell}} (Σ MAX_TOTAL_CONNECTIONS)",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "Hinted-Handoff Queue Depth (per cell)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "gateway_hinted_handoff_queue_depth summed per cell: owner-routed frames queued for an unreachable peer instead of degrading to broadcast. Should drain to 0 quickly after a peer recovers; sustained growth == an owner peer is stuck unreachable.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["lastNotNull", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (gateway_hinted_handoff_queue_depth{service=\"gateway\",cell=~\"$cell\"})",
+          "legendFormat": "queue depth {{cell}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "title": "Hinted-Handoff Enqueue / Replay / Broadcast-Fallback",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "enqueued (queued for unreachable peer), replayed (drained to a recovered peer, in order), broadcast_fallback by reason (expired/overflow/ownership_moved — frame flushed to Redis broadcast worst case, never dropped). Healthy: enqueue≈replay, fallback near 0.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "fieldConfig": {
+        "defaults": { "unit": "fps", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (rate(gateway_hinted_handoff_enqueued_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "enqueued {{cell}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (rate(gateway_hinted_handoff_replayed_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "replayed {{cell}}",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (reason) (rate(gateway_hinted_handoff_broadcast_fallback_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "fallback {{reason}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "title": "Split-Brain Detections by source",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "cluster_split_brain_detected_total: cluster-health verdicts that resolved to `partitioned`, per substrate (gossip / redis / both). SLO target is ZERO — any non-zero rate is a paging condition (EKS findings #13/#14: partitioned readiness can 503 the whole Service).",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 32 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell, from) (increase(cluster_split_brain_detected_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "{{cell}} from={{from}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "title": "Readiness Shedding — entered rate & live conns",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_readiness_shedding_entered_total: serving→shedding transitions (one tick per episode). A flapping rate means pods are hovering at the connection ceiling (EKS finding #18: connection-count-aware readiness is what breaks the overload cascade). Overlaid with live connections for correlation.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 32 },
+      "fieldConfig": {
+        "defaults": { "unit": "short", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["sum", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (cell) (increase(wsg_readiness_shedding_entered_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "shedding-entered {{cell}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "title": "Outbound Frames Dropped by reason",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "messages_dropped_total: outbound frames dropped before reaching the client socket. reason ∈ client_gone (cross-node fanout lost race vs unregister), socket_state (ws not OPEN), serialize_error (stringify/send threw). client_gone is mostly benign; serialize_error is a code defect signal.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "fps", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (reason) (rate(messages_dropped_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "title": "Service Rejections (contract whitelist) by reason",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_service_rejections_total: inbound WS frames refused by the service whitelist. reason ∈ not_enabled (declared in contract, no impl here), unknown (typo/stale-client/probe). A spike in not_enabled signals a client/contract drift; unknown is usually noise.",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 40 },
+      "fieldConfig": {
+        "defaults": { "unit": "fps", "min": 0 },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "sum by (reason) (rate(wsg_service_rejections_total{service=\"gateway\",cell=~\"$cell\"}[5m]))",
+          "legendFormat": "{{reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "title": "Event-Loop Lag p99 (per pod) vs shed / recover thresholds",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_event_loop_lag_seconds: the p99 event-loop delay from the perf_hooks monitor — the PRIMARY CPU-saturation signal that drives readiness shedding (#18 follow-up; cross-ref #12/#16). Per-pod gauge (node_id), NOT summed — each pod's loop saturates independently. Marker lines at the 250ms shed threshold (WSG_READINESS_LAG_SHED_MS — pod marks NotReady) and the 100ms recover threshold (WSG_READINESS_LAG_RECOVER_MS — hysteresis back to Ready). A pod riding near 250ms is at its CPU wall; the old MAX_TOTAL_CONNECTIONS cap fired ~25× too late, so this lag is the honest proxy.",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.1 },
+              { "color": "red", "value": 0.25 }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": { "mode": "line+area" }
+          }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "max by (cell, node_id) (wsg_event_loop_lag_seconds{service=\"gateway\",cell=~\"$cell\"})",
+          "legendFormat": "lag p99 {{cell}}/{{node_id}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "title": "Fan-out Delivery Latency p95 (server-side, per cell)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "description": "wsg_fanout_delivery_latency_seconds: sender-stamp→local-send latency on the WS egress path (observed whenever a frame carries metadata.t). This is the REAL server-side p95 for SLO 2 (#18 follow-up) — it replaces the gateway_api_request_duration_seconds{route=channel_publish} publish-duration PROXY, which timed the publish call, not publish→client-send. EKS scenario B (coalescer warm) measured p95 191ms; SLO 2 target p95 <250ms, page at >1s (CPU-throttle tail, finding #10 hit 3.4s). Threshold lines at 250ms (warn) / 1s (page).",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.25 },
+              { "color": "red", "value": 1 }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": { "mode": "line" }
+          }
+        },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "table", "placement": "bottom", "calcs": ["mean", "max"] } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+          "expr": "histogram_quantile(0.95, sum by (cell, le) (rate(wsg_fanout_delivery_latency_seconds_bucket{service=\"gateway\",cell=~\"$cell\"}[5m])))",
+          "legendFormat": "delivery p95 {{cell}}",
+          "refId": "A"
+        }
+      ]
+    }
+  ]
+}

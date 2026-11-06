@@ -1,7 +1,0 @@
-{
-  "note": "First B8 probe run (lvs-client 0.4.4 / lvs-react 0.6.2), transcribed from its b8-log.json, which the second run overwrote. Same probe: DM call hank+carol through start, accept, pop-out/re-dock, camera and mic toggles, screen share, carol F5 + resume; then every LVS request from carol answers 401 and her receiving PCs report ICE failed.",
-  "lvsRequests": {"total": 48, "http": 42, "ws": 6, "withTokenInQuery": [], "httpWithoutBearer": []},
-  "after401": {"seen": {"dockReconnecting": 10}, "requestsThatGot401": 3, "watchedMs": 90096, "shelfStillMounted": 1, "dockError": null, "dockRejoin": null},
-  "screenshot": "Hank's tile solid black, shelf still '2 people · 01:34', no banner, no Rejoin (a silent black tile)",
-  "cause": "lvs-client: PATCH 401 -> DELETE 401 -> re-POST 401 left the WHEP leg 'failed'; the client dropped it from the recovering set and reported 'connected' again."
-}
