@@ -103,6 +103,7 @@ import {
     MentionNotifyingChatStore,
 } from './realtime-fanout/chat/adapters';
 import { withMembershipAccessSignal } from './work-graph/membershipSignal';
+import { DdbDmGroupStore, DmGroupDirectory, DmGroupError, dmGroupHashOf } from './realtime-fanout/chat/dm-groups';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const PresenceService = require('./realtime-fanout/presence-service') as any;
 // Gateway provides the authz hook + ownership-cleanup-coordinator wiring
@@ -323,6 +324,8 @@ class DistributedWebSocketServer {
     // ChatRoom CRDs to override the global DYNAMODB_CHAT_TABLE default.
     _channelAwareChatStore: ChannelAwareChatStore | null;
     _conversationsStore: DynamoConversationsStore | null;
+    /** Members of hashed group DMs (`chat:dmg:`), for realtime-modules' resolveDmGroupMembers. */
+    _dmGroups: DmGroupDirectory | null = null;
 
     /**
      * A card the SERVER posted into a DM (a call card, a document card) is
@@ -973,6 +976,29 @@ class DistributedWebSocketServer {
             // Conversations index — maintained by chatOptions()' hooks below,
             // read by GET /api/chat/conversations.
             this._conversationsStore = chatTables.conversations;
+            // Hashed group DMs (`chat:dmg:<hash>`): realtime-modules 0.146
+            // refuses them unless resolveDmGroupMembers names the members.
+            // The list is stored in chat-conversations when the group is
+            // created (POST /api/chat/dm-groups) and only counts when it
+            // hashes to the channel; see dm-groups.ts.
+            this._dmGroups = new DmGroupDirectory({
+                store: new DdbDmGroupStore({
+                    ddbClient: this.dynamoClient,
+                    tableName: chatTables.conversations.tableName,
+                    channelIndexName: chatTables.conversations.channelIndexName,
+                }),
+                logger: this.logger,
+                pubSub: this.pubSub ? {
+                    publish: (topic: string, payload: string) => this.pubSub!.publish(topic, payload),
+                    subscribe: (topic: string, handler: (payload: string) => void) => {
+                        const subId = this.pubSub!.subscribe(topic, (_topic: string, payload: unknown) => {
+                            handler(typeof payload === 'string' ? payload : String(payload));
+                        });
+                        return () => { try { this.pubSub!.unsubscribe(subId); } catch { /* */ } };
+                    },
+                } : null,
+            });
+            const dmGroups = this._dmGroups;
             // Reactions and pins are chat state, but they are not the chat
             // service's business: reactions belong to ReactionService (wired
             // below as its durable store) and pins are read and written over
@@ -1076,6 +1102,16 @@ class DistributedWebSocketServer {
                 // said is not new traffic — so onMessageChanged is the
                 // store's alone.
             });
+            // A hashed group's members are not in its name, so the library
+            // hands the DM hooks an empty list; fill it from the directory so
+            // the conversations index and the notifications reach the group.
+            const indexDmMessage = chatOptions.onDmMessage;
+            if (indexDmMessage) {
+                chatOptions.onDmMessage = function (this: unknown, info: any) {
+                    const members = info.members?.length ? info.members : (dmGroups.resolve(info.channel) ?? []);
+                    return indexDmMessage.call(this, { ...info, members });
+                };
+            }
             const chatService: any = new ChatService({
                 ...chatOptions,
                 chatStore,
@@ -1103,6 +1139,8 @@ class DistributedWebSocketServer {
                 //     uses) and drives chat:dm:* membership enforcement.
                 //     (onDmMessage and the other index hooks come from
                 //     chatOptions above.)
+                // Hashed group DMs: members recorded at creation (dm-groups.ts).
+                resolveDmGroupMembers: (channel: string) => dmGroups.resolve(channel),
                 identityResolver: (clientId: string) => {
                     const entry: any = (this.messageRouter as any).localClients?.get?.(clientId);
                     const ctx = entry?.metadata?.userContext;
@@ -1745,6 +1783,10 @@ class DistributedWebSocketServer {
                     }
                     return true;
                 },
+                // Hashed group DM lobbies (`dmg:<hash>`): the same member
+                // lists chat uses; without them status / join / watch on a
+                // group's lobby are refused to everyone (realtime-modules 0.146).
+                resolveDmGroupMembers: (lobby: string) => this._dmGroups?.resolve(lobby) ?? null,
                 // P0 — cross-user policy. Delegates to platform-api so the
                 // policy lives next to the social graph (friends, orgs,
                 // blocks). Returns true when the env var is unset (dev
@@ -2728,6 +2770,10 @@ class DistributedWebSocketServer {
                 // self-scoped). Distinct from the HMAC'd /api/chat/:channel
                 // dispatcher family.
                 this.handleChatConversations(req, res);
+            } else if ((req.method === 'POST' || req.method === 'OPTIONS') && urlPathOnly === '/api/chat/dm-groups') {
+                // Open a DM with these people; records a hashed group's
+                // members (bearer JWT, the caller is always a member).
+                this.handleCreateDmGroup(req, res);
             } else if (
                 (req.method === 'PATCH' || req.method === 'OPTIONS')
                 && urlPathOnly.startsWith('/api/chat/conversations/')
@@ -3215,6 +3261,11 @@ class DistributedWebSocketServer {
 
                 this.messageRouter.registerLocalClient(clientId, ws, metadata);
                 this.connections.set(clientId, { ws, metadata });
+                // Hashed group DMs this person is in, so the chat and call
+                // services can admit them (background; a miss reads again).
+                if (this._dmGroups && userContextForClient?.userId) {
+                    void this._dmGroups.warmForUser(userContextForClient.userId);
+                }
 
                 if (restored && resolved.subscriptions.length > 0) {
                     const subsResult = await restoreSubscriptions(
@@ -4522,6 +4573,52 @@ class DistributedWebSocketServer {
         }
     }
 
+    /** A hashed group DM (`chat:dmg:`) that `userId` is not a recorded member of. */
+    private async _dmGroupDenied(channel: string, userId: string): Promise<boolean> {
+        if (!dmGroupHashOf(channel)) return false;
+        const members = (await this._dmGroups?.members(channel)) ?? null;
+        return !members || !members.includes(userId);
+    }
+
+    /**
+     * POST /api/chat/dm-groups `{ members: string[] }` — open a DM with these
+     * people (the caller is always one of them). Answers the canonical
+     * channel. A group large enough to be named by a hash (`chat:dmg:`) has
+     * its member list recorded in chat-conversations, so the chat and call
+     * services can admit its members (realtime-modules resolveDmGroupMembers).
+     * Idempotent: the same people always get the same channel. Membership
+     * cannot be forged: a list is only accepted when it hashes to the name.
+     */
+    async handleCreateDmGroup(req: any, res: any): Promise<void> {
+        const auth = await this._authBrowserRoute(req, res);
+        if (!auth) return;
+        const send = (status: number, body: unknown) => {
+            res.writeHead(status, { 'Content-Type': 'application/json', ...auth.corsHeaders });
+            res.end(JSON.stringify(body));
+        };
+        if (!this._dmGroups) return send(503, { error: { code: 'SERVICE_UNAVAILABLE', message: 'chat is not enabled' } });
+        let body: any;
+        try {
+            body = await this._readJsonBody(req);
+        } catch (err: any) {
+            return send(err?.statusCode === 413 ? 413 : 400, { error: { code: 'BAD_REQUEST', message: err?.message || 'invalid body' } });
+        }
+        try {
+            const created = await this._dmGroups.create(auth.userId, body?.members);
+            return send(created.stored ? 201 : 200, { channel: created.channel, members: created.members });
+        } catch (err: any) {
+            if (err instanceof DmGroupError) {
+                return send(err.statusCode, { error: { code: err.statusCode === 503 ? 'SERVICE_UNAVAILABLE' : 'BAD_REQUEST', message: err.message } });
+            }
+            respondStoreFailure(res, err, {
+                logTag: '[chat-dm-groups] create failed',
+                internalMessage: 'failed to create the conversation',
+                corsHeaders: auth.corsHeaders,
+                logger: this.logger,
+            });
+        }
+    }
+
     /**
      * GET /api/chat/conversations — the authed user's DM threads, newest
      * activity first (peers, preview, lastMessageAt). Backed by the
@@ -4655,14 +4752,15 @@ class DistributedWebSocketServer {
         // the people named in its channel; everything else needs only a login.
         // NFR #176: plus the channel rule every WS join runs — before, any
         // non-DM channel (another org's, a closed room's) was open here.
-        const authorizedForChannel = (channel: string): boolean =>
+        const authorizedForChannel = async (channel: string): Promise<boolean> =>
             (!channel.startsWith('chat:dm:') || channel.split(':').slice(2).includes(auth.userId))
+            && !(await this._dmGroupDenied(channel, auth.userId))
             && this._browserChannelDenial(auth.userContext, channel) === null;
 
         if (req.method === 'GET') {
             const channel = new URL(req.url ?? '', 'http://x').searchParams.get('channel') ?? '';
             if (!channel) return fail(400, 'BAD_REQUEST', 'channel is required');
-            if (!authorizedForChannel(channel)) {
+            if (!(await authorizedForChannel(channel))) {
                 return fail(403, 'CHAT_DM_FORBIDDEN', 'not a member of this conversation');
             }
             try {
@@ -4691,7 +4789,7 @@ class DistributedWebSocketServer {
         const channel = typeof body?.channel === 'string' ? body.channel : '';
         const messageId = typeof body?.messageId === 'string' ? body.messageId : '';
         if (!channel || !messageId) return fail(400, 'BAD_REQUEST', 'channel and messageId are required');
-        if (!authorizedForChannel(channel)) {
+        if (!(await authorizedForChannel(channel))) {
             return fail(403, 'CHAT_DM_FORBIDDEN', 'not a member of this conversation');
         }
 
@@ -4786,8 +4884,10 @@ class DistributedWebSocketServer {
             res.end(JSON.stringify({ error: { code: 'BAD_REQUEST', message: 'channel is required' } }));
             return;
         }
-        if (channel.startsWith('chat:dm:')) {
-            const members = channel.split(':').slice(2);
+        if (channel.startsWith('chat:dm:') || dmGroupHashOf(channel)) {
+            const members = channel.startsWith('chat:dm:')
+                ? channel.split(':').slice(2)
+                : ((await this._dmGroups?.members(channel)) ?? []);
             if (!members.includes(auth.userId)) {
                 res.writeHead(403, { 'Content-Type': 'application/json', ...auth.corsHeaders });
                 res.end(JSON.stringify({ error: { code: 'CHAT_DM_FORBIDDEN', message: 'not a member of this conversation' } }));
