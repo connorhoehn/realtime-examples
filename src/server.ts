@@ -166,7 +166,10 @@ import { SocialService } from '@connorhoehn/realtime-modules/social';
 // CallService: options-bag constructor; prom shadow counter wiring is
 // done via the `recordCallAction` callback supplied at the wiring site below.
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { CallService } = require('./realtime-fanout/call/CallService') as { CallService: any };
+const { CallService, ambientInviteLobbiesFromEnv } = require('./realtime-fanout/call/CallService') as {
+    CallService: any;
+    ambientInviteLobbiesFromEnv: (env: Record<string, string | undefined>) => string[];
+};
 // The call ↔ conversation mapping, shared with the frontend rather than
 // reimplemented here — see realtime-modules/call/lobbyChannel.
 const { channelForLobby } = require('@connorhoehn/realtime-modules/call') as {
@@ -1714,6 +1717,12 @@ class DistributedWebSocketServer {
         const callService = new CallService({
             messageRouter: callRouterWithUserLookup,
             logger: this.logger,
+            // realtime-modules 0.146 refuses every untargeted invite. The
+            // header's shared hangout (`global-hangout`) is the one lobby
+            // where ringing everyone is the feature; it is opted back in
+            // here and every other lobby stays refused
+            // (CALL_AMBIENT_INVITE_LOBBIES overrides the list; "" = none).
+            ambientInviteLobbies: ambientInviteLobbiesFromEnv(process.env),
             crossNodePubSub: callPubSubBridge,
             stateStore: callStateStore,
             // PR-W2.4 wire-up (hub#1393): inject the sweeper-leader gate +
