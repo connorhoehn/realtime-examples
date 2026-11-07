@@ -35,7 +35,13 @@ class MockRouter {
     }
     // NFR #153: the reader is an admin on these rosters; `get {targetClientId}`
     // answers only through a channel the caller is subscribed to.
-    getClientData() { return { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:room-a', 'presence:room-shared'] }; }
+    // One stable object, like the real registry entry: realtime-modules
+    // >= 0.146 drops a reply when the socket's userContext changed (by
+    // identity) while the read was in flight.
+    getClientData() {
+        this._data = this._data || { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:room-a', 'presence:room-shared'] };
+        return this._data;
+    }
     sendToClient(clientId, msg) { this.sent.push({ clientId, message: msg }); }
     async sendToChannel(ch, msg, excludeClientId) { this.channelSent.push({ channel: ch, message: msg }); }
     async subscribeToChannel(clientId, ch) { this.subscribed.push({ clientId, channel: ch }); }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2026-11-07
+
+### Changed
+- realtime-modules 0.99.3 → **0.146.0**, vendored as `src/vendor/` and `frontend/vendor/` tarballs (`file:` pins in the root, `src/` and `frontend/` package.json; the Dockerfile copies `src/vendor`). Adoption: the gateway's pipeline service opts in to the `pipeline:all` / `pipeline:approvals` firehoses it already scopes itself (NFR #138/#140); everything else in 0.146.0 that applies to this gateway is either already satisfied (CRDT `authz` hook, call identity from the socket's `userContext`, activity publish and auto-subscribe handled by the gateway's tenant-feed guard) or closed by default (untargeted invites, `dmg` chats and call lobbies — the gateway has no hashed-group roster to give `resolveDmGroupMembers`). Tests that relied on the old open defaults opt in where they are about something else.
+- Security review package 17 (earlier commits): per-tenant activity feeds, SKIP_AUTH behind INSECURE_DEV_MODE and a loopback bind, Cognito `aud`/`token_use` pinned, enforcing org gate, frame admission before parse, Origin allowlist on upgrade, subject-bound session restore with the resume token in the first frame, production CDK/Helm defaults.
+
 ## [Unreleased] — CDK package split (lane X1, 2026-10-14)
 
 ### Added

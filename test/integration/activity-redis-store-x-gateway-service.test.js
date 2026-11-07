@@ -26,6 +26,12 @@
 const {
     GatewayActivityService,
 } = require('../../src/realtime-fanout/activity/GatewayActivityService');
+
+// realtime-modules >= 0.107 refuses client `publish` unless the host opts in
+// (`allowClientPublish`). These tests are about the gateway's catalog bridge
+// on the library's publish path, so they opt in; production never reaches
+// the library's publish (guardActivityService publishes to the tenant feed).
+const BRIDGE_TEST_CONFIG = { allowClientPublish: true };
 const {
     RedisActivityHistoryStore,
 } = require('../../src/realtime-fanout/activity/adapters/RedisActivityHistoryStore');
@@ -78,6 +84,10 @@ class MockRouter {
     async unsubscribeFromChannel() {}
     async sendToChannel(channel, msg) { this.channelSends.push({ channel, message: msg }); }
     getClientData(clientId) { return this._clientData[clientId] || null; }
+    // realtime-modules >= 0.107 answers getHistory only when the router's
+    // checkChannel('subscribe') admits the channel. These tests are about the
+    // Redis store round-trip, so this router admits everything.
+    async checkChannel() { return true; }
 }
 
 class NoopLogger {
@@ -111,6 +121,7 @@ function buildService({ redis, logger, catalog } = {}) {
         logger: lgr,
     });
     const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
         messageRouter: router,
         logger: lgr,
         historyStore: store,
@@ -137,6 +148,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         };
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger: new NoopLogger() });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger: new NoopLogger(),
             historyStore: store,
@@ -177,6 +189,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         router._clientData['c1'] = { userContext: { userId: 'u-1' } };
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger: new NoopLogger() });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger: new NoopLogger(),
             historyStore: store,
@@ -200,6 +213,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         router._clientData['c1'] = { userContext: { userId: 'u-1' } };
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger: new NoopLogger() });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger: new NoopLogger(),
             historyStore: store,
@@ -242,6 +256,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         const router = new MockRouter();
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger: new NoopLogger() });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger: new NoopLogger(),
             historyStore: store,
@@ -272,6 +287,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         const ecLogger = new SpyLogger();
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger: new NoopLogger() });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger: ecLogger,
             historyStore: store,
@@ -324,6 +340,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         const logger = new SpyLogger();
         const store = new RedisActivityHistoryStore({ redisClient: null, logger });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore: store,
@@ -370,6 +387,7 @@ describe('integration: RedisActivityHistoryStore × GatewayActivityService', () 
         const logger = new SpyLogger();
         const store = new RedisActivityHistoryStore({ redisClient: redis, logger });
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore: store,

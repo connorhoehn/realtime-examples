@@ -129,6 +129,9 @@ describe('CRDT idle eviction across two nodes (reliability Week 4)', () => {
     const loggerA = makeSilentLogger('crdt-A');
     const loggerB = makeSilentLogger('crdt-B');
     crdtA = new CRDTService({
+      // realtime-modules 0.146 requires an authz hook; this test is about
+      // replication across nodes, not document permissions.
+      insecureAllowAll: true,
       messageRouter: harness.nodeA.messageRouter,
       snapshotStore: sharedSnapshotStore,
       metadataStore: sharedMetadataStore,
@@ -136,6 +139,9 @@ describe('CRDT idle eviction across two nodes (reliability Week 4)', () => {
       logger: loggerA,
     });
     crdtB = new CRDTService({
+      // realtime-modules 0.146 requires an authz hook; this test is about
+      // replication across nodes, not document permissions.
+      insecureAllowAll: true,
       messageRouter: harness.nodeB.messageRouter,
       snapshotStore: sharedSnapshotStore,
       metadataStore: sharedMetadataStore,

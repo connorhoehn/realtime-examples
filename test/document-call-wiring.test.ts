@@ -115,8 +115,17 @@ function makeRouter(clientsByUser: Record<string, string[]>) {
             return userIds.flatMap((u) => (clientsByUser[u] ?? []).filter((c) => c !== exclude).map((clientId) => ({ clientId, userId: u })));
         },
         getUserIdForClient(clientId: string) { return userByClient[clientId] ?? null; },
+        // realtime-modules 0.146: an invite's callerName comes from the
+        // connection's auth context, never the frame (the gateway's router
+        // answers this from the verified token's userContext).
+        getClientData(clientId: string) {
+            const userId = userByClient[clientId];
+            return userId ? { userContext: { userId, displayName: displayNames[userId] } } : null;
+        },
     };
 }
+
+const displayNames: Record<string, string> = { 'u-connor': 'Connor Hoehn', 'u-alice': 'Alice', 'u-bob': 'Bob' };
 
 const invite = {
     callId: 'call-1', lobbyName: 'doc-1', callerId: 'u-connor', callerName: 'Connor Hoehn',

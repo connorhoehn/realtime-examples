@@ -140,7 +140,12 @@ class PipelineService {
       messageRouter,
       logger,
       metricsCollector,
-      config: { maxChannelLength: PipelineService.MAX_CHANNEL_LENGTH },
+      // realtime-modules >= 0.107 refuses the cross-run firehoses unless
+      // enabled. The gateway scopes both itself: `pipeline:all` is mapped to
+      // the viewer's own channel for anyone but an observer (NFR #138) and
+      // approval frames reach approvers and the owner only (NFR #140), and
+      // checkChannelPermission runs pipelineChannelDenial on every subscribe.
+      config: { maxChannelLength: PipelineService.MAX_CHANNEL_LENGTH, firehoses: { all: true, approvals: true } },
     });
     this.eventSource = options.eventSource || null;
     this.cancelHandler = options.cancelHandler || null;

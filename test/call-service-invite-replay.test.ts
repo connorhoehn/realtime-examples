@@ -40,6 +40,12 @@ function makeRouter(opts: { clientsByUser: Record<string, Array<{ clientId: stri
             (router as any).broadcasts.push(message);
             return undefined;
         },
+        // realtime-modules 0.146: non-invite verbs reach (and may come from)
+        // the call's members only, identified by the socket's user.
+        getUserIdForClient(clientId: string) {
+            for (const [uid, cs] of Object.entries(opts.clientsByUser)) if (cs.some((c) => c.clientId === clientId)) return uid;
+            return null;
+        },
         getClientsByUserId(userIds: string[], _excludeClientId: string) {
             const out: Array<{ clientId: string; userId: string }> = [];
             for (const uid of userIds) {

@@ -83,8 +83,11 @@ describe('CallService — structured logging on under-logged paths', () => {
             messageRouter: router,
             logger,
             // Default authorize allows all; we want to reach handleCallEvent
-            // and have it throw inside the invite-broadcast.
-        }));
+            // and have it throw inside the invite-broadcast. realtime-modules
+            // 0.146 refuses untargeted invites by default; this test is about
+            // the error log, so it opts in to reach the broadcast.
+            config: { allowUntargetedInvites: true },
+        } as any));
 
         // Trigger an invite — no targetUserIds means broadcast path which throws.
         await svc.handleAction('client-hank-tab1', 'invite', {

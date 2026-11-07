@@ -736,6 +736,9 @@ describe('useWebSocket', () => {
 
   describe('reconnect ladder', () => {
     it('uses 1s, 2s, 4s, 8s backoff capped at 15s', () => {
+      // realtime-modules >= 0.146 jitters each wait downward by up to half;
+      // pin the jitter to zero so the ladder's upper bounds are exact.
+      vi.spyOn(Math, 'random').mockReturnValue(0);
       renderHook(() => useWebSocket({ config: makeConfig() }));
       act(() => {
         MockWebSocket.instances[0].open();

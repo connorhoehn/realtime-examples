@@ -82,6 +82,10 @@ interface GatewayActivityServiceOpts {
     config?: {
         maxHistoryItems?: number;
         maxChannelIdLength?: number;
+        /** Library default false (>= 0.107); the gateway publishes through guardActivityService instead. */
+        allowClientPublish?: boolean;
+        /** Library default false (>= 0.107); the gateway subscribes each socket to its tenant feed instead. */
+        autoSubscribeBroadcast?: boolean;
     };
 }
 

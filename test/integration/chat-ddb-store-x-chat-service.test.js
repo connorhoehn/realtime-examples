@@ -340,8 +340,11 @@ describe('chat-messages store × ChatService — store error propagation', () =>
         // The error message string from the store reached the logger.
         expect(persistErrors[0][1]).toBe('ddb-throttled');
 
-        // Live broadcast happened despite the store failing — load-bearing
-        // for the "store outage doesn't drop live chat" property.
-        expect(router.channelSends).toHaveLength(1);
+        // realtime-modules >= 0.100: a message the store refused has not been
+        // sent. No live broadcast; the sender gets a `store-failed` error (the
+        // old "store outage doesn't drop live chat" property is gone by design).
+        expect(router.channelSends).toHaveLength(0);
+        expect(router.sent.some((s) => s.clientId === 'client-X'
+            && s.message?.type === 'error' && s.message?.error?.code === 'store-failed')).toBe(true);
     });
 });

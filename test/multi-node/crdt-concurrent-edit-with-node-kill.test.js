@@ -105,6 +105,9 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
     sharedHotCache = new MemoryHotCache();
 
     crdtA = new CRDTService({
+      // realtime-modules 0.146 requires an authz hook; this test is about
+      // replication across nodes, not document permissions.
+      insecureAllowAll: true,
       messageRouter: harness.nodeA.messageRouter,
       snapshotStore: sharedSnapshotStore,
       metadataStore: sharedMetadataStore,
@@ -112,6 +115,9 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
       logger: makeSilentLogger('crdt-A'),
     });
     crdtB = new CRDTService({
+      // realtime-modules 0.146 requires an authz hook; this test is about
+      // replication across nodes, not document permissions.
+      insecureAllowAll: true,
       messageRouter: harness.nodeB.messageRouter,
       snapshotStore: sharedSnapshotStore,
       metadataStore: sharedMetadataStore,

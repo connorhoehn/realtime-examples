@@ -24,7 +24,10 @@ function makeRouter(): CallMessageRouter {
         getClientsByUserId: () => [],
         sendToClient: () => true,
         broadcastToAll: () => undefined,
-    };
+        // realtime-modules 0.146: the room bridge records the socket's user,
+        // never the frame's callerId.
+        getUserIdForClient: (clientId: string) => ({ 'client-alice': 'u-alice', 'client-d': 'u-d' } as Record<string, string>)[clientId] ?? null,
+    } as CallMessageRouter;
 }
 
 function makeBridge() {

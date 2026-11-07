@@ -224,6 +224,8 @@ RUN apk add --no-cache git openssh-client python3 make g++ \
 ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
 WORKDIR /app
 COPY src/package*.json ./
+# realtime-modules is a vendored tarball (src/vendor), pinned with a file: path.
+COPY src/vendor/ ./vendor/
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
 # install from github: pins in src/package.json. distributed-core is a
 # private repo, so SSH agent forwarding (--mount=type=ssh) is required.

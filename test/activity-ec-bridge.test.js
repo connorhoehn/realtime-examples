@@ -21,6 +21,12 @@
 const {
     GatewayActivityService,
 } = require('../src/realtime-fanout/activity/GatewayActivityService');
+
+// realtime-modules >= 0.107 refuses client `publish` unless the host opts in
+// (`allowClientPublish`). These tests are about the gateway's catalog bridge
+// on the library's publish path, so they opt in; production never reaches
+// the library's publish (guardActivityService publishes to the tenant feed).
+const BRIDGE_TEST_CONFIG = { allowClientPublish: true };
 const {
     InMemoryActivityHistoryStore,
 } = require('@connorhoehn/realtime-modules/activity');
@@ -59,6 +65,7 @@ function makeService(opts = {}) {
     const router = opts.router || new MockRouter();
     const logger = opts.logger || new NoopLogger();
     const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
         messageRouter: router,
         logger,
         historyStore: new InMemoryActivityHistoryStore(),
@@ -237,6 +244,7 @@ describe('GatewayActivityService — EC bridge publish rejection (sync throw)', 
         const historyStore = new InMemoryActivityHistoryStore();
         const appendSpy = jest.spyOn(historyStore, 'append');
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore,
@@ -278,6 +286,7 @@ describe('GatewayActivityService — EC bridge publish rejection (sync throw)', 
             error() {},
         };
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore: new InMemoryActivityHistoryStore(),
@@ -324,6 +333,7 @@ describe('GatewayActivityService — partial-failure semantics', () => {
             async list() { return []; },
         };
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore: brokenStore,
@@ -463,6 +473,7 @@ describe('GatewayActivityService — EC bridge wrapping correctness', () => {
         const historyStore = new InMemoryActivityHistoryStore();
         const appendSpy = jest.spyOn(historyStore, 'append');
         const svc = new GatewayActivityService({
+        config: BRIDGE_TEST_CONFIG,
             messageRouter: router,
             logger,
             historyStore,
