@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2 — 2026-11-07
+
+### Fixed
+- `frontend` production build failed with `"createRequire" is not exported by "__vite-browser-external"`: realtime-modules' client requires `distributed-core/applications/document`, whose ESM chunk imports `node:module`. `vite.config.ts` now stubs that one import (distributed-core importers only, build only).
+
 ## 0.2.1 — 2026-11-07
 
 ### Security (fix package 20, headers and CSP)

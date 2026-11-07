@@ -33,6 +33,30 @@ export default defineConfig(({ mode }) => {
     react(),
     tailwindcss(),
     {
+      // realtime-modules' browser client (useCanvasDocument and the tiptap
+      // canvas adapter) requires `distributed-core/applications/document`.
+      // distributed-core 0.50.1's ESM build shares a chunk whose first line is
+      // `import { createRequire } from 'node:module'` (a Node-only CJS bridge),
+      // which Rollup cannot resolve for the browser. The document model never
+      // calls it: the chunk's `__require` only fires when a CJS `require` is
+      // missing, and the document entry never takes that path. Stub the
+      // import for distributed-core importers only, so a real use of
+      // `node:module` anywhere else still fails the build.
+      name: 'distributed-core-node-module-stub',
+      apply: 'build',
+      enforce: 'pre',
+      resolveId(source: string, importer?: string) {
+        if (source === 'node:module' && importer && /[\\/]distributed-core[\\/]/.test(importer)) {
+          return '\0distributed-core-node-module-stub'
+        }
+        return null
+      },
+      load(id: string) {
+        if (id !== '\0distributed-core-node-module-stub') return null
+        return 'export function createRequire() { return function browserRequire(id) { throw new Error("require(" + JSON.stringify(id) + ") is not available in the browser"); }; }'
+      },
+    },
+    {
       // Production builds only: swaps the <!--csp--> marker in index.html for
       // the policy meta (dev needs inline scripts for HMR).
       name: 'html-csp',
