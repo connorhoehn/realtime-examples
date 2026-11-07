@@ -66,15 +66,12 @@ export function isDmChatChannel(channel: string | null | undefined): boolean {
  * name: use `isDmChatChannel` to ask "is this a DM at all", and this only to
  * ask "did this conversation outgrow the member-addressed name".
  *
- * What hangs on the answer today: a hashed channel carries no parseable
- * membership, so the gateway's conversations index skips it (it writes rows
- * from the members it can read out of the name) and the DM notification
- * fan-out, which loops the same list, tells nobody. Verified in the browser
- * with four participants: the sender sees their own message echo back and
- * everyone else receives NOTHING — not a message, not a badge, not a row —
- * and the thread is gone from the sender's own rail after a reload. Until the
- * gateway records membership independently of the channel name, a hashed
- * group is a conversation that cannot be delivered.
+ * What hangs on the answer: a hashed channel carries no parseable
+ * membership, so the gateway has to be told the members before anyone can use
+ * it. MessagesPage creates such a group through POST /api/chat/dm-groups
+ * (useConversations().createDmGroup), which records the members in the
+ * conversations index; the gateway's chat and call services refuse a hashed
+ * group whose members were never recorded.
  */
 export function isHashedDmGroupChannel(channel: string | null | undefined): boolean {
   return !!channel && channel.startsWith(DM_GROUP_CHANNEL_PREFIX);

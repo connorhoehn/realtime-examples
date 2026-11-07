@@ -458,7 +458,7 @@ function MessagesPageBody() {
     return () => controller.abort();
   }, [workGraphApi]);
   const people = usePeopleDirectory();
-  const { conversations, patchConversation, error: conversationsError, refresh } = useConversations(identity.idToken);
+  const { conversations, patchConversation, error: conversationsError, refresh, createDmGroup } = useConversations(identity.idToken);
   // Teams and their channels. A channel is a room, so it would otherwise
   // appear twice: once under its team and once in the flat channel list.
   const teamsApi = useTeams(identity.idToken);
@@ -1071,21 +1071,24 @@ function MessagesPageBody() {
     // overwhelmingly common case and still reads exactly as it did.
     const wantedMembers = [...new Set([identity.userId, ...dm!.split(',').filter(Boolean)])];
     void dmChatChannelFor(wantedMembers)
-      .then((channel) => {
-        // Same refusal as the picker, for the same reason — a link is not a
-        // way around a conversation that cannot be delivered.
+      .then(async (channel) => {
+        // A hashed group is recorded with the gateway before it opens, as in
+        // the picker; a link to one is not a way around that.
         if (isHashedDmGroupChannel(channel)) {
-          setLinkRefusal(
-            'That link is for a group too large to deliver to right now — nobody in it would receive a message.',
-          );
-          return;
+          try {
+            const created = await createDmGroup(wantedMembers);
+            if (created.channel !== channel) throw new Error('the gateway named a different conversation');
+          } catch (err) {
+            setLinkRefusal(`That group could not be opened: ${err instanceof Error ? err.message : String(err)}`);
+            return;
+          }
         }
         setLinkRefusal(null);
         setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: wantedMembers }));
         handleSelect(channel);
       })
       .finally(clear);
-  }, [searchParams, setSearchParams, identity.userId, handleSelect, peersParam, channelSplat]);
+  }, [searchParams, setSearchParams, identity.userId, handleSelect, peersParam, channelSplat, createDmGroup]);
 
   // Clear on VIEW, not on select and not on unmount.
   //
@@ -1131,30 +1134,25 @@ function MessagesPageBody() {
     if (others.length === 0) return;
     const members = [...new Set([identity.userId, ...others])];
     const channel = await dmChatChannelFor(members);
-    // REFUSED, not opened. Past 100 characters the channel name becomes a
-    // one-way hash, and everything that finds a conversation for someone who
-    // is not currently looking at it — the conversations index, and the
-    // notification fan-out that rides the same member list — works by reading
-    // the members back OUT of that name. Neither can. Verified with four
-    // participants: the sender's message echoes back to the sender and
-    // reaches nobody else at all, with no error on either side, and the
-    // thread vanishes from the sender's own rail on reload.
-    //
-    // Opening it anyway would be the worse failure by a distance: a
-    // conversation that looks completely normal and delivers nothing. Saying
-    // no is the honest version until the gateway records group membership
-    // somewhere other than the channel name.
+    // Past 100 characters the channel name becomes a one-way hash, so the
+    // members cannot be read back out of it. The gateway records them when
+    // the group is created (POST /api/chat/dm-groups); until it has, its chat
+    // and call services refuse the channel to everyone, the index has no row
+    // and nobody is notified. So: record first, open only once it answered.
     if (isHashedDmGroupChannel(channel)) {
-      setPickerError(
-        `That is too many people for one thread right now — messages in a group this large would not reach anyone. Try ${others.length - 1} or fewer.`,
-      );
-      return;
+      try {
+        const created = await createDmGroup(members);
+        if (created.channel !== channel) throw new Error('the gateway named a different conversation');
+      } catch (err) {
+        setPickerError(`We could not start that group: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
     }
     setPickerError(null);
     setPickerOpen(false);
     setOpenedMembers((prev) => (prev[channel] ? prev : { ...prev, [channel]: members }));
     handleSelect(channel);
-  }, [identity.userId, handleSelect]);
+  }, [identity.userId, handleSelect, createDmGroup]);
 
   // ── Deeper history ───────────────────────────────────────────────────
   // The join push is capped at 20, so a 31-message thread reopened as
@@ -4548,13 +4546,10 @@ function MessagesPageBody() {
           two-person case; the alternative was a whole conversation shape
           nobody could reach.
 
-          One honest limit, and it is not this page's to fix: the gateway's
-          conversations index is written from the members it can PARSE out of
-          the channel name, so a group large enough to become
-          `chat:dmg:<sha1>` is never indexed and will not be in the rail after
-          a reload. Every member of the dev directory together is 81
-          characters, so nothing the picker can build crosses that line
-          today — but a real directory would. */}
+          A group large enough to become `chat:dmg:<sha1>` is recorded with
+          the gateway first (handlePick → POST /api/chat/dm-groups), which
+          writes its members into the conversations index; the chat and call
+          services admit only those members. */}
       <NewChatDialog
         open={pickerOpen}
         anchor={newChatAnchor}

@@ -61,6 +61,41 @@ function gatewayHttpBase(): string | null {
   }
 }
 
+/** What POST /api/chat/dm-groups answers: the canonical channel and its members. */
+export interface CreatedDmGroup {
+  channel: string;
+  members: string[];
+}
+
+/**
+ * Open a DM with these people through the gateway (POST /api/chat/dm-groups).
+ *
+ * A group too large for the member-addressed name is `chat:dmg:<hash>`, and a
+ * hash cannot be read back: the gateway records the members here, and only
+ * then do its chat and call services admit them (realtime-modules 0.146
+ * refuses an unrecorded group to everyone). The caller is always a member;
+ * the gateway adds them whether or not they are in `members`.
+ */
+export async function createDmGroupRequest(opts: {
+  base: string;
+  idToken: string | null;
+  members: string[];
+  fetchImpl?: typeof fetch;
+}): Promise<CreatedDmGroup> {
+  const doFetch = opts.fetchImpl ?? fetch;
+  const res = await doFetch(`${opts.base}/api/chat/dm-groups`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(opts.idToken ? { Authorization: `Bearer ${opts.idToken}` } : {}) },
+    body: JSON.stringify({ members: opts.members }),
+  });
+  const body = (await res.json().catch(() => ({}))) as Partial<CreatedDmGroup> & { error?: { message?: string } | string };
+  if (!res.ok || typeof body.channel !== 'string' || !Array.isArray(body.members)) {
+    const reason = typeof body.error === 'string' ? body.error : body.error?.message;
+    throw new Error(reason ?? `The gateway refused (${res.status})`);
+  }
+  return { channel: body.channel, members: body.members };
+}
+
 export function useConversations(idToken: string | null): {
   conversations: ConversationRow[];
   /** Pin / mute / mark unread, applied locally first so the rail does not lag the click. */
@@ -77,6 +112,8 @@ export function useConversations(idToken: string | null): {
    */
   error: string | null;
   refresh: () => void;
+  /** Record a group DM's members with the gateway before opening it (see createDmGroupRequest). */
+  createDmGroup: (members: string[]) => Promise<CreatedDmGroup>;
 } {
   const [conversations, setConversations] = useState<ConversationRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -167,5 +204,14 @@ export function useConversations(idToken: string | null): {
     }
   }, [refresh]);
 
-  return { conversations, patchConversation, loading, error, refresh };
+  const createDmGroup = useCallback(async (members: string[]) => {
+    const base = gatewayHttpBase();
+    if (!base) throw new Error('No gateway configured');
+    const created = await createDmGroupRequest({ base, idToken: idTokenRef.current, members });
+    // The gateway wrote a row for every member; show it in the rail now.
+    refresh();
+    return created;
+  }, [refresh]);
+
+  return { conversations, patchConversation, loading, error, refresh, createDmGroup };
 }

@@ -7,6 +7,7 @@
 
 ### Changed
 - **`values-multinode.yaml` is a local overlay again.** The 0.2.3 `REPLACE_ME` placeholders (and `TRUSTED_PROXY_HOPS`) are gone from it; it sets the same explicit dev mode as `values-tilt-dev.yaml` (`NODE_ENV: development`, `SKIP_AUTH`, `INSECURE_DEV_MODE`, `INSECURE_DEV_MODE_ALLOW_NETWORK_BIND`), so a local/colima multi-node run starts out of the box. The EKS, cell and production overlays keep their placeholders.
+- **Group DMs work end to end in the frontend.** `MessagesPage` records a group too large for its member-addressed name through `POST /api/chat/dm-groups` (`useConversations().createDmGroup`, `createDmGroupRequest`) before opening it, from the new-chat picker and from a `?dm=` link alike; a refusal is shown in the picker (or as the link refusal) and nothing opens. It used to refuse such groups outright.
 
 ## 0.2.3 — 2026-11-07
 
