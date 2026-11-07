@@ -138,6 +138,7 @@ import { createOnceClaimer } from './realtime-fanout/activity/pipeline-activity'
 import { buildActivityService } from './realtime-fanout/activity/build-activity-service';
 import { assertSkipAuthAllowed, resolveBindHost } from './middleware/skip-auth-guard';
 import { scheduleTokenExpiryClose, tokenExpiryGraceMs } from './core/token-expiry';
+import { placeholderEnvDenial } from './config/placeholder-env';
 import { resolveOriginPolicy, corsHeadersForRequest, rejectDisallowedOriginUpgrade, clientIpOf, type OriginPolicy } from './middleware/edge-policy';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
@@ -443,6 +444,15 @@ class DistributedWebSocketServer {
         // these on every sweeper tick, and `_attachPeerMessagingWhenReady`
         // populates them once the RoomOwnershipService resolves.
         this._sweeperLeaders = { call: null, presence: null };
+
+        // A Helm overlay's `REPLACE_ME` placeholder that was never filled in
+        // stops the gateway here, naming the variable, before it can fail
+        // quietly as a wrong audience or an empty origin allowlist.
+        const placeholderDenial = placeholderEnvDenial(process.env);
+        if (placeholderDenial) {
+            this.logger.error(placeholderDenial);
+            throw new Error(placeholderDenial);
+        }
 
         // Validate required environment variables for authentication
         if (!process.env.COGNITO_REGION || !process.env.COGNITO_USER_POOL_ID) {

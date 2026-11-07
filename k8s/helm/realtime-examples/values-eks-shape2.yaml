@@ -53,13 +53,20 @@ gateway:
       memory: 384Mi
   env:
     # Package 17 (2026-11-07): SKIP_AUTH on a real cluster is exactly what the
-    # review flagged. The gateway now refuses SKIP_AUTH without
-    # INSECURE_DEV_MODE=true and a loopback bind, so this overlay no longer
-    # starts as written; deliberately not patched with the dev flags. Re-run
-    # it with real Cognito (SKIP_AUTH "false", COGNITO_CLIENT_ID).
+    # review flagged; this overlay runs real Cognito. The user pool, the app
+    # client id and the frontend origin are deploy-specific placeholders.
     NODE_ENV: development
     LOG_LEVEL: info
-    SKIP_AUTH: "true"
+    SKIP_AUTH: "false"
+    COGNITO_USER_POOL_ID: "REPLACE_ME"
+    # Section 9 decision 10 (2026-11-07): what a real deploy must supply ships
+    # as REPLACE_ME, and the gateway refuses to start while any env value
+    # still contains it, naming the variable. Fill these in here or with
+    # --set gateway.env.<NAME>=...
+    COGNITO_CLIENT_ID: "REPLACE_ME"
+    ALLOWED_ORIGINS: "https://REPLACE_ME"
+    # One load balancer in front: the client IP is the last X-Forwarded-For hop.
+    TRUSTED_PROXY_HOPS: "1"
     # dynamodb-local accepts any credentials; the SDK just needs non-empty ones.
     AWS_ACCESS_KEY_ID: "local"
     AWS_SECRET_ACCESS_KEY: "local"

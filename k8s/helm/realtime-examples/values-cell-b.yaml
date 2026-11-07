@@ -48,6 +48,14 @@ gateway:
       cpu: 500m
       memory: 512Mi
   env:
+    # Section 9 decision 10 (2026-11-07): what a real deploy must supply ships
+    # as REPLACE_ME, and the gateway refuses to start while any env value
+    # still contains it, naming the variable. Fill these in here or with
+    # --set gateway.env.<NAME>=...
+    COGNITO_CLIENT_ID: "REPLACE_ME"
+    ALLOWED_ORIGINS: "https://REPLACE_ME"
+    # One load balancer in front: the client IP is the last X-Forwarded-For hop.
+    TRUSTED_PROXY_HOPS: "1"
     # Coalescer ON (finding #12): p95 -94% under CPU contention at N>1.
     WSG_COALESCE_FANOUT: "true"
     # Egress shedding ON (finding #12): latest-wins drop past 256 KiB watermark.
