@@ -114,7 +114,7 @@ describe('boot-path wire-up: WSG_CLUSTER_SIZE → MessageRouter constructor → 
             // server.ts pass undefined and revert to default-1) or drop of
             // the default-{} (would crash on the no-arg unit-test path).
             expect(MESSAGE_ROUTER_SRC).toMatch(
-                /options\s*:\s*\{\s*clusterSize\s*\?\s*:\s*number\s*\}\s*=\s*\{\s*\}/
+                /options\s*:\s*\{\s*clusterSize\s*\?\s*:\s*number\s*(;[^}]*)?\}\s*=\s*\{\s*\}/
             );
         });
 

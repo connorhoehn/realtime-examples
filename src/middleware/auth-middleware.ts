@@ -41,6 +41,8 @@ interface UserContext {
     orgId: string | null;
     /** Dev-only (SKIP_AUTH): roles parsed from `?roles=` for authz testing. */
     roles?: string[];
+    /** The token's `exp` claim (epoch seconds); the socket is closed after it (core/token-expiry.ts). */
+    exp?: number;
 }
 
 /** Dev-only `?roles=` validation (SKIP_AUTH path): each role 1-32 chars of [a-z0-9_-], case-insensitive. */
@@ -133,7 +135,7 @@ class AuthMiddleware {
                 if (!verify || !token) throw new Error('Document grant unavailable');
                 const grant = await verify(token);
                 if (!process.env.DOCUMENT_TENANT_ID || grant.tenantId !== process.env.DOCUMENT_TENANT_ID) throw new Error('Tenant denied');
-                return { userId: grant.sub, email: null, displayName: null, channels: [`doc:${grant.documentId}`], isAdmin: false, orgId: grant.tenantId, documentGrantToken: token, seedOwnerSub: grant.seedOwnerSub };
+                return { userId: grant.sub, email: null, displayName: null, channels: [`doc:${grant.documentId}`], isAdmin: false, orgId: grant.tenantId, documentGrantToken: token, seedOwnerSub: grant.seedOwnerSub, ...(typeof grant.exp === 'number' ? { exp: grant.exp } : {}) };
             } catch { throw new AuthError(ErrorCodes.AUTH_FAILED, 401, 'Document authentication failed'); }
         }
         // Local dev bypass — skip Cognito signature verification, but DO honor
@@ -320,6 +322,7 @@ class AuthMiddleware {
                 // verified path — a query param is not a trusted claim — and
                 // never default-org).
                 orgId: readOrgClaim(verified as Record<string, unknown>) ?? null,
+                ...(typeof verified.exp === 'number' ? { exp: verified.exp } : {}),
             };
 
             this.logger.info(`Token validated for user: ${userContext.userId} (source: ${tokenSource})`);

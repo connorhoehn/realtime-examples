@@ -205,6 +205,15 @@ function _extractSenderTimestamp(message: any): number | null {
   return typeof t === 'number' && Number.isFinite(t) ? t : null;
 }
 
+const DEFAULT_MAX_CHANNELS_PER_CLIENT = 200;
+
+/** The explicit option, else WS_MAX_CHANNELS_PER_SOCKET, else 200. */
+function resolveMaxChannelsPerClient(explicit?: number, env: Record<string, string | undefined> = process.env): number {
+  if (Number.isInteger(explicit) && (explicit as number) > 0) return explicit as number;
+  const n = Number(env.WS_MAX_CHANNELS_PER_SOCKET);
+  return Number.isInteger(n) && n > 0 ? n : DEFAULT_MAX_CHANNELS_PER_CLIENT;
+}
+
 class MessageRouter {
   nodeManager: any;
   redisPublisher: any;
@@ -214,6 +223,8 @@ class MessageRouter {
   validator: MessageValidator;
   rateLimiter: any;
   localClients: Map<string, any>;
+  /** Cap on channels one socket may hold (WS_MAX_CHANNELS_PER_SOCKET, default 200). */
+  _maxChannelsPerClient: number;
   subscribedChannels: Set<string>;
   // Channels for which a subscribe was attempted but did NOT succeed
   // (Redis was unavailable, or the subscribe call itself failed/timed
@@ -340,7 +351,7 @@ class MessageRouter {
     logger: any,
     sessionService: any = null,
     pubSub: any = null,
-    options: { clusterSize?: number } = {},
+    options: { clusterSize?: number; maxChannelsPerClient?: number } = {},
   ) {
     this.nodeManager = nodeManager;
     this.redisPublisher = redisPublisher;
@@ -369,6 +380,7 @@ class MessageRouter {
       clusterSize: this._clusterSize,
     });
     this.localClients = new Map(); // clientId -> WebSocket connection
+    this._maxChannelsPerClient = resolveMaxChannelsPerClient(options.maxChannelsPerClient);
     this.subscribedChannels = new Set();
     this.pendingChannels = new Set(); // channel -> deferred/failed subscribe attempt, awaiting redrive
     this.channelSequences = new Map(); // channel -> monotonic sequence counter
@@ -866,6 +878,21 @@ class MessageRouter {
   }
 
   /**
+   * A socket holds at most `_maxChannelsPerClient` channels; one more is
+   * refused with CHANNEL_LIMIT (re-subscribing a held channel is not "more").
+   */
+  private _refuseOverChannelLimit(clientId: string, client: any, channel: string): boolean {
+    if (client.channels.has(channel) || client.channels.size < this._maxChannelsPerClient) return false;
+    this.logger.warn('[message-router] subscribeToChannel rejected — channel limit', {
+      clientId, channel, limit: this._maxChannelsPerClient,
+    });
+    this.sendError(clientId, 'CHANNEL_LIMIT', `A connection may hold at most ${this._maxChannelsPerClient} channels`, {
+      channel, limit: this._maxChannelsPerClient,
+    });
+    return true;
+  }
+
+  /**
    * Subscribe a client to a channel
    */
   async subscribeToChannel(clientId: string, channel: string): Promise<boolean> {
@@ -876,6 +903,7 @@ class MessageRouter {
     }
 
     if (!this._subscriptionPermitted(clientId, channel)) return false;
+    if (this._refuseOverChannelLimit(clientId, client, channel)) return false;
 
     if (channel.startsWith('doc:') && isOwnershipRoutingEnabled()) {
       const svc = this._roomOwnershipService || this._roomOwnershipServiceCached;
@@ -887,6 +915,8 @@ class MessageRouter {
       if (this.localClients.get(clientId) !== client || !this._subscriptionPermitted(clientId, channel)) return false;
     }
 
+    // Re-checked after the awaits above: concurrent subscribes may have filled it.
+    if (this._refuseOverChannelLimit(clientId, client, channel)) return false;
     client.channels.add(channel);
     await this.nodeManager.subscribeClientToChannel(clientId, channel);
 
@@ -3371,5 +3401,7 @@ class MessageRouter {
 // with the CommonJS `export = MessageRouter` default.
 (MessageRouter as any).OWNER_ROUTED_PREFIXES = OWNER_ROUTED_PREFIXES;
 (MessageRouter as any).isOwnerRoutedChannel = isOwnerRoutedChannel;
+(MessageRouter as any).DEFAULT_MAX_CHANNELS_PER_CLIENT = DEFAULT_MAX_CHANNELS_PER_CLIENT;
+(MessageRouter as any).resolveMaxChannelsPerClient = resolveMaxChannelsPerClient;
 
 export = MessageRouter;

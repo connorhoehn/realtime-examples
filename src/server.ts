@@ -137,6 +137,7 @@ import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/R
 import { createOnceClaimer } from './realtime-fanout/activity/pipeline-activity';
 import { buildActivityService } from './realtime-fanout/activity/build-activity-service';
 import { assertSkipAuthAllowed, resolveBindHost } from './middleware/skip-auth-guard';
+import { scheduleTokenExpiryClose, tokenExpiryGraceMs } from './core/token-expiry';
 import { resolveOriginPolicy, corsHeadersForRequest, rejectDisallowedOriginUpgrade, clientIpOf, type OriginPolicy } from './middleware/edge-policy';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
@@ -3320,7 +3321,17 @@ class DistributedWebSocketServer {
                     }
                 }
 
-                const cleanupHeartbeat = attachWsHeartbeat(ws, KEEPALIVE_INTERVAL_MS);
+                const cleanupHeartbeatOnly = attachWsHeartbeat(ws, KEEPALIVE_INTERVAL_MS);
+                // The socket lives no longer than its token: closed with 4001
+                // (after an AUTH_TOKEN_EXPIRED frame) at exp + grace.
+                const cancelTokenExpiry = scheduleTokenExpiryClose(ws, userContextForClient, {
+                    graceMs: tokenExpiryGraceMs(process.env),
+                    onExpire: ({ expiresAt }) => metadata.log.info(
+                        { expiresAt: new Date(expiresAt).toISOString() },
+                        'Token expired; closing the socket (4001)',
+                    ),
+                });
+                const cleanupHeartbeat = () => { cleanupHeartbeatOnly(); cancelTokenExpiry(); };
 
                 // EKS finding #8 — inbound frames now flow through the
                 // pre-session queue's listener (attached synchronously at
