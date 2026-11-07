@@ -28,17 +28,36 @@
 
 export const PRE_SESSION_QUEUE_MAX = 50;
 
+/**
+ * Package 17: the queue was bounded by frame count only, so 50 frames of
+ * 8 MiB each (~400 MiB) could be held per connection before its session
+ * existed. Bytes are bounded too.
+ */
+export const PRE_SESSION_QUEUE_MAX_BYTES = 1024 * 1024;
+
+function frameBytes(frame: any): number {
+    if (typeof frame === 'string') return Buffer.byteLength(frame, 'utf8');
+    if (frame && typeof frame.length === 'number') return frame.length;
+    if (frame && typeof frame.byteLength === 'number') return frame.byteLength;
+    return 0;
+}
+
 export type PreSessionFrameOutcome = 'queued' | 'replayed' | 'dropped';
 
 export interface PreSessionFrameQueueOptions {
     /** Queue bound; frames beyond it are dropped-with-counter. */
     max?: number;
+    /** Byte bound across the buffered frames (package 17). */
+    maxBytes?: number;
     /** Metric hook — wired to promMetrics.recordPreSessionFrame. Must not throw. */
     record?: (outcome: PreSessionFrameOutcome) => void;
 }
 
 export class PreSessionFrameQueue {
     private readonly max: number;
+    private readonly maxBytes: number;
+    private bytes = 0;
+    private firstFrameWaiter: ((frame: any) => void) | null = null;
     private readonly record: (outcome: PreSessionFrameOutcome) => void;
     private frames: any[] = [];
     private dispatch: ((frame: any) => void) | null = null;
@@ -47,6 +66,7 @@ export class PreSessionFrameQueue {
 
     constructor(options: PreSessionFrameQueueOptions = {}) {
         this.max = options.max ?? PRE_SESSION_QUEUE_MAX;
+        this.maxBytes = options.maxBytes ?? PRE_SESSION_QUEUE_MAX_BYTES;
         const record = options.record;
         this.record = (outcome) => {
             try { record?.(outcome); } catch (_) { /* metrics must never break dispatch */ }
@@ -63,13 +83,51 @@ export class PreSessionFrameQueue {
             this.dispatch(frame);
             return;
         }
-        if (this.abandoned || this.frames.length >= this.max) {
+        if (this.firstFrameWaiter) {
+            // takeFirstFrame() is waiting for this one; it never enters the queue.
+            const waiter = this.firstFrameWaiter;
+            this.firstFrameWaiter = null;
+            waiter(frame);
+            return;
+        }
+        const size = frameBytes(frame);
+        if (this.abandoned || this.frames.length >= this.max || this.bytes + size > this.maxBytes) {
             this._droppedCount++;
             this.record('dropped');
             return;
         }
         this.frames.push(frame);
+        this.bytes += size;
         this.record('queued');
+    }
+
+    /**
+     * Package 17 (session resume in the first frame): resolve with the first
+     * frame the connection sends, removed from the queue, or null after
+     * `timeoutMs`. Only for use before establish().
+     */
+    takeFirstFrame(timeoutMs: number): Promise<any | null> {
+        if (this.frames.length > 0) {
+            const frame = this.frames.shift();
+            this.bytes -= frameBytes(frame);
+            return Promise.resolve(frame);
+        }
+        if (this.dispatch || this.abandoned) return Promise.resolve(null);
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                if (this.firstFrameWaiter === waiter) this.firstFrameWaiter = null;
+                resolve(null);
+            }, timeoutMs);
+            if (typeof (timer as any).unref === 'function') (timer as any).unref();
+            const waiter = (frame: any) => { clearTimeout(timer); resolve(frame); };
+            this.firstFrameWaiter = waiter;
+        });
+    }
+
+    /** Put a frame taken with takeFirstFrame() back at the head of the queue. */
+    unshift(frame: any): void {
+        this.frames.unshift(frame);
+        this.bytes += frameBytes(frame);
     }
 
     /**
@@ -82,6 +140,7 @@ export class PreSessionFrameQueue {
     async establish(handler: (frame: any) => Promise<void> | void): Promise<void> {
         while (this.frames.length > 0) {
             const frame = this.frames.shift();
+            this.bytes -= frameBytes(frame);
             this.record('replayed');
             try {
                 await handler(frame);
@@ -105,6 +164,7 @@ export class PreSessionFrameQueue {
             this.record('dropped');
         }
         this.frames = [];
+        this.bytes = 0;
     }
 
     get queuedCount(): number { return this.frames.length; }

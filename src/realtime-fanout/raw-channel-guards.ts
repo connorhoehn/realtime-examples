@@ -10,9 +10,10 @@
 // (`gateRawChannelSubscribe`) before the library sees the frame:
 //
 //   social.subscribe     → gateRawChannelSubscribe(channelId)
-//   activity.subscribe   → `activity:broadcast` as before; any other channel gated
-//   activity.getHistory  → only `activity:broadcast` (the one channel the library
-//                          ever appends history to); anything else refused
+//   activity.subscribe   → `activity:broadcast` means the caller's own tenant
+//                          feed (activity-feed.ts); any other channel gated
+//   activity.getHistory  → the caller's own feed only; anything else refused
+//   activity.publish     → sent to the caller's own feed, `detail` ≤ 4 KB
 //
 // The legit caller (frontend useActivityBus) uses `activity:broadcast` only;
 // nothing in the frontend sends `social` frames.
@@ -21,10 +22,24 @@ import { gateRawChannelSubscribe, type ChannelGateHost } from './subscribe-servi
 import { ErrorCodes } from '../utils/error-codes';
 import { enforceChannelPermission } from './authz-interceptor';
 import { checkChannelPermission, AuthzError } from '../middleware/authz-middleware';
+import {
+    ACTIVITY_BROADCAST_CHANNEL,
+    ACTIVITY_DETAIL_MAX_BYTES,
+    activityDetailBytes,
+    activityFeedChannel,
+} from './activity/activity-feed';
 
-export const ACTIVITY_BROADCAST_CHANNEL = 'activity:broadcast';
+export { ACTIVITY_BROADCAST_CHANNEL };
 
 type ActionService = ChannelGateHost & { handleAction(clientId: string, action: string, data: any): Promise<unknown> };
+
+/** The library surface the activity guard publishes through. */
+type ActivityService = ActionService & {
+    messageRouter: (ChannelGateHost['messageRouter'] & { sendToChannel?(channel: string, message: any): unknown }) | null;
+    historyStore?: { append(channelId: string, event: any): Promise<void> };
+    sendToClient?(clientId: string, message: any): void;
+    onClientConnect?(clientId: string): Promise<void>;
+};
 
 function channelOf(data: any): string {
     return typeof data?.channelId === 'string' ? data.channelId : '';
@@ -44,23 +59,89 @@ export function guardSocialService<T extends ActionService>(service: T): T {
     return service;
 }
 
-/** `activity.subscribe` beyond the broadcast channel is gated; history is the broadcast channel only. */
-export function guardActivityService<T extends ActionService>(service: T): T {
+/**
+ * Package 17: the activity feed is the caller's tenant feed (activity-feed.ts).
+ * `activity:broadcast` in a frame names "my feed"; another channel is gated
+ * like any raw subscribe; history is the caller's own feed only; a publish goes
+ * to the caller's feed with its `detail` capped; and the connect-time
+ * auto-subscribe joins the caller's feed instead of the shared one.
+ */
+export function guardActivityService<T extends ActivityService>(service: T, env: Record<string, string | undefined> = process.env): T {
     const inner = service.handleAction.bind(service);
+    const feedOf = (clientId: string): string | null => {
+        let ctx: any = null;
+        try { ctx = service.messageRouter?.getClientData?.(clientId)?.userContext ?? null; } catch { ctx = null; }
+        return activityFeedChannel(ctx, env);
+    };
+    const isOwnFeed = (channel: string, feed: string | null) => channel === ACTIVITY_BROADCAST_CHANNEL || (feed !== null && channel === feed);
+
     service.handleAction = async (clientId: string, action: string, data: any) => {
-        if (action === 'subscribe') {
-            const channel = channelOf(data);
-            if (channel && channel !== ACTIVITY_BROADCAST_CHANNEL && !(await gateRawChannelSubscribe(service, clientId, channel))) return;
+        const channel = channelOf(data);
+        const feed = feedOf(clientId);
+        if (action === 'subscribe' || action === 'unsubscribe') {
+            if (channel && isOwnFeed(channel, feed)) {
+                if (!feed) {
+                    service.sendError(clientId, 'No activity feed for this connection', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+                    return;
+                }
+                return inner(clientId, action, { ...data, channelId: feed });
+            }
+            if (action === 'subscribe' && channel && !(await gateRawChannelSubscribe(service, clientId, channel))) return;
         } else if (action === 'getHistory') {
-            const channel = channelOf(data);
-            if (channel && channel !== ACTIVITY_BROADCAST_CHANNEL) {
-                service.sendError(clientId, 'Activity history is only kept for the broadcast feed', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+            if (!feed || (channel && !isOwnFeed(channel, feed))) {
+                service.sendError(clientId, 'Activity history is only kept for your own feed', ErrorCodes.AUTHZ_CHANNEL_DENIED);
                 return;
             }
+            return inner(clientId, action, { ...data, channelId: feed });
+        } else if (action === 'publish') {
+            return publishToFeed(service, clientId, data, feed);
         }
         return inner(clientId, action, data);
     };
+
+    service.onClientConnect = async (clientId: string) => {
+        if (!feedOf(clientId)) return;
+        try {
+            await service.handleAction(clientId, 'subscribe', { channelId: ACTIVITY_BROADCAST_CHANNEL });
+        } catch (err: any) {
+            service.logger?.error?.('Failed to auto-subscribe client to its activity feed', { clientId, errorMessage: err?.message });
+        }
+    };
     return service;
+}
+
+/** The library's handlePublish, sent to the caller's feed instead of the shared channel. */
+async function publishToFeed(service: ActivityService, clientId: string, data: any, feed: string | null): Promise<void> {
+    const event = data?.event;
+    if (!event || typeof event !== 'object') {
+        service.sendError(clientId, 'event object is required');
+        return;
+    }
+    if (!event.eventType || typeof event.eventType !== 'string') {
+        service.sendError(clientId, 'event.eventType is required (string)');
+        return;
+    }
+    if (activityDetailBytes(event.detail) > ACTIVITY_DETAIL_MAX_BYTES) {
+        service.sendError(clientId, `event.detail must be at most ${ACTIVITY_DETAIL_MAX_BYTES} bytes of JSON`, ErrorCodes.INVALID_MESSAGE);
+        return;
+    }
+    if (!feed) {
+        service.sendError(clientId, 'No activity feed for this connection', ErrorCodes.AUTHZ_CHANNEL_DENIED);
+        return;
+    }
+    const clientData = service.messageRouter?.getClientData?.(clientId) ?? null;
+    const userId = clientData?.userContext?.userId ?? null;
+    const displayName = clientData?.metadata?.displayName
+        ?? clientData?.userContext?.displayName
+        ?? clientData?.userContext?.username
+        ?? userId
+        ?? 'anonymous';
+    const timestamp = new Date().toISOString();
+    const payload = { eventType: event.eventType, detail: event.detail || {}, timestamp, userId, displayName };
+    service.historyStore?.append(feed, payload)
+        .catch((err: any) => service.logger?.error?.('Failed to persist activity event', { errorMessage: err?.message }));
+    await service.messageRouter?.sendToChannel?.(feed, { type: 'activity:event', payload });
+    service.sendToClient?.(clientId, { type: 'activity', action: 'published', eventType: event.eventType, timestamp });
 }
 
 /**

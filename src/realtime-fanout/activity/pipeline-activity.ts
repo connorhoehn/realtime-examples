@@ -21,18 +21,21 @@
 //   * it is written once per (person, event) to that person's own history
 //     list, `activity:viewer:<userId>` — the claim is a SET NX in Redis, so
 //     tabs and replicas relaying the same event write one entry.
-//   * `getHistory` of the broadcast feed returns the broadcast list without
-//     pipeline events (older entries written before this change included)
-//     merged with the caller's own list.
+//   * `getHistory` of the caller's feed (package 17: its tenant feed, see
+//     activity-feed.ts; `activity:broadcast` in the frame means that feed)
+//     returns the feed's list without pipeline events merged with the
+//     caller's own list.
 
+import {
+    ACTIVITY_BROADCAST_CHANNEL as BROADCAST,
+    ACTIVITY_VIEWER_PREFIX,
+    activityFeedChannel,
+    activityViewerChannel,
+} from './activity-feed';
+
+export { ACTIVITY_VIEWER_PREFIX, activityViewerChannel };
 export const PIPELINE_ACTIVITY_PREFIX = 'pipeline.';
-export const ACTIVITY_VIEWER_PREFIX = 'activity:viewer:';
-const BROADCAST = 'activity:broadcast';
 const CLAIM_TTL_SEC = 24 * 60 * 60;
-
-export function activityViewerChannel(userId: string): string {
-    return `${ACTIVITY_VIEWER_PREFIX}${userId}`;
-}
 
 export function isPipelineActivity(eventType: unknown): boolean {
     return typeof eventType === 'string' && eventType.startsWith(PIPELINE_ACTIVITY_PREFIX);
@@ -114,7 +117,7 @@ export interface PipelineActivityOpts {
     claimOnce: (key: string) => Promise<boolean>;
 }
 
-export function guardPipelineActivity<T extends ActivityHost>(service: T, opts: PipelineActivityOpts): T {
+export function guardPipelineActivity<T extends ActivityHost>(service: T, opts: PipelineActivityOpts, env: Record<string, string | undefined> = process.env): T {
     const inner = service.handleAction.bind(service);
     const who = (clientId: string) => {
         const data = service.messageRouter?.getClientData?.(clientId);
@@ -142,23 +145,25 @@ export function guardPipelineActivity<T extends ActivityHost>(service: T, opts: 
             service.sendToClient(clientId, { type: 'activity', action: 'published', eventType, timestamp });
             return;
         }
-        if (action === 'getHistory' && (!data?.channelId || data.channelId === BROADCAST)) {
+        const feed = action === 'getHistory' ? activityFeedChannel(service.messageRouter?.getClientData?.(clientId)?.userContext, env) : null;
+        if (feed && (!data?.channelId || data.channelId === BROADCAST || data.channelId === feed)) {
             const limit = Math.min(Math.max(parseInt(data?.limit, 10) || 50, 1), service.maxHistoryItems);
             const { userId } = who(clientId);
+            const own = userId ? activityViewerChannel(userId) : null;
             let events: any[] = [];
             try {
-                const [shared, own] = await Promise.all([
-                    service.historyStore.list(BROADCAST, limit),
-                    userId ? service.historyStore.list(activityViewerChannel(userId), limit) : Promise.resolve([]),
+                const [shared, mine] = await Promise.all([
+                    service.historyStore.list(feed, limit),
+                    own && own !== feed ? service.historyStore.list(own, limit) : Promise.resolve([]),
                 ]);
-                events = [...shared.filter((e) => !isPipelineActivity(e?.eventType)), ...own]
+                events = [...(own === feed ? shared : shared.filter((e) => !isPipelineActivity(e?.eventType))), ...mine]
                     .sort((a, b) => String(b?.timestamp ?? '').localeCompare(String(a?.timestamp ?? '')))
                     .slice(0, limit);
             } catch (err: any) {
                 service.logger.error('Error retrieving activity history', { clientId, errorMessage: err?.message });
             }
             service.sendToClient(clientId, {
-                type: 'activity', action: 'history', events, channelId: BROADCAST, timestamp: new Date().toISOString(),
+                type: 'activity', action: 'history', events, channelId: feed, timestamp: new Date().toISOString(),
             });
             return;
         }

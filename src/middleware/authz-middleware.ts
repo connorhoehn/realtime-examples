@@ -35,16 +35,83 @@ export interface UserContext {
 }
 
 /**
- * Derive the owning org of a channel from an `org:<orgId>:...` prefix.
- * Returns `null` for unprefixed/legacy channels (which then fail OPEN at the
- * org gate, preserving pre-GAP-B.1 behavior).
+ * Package 17 (security review 2026-11-07): the gate used to derive a tenant
+ * only from `org:<orgId>:` names, so every other family fell through it.
+ * A channel's owning tenant is now, in order:
+ *
+ *   org:<org>:...                 the org in the name
+ *   <tenant>:dm|lobby|flowrun:... the tenant in the name (realtime-modules'
+ *                                 tenant lobby and DM families), unless the
+ *                                 first segment is one of the gateway's own
+ *                                 families (chat, room, doc, ...)
+ *   <tenant>:...                  the tenant in the name, for a tenant listed
+ *                                 in WSG_TENANT_IDS (comma-separated)
+ *   room:*, chat:dm:*, chat:dmg:* no tenant in the name: the tenant of the
+ *                                 first org-carrying user this replica let in
+ *                                 (see bindings below)
+ *
+ * Anything else is an unprefixed legacy channel and stays open at this gate
+ * (normal authz still applies), as before.
+ */
+const GATEWAY_CHANNEL_FAMILIES = new Set([
+    'org', 'chat', 'room', 'public', 'admin', 'activity', 'presence', 'doc', 'doc-comments',
+    'doc-work', 'doc-work-scope', 'pipeline', 'call', 'crdt', 'cursor', 'reaction', 'social',
+]);
+const TENANT_CHANNEL_KINDS = new Set(['dm', 'lobby', 'flowrun']);
+const BOUND_CHANNEL_PREFIXES = ['room:', 'chat:dm:', 'chat:dmg:'];
+
+/**
+ * First-use tenant of `room:*` / `chat:dm*` channels. Rooms and DMs carry no
+ * tenant in their name and the rooms table has no org column, so the gateway
+ * binds a channel to the tenant of the first org-carrying user it admits and
+ * refuses every other tenant afterwards.
+ *
+ * Per replica and in memory (bounded, oldest evicted): it closes the
+ * cross-tenant path on the replica that holds the channel's subscribers, not
+ * across a restart or between replicas. The durable fix is a tenant column on
+ * rooms (social-api) and tenant-qualified DM names (realtime-modules).
+ */
+const CHANNEL_TENANT_BINDINGS_MAX = 50_000;
+const channelTenantBindings = new Map<string, string>();
+
+function isBoundChannel(channelId: string): boolean {
+    return BOUND_CHANNEL_PREFIXES.some((p) => channelId.startsWith(p));
+}
+
+function bindChannelTenant(channelId: string, org: string): void {
+    if (channelTenantBindings.has(channelId)) return;
+    channelTenantBindings.set(channelId, org);
+    if (channelTenantBindings.size > CHANNEL_TENANT_BINDINGS_MAX) {
+        const oldest = channelTenantBindings.keys().next().value;
+        if (oldest !== undefined) channelTenantBindings.delete(oldest);
+    }
+}
+
+/** Test seam: forget every first-use binding. */
+function resetChannelTenantBindings(): void {
+    channelTenantBindings.clear();
+}
+
+function configuredTenants(): Set<string> {
+    return new Set((process.env.WSG_TENANT_IDS ?? '').split(',').map((t) => t.trim()).filter(Boolean));
+}
+
+/**
+ * The owning tenant of a channel, or `null` for a legacy channel with none
+ * (which then fails OPEN at the org gate, preserving pre-GAP-B.1 behavior).
  */
 function deriveChannelOrg(channelId: string): string | null {
-    if (!channelId.startsWith('org:')) return null;
-    const rest = channelId.slice('org:'.length);
-    const sep = rest.indexOf(':');
-    const org = sep === -1 ? rest : rest.slice(0, sep);
-    return org.trim() !== '' ? org.trim() : null;
+    if (channelId.startsWith('org:')) {
+        const rest = channelId.slice('org:'.length);
+        const sep = rest.indexOf(':');
+        const org = sep === -1 ? rest : rest.slice(0, sep);
+        return org.trim() !== '' ? org.trim() : null;
+    }
+    if (isBoundChannel(channelId)) return channelTenantBindings.get(channelId) ?? null;
+    const [first, second] = channelId.split(':');
+    if (!first || second === undefined || GATEWAY_CHANNEL_FAMILIES.has(first)) return null;
+    if (TENANT_CHANNEL_KINDS.has(second) || configuredTenants().has(first)) return first;
+    return null;
 }
 
 /**
@@ -61,6 +128,19 @@ function checkChannelPermission(
     channelId: string,
     logger: any = null,
     metricsCollector: any = null,
+): boolean {
+    const allowed = checkChannelPermissionUnbound(userContext, channelId, logger, metricsCollector);
+    // Only an admitted, org-carrying user binds a room or DM to its tenant.
+    const userOrg = userContext.orgId ?? null;
+    if (allowed && userOrg !== null && isBoundChannel(channelId)) bindChannelTenant(channelId, userOrg);
+    return allowed;
+}
+
+function checkChannelPermissionUnbound(
+    userContext: UserContext,
+    channelId: string,
+    logger: any,
+    metricsCollector: any,
 ): boolean {
     // Org-boundary gate (GAP B.1 + F23), BEFORE the public:/admin: shortcuts
     // so neither can be used to step around an org boundary.
@@ -92,19 +172,15 @@ function checkChannelPermission(
     const userOrg = userContext.orgId ?? null;
     const realAuth = process.env.SKIP_AUTH !== 'true';
 
-    // SHADOW BY DEFAULT. This rule is conditioned on something nobody has
-    // confirmed yet — whether the Cognito pool actually emits an org claim.
-    // Enforcing and measuring at the same time would mean learning the answer
-    // from locked-out users: if the claim is absent, every real user is
-    // refused every org-prefixed channel at once.
-    //
-    // So it counts and logs unconditionally, and refuses only once
-    // WSG_ORG_GATE_ENFORCE=true. Deploy, watch AuthzOrglessTokenDenied for a
-    // day, and flip it when the rate is zero. A non-zero rate means the pool
-    // is not emitting the claim — fix that in Cognito, because turning this
-    // rule off instead restores the bypass it exists to close.
+    // ENFORCING BY DEFAULT (package 17). F23 shipped this in shadow mode and
+    // nothing ever set WSG_ORG_GATE_ENFORCE, so the skeleton key stayed open.
+    // It counts and logs unconditionally; WSG_ORG_GATE_ENFORCE=false is the
+    // explicit, temporary way back to shadow mode while an issuer that does
+    // not emit the org claim is being fixed. A non-zero
+    // AuthzOrglessTokenDenied rate means exactly that — fix it in Cognito,
+    // because turning this rule off restores the bypass it exists to close.
     if (realAuth && channelOrg !== null && userOrg === null) {
-        const enforcing = process.env.WSG_ORG_GATE_ENFORCE === 'true';
+        const enforcing = process.env.WSG_ORG_GATE_ENFORCE !== 'false';
         if (metricsCollector) {
             // The measurement, recorded either way — this is the number that
             // answers "does the issuer emit an org claim?".
@@ -115,7 +191,7 @@ function checkChannelPermission(
             logger.warn(
                 enforcing
                     ? 'Authorization denied - org-less token on org channel'
-                    : 'Org-less token on org channel (shadow mode - ALLOWED, would deny if WSG_ORG_GATE_ENFORCE=true)',
+                    : 'Org-less token on org channel (shadow mode - ALLOWED because WSG_ORG_GATE_ENFORCE=false)',
                 {
                     userId: userContext.userId,
                     channelId,
@@ -223,4 +299,6 @@ function checkChannelPermission(
 export {
     checkChannelPermission,
     AuthzError,
+    deriveChannelOrg,
+    resetChannelTenantBindings,
 };

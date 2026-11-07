@@ -181,11 +181,11 @@ describe('F23 — org-less tokens under real auth', () => {
     });
 });
 
-// F23 ships SHADOW BY DEFAULT. The rule is conditioned on whether the Cognito
-// pool emits an org claim, which nobody has confirmed — enforcing and measuring
-// at once would mean learning the answer from locked-out users. It counts, it
-// logs, and it allows, until WSG_ORG_GATE_ENFORCE=true.
-describe('F23 — shadow mode is the default', () => {
+// Package 17 (security review 2026-11-07): F23 shipped shadow-by-default and
+// nothing ever set WSG_ORG_GATE_ENFORCE, so the org-less skeleton key stayed
+// open everywhere. Enforcing is now the default; WSG_ORG_GATE_ENFORCE=false is
+// the explicit way back to shadow mode while an issuer is being fixed.
+describe('F23 — enforcing is the default', () => {
     const prev = process.env.SKIP_AUTH;
     const prevEnforce = process.env.WSG_ORG_GATE_ENFORCE;
     afterEach(() => {
@@ -194,26 +194,81 @@ describe('F23 — shadow mode is the default', () => {
         else process.env.WSG_ORG_GATE_ENFORCE = prevEnforce;
     });
 
-    test('ALLOWS the org-less token when the flag is unset — deploying changes nobody', () => {
+    test('DENIES the org-less token when the flag is unset', () => {
         delete process.env.SKIP_AUTH;
         delete process.env.WSG_ORG_GATE_ENFORCE;
-        expect(checkChannelPermission(orgless, 'org:beta:team:eng')).toBe(true);
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng')).toThrow(AuthzError);
     });
 
-    test('still counts it, so the metric answers the question before the flag is flipped', () => {
+    test('WSG_ORG_GATE_ENFORCE=false shadows: counted, logged, allowed', () => {
         delete process.env.SKIP_AUTH;
-        delete process.env.WSG_ORG_GATE_ENFORCE;
+        process.env.WSG_ORG_GATE_ENFORCE = 'false';
         const metrics = { recordMetric: jest.fn() };
         expect(checkChannelPermission(orgless, 'org:beta:team:eng', null, metrics)).toBe(true);
         expect(metrics.recordMetric).toHaveBeenCalledWith('AuthzOrglessTokenDenied', 1);
-        // Not a denial yet — that number must stay honest while shadowing.
         expect(metrics.recordMetric).not.toHaveBeenCalledWith('AuthorizationDenials', 1);
     });
 
-    test('cross-org denial is NOT shadowed — it shipped long ago and stays enforcing', () => {
+    test('cross-org denial is never shadowed', () => {
         delete process.env.SKIP_AUTH;
-        delete process.env.WSG_ORG_GATE_ENFORCE;
+        process.env.WSG_ORG_GATE_ENFORCE = 'false';
         const u = { ...acme, channels: ['org:beta:team:eng'] };
         expect(() => checkChannelPermission(u, 'org:beta:team:eng')).toThrow(AuthzError);
+    });
+});
+
+// Package 17: the org gate derived a tenant only from `org:<org>:` names, so
+// `room:*`, `chat:dm*` and `<tenant>:*` channels got no tenant check at all —
+// an admin of one tenant (or anyone with the name in their channels claim)
+// reached another tenant's room, DM or lobby.
+describe('tenant derivation for every channel family', () => {
+    const { resetChannelTenantBindings } = require('../src/middleware/authz-middleware');
+    const beta = { userId: 'u-beta', channels: [], isAdmin: true, orgId: 'beta' };
+    const acmeAdmin2 = { userId: 'u-acme2', channels: [], isAdmin: true, orgId: 'acme' };
+    const prev = process.env.SKIP_AUTH;
+    const prevTenants = process.env.WSG_TENANT_IDS;
+    beforeEach(() => { delete process.env.SKIP_AUTH; resetChannelTenantBindings(); });
+    afterEach(() => {
+        if (prev === undefined) delete process.env.SKIP_AUTH; else process.env.SKIP_AUTH = prev;
+        if (prevTenants === undefined) delete process.env.WSG_TENANT_IDS; else process.env.WSG_TENANT_IDS = prevTenants;
+    });
+
+    test('<tenant>:dm / lobby / flowrun channels belong to the tenant in their name', () => {
+        for (const ch of ['beta:dm:u1:u2', 'beta:lobby', 'beta:flowrun:r1']) {
+            expect(() => checkChannelPermission(acmeAdmin, ch)).toThrow(expect.objectContaining({ code: ErrorCodes.AUTHZ_CHANNEL_DENIED }));
+            expect(checkChannelPermission(beta, ch)).toBe(true);
+        }
+    });
+
+    test('any <tenant>:* channel for a tenant listed in WSG_TENANT_IDS', () => {
+        process.env.WSG_TENANT_IDS = 'beta, gamma';
+        expect(() => checkChannelPermission(acmeAdmin, 'beta:anything:at-all')).toThrow(AuthzError);
+        expect(checkChannelPermission(beta, 'beta:anything:at-all')).toBe(true);
+        // an unlisted, non-tenant-shaped prefix is not a tenant
+        expect(checkChannelPermission({ ...acme, channels: ['team:eng'] }, 'team:eng')).toBe(true);
+    });
+
+    test('a room belongs to the tenant that first used it; another tenant is refused', () => {
+        expect(checkChannelPermission(acmeAdmin, 'room:general')).toBe(true);
+        expect(checkChannelPermission(acmeAdmin2, 'room:general')).toBe(true);
+        expect(() => checkChannelPermission(beta, 'room:general')).toThrow(expect.objectContaining({ code: ErrorCodes.AUTHZ_CHANNEL_DENIED }));
+    });
+
+    test('a DM channel likewise, both forms', () => {
+        for (const ch of ['chat:dm:u-acme:u-beta', 'chat:dmg:0123456789abcdef01234567']) {
+            expect(checkChannelPermission(beta, ch)).toBe(true);
+            expect(() => checkChannelPermission(acmeAdmin, ch)).toThrow(AuthzError);
+        }
+    });
+
+    test('an org-less token is refused a bound room under real auth', () => {
+        expect(checkChannelPermission(acmeAdmin, 'room:general')).toBe(true);
+        expect(() => checkChannelPermission({ ...orgless, isAdmin: true }, 'room:general')).toThrow(AuthzError);
+    });
+
+    test('a refused check does not bind the channel', () => {
+        const nonMember = { userId: 'u-x', channels: [], isAdmin: false, orgId: 'beta' };
+        expect(() => checkChannelPermission(nonMember, 'room:secret')).toThrow(AuthzError);
+        expect(checkChannelPermission(acmeAdmin, 'room:secret')).toBe(true);
     });
 });

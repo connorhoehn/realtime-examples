@@ -6,6 +6,7 @@ import jwksClient from 'jwks-rsa';
 import { ErrorCodes } from '../utils/error-codes';
 import { JWKS_CACHE_MAX_AGE_MS, JWKS_REQUESTS_PER_MINUTE } from '../config/constants';
 import { readOrgClaim } from '../utils/org-claim';
+import { assertSkipAuthAllowed } from './skip-auth-guard';
 import * as http from 'http';
 
 /**
@@ -53,10 +54,17 @@ const SKIP_AUTH_MAX_ROLES = 10;
 class AuthMiddleware {
     private logger: any;
     private issuer: string;
+    /** Package 17: the app client id(s) an ID token must be minted for (`aud`). */
+    private audience: string[];
     private jwksClient: any;
 
     constructor(logger: any) {
         this.logger = logger;
+
+        // Package 17: SKIP_AUTH needs INSECURE_DEV_MODE=true and a loopback
+        // bind, whatever NODE_ENV says (skip-auth-guard.ts). The server builds
+        // this in its constructor, so a refused config never listens.
+        assertSkipAuthAllowed(process.env);
 
         // Validate required environment variables
         const region = process.env.COGNITO_REGION;
@@ -67,6 +75,16 @@ class AuthMiddleware {
         }
 
         this.issuer = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}`;
+
+        // Package 17: pin the audience. Issuer alone accepts a token minted for
+        // ANY app client of the pool (another product sharing it, a test
+        // client). Comma-separated for a pool with several trusted clients.
+        // Required whenever tokens are verified — the SKIP_AUTH dev path and a
+        // document-grant-only gateway (no pool) verify none.
+        this.audience = (process.env.COGNITO_CLIENT_ID ?? '').split(',').map((c) => c.trim()).filter(Boolean);
+        if (process.env.SKIP_AUTH !== 'true' && region && userPoolId && this.audience.length === 0) {
+            throw new Error('Missing required environment variable: COGNITO_CLIENT_ID must be set to verify Cognito tokens');
+        }
 
         // Initialize JWKS client with caching
         this.jwksClient = jwksClient({
@@ -263,7 +281,16 @@ class AuthMiddleware {
                 verified = jwt.verify(token, publicKey, {
                     algorithms: ['RS256'],
                     issuer: this.issuer,
+                    audience: this.audience as [string, ...string[]],
                 });
+                // Package 17: only an ID token carries the identity claims
+                // read below; an access token for the same client has no
+                // `aud` (it uses `client_id`) and is not meant for this.
+                if (!verified || typeof verified !== 'object' || verified.token_use !== 'id') {
+                    const err: any = new Error('token_use must be id');
+                    err.name = 'JsonWebTokenError';
+                    throw err;
+                }
             } catch (error: any) {
                 this.logger.error('Token verification failed:', {
                     error: error.message,

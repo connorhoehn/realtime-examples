@@ -24,6 +24,8 @@ const jwksRsa = require('jwks-rsa');
 
 process.env.COGNITO_REGION = 'us-east-1';
 process.env.COGNITO_USER_POOL_ID = 'us-east-1_TestPool';
+// Package 17: verified tokens must be ID tokens for this app client.
+process.env.COGNITO_CLIENT_ID = 'test-client-id';
 
 const AuthMiddleware = require('../src/middleware/auth-middleware');
 
@@ -111,6 +113,8 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
         channels: ['ch1'],
         isAdmin: true,
         iss: ISSUER,
+        aud: 'test-client-id',
+        token_use: 'id',
       },
       privateKey,
       { algorithm: 'RS256', header: { kid: 'key-1' } },
@@ -137,7 +141,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
     });
 
     const token = jwt.sign(
-      { sub: 'u-email', email: 'email-only@test.com', iss: ISSUER },
+      { sub: 'u-email', email: 'email-only@test.com', iss: ISSUER, aud: 'test-client-id', token_use: 'id' },
       privateKey,
       { algorithm: 'RS256', header: { kid: 'key-1' } },
     );
@@ -156,7 +160,7 @@ describe('auth-middleware — successful validation (lines 175-177, 181, 183, 18
 
     // Minimal token: sub only, no email/channels/isAdmin/name
     const token = jwt.sign(
-      { sub: 'u-bare', iss: ISSUER },
+      { sub: 'u-bare', iss: ISSUER, aud: 'test-client-id', token_use: 'id' },
       privateKey,
       { algorithm: 'RS256', header: { kid: 'key-1' } },
     );

@@ -57,7 +57,8 @@ describe('PATCH /api/chat/conversations/:channel — dispatch', () => {
 
     test('the shared browser-route CORS advertises PATCH, or a cross-origin preflight fails', () => {
         const auth = methodBody('_authBrowserRoute');
-        expect(auth).toMatch(/'Access-Control-Allow-Methods': '[^']*PATCH[^']*'/);
+        // Package 17: the headers come from the origin allowlist helper; the methods are its third argument.
+        expect(auth).toMatch(/corsHeadersForRequest\(req, this\.originPolicy, '[^']*PATCH[^']*'/);
     });
 });
 

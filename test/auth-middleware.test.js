@@ -16,6 +16,11 @@ jest.mock('jwks-rsa', () =>
 // Set required env vars before requiring the module
 process.env.COGNITO_REGION = 'us-east-1';
 process.env.COGNITO_USER_POOL_ID = 'us-east-1_TestPool';
+// Package 17: the SKIP_AUTH cases below are local-dev cases, which now need
+// the explicit dev flag and a loopback bind (test/skip-auth-startup-guard.test.ts).
+process.env.INSECURE_DEV_MODE = 'true';
+process.env.COGNITO_CLIENT_ID = 'test-client-id';
+process.env.BIND_HOST = '127.0.0.1';
 
 const AuthMiddleware = require('../src/middleware/auth-middleware');
 const { AuthError } = AuthMiddleware;
@@ -175,7 +180,7 @@ describe('AuthMiddleware — ?roles= is ignored outside SKIP_AUTH (production pa
     test('verified-JWT path never sets roles from the query param', async () => {
         const { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
 
-        const token = jwt.sign({ sub: 'u1', email: 'u@test.com' }, privateKey, {
+        const token = jwt.sign({ sub: 'u1', email: 'u@test.com', aud: 'test-client-id', token_use: 'id' }, privateKey, {
             algorithm: 'RS256',
             issuer: 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TestPool',
             header: { kid: 'key-1' },
@@ -287,5 +292,57 @@ describe('AuthMiddleware — JWKS errors', () => {
         await expect(
             mw.validateToken(makeReq({ url: `ws://localhost/?token=${token}` })),
         ).rejects.toMatchObject({ code: 'AUTH_TOKEN_EXPIRED', statusCode: 401 });
+    });
+});
+
+// ─── Package 17: audience and token_use are pinned ─────────────────────────
+
+describe('AuthMiddleware — JWT audience and token_use (security review 2026-11-07)', () => {
+    const ISSUER = 'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_TestPool';
+    const { privateKey, publicKey } = require('crypto').generateKeyPairSync('rsa', { modulusLength: 2048 });
+    beforeEach(() => { delete process.env.SKIP_AUTH; });
+
+    function makeMw() {
+        const mw = new AuthMiddleware(makeLogger());
+        mw.jwksClient = {
+            getSigningKey: jest.fn().mockResolvedValue({
+                getPublicKey: () => publicKey.export({ type: 'spki', format: 'pem' }),
+            }),
+        };
+        return mw;
+    }
+    const sign = (claims) => jwt.sign(claims, privateKey, { algorithm: 'RS256', issuer: ISSUER, header: { kid: 'key-1' } });
+    const req = (token) => makeReq({ headers: { 'sec-websocket-protocol': `bearer-token-v1, ${token}` } });
+
+    test('an ID token for this app client is accepted', async () => {
+        const ctx = await makeMw().validateToken(req(sign({ sub: 'u1', aud: 'test-client-id', token_use: 'id' })));
+        expect(ctx.userId).toBe('u1');
+    });
+
+    test('an ID token minted for another app client of the same pool is refused', async () => {
+        await expect(makeMw().validateToken(req(sign({ sub: 'u1', aud: 'other-client', token_use: 'id' }))))
+            .rejects.toMatchObject({ code: 'AUTH_FAILED', statusCode: 401 });
+    });
+
+    test('an access token is refused', async () => {
+        await expect(makeMw().validateToken(req(sign({ sub: 'u1', aud: 'test-client-id', token_use: 'access' }))))
+            .rejects.toMatchObject({ code: 'AUTH_FAILED', statusCode: 401 });
+        await expect(makeMw().validateToken(req(sign({ sub: 'u1', client_id: 'test-client-id', token_use: 'access' }))))
+            .rejects.toMatchObject({ code: 'AUTH_FAILED', statusCode: 401 });
+    });
+
+    test('a token with no token_use is refused', async () => {
+        await expect(makeMw().validateToken(req(sign({ sub: 'u1', aud: 'test-client-id' }))))
+            .rejects.toMatchObject({ code: 'AUTH_FAILED', statusCode: 401 });
+    });
+
+    test('verified mode without COGNITO_CLIENT_ID refuses to start', () => {
+        const saved = process.env.COGNITO_CLIENT_ID;
+        delete process.env.COGNITO_CLIENT_ID;
+        try {
+            expect(() => new AuthMiddleware(makeLogger())).toThrow('COGNITO_CLIENT_ID');
+        } finally {
+            process.env.COGNITO_CLIENT_ID = saved;
+        }
     });
 });

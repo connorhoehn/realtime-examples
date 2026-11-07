@@ -59,6 +59,14 @@ export const RATE_LIMITS: Record<string, number> = {
     // (lane B request in the document-calls C.md); refusing the excess is
     // what breaks that loop, and it must not cost the person their accept.
     'call-status': 5,
+    // Package 17: every inbound frame, counted BEFORE it is parsed — valid,
+    // malformed or refused later. Above the largest per-type budget (crdt 500)
+    // so it only bites a client flooding frames the type buckets never saw.
+    frame: 600,
+    // Frames over MAX_PAYLOAD_SIZE_BYTES (only crdt seedDocument may be one,
+    // up to 8 MiB). A document is seeded once; two a second is generous and
+    // bounds how much JSON a client can make the gateway parse.
+    'large-frame': 2,
 };
 
 /**
@@ -82,6 +90,8 @@ export const PER_USER_RATE_LIMITS: Record<string, number> = {
                    // mass-invite abuse from one account.
     'call-query': 60, // meta / participant-state / user-status
     'call-status': 10,
+    frame: 1200,
+    'large-frame': 4,
 };
 
 /** Rate limiter cleanup interval — remove stale buckets (ms). */

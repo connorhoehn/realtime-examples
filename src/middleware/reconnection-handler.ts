@@ -19,20 +19,77 @@ interface ReconnectionResult {
 }
 
 /**
+ * Package 17 (security review 2026-11-07): the resume token moves out of the
+ * URL. A client holding one offers this subprotocol on the upgrade and sends
+ * `{"type":"resume","sessionToken":"…"}` as its first frame; the server waits
+ * briefly for that frame before it decides between restore and a new session.
+ * The subprotocol carries no secret — it only says "wait for my first frame".
+ */
+export const SESSION_RESUME_PROTOCOL = 'session-resume-v1';
+const SESSION_TOKEN_MAX_LENGTH = 128;
+
+export function offersSessionResume(req: { headers?: Record<string, any> }): boolean {
+    const header = String(req.headers?.['sec-websocket-protocol'] ?? '');
+    return header.split(',').map((p) => p.trim()).includes(SESSION_RESUME_PROTOCOL);
+}
+
+/** The session token in a `{type:'resume'}` frame, or null when the frame is anything else. */
+export function parseResumeFrame(frame: unknown): string | null {
+    const raw = Buffer.isBuffer(frame) ? frame.toString('utf8') : typeof frame === 'string' ? frame : null;
+    if (raw === null || raw.length > 1024) return null;
+    try {
+        const msg = JSON.parse(raw);
+        const tok = msg && typeof msg === 'object' && msg.type === 'resume' ? msg.sessionToken : null;
+        return typeof tok === 'string' && tok.trim() !== '' && tok.length <= SESSION_TOKEN_MAX_LENGTH ? tok : null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * The `?sessionToken=` query form, accepted for one release so clients built
+ * before the first-frame protocol still resume. WSG_ACCEPT_QUERY_SESSION_TOKEN
+ * =false turns it off; remove it in the release after.
+ */
+export function queryResumeAllowed(env: Record<string, string | undefined> = process.env): boolean {
+    return env.WSG_ACCEPT_QUERY_SESSION_TOKEN !== 'false';
+}
+
+interface ResolveOptions {
+    /** Token from the first frame. When the key is present it wins over the URL; null = no resume. */
+    sessionToken?: string | null;
+    /** The connection's fresh, verified identity; a restore must belong to the same subject. */
+    userContext?: { userId?: unknown } | null;
+}
+
+/**
  * Resolve a session token (if any) into a clientId WITHOUT touching the
  * messageRouter. Subscription restoration is deferred to
  * {@link restoreSubscriptions} so callers can `registerLocalClient` first
  * — otherwise `subscribeToChannel` would fail with "unknown client" and
  * silently drop every restored subscription (R2 bug #1).
+ *
+ * Package 17: when the caller passes the fresh `userContext`, a session whose
+ * stored userId is not the same subject is refused (treated as a new
+ * connection) — a token alone no longer hands over someone's clientId and
+ * subscriptions.
  */
 async function resolveReconnection(
     req: http.IncomingMessage,
     sessionService: any,
     logger: any,
     metricsCollector: any = null,
+    opts: ResolveOptions = {},
 ): Promise<ReconnectionResult> {
-    const parsedUrl = url.parse(req.url!, true);
-    const sessionToken = parsedUrl.query.sessionToken as string | undefined;
+    let sessionToken: string | undefined;
+    if ('sessionToken' in opts) {
+        sessionToken = opts.sessionToken ?? undefined;
+    } else if (queryResumeAllowed()) {
+        const parsedUrl = url.parse(req.url!, true);
+        const q = parsedUrl.query.sessionToken;
+        sessionToken = typeof q === 'string' ? q : undefined;
+        if (sessionToken) logger.warn('sessionToken received in the URL query (deprecated; send it in the first frame)');
+    }
 
     if (sessionToken && sessionToken.trim() !== '') {
         if (metricsCollector) {
@@ -41,6 +98,21 @@ async function resolveReconnection(
         }
 
         const session = await sessionService.restoreSession(sessionToken);
+
+        if (session && opts.userContext !== undefined) {
+            const storedUser = session.userContext?.userId;
+            const freshUser = opts.userContext?.userId;
+            if (typeof storedUser !== 'string' || !storedUser || storedUser !== freshUser) {
+                if (metricsCollector) {
+                    try { metricsCollector.recordReconnectionFailure('subject_mismatch'); } catch (e) { /* fail open */ }
+                    try { promMetrics.recordReconnectionFailure(); } catch (e) { /* fail open */ }
+                }
+                logger.warn('Session token presented by a different subject; issuing a new session', {
+                    heldClientId: session.clientId,
+                });
+                return freshConnection();
+            }
+        }
 
         if (session) {
             logger.info(`Client reconnecting with session token, restoring clientId: ${session.clientId}`);

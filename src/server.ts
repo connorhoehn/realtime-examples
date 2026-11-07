@@ -130,10 +130,12 @@ import { getOwnershipCleanupCoordinator } from './services/ownership-cleanup-coo
 // event-catalog `activity.recorded` publish-with-retry path (both
 // bound to gateway infrastructure). See
 // src/realtime-fanout/activity/GatewayActivityService.ts.
-import { GatewayActivityService } from './realtime-fanout/activity/GatewayActivityService';
-import { guardActivityService, guardChannelActions, guardCrdtChannelBinding, guardSocialService, webhookSecretMode, browserChannelDenial, guardRoomIdentity } from './realtime-fanout/raw-channel-guards';
+import { guardChannelActions, guardCrdtChannelBinding, guardSocialService, webhookSecretMode, browserChannelDenial, guardRoomIdentity } from './realtime-fanout/raw-channel-guards';
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
-import { guardPipelineActivity, createOnceClaimer } from './realtime-fanout/activity/pipeline-activity';
+import { createOnceClaimer } from './realtime-fanout/activity/pipeline-activity';
+import { buildActivityService } from './realtime-fanout/activity/build-activity-service';
+import { assertSkipAuthAllowed, resolveBindHost } from './middleware/skip-auth-guard';
+import { resolveOriginPolicy, corsHeadersForRequest, rejectDisallowedOriginUpgrade, clientIpOf, type OriginPolicy } from './middleware/edge-policy';
 // DocumentEventsService: WS subscribe/unsubscribe surface. Persistence
 // (DDB typed-document repository, wizard CRUD, validation rules, bulk
 // import) stays gateway-side under the frontend + platform-api layer.
@@ -241,7 +243,12 @@ import { OutboxDrainLease, createChatTableLeaseStore } from './work-graph/outbox
 
 // Middleware
 // eslint-disable-next-line @typescript-eslint/no-var-requires
-const { resolveReconnection, refuseRestoreOverLiveSocket, restoreSubscriptions } = require('./middleware/reconnection-handler') as any;
+const { resolveReconnection, refuseRestoreOverLiveSocket, restoreSubscriptions, offersSessionResume, parseResumeFrame, SESSION_RESUME_PROTOCOL } = require('./middleware/reconnection-handler') as any;
+/** How long a connection that announced a resume frame waits for it (package 17). */
+const RESUME_FRAME_TIMEOUT_MS = (() => {
+    const n = parseInt(process.env.WSG_RESUME_FRAME_TIMEOUT_MS || '', 10);
+    return Number.isFinite(n) && n > 0 ? n : 2000;
+})();
 
 // Configuration
 const config = {
@@ -277,7 +284,7 @@ class DistributedWebSocketServer {
     MAX_CONNECTIONS_PER_IP: number;
     MAX_TOTAL_CONNECTIONS: number;
     REJECT_RETRY_AFTER_SECONDS: number;
-    allowedOrigins: string[];
+    originPolicy: OriginPolicy;
     dynamoClient: any;
     pipelineEventSource: any;
     pipelineBridge: any;
@@ -520,10 +527,11 @@ class DistributedWebSocketServer {
         // B3: Retry-After hint (seconds) sent on capacity-refused upgrades.
         this.REJECT_RETRY_AFTER_SECONDS = resolveRejectRetryAfterSeconds();
 
-        // CORS configuration
-        this.allowedOrigins = process.env.ALLOWED_ORIGINS
-            ? process.env.ALLOWED_ORIGINS.split(',').map((o: string) => o.trim())
-            : ['*'];
+        // Package 17: the browser-origin allowlist, enforced on the websocket
+        // upgrade and on every CORS response (src/middleware/edge-policy.ts).
+        // ALLOWED_ORIGINS unset admits no browser origin, except localhost in
+        // INSECURE_DEV_MODE; it used to default to `*` and was never checked.
+        this.originPolicy = resolveOriginPolicy(process.env);
 
         // wave20-d2: admission gate — cap the number of concurrent in-flight
         // upgrade requests being authenticated. After authentication succeeds
@@ -569,26 +577,12 @@ class DistributedWebSocketServer {
             },
         );
 
-        // P0 — refuse to boot the WS auth layer in SKIP_AUTH=true mode
-        // when NODE_ENV=production. SKIP_AUTH happily accepts ?userId=X
-        // off the URL and assigns that identity to the connection
-        // (see middleware/auth-middleware.ts:91), which would let any
-        // request impersonate any user in prod. Dev/Tilt unaffected.
-        await assertRequiredInProd(
-            {
-                name: 'skip-auth-guard',
-                ping: async () => {
-                    if (process.env.SKIP_AUTH === 'true') {
-                        throw new Error('SKIP_AUTH=true is not allowed in production');
-                    }
-                },
-            },
-            {
-                requiredEnvVar: 'SKIP_AUTH_GUARD_REQUIRED',
-                logger: this.logger,
-                env: process.env,
-            },
-        );
+        // Package 17 — SKIP_AUTH accepts ?userId=X off the URL and makes every
+        // socket an admin. It is refused unless INSECURE_DEV_MODE=true and the
+        // server listens on loopback, whatever NODE_ENV says. AuthMiddleware
+        // (built in the constructor) already threw on a refused config; this
+        // re-check keeps the rule next to the other startup gates.
+        assertSkipAuthAllowed(process.env);
 
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
@@ -2118,14 +2112,16 @@ class DistributedWebSocketServer {
             redisClient: this.redisPublisher,
             logger: this.logger,
         });
-        // NFR #176: subscribe beyond `activity:broadcast` and getHistory are gated.
+        // NFR #176: subscribe beyond the caller's feed and getHistory are gated.
         // NFR #195: relayed pipeline events are never broadcast; one history entry per person.
-        const activityService = guardPipelineActivity(guardActivityService(new GatewayActivityService({
+        // Package 17: the feed is per tenant (`org:<orgId>:activity`), detail ≤ 4 KB.
+        const activityService = buildActivityService({
             messageRouter: this.messageRouter,
             logger: this.logger,
             metricsCollector: this.metricsCollector,
             historyStore: activityHistoryStore,
-        }) as any), { claimOnce: createOnceClaimer(this.redisPublisher as any) });
+            claimOnce: createOnceClaimer(this.redisPublisher as any),
+        });
         this.services.set('activity', activityService);
         this.logger.info('✅ Activity service initialized');
 
@@ -2784,14 +2780,12 @@ class DistributedWebSocketServer {
                 // on its own port, so without these headers every capability
                 // query fails — which the capability gate cannot distinguish
                 // from "provisions nothing".
-                const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
-                if (origin) {
-                    res.setHeader('Access-Control-Allow-Origin', origin);
-                    res.setHeader('Access-Control-Allow-Credentials', 'true');
-                    res.setHeader('Vary', 'Origin');
-                }
-                res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-                res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Service-Auth, X-Signature');
+                // Package 17: only an allowlisted Origin is echoed (with
+                // credentials); any other gets no CORS grant.
+                const apiCors = corsHeadersForRequest(req, this.originPolicy,
+                    'GET, POST, PUT, DELETE, OPTIONS',
+                    'Authorization, Content-Type, X-Service-Auth, X-Signature');
+                for (const [k, v] of Object.entries(apiCors)) res.setHeader(k, v);
 
                 // Answered BEFORE matchApiRoute, not inside it. A preflight is
                 // an OPTIONS request and the matcher only knows the real verbs,
@@ -2953,7 +2947,11 @@ class DistributedWebSocketServer {
                     ? protocols.has('bearer-token-v1')
                     : protocols.includes('bearer-token-v1');
                 const grant = typeof protocols.has === 'function' ? protocols.has('document-grant-v1') : protocols.includes('document-grant-v1');
-                return grant ? 'document-grant-v1' : has ? 'bearer-token-v1' : false;
+                // A client offering only the resume marker (no token: SKIP_AUTH
+                // dev) still needs one protocol selected or the browser fails
+                // the handshake.
+                const resume = typeof protocols.has === 'function' ? protocols.has(SESSION_RESUME_PROTOCOL) : protocols.includes(SESSION_RESUME_PROTOCOL);
+                return grant ? 'document-grant-v1' : has ? 'bearer-token-v1' : resume ? SESSION_RESUME_PROTOCOL : false;
             },
         });
 
@@ -2993,7 +2991,13 @@ class DistributedWebSocketServer {
         }
 
         this.httpServer.on('upgrade', async (request: any, socket: any, head: any) => {
-            const clientIp = request.socket.remoteAddress;
+            // Package 17: the proxy-reported client behind TRUSTED_PROXY_HOPS,
+            // else the socket peer; and the Origin allowlist before anything else.
+            const clientIp = clientIpOf(request);
+            if (rejectDisallowedOriginUpgrade(request, socket, this.originPolicy, this.logger)) {
+                this.metricsCollector.recordMetric('ConnectionFailures', 1);
+                return;
+            }
 
             // B3: capacity refusals respond with a complete HTTP error
             // (503/429 + Retry-After + JSON body), destroy the socket, and
@@ -3056,7 +3060,7 @@ class DistributedWebSocketServer {
                 const errMessage = typeof error?.message === 'string' ? error.message : 'Authentication failed';
 
                 this.logger.error('Connection authentication failed', {
-                    ip: request.socket.remoteAddress,
+                    ip: clientIp,
                     reason: 'invalid_token',
                     code: errCode,
                     error: errMessage,
@@ -3079,7 +3083,8 @@ class DistributedWebSocketServer {
 
         this.wss.on('connection', async (ws: any, req: any, userContext: any) => {
             installDocumentGrantDeliveryGuard(ws, userContext ?? {});
-            const clientIP = req.socket.remoteAddress;
+            // Must match the key the upgrade handler counted under (package 17).
+            const clientIP = clientIpOf(req);
 
             // EKS finding #8 — attach the message listener SYNCHRONOUSLY,
             // before the first await of session bootstrap. Frames that race
@@ -3134,12 +3139,24 @@ class DistributedWebSocketServer {
                 // instead of silently taking the identity over. No await
                 // between this and registerLocalClient below on the restore
                 // path. See refuseRestoreOverLiveSocket.
+                // Package 17: a client that offers SESSION_RESUME_PROTOCOL sends
+                // its resume token as the first frame instead of in the URL.
+                // Anything else arriving first goes back on the queue. The
+                // fresh identity binds the restore to the same subject.
+                const resolveOpts: { sessionToken?: string | null; userContext: any } = { userContext };
+                if (offersSessionResume(req)) {
+                    const first = await preSessionFrames.takeFirstFrame(RESUME_FRAME_TIMEOUT_MS);
+                    const tok = first === null ? null : parseResumeFrame(first);
+                    if (first !== null && tok === null) preSessionFrames.unshift(first);
+                    resolveOpts.sessionToken = tok;
+                }
                 const resolved = await refuseRestoreOverLiveSocket(
                     await resolveReconnection(
                         req,
                         this.sessionService,
                         this.logger,
-                        this.metricsCollector
+                        this.metricsCollector,
+                        resolveOpts,
                     ),
                     this.messageRouter,
                     this.logger,
@@ -3418,10 +3435,17 @@ class DistributedWebSocketServer {
             // the client can detect silent half-open sockets. Handled here,
             // BEFORE validateAndRateLimit, because the validator requires
             // a `service` + `action` shape that pings don't carry.
+            //
+            // Package 17: the frame's size and rate budget are checked FIRST,
+            // before anything parses it — pings and refused frames count too.
+            if (!(await this.messageRouter.admitRawFrame(clientId, rawMessage))) {
+                return;
+            }
             try {
-                const parsed = typeof rawMessage === 'string'
+                // A ping is a few dozen bytes; never parse a big frame here.
+                const parsed = typeof rawMessage === 'string' && rawMessage.length <= 256
                     ? JSON.parse(rawMessage)
-                    : rawMessage;
+                    : null;
                 if (parsed && typeof parsed === 'object' && parsed.type === 'ping') {
                     this.sendToClient(clientId, {
                         type: 'pong',
@@ -3433,7 +3457,7 @@ class DistributedWebSocketServer {
                 // Not JSON / not our shape — fall through to normal validator.
             }
 
-            const message = await this.messageRouter.validateAndRateLimit(clientId, rawMessage);
+            const message = await this.messageRouter.validateAndRateLimit(clientId, rawMessage, { rawAdmitted: true });
 
             if (!message) {
                 return;
@@ -4238,14 +4262,8 @@ class DistributedWebSocketServer {
         // bypasses CORS but a plain fetch doesn't. Echo the request origin
         // (or '*' as fallback) so the browser accepts the response, and
         // short-circuit OPTIONS preflight with the same headers.
-        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
-        const corsHeaders: Record<string, string> = {
-            'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-            'Access-Control-Allow-Credentials': 'true',
-            'Vary': 'Origin',
-        };
+        // Package 17: allowlisted origins only (edge-policy.ts).
+        const corsHeaders: Record<string, string> = corsHeadersForRequest(req, this.originPolicy, 'GET, OPTIONS', 'Authorization, Content-Type');
         if (req.method === 'OPTIONS') {
             res.writeHead(204, corsHeaders);
             res.end();
@@ -4383,14 +4401,8 @@ class DistributedWebSocketServer {
      * This server hook only does CORS + bearer extraction + dispatch.
      */
     async handleActiveCallsResume(req: any, res: any): Promise<void> {
-        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
-        const corsHeaders: Record<string, string> = {
-            'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-            'Access-Control-Allow-Credentials': 'true',
-            'Vary': 'Origin',
-        };
+        // Package 17: allowlisted origins only (edge-policy.ts).
+        const corsHeaders: Record<string, string> = corsHeadersForRequest(req, this.originPolicy, 'GET, OPTIONS', 'Authorization, Content-Type');
         if (req.method === 'OPTIONS') {
             res.writeHead(204, corsHeaders);
             res.end();
@@ -4472,14 +4484,8 @@ class DistributedWebSocketServer {
     }
 
     private async _authBrowserRoute(req: any, res: any): Promise<{ userId: string; userContext: any; corsHeaders: Record<string, string> } | null> {
-        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
-        const corsHeaders: Record<string, string> = {
-            'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-            'Access-Control-Allow-Credentials': 'true',
-            'Vary': 'Origin',
-        };
+        // Package 17: allowlisted origins only (edge-policy.ts).
+        const corsHeaders: Record<string, string> = corsHeadersForRequest(req, this.originPolicy, 'GET, POST, PATCH, DELETE, OPTIONS', 'Authorization, Content-Type');
         if (req.method === 'OPTIONS') {
             res.writeHead(204, corsHeaders);
             res.end();
@@ -4833,14 +4839,8 @@ class DistributedWebSocketServer {
      * surface); this hook does CORS + bearer extraction + dispatch only.
      */
     async handleUploadRoute(req: any, res: any, urlPathOnly: string): Promise<void> {
-        const origin = (req.headers && (req.headers.origin || req.headers.Origin)) as string | undefined;
-        const corsHeaders: Record<string, string> = {
-            'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'PUT, GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-            'Access-Control-Allow-Credentials': 'true',
-            'Vary': 'Origin',
-        };
+        // Package 17: allowlisted origins only (edge-policy.ts).
+        const corsHeaders: Record<string, string> = corsHeadersForRequest(req, this.originPolicy, 'PUT, GET, OPTIONS', 'Authorization, Content-Type');
         if (req.method === 'OPTIONS') {
             res.writeHead(204, corsHeaders);
             res.end();
@@ -5377,11 +5377,16 @@ class DistributedWebSocketServer {
     async start(): Promise<void> {
         const port = config.server.port;
 
+        // Package 17: BIND_HOST (or HOST) picks the listen address; unset is
+        // every interface, as before. SKIP_AUTH needs it to be loopback.
+        const host = resolveBindHost(process.env);
         await new Promise<void>((resolve) => {
-            this.httpServer.listen(port, () => {
-                this.logger.info('HTTP server listening (initializing services)', { port });
+            const onListening = () => {
+                this.logger.info('HTTP server listening (initializing services)', { port, host: host ?? 'all interfaces' });
                 resolve();
-            });
+            };
+            if (host) this.httpServer.listen(port, host, onListening);
+            else this.httpServer.listen(port, onListening);
         });
 
         await this.initialize();

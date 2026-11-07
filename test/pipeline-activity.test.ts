@@ -11,7 +11,7 @@ function makeHost(users: Record<string, string>) {
     const sent: Array<{ clientId: string; msg: any }> = [];
     const broadcasts: any[] = [];
     const host: any = {
-        messageRouter: { getClientData: (id: string) => ({ userContext: { userId: users[id] } }) },
+        messageRouter: { getClientData: (id: string) => ({ userContext: { userId: users[id], orgId: 'acme' } }) },
         historyStore: {
             append: jest.fn(async (ch: string, e: any) => { lists.set(ch, [e, ...(lists.get(ch) ?? [])]); }),
             list: async (ch: string, limit: number) => (lists.get(ch) ?? []).slice(0, limit),
@@ -79,9 +79,10 @@ describe('pipeline activity (NFR #195)', () => {
         expect(redis.set).toHaveBeenCalledWith('activity:claim:u:k', '1', { NX: true, EX: 86400 });
     });
 
-    it('history: broadcast list without pipeline events, merged with the caller\'s own', async () => {
+    it('history: the tenant feed without pipeline events, merged with the caller\'s own', async () => {
         const { host, lists, sent } = makeHost({ a: 'dev-mallory', b: 'dev-connor' });
-        lists.set('activity:broadcast', [
+        // package 17: `activity:broadcast` in the frame means the caller's tenant feed
+        lists.set('org:acme:activity', [
             { eventType: 'pipeline.run.started', detail: { runId: 'leaked' }, timestamp: '2026-09-24T05:00:03Z' },
             { eventType: 'doc.comment', detail: {}, timestamp: '2026-09-24T05:00:01Z' },
         ]);

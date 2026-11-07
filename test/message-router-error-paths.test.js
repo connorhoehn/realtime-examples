@@ -370,12 +370,14 @@ describe('rate-limit-exceeded rejection', () => {
         const { router, sentErrors } = makeRouter();
         // Force a per-client denial with a populated verdict so the message
         // string ("per-client: 9/8 msgs/sec") and the metric tick both exercise.
-        jest.spyOn(router.rateLimiter, 'checkLimit').mockResolvedValue({
+        jest.spyOn(router.rateLimiter, 'checkLimit').mockImplementation(async (_id, bucket) => (
+            // Package 17: the pre-parse frame budget admits; the per-type bucket denies.
+            bucket === 'frame' ? { allowed: true, current: 1, limit: 600 } : {
             allowed: false,
             deniedBy: 'client',
             current: 9,
             limit: 8,
-        });
+        }));
 
         const before = channelPublishCount('rate_limited');
         const result = await router.validateAndRateLimit(
@@ -395,12 +397,14 @@ describe('rate-limit-exceeded rejection', () => {
         registerClient(router, 'c2', { readyState: 1, send: jest.fn() }, {
             userContext: { userId: 'user-42' },
         });
-        jest.spyOn(router.rateLimiter, 'checkLimit').mockResolvedValue({
+        jest.spyOn(router.rateLimiter, 'checkLimit').mockImplementation(async (_id, bucket) => (
+            // Package 17: the pre-parse frame budget admits; the per-type bucket denies.
+            bucket === 'frame' ? { allowed: true, current: 1, limit: 600 } : {
             allowed: false,
             deniedBy: 'user',
             current: 100,
             limit: 60,
-        });
+        }));
 
         const result = await router.validateAndRateLimit(
             'c2', JSON.stringify({ service: 'chat', action: 'send', channelId: 'room-rl2' }));

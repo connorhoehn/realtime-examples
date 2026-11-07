@@ -2,6 +2,7 @@
 
 import { ValidationError, MessageValidator } from '../validators/message-validator';
 import RateLimiter from '../middleware/rate-limiter';
+import { MAX_PAYLOAD_SIZE_BYTES, MAX_WS_FRAME_BYTES } from '../config/constants';
 import { isOwnershipRoutingEnabled } from '../cluster/cluster-bootstrap';
 import {
   BROADCAST_BATCH_SIZE,
@@ -1098,7 +1099,43 @@ class MessageRouter {
    * @param rawMessage - Raw message string from client
    * @returns Parsed and validated message, or null if rejected
    */
-  async validateAndRateLimit(clientId: string, rawMessage: string): Promise<object | null> {
+  /**
+   * Package 17 (security review 2026-11-07): size and rate-check a frame
+   * BEFORE anything parses it. Every inbound frame — valid, malformed, a ping,
+   * later refused — spends one token from the per-client (and per-user)
+   * `frame` bucket; a frame over the 64 KiB message cap (only a crdt
+   * seedDocument may legitimately be one) spends from the tight `large-frame`
+   * bucket instead, and one over the socket cap is refused outright. Before
+   * this an 8 MiB frame was JSON-parsed first, and frames refused for bad JSON
+   * or a bad shape never touched the limiter at all.
+   *
+   * Returns false when refused (the client has been told).
+   */
+  async admitRawFrame(clientId: string, rawMessage: any): Promise<boolean> {
+    const size = typeof rawMessage === 'string'
+      ? Buffer.byteLength(rawMessage, 'utf8')
+      : (rawMessage && typeof rawMessage.length === 'number' ? rawMessage.length : 0);
+    if (size > MAX_WS_FRAME_BYTES) {
+      this.sendError(clientId, 'PAYLOAD_TOO_LARGE', `Frame exceeds ${MAX_WS_FRAME_BYTES} byte limit`);
+      return false;
+    }
+    const bucket = size > MAX_PAYLOAD_SIZE_BYTES ? 'large-frame' : 'frame';
+    const clientEntry: any = this.localClients.get(clientId);
+    const userId: string | null = clientEntry?.metadata?.userContext?.userId ?? null;
+    const result = await this.rateLimiter.checkLimit(clientId, bucket, userId ? { userId } : undefined);
+    if (!result.allowed) {
+      const dim = result.deniedBy === 'user' ? 'per-user' : 'per-client';
+      this.sendError(clientId, 'RATE_LIMIT_EXCEEDED',
+        `Rate limit exceeded (${dim}): ${result.current}/${result.limit} frames/sec`,
+        { bucket });
+      return false;
+    }
+    return true;
+  }
+
+  async validateAndRateLimit(clientId: string, rawMessage: string, opts: { rawAdmitted?: boolean } = {}): Promise<object | null> {
+    // Package 17: length and frame budget first, parse after.
+    if (!opts.rawAdmitted && !(await this.admitRawFrame(clientId, rawMessage))) return null;
     try {
       // Parse JSON
       const message = JSON.parse(rawMessage);
