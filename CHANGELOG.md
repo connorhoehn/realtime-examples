@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.5 — 2026-11-07
+
+### Changed
+- **distributed-core 0.51.1 and realtime-modules 0.146.2.** distributed-core moves from `52d1bb77` to `682b71a9` (root and `src/`): every cluster message is signed when cluster keys are configured, and a bare cluster refuses unsigned messages on a public bind. Every node of a secured cluster must run 0.51.1. realtime-modules is vendored from `0.146.0` to `0.146.2` (`src/vendor`, `frontend/vendor`).
+- **CDK packages are dev dependencies.** `aws-cdk-lib` and the `@aws-cdk/*` packages moved from `dependencies` to `devDependencies` in the root `package.json`; only `lib/`, `bin/` and tests import them, the gateway image installs from `src/package.json`.
+
 ## 0.2.4 — 2026-11-07
 
 ### Fixed
