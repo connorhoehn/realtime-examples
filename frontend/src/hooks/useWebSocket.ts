@@ -17,12 +17,13 @@
 //      library default of Infinity). We pass `maxRetries: 5` so the
 //      RECONNECT_EXHAUSTED transition + "after 5 retries" copy match.
 //
-//   3. URL session-token: gateway hook appended `?sessionToken=...` to the
-//      URL on every reconnect so the server can resume the session. The
-//      library v2 hook takes a static `url`. We rebuild the URL whenever
-//      sessionToken changes (and pass it into the library hook); the
-//      library's effect re-runs on url change and reconnects with the
-//      new query string.
+//   3. Session resume (security review 2026-11-07, package 17): the token
+//      used to ride in the URL as `?sessionToken=...`, where proxies and
+//      access logs keep it, and every new token rebuilt the URL and
+//      reopened the socket. The URL is now static. A socket opened while
+//      we hold a token offers the `session-resume-v1` subprotocol and sends
+//      `{ type: 'resume', sessionToken }` as its first frame; the library
+//      takes a `webSocketImpl`, and `createResumingWebSocket` supplies it.
 //
 //   4. Session persistence: gateway always persisted session_token /
 //      client_id in sessionStorage, and only cleared them on an
@@ -42,24 +43,16 @@
 //      ('UNKNOWN' / 'Gateway error').
 //
 //   6. Connection-intent state machine (Wave 8 Phase 2, fixes 2026-05-20
-//      stale-token-on-reconnect bug): the library's connect effect re-runs
-//      on every `url` value change. Naively clearing the session token
-//      in `disconnect()` would change `url` and re-open a socket even
-//      though the user just intentionally closed. Conversely, NOT
-//      clearing it meant a later `reconnect()` reused the stale token
-//      and the server silently re-auth'd as a new session, orphaning
-//      prior subscriptions. We resolve both by gating which url is
-//      handed to the library on an explicit intent:
-//        - 'active'        — fresh mount / post-session-frame. url
-//                            includes the current session token (if any).
-//        - 'disconnected'  — user called `disconnect()`. url is FROZEN
-//                            to the last 'active' url so the lib effect
-//                            does NOT re-run (no spurious reopen).
-//        - 'reconnecting'  — user called `reconnect()`. url is rebuilt
-//                            WITHOUT the token so the lib effect re-runs
-//                            with a token-less url, the server issues a
-//                            fresh session, and the prior token is
-//                            never sent again.
+//      stale-token-on-reconnect bug): a later `reconnect()` must not reuse
+//      the stale token (the server would restore the old session and orphan
+//      the new subscriptions), and `disconnect()` must not reopen. The
+//      intent decides which token the NEXT socket presents:
+//        - 'active'        — fresh mount / post-session-frame: the current
+//                            session token (if any).
+//        - 'disconnected'  — user called `disconnect()`: the token is
+//                            cleared; the static url means nothing reopens.
+//        - 'reconnecting'  — user called `reconnect()`: no token, so the
+//                            server issues a fresh session.
 //      The intent flips back to 'active' when a session frame arrives.
 //
 // Anything NOT translated above (subscribe / unsubscribe / publish on
@@ -152,19 +145,58 @@ const HEARTBEAT_TIMEOUT_MS = 65_000;
  */
 const RESYNC_AGE_THRESHOLD_MS = 30_000;
 
+/** Subprotocol announcing that the first frame is a resume frame (package 17). */
+export const SESSION_RESUME_PROTOCOL = 'session-resume-v1';
+
 /**
- * Build the WebSocket URL.
- *
- * The JWT travels via Sec-WebSocket-Protocol (passed into the library as
- * `authToken`), not the query string. Only the (non-sensitive)
- * sessionToken stays in the URL for reconnect resume.
+ * A WebSocket constructor for the library's `webSocketImpl`: when
+ * `getResumeToken()` returns a token at construction time, the socket offers
+ * SESSION_RESUME_PROTOCOL and sends `{ type: 'resume', sessionToken }` as its
+ * first frame, before any `onopen` handler the library installs runs. The
+ * token never goes in the URL.
  */
-function buildUrl(wsUrl: string, sessionToken: string | null): string {
-  const url = new URL(wsUrl);
-  if (sessionToken) {
-    url.searchParams.set('sessionToken', sessionToken);
+export function createResumingWebSocket(
+  getResumeToken: () => string | null,
+  Base: typeof WebSocket = globalThis.WebSocket,
+): typeof WebSocket {
+  class ResumingWebSocket extends Base {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      const token = getResumeToken();
+      const offered = protocols === undefined ? [] : Array.isArray(protocols) ? [...protocols] : [protocols];
+      if (token) offered.push(SESSION_RESUME_PROTOCOL);
+      if (offered.length > 0) super(url, offered);
+      else super(url);
+      if (!token) return;
+
+      let sent = false;
+      let handler: ((this: WebSocket, ev: Event) => unknown) | null = null;
+      const self = this as WebSocket;
+      const onOpen = function (this: WebSocket, ev: Event): unknown {
+        if (!sent) {
+          sent = true;
+          try { self.send(JSON.stringify({ type: 'resume', sessionToken: token })); } catch { /* closing */ }
+        }
+        return handler ? handler.call(this, ev) : undefined;
+      };
+      // Install onOpen as the real handler (the platform accessor), and keep
+      // whatever the library assigns to `onopen` as the inner handler, so the
+      // resume frame always goes first.
+      let proto: object | null = Base.prototype;
+      let accessor: PropertyDescriptor | undefined;
+      while (proto && !accessor) {
+        accessor = Object.getOwnPropertyDescriptor(proto, 'onopen');
+        proto = Object.getPrototypeOf(proto);
+      }
+      if (accessor?.set) accessor.set.call(this, onOpen);
+      Object.defineProperty(this, 'onopen', {
+        configurable: true,
+        enumerable: true,
+        get: () => onOpen,
+        set: (fn: ((this: WebSocket, ev: Event) => unknown) | null) => { handler = fn; },
+      });
+    }
   }
-  return url.toString();
+  return ResumingWebSocket as unknown as typeof WebSocket;
 }
 
 /**
@@ -224,12 +256,9 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   type ConnectionIntent = 'active' | 'disconnected' | 'reconnecting';
   const [intent, setIntent] = useState<ConnectionIntent>('active');
 
-  // ---- Session-token-bearing URL ----------------------------------------
-  // Library takes a static `url`; gateway needs `?sessionToken=...` to be
-  // injected on reconnect. We track sessionToken in wrapper state and
-  // rebuild the URL whenever it changes — the library effect re-runs on
-  // url-change and reconnects with the new query string. Seeded from
-  // sessionStorage on init for page-refresh resume.
+  // ---- Session token for the next socket (package 17) --------------------
+  // Seeded from sessionStorage on init for page-refresh resume. The URL is
+  // static; the token reaches the gateway in the next socket's first frame.
   const [persistedSessionToken, setPersistedSessionToken] = useState<string | null>(() => {
     if (!storage) return null;
     try {
@@ -239,28 +268,13 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     }
   });
 
-  // Frozen url snapshot for 'disconnected' state. While intent is
-  // 'disconnected' the memo returns this referentially-stable value so
-  // the library effect does NOT re-run (and does not spuriously reopen
-  // a socket the user just intentionally closed). Updated on every
-  // 'active'-intent render.
-  const lastActiveUrlRef = useRef<string>(buildUrl(config.wsUrl, persistedSessionToken));
+  // Read by the socket constructor at connect time. 'reconnecting' presents
+  // no token so the server issues a fresh session.
+  const resumeTokenRef = useRef<string | null>(persistedSessionToken);
+  resumeTokenRef.current = intent === 'reconnecting' ? null : persistedSessionToken;
+  const webSocketImpl = useMemo(() => createResumingWebSocket(() => resumeTokenRef.current), []);
 
-  const url = useMemo(() => {
-    if (intent === 'active') {
-      const built = buildUrl(config.wsUrl, persistedSessionToken);
-      lastActiveUrlRef.current = built;
-      return built;
-    }
-    if (intent === 'reconnecting') {
-      // Token-less url so the lib effect re-runs and the server issues
-      // a fresh session (no stale-token leak).
-      return buildUrl(config.wsUrl, null);
-    }
-    // 'disconnected' — return the frozen last-active url so the lib
-    // effect does not see a dep change (intentional-close is preserved).
-    return lastActiveUrlRef.current;
-  }, [config.wsUrl, persistedSessionToken, intent]);
+  const url = config.wsUrl;
 
   // ---- Error-frame override ---------------------------------------------
   // Gateway emits `{ type: 'error', error: { code, message, timestamp } }`
@@ -327,11 +341,10 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
     }
 
     // Mirror the library's session-handshake capture into our own state
-    // so we can rebuild the URL with `?sessionToken=` on the next
-    // reconnect, and write through to sessionStorage for page-refresh
-    // resume. Also flips intent → 'active' so any prior 'reconnecting'
-    // state machine returns to the steady state (the next render's url
-    // memo will then include the new token).
+    // so the next socket presents it in its resume frame, and write through
+    // to sessionStorage for page-refresh resume. Also flips intent →
+    // 'active' so any prior 'reconnecting' state returns to the steady
+    // state.
     if (msg && msg.type === 'session') {
       const raw = msg as Record<string, unknown>;
       const tok = typeof raw.sessionToken === 'string' ? raw.sessionToken : null;
@@ -404,6 +417,7 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   const lib = useLibraryWebSocket({
     url,
     authToken: config.cognitoToken,
+    webSocketImpl,
     maxRetries: MAX_RETRIES,
     reconnectMs: 1_000,
     maxReconnectMs: 15_000,
@@ -417,54 +431,32 @@ export function useWebSocket(options: UseWebSocketOptions): UseWebSocketReturn {
   // Gateway hook clears sessionStorage on intentional disconnect. Library
   // doesn't (because we didn't pass `persist`), so we shim it here.
   //
-  // Connection-intent: flip to 'disconnected' BEFORE clearing the
-  // persisted token so the url memo, on the resulting re-render, returns
-  // the frozen lastActiveUrlRef value instead of a (token-less) rebuild.
-  // That preserves referential equality of `url` and prevents the
-  // library's connect effect from re-running and spuriously reopening
-  // the socket we just intentionally closed.
+  // Connection-intent: 'disconnected', then close and forget the token. The
+  // url is static, so clearing the token never reopens the socket.
   //
   // Depend on lib.disconnect (stable via library's `useCallback([])`)
   // not `lib` (object identity changes every render).
   const libDisconnect = lib.disconnect;
   const disconnect = useCallback(() => {
     setIntent('disconnected');
+    resumeTokenRef.current = null;
     libDisconnect();
     clearSession();
     setPersistedSessionToken(null);
   }, [clearSession, libDisconnect]);
 
   // ---- reconnect wrapper ------------------------------------------------
-  // Connection-intent: flip to 'reconnecting' so the url memo recomputes
-  // to a token-less url. That re-runs the library's connect effect with
-  // the fresh url, which (a) closes any existing socket via cleanup, and
-  // (b) opens a new socket without the (now-cleared) session token. The
-  // server then issues a fresh session frame, which our message
-  // interceptor catches and uses to flip intent back to 'active'.
-  //
-  // Note: we deliberately do NOT call `lib.reconnect()` here. lib's
-  // `reconnect` would reuse its closure-captured `url`, which (at the
-  // moment of the call) is still the stale token-bearing url — exactly
-  // the bug this wrapper exists to prevent. Driving the reconnect via
-  // the url-dep effect guarantees the new url is in flight.
-  //
-  // Edge case — caller invokes reconnect() with no prior session frame
-  // (urlSessionToken already null). The url memo returns the same
-  // token-less url under both 'active' and 'reconnecting' intent, so
-  // the lib effect would NOT re-run. In that case we kick the library
-  // explicitly via lib.reconnect() — its closure-captured url is
-  // already correct (token-less) so no stale-token risk.
+  // Connection-intent: 'reconnecting', so the socket the library opens now
+  // presents no resume token and the server issues a fresh session (the
+  // stale-token bug this wrapper exists to prevent). The ref is cleared
+  // synchronously because the library constructs the socket inside
+  // reconnect(), before the next render.
   const libReconnect = lib.reconnect;
   const reconnect = useCallback(() => {
-    const hadToken = persistedSessionToken !== null;
     setIntent('reconnecting');
-    if (!hadToken) {
-      // url won't change on the next render; nudge the lib directly.
-      libReconnect();
-    }
-    // If we had a token, the next render's url memo returns a
-    // token-less url; lib effect re-runs and opens a fresh socket.
-  }, [libReconnect, persistedSessionToken]);
+    resumeTokenRef.current = null;
+    libReconnect();
+  }, [libReconnect]);
 
   // ---- sendMessage wrapper: track subscribe/unsubscribe envelopes -------
   // We keep a registry of `{service, action:'subscribe', channel|channelId}`

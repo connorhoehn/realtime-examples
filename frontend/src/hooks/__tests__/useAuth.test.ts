@@ -63,7 +63,7 @@ const mockBroadcastChannel = {
 // Import hook — after vi.mock declarations
 // ---------------------------------------------------------------------------
 
-import { useAuth } from '../useAuth';
+import { useAuth, cognitoTokenStorage } from '../useAuth';
 
 // ---------------------------------------------------------------------------
 // Setup / teardown
@@ -166,6 +166,62 @@ describe('useAuth', () => {
       await act(async () => {});
 
       expect(result.current.status).toBe('unauthenticated');
+    });
+  });
+
+  describe('token storage (security review 2026-11-07, package 17)', () => {
+    it('signIn keeps the ID token in memory, not localStorage; the refresh token stays', async () => {
+      mockUserPool.getCurrentUser.mockReturnValue(null);
+      mockCognitoUser.authenticateUser.mockImplementation(
+        (_details: unknown, callbacks: { onSuccess: (session: typeof mockSession) => void }) => {
+          callbacks.onSuccess(mockSession);
+        }
+      );
+      localStorage.setItem('auth_id_token', 'stale-from-an-older-build');
+
+      const { result } = renderHook(() => useAuth());
+      await act(async () => {});
+      await act(async () => { result.current.signIn('user@example.com', 'Password1!'); });
+
+      expect(result.current.idToken).toBe('mock-id-token');
+      expect(localStorage.getItem('auth_id_token')).toBeNull();
+      expect(localStorage.getItem('auth_refresh_token')).toBe('mock-refresh');
+      for (const [msg] of mockBroadcastChannel.postMessage.mock.calls) {
+        expect(JSON.stringify(msg)).not.toContain('mock-id-token');
+      }
+    });
+
+    it("the Cognito SDK's ID and access tokens go to this tab's sessionStorage; its refresh token stays in localStorage", () => {
+      const prefix = 'CognitoIdentityServiceProvider.client.user';
+      cognitoTokenStorage.setItem(`${prefix}.idToken`, 'id');
+      cognitoTokenStorage.setItem(`${prefix}.accessToken`, 'access');
+      cognitoTokenStorage.setItem(`${prefix}.refreshToken`, 'refresh');
+      expect(sessionStorage.getItem(`${prefix}.idToken`)).toBe('id');
+      expect(sessionStorage.getItem(`${prefix}.accessToken`)).toBe('access');
+      expect(localStorage.getItem(`${prefix}.idToken`)).toBeNull();
+      expect(localStorage.getItem(`${prefix}.refreshToken`)).toBe('refresh');
+      expect(cognitoTokenStorage.getItem(`${prefix}.idToken`)).toBe('id');
+      cognitoTokenStorage.removeItem(`${prefix}.idToken`);
+      expect(sessionStorage.getItem(`${prefix}.idToken`)).toBeNull();
+      sessionStorage.clear();
+    });
+
+    it('a new tab (no ID token in its sessionStorage) signs in through the stored refresh token', async () => {
+      localStorage.setItem('auth_refresh_token', 'stored-refresh');
+      mockUserPool.getCurrentUser.mockReturnValue(mockCognitoUser);
+      mockCognitoUser.getSession.mockImplementation(
+        (cb: (err: Error, session: null) => void) => { cb(new Error('Local storage is missing an ID Token'), null); }
+      );
+      mockCognitoUser.refreshSession.mockImplementation(
+        (_t: unknown, cb: (err: null, session: typeof mockSession) => void) => { cb(null, mockSession); }
+      );
+
+      const { result } = renderHook(() => useAuth());
+      await act(async () => {});
+
+      expect(result.current.status).toBe('authenticated');
+      expect(result.current.idToken).toBe('mock-id-token');
+      expect(result.current.email).toBe('user@example.com');
     });
   });
 
@@ -412,7 +468,7 @@ describe('useAuth', () => {
       expect(refreshCall).toBeDefined();
     });
 
-    it('on refresh success, updates idToken state and broadcasts TOKEN_REFRESHED', async () => {
+    it('on refresh success, updates idToken state without broadcasting or persisting it', async () => {
       const nowSec = Math.floor(Date.now() / 1000);
       const exp = nowSec + 3600;
       const idToken = makeJwt(exp);
@@ -452,10 +508,16 @@ describe('useAuth', () => {
       });
 
       expect(result.current.idToken).toBe(newIdToken);
-      expect(mockBroadcastChannel.postMessage).toHaveBeenCalledWith({
-        type: 'TOKEN_REFRESHED',
-        idToken: newIdToken,
-      });
+      // Package 17 (security review 2026-11-07): the ID token is never
+      // rebroadcast to other tabs nor written to localStorage.
+      for (const [msg] of mockBroadcastChannel.postMessage.mock.calls) {
+        expect(JSON.stringify(msg)).not.toContain(newIdToken);
+      }
+      for (let i = 0; i < localStorage.length; i++) {
+        expect(localStorage.getItem(localStorage.key(i)!)).not.toBe(newIdToken);
+      }
+      // the refresh token stays where it was (BFF cookie is the follow-up)
+      expect(localStorage.getItem('auth_refresh_token')).toBe('new-refresh');
     });
 
     it('on refresh failure, signs out and sets session-expired error', async () => {
@@ -563,7 +625,7 @@ describe('useAuth', () => {
   });
 
   describe('multi-tab sync via BroadcastChannel', () => {
-    it('TOKEN_REFRESHED broadcast from another tab updates idToken without re-authenticating', async () => {
+    it('a token sent over the channel by another tab is ignored (tokens are not shared between tabs)', async () => {
       mockUserPool.getCurrentUser.mockReturnValue(null);
 
       const { result } = renderHook(() => useAuth());
@@ -578,7 +640,7 @@ describe('useAuth', () => {
         } as MessageEvent);
       });
 
-      expect(result.current.idToken).toBe('cross-tab-token');
+      expect(result.current.idToken).toBeNull();
     });
 
     it('SIGNED_OUT broadcast from another tab transitions to unauthenticated and clears localStorage', async () => {

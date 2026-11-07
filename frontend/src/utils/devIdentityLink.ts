@@ -2,6 +2,17 @@ import { useCallback, useContext } from 'react';
 import { UNSAFE_LocationContext, useNavigate, type NavigateFunction, type NavigateOptions, type To } from 'react-router';
 
 /**
+ * Security review 2026-11-07, package 17: `?as=` picks who the tab is in the
+ * dev-bypass build. It is a development feature, so it exists only in a
+ * development build: Vite replaces `import.meta.env.DEV` with `false` in a
+ * production bundle, which makes every reader below return "no override" and
+ * lets the bundler drop the rest. Read at call time so tests can stub it.
+ */
+function devIdentityLinksEnabled(): boolean {
+  return import.meta.env.DEV === true;
+}
+
+/**
  * The one spelling of a `?as=` value the app emits: the first name, lower
  * case (`frank`), or an e2e subject (`e2e-frank-abc1`). Both `?as=frank` and
  * `?as=dev-frank` (the user id the run cards, bylines and grants show) are
@@ -16,6 +27,7 @@ export function normalizeDevIdentityParam(raw: string | null | undefined): strin
 
 /** The tab's `?as=` override from a search string, in its canonical form (or null). */
 export function devIdentityParam(search: string | null | undefined): string | null {
+  if (!devIdentityLinksEnabled()) return null;
   return normalizeDevIdentityParam(new URLSearchParams(search ?? '').get('as'));
 }
 
@@ -30,6 +42,7 @@ export type DevIdentityOverride =
  * silently lands the tab as someone else.
  */
 export function resolveDevIdentityOverride(raw: string | null | undefined, firstNames: readonly string[]): DevIdentityOverride | null {
+  if (!devIdentityLinksEnabled()) return null;
   const normalized = normalizeDevIdentityParam(raw);
   if (!normalized) return null;
   const named = firstNames.find((n) => n.toLowerCase() === normalized);

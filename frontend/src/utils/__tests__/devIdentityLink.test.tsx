@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import type { ReactNode } from 'react';
@@ -118,5 +118,23 @@ describe('resolveDevIdentityOverride', () => {
     expect(resolveDevIdentityOverride('nobody', names)).toEqual({ kind: 'unknown', requested: 'nobody', normalized: 'nobody' });
     expect(resolveDevIdentityOverride(null, names)).toBeNull();
     expect(resolveDevIdentityOverride('', names)).toBeNull();
+  });
+});
+
+// Security review 2026-11-07, package 17: the `?as=` identity override shipped
+// in the production bundle. It is a development-build feature only.
+describe('production build (import.meta.env.DEV false)', () => {
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it('ignores ?as= entirely', () => {
+    vi.stubEnv('DEV', false);
+    expect(devIdentityParam('?as=frank')).toBeNull();
+    expect(resolveDevIdentityOverride('frank', ['Frank'])).toBeNull();
+    expect(carryDevIdentity('/documents/abc', '?as=frank')).toBe('/documents/abc');
+  });
+
+  it('still works in a development build', () => {
+    vi.stubEnv('DEV', true);
+    expect(devIdentityParam('?as=frank')).toBe('frank');
   });
 });

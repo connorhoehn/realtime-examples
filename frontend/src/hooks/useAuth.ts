@@ -16,12 +16,54 @@ import {
 } from 'amazon-cognito-identity-js';
 
 // ---------------------------------------------------------------------------
-// localStorage keys
+// Token storage
 // ---------------------------------------------------------------------------
+//
+// Security review 2026-11-07, package 17: the Cognito ID token is the
+// gateway's bearer. It used to sit in localStorage (readable by any script on
+// the origin, kept after the tab closed) and was rebroadcast to every tab on
+// each refresh. It now lives in React state, and the Cognito SDK's own copy
+// goes to this tab's sessionStorage — enough to survive a reload, gone with
+// the tab. A new tab signs in through the refresh token instead of being
+// handed another tab's ID token.
+//
+// The REFRESH token stays in localStorage for now (cross-tab sign-in depends
+// on it). TODO(package 17 follow-up): move it to an httpOnly cookie held by a
+// BFF, as the portal does, and drop it from script-readable storage entirely.
 
+/** Legacy key: an older build kept the ID token here. Only ever removed now. */
 const STORAGE_ID_TOKEN = 'auth_id_token';
 const STORAGE_REFRESH_TOKEN = 'auth_refresh_token';
 const STORAGE_EMAIL = 'auth_email';
+
+function isSessionScopedCognitoKey(key: string): boolean {
+  return key.endsWith('.idToken') || key.endsWith('.accessToken');
+}
+
+/**
+ * Storage handed to the Cognito SDK: ID and access tokens per tab
+ * (sessionStorage), everything else (refresh token, last user, clock drift)
+ * where it always was (localStorage).
+ */
+export const cognitoTokenStorage = {
+  setItem(key: string, value: string): void {
+    (isSessionScopedCognitoKey(key) ? sessionStorage : localStorage).setItem(key, value);
+  },
+  getItem(key: string): string | null {
+    return (isSessionScopedCognitoKey(key) ? sessionStorage : localStorage).getItem(key);
+  },
+  removeItem(key: string): void {
+    (isSessionScopedCognitoKey(key) ? sessionStorage : localStorage).removeItem(key);
+  },
+  clear(): void {
+    for (const store of [sessionStorage, localStorage]) {
+      for (let i = store.length - 1; i >= 0; i--) {
+        const key = store.key(i);
+        if (key && key.startsWith('CognitoIdentityServiceProvider.')) store.removeItem(key);
+      }
+    }
+  },
+};
 
 // ---------------------------------------------------------------------------
 // Exported interfaces
@@ -54,9 +96,8 @@ export interface UseAuthReturn extends AuthState {
 // Internal types
 // ---------------------------------------------------------------------------
 
-type AuthBroadcastEvent =
-  | { type: 'TOKEN_REFRESHED'; idToken: string }
-  | { type: 'SIGNED_OUT' };
+// Only sign-out crosses tabs. Tokens never do (package 17).
+type AuthBroadcastEvent = { type: 'SIGNED_OUT' };
 
 // ---------------------------------------------------------------------------
 // Helper: schedule a silent token refresh 2 minutes before expiry
@@ -244,6 +285,7 @@ export function useAuth(): UseAuthReturn {
       return new CognitoUserPool({
         UserPoolId: (import.meta.env as Record<string, string>).VITE_COGNITO_USER_POOL_ID ?? '',
         ClientId: (import.meta.env as Record<string, string>).VITE_COGNITO_CLIENT_ID ?? '',
+        Storage: cognitoTokenStorage,
       });
     },
     []
@@ -252,6 +294,10 @@ export function useAuth(): UseAuthReturn {
   // Refs for timer and BroadcastChannel
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const broadcastChannel = useRef<BroadcastChannel | null>(null);
+  // The live ID token for the visibility/online expiry check (it used to be
+  // read back from localStorage).
+  const idTokenRef = useRef<string | null>(state.idToken);
+  useEffect(() => { idTokenRef.current = state.idToken; }, [state.idToken]);
 
   // ── SIGN OUT ───────────────────────────────────────────────────────────
   // Defined early so it can be referenced by doRefresh
@@ -329,10 +375,16 @@ export function useAuth(): UseAuthReturn {
         }
         const newIdToken = session.getIdToken().getJwtToken();
         const newRefreshToken = session.getRefreshToken().getToken();
-        localStorage.setItem(STORAGE_ID_TOKEN, newIdToken);
+        // Package 17: the ID token stays in memory and is not sent to other
+        // tabs; each tab refreshes for itself. Refresh token: see the top.
         localStorage.setItem(STORAGE_REFRESH_TOKEN, newRefreshToken);
-        setState((prev) => ({ ...prev, idToken: newIdToken }));
-        broadcastChannel.current?.postMessage({ type: 'TOKEN_REFRESHED', idToken: newIdToken });
+        setState((prev) => ({
+          ...prev,
+          status: 'authenticated',
+          idToken: newIdToken,
+          email: prev.email ?? cognitoUser.getUsername(),
+          error: null,
+        }));
         // Re-schedule next refresh
         if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = scheduleTokenRefresh(newIdToken, () => { void doRefreshRef.current(); });
@@ -365,7 +417,7 @@ export function useAuth(): UseAuthReturn {
   useEffect(() => {
     if (DEV_BYPASS) return;
     const checkAndRefresh = () => {
-      const tok = localStorage.getItem(STORAGE_ID_TOKEN);
+      const tok = idTokenRef.current;
       if (!tok) return;
       try {
         const payload = JSON.parse(
@@ -415,10 +467,8 @@ export function useAuth(): UseAuthReturn {
 
     channel.onmessage = (event: MessageEvent) => {
       const msg = event.data as AuthBroadcastEvent;
-      if (msg.type === 'TOKEN_REFRESHED') {
-        localStorage.setItem(STORAGE_ID_TOKEN, msg.idToken);
-        setState((prev) => ({ ...prev, idToken: msg.idToken }));
-      } else if (msg.type === 'SIGNED_OUT') {
+      // A token arriving over the channel is ignored (package 17).
+      if (msg?.type === 'SIGNED_OUT') {
         localStorage.removeItem(STORAGE_ID_TOKEN);
         localStorage.removeItem(STORAGE_REFRESH_TOKEN);
         localStorage.removeItem(STORAGE_EMAIL);
@@ -437,6 +487,9 @@ export function useAuth(): UseAuthReturn {
   useEffect(() => {
     if (DEV_BYPASS) return; // Skip session restore in dev bypass mode
 
+    // An older build kept the ID token in localStorage; never leave it there.
+    localStorage.removeItem(STORAGE_ID_TOKEN);
+
     const storedUser = userPool.getCurrentUser();
 
     if (!storedUser) {
@@ -451,6 +504,12 @@ export function useAuth(): UseAuthReturn {
     }
 
     storedUser.getSession((err: Error | null, session: CognitoUserSession | null) => {
+      if (err && localStorage.getItem(STORAGE_REFRESH_TOKEN)) {
+        // A new tab: the ID token lives in each tab's sessionStorage, so
+        // there is none here yet. Sign in through the refresh token.
+        void doRefresh();
+        return;
+      }
       if (err || !session || !session.isValid()) {
         setState({
           status: 'unauthenticated',
@@ -492,7 +551,9 @@ export function useAuth(): UseAuthReturn {
           onSuccess: (session: CognitoUserSession) => {
             const idToken = session.getIdToken().getJwtToken();
             const refreshToken = session.getRefreshToken().getToken();
-            localStorage.setItem(STORAGE_ID_TOKEN, idToken);
+            // Package 17: ID token in memory only; refresh token and email
+            // stay in localStorage until the BFF-cookie follow-up.
+            localStorage.removeItem(STORAGE_ID_TOKEN);
             localStorage.setItem(STORAGE_REFRESH_TOKEN, refreshToken);
             localStorage.setItem(STORAGE_EMAIL, email);
             setState({

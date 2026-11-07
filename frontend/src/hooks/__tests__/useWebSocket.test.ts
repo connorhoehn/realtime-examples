@@ -98,13 +98,10 @@ const makeConfig = (overrides: Partial<GatewayConfig> = {}): GatewayConfig => ({
 });
 
 // Drive the hook to a fully 'connected' state under realtime-modules
-// >=0.15.0 session gating. The first session frame on a fresh mount carries
-// a token the initial URL lacks, so the wrapper rebuilds the URL with
-// `?sessionToken=` and the library opens a fresh socket. That second socket
-// already has the token in its URL, so its session frame is `restored` and
-// does not churn again. This helper opens + sessions the latest socket,
-// then opens + sessions the URL-rebuild socket so the hook settles at
-// 'connected' with a stable URL — mirroring the real gateway handshake.
+// >=0.15.0 session gating: open the latest socket and deliver the gateway's
+// session frame. Security review package 17: the session token no longer
+// rides in the URL, so a new token does not rebuild the URL and there is no
+// second "promotion" socket — the hook settles on the one socket.
 const connect = (token = 'session-tok'): void => {
   act(() => {
     MockWebSocket.instances[MockWebSocket.instances.length - 1].openWithSession({
@@ -112,16 +109,16 @@ const connect = (token = 'session-tok'): void => {
       restored: false,
     });
   });
-  // The URL rebuild spawns a fresh socket synchronously; open + session it.
-  act(() => {
-    MockWebSocket.instances[MockWebSocket.instances.length - 1].openWithSession({
-      sessionToken: token,
-      restored: true,
-    });
-  });
 };
 
+const RESUME_PROTOCOL = 'session-resume-v1';
+const resumeFrames = () => MockWebSocket.sentMessages
+  .map((m) => { try { return JSON.parse(m); } catch { return null; } })
+  .filter((m) => m && m.type === 'resume');
+
 beforeEach(() => {
+  // A session token persisted by an earlier test would make the next mount resume.
+  window.sessionStorage.clear();
   MockWebSocket.reset();
   vi.stubGlobal('WebSocket', MockWebSocket);
   vi.useFakeTimers();
@@ -217,7 +214,9 @@ describe('useWebSocket', () => {
   });
 
   describe('reconnection with session token', () => {
-    it('includes sessionToken in reconnect URL when available', async () => {
+    // Security review 2026-11-07, package 17: the resume token moved out of
+    // the URL (proxies and access logs keep URLs) into the first frame.
+    it('resumes with the session token in the first frame, never in the URL', async () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
@@ -250,7 +249,25 @@ describe('useWebSocket', () => {
       // A new WebSocket should have been created with the session token
       const secondWs = MockWebSocket.instances[1];
       expect(secondWs).toBeDefined();
-      expect(secondWs.url).toContain('sessionToken=session-tok-1');
+      expect(secondWs.url).not.toContain('sessionToken');
+      expect(secondWs.protocols).toEqual(['bearer-token-v1', 'test-jwt-token', RESUME_PROTOCOL]);
+      act(() => { secondWs.open(); });
+      // the resume frame is the first thing the socket sends
+      expect(JSON.parse(MockWebSocket.sentMessages[0])).toEqual({ type: 'resume', sessionToken: 'session-tok-1' });
+    });
+
+    it('a first connection with no session token offers no resume', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      const ws = MockWebSocket.instances[0];
+      expect(ws.protocols).toEqual(['bearer-token-v1', 'test-jwt-token']);
+      act(() => { ws.open(); });
+      expect(resumeFrames()).toHaveLength(0);
+    });
+
+    it('a new session token does not reopen the socket', () => {
+      renderHook(() => useWebSocket({ config: makeConfig() }));
+      connect('tok-a');
+      expect(MockWebSocket.instances).toHaveLength(1);
     });
   });
 
@@ -484,13 +501,11 @@ describe('useWebSocket', () => {
     // component, the reconnect socket must NOT carry the prior
     // session's sessionToken in its URL (server would silently re-auth
     // as a new session and orphan prior subscriptions).
-    it('disconnect → reconnect uses fresh session (no stale token in URL)', () => {
+    it('disconnect → reconnect uses fresh session (no stale token sent)', () => {
       const { result } = renderHook(() =>
         useWebSocket({ config: makeConfig() })
       );
 
-      // Establish a session with a real token (this drives the
-      // wrapper's persistedSessionToken state).
       act(() => {
         MockWebSocket.instances[0].open();
         MockWebSocket.instances[0].receiveMessage({
@@ -500,43 +515,28 @@ describe('useWebSocket', () => {
           restored: false,
         });
       });
-
-      // The session-frame promotion triggers a 2nd socket with token
-      // in URL — open it so the wrapper believes it is connected.
-      const promotedWs =
-        MockWebSocket.instances[MockWebSocket.instances.length - 1];
-      expect(promotedWs.url).toContain('sessionToken=stale-token-must-not-leak');
-      act(() => {
-        promotedWs.open();
-      });
-
-      const countBeforeDisconnect = MockWebSocket.instances.length;
+      expect(MockWebSocket.instances).toHaveLength(1);
 
       // User-initiated disconnect — must NOT spuriously reopen.
       act(() => {
         result.current.disconnect();
-        MockWebSocket.instances[countBeforeDisconnect - 1].triggerClose();
+        MockWebSocket.instances[0].triggerClose();
       });
       expect(result.current.connectionState).toBe('disconnected');
-      // Crucial: no new ws was opened just because we cleared the
-      // persisted token (the intent='disconnected' gate freezes the
-      // library's `url` dep).
-      expect(MockWebSocket.instances).toHaveLength(countBeforeDisconnect);
+      expect(MockWebSocket.instances).toHaveLength(1);
 
-      // User-initiated reconnect — must open a fresh socket WITHOUT
-      // the stale token in the URL.
+      // User-initiated reconnect — a fresh socket that neither offers nor
+      // sends the stale token.
       act(() => {
         result.current.reconnect();
       });
 
-      const reconnectWs =
-        MockWebSocket.instances[MockWebSocket.instances.length - 1];
-      expect(reconnectWs).toBeDefined();
-      expect(MockWebSocket.instances.length).toBeGreaterThan(
-        countBeforeDisconnect,
-      );
-      expect(reconnectWs.url).not.toContain('sessionToken=');
+      const reconnectWs = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(MockWebSocket.instances.length).toBe(2);
       expect(reconnectWs.url).not.toContain('stale-token-must-not-leak');
+      expect(reconnectWs.protocols).not.toContain(RESUME_PROTOCOL);
+      act(() => { reconnectWs.open(); });
+      expect(MockWebSocket.sentMessages.join('')).not.toContain('stale-token-must-not-leak');
     });
 
     it('session-frame after reconnect restores intent to active and persists new token', () => {
@@ -555,11 +555,6 @@ describe('useWebSocket', () => {
         });
       });
 
-      // Open the session-promoted socket.
-      const promoted =
-        MockWebSocket.instances[MockWebSocket.instances.length - 1];
-      act(() => { promoted.open(); });
-
       // Disconnect + reconnect cycle.
       act(() => {
         result.current.disconnect();
@@ -571,8 +566,8 @@ describe('useWebSocket', () => {
 
       const freshWs =
         MockWebSocket.instances[MockWebSocket.instances.length - 1];
-      // Fresh socket — no token in URL (intent='reconnecting').
-      expect(freshWs.url).not.toContain('sessionToken=');
+      // Fresh socket — no resume offered (intent='reconnecting').
+      expect(freshWs.protocols).not.toContain(RESUME_PROTOCOL);
 
       // Server issues a brand-new session frame on the fresh socket.
       // The intent state machine must transition back to 'active' AND
@@ -598,14 +593,15 @@ describe('useWebSocket', () => {
       );
       expect(window.sessionStorage.getItem('ws_client_id')).toBe('c2');
 
-      // Intent='active' is observable via the post-session-frame
-      // promotion: the next socket the wrapper triggers (via url-memo
-      // recompute) carries the NEW token, not nothing. Verify by
-      // checking the latest socket post-promotion includes the new
-      // token in its URL.
-      const postPromote =
-        MockWebSocket.instances[MockWebSocket.instances.length - 1];
-      expect(postPromote.url).toContain('sessionToken=token-2-fresh');
+      // Intent='active' again: the next drop resumes with the NEW token,
+      // sent in the first frame.
+      act(() => { freshWs.triggerClose(); });
+      act(() => { vi.advanceTimersByTime(1100); });
+      const resumed = MockWebSocket.instances[MockWebSocket.instances.length - 1];
+      expect(resumed.protocols).toContain(RESUME_PROTOCOL);
+      MockWebSocket.sentMessages = [];
+      act(() => { resumed.open(); });
+      expect(JSON.parse(MockWebSocket.sentMessages[0])).toEqual({ type: 'resume', sessionToken: 'token-2-fresh' });
     });
   });
 

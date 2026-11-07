@@ -89,8 +89,8 @@ export interface UsePresenceOptions {
    *  optimistically added to the roster right after we send our
    *  `presence:set` so the user sees themselves before the server snapshot. */
   clientId?: string | null;
-  /** Cognito ID token for the REST snapshot GET. Optional — falls back to
-   *  localStorage `auth_id_token`. */
+  /** Cognito ID token for the REST snapshot GET. The ID token is kept in
+   *  memory only (useAuth, package 17), so there is no stored fallback. */
   idToken?: string | null;
   /** Avatar image URL published into presence metadata so rosters and
    *  people pickers can render real avatars, not just initials. */
@@ -130,16 +130,6 @@ function getGatewayHttpBase(): string | null {
     const u = new URL(wsUrl);
     const httpProto = u.protocol === 'wss:' ? 'https:' : 'http:';
     return `${httpProto}//${u.host}`;
-  } catch {
-    return null;
-  }
-}
-
-/** Best-effort fallback to the same localStorage key useAuth writes. */
-function readPersistedIdToken(): string | null {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    return window.localStorage.getItem('auth_id_token');
   } catch {
     return null;
   }
@@ -413,7 +403,7 @@ export function usePresence(options: UsePresenceOptions): UsePresenceReturn {
 
     const fetchSnapshot = async (): Promise<void> => {
       try {
-        const tok = idTokenRef.current ?? readPersistedIdToken();
+        const tok = idTokenRef.current;
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (tok) headers.Authorization = `Bearer ${tok}`;
         const url = `${base}/api/presence/channel/${encodeURIComponent(currentChannelRef.current)}`;
