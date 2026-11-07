@@ -138,6 +138,8 @@ describe('PUT → GET roundtrip', () => {
         expect(getRes.statusCode).toBe(200);
         expect(getRes.headers['Content-Type']).toBe('text/plain');
         expect(getRes.headers['Content-Disposition']).toContain('hi.txt');
+        expect(getRes.headers['X-Content-Type-Options']).toBe('nosniff');
+        expect(getRes.headers['Content-Security-Policy']).toContain('sandbox');
         expect(getRes.body().toString('utf8')).toBe('hello world');
     });
 });

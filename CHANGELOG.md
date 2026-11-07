@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2026-11-07
+
+### Security (fix package 20, headers and CSP)
+- Gateway HTTP responses (`src/server.ts`, `dispatchApiRoute`) now carry nosniff, `Referrer-Policy`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, a minimal `Permissions-Policy`, and HSTS over TLS (or `TRUST_PROXY=1` with `x-forwarded-proto: https`). Static HTML from `public/` gets a `'self'` policy instead. `/api/uploads/:id` downloads add `nosniff` and `Content-Security-Policy: sandbox` (they were already `attachment`).
+- Frontend production builds inject a CSP meta (`frontend/scripts/csp.ts`); `connect-src` comes from `VITE_WS_URL`, `VITE_PLATFORM_API_URL`, `VITE_SOCIAL_API_URL`, `VITE_VIDEO_ENDPOINT`, `VITE_CELL_RESOLVER_URL`, the Cognito region and the new `VITE_CSP_EXTRA_CONNECT`. The inline `window.global` script moved to `public/global-shim.js`. `frame-ancestors` must be sent as a header by the host (ignored in meta).
+
 ## 0.2.0 — 2026-11-07
 
 ### Changed

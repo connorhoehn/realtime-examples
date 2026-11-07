@@ -71,3 +71,22 @@ export default defineConfig([
   },
 ])
 ```
+
+## Content Security Policy
+
+Production builds inject a `<meta http-equiv="Content-Security-Policy">` into
+`index.html` (marker `<!--csp-->`, plugin `html-csp` in `vite.config.ts`, policy
+in `scripts/csp.ts`). The dev server carries none (HMR needs inline scripts).
+
+`connect-src` is built from the same variables the code reads:
+`VITE_WS_URL`, `VITE_PLATFORM_API_URL`, `VITE_SOCIAL_API_URL`,
+`VITE_VIDEO_ENDPOINT`, `VITE_CELL_RESOLVER_URL` (each http(s) origin also gets
+its ws(s) twin), plus the Cognito regional endpoint derived from
+`VITE_COGNITO_USER_POOL_ID`. Hosts only known at runtime (LVS/IVS hosts in the
+realtime-token response) go in `VITE_CSP_EXTRA_CONNECT` (space or comma
+separated origins). Set these when running `npm run build`.
+
+`frame-ancestors` is ignored in a meta tag, so the host (CloudFront/ALB) must send
+`Content-Security-Policy: frame-ancestors 'none'` (and `X-Frame-Options: DENY`)
+as a response header. `'wasm-unsafe-eval'` is in `script-src` because the
+MediaPipe effects bundle (`public/media-effects`) needs it.

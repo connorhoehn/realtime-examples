@@ -278,6 +278,10 @@ export async function handleUploadGet(
         'Content-Type': row.contentType || 'application/octet-stream',
         'Content-Length': String(row.size),
         'Content-Disposition': `attachment; filename="${safeName}"`,
+        // Uploaded bytes are user content: never sniffed, never executed, and
+        // sandboxed if a browser is navigated straight to the URL.
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "sandbox; default-src 'none'",
         'Cache-Control': 'private, max-age=300',
         ...corsHeaders,
     });

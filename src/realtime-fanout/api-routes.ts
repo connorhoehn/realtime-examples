@@ -65,6 +65,7 @@
 // handlePostmortem. server.ts dispatches by URL shape and provides Deps
 // from `this.messageRouter` + `this.services.get(...)`.
 
+import { applySecurityHeaders } from '../security-headers';
 import * as http from 'http';
 import {
     writeJson as srWriteJson,
@@ -1172,6 +1173,7 @@ export async function dispatchApiRoute(
     // present on the response even if auth fails or the handler throws.
     // Guard with optional chaining: test stubs may not implement setHeader.
     (res as any).setHeader?.('X-Correlation-ID', correlationId);
+    applySecurityHeaders(req as any, res as any);
 
     return runWithRequestContext(
         { correlationId, startedAt: Date.now(), metadata: new Map() },

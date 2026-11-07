@@ -1,4 +1,5 @@
 import { authorizeDocumentOperation, installDocumentGrantDeliveryGuard, authorizeDocumentTokenOperation } from './realtime-fanout/document-grant-policy';
+import { applySecurityHeaders, STATIC_HTML_CSP } from './security-headers';
 import { guardDocumentEvents } from './realtime-fanout/document-events-access';
 import { DocumentPresenceAccess, documentOfPresenceChannel, getDocumentPresenceAccess, setDocumentPresenceAccess } from './realtime-fanout/doc-presence-access';
 import { WorkNodePresenceAccess, getWorkNodePresenceAccess, setWorkNodePresenceAccess, workNodeRuleOf } from './realtime-fanout/work-node-presence-access';
@@ -2619,6 +2620,7 @@ class DistributedWebSocketServer {
 
         this.httpServer = http.createServer((req: any, res: any) => {
             const urlPathOnly = (req.url || '').split('?')[0];
+            applySecurityHeaders(req, res);
             const _httpStartMs = Date.now();
             const _origResEnd = res.end.bind(res);
             res.end = (...args: any[]) => {
@@ -2889,6 +2891,7 @@ class DistributedWebSocketServer {
                     ? 'no-cache, no-store, must-revalidate'
                     : 'public, max-age=31536000, immutable';
 
+                if (ext === '.html') res.setHeader('Content-Security-Policy', STATIC_HTML_CSP);
                 res.writeHead(200, {
                     'Content-Type': contentType,
                     'Cache-Control': cacheControl,
@@ -2904,6 +2907,7 @@ class DistributedWebSocketServer {
                 const indexPath = path.join(publicDir, 'index.html');
                 fs.stat(indexPath, (indexErr: any, indexStats: any) => {
                     if (!indexErr && indexStats.isFile()) {
+                        res.setHeader('Content-Security-Policy', STATIC_HTML_CSP);
                         res.writeHead(200, {
                             'Content-Type': 'text/html',
                             'Cache-Control': 'no-cache, no-store, must-revalidate',

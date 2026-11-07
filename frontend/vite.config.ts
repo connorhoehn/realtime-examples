@@ -2,6 +2,8 @@ import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
+import { loadEnv } from 'vite'
+import { buildCsp } from './scripts/csp'
 
 // The `@connorhoehn/realtime-modules/client/video` import path resolves
 // straight to the realtime-modules package. The previous bifurcation
@@ -18,7 +20,8 @@ import path from 'path'
 // consumer is unaffected by this cleanup.
 
 // https://vite.dev/config/
-export default defineConfig(() => {
+export default defineConfig(({ mode }) => {
+  const cspEnv = { ...loadEnv(mode, __dirname, 'VITE_'), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('VITE_')) as [string, string][]) }
 
   return ({
   // Tailwind runs as a UTILITIES-ONLY build — no preflight, no theme output,
@@ -26,7 +29,18 @@ export default defineConfig(() => {
   // each of those exclusions is what keeps it from colliding with
   // @connorhoehn/ui-components' own precompiled Tailwind sheet, and why the
   // `@layer` order statement there is load-bearing.
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    {
+      // Production builds only: swaps the <!--csp--> marker in index.html for
+      // the policy meta (dev needs inline scripts for HMR).
+      name: 'html-csp',
+      apply: 'build',
+      transformIndexHtml: (html: string) =>
+        html.replace('<!--csp-->', `<meta http-equiv="Content-Security-Policy" content="${buildCsp(cspEnv)}" />`),
+    },
+  ],
   envPrefix: ['VITE_'],
   // realtime-modules now ships CJS dist via a github: pin (v0.11.1+);
   // must be INCLUDED in optimize-deps so Vite pre-bundles its CJS exports
