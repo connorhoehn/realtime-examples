@@ -211,7 +211,7 @@ describe('CRDT idle eviction across two nodes (reliability Week 4)', () => {
       on: () => undefined,
     };
     nodeA.messageRouter.registerLocalClient(clientAId, fakeWsA, {
-      userContext: { userId: 'alice' },
+      userContext: { userId: 'alice', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
 
     // ---- Subscribe via CRDTService.handleSubscribe. This is the same
@@ -265,7 +265,7 @@ describe('CRDT idle eviction across two nodes (reliability Week 4)', () => {
       on: () => undefined,
     };
     nodeB.messageRouter.registerLocalClient(clientBId, fakeWsB, {
-      userContext: { userId: 'bob' },
+      userContext: { userId: 'bob', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
 
     expect(crdtB.channelStates.has(channel)).toBe(false);

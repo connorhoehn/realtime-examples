@@ -83,7 +83,11 @@ function makeStack() {
     const frames = [];
     buffers.set(clientId, frames);
     const ws = { readyState: 1, send: (data) => frames.push(JSON.parse(data)) };
-    router.registerLocalClient(clientId, ws, { userContext: { userId: `user-${clientId}`, roles } });
+    // The router's checkChannel (0.2.3) admits a channel through the JWT
+    // claim; these sockets hold the test channels, so only the CRD
+    // publisher/subscriber roles under test decide.
+    const channels = ['chat:locked', 'chat:open', 'chat:adminonly'];
+    router.registerLocalClient(clientId, ws, { userContext: { userId: `user-${clientId}`, roles, isAdmin: false, channels } });
   }
 
   return { router, service, buffers, connect };

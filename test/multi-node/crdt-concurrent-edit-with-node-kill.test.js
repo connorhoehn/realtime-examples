@@ -152,7 +152,7 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
       readyState: 1, send: () => undefined, close: () => undefined, on: () => undefined,
     };
     nodeA.messageRouter.registerLocalClient(clientAId, fakeWsA, {
-      userContext: { userId: 'alice' },
+      userContext: { userId: 'alice', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
     await crdtA.handleSubscribe(clientAId, { channel });
 
@@ -162,7 +162,7 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
       readyState: 1, send: () => undefined, close: () => undefined, on: () => undefined,
     };
     nodeB.messageRouter.registerLocalClient(clientBId, fakeWsB, {
-      userContext: { userId: 'bob' },
+      userContext: { userId: 'bob', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
     await crdtB.handleSubscribe(clientBId, { channel });
 
@@ -248,7 +248,7 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
       readyState: 1, send: () => undefined, close: () => undefined, on: () => undefined,
     };
     nodeB.messageRouter.registerLocalClient(reconnectAId, fakeWsAReconnect, {
-      userContext: { userId: 'alice' },
+      userContext: { userId: 'alice', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
     await crdtB.handleSubscribe(reconnectAId, { channel });
 
@@ -282,7 +282,7 @@ describe('CRDT concurrent edit + node kill convergence (reliability Week 4)', ()
       readyState: 1, send: () => undefined, close: () => undefined, on: () => undefined,
     };
     nodeB.messageRouter.registerLocalClient(coldClientId, fakeWsCold, {
-      userContext: { userId: 'carol' },
+      userContext: { userId: 'carol', isAdmin: true, channels: [] }, // the router's checkChannel admits; replication is under test
     });
     await crdtB.handleSubscribe(coldClientId, { channel });
     const coldState = crdtB.channelStates.get(channel);

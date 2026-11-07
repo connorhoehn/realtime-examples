@@ -10,6 +10,7 @@ import {
   EGRESS_SHEDDABLE_FRAME_TYPES,
 } from '../config/constants';
 import { FanoutCoalescer } from './fanout-coalescer';
+import { routerChannelDenial } from '../middleware/router-channel-access';
 import { OwnerSendHandoff, HandoffFrame } from './owner-send-handoff';
 import {
   SendAdmissionController,
@@ -673,6 +674,38 @@ class MessageRouter {
       channels: Array.from(client.channels),
       joinedAt: client.joinedAt,
     };
+  }
+
+  /**
+   * realtime-modules ChannelAccessRouter: may this socket subscribe to (read)
+   * or publish to (write) `channel`? Rooms, documents, chat sends, presence,
+   * reactions, cursors and activity history ask before acting. `presence:*`
+   * is open to any authenticated socket; every other channel goes through
+   * the JWT channel claim / existing authority (router-channel-access.ts).
+   * A refusal sends AUTHZ_CHANNEL_DENIED unless `silent`.
+   */
+  checkChannel(
+    kind: 'subscribe' | 'publish',
+    clientId: string,
+    channel: string,
+    opts: { service?: string; clientChannel?: string; silent?: boolean } = {},
+  ): boolean {
+    const userContext = this.localClients.get(clientId)?.metadata?.userContext ?? null;
+    const denial = routerChannelDenial(userContext, channel, this.logger);
+    if (denial === null) return true;
+    if (!opts.silent && this.localClients.has(clientId)) {
+      this.sendError(clientId, 'AUTHZ_CHANNEL_DENIED', denial, {
+        kind,
+        channel: opts.clientChannel ?? channel,
+        ...(opts.service ? { service: opts.service } : {}),
+      });
+    }
+    return false;
+  }
+
+  /** The router always has a channel rule (see checkChannel). */
+  hasChannelAuthorize(): boolean {
+    return true;
   }
 
   /**
