@@ -3,6 +3,8 @@
 // Section 9 decision 10 (2026-11-07): the production overlays render, and each
 // gateway ConfigMap carries COGNITO_CLIENT_ID / ALLOWED_ORIGINS placeholders
 // (REPLACE_ME) the gateway refuses to start with, plus TRUSTED_PROXY_HOPS "1".
+// values-multinode.yaml is the local/colima overlay: no placeholders, and the
+// explicit dev mode the gateway's startup guards accept.
 //
 // Skips gracefully if the `helm` binary is not on PATH (CI image without it).
 
@@ -35,7 +37,6 @@ const OVERLAYS = {
     'values-eks-shape2.yaml': ['values.yaml', 'values-eks-shape2.yaml'],
     'values-cell-a.yaml': ['values.yaml', 'values-eks-shape2.yaml', 'values-cell-a.yaml'],
     'values-cell-b.yaml': ['values.yaml', 'values-eks-shape2.yaml', 'values-cell-b.yaml'],
-    'values-multinode.yaml': ['values.yaml', 'values-multinode.yaml'],
     'values-production.yaml': ['values.yaml', 'values-production.yaml'],
 };
 
@@ -55,6 +56,24 @@ maybe('production overlays carry placeholders that fail loudly', () => {
             expect(rendered).toMatch(/^\s*SKIP_AUTH: "false"$/m);
             expect(rendered).toMatch(/^\s*COGNITO_USER_POOL_ID: "REPLACE_ME"$/m);
         }
+    });
+
+    test('values-multinode.yaml starts locally out of the box', () => {
+        const rendered = renderConfigMap(['values.yaml', 'values-multinode.yaml']);
+        expect(rendered).not.toMatch(/REPLACE_ME/);
+        // The gateway env as the ConfigMap hands it over (flat `KEY: "value"` lines).
+        const env = {};
+        for (const m of rendered.matchAll(/^ {2}([A-Z][A-Z0-9_]*): "?([^"\n]*)"?$/gm)) env[m[1]] = m[2];
+        expect(env).toMatchObject({
+            NODE_ENV: 'development',
+            SKIP_AUTH: 'true',
+            INSECURE_DEV_MODE: 'true',
+            INSECURE_DEV_MODE_ALLOW_NETWORK_BIND: 'true',
+        });
+        const { skipAuthStartupDenial } = require('../../src/middleware/skip-auth-guard');
+        const { placeholderEnvDenial } = require('../../src/config/placeholder-env');
+        expect(skipAuthStartupDenial(env)).toBeNull();
+        expect(placeholderEnvDenial(env)).toBeNull();
     });
 
     test('the chart defaults and the Tilt overlay carry no placeholder', () => {

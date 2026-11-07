@@ -23,15 +23,16 @@
 # Remove the pin only after SWIM is verified to probe in this shape.
 gateway:
   replicaCount: 3
+  # Local/colima only: the same explicit dev mode as values-tilt-dev.yaml, so
+  # a multi-node run works out of the box on top of the production chart
+  # defaults. SKIP_AUTH needs INSECURE_DEV_MODE, and the pods listen on their
+  # pod IPs (gossip, probes), hence the network-bind flag. Never stack this
+  # overlay on a real cluster.
   env:
-    # Section 9 decision 10 (2026-11-07): what a real deploy must supply ships
-    # as REPLACE_ME, and the gateway refuses to start while any env value
-    # still contains it, naming the variable. Fill these in here or with
-    # --set gateway.env.<NAME>=...
-    COGNITO_CLIENT_ID: "REPLACE_ME"
-    ALLOWED_ORIGINS: "https://REPLACE_ME"
-    # One load balancer in front: the client IP is the last X-Forwarded-For hop.
-    TRUSTED_PROXY_HOPS: "1"
+    NODE_ENV: development
+    SKIP_AUTH: "true"
+    INSECURE_DEV_MODE: "true"
+    INSECURE_DEV_MODE_ALLOW_NETWORK_BIND: "true"
   extraPorts:
     - containerPort: 7946
       name: gossip
