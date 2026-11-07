@@ -31,10 +31,15 @@ const {
 // ─── Test helpers ─────────────────────────────────────────────────────
 
 function createStubResponse() {
-    const calls = { writeHead: null, body: null };
+    const calls = { writeHead: null, body: null, setHeaders: {} };
     const res = {
         calls,
         headersSent: false,
+        // dispatchApiRoute sets the security headers (security-headers.ts)
+        // through setHeader, as on a real http.ServerResponse.
+        setHeader(name, value) {
+            calls.setHeaders[name] = value;
+        },
         writeHead(status, headers) {
             calls.writeHead = { status, headers };
             res.headersSent = true;
@@ -537,6 +542,11 @@ describe('dispatchApiRoute — service-auth gating', () => {
         expect(res.calls.writeHead.status).toBe(503);
         expect(JSON.parse(res.calls.body).code).toBe('SERVICE_AUTH_NOT_CONFIGURED');
         expect(deps.presenceService.getChannelPresence).not.toHaveBeenCalled();
+        // Fix package 20: the security headers are on every API response,
+        // refusals included.
+        expect(res.calls.setHeaders['X-Content-Type-Options']).toBe('nosniff');
+        expect(res.calls.setHeaders['X-Frame-Options']).toBe('DENY');
+        expect(res.calls.setHeaders['Content-Security-Policy']).toBe("default-src 'none'; frame-ancestors 'none'");
     });
 
     test('dev (secret unset, SERVICE_AUTH_DEV_OPEN=true) — GET presence passes through', async () => {

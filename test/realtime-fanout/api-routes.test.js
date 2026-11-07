@@ -45,10 +45,15 @@ const {
 // ─── Test helpers ─────────────────────────────────────────────────────
 
 function createStubResponse() {
-    const calls = { writeHead: null, body: null };
+    const calls = { writeHead: null, body: null, setHeaders: {} };
     const res = {
         calls,
         headersSent: false,
+        // dispatchApiRoute sets the security headers (security-headers.ts)
+        // through setHeader, as on a real http.ServerResponse.
+        setHeader(name, value) {
+            calls.setHeaders[name] = value;
+        },
         writeHead(status, headers) {
             calls.writeHead = { status, headers };
             res.headersSent = true;

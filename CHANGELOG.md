@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.4 — 2026-11-07
+
+### Fixed
+- **The api-routes suites are green again** (48 tests in `test/server/api-routes*.test.js` and `test/realtime-fanout/api-routes.test.js`). 0.2.1 (`0599d03d`) made `dispatchApiRoute` call `applySecurityHeaders`, which uses `res.setHeader`; those suites' stub responses had no `setHeader` (the correlation-id line beside it guards with `?.` for exactly that reason), so every dispatch threw. The stubs now implement `setHeader` like a real `ServerResponse`, and one dispatch test asserts the security headers are set on a refusal.
+
 ## 0.2.3 — 2026-11-07
 
 Gateway follow-ups to realtime-modules 0.146.0 (aws-agentcore `docs/next-steps.md`, section 9, decisions 2 and 10).
