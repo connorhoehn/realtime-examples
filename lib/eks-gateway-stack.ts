@@ -96,6 +96,8 @@ export class EksGatewayStack extends Stack {
             WSG_PRESENCE_REGISTRY_ENABLED: 'true',
             SKIP_AUTH: 'false',
             COGNITO_USER_POOL_ID: cognito.userPool.userPoolId,
+            // Package 17: the gateway pins `aud` and refuses to start without it.
+            COGNITO_CLIENT_ID: cognito.userPoolClient.userPoolClientId,
             COGNITO_REGION: this.region,
             DYNAMODB_CRDT_TABLE: crdtTableName,
             AWS_REGION: this.region,

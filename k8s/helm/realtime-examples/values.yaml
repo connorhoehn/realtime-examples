@@ -17,7 +17,13 @@ gateway:
       cpu: 250m
       memory: 256Mi
   env:
-    NODE_ENV: development
+    # Package 17 (security review 2026-11-07): the chart defaults are the
+    # secure ones. SKIP_AUTH is refused unless INSECURE_DEV_MODE=true and a
+    # loopback bind; the Tilt overlay (values-tilt-dev.yaml) turns local dev
+    # mode back on. A real deploy sets COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID
+    # (the gateway refuses to start without it), ALLOWED_ORIGINS and, behind
+    # a load balancer, TRUSTED_PROXY_HOPS.
+    NODE_ENV: production
     LOG_LEVEL: debug
     PORT: "8080"
     # Wave services: subscribe (channel multiplexer, code-gated via
@@ -32,9 +38,10 @@ gateway:
     # enable in local-dev (single replica → no-op cost). Read by
     # src/cluster/cluster-bootstrap.ts L251/L401.
     WSG_PRESENCE_REGISTRY_ENABLED: "true"
-    SKIP_AUTH: "true"
+    SKIP_AUTH: "false"
     COGNITO_REGION: us-east-1
     COGNITO_USER_POOL_ID: us-east-1_localdev000
+    COGNITO_CLIENT_ID: ""
     REDIS_PORT: "6379"
     DIRECT_DYNAMO_WRITE: "true"
     DYNAMODB_CRDT_TABLE: crdt-snapshots
@@ -125,8 +132,11 @@ platformApi:
       cpu: 250m
       memory: 512Mi
   env:
+    # platform-api refuses SKIP_AUTH without INSECURE_DEV_MODE=true and
+    # NODE_ENV=development (security review package 17).
     NODE_ENV: development
     SKIP_AUTH: "true"
+    INSECURE_DEV_MODE: "true"
     PORT: "3001"
     AWS_REGION: us-east-1
     AWS_PROFILE: bedrock

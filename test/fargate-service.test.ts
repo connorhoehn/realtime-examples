@@ -54,6 +54,8 @@ function buildFargateTestStack(opts: { withCert: boolean }): cdk.Stack {
   const taskDef = createTaskDefinition(stack, {
     redisEndpoint: 'redis.test.local',
     dynamodbTableName: 'crdt-snapshots',
+    cognitoClientId: 'test-client-id',
+    allowedOrigins: 'https://app.example.com',
   });
 
   createFargateService(stack, {
@@ -93,23 +95,15 @@ describe('createFargateService — Phase 59-lite (destickified)', () => {
     }
   });
 
-  test('HTTP-only branch: TargetGroup has NO stickiness attributes', () => {
-    const stack = buildFargateTestStack({ withCert: false });
-    const template = Template.fromStack(stack);
-
-    const tgs = template.findResources('AWS::ElasticLoadBalancingV2::TargetGroup');
-    expect(Object.keys(tgs).length).toBeGreaterThan(0);
-
-    for (const tg of Object.values(tgs)) {
-      const attrs: Array<{ Key: string; Value: string }> =
-        (tg as any).Properties?.TargetGroupAttributes ?? [];
-      const stickinessEnabled = attrs.find(a => a.Key === 'stickiness.enabled');
-      expect(stickinessEnabled?.Value).not.toBe('true');
-    }
+  // Package 17 (security review 2026-11-07): without a certificate the public
+  // load balancer fell back to plain HTTP, so bearer tokens crossed the
+  // internet over ws://. Synthesis now refuses.
+  test('no ACM_CERTIFICATE_ARN: refuses to synth a public HTTP-only listener', () => {
+    expect(() => buildFargateTestStack({ withCert: false })).toThrow(/ACM_CERTIFICATE_ARN/);
   });
 
   test('TargetGroup preserves deregistration delay (30s) — non-stickiness invariants survive', () => {
-    const stack = buildFargateTestStack({ withCert: false });
+    const stack = buildFargateTestStack({ withCert: true });
     const template = Template.fromStack(stack);
 
     template.hasResourceProperties('AWS::ElasticLoadBalancingV2::TargetGroup', {
@@ -123,7 +117,7 @@ describe('createFargateService — Phase 59-lite (destickified)', () => {
   });
 
   test('Task definition env: WSG_PRESENCE_REGISTRY_ENABLED=true (default-on)', () => {
-    const stack = buildFargateTestStack({ withCert: false });
+    const stack = buildFargateTestStack({ withCert: true });
     const template = Template.fromStack(stack);
 
     template.hasResourceProperties('AWS::ECS::TaskDefinition', {
@@ -138,5 +132,46 @@ describe('createFargateService — Phase 59-lite (destickified)', () => {
         }),
       ]),
     });
+  });
+
+  // Package 17: the task never set NODE_ENV, so every NODE_ENV=production
+  // guard in the gateway was off in the deployed service.
+  test('Task definition env: NODE_ENV=production, SKIP_AUTH off, pinned client id, ALB hop trusted', () => {
+    const template = Template.fromStack(buildFargateTestStack({ withCert: true }));
+    const env = (Object.values(template.findResources('AWS::ECS::TaskDefinition'))[0] as any)
+      .Properties.ContainerDefinitions[0].Environment as Array<{ Name: string; Value: string }>;
+    const byName = Object.fromEntries(env.map((e) => [e.Name, e.Value]));
+    expect(byName.NODE_ENV).toBe('production');
+    expect(byName.SKIP_AUTH).toBe('false');
+    expect(byName.INSECURE_DEV_MODE).toBeUndefined();
+    expect(byName.COGNITO_CLIENT_ID).toBe('test-client-id');
+    expect(byName.ALLOWED_ORIGINS).toBe('https://app.example.com');
+    expect(byName.TRUSTED_PROXY_HOPS).toBe('1');
+  });
+});
+
+describe('RedisService — dev-only guard (package 17)', () => {
+  // The Redis task has no AUTH and no TLS; it is fit for a dev stack only.
+  function build(devOnly?: boolean) {
+    const { RedisService } = require('../lib/redis-service');
+    const app = new cdk.App();
+    const stack = new cdk.Stack(app, 'RedisTest', { env: { account: '123456789012', region: 'us-east-1' } });
+    const vpc = new ec2.Vpc(stack, 'Vpc', {
+      maxAzs: 2,
+      subnetConfiguration: [{ name: 'isolated', subnetType: ec2.SubnetType.PRIVATE_ISOLATED, cidrMask: 24 }],
+    });
+    const cluster = new ecs.Cluster(stack, 'Cluster', { vpc });
+    const { PrivateDnsNamespace } = require('aws-cdk-lib/aws-servicediscovery');
+    const namespace = new PrivateDnsNamespace(stack, 'Ns', { name: 'ws.local', vpc });
+    return new RedisService(stack, 'Redis', { vpc, cluster, namespace, ...(devOnly === undefined ? {} : { devOnly }) });
+  }
+
+  test('refuses to synth without an explicit dev-only acknowledgement', () => {
+    expect(() => build()).toThrow(/dev only|no AUTH/i);
+    expect(() => build(false)).toThrow(/dev only|no AUTH/i);
+  });
+
+  test('builds when the stack says it is a dev stack', () => {
+    expect(() => build(true)).not.toThrow();
   });
 });

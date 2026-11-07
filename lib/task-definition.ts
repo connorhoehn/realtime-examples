@@ -9,6 +9,10 @@ interface TaskDefinitionProps {
   imageUri?: string;
   cognitoUserPoolId?: string;
   cognitoRegion?: string;
+  /** The Cognito app client whose ID tokens the gateway accepts (`aud`). Required by the gateway. */
+  cognitoClientId?: string;
+  /** Browser origins allowed to open a socket (comma-separated). Defaults to ALLOWED_ORIGINS from the synth env. */
+  allowedOrigins?: string;
   redisEndpoint: string;
 }
 
@@ -59,6 +63,15 @@ export function createTaskDefinition(scope: Construct, props: TaskDefinitionProp
   });
 
   const environment: { [key: string]: string } = {
+    // Package 17 (security review 2026-11-07): the task never set NODE_ENV,
+    // so every production guard in the gateway was off here. SKIP_AUTH is
+    // pinned off rather than left to the image default.
+    NODE_ENV: 'production',
+    SKIP_AUTH: 'false',
+    // The public ALB is the one proxy in front of the task: the client IP is
+    // the address it appends to X-Forwarded-For (the per-IP connection cap
+    // counted every client as the ALB before).
+    TRUSTED_PROXY_HOPS: '1',
     REDIS_ENDPOINT: props.redisEndpoint,
     REDIS_PORT: '6379',
     // Phase 59-lite: enable presence-registry shadow-writes so the CRDT
@@ -77,6 +90,16 @@ export function createTaskDefinition(scope: Construct, props: TaskDefinitionProp
 
   if (props?.cognitoRegion) {
     environment.COGNITO_REGION = props.cognitoRegion;
+  }
+
+  if (props?.cognitoClientId) {
+    environment.COGNITO_CLIENT_ID = props.cognitoClientId;
+  }
+
+  // Unset, the gateway admits no browser origin (it used to default to `*`).
+  const allowedOrigins = props?.allowedOrigins ?? process.env.ALLOWED_ORIGINS;
+  if (allowedOrigins) {
+    environment.ALLOWED_ORIGINS = allowedOrigins;
   }
 
   const imageUri = props?.imageUri || process.env.IMAGE_URI || `${stack.account}.dkr.ecr.${stack.region}.amazonaws.com/realtime-examples:latest`;

@@ -29,8 +29,11 @@ gateway:
       cpu: 200m
       memory: 384Mi
   env:
-    # NOT production: the prod startup gate correctly refuses SKIP_AUTH=true
-    # (verified on-cluster 2026-06-11 — the guard works; that's a finding).
+    # Package 17 (2026-11-07): SKIP_AUTH on a real cluster is exactly what the
+    # review flagged. The gateway now refuses SKIP_AUTH without
+    # INSECURE_DEV_MODE=true and a loopback bind, so this overlay no longer
+    # starts as written; deliberately not patched with the dev flags. Re-run
+    # it with real Cognito (SKIP_AUTH "false", COGNITO_CLIENT_ID).
     NODE_ENV: development
     LOG_LEVEL: info
     SKIP_AUTH: "true"

@@ -18,10 +18,15 @@ export class WebsocketGatewayStack extends Stack {
     const { vpc, cluster, cognito, crdtTable, crdtTableName, namespace } = props.sharedInfra;
 
     // ---- Redis ECS Service (reusable construct) ----
+    // Package 17: this Redis has no AUTH and no TLS. It is a dev-stack
+    // component; synthesis refuses it unless the deployer says so
+    // (`-c insecureDevRedis=true`). A production stack needs ElastiCache with
+    // an auth token and in-transit encryption instead.
     const redis = new RedisService(this, 'Redis', {
       vpc,
       cluster,
       namespace,
+      devOnly: this.node.tryGetContext('insecureDevRedis') === 'true' || this.node.tryGetContext('insecureDevRedis') === true,
     });
 
     // ---- WebSocket app task definition (connects to redis.ws.local:6379) ----
@@ -29,6 +34,7 @@ export class WebsocketGatewayStack extends Stack {
       dynamodbTableName: crdtTableName,
       cognitoUserPoolId: cognito.userPool.userPoolId,
       cognitoRegion: this.region,
+      cognitoClientId: cognito.userPoolClient.userPoolClientId,
       redisEndpoint: 'redis.ws.local',
     });
 

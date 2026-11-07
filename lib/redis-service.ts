@@ -21,6 +21,14 @@ export interface RedisServiceProps {
   image?: ContainerImage;
   cpuArchitecture?: CpuArchitecture;
   subnets?: SubnetSelection;
+  /**
+   * Package 17 (security review 2026-11-07): this Redis runs with no AUTH
+   * and no TLS — anything that reaches port 6379 in the VPC can read every
+   * session, presence and pub/sub frame. It is for dev stacks only, and the
+   * caller must say so. Production needs ElastiCache with an auth token and
+   * in-transit encryption.
+   */
+  devOnly?: boolean;
 }
 
 export interface RedisServiceResult {
@@ -38,6 +46,14 @@ export class RedisService extends Construct {
 
   constructor(scope: Construct, id: string, props: RedisServiceProps) {
     super(scope, id);
+
+    if (props.devOnly !== true) {
+      throw new Error(
+        'RedisService runs Redis with no AUTH and no TLS: it is dev only. Pass devOnly: true '
+        + '(the gateway stack reads `-c insecureDevRedis=true`) for a dev stack, or use ElastiCache '
+        + 'with an auth token and in-transit encryption.',
+      );
+    }
 
     const stack = Stack.of(this);
 

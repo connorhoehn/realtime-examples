@@ -169,7 +169,8 @@ services:
         - default
     container_name: platform-api-local
     ports:
-      - "3001:3001"
+      # Loopback only: this container runs without auth.
+      - "127.0.0.1:3001:3001"
     environment:
       - PORT=3001
       - REDIS_URL=redis://redis:6379
@@ -182,8 +183,9 @@ services:
       - AWS_ACCESS_KEY_ID=DUMMYIDEXAMPLE
       - AWS_SECRET_ACCESS_KEY=DUMMYEXAMPLEKEY0000000000000000000000000
       - AWS_REGION=us-east-1
-      # Skip Cognito auth for local dev
+      # Skip Cognito auth for local dev (refused without INSECURE_DEV_MODE)
       - SKIP_AUTH=true
+      - INSECURE_DEV_MODE=true
       - COGNITO_REGION=us-east-1
       - COGNITO_USER_POOL_ID=us-east-1_localdev000
     networks:
@@ -217,7 +219,8 @@ services:
         - default
     container_name: realtime-examples-local
     ports:
-      - "8080:8080"
+      # Loopback only: this container runs without auth.
+      - "127.0.0.1:8080:8080"
     environment:
       - REDIS_ENDPOINT=redis
       - REDIS_PORT=6379
@@ -230,6 +233,11 @@ services:
       - COGNITO_REGION=us-east-1
       - COGNITO_USER_POOL_ID=us-east-1_localdev000
       - SKIP_AUTH=true
+      # Package 17: SKIP_AUTH needs the dev flag; the container listens on its
+      # bridge address, so it needs the network-bind flag too. The port is
+      # published on loopback only (above).
+      - INSECURE_DEV_MODE=true
+      - INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true
       # DynamoDB (CRDT snapshots)
       - LOCALSTACK_ENDPOINT=http://dynamodb:8000
       - DYNAMODB_CRDT_TABLE=crdt-snapshots

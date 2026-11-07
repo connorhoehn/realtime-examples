@@ -148,27 +148,13 @@ export function createFargateService(
       }),
     });
   } else {
-    // No cert — HTTP only (dev/testing without a domain)
-    console.log('No ACM_CERTIFICATE_ARN set — deploying HTTP-only listener on port 80');
-    const httpListener = alb.addListener('HttpListener', {
-      port: 80,
-      protocol: ApplicationProtocol.HTTP,
-    });
-
-    httpListener.addTargets('ECS', {
-      port: 8080,
-      protocol: ApplicationProtocol.HTTP,
-      targets: [service.loadBalancerTarget({ containerName: 'WebSocketContainer', containerPort: 8080 })],
-      healthCheck: {
-        path: '/health',
-        interval: Duration.seconds(30),
-        timeout: Duration.seconds(5),
-        healthyThresholdCount: 2,
-        unhealthyThresholdCount: 3,
-      },
-      deregistrationDelay: Duration.seconds(30),
-      // No stickinessCookieDuration — see HTTPS branch above for rationale.
-    });
+    // Package 17 (security review 2026-11-07): this used to fall back to a
+    // plain-HTTP listener on the internet-facing ALB, so bearer tokens and
+    // every frame crossed the internet over ws://. Refuse instead.
+    throw new Error(
+      'ACM_CERTIFICATE_ARN is not set: refusing to synthesize a public HTTP-only listener '
+      + '(tokens would travel over ws://). Set ACM_CERTIFICATE_ARN to a certificate for the gateway domain.',
+    );
   }
 
   // Configure auto-scaling for ECS service

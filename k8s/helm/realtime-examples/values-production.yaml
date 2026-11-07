@@ -85,7 +85,11 @@ gateway:
     # 503 + Retry-After at the cap instead of degrading everyone.
     MAX_TOTAL_CONNECTIONS: "2000"
     # These are overridden by CDK when deploying via EksGatewayStack:
-    # COGNITO_USER_POOL_ID, COGNITO_REGION, DYNAMODB_CRDT_TABLE, AWS_REGION
+    # COGNITO_USER_POOL_ID, COGNITO_CLIENT_ID, COGNITO_REGION,
+    # DYNAMODB_CRDT_TABLE, AWS_REGION. Package 17: the gateway refuses to
+    # start without COGNITO_CLIENT_ID, admits no browser origin until
+    # ALLOWED_ORIGINS lists the frontend's, and reads the client IP from
+    # X-Forwarded-For only with TRUSTED_PROXY_HOPS set to the proxies in front.
 
 redis:
   enabled: true

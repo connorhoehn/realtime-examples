@@ -111,7 +111,8 @@ services:
         - default
     container_name: adopter-realtime-examples
     ports:
-      - "8080:8080"
+      # Loopback only: this container runs without auth.
+      - "127.0.0.1:8080:8080"
     environment:
       # Realtime feature surface — chat · presence · cursor · reaction · crdt ·
       # subscribe · fileupload · notification.
@@ -121,6 +122,9 @@ services:
       - LOG_LEVEL=debug
       # Local dev: no Cognito. SKIP_AUTH lets unauthenticated sockets connect.
       - SKIP_AUTH=true
+      # Refused without these (security review package 17).
+      - INSECURE_DEV_MODE=true
+      - INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true
       - COGNITO_REGION=us-east-1
       - COGNITO_USER_POOL_ID=us-east-1_localdev000
       # Redis fan-out

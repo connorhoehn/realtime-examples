@@ -32,6 +32,11 @@ spec:
               value: "us-east-1_localdev000"
             - name: SKIP_AUTH
               value: "true"
+            # platform-api refuses SKIP_AUTH without these (security review package 17).
+            - name: INSECURE_DEV_MODE
+              value: "true"
+            - name: NODE_ENV
+              value: "development"
             - name: AWS_REGION
               value: "us-east-1"
             - name: VIDEO_API_URL

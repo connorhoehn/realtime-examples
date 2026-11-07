@@ -4,6 +4,15 @@
 # platform-api and gateway mounts and adds the ones whose volumes only Tilt
 # declares.
 gateway:
+  # Package 17: the chart defaults are production; local dev mode is opted
+  # into here, explicitly. The pod must listen on its pod IP (kubelet probes,
+  # platform-api calls it by Service name), so it also needs the second flag;
+  # the browser reaches it only through the host port-forward.
+  env:
+    NODE_ENV: development
+    SKIP_AUTH: "true"
+    INSECURE_DEV_MODE: "true"
+    INSECURE_DEV_MODE_ALLOW_NETWORK_BIND: "true"
   extraVolumeMounts:
     - name: aws-creds
       mountPath: /home/websocket/.aws

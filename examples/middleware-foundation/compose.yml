@@ -110,6 +110,7 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       OTEL_SDK_DISABLED: "true"
       SKIP_AUTH: "true"
+      INSECURE_DEV_MODE: "true"
       COGNITO_REQUIRED: "false"
       COGNITO_REGION: us-east-1
       COGNITO_USER_POOL_ID: us-east-1_localdev000
@@ -158,6 +159,8 @@ services:
       AWS_EC2_METADATA_DISABLED: "true"
       OTEL_SDK_DISABLED: "true"
       SKIP_AUTH: "true"
+      INSECURE_DEV_MODE: "true"
+      INSECURE_DEV_MODE_ALLOW_NETWORK_BIND: "true"
       COGNITO_REGION: us-east-1
       COGNITO_USER_POOL_ID: us-east-1_localdev000
     volumes:
