@@ -45,7 +45,9 @@ describe('SKIP_AUTH startup guard', () => {
         expect(skipAuthStartupDenial(dev)).toMatch(/loopback/);
         expect(skipAuthStartupDenial({ ...dev, BIND_HOST: '0.0.0.0' })).toMatch(/loopback/);
         expect(skipAuthStartupDenial({ ...dev, BIND_HOST: '127.0.0.1' })).toBeNull();
-        expect(skipAuthStartupDenial({ ...dev, HOST: '::1' })).toBeNull();
+        expect(skipAuthStartupDenial({ ...dev, BIND_HOST: '::1' })).toBeNull();
+        // HOST is not a bind address (shells and platforms set it to a hostname)
+        expect(skipAuthStartupDenial({ ...dev, HOST: '127.0.0.1' })).toMatch(/loopback/);
     });
 
     it('production refuses SKIP_AUTH even with every dev flag', () => {

@@ -3143,7 +3143,7 @@ class DistributedWebSocketServer {
                 // its resume token as the first frame instead of in the URL.
                 // Anything else arriving first goes back on the queue. The
                 // fresh identity binds the restore to the same subject.
-                const resolveOpts: { sessionToken?: string | null; userContext: any } = { userContext };
+                const resolveOpts: { sessionToken?: string | null; userContext: any } = { userContext: userContext ?? null };
                 if (offersSessionResume(req)) {
                     const first = await preSessionFrames.takeFirstFrame(RESUME_FRAME_TIMEOUT_MS);
                     const tok = first === null ? null : parseResumeFrame(first);
@@ -5377,7 +5377,7 @@ class DistributedWebSocketServer {
     async start(): Promise<void> {
         const port = config.server.port;
 
-        // Package 17: BIND_HOST (or HOST) picks the listen address; unset is
+        // Package 17: BIND_HOST picks the listen address; unset is
         // every interface, as before. SKIP_AUTH needs it to be loopback.
         const host = resolveBindHost(process.env);
         await new Promise<void>((resolve) => {

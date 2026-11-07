@@ -18,9 +18,13 @@
 // a second, equally explicit INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true. Only
 // the Tilt overlay and the local compose file set it.
 
-/** The address the HTTP server listens on: BIND_HOST, then HOST; undefined = every interface. */
+/**
+ * The address the HTTP server listens on: BIND_HOST; undefined = every
+ * interface. HOST is deliberately not read — shells and platforms set it to a
+ * hostname, which is not a bind decision.
+ */
 export function resolveBindHost(env: Record<string, string | undefined> = process.env): string | undefined {
-    const raw = (env.BIND_HOST ?? env.HOST ?? '').trim();
+    const raw = (env.BIND_HOST ?? '').trim();
     return raw === '' ? undefined : raw;
 }
 

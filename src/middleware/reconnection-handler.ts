@@ -47,12 +47,12 @@ export function parseResumeFrame(frame: unknown): string | null {
 }
 
 /**
- * The `?sessionToken=` query form, accepted for one release so clients built
- * before the first-frame protocol still resume. WSG_ACCEPT_QUERY_SESSION_TOKEN
- * =false turns it off; remove it in the release after.
+ * The `?sessionToken=` query form. Off by default now that the frontend sends
+ * the first-frame form; WSG_ACCEPT_QUERY_SESSION_TOKEN=true re-enables it for
+ * clients built before the first-frame protocol. Remove in the next release.
  */
 export function queryResumeAllowed(env: Record<string, string | undefined> = process.env): boolean {
-    return env.WSG_ACCEPT_QUERY_SESSION_TOKEN !== 'false';
+    return env.WSG_ACCEPT_QUERY_SESSION_TOKEN === 'true';
 }
 
 interface ResolveOptions {
@@ -99,7 +99,9 @@ async function resolveReconnection(
 
         const session = await sessionService.restoreSession(sessionToken);
 
-        if (session && opts.userContext !== undefined) {
+        // A caller that passes the key without an identity (undefined or
+        // null) fails closed: no subject, no restore.
+        if (session && 'userContext' in opts) {
             const storedUser = session.userContext?.userId;
             const freshUser = opts.userContext?.userId;
             if (typeof storedUser !== 'string' || !storedUser || storedUser !== freshUser) {

@@ -15,7 +15,9 @@ This stack runs:
 
 Enabled feature services:
 `chat · presence · cursor · reaction · crdt · subscribe · fileupload · notification`.
-`SKIP_AUTH=true` (no Cognito), `NODE_ENV=development`.
+`SKIP_AUTH=true` (no Cognito) with `INSECURE_DEV_MODE=true` and
+`INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true` (the gateway refuses SKIP_AUTH
+without them), `NODE_ENV=development`. The port is published on loopback only.
 
 ---
 

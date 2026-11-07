@@ -57,8 +57,13 @@ chat/presence/reactions do not.
 | `ENABLED_SERVICES` | `chat,presence,cursor,reaction,crdt` | Comma-separated feature toggles |
 | `COGNITO_REGION` | — | AWS Cognito region (required for JWT auth) |
 | `COGNITO_USER_POOL_ID` | — | Cognito user pool ID |
-| `SKIP_AUTH` | `false` | Set `true` in local dev to bypass JWT checks |
-| `ALLOWED_ORIGINS` | `*` | CORS allowlist (comma-separated) |
+| `COGNITO_CLIENT_ID` | — | App client id(s) an ID token must be minted for (`aud`); required unless `SKIP_AUTH=true` |
+| `SKIP_AUTH` | `false` | Set `true` in local dev to bypass JWT checks; refused unless `INSECURE_DEV_MODE=true` and a loopback `BIND_HOST` |
+| `INSECURE_DEV_MODE` | unset | Local development only; required for `SKIP_AUTH=true` |
+| `INSECURE_DEV_MODE_ALLOW_NETWORK_BIND` | unset | Container dev stacks only: lets `SKIP_AUTH` listen on a non-loopback address |
+| `BIND_HOST` | all interfaces | Listen address (`127.0.0.1` for local dev) |
+| `ALLOWED_ORIGINS` | unset (no browser origin; localhost in `INSECURE_DEV_MODE`) | Browser origins allowed on the websocket upgrade and CORS (comma-separated; `*` allows any, without credentials) |
+| `TRUSTED_PROXY_HOPS` | `0` | Proxies in front of the gateway whose `X-Forwarded-For` entry is the client IP |
 | `DYNAMODB_CHAT_TABLE` | `chat-messages` | DDB table for chat persistence |
 | `DYNAMODB_CRDT_TABLE` | `crdt-snapshots` | DDB table for CRDT snapshots |
 | `SERVICE_AUTH_SECRET` | — | HMAC secret for service-to-service auth |
@@ -100,7 +105,7 @@ Redis locally, then:
 
 ```bash
 cp config/local-dev.env .env
-SKIP_AUTH=true npx ts-node src/server.ts
+SKIP_AUTH=true INSECURE_DEV_MODE=true BIND_HOST=127.0.0.1 npx ts-node src/server.ts
 ```
 
 ---
@@ -198,8 +203,8 @@ function CollaborativeWorkspace({ channel }: { channel: string }) {
   on connect (`'chat'` and `'presence'` are wired at the provider level;
   `'agent-streaming'` is stored in context for child hooks).
 - `token` is a standard bearer token passed as the `bearer-token-v1` WS
-  subprotocol. In local dev with `SKIP_AUTH=true` on the gateway, any non-empty
-  string works.
+  subprotocol. In local dev with `SKIP_AUTH=true` (plus `INSECURE_DEV_MODE=true`
+  and a loopback `BIND_HOST`) on the gateway, any non-empty string works.
 - `useCRDT` returns a live Yjs `Doc` and `Awareness` object. Pass them directly
   to `SharedTextEditor`, which wraps a Tiptap editor (or swap in a Monaco /
   CodeMirror adapter from `@connorhoehn/realtime-modules/adapters/tiptap`).
@@ -214,12 +219,14 @@ import { fetchAuthSession } from 'aws-amplify/auth';
 
 export async function getAuthToken(): Promise<string> {
   const { tokens } = await fetchAuthSession();
-  return tokens?.accessToken?.toString() ?? '';
+  // The gateway accepts Cognito ID tokens for COGNITO_CLIENT_ID only
+  // (aud + token_use=id); an access token is refused.
+  return tokens?.idToken?.toString() ?? '';
 }
 ```
 
-In local dev, set `SKIP_AUTH=true` on the gateway and pass any non-empty
-string — the auth middleware returns a synthetic user context and skips
+In local dev, set `SKIP_AUTH=true`, `INSECURE_DEV_MODE=true` and
+`BIND_HOST=127.0.0.1` on the gateway and pass any non-empty string — the auth middleware returns a synthetic user context and skips
 Cognito validation.
 
 ---

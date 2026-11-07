@@ -232,6 +232,8 @@ The `dev:gw` script bakes in all required env vars:
 REDIS_ENDPOINT=localhost
 LOCALSTACK_ENDPOINT=http://localhost:8000
 SKIP_AUTH=true
+INSECURE_DEV_MODE=true
+BIND_HOST=127.0.0.1
 AWS_REGION=us-east-1
 COGNITO_REGION=us-east-1
 COGNITO_USER_POOL_ID=us-east-1_localdev000
@@ -261,6 +263,8 @@ npm install
 REDIS_ENDPOINT=localhost \
 LOCALSTACK_ENDPOINT=http://localhost:8000 \
 SKIP_AUTH=true \
+INSECURE_DEV_MODE=true \
+NODE_ENV=development \
 AWS_REGION=us-east-1 \
 COGNITO_REGION=us-east-1 \
 COGNITO_USER_POOL_ID=us-east-1_localdev000 \

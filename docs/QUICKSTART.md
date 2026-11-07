@@ -71,8 +71,8 @@ All should return 200.
 ```
 
 Creates demo ChatRoom, CollabDoc, Pipeline, and Hangout session records.
-Auth is skipped (`SKIP_AUTH=true`) so no credentials are needed for
-local dev.
+Auth is skipped (`SKIP_AUTH=true` with `INSECURE_DEV_MODE=true`) so no
+credentials are needed for local dev. `SKIP_AUTH=true` is refused unless `INSECURE_DEV_MODE=true` is also set and the gateway listens on loopback (`BIND_HOST=127.0.0.1`); a container that must listen on its network address adds `INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true` instead. `NODE_ENV=production` refuses it outright.
 
 ## Step 4 — Start the frontend (30 sec)
 

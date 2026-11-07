@@ -127,7 +127,10 @@ function scheduleTokenRefresh(
 // Hook
 // ---------------------------------------------------------------------------
 
-const DEV_BYPASS = import.meta.env.VITE_DEV_BYPASS_AUTH === 'true';
+// Development builds only: Vite replaces import.meta.env.DEV with false in a
+// production bundle, so a production build never mints dev tokens even when
+// VITE_DEV_BYPASS_AUTH is set (security review follow-up).
+const DEV_BYPASS = import.meta.env.DEV === true && import.meta.env.VITE_DEV_BYPASS_AUTH === 'true';
 
 // Each browser tab gets a unique dev identity (persisted in sessionStorage).
 const DEV_NAMES = [

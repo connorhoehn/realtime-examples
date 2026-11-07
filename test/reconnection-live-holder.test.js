@@ -14,6 +14,11 @@
 
 'use strict';
 
+// These tests exercise restore mechanics through the legacy ?sessionToken=
+// query form, which is off by default since the first-frame resume protocol
+// (security review package 17); opt back in for this file only.
+process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN = 'true';
+
 jest.mock('../src/observability/metrics', () => ({
     recordReconnectionAttempt: jest.fn(),
     recordReconnectionSuccess: jest.fn(),

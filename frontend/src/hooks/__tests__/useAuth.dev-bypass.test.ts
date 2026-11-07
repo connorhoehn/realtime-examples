@@ -49,3 +49,20 @@ describe('useAuth dev bypass tenant identity', () => {
     });
   });
 });
+
+// Security review follow-up: VITE_DEV_BYPASS_AUTH only works in a development
+// build. A production bundle built with it set must never mint dev tokens.
+describe('useAuth dev bypass in a production build', () => {
+  it('ignores VITE_DEV_BYPASS_AUTH when import.meta.env.DEV is false', async () => {
+    vi.stubEnv('VITE_DEV_BYPASS_AUTH', 'true');
+    vi.stubEnv('DEV', false);
+    window.history.replaceState({}, '', '/?as=alice');
+
+    const { useAuth } = await import('../useAuth');
+    const { result } = renderHook(() => useAuth());
+
+    expect(result.current.idToken).toBeNull();
+    expect(result.current.status).not.toBe('authenticated');
+    expect(sessionStorage.getItem('dev_identity')).toBeNull();
+  });
+});

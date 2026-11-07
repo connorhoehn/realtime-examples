@@ -109,6 +109,7 @@ docker buildx build --builder colima --platform linux/arm64 \
 ```bash
 docker run -d --name wsg-boot-test \
   -e SKIP_AUTH=true -e NODE_ENV=development \
+  -e INSECURE_DEV_MODE=true -e INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true \
   -e COGNITO_REGION=us-east-1 -e COGNITO_USER_POOL_ID=local_dev_pool \
   -p 18080:8080 wsg-server-test
 sleep 9

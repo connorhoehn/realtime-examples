@@ -42,6 +42,14 @@ describe('session restore is bound to the JWT subject', () => {
         expect(r.subscriptions).toEqual(['room:a']);
     });
 
+    it('a missing fresh identity fails closed (undefined or null context)', async () => {
+        for (const userContext of [undefined, null]) {
+            const r = await resolveReconnection(req(), sessions(), quiet, null, { sessionToken: 'tok-alice', userContext });
+            expect(r.restored).toBe(false);
+            expect(r.clientId).not.toBe('client-alice');
+        }
+    });
+
     it('a stored session without a userId is not restorable', async () => {
         const s = { restoreSession: jest.fn(async () => ({ ...stored, userContext: null })) };
         const r = await resolveReconnection(req(), s, quiet, null, { sessionToken: 'tok-alice', userContext: { userId: 'alice' } });
@@ -60,11 +68,11 @@ describe('resume token source', () => {
         expect(s.restoreSession).not.toHaveBeenCalled();
     });
 
-    it('the query form is still accepted for one release, and refused once the flag is off', async () => {
+    it('the query form is refused by default and accepted only when WSG_ACCEPT_QUERY_SESSION_TOKEN=true', async () => {
         delete process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN;
-        expect((await resolveReconnection(req('?sessionToken=tok-alice'), sessions(), quiet, null, { userContext: { userId: 'alice' } })).restored).toBe(true);
-        process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN = 'false';
         expect((await resolveReconnection(req('?sessionToken=tok-alice'), sessions(), quiet, null, { userContext: { userId: 'alice' } })).restored).toBe(false);
+        process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN = 'true';
+        expect((await resolveReconnection(req('?sessionToken=tok-alice'), sessions(), quiet, null, { userContext: { userId: 'alice' } })).restored).toBe(true);
     });
 
     it('the resume frame and the subprotocol that announces it', () => {

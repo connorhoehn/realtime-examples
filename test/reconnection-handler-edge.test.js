@@ -1,4 +1,9 @@
 'use strict';
+
+// These tests exercise restore mechanics through the legacy ?sessionToken=
+// query form, which is off by default since the first-frame resume protocol
+// (security review package 17); opt back in for this file only.
+process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN = 'true';
 // test/reconnection-handler-edge.test.js
 //
 // Covers branches not reached by the existing reconnection test files:

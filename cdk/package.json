@@ -1,6 +1,6 @@
 {
   "name": "@connorhoehn/realtime-examples-cdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CDK constructs from realtime-examples (ApplicationTables, DocumentWorkspaceServices, RedisService, MessageQueueTask) and the DynamoDB schema manifest they read. No runtime dependencies.",
   "license": "UNLICENSED",
   "main": "dist/index.js",

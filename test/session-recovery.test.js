@@ -1,4 +1,9 @@
 // test/session-recovery.test.js
+// These tests exercise restore mechanics through the legacy ?sessionToken=
+// query form, which is off by default since the first-frame resume protocol
+// (security review package 17); opt back in for this file only.
+process.env.WSG_ACCEPT_QUERY_SESSION_TOKEN = 'true';
+
 const { handleReconnection } = require('../src/middleware/reconnection-handler');
 
 describe('Session Recovery (Reconnection Handler)', () => {

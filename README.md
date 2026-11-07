@@ -91,7 +91,17 @@ npm --prefix cdk run build                           # after editing lib/*.ts or
 npm --prefix cdk pack --pack-destination <consumer>/vendor
 ```
 
-The consumer then points a `file:vendor/...tgz` dependency at the tarball. The
+The consumer then points a `file:vendor/...tgz` dependency at the tarball.
+
+Deploying the gateway stack itself (`bin/realtime-examples.ts`) needs
+`ACM_CERTIFICATE_ARN` (the public load balancer refuses plain HTTP) and, for
+its built-in Redis, which has no AUTH or TLS, an explicit dev acknowledgement:
+
+```bash
+ACM_CERTIFICATE_ARN=arn:aws:acm:... npx cdk deploy WebsockerGatewayStack -c insecureDevRedis=true
+```
+
+Other stacks in the app synthesize without them under `-c deployTarget=none`. The
 built output in `cdk/dist` is committed alongside the source. Details are in
 [cdk/README.md](cdk/README.md).
 
