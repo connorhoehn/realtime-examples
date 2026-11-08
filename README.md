@@ -109,14 +109,14 @@ built output in `cdk/dist` is committed alongside the source. Details are in
 
 - [connorhoehn/realtime-modules](https://github.com/connorhoehn/realtime-modules) - server and client modules for chat, presence, CRDT documents, reactions and more.
 - [connorhoehn/service-runtime](https://github.com/connorhoehn/service-runtime) - shared service runtime: auth, observability and request signing.
-- [connorhoehnslalom/event-catalog](https://github.com/connorhoehnslalom/event-catalog) - the event schema registry library.
-- [connorhoehnslalom/ui-components](https://github.com/connorhoehnslalom/ui-components) - the React component library the frontend is built on.
+- [connorhoehn/event-catalog](https://github.com/connorhoehn/event-catalog) - the event schema registry library.
+- [connorhoehn/ui-components](https://github.com/connorhoehn/ui-components) - the React component library the frontend is built on.
 - [connorhoehn/live-video-streaming](https://github.com/connorhoehn/live-video-streaming) - the video streaming service used for calls and hangouts.
 - [connorhoehn/distributed-core](https://github.com/connorhoehn/distributed-core) - clustering and coordination primitives used by the gateway.
 
 The full local stack also builds `platform-api` and `message-queue` from sibling
 checkouts; [docs/QUICKSTART.md](docs/QUICKSTART.md) lists them. The `cdk/`
-package is vendored by [connorhoehnslalom/aws-agentcore](https://github.com/connorhoehnslalom/aws-agentcore).
+package is vendored by [connorhoehn/aws-agentcore](https://github.com/connorhoehn/aws-agentcore).
 
 ## Documentation
 

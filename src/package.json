@@ -14,7 +14,7 @@
     "@aws-sdk/client-dynamodb": "^3.1000.0",
     "@aws-sdk/client-eventbridge": "^3.1029.0",
     "@aws-sdk/client-ivschat": "^3.1000.0",
-    "@connorhoehn/event-catalog": "github:connorhoehnslalom/event-catalog#5911f95e3fcf02b96b71c0a4531e00475b6c9e0f",
+    "@connorhoehn/event-catalog": "github:connorhoehn/event-catalog#5911f95e3fcf02b96b71c0a4531e00475b6c9e0f",
     "@connorhoehn/realtime-modules": "file:vendor/connorhoehn-realtime-modules-0.146.3.tgz",
     "@connorhoehn/service-runtime": "github:connorhoehn/service-runtime#6fb67add20ae9177395edecf4a691be1dbd33ce9",
     "@opentelemetry/api": "^1.9.1",

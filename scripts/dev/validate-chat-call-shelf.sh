@@ -21,11 +21,11 @@ SHELF_FILES="frontend/src/components/hangout/HangoutShelfDock.tsx frontend/src/c
 section "static"
 if (cd frontend && npm run -s typecheck >/dev/null 2>&1); then ok "frontend typecheck (tsc -b)"; else fail "frontend: typecheck errors"; fi
 if grep -l 'style={{' $SHELF_FILES >/dev/null 2>&1; then fail "inline style={{ in shelf files"; else ok "no inline styles in shelf files"; fi
-PIN=$(grep -oE 'connorhoehnslalom/ui-components#[0-9a-f]{40}' frontend/package.json | cut -d# -f2)
+PIN=$(grep -oE 'connorhoehn/ui-components#[0-9a-f]{40}' frontend/package.json | cut -d# -f2)
 if [ -n "$PIN" ] && git -C ../ui-components fetch -q origin 2>/dev/null && git -C ../ui-components merge-base --is-ancestor "$PIN" origin/main 2>/dev/null; then
   ok "ui-components pin $PIN is on origin main"
 else
-  fail "ui-components pin missing or not on connorhoehnslalom/ui-components main"
+  fail "ui-components pin missing or not on connorhoehn/ui-components main"
 fi
 if [ "$QUICK" = 0 ]; then
   if (cd frontend && npx vitest run src/components/hangout/HangoutOverlay.shelf-dock.test.tsx src/pages/__tests__/MessagesPage.callShelf.test.tsx >/dev/null 2>&1); then
