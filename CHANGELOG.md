@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.9 — 2026-11-07
+
+### Changed
+- ui-components consumed under its real name `@connorhoehn/ui-components` 2.509.0; the alias is gone.
+
 ## 0.2.8 — 2026-11-07
 
 ### Changed

@@ -2,13 +2,9 @@
 
 `frontend/package.json` installs these checked-in archives with `file:` pins.
 
-- `connorhoehnslalom-ui-components-2.506.0.tgz` — `@connorhoehnslalom/ui-components`
-  2.506.0, installed under the alias `@connorhoehn/ui-components`. Built from
-  ui-components `325ec77d` (branch `audit/agent-discoverability`; not on the
-  library's main, which is why this is a tarball and not a git-sha pin).
-  SHA-256 `355781ae1d9c7a5c521294e2e1b56b4864aa463c01e61e55e0850df79e9644f9`.
-  History: 2.505.0 (`558609b3`), 2.504.0 (`c5ae0058`); the first vendored
-  archive, 2.501.0 (`d9d79eba`), collided with a different upstream 2.501.0.
+- `connorhoehn-ui-components-2.509.0.tgz` — `@connorhoehn/ui-components`
+  2.509.0, installed under its real name (the old-scope alias is gone).
+  SHA-256 `71333f3dbc539b71fec60a9be88c30799472a7a9d9bdb874951e8d2b30f00fde`.
 
 - `connorhoehn-realtime-modules-0.146.3.tgz` — `@connorhoehn/realtime-modules`
   0.146.3, `npm pack` of realtime-modules `6caf17e` (main), byte-identical to

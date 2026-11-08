@@ -32,9 +32,7 @@ import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
-// Imported through the alias this repo installs the library under; the plugin
-// recognises library components from both `@connorhoehn/ui-components*` and
-// `@connorhoehnslalom/ui-components*` imports.
+// The plugin recognises library components from `@connorhoehn/ui-components*` imports.
 import uiComponents from '@connorhoehn/ui-components/eslint-plugin';
 import { UI_BASELINE } from './eslint.ui-baseline.mjs';
 
