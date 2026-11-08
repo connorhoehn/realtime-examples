@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6 — 2026-11-07
+
+### Changed
+- **distributed-core 0.51.2 and realtime-modules 0.146.3.** distributed-core moves from `682b71a9` (root, `src/`) and `edcf6912` (`cell-router/`) to the full sha `5ff83f5c`. 0.51.1 shipped a stale `dist/` (0.50.1 code); 0.51.2 carries the real 0.51.x behaviour. realtime-modules 0.146.3 is vendored as an `npm pack` tarball in `src/vendor` and `frontend/vendor` (0.146.2 archives removed). No code changes needed.
+
 ## 0.2.5 — 2026-11-07
 
 ### Changed
