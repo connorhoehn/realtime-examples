@@ -250,3 +250,20 @@ describe('createDefaultApprovalAuthz — production deny path (Wave 8 Phase 4)',
         await expect(can('alice', 'p1', 'r1', 's1')).resolves.toBe(true);
     });
 });
+
+describe('createDefaultApprovalAuthz — one-flag convention', () => {
+    const saved = { n: process.env.NODE_ENV, f: process.env.INSECURE_DEV_MODE, a: process.env.PIPELINE_APPROVERS };
+    afterEach(() => {
+        for (const [k, v] of [['NODE_ENV', saved.n], ['INSECURE_DEV_MODE', saved.f], ['PIPELINE_APPROVERS', saved.a]]) {
+            if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        }
+    });
+    test('no allowlist + no INSECURE_DEV_MODE → deny (unset NODE_ENV counts as production)', async () => {
+        delete process.env.NODE_ENV; delete process.env.INSECURE_DEV_MODE; delete process.env.PIPELINE_APPROVERS;
+        await expect(createDefaultApprovalAuthz()('alice', 'p', 'r', 's')).resolves.toBe(false);
+    });
+    test('no allowlist + INSECURE_DEV_MODE → allow', async () => {
+        process.env.NODE_ENV = 'development'; process.env.INSECURE_DEV_MODE = 'true'; delete process.env.PIPELINE_APPROVERS;
+        await expect(createDefaultApprovalAuthz()('alice', 'p', 'r', 's')).resolves.toBe(true);
+    });
+});

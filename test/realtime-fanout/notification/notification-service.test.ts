@@ -573,9 +573,10 @@ describe('POST /api/notify — service-auth gate', () => {
         const guarded = requireServiceAuthRawHttp(
             (gReq: any, gRes: any) => handleNotifyRoute(gReq, gRes, { service: service as any, logger: noopLogger }),
             {
-                secret: 'test-secret',
+                secret: 'test-secret-padded-to-32-byte-minimum-0123',
                 allowedServices: ['platform-api'],
                 logger: noopLogger,
+                audience: 'realtime-gateway',
                 nodeEnv: 'production', // enforce posture
                 readBody: async () => '', // no auth envelope present
             },

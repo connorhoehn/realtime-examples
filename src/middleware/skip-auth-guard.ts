@@ -18,6 +18,31 @@
 // a second, equally explicit INSECURE_DEV_MODE_ALLOW_NETWORK_BIND=true. Only
 // the Tilt overlay and the local compose file set it.
 
+import { insecureDevMode } from '@connorhoehn/service-runtime';
+
+// One-flag convention: INSECURE_DEV_MODE=true (and NODE_ENV not production) is
+// the only thing that may open a security default. Every shortcut below counts
+// only together with it, and a shortcut set without it refuses to boot.
+export { insecureDevMode };
+
+/** SKIP_AUTH=true AND the dev flag. A bare SKIP_AUTH never turns auth off. */
+export function skipAuthEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+    return env.SKIP_AUTH === 'true' && insecureDevMode(env);
+}
+
+/** SERVICE_AUTH_DEV_OPEN=true AND the dev flag. */
+export function serviceAuthDevOpen(env: NodeJS.ProcessEnv = process.env): boolean {
+    return (env.SERVICE_AUTH_DEV_OPEN ?? '').trim().toLowerCase() === 'true' && insecureDevMode(env);
+}
+
+/** Shortcuts that need INSECURE_DEV_MODE=true beside them: name -> is it set to its opening value. */
+const DEV_SHORTCUTS: Array<[string, (env: Record<string, string | undefined>) => boolean]> = [
+    ['SERVICE_AUTH_DEV_OPEN', (e) => (e.SERVICE_AUTH_DEV_OPEN ?? '').trim().toLowerCase() === 'true'],
+    ['WSG_ORG_GATE_ENFORCE', (e) => (e.WSG_ORG_GATE_ENFORCE ?? '').trim().toLowerCase() === 'false'],
+    ['ALLOWED_ORIGINS', (e) => (e.ALLOWED_ORIGINS ?? '').split(',').some((o) => o.trim() === '*')],
+    ['WSG_ACCEPT_QUERY_SESSION_TOKEN', (e) => (e.WSG_ACCEPT_QUERY_SESSION_TOKEN ?? '').trim().toLowerCase() === 'true'],
+];
+
 /**
  * The address the HTTP server listens on: BIND_HOST; undefined = every
  * interface. HOST is deliberately not read — shells and platforms set it to a
@@ -37,11 +62,16 @@ export function isLoopbackHost(host: string | undefined | null): boolean {
 
 /** Null when the process may start; otherwise why it may not. */
 export function skipAuthStartupDenial(env: Record<string, string | undefined> = process.env): string | null {
+    for (const [name, isOpen] of DEV_SHORTCUTS) {
+        if (!isOpen(env)) continue;
+        if (env.NODE_ENV === 'production') return `${name} (${env[name]}) is not allowed in production (NODE_ENV=production)`;
+        if (!insecureDevMode(env as NodeJS.ProcessEnv)) return `${name}=${env[name]} requires INSECURE_DEV_MODE=true (local development only)`;
+    }
     if (env.SKIP_AUTH !== 'true') return null;
     if (env.NODE_ENV === 'production') {
         return 'SKIP_AUTH=true is not allowed in production (NODE_ENV=production)';
     }
-    if (env.INSECURE_DEV_MODE !== 'true') {
+    if (!insecureDevMode(env as NodeJS.ProcessEnv)) {
         return 'SKIP_AUTH=true requires INSECURE_DEV_MODE=true (local development only)';
     }
     const host = resolveBindHost(env);

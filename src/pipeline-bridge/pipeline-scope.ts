@@ -22,6 +22,8 @@
  * owner map is shared through the cache Redis: see run-access.ts (#141/#142).
  */
 
+import { skipAuthEnabled } from '../middleware/skip-auth-guard';
+
 export const PIPELINE_ALL_CHANNEL = 'pipeline:all';
 export const PIPELINE_VIEWER_PREFIX = 'pipeline:viewer:';
 export const PIPELINE_OBSERVER_ROLE = 'pipeline-observer';
@@ -45,7 +47,7 @@ interface ScopeUserContext {
 export function mayObservePipelineFirehose(ctx: ScopeUserContext | null | undefined): boolean {
   if (!ctx) return false;
   if (Array.isArray(ctx.roles) && ctx.roles.includes(PIPELINE_OBSERVER_ROLE)) return true;
-  return ctx.isAdmin === true && process.env.SKIP_AUTH !== 'true';
+  return ctx.isAdmin === true && !skipAuthEnabled();
 }
 
 /**

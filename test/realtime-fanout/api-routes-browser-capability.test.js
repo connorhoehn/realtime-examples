@@ -24,7 +24,7 @@ describe('browser capability discovery', () => {
     let oldSecret;
     beforeEach(() => {
         oldSecret = process.env.SERVICE_AUTH_SECRET;
-        process.env.SERVICE_AUTH_SECRET = 'capability-test-service-secret';
+        process.env.SERVICE_AUTH_SECRET = 'capability-test-service-secret-padded-to-32-byte-minimum-0123';
     });
     afterEach(() => {
         if (oldSecret === undefined) delete process.env.SERVICE_AUTH_SECRET;

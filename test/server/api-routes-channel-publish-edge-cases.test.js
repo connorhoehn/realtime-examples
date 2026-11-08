@@ -152,7 +152,7 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
     });
 
     test('no X-Service-Auth header → 401 missing-header (handler not invoked)', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const deps = makeDeps();
         const res = createStubResponse();
@@ -166,19 +166,18 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
         const parsed = JSON.parse(res.calls.body);
-        expect(parsed.code).toBe('AUTH_FAILED');
-        expect(parsed.reason).toBe('missing-header');
+        expect(parsed.error).toBe('SERVICE_AUTH_INVALID');
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 
     test('valid envelope but serviceId not in allow-list → 401 unknown-service', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         // Default allow-list is ['orchestrator', 'oncall-cli'] — sign as
         // 'rogue' to trip the unknown-service guard.
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000);
-        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret', serviceId: 'rogue', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'rogue', tsSec });
 
         const deps = makeDeps();
         const res = createStubResponse();
@@ -196,17 +195,16 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
         const parsed = JSON.parse(res.calls.body);
-        expect(parsed.code).toBe('AUTH_FAILED');
-        expect(parsed.reason).toBe('unknown-service');
+        expect(parsed.error).toBe('SERVICE_AUTH_INVALID');
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 
     test('expired (stale) signature → 401 stale (TTL = 300s; ts = now - 1h)', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000) - 3600;  // 1h in the past — well past 300s TTL
-        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret', serviceId: 'orchestrator', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
 
         const deps = makeDeps();
         const res = createStubResponse();
@@ -224,17 +222,16 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
         const parsed = JSON.parse(res.calls.body);
-        expect(parsed.code).toBe('AUTH_FAILED');
-        expect(parsed.reason).toBe('stale');
+        expect(parsed.error).toBe('SERVICE_AUTH_INVALID');
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 
     test('future-skewed signature (ts = now + 1h) → 401 future-skew', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000) + 3600;  // 1h in the future — past 30s tolerance
-        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret', serviceId: 'orchestrator', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
 
         const deps = makeDeps();
         const res = createStubResponse();
@@ -252,17 +249,16 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
         const parsed = JSON.parse(res.calls.body);
-        expect(parsed.code).toBe('AUTH_FAILED');
-        expect(parsed.reason).toBe('future-skew');
+        expect(parsed.error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test('valid envelope shape but wrong secret → 401 bad-signature', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'gateway-secret';
+        process.env.SERVICE_AUTH_SECRET = 'gateway-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000);
         // Sign with a DIFFERENT secret — wire format is valid but MAC won't match.
-        const envelope = signAtTimestamp({ payload: body, secret: 'attacker-secret', serviceId: 'orchestrator', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'attacker-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
 
         const deps = makeDeps();
         const res = createStubResponse();
@@ -279,16 +275,16 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).reason).toBe('bad-signature');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test('body tampering after signing → 401 bad-signature', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const signedBody    = JSON.stringify({ payload: { amount: 1 } });
         const tamperedBody  = JSON.stringify({ payload: { amount: 9999 } });
         const tsSec = Math.floor(Date.now() / 1000);
-        const envelope = signAtTimestamp({ payload: signedBody, secret: 'unit-test-secret', serviceId: 'orchestrator', tsSec });
+        const envelope = signAtTimestamp({ payload: signedBody, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
 
         const deps = makeDeps();
         const res = createStubResponse();
@@ -305,7 +301,7 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).reason).toBe('bad-signature');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
         // Critical: the tampered payload MUST NOT have made it to the router.
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
@@ -318,7 +314,7 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         ['non-base64url mac',     'v1.orchestrator.1700000000.this has spaces'],
         ['bogus version',         'v99.orchestrator.1700000000.deadbeef'],
     ])('malformed envelope (%s) → 401', async (_label, headerValue) => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const deps = makeDeps();
         const res = createStubResponse();
@@ -337,17 +333,17 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         // Empty header is treated as missing-header (falsy guard); everything
         // else flows through verifyEnvelope and returns a non-ok verdict.
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 
     test('custom allow-list via SERVICE_AUTH_ALLOWED_SERVICES env var widens acceptance', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         process.env.SERVICE_AUTH_ALLOWED_SERVICES = 'custom-publisher,other';
         delete process.env.NODE_ENV;
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000);
-        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret', serviceId: 'custom-publisher', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'custom-publisher', tsSec });
 
         const deps = makeDeps({
             messageRouter: {
@@ -614,16 +610,16 @@ describe('POST /api/channels/:id/messages — path parameter edge cases', () => 
 // ─── Concurrent publishes ─────────────────────────────────────────────
 
 describe('POST /api/channels/:id/messages — concurrent publishes', () => {
-    test('two simultaneous requests with the SAME signed envelope both succeed (no idempotency on wire)', async () => {
+    test('two simultaneous requests with the SAME signed envelope: the replay cache admits one', async () => {
         // Documenting the current contract: there is no requestId / nonce
         // deduplication at this route. A re-signed envelope (or even the
         // exact same envelope used twice — which is legitimate retry
         // behavior within the TTL window) results in two independent
         // publishes. Flip this test if/when we add idempotency.
-        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         const body = JSON.stringify({ payload: { req: 'X' } });
         const tsSec = Math.floor(Date.now() / 1000);
-        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret', serviceId: 'orchestrator', tsSec });
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
 
         const sendToChannel = jest.fn(async () => undefined);
         const getChannelClients = jest.fn(() => ['c1']);
@@ -650,12 +646,11 @@ describe('POST /api/channels/:id/messages — concurrent publishes', () => {
         await Promise.all([a.promise, b.promise]);
         await drainReq();
 
-        expect(a.res.calls.writeHead.status).toBe(200);
-        expect(b.res.calls.writeHead.status).toBe(200);
-        expect(sendToChannel).toHaveBeenCalledTimes(2);
-        // Both calls forwarded the same payload.
+        // service-runtime 0.7.0: a header seen before on a mutating route is refused.
+        const statuses = [a.res.calls.writeHead.status, b.res.calls.writeHead.status].sort();
+        expect(statuses).toEqual([200, 401]);
+        expect(sendToChannel).toHaveBeenCalledTimes(1);
         expect(sendToChannel.mock.calls[0]).toEqual(['room-1', { req: 'X' }]);
-        expect(sendToChannel.mock.calls[1]).toEqual(['room-1', { req: 'X' }]);
 
         delete process.env.SERVICE_AUTH_SECRET;
     });

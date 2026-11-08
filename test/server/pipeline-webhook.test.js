@@ -436,7 +436,7 @@ describe('POST /hooks/pipeline/:path — request error', () => {
 
 describe('Phase 48 — forward to PipelineService.triggerFromWebhook', () => {
     test('signature valid + forward succeeds → 202 + runId from pipeline module', async () => {
-        const secret = 'super-secret';
+        const secret = 'super-secret-padded-to-32-byte-minimum-0123';
         const body = { foo: 'bar' };
         const raw = JSON.stringify(body);
         const sig = 'sha256=' + crypto.createHmac('sha256', secret).update(raw, 'utf8').digest('hex');
@@ -467,7 +467,7 @@ describe('Phase 48 — forward to PipelineService.triggerFromWebhook', () => {
     });
 
     test('signature valid + forward fails → 502 with structured error', async () => {
-        const secret = 'super-secret';
+        const secret = 'super-secret-padded-to-32-byte-minimum-0123';
         const raw = '{}';
         const sig = 'sha256=' + crypto.createHmac('sha256', secret).update(raw, 'utf8').digest('hex');
 
@@ -500,7 +500,7 @@ describe('Phase 48 — forward to PipelineService.triggerFromWebhook', () => {
     });
 
     test('signature invalid → 401 (no forward, no audit-success)', async () => {
-        const secret = 'super-secret';
+        const secret = 'super-secret-padded-to-32-byte-minimum-0123';
         const ctx = makeContext({ webhookSecret: secret });
         const res = createStubResponse();
 
@@ -516,7 +516,7 @@ describe('Phase 48 — forward to PipelineService.triggerFromWebhook', () => {
     });
 
     test('signature missing (when secret configured) → 401', async () => {
-        const ctx = makeContext({ webhookSecret: 'super-secret' });
+        const ctx = makeContext({ webhookSecret: 'super-secret-padded-to-32-byte-minimum-0123' });
         const res = createStubResponse();
 
         handlePipelineWebhook(ctx, makeReq(Buffer.from('{}'), {

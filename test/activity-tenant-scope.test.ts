@@ -106,7 +106,8 @@ describe('activity feed per tenant', () => {
     it('org-less tokens get a personal feed under real auth, the shared dev feed under SKIP_AUTH', () => {
         expect(activityFeedChannel({ userId: 'u1', orgId: 'tenant-a' })).toBe('org:tenant-a:activity');
         expect(activityFeedChannel({ userId: 'u1', orgId: null })).toBe('activity:viewer:u1');
-        expect(activityFeedChannel({ userId: 'u1', orgId: null }, { SKIP_AUTH: 'true' })).toBe('activity:broadcast');
+        expect(activityFeedChannel({ userId: 'u1', orgId: null }, { SKIP_AUTH: 'true', INSECURE_DEV_MODE: 'true' })).toBe('activity:broadcast');
+        expect(activityFeedChannel({ userId: 'u1', orgId: null }, { SKIP_AUTH: 'true' })).toBe('activity:viewer:u1');
         expect(activityFeedChannel(null)).toBeNull();
     });
 });

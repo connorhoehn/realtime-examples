@@ -55,7 +55,7 @@ gateway:
     # Package 17 (2026-11-07): SKIP_AUTH on a real cluster is exactly what the
     # review flagged; this overlay runs real Cognito. The user pool, the app
     # client id and the frontend origin are deploy-specific placeholders.
-    NODE_ENV: development
+    NODE_ENV: production
     LOG_LEVEL: info
     SKIP_AUTH: "false"
     COGNITO_USER_POOL_ID: "REPLACE_ME"

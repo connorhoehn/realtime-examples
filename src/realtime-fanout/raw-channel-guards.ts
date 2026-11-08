@@ -28,6 +28,7 @@ import {
     activityDetailBytes,
     activityFeedChannel,
 } from './activity/activity-feed';
+import { serviceAuthDevOpen, skipAuthEnabled } from '../middleware/skip-auth-guard';
 
 export { ACTIVITY_BROADCAST_CHANNEL };
 
@@ -196,7 +197,7 @@ export function guardCrdtChannelBinding<T extends ActionService>(service: T): T 
  */
 export function webhookSecretMode(env: Record<string, string | undefined>): 'verify' | 'dev-open' | 'refuse' {
     if ((env.PIPELINE_WEBHOOK_SECRET ?? '').length > 0) return 'verify';
-    if (env.SERVICE_AUTH_DEV_OPEN === 'true' || env.SKIP_AUTH === 'true') return 'dev-open';
+    if (serviceAuthDevOpen(env as NodeJS.ProcessEnv) || skipAuthEnabled(env as NodeJS.ProcessEnv)) return 'dev-open';
     return 'refuse';
 }
 
@@ -227,7 +228,7 @@ export function browserChannelDenial(userContext: any, channel: string, logger?:
 export function guardRoomIdentity<T extends ActionService>(service: T, env: Record<string, string | undefined> = process.env): T {
     const inner = service.handleAction.bind(service);
     service.handleAction = async (clientId: string, action: string, data: any) => {
-        if ((action === 'join' || action === 'leave') && env.SKIP_AUTH !== 'true' && data && typeof data === 'object' && 'userId' in data) {
+        if ((action === 'join' || action === 'leave') && !skipAuthEnabled(env as NodeJS.ProcessEnv) && data && typeof data === 'object' && 'userId' in data) {
             const userId = service.messageRouter?.getClientData?.(clientId)?.userContext?.userId;
             const { userId: _claimed, ...rest } = data;
             data = typeof userId === 'string' && userId ? { ...rest, userId } : rest;

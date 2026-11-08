@@ -123,3 +123,18 @@ it('uses a bounded private authenticated request without redirecting or caching'
   expect(await authorizeDocumentTokenOperation(signed, channel, 'edit')).toBe(true);
   expect(fetch).toHaveBeenCalledWith(new URL(`http://platform:3001/api/documents/${documentId}/lifecycle/write-policy`), expect.objectContaining({ redirect: 'error', headers: { Authorization: `Bearer ${signed}`, 'Cache-Control': 'no-store' }, signal: expect.any(AbortSignal) }));
 });
+
+it('without INSECURE_DEV_MODE the delivery guard filters document broadcasts, and the flag lifts it', () => {
+  const prior = process.env.INSECURE_DEV_MODE;
+  try {
+    for (const [flag, expected] of [[undefined, 1], ['true', 2]] as const) {
+      if (flag === undefined) delete process.env.INSECURE_DEV_MODE; else process.env.INSECURE_DEV_MODE = flag;
+      const ws = { send: jest.fn(), readyState: 1 };
+      const delivered = ws.send;
+      installDocumentGrantDeliveryGuard(ws, {});
+      ws.send(JSON.stringify({ type: 'crdt', action: 'documentCreated', document: { id: documentId } }));
+      ws.send(JSON.stringify({ type: 'session' }));
+      expect(delivered).toHaveBeenCalledTimes(expected);
+    }
+  } finally { if (prior === undefined) delete process.env.INSECURE_DEV_MODE; else process.env.INSECURE_DEV_MODE = prior; }
+});

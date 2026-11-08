@@ -55,3 +55,10 @@ if (process.env.AWS_REGION == null) {
         throw new Error(`${stray} exists and shadows the root node_modules (breaks jest.mock). Remove it: rm -rf src/node_modules — src/package.json pins are for the Docker build only.`);
     }
 }
+
+// One-flag dev convention: the unit suite runs as local development unless a
+// test says otherwise (tests of "shortcut ignored without the flag" delete it
+// or pass an explicit env). Production-posture tests set NODE_ENV=production.
+if (process.env.INSECURE_DEV_MODE === undefined) {
+    process.env.INSECURE_DEV_MODE = 'true';
+}

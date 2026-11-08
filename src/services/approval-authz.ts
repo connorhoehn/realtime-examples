@@ -16,6 +16,8 @@
 // fail-closed behavior; the warning is emitted once at predicate
 // construction time so it's visible in the gateway startup log.
 
+import { insecureDevMode } from '../middleware/skip-auth-guard';
+
 export type ApprovalAuthzPredicate = (
   userId: string | null | undefined,
   pipelineId: string | null | undefined,
@@ -45,7 +47,9 @@ function parseAllowlist(raw: string | string[] | undefined): Set<string> {
   );
 }
 
-function isProdEnv(): boolean {
+
+/** `prod` / `PRODUCTION` spellings: the shared helper only knows the exact string. */
+function isProdAlias(): boolean {
   const env = (process.env.NODE_ENV || '').toLowerCase();
   return env === 'production' || env === 'prod';
 }
@@ -66,7 +70,7 @@ export function createDefaultApprovalAuthz(
   const allowlist = parseAllowlist(raw);
   const defaultAllow = options.defaultAllow !== undefined
     ? options.defaultAllow
-    : !isProdEnv();
+    : insecureDevMode() && !isProdAlias();
 
   if (allowlist.size === 0 && !defaultAllow) {
     options.logger?.warn?.(

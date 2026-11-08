@@ -19,6 +19,8 @@
 // `detail` is capped at ACTIVITY_DETAIL_MAX_BYTES of JSON; bigger events are
 // refused rather than truncated (a cut JSON value is not a smaller value).
 
+import { skipAuthEnabled } from '../../middleware/skip-auth-guard';
+
 export const ACTIVITY_BROADCAST_CHANNEL = 'activity:broadcast';
 export const ACTIVITY_VIEWER_PREFIX = 'activity:viewer:';
 export const ACTIVITY_DETAIL_MAX_BYTES = 4096;
@@ -34,7 +36,7 @@ export function activityFeedChannel(
 ): string | null {
     const orgId = typeof userContext?.orgId === 'string' && userContext.orgId.trim() ? userContext.orgId.trim() : null;
     if (orgId) return `org:${orgId}:activity`;
-    if (env.SKIP_AUTH === 'true') return ACTIVITY_BROADCAST_CHANNEL;
+    if (skipAuthEnabled(env as NodeJS.ProcessEnv)) return ACTIVITY_BROADCAST_CHANNEL;
     const userId = typeof userContext?.userId === 'string' && userContext.userId ? userContext.userId : null;
     return userId ? activityViewerChannel(userId) : null;
 }

@@ -5,6 +5,7 @@ import { pipelineChannelDenial } from '../pipeline-bridge/pipeline-scope';
 import { scopedPipelineChannelDenial } from '../pipeline-bridge/run-access';
 import { documentPresenceChannelDenial } from '../realtime-fanout/doc-presence-access';
 import { workNodePresenceChannelDenial } from '../realtime-fanout/work-node-presence-access';
+import { skipAuthEnabled, insecureDevMode } from './skip-auth-guard';
 
 /**
  * Custom error class for authorization failures
@@ -170,7 +171,7 @@ function checkChannelPermissionUnbound(
     // Cognito — everything stays exactly as permissive as it was.
     const channelOrg = deriveChannelOrg(channelId);
     const userOrg = userContext.orgId ?? null;
-    const realAuth = process.env.SKIP_AUTH !== 'true';
+    const realAuth = !skipAuthEnabled();
 
     // ENFORCING BY DEFAULT (package 17). F23 shipped this in shadow mode and
     // nothing ever set WSG_ORG_GATE_ENFORCE, so the skeleton key stayed open.
@@ -180,7 +181,7 @@ function checkChannelPermissionUnbound(
     // AuthzOrglessTokenDenied rate means exactly that — fix it in Cognito,
     // because turning this rule off restores the bypass it exists to close.
     if (realAuth && channelOrg !== null && userOrg === null) {
-        const enforcing = process.env.WSG_ORG_GATE_ENFORCE !== 'false';
+        const enforcing = !(process.env.WSG_ORG_GATE_ENFORCE === 'false' && insecureDevMode());
         if (metricsCollector) {
             // The measurement, recorded either way — this is the number that
             // answers "does the issuer emit an org claim?".

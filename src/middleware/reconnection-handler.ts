@@ -8,6 +8,7 @@ import { preauthorizePipelineChannel } from '../pipeline-bridge/run-access';
 import { preauthorizeDocumentPresenceChannel } from '../realtime-fanout/doc-presence-access';
 import { preauthorizeWorkNodePresenceChannel } from '../realtime-fanout/work-node-presence-access';
 import { ErrorCodes } from '../utils/error-codes';
+import { insecureDevMode } from './skip-auth-guard';
 
 interface ReconnectionResult {
     clientId: string;
@@ -52,7 +53,7 @@ export function parseResumeFrame(frame: unknown): string | null {
  * clients built before the first-frame protocol. Remove in the next release.
  */
 export function queryResumeAllowed(env: Record<string, string | undefined> = process.env): boolean {
-    return env.WSG_ACCEPT_QUERY_SESSION_TOKEN === 'true';
+    return env.WSG_ACCEPT_QUERY_SESSION_TOKEN === 'true' && insecureDevMode(env as NodeJS.ProcessEnv);
 }
 
 interface ResolveOptions {

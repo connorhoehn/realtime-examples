@@ -8,6 +8,7 @@ import { JWKS_CACHE_MAX_AGE_MS, JWKS_REQUESTS_PER_MINUTE } from '../config/const
 import { readOrgClaim } from '../utils/org-claim';
 import { assertSkipAuthAllowed } from './skip-auth-guard';
 import * as http from 'http';
+import { skipAuthEnabled } from './skip-auth-guard';
 
 /**
  * Custom error class for authentication failures
@@ -84,7 +85,7 @@ class AuthMiddleware {
         // Required whenever tokens are verified — the SKIP_AUTH dev path and a
         // document-grant-only gateway (no pool) verify none.
         this.audience = (process.env.COGNITO_CLIENT_ID ?? '').split(',').map((c) => c.trim()).filter(Boolean);
-        if (process.env.SKIP_AUTH !== 'true' && region && userPoolId && this.audience.length === 0) {
+        if (!skipAuthEnabled() && region && userPoolId && this.audience.length === 0) {
             throw new Error('Missing required environment variable: COGNITO_CLIENT_ID must be set to verify Cognito tokens');
         }
 
@@ -144,7 +145,7 @@ class AuthMiddleware {
         // every cross-user routing path (call invites, presence-targeted DMs,
         // etc.) because the gateway's userContext.userId never matched the
         // cognitoSub the FE uses for presence broadcasts + lobby naming.
-        if (process.env.SKIP_AUTH === 'true') {
+        if (skipAuthEnabled()) {
             let userId: string | null = null;
             let email: string | null = null;
             let displayName: string | null = null;

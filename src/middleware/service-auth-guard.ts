@@ -40,6 +40,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'http';
 import { requireServiceAuthRawHttp } from '@connorhoehn/service-runtime';
+import { serviceAuthDevOpen } from './skip-auth-guard';
 
 type RawHandler = (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;
 
@@ -72,7 +73,7 @@ export function _resetServiceAuthGuardWarning(): void {
  * can reason about posture without constructing a handler.
  */
 export function isServiceAuthDevOpen(env: NodeJS.ProcessEnv = process.env): boolean {
-    return (env.SERVICE_AUTH_DEV_OPEN || '').trim().toLowerCase() === 'true';
+    return serviceAuthDevOpen(env);
 }
 
 function write503(res: ServerResponse): void {
@@ -136,6 +137,13 @@ export function guardServiceAuthRawHttp(
     // confirmed the explicit opt-in above, so the lib's open pass-through is now
     // a deliberate posture rather than a silent default.
     return requireServiceAuthRawHttp(handler, {
+        // service-runtime 0.7.0: the MAC is bound to an audience; legacy
+        // body-only envelopes stay accepted for one release (flag goes in 0.8.0).
+        audience: 'realtime-gateway',
+        legacyBodyOnly: true,
+        // The explicit dev-open posture (INSECURE_DEV_MODE + SERVICE_AUTH_DEV_OPEN)
+        // is the lib's `disabled`; it only matters when there is no secret.
+        ...(!secret ? { disabled: true } : {}),
         ...(secret ? { secret } : {}),
         ...(opts.allowedServices ? { allowedServices: opts.allowedServices } : {}),
         ...(logger ? { logger } : {}),

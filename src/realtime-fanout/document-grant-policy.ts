@@ -1,5 +1,6 @@
 import { createDocumentGrantVerifierFromEnv, documentGrantAllows, type CRDTDocumentAction, type DocumentGrantClaims, type DocumentGrantOperation } from '@connorhoehn/realtime-modules/server';
 import { enforceChannelPermission } from './authz-interceptor';
+import { insecureDevMode } from '../middleware/skip-auth-guard';
 
 let verifier: ReturnType<typeof createDocumentGrantVerifierFromEnv> | undefined;
 export function documentGrantVerifier() {
@@ -13,7 +14,7 @@ export async function authorizeDocumentOperation(clientId: string, channel: stri
   const context = service.messageRouter.getClientData(clientId)?.userContext;
   if (!context?.documentGrantToken) {
     // Existing example identities remain a development fixture only on document paths.
-    if (process.env.NODE_ENV === 'production') return false;
+    if (!insecureDevMode()) return false;
     return enforceChannelPermission(service, clientId, channel);
   }
   return authorizeDocumentTokenOperation(context.documentGrantToken, channel, actions[action]);
@@ -45,7 +46,7 @@ export async function authorizeDocumentTokenOperation(token: string, channel: st
 /** Filter every socket delivery, including global and peer fanout, before a scoped grant sees it. */
 export function installDocumentGrantDeliveryGuard(ws: any, context: { documentGrantToken?: string }): void {
   if (!context.documentGrantToken) {
-    if (process.env.NODE_ENV === 'production') {
+    if (!insecureDevMode()) {
       const send = ws.send.bind(ws);
       ws.send = (data: any, ...args: any[]) => {
         let message: any;

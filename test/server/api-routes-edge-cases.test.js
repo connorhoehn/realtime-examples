@@ -137,14 +137,14 @@ describe('GET routes — auth-failure shapes', () => {
     ];
 
     test.each(ROUTES)('$kind — missing X-Service-Auth header → 401 AUTH_FAILED, handler not called', async ({ kind, url, channel, svcKey, svcMethod }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(makeReq({ url }), res, { kind, channel }, deps);
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
         const body = JSON.parse(res.calls.body);
-        expect(body.code).toBe('AUTH_FAILED');
+        expect(body.error).toBe('SERVICE_AUTH_INVALID');
         // Handler must NOT have been invoked.
         if (svcMethod) {
             expect(deps[svcKey][svcMethod]).not.toHaveBeenCalled();
@@ -154,9 +154,9 @@ describe('GET routes — auth-failure shapes', () => {
     });
 
     test.each(ROUTES)('$kind — valid signature from non-allow-listed serviceId → 401', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         // serviceId not in default ['orchestrator', 'oncall-cli'].
-        const envelope = signEnvelope('', { secret: 'shhh', serviceId: 'random-other-svc' });
+        const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'random-other-svc' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -167,11 +167,11 @@ describe('GET routes — auth-failure shapes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test.each(ROUTES)('$kind — expired envelope (ts older than ttl) → 401', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         // Forge an envelope with a unix-ts way in the past. v1.<svc>.<ts>.<mac>
         // signEnvelope doesn't expose a `nowMs` override, so we synthesise one
         // directly by signing then patching the ts field. Easier path: sign,
@@ -189,13 +189,13 @@ describe('GET routes — auth-failure shapes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test.each(ROUTES)('$kind — envelope with valid serviceId but bad MAC → 401', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         // Real envelope signed with a DIFFERENT secret. MAC mismatch.
-        const envelope = signEnvelope('', { secret: 'other-secret', serviceId: 'orchestrator' });
+        const envelope = signEnvelope('', { secret: 'other-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -206,11 +206,11 @@ describe('GET routes — auth-failure shapes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test.each(ROUTES)('$kind — envelope completely garbled → 401', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -221,13 +221,13 @@ describe('GET routes — auth-failure shapes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test.each(ROUTES)('$kind — custom SERVICE_AUTH_ALLOWED_SERVICES respected (orchestrator removed → 401)', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         process.env.SERVICE_AUTH_ALLOWED_SERVICES = 'platform-api,pipeline-worker';
-        const envelope = signEnvelope('', { secret: 'shhh', serviceId: 'orchestrator' });
+        const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -238,12 +238,12 @@ describe('GET routes — auth-failure shapes', () => {
         );
         await drainReq();
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test.each(ROUTES)('$kind — valid envelope from orchestrator → 200', async ({ kind, url, channel }) => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
-        const envelope = signEnvelope('', { secret: 'shhh', serviceId: 'orchestrator' });
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
+        const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(

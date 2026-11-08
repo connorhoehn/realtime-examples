@@ -608,7 +608,7 @@ describe('dispatchApiRoute — service-auth gating', () => {
     });
 
     test('secret set, no X-Service-Auth header → 401', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const deps = makeDeps();
         const res = createStubResponse();
@@ -619,12 +619,12 @@ describe('dispatchApiRoute — service-auth gating', () => {
             deps,
         );
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
         expect(deps.presenceService.getChannelPresence).not.toHaveBeenCalled();
     });
 
     test('secret set, bogus X-Service-Auth header → 401', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         const deps = makeDeps();
         const res = createStubResponse();
@@ -635,17 +635,17 @@ describe('dispatchApiRoute — service-auth gating', () => {
             deps,
         );
         expect(res.calls.writeHead.status).toBe(401);
-        expect(JSON.parse(res.calls.body).code).toBe('AUTH_FAILED');
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
     });
 
     test('secret set, valid envelope → handler runs (POST publish round-trip)', async () => {
-        process.env.SERVICE_AUTH_SECRET = 'shhh-secret';
+        process.env.SERVICE_AUTH_SECRET = 'shhh-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
         // Sign a real envelope so verifyEnvelope accepts it.
         // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
         const { signEnvelope } = require('@connorhoehn/service-runtime');
         const body = JSON.stringify({ payload: { greet: 'hi' } });
-        const envelope = signEnvelope(body, { secret: 'shhh-secret', serviceId: 'orchestrator' });
+        const envelope = signEnvelope(body, { secret: 'shhh-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
 
         const deps = makeDeps({
             messageRouter: {

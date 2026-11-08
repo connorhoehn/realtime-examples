@@ -20,6 +20,8 @@
 // appended to X-Forwarded-For (N entries from the right); anything to its left
 // is client-supplied and ignored. Unset or 0: the header is ignored.
 
+import { insecureDevMode } from './skip-auth-guard';
+
 export type OriginPolicy =
     | { kind: 'any' }
     | { kind: 'list'; origins: Set<string>; devLocalhost: boolean };
@@ -28,11 +30,11 @@ const DEV_LOCALHOST = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/
 
 export function resolveOriginPolicy(env: Record<string, string | undefined> = process.env): OriginPolicy {
     const entries = (env.ALLOWED_ORIGINS ?? '').split(',').map((o) => o.trim()).filter(Boolean);
-    if (entries.includes('*')) return { kind: 'any' };
+    if (entries.includes('*') && insecureDevMode(env as NodeJS.ProcessEnv)) return { kind: 'any' };
     return {
         kind: 'list',
         origins: new Set(entries.map((o) => o.replace(/\/+$/, '').toLowerCase())),
-        devLocalhost: entries.length === 0 && env.INSECURE_DEV_MODE === 'true',
+        devLocalhost: entries.length === 0 && insecureDevMode(env as NodeJS.ProcessEnv),
     };
 }
 

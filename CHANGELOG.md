@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.7 — 2026-11-07
+
+### Changed
+- **One flag opens every dev shortcut.** `INSECURE_DEV_MODE=true` (with `NODE_ENV` not `production`) is the only thing that may open a security default. `skip-auth-guard.ts` exports `insecureDevMode()` (from service-runtime 0.7.3), `skipAuthEnabled()` and `serviceAuthDevOpen()`; every raw `SKIP_AUTH` and `SERVICE_AUTH_DEV_OPEN` read in `src/` goes through them. `SKIP_AUTH`, `SERVICE_AUTH_DEV_OPEN`, `WSG_ORG_GATE_ENFORCE=false`, `WSG_ACCEPT_QUERY_SESSION_TOKEN=true` and `ALLOWED_ORIGINS=*` set without the flag refuse to boot (the message names the variable and the flag); with it they work as before. `SKIP_AUTH` keeps its loopback-bind rule.
+- **NODE_ENV-only defaults are closed.** An unset `NODE_ENV` now counts as production for: the empty `ALLOWED_ORIGINS` localhost fallback and `*` (`edge-policy.ts`), the approval default-allow (`approval-authz.ts`), the document-grant requirement on document paths (`document-grant-policy.ts`, `server.ts` upload scoping), `CALL_POLICY_URL` unset (calls are denied unless in dev mode), and `redisRequired` in the readiness probe. The gateway logs one loud line at start-up when the flag is on and `/health` readiness details report `insecureDevMode`.
+- **service-runtime 0.4.0 -> 0.7.3** (root and `src/`, lock files regenerated). 0.7.0 changed the internal-route gate: the gateway now passes `audience: 'realtime-gateway'` and `legacyBodyOnly: true`, maps the dev-open posture onto `disabled`, and 401s are the generic `SERVICE_AUTH_INVALID`. Secrets must be at least 32 bytes; a replayed header on a mutating route is refused. Callers must move to `signServiceRequest` before the legacy flag goes in 0.8.0.
+- **`ENV NODE_ENV=production` in the Dockerfile**, and `values-eks-discovery.yaml` / `values-eks-shape2.yaml` set `NODE_ENV: production`. Local compose files, `npm run dev*`, and the Tilt/local Helm overlays already carry `INSECURE_DEV_MODE=true`.
+
+### Tests
+- The unit suite runs with `INSECURE_DEV_MODE=true` (`test/jest.setup.js`); new `test/one-flag-dev-convention.test.ts` and extensions to the service-auth, approval, org-boundary and document-grant suites cover each shortcut being ignored without it. Test secrets lengthened to 32 bytes; assertions on the old 401 `code`/`reason` and on shutdown-hook exit codes follow the 0.7.x behaviour.
+
 ## 0.2.6 — 2026-11-07
 
 ### Changed

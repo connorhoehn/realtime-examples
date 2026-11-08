@@ -14,6 +14,7 @@
 // again. A platform failure refuses.
 
 import type { PlatformRunAccess, RunMetaKv } from '../pipeline-bridge/run-access';
+import { skipAuthEnabled } from '../middleware/skip-auth-guard';
 
 type Ctx = {
   userId?: unknown;
@@ -51,7 +52,7 @@ export class DocumentPresenceAccess {
 
   /** A document grant names its one document; a verified admin sees all. */
   private _shortcut(ctx: Ctx, documentId: string): boolean | null {
-    if (ctx?.isAdmin === true && process.env.SKIP_AUTH !== 'true') return true;
+    if (ctx?.isAdmin === true && !skipAuthEnabled()) return true;
     if (str(ctx?.documentGrantToken)) {
       return Array.isArray(ctx?.channels) && (ctx!.channels as unknown[]).includes(`${DOC_PRESENCE_PREFIX}${documentId}`);
     }

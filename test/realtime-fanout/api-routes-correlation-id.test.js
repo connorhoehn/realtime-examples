@@ -176,7 +176,7 @@ describe('X-Correlation-ID propagation via dispatchApiRoute', () => {
     test('X-Correlation-ID is set before auth runs (present even on 401)', async () => {
         const suppliedId = 'pre-auth-id';
         // Set a secret so the missing auth header triggers 401.
-        process.env.SERVICE_AUTH_SECRET = 'test-secret';
+        process.env.SERVICE_AUTH_SECRET = 'test-secret-padded-to-32-byte-minimum-0123';
         try {
             const req = makeReq({
                 url: '/api/presence/room-1',

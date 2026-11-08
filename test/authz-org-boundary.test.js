@@ -272,3 +272,21 @@ describe('tenant derivation for every channel family', () => {
         expect(checkChannelPermission(acmeAdmin, 'room:secret')).toBe(true);
     });
 });
+
+describe('F23 — WSG_ORG_GATE_ENFORCE=false needs INSECURE_DEV_MODE', () => {
+    const saved = { s: process.env.SKIP_AUTH, e: process.env.WSG_ORG_GATE_ENFORCE, f: process.env.INSECURE_DEV_MODE };
+    afterEach(() => {
+        for (const [k, v] of [['SKIP_AUTH', saved.s], ['WSG_ORG_GATE_ENFORCE', saved.e], ['INSECURE_DEV_MODE', saved.f]]) {
+            if (v === undefined) delete process.env[k]; else process.env[k] = v;
+        }
+    });
+    test('without the flag the shadow-mode switch is ignored: still DENIED', () => {
+        delete process.env.SKIP_AUTH; delete process.env.INSECURE_DEV_MODE;
+        process.env.WSG_ORG_GATE_ENFORCE = 'false';
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng')).toThrow(AuthzError);
+    });
+    test('SKIP_AUTH without the flag does not switch real auth off', () => {
+        process.env.SKIP_AUTH = 'true'; delete process.env.INSECURE_DEV_MODE; delete process.env.WSG_ORG_GATE_ENFORCE;
+        expect(() => checkChannelPermission(orgless, 'org:beta:team:eng')).toThrow(AuthzError);
+    });
+});

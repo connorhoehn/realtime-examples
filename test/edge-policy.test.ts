@@ -42,7 +42,7 @@ describe('origin allowlist', () => {
     });
 
     it('an explicit `*` allows any origin but never with credentials', () => {
-        const star = resolveOriginPolicy({ ALLOWED_ORIGINS: '*' });
+        const star = resolveOriginPolicy({ ALLOWED_ORIGINS: '*', INSECURE_DEV_MODE: 'true' });
         const h = corsHeadersFor('https://anything.example', star, 'GET', 'Authorization');
         expect(h['Access-Control-Allow-Origin']).toBe('*');
         expect(h['Access-Control-Allow-Credentials']).toBeUndefined();

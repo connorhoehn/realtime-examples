@@ -81,8 +81,8 @@ describe('createShutdownManager — gateway shutdown contract', () => {
 
         // LIFO: c → b(throws) → a
         expect(ran).toEqual(['c', 'a']);
-        // Clean exit despite the throw
-        expect(getDoneCode()).toBe(0);
+        // Later hooks drained, but service-runtime 0.7.x reports the failure as code 1
+        expect(getDoneCode()).toBe(1);
     });
 
     test('async hook that rejects does not prevent later hooks from running', async () => {
@@ -128,7 +128,7 @@ describe('createShutdownManager — gateway shutdown contract', () => {
 
         // c ran, b timed out, a ran
         expect(ran).toEqual(['c', 'a']);
-        expect(getDoneCode()).toBe(0);
+        expect(getDoneCode()).toBe(1);
     }, 1000);
 
     test('overall budget exceeded → onDone(1)', async () => {

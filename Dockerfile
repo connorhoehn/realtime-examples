@@ -301,6 +301,9 @@ RUN chown -R websocket:nodejs /app
 # every PUT /api/uploads/:id answered 500 EACCES and no attachment could send.
 RUN mkdir -p /var/lib/document-uploads /var/lib/gateway-uploads \
     && chown websocket:nodejs /var/lib/document-uploads /var/lib/gateway-uploads
+# An unset NODE_ENV counts as production for every security decision; the
+# local compose files and the Tilt/dev overlays override it explicitly.
+ENV NODE_ENV=production
 USER websocket
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \

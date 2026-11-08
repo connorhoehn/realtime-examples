@@ -40,12 +40,26 @@ beforeEach(() => { _resetServiceAuthGuardWarning(); });
 
 describe('isServiceAuthDevOpen', () => {
     test('true only for the literal "true" (case-insensitive, trimmed)', () => {
-        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: 'true' })).toBe(true);
-        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: 'TRUE' })).toBe(true);
-        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: '  true ' })).toBe(true);
-        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: '1' })).toBe(false);
-        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: 'yes' })).toBe(false);
-        expect(isServiceAuthDevOpen({})).toBe(false);
+        const dev = { INSECURE_DEV_MODE: 'true' };
+        expect(isServiceAuthDevOpen({ ...dev, SERVICE_AUTH_DEV_OPEN: 'true' })).toBe(true);
+        expect(isServiceAuthDevOpen({ ...dev, SERVICE_AUTH_DEV_OPEN: 'TRUE' })).toBe(true);
+        expect(isServiceAuthDevOpen({ ...dev, SERVICE_AUTH_DEV_OPEN: '  true ' })).toBe(true);
+        expect(isServiceAuthDevOpen({ ...dev, SERVICE_AUTH_DEV_OPEN: '1' })).toBe(false);
+        expect(isServiceAuthDevOpen({ ...dev, SERVICE_AUTH_DEV_OPEN: 'yes' })).toBe(false);
+        expect(isServiceAuthDevOpen({ ...dev })).toBe(false);
+    });
+
+    test('ignored without INSECURE_DEV_MODE, and in production', () => {
+        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: 'true' })).toBe(false);
+        expect(isServiceAuthDevOpen({ SERVICE_AUTH_DEV_OPEN: 'true', INSECURE_DEV_MODE: 'true', NODE_ENV: 'production' })).toBe(false);
+    });
+
+    test('guard fails closed (503) for SERVICE_AUTH_DEV_OPEN without the flag', () => {
+        const handler = jest.fn();
+        const res = makeRes();
+        guardServiceAuthRawHttp(handler, { logger: silentLogger(), env: { SERVICE_AUTH_DEV_OPEN: 'true' } })(makeReq(), res);
+        expect(handler).not.toHaveBeenCalled();
+        expect(res.statusCode).toBe(503);
     });
 });
 
@@ -69,7 +83,7 @@ describe('guardServiceAuthRawHttp fail-closed posture', () => {
         const logger = silentLogger();
         const guarded = guardServiceAuthRawHttp(handler, {
             logger,
-            env: { SERVICE_AUTH_DEV_OPEN: 'true' },
+            env: { SERVICE_AUTH_DEV_OPEN: 'true', INSECURE_DEV_MODE: 'true' },
         });
 
         const res = makeRes();
@@ -86,7 +100,7 @@ describe('guardServiceAuthRawHttp fail-closed posture', () => {
     test('the open-posture warning is logged once, not per request', () => {
         const handler = jest.fn((_req, res) => { res.writeHead(200); res.end(); });
         const logger = silentLogger();
-        const env = { SERVICE_AUTH_DEV_OPEN: 'true' };
+        const env = { SERVICE_AUTH_DEV_OPEN: 'true', INSECURE_DEV_MODE: 'true' };
 
         guardServiceAuthRawHttp(handler, { logger, env })(makeReq(), makeRes());
         guardServiceAuthRawHttp(handler, { logger, env })(makeReq(), makeRes());
@@ -103,7 +117,7 @@ describe('guardServiceAuthRawHttp fail-closed posture', () => {
         const guarded = guardServiceAuthRawHttp(handler, {
             logger,
             allowedServices: ['orchestrator'],
-            env: { SERVICE_AUTH_SECRET: 'super-secret' },
+            env: { SERVICE_AUTH_SECRET: 'super-secret-padded-to-32-byte-minimum-0123' },
         });
 
         const res = makeRes();

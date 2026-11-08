@@ -136,7 +136,8 @@ import { guardChannelActions, guardCrdtChannelBinding, guardSocialService, webho
 import { RedisActivityHistoryStore } from './realtime-fanout/activity/adapters/RedisActivityHistoryStore';
 import { createOnceClaimer } from './realtime-fanout/activity/pipeline-activity';
 import { buildActivityService } from './realtime-fanout/activity/build-activity-service';
-import { assertSkipAuthAllowed, resolveBindHost } from './middleware/skip-auth-guard';
+import { announceInsecureDevMode } from '@connorhoehn/service-runtime';
+import { assertSkipAuthAllowed, resolveBindHost, skipAuthEnabled, insecureDevMode } from './middleware/skip-auth-guard';
 import { scheduleTokenExpiryClose, tokenExpiryGraceMs } from './core/token-expiry';
 import { placeholderEnvDenial } from './config/placeholder-env';
 import { resolveOriginPolicy, corsHeadersForRequest, rejectDisallowedOriginUpgrade, clientIpOf, type OriginPolicy } from './middleware/edge-policy';
@@ -601,6 +602,7 @@ class DistributedWebSocketServer {
         // (built in the constructor) already threw on a refused config; this
         // re-check keeps the rule next to the other startup gates.
         assertSkipAuthAllowed(process.env);
+        announceInsecureDevMode(process.env, (line: string) => this.logger.warn(line));
 
         this.nodeManager = new NodeManager(this.redisPublisher, this.logger);
         await this.nodeManager.registerNode();
@@ -1625,7 +1627,7 @@ class DistributedWebSocketServer {
         // 'dev-user' anyway, so callerId-spoofing isn't a real risk. Skip
         // the authorize check so the dev loop with one tab acting as
         // multiple identities (via ?as=hank) keeps working.
-        const callAuthEnforced = process.env.SKIP_AUTH !== 'true';
+        const callAuthEnforced = !skipAuthEnabled();
         const callMessageRouterRef = this.messageRouter;
         // Where each call's card is (this node, then Redis, then the thread) —
         // see src/call/call-card.ts. Redis is optional; without it the index
@@ -1813,7 +1815,7 @@ class DistributedWebSocketServer {
                 // mode) so Tilt keeps working without the endpoint.
                 canCall: async (callerId: string, targetUserIds: string[]) => {
                     const policyUrl = process.env.CALL_POLICY_URL;
-                    if (!policyUrl) return true; // dev: allow
+                    if (!policyUrl) return insecureDevMode(); // unset: allowed only in explicit dev mode
                     if (targetUserIds.length === 0) {
                         // Broadcast — for now require an explicit env flag
                         // before allowing ambient broadcast in prod.
@@ -3797,13 +3799,14 @@ class DistributedWebSocketServer {
                         check: async () => {
                             const nm = this.nodeManager;
                             const httpReady = nm ? Boolean(nm._httpReady) : false;
-                            const redisRequired = process.env.NODE_ENV === 'production'
+                            const redisRequired = !insecureDevMode()
                                 || String(process.env.REDIS_REQUIRED || '').toLowerCase() === 'true';
                             const details: Record<string, any> = {
                                 httpReady,
                                 clusterManagerWired: nm ? nm._clusterManager !== null : false,
                                 expectedClusterSize: nm ? nm._expectedClusterSize : null,
                                 redisRequired,
+                                insecureDevMode: insecureDevMode(),
                                 redisConnected: this.redisConnected === true,
                             };
 
@@ -4383,7 +4386,7 @@ class DistributedWebSocketServer {
         // the second comma-separated value, matching the WS upgrade path.
         // This means SKIP_AUTH dev bypass + JWKS verification both
         // automatically apply — no duplicate auth code on this route.
-        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+        if (!bearer && !skipAuthEnabled()) {
             res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
             return;
@@ -4498,7 +4501,7 @@ class DistributedWebSocketServer {
         const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
         const bearer = bearerMatch ? bearerMatch[1] : null;
 
-        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+        if (!bearer && !skipAuthEnabled()) {
             res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
             return;
@@ -4579,7 +4582,7 @@ class DistributedWebSocketServer {
         const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
         const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
         const bearer = bearerMatch ? bearerMatch[1] : null;
-        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+        if (!bearer && !skipAuthEnabled()) {
             res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
             return null;
@@ -5000,7 +5003,7 @@ class DistributedWebSocketServer {
         const authHeader = (req.headers && (req.headers['authorization'] || req.headers['Authorization'])) as string | undefined;
         const bearerMatch = typeof authHeader === 'string' ? authHeader.match(/^Bearer\s+(.+)$/i) : null;
         const bearer = bearerMatch ? bearerMatch[1] : null;
-        if (!bearer && process.env.SKIP_AUTH !== 'true') {
+        if (!bearer && !skipAuthEnabled()) {
             res.writeHead(401, { 'Content-Type': 'application/json', ...corsHeaders });
             res.end(JSON.stringify({ error: { code: 'AUTH_TOKEN_MISSING', message: 'Bearer token required' } }));
             return;
@@ -5049,7 +5052,7 @@ class DistributedWebSocketServer {
             return;
         }
 
-        const scopedDeps = { ...deps, ...(documentGrantToken || process.env.NODE_ENV === 'production' ? {
+        const scopedDeps = { ...deps, ...(documentGrantToken || !insecureDevMode() ? {
             authorizeUpload: async (row: { channel: string }, operation: 'read' | 'edit') => {
                 if (!documentGrantToken) return row.channel.startsWith('doc:') ? false : undefined;
                 return authorizeDocumentTokenOperation(documentGrantToken, row.channel, operation);

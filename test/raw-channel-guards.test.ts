@@ -90,8 +90,12 @@ describe('channel actions that skipped the library authz hook — NFR #176', () 
 describe('gateway pipeline webhook secret — NFR #176', () => {
   it('verifies with a secret, is open only in explicit dev mode, and refuses otherwise', () => {
     expect(webhookSecretMode({ PIPELINE_WEBHOOK_SECRET: 's' })).toBe('verify');
-    expect(webhookSecretMode({ SERVICE_AUTH_DEV_OPEN: 'true' })).toBe('dev-open');
-    expect(webhookSecretMode({ SKIP_AUTH: 'true' })).toBe('dev-open');
+    const dev = { INSECURE_DEV_MODE: 'true' };
+    expect(webhookSecretMode({ ...dev, SERVICE_AUTH_DEV_OPEN: 'true' })).toBe('dev-open');
+    expect(webhookSecretMode({ ...dev, SKIP_AUTH: 'true' })).toBe('dev-open');
+    // the shortcuts alone (no INSECURE_DEV_MODE) open nothing
+    expect(webhookSecretMode({ SERVICE_AUTH_DEV_OPEN: 'true' })).toBe('refuse');
+    expect(webhookSecretMode({ SKIP_AUTH: 'true' })).toBe('refuse');
     expect(webhookSecretMode({})).toBe('refuse');
     expect(webhookSecretMode({ PIPELINE_WEBHOOK_SECRET: '', SKIP_AUTH: 'false' })).toBe('refuse');
   });
@@ -114,7 +118,11 @@ describe('room.join / room.leave identity — NFR #176', () => {
     await room.handleAction('alice', 'join', { slug: 's' });
     expect(f.inner.mock.calls.map((c: any[]) => c[2].userId)).toEqual(['alice', 'alice', undefined]);
     const dev = fake(users);
-    await guardRoomIdentity(dev.service, { SKIP_AUTH: 'true' }).handleAction('alice', 'join', { slug: 's', userId: 'hank' });
+    await guardRoomIdentity(dev.service, { SKIP_AUTH: 'true', INSECURE_DEV_MODE: 'true' }).handleAction('alice', 'join', { slug: 's', userId: 'hank' });
     expect((dev.inner.mock.calls[0] as any[])[2].userId).toBe('hank');
+    // SKIP_AUTH without the flag is ignored: the socket identity wins
+    const flagless = fake(users);
+    await guardRoomIdentity(flagless.service, { SKIP_AUTH: 'true' }).handleAction('alice', 'join', { slug: 's', userId: 'hank' });
+    expect((flagless.inner.mock.calls[0] as any[])[2].userId).toBe('alice');
   });
 });
