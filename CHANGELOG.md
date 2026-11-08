@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.10 — 2026-11-08
+
+### Changed
+- event-catalog pin moves from 0.8.4 to 0.10.7 (a045aca3), whose client signs audience-bound service auth; root and `src/` lockfiles follow. No code change.
+
 ## 0.2.9 — 2026-11-07
 
 ### Changed
