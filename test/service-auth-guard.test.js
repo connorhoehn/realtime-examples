@@ -144,3 +144,61 @@ describe('guardServiceAuthRawHttp fail-closed posture', () => {
         expect(handler).not.toHaveBeenCalled();
     });
 });
+
+// Since gateway 0.2.8 the guard verifies only service-runtime 0.7's
+// request-bound envelope (audience 'realtime-gateway', method, exact
+// path-and-query, body). The pre-0.7 body-only envelope is refused on every
+// guarded route.
+describe('guardServiceAuthRawHttp — request-bound envelopes only', () => {
+    const { signEnvelope, signServiceRequest, SERVICE_AUTH_HEADER } = require('@connorhoehn/service-runtime');
+    const SECRET = 'guard-secret-padded-to-32-byte-minimum-0123';
+
+    // Runs one request through the guard and resolves when it has answered.
+    function run({ method, url, body = '', header, allowedServices = ['orchestrator', 'orgiq-middleware', 'platform-api'] }) {
+        return new Promise((resolve) => {
+            const res = makeRes();
+            const originalEnd = res.end;
+            res.end = (chunk) => { originalEnd(chunk); resolve({ res, handled }); };
+            let handled = false;
+            const handler = (_req, hRes) => { handled = true; hRes.writeHead(200); hRes.end('{}'); };
+            const req = { method, url, headers: header ? { [SERVICE_AUTH_HEADER.toLowerCase()]: header } : {}, on: () => {} };
+            guardServiceAuthRawHttp(handler, {
+                logger: silentLogger(),
+                allowedServices,
+                env: { SERVICE_AUTH_SECRET: SECRET },
+                readBody: async () => body,
+            })(req, res);
+        });
+    }
+
+    test.each([
+        ['POST', '/api/notify', JSON.stringify({ userId: 'u1', type: 'mention' }), 'platform-api'],
+        ['GET', '/internal/postmortem', '', 'orgiq-middleware'],
+        ['POST', '/api/channels/room-1/messages', JSON.stringify({ payload: { hi: 1 } }), 'orchestrator'],
+    ])('%s %s — request-bound envelope accepted', async (method, url, body, serviceId) => {
+        const header = signServiceRequest({ method, target: url, body }, { secret: SECRET, serviceId, audience: 'realtime-gateway' });
+        const { res, handled } = await run({ method, url, body, header });
+        expect(res.statusCode).toBe(200);
+        expect(handled).toBe(true);
+    });
+
+    test.each([
+        ['POST', '/api/notify', JSON.stringify({ userId: 'u1', type: 'mention' }), 'platform-api'],
+        ['GET', '/internal/postmortem', '', 'orgiq-middleware'],
+        ['POST', '/api/channels/room-1/messages', JSON.stringify({ payload: { hi: 1 } }), 'orchestrator'],
+    ])('%s %s — body-only envelope refused (401)', async (method, url, body, serviceId) => {
+        const header = signEnvelope(body, { secret: SECRET, serviceId });
+        const { res, handled } = await run({ method, url, body, header });
+        expect(res.statusCode).toBe(401);
+        expect(res.json()).toEqual({ error: 'SERVICE_AUTH_INVALID' });
+        expect(handled).toBe(false);
+    });
+
+    test('an envelope signed for another audience is refused', async () => {
+        const url = '/internal/postmortem';
+        const header = signServiceRequest({ method: 'GET', target: url, body: '' }, { secret: SECRET, serviceId: 'orgiq-middleware', audience: 'message-queue' });
+        const { res, handled } = await run({ method: 'GET', url, header });
+        expect(res.statusCode).toBe(401);
+        expect(handled).toBe(false);
+    });
+});

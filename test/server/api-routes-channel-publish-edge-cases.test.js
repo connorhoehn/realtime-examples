@@ -115,22 +115,35 @@ function makeDeps(overrides = {}) {
 
 // Hand-roll a v1 service-auth envelope for a specific timestamp so we
 // can fabricate stale / future-skewed signatures without time-travelling
-// `Date.now`. Mirrors the wire format documented in
-// node_modules/@connorhoehn/service-runtime/dist/service-auth.js:
+// `Date.now`. Mirrors service-runtime 0.7's request-bound envelope
+// (`signServiceRequest`): the MAC input is
 //
-//   v1.<serviceId>.<unixTsSec>.<base64url(HMAC-SHA256(secret, "<serviceId>.<unixTsSec>.<payload>"))>
+//   "<serviceId>.<unixTsSec>.<canonical JSON of the request>"
 //
-// The receiver canonicalises the payload itself — for a string body the
-// canonical form IS the raw string, so we sign the same raw JSON body the
-// client will POST.
-function signAtTimestamp({ payload, secret, serviceId, tsSec }) {
+// where the request is `{ audience, body, method, protocol, target }` with
+// sorted keys — the same object the gateway's guard rebuilds from the
+// incoming request (audience 'realtime-gateway', protocol 'service-http-v1').
+// Since gateway 0.2.8 a body-only envelope is refused, so every caller signs
+// the method and the exact path-and-query as well as the body.
+function signAtTimestamp({ payload, secret, serviceId, tsSec, method = 'POST', target = '/api/channels/room-1/messages' }) {
+    const canonical = JSON.stringify({
+        audience: 'realtime-gateway', body: payload, method, protocol: 'service-http-v1', target,
+    });
     const h = crypto.createHmac('sha256', secret);
-    h.update(`${serviceId}.${tsSec}.${payload}`);
+    h.update(`${serviceId}.${tsSec}.${canonical}`);
     const mac = h.digest()
         .toString('base64')
         .replace(/\+/g, '-')
         .replace(/\//g, '_')
         .replace(/=+$/, '');
+    return `v1.${serviceId}.${tsSec}.${mac}`;
+}
+
+// The pre-0.7 body-only envelope, kept only to prove the gateway refuses it.
+function signBodyOnlyAtTimestamp({ payload, secret, serviceId, tsSec }) {
+    const h = crypto.createHmac('sha256', secret);
+    h.update(`${serviceId}.${tsSec}.${payload}`);
+    const mac = h.digest().toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     return `v1.${serviceId}.${tsSec}.${mac}`;
 }
 
@@ -334,6 +347,57 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
         // else flows through verifyEnvelope and returns a non-ok verdict.
         expect(res.calls.writeHead.status).toBe(401);
         expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
+        expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
+    });
+
+    test('body-only envelope (pre-0.7 signEnvelope(body)) → 401, handler not invoked', async () => {
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
+        delete process.env.NODE_ENV;
+        const body = JSON.stringify({ payload: { hi: 1 } });
+        const tsSec = Math.floor(Date.now() / 1000);
+        const envelope = signBodyOnlyAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec });
+
+        const deps = makeDeps();
+        const res = createStubResponse();
+        await dispatchApiRoute(
+            makeReq({
+                method: 'POST',
+                url: '/api/channels/room-1/messages',
+                headers: { 'x-service-auth': envelope, 'content-type': 'application/json' },
+                body,
+            }),
+            res,
+            { kind: 'channel-publish', channel: 'room-1' },
+            deps,
+        );
+        await drainReq();
+        expect(res.calls.writeHead.status).toBe(401);
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
+        expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
+    });
+
+    test('request-bound envelope signed for another path → 401', async () => {
+        process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
+        delete process.env.NODE_ENV;
+        const body = JSON.stringify({ payload: { hi: 1 } });
+        const tsSec = Math.floor(Date.now() / 1000);
+        const envelope = signAtTimestamp({ payload: body, secret: 'unit-test-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', tsSec, target: '/api/channels/room-2/messages' });
+
+        const deps = makeDeps();
+        const res = createStubResponse();
+        await dispatchApiRoute(
+            makeReq({
+                method: 'POST',
+                url: '/api/channels/room-1/messages',
+                headers: { 'x-service-auth': envelope, 'content-type': 'application/json' },
+                body,
+            }),
+            res,
+            { kind: 'channel-publish', channel: 'room-1' },
+            deps,
+        );
+        await drainReq();
+        expect(res.calls.writeHead.status).toBe(401);
         expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 

@@ -73,7 +73,7 @@ const VIEWER = flag('viewer', 'dev-frank');
 // Must match SERVICE_AUTH_SECRET (or WORK_GRAPH_SERVICE_AUTH_SECRET) on both
 // platform-api and the middleware — see Tiltfile's `agentcore-middleware`
 // resource and `platformApi.env.WORK_GRAPH_COMPUTE_SOURCE_URL` block.
-const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret';
+const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret-0123456789';
 
 /** Same local-day anchoring as seed-active-now-scenario.mjs's `R.box` /
  * `R.project`, so the two scripts agree on resource ids without either

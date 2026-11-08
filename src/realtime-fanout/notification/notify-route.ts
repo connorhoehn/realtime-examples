@@ -9,9 +9,12 @@
 // This is the FIRST real producer so the service isn't dead code: it lets
 // platform-api / operators push notifications without an in-process import.
 // Service-to-service auth (X-Service-Auth HMAC envelope) is applied by the
-// caller in server.ts via `requireServiceAuthRawHttp`, exactly like the
+// caller in server.ts via `guardServiceAuthRawHttp`, exactly like the
 // /internal/postmortem route — this handler assumes the request is already
-// authenticated and focuses on body validation + dispatch.
+// authenticated and focuses on body validation + dispatch. Callers sign a
+// request-bound envelope (service-runtime 0.7 `createServiceRequestHeaders`,
+// audience 'realtime-gateway', bound to POST /api/notify and the exact body);
+// a body-only envelope is refused since gateway 0.2.8.
 //
 // FOLLOW-UP (noted, not built this wave): wire concrete producers — chat
 // @-mention detection, approval-requested/-resolved transitions, file-scan

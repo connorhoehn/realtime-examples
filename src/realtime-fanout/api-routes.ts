@@ -1228,7 +1228,9 @@ async function _dispatchApiRouteInner(
         }
     }
 
-    // All remaining routes require the fail-closed service-auth guard.
+    // All remaining routes require the fail-closed service-auth guard, which
+    // verifies a request-bound envelope (audience 'realtime-gateway', method,
+    // exact path-and-query, body); body-only envelopes are refused since 0.2.8.
     // It writes its own 401 (bad/missing signature) /
     // 503 (no secret + no dev-open opt-in) on reject. For POST we hand it the
     // already-buffered body via readBody; for GET it reads '' from a

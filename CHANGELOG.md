@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.8 — 2026-11-07
+
+### Changed
+- **Body-only envelopes refused; callers sign request-bound.** The service-auth guard (`src/middleware/service-auth-guard.ts`) now passes `legacyBodyOnly: false` to service-runtime's `requireServiceAuthRawHttp`, so `/internal/postmortem`, `POST /api/notify` and every HMAC route under `/api/*` (channel publish, presence, chat/activity history, activity DLQ, capability and feature-flag reads) accept only the 0.7 request-bound envelope: `createServiceRequestHeaders` / `signServiceRequest` with audience `realtime-gateway`, bound to the method, the exact path-and-query and the body. A `signEnvelope(body, …)` header now answers 401 `SERVICE_AUTH_INVALID`. The dev-open posture still maps to `disabled`. No caller in platform-api, aws-agentcore or this repo signs into these routes today; the default allow-lists (`orchestrator`, `orgiq-middleware`, `platform-api`) are unchanged.
+- **The local service-auth secret is 40 bytes.** `local-dev-service-auth-secret` (29 bytes) was below service-runtime 0.7's 32-byte minimum, so the guard threw on every guarded route under Tilt/Helm. The literal is now `local-dev-service-auth-secret-0123456789` in `k8s/helm/realtime-examples/values.yaml` (gateway and platform-api), the Tiltfile's middleware launch, and the three seed scripts' defaults.
+
+### Tests
+- The api-routes suites sign with `signServiceRequest` (or a hand-rolled request-bound MAC for stale/future timestamps) and each gains a body-only refusal case; `test/service-auth-guard.test.js` round-trips request-bound envelopes for `POST /api/notify`, `GET /internal/postmortem` and channel publish, and refuses body-only and wrong-audience ones.
+
 ## 0.2.7 — 2026-11-07
 
 ### Changed

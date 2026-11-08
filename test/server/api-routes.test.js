@@ -641,11 +641,14 @@ describe('dispatchApiRoute — service-auth gating', () => {
     test('secret set, valid envelope → handler runs (POST publish round-trip)', async () => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
-        // Sign a real envelope so verifyEnvelope accepts it.
+        // Sign a real request-bound envelope (service-runtime 0.7) so the guard accepts it.
         // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
-        const { signEnvelope } = require('@connorhoehn/service-runtime');
+        const { signServiceRequest } = require('@connorhoehn/service-runtime');
         const body = JSON.stringify({ payload: { greet: 'hi' } });
-        const envelope = signEnvelope(body, { secret: 'shhh-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
+        const envelope = signServiceRequest(
+            { method: 'POST', target: '/api/channels/room-1/messages', body },
+            { secret: 'shhh-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator', audience: 'realtime-gateway' },
+        );
 
         const deps = makeDeps({
             messageRouter: {
@@ -669,6 +672,32 @@ describe('dispatchApiRoute — service-auth gating', () => {
         expect(res.calls.writeHead.status).toBe(200);
         expect(JSON.parse(res.calls.body)).toEqual({ delivered: 2 });
         expect(deps.messageRouter.sendToChannel).toHaveBeenCalledWith('room-1', { greet: 'hi' });
+    });
+
+    test('secret set, body-only envelope (pre-0.7 signEnvelope(body)) → 401, handler not invoked', async () => {
+        process.env.SERVICE_AUTH_SECRET = 'shhh-secret-padded-to-32-byte-minimum-0123';
+        delete process.env.NODE_ENV;
+        // eslint-disable-next-line @typescript-eslint/no-var-requires, global-require
+        const { signEnvelope } = require('@connorhoehn/service-runtime');
+        const body = JSON.stringify({ payload: { greet: 'hi' } });
+        const envelope = signEnvelope(body, { secret: 'shhh-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
+        const deps = makeDeps();
+        const res = createStubResponse();
+        await dispatchApiRoute(
+            makeReq({
+                method: 'POST',
+                url: '/api/channels/room-1/messages',
+                headers: { 'x-service-auth': envelope, 'content-type': 'application/json' },
+                body,
+            }),
+            res,
+            { kind: 'channel-publish', channel: 'room-1' },
+            deps,
+        );
+        await drainReq();
+        expect(res.calls.writeHead.status).toBe(401);
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
+        expect(deps.messageRouter.sendToChannel).not.toHaveBeenCalled();
     });
 
     test('malformed route kind → 400 with BAD_REQUEST code', async () => {

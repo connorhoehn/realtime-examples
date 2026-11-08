@@ -687,7 +687,7 @@ k8s_yaml(helm(
         # below. No separate shared secret needed: platform-api signs with
         # SERVICE_AUTH_SECRET (falls back from WORK_GRAPH_SERVICE_AUTH_SECRET,
         # unset here), which is already the same
-        # "local-dev-service-auth-secret" the middleware is started with.
+        # "local-dev-service-auth-secret-0123456789" the middleware is started with.
         'platformApi.env.WORK_GRAPH_COMPUTE_SOURCE_URL=http://host.docker.internal:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
         # Where platform-api reaches the middleware's /internal/devbox router:
         # the agent-core microVM session a `runtime: 'devbox'` agent step runs
@@ -1037,7 +1037,7 @@ local_resource(
 # locally), plus WORK_GRAPH_ORGANIZATION_ID (must match the seed scripts'
 # `--org` / `WORK_GRAPH_ORG`, default 'dev-org') and SERVICE_AUTH_SECRET so
 # the signed envelope platform-api sends verifies. No new shared secret: this
-# is the same "local-dev-service-auth-secret" literal already in
+# is the same "local-dev-service-auth-secret-0123456789" literal already in
 # k8s/helm/realtime-examples/values.yaml, which platform-api falls back to
 # when WORK_GRAPH_SERVICE_AUTH_SECRET is unset (which it is, here).
 #
@@ -1066,7 +1066,7 @@ local_resource(
         'NODE_ENV=development',
         'AUTH_DEMO_MODE=true',
         'WORK_GRAPH_ORGANIZATION_ID=dev-org',
-        'SERVICE_AUTH_SECRET=local-dev-service-auth-secret',
+        'SERVICE_AUTH_SECRET=local-dev-service-auth-secret-0123456789',
         'npx tsx src/index.ts',
     ]),
     deps=[os.getenv('HOME', '/root') + '/Projects/aws-agentcore/middleware/src'],

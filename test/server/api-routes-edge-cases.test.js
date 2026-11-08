@@ -38,7 +38,14 @@ const {
     _internal,
 } = require('../../src/realtime-fanout/api-routes');
 
-const { signEnvelope } = require('@connorhoehn/service-runtime');
+const { signEnvelope, signServiceRequest } = require('@connorhoehn/service-runtime');
+
+// The request-bound envelope (service-runtime 0.7) a GET caller sends: the
+// MAC covers the audience, the method and the exact path-and-query; the body
+// is empty. Body-only envelopes are refused since gateway 0.2.8.
+function signGet(url, { secret, serviceId }) {
+    return signServiceRequest({ method: 'GET', target: url, body: '' }, { secret, serviceId, audience: 'realtime-gateway' });
+}
 
 // ─── Test helpers (kept in-sync with api-routes.test.js) ──────────────
 
@@ -156,7 +163,7 @@ describe('GET routes — auth-failure shapes', () => {
     test.each(ROUTES)('$kind — valid signature from non-allow-listed serviceId → 401', async ({ kind, url, channel }) => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         // serviceId not in default ['orchestrator', 'orgiq-middleware'].
-        const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'random-other-svc' });
+        const envelope = signGet(url, { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'random-other-svc' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -195,7 +202,7 @@ describe('GET routes — auth-failure shapes', () => {
     test.each(ROUTES)('$kind — envelope with valid serviceId but bad MAC → 401', async ({ kind, url, channel }) => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         // Real envelope signed with a DIFFERENT secret. MAC mismatch.
-        const envelope = signEnvelope('', { secret: 'other-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
+        const envelope = signGet(url, { secret: 'other-secret-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(
@@ -227,6 +234,22 @@ describe('GET routes — auth-failure shapes', () => {
     test.each(ROUTES)('$kind — custom SERVICE_AUTH_ALLOWED_SERVICES respected (orchestrator removed → 401)', async ({ kind, url, channel }) => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         process.env.SERVICE_AUTH_ALLOWED_SERVICES = 'platform-api,pipeline-worker';
+        const envelope = signGet(url, { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
+        const deps = makeDeps();
+        const res = createStubResponse();
+        await dispatchApiRoute(
+            makeReq({ url, headers: { 'x-service-auth': envelope } }),
+            res,
+            { kind, channel },
+            deps,
+        );
+        await drainReq();
+        expect(res.calls.writeHead.status).toBe(401);
+        expect(JSON.parse(res.calls.body).error).toBe('SERVICE_AUTH_INVALID');
+    });
+
+    test.each(ROUTES)('$kind — body-only envelope (pre-0.7 signEnvelope) → 401', async ({ kind, url, channel }) => {
+        process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
         const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
@@ -243,7 +266,7 @@ describe('GET routes — auth-failure shapes', () => {
 
     test.each(ROUTES)('$kind — valid envelope from orchestrator → 200', async ({ kind, url, channel }) => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
-        const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
+        const envelope = signGet(url, { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'orchestrator' });
         const deps = makeDeps();
         const res = createStubResponse();
         await dispatchApiRoute(

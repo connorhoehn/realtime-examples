@@ -69,7 +69,7 @@ if (!['generating', 'failed'].includes(VARIANT)) throw new Error('--variant must
 const OWNER = flag('owner', 'dev-connor');
 const ORG = process.env.WORK_GRAPH_ORG || 'dev-org';
 const PREFIX = process.env.DDB_TABLE_PREFIX || '';
-const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret';
+const SERVICE_SECRET = process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret-0123456789';
 /**
  * `--decks` makes the "Sprint review" presentation real after the scenario
  * lands: it calls `seed-active-now-decks.mjs`'s `seedDecks()`, which asks the

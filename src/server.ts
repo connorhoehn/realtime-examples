@@ -2729,7 +2729,9 @@ class DistributedWebSocketServer {
                 res.end(promMetrics.renderPrometheusText());
             } else if (req.url === '/internal/postmortem' && req.method === 'GET') {
                 // Gate behind the fail-closed service-auth guard (X-Service-Auth
-                // HMAC envelope). When SERVICE_AUTH_SECRET is unset the guard
+                // request-bound HMAC envelope: audience 'realtime-gateway', the
+                // method, the exact path-and-query and the body; body-only
+                // envelopes are refused). When SERVICE_AUTH_SECRET is unset the guard
                 // FAILS CLOSED (503) unless SERVICE_AUTH_DEV_OPEN=true is set —
                 // a missing secret no longer silently exposes the postmortem
                 // dump. Wrapper is re-built per request because secret/
@@ -2750,7 +2752,8 @@ class DistributedWebSocketServer {
             } else if (isNotifyRoute(req.method, urlPathOnly)) {
                 // POST /api/notify — authed producer surface for the
                 // notification service. Service-to-service auth (X-Service-Auth
-                // HMAC envelope) via the fail-closed guard: no secret + no
+                // request-bound HMAC envelope, audience 'realtime-gateway') via
+                // the fail-closed guard: no secret + no
                 // SERVICE_AUTH_DEV_OPEN=true → 503, so a missing secret can't
                 // silently open the push-notification surface (a phishing
                 // vector — the body's action/payload are bounded in

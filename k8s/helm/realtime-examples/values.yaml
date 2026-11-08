@@ -99,7 +99,7 @@ gateway:
     # local-dev value below is intentionally a non-secret literal — both
     # pods must share the same string for header verification to succeed.
     # Override per-environment via values-production.yaml / a Secret.
-    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret"
+    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret-0123456789"
     SERVICE_AUTH_SERVICE_ID: "realtime-examples"
   extraVolumes: []
   extraVolumeMounts:
@@ -168,7 +168,7 @@ platformApi:
     # platform-api both verify inbound requests against this value; the
     # persistent-hangout room-service also uses it on its internal
     # endpoint. Local-dev literal only — override via Secret in prod.
-    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret"
+    SERVICE_AUTH_SECRET: "local-dev-service-auth-secret-0123456789"
     SERVICE_AUTH_SERVICE_ID: "platform-api"
     # NOTE: EVENT_CATALOG_URL intentionally unset. Gateway + platform-api
     # use the library-only event-catalog adoption pattern (in-process

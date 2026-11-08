@@ -120,7 +120,7 @@ try {
       const res = await fetch(`${API}/internal/work-graph/ingest`, {
         method: 'POST', headers: { 'Content-Type': 'application/json',
           [SERVICE_AUTH_HEADER]: signEnvelope(event, {
-            secret: process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret', serviceId: 'websocket-gateway',
+            secret: process.env.SERVICE_AUTH_SECRET || 'local-dev-service-auth-secret-0123456789', serviceId: 'websocket-gateway',
           }) }, body: JSON.stringify(event),
       });
       if (!res.ok) throw new Error(`Graph seed: ${res.status} ${await res.text()}`);

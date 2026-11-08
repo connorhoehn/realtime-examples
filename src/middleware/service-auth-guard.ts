@@ -137,10 +137,12 @@ export function guardServiceAuthRawHttp(
     // confirmed the explicit opt-in above, so the lib's open pass-through is now
     // a deliberate posture rather than a silent default.
     return requireServiceAuthRawHttp(handler, {
-        // service-runtime 0.7.0: the MAC is bound to an audience; legacy
-        // body-only envelopes stay accepted for one release (flag goes in 0.8.0).
+        // service-runtime 0.7.x: the MAC covers the audience, the method, the
+        // exact path-and-query and the body (`createServiceRequestHeaders` /
+        // `signServiceRequest` with audience 'realtime-gateway'). Body-only
+        // envelopes are refused since gateway 0.2.8: `legacyBodyOnly` is off.
         audience: 'realtime-gateway',
-        legacyBodyOnly: true,
+        legacyBodyOnly: false,
         // The explicit dev-open posture (INSECURE_DEV_MODE + SERVICE_AUTH_DEV_OPEN)
         // is the lib's `disabled`; it only matters when there is no secret.
         ...(!secret ? { disabled: true } : {}),
