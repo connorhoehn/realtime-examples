@@ -50,3 +50,11 @@ gateway:
       valueFrom:
         fieldRef:
           fieldPath: status.podIP
+
+# Local/colima only, same explicit dev mode as the gateway above.
+platformApi:
+  env:
+    # Local dev mode, opted into explicitly (chart defaults are production).
+    NODE_ENV: development
+    SKIP_AUTH: "true"
+    INSECURE_DEV_MODE: "true"

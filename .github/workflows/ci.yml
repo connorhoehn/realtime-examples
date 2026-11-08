@@ -1,10 +1,72 @@
 name: CI
-# Auto-triggers disabled — set DC_REPO_TOKEN repo secret first, then re-enable
-# by replacing this `on:` block with `on: [push, pull_request]`.
-# Manual run still possible via the Actions tab → "Run workflow".
-on: workflow_dispatch
+# The backend-tests job runs on push to main and on pull requests. The lint,
+# typecheck and docker jobs stay manual (Actions tab, "Run workflow").
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
+  backend-tests:
+    runs-on: ubuntu-latest
+    # 4164 tests, about 15 minutes on a runner.
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The checkout credential is scoped to this repo and would override the
+          # dependency token in the rewritten github: URLs (npm ci "Repository not found").
+          persist-credentials: false
+      # The github: dependencies are private repositories. The workflow token
+      # only reads this repository, so a personal access token with read access
+      # to them is required, stored as the GH_PACKAGES_TOKEN secret.
+      - name: "Check the dependency token"
+        env:
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          if [ -z "$GH_PACKAGES_TOKEN" ]; then
+            echo "::error::GH_PACKAGES_TOKEN secret is not set. npm ci cannot fetch the private github: dependencies without it. Create a PAT with read access to the connorhoehn dependency repositories and add it as a repository secret named GH_PACKAGES_TOKEN."
+            exit 1
+          fi
+          # Which account and scopes the token carries, and whether it can see
+          # the dependency repositories. Prints statuses only, never the token.
+          echo "token account: $(curl -s -H "Authorization: token $GH_PACKAGES_TOKEN" https://api.github.com/user | sed -n 's/.*"login": *"\([^"]*\)".*/\1/p')"
+          echo "token scopes: $(curl -s -I -H "Authorization: token $GH_PACKAGES_TOKEN" https://api.github.com/user | grep -i '^x-oauth-scopes' | tr -d '\r')"
+          for repo in connorhoehn/distributed-core connorhoehn/service-runtime connorhoehn/message-queue; do
+            echo "$repo: HTTP $(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_PACKAGES_TOKEN" https://api.github.com/repos/$repo)"
+          done
+      - name: "Let npm fetch github: dependencies"
+        env:
+          GH_PACKAGES_TOKEN: ${{ secrets.GH_PACKAGES_TOKEN }}
+        run: |
+          git config --global url."https://x-access-token:${GH_PACKAGES_TOKEN}@github.com/".insteadOf "ssh://git@github.com/"
+          git config --global --add url."https://x-access-token:${GH_PACKAGES_TOKEN}@github.com/".insteadOf "git@github.com:"
+          git config --global --add url."https://x-access-token:${GH_PACKAGES_TOKEN}@github.com/".insteadOf "https://github.com/"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npx tsc -p tsconfig.server.json --noEmit
+      - name: Test
+        run: npm test
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: '3.14.x'
+      - name: Helm chart render test
+        run: bash k8s/helm/render-test.sh
+
   lint-and-typecheck:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -56,6 +118,7 @@ jobs:
       - run: npm run check:types-sync
 
   docker-build:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

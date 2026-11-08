@@ -132,11 +132,11 @@ platformApi:
       cpu: 250m
       memory: 512Mi
   env:
-    # platform-api refuses SKIP_AUTH without INSECURE_DEV_MODE=true and
-    # NODE_ENV=development (security review package 17).
-    NODE_ENV: development
-    SKIP_AUTH: "true"
-    INSECURE_DEV_MODE: "true"
+    # Production defaults. platform-api refuses SKIP_AUTH without
+    # INSECURE_DEV_MODE=true and NODE_ENV=development; dev mode is opted into
+    # only by values-tilt-dev.yaml and values-multinode.yaml.
+    NODE_ENV: production
+    SKIP_AUTH: "false"
     PORT: "3001"
     AWS_REGION: us-east-1
     AWS_PROFILE: bedrock
