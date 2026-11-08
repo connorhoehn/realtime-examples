@@ -155,7 +155,7 @@ describe('GET routes — auth-failure shapes', () => {
 
     test.each(ROUTES)('$kind — valid signature from non-allow-listed serviceId → 401', async ({ kind, url, channel }) => {
         process.env.SERVICE_AUTH_SECRET = 'shhh-padded-to-32-byte-minimum-0123';
-        // serviceId not in default ['orchestrator', 'oncall-cli'].
+        // serviceId not in default ['orchestrator', 'orgiq-middleware'].
         const envelope = signEnvelope('', { secret: 'shhh-padded-to-32-byte-minimum-0123', serviceId: 'random-other-svc' });
         const deps = makeDeps();
         const res = createStubResponse();

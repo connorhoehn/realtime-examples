@@ -173,7 +173,7 @@ describe('POST /api/channels/:id/messages — auth failure modes', () => {
     test('valid envelope but serviceId not in allow-list → 401 unknown-service', async () => {
         process.env.SERVICE_AUTH_SECRET = 'unit-test-secret-padded-to-32-byte-minimum-0123';
         delete process.env.NODE_ENV;
-        // Default allow-list is ['orchestrator', 'oncall-cli'] — sign as
+        // Default allow-list is ['orchestrator', 'orgiq-middleware'] — sign as
         // 'rogue' to trip the unknown-service guard.
         const body = JSON.stringify({ payload: { hi: 1 } });
         const tsSec = Math.floor(Date.now() / 1000);

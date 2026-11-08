@@ -2738,7 +2738,7 @@ class DistributedWebSocketServer {
                 const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
                 const allowedServices = allowedRaw
                     ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
-                    : ['orchestrator', 'oncall-cli', 'orgiq-middleware'];
+                    : ['orchestrator', 'orgiq-middleware'];
                 const guarded = guardServiceAuthRawHttp(
                     (gReq, gRes) => handlePostmortem(gReq, gRes, { logger: this.logger }),
                     {
@@ -2760,7 +2760,7 @@ class DistributedWebSocketServer {
                 const allowedRaw = process.env.SERVICE_AUTH_ALLOWED_SERVICES?.trim();
                 const allowedServices = allowedRaw
                     ? allowedRaw.split(',').map((s) => s.trim()).filter(Boolean)
-                    : ['orchestrator', 'oncall-cli', 'orgiq-middleware', 'platform-api'];
+                    : ['orchestrator', 'orgiq-middleware', 'platform-api'];
                 const notificationService = this.services && this.services.get
                     ? this.services.get('notification')
                     : null;
