@@ -7,8 +7,8 @@ jobs:
   lint-and-typecheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: '20' }
       # `distributed-core` is a private sibling repo pinned via git URL.
       # npm normalizes the lockfile's `resolved` field to git+ssh which CI
@@ -58,7 +58,7 @@ jobs:
   docker-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Verify the token can read distributed-core BEFORE the long platform-api
       # docker build, so we fail in 1s with a clear message instead of 60s
       # into a Dockerfile layer.
