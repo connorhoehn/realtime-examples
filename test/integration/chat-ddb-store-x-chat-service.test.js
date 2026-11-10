@@ -68,6 +68,7 @@ class MockRouter {
         this.channelSends = [];
         this.subscribed = [];
     }
+    checkChannel() { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId, message) { this.sent.push({ clientId, message }); }
     async sendToChannel(channel, message) { this.channelSends.push({ channel, message }); }
     async subscribeToChannel(clientId, channel) { this.subscribed.push({ clientId, channel }); }
@@ -145,6 +146,8 @@ function makeWiredService(opts = {}) {
         messageRouter: router,
         logger,
         chatStore: store,
+        // 0.147: a chat send needs an authenticated principal; the sender is taken from it.
+        identityResolver: (clientId) => ({ userId: clientId }),
     });
     return { svc, store, ddbClient, router, logger, tableName };
 }
@@ -261,7 +264,8 @@ describe('chat-messages store × ChatService — metadata roundtrip', () => {
         const { svc, ddbClient } = makeWiredService();
         svc.clientChannels.addSubscription('client-A', 'room-md');
 
-        const md = { displayName: 'Alice', priority: 'high', tags: ['hi'] };
+        // 0.147: a frame's displayName is dropped (the sender is the principal), so it is not part of the round trip.
+        const md = { priority: 'high', tags: ['hi'] };
         await svc.handleSendMessage('client-A', {
             channel: 'room-md',
             message: 'with metadata',

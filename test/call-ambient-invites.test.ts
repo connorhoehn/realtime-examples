@@ -35,7 +35,7 @@ describe('ambient (untargeted) invites', () => {
         while (services.length) await services.pop().dispose();
     });
     function make(router: any, lobbies: string[] | undefined = DEFAULT_AMBIENT_INVITE_LOBBIES) {
-        const svc = new CallService({ messageRouter: router, logger: quiet, ambientInviteLobbies: lobbies });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: router, logger: quiet, ambientInviteLobbies: lobbies });
         services.push(svc);
         return svc;
     }

@@ -34,6 +34,7 @@ class MockMessageRouter {
     // Other connections carry their own authenticated identity (client-B -> user-B);
     // the frame's metadata.userId is never the source of truth.
     getClientData(clientId) { return { userContext: { userId: clientId === 'reader-client' ? 'reader' : String(clientId).replace(/^client-/, 'user-'), isAdmin: true, channels: [] }, channels: ['presence:general', 'presence:room-42', 'presence:x'] }; }
+    checkChannel() { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId, message) {
         this.sentMessages.push({ clientId, message });
     }

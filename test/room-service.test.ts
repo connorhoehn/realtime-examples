@@ -54,7 +54,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('subscribe-index sends an initial occupancy-delta snapshot', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 20 },
@@ -81,7 +81,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('member-joined fans out to per-room subscribers', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 20 },
@@ -116,7 +116,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('occupancy-delta debounces multiple joins into one frame per index subscriber', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 50 },
@@ -156,7 +156,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('member-left fires after handleMemberLeft and counts decrement on the next debounce', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 30 },
@@ -193,7 +193,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('unknown action emits an error frame and does not crash', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
         }));
@@ -206,7 +206,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('subscribe without slug emits an error', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
         }));
@@ -219,7 +219,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('handleDisconnect emits member-left for every room the client was in', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 20 },
@@ -242,7 +242,7 @@ describe('RoomService — W3 occupancy smoke', () => {
 
     test('repeated handleMemberJoined for the same (slug, clientId) does not duplicate member-joined', async () => {
         const router = makeRouter();
-        const svc = track(new RoomService({
+        const svc = track(new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             config: { occupancyDebounceMs: 30 },

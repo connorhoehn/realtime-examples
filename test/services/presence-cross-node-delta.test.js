@@ -38,6 +38,7 @@ class MockRouter {
     // NFR #153: the reader is an admin on these rosters; `get {targetClientId}`
     // answers only through a channel the caller is subscribed to.
     getClientData() { return { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:general', 'presence:room-1'] }; }
+    checkChannel() { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId, message) {
         this.sent.push({ clientId, message });
     }

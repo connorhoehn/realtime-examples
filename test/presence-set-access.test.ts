@@ -19,6 +19,7 @@ const users: Record<string, any> = {
 class MockRouter {
     sent: Array<{ clientId: string; message: any }> = [];
     getClientData(clientId: string) { return { userContext: users[clientId] }; }
+    checkChannel(): boolean { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId: string, message: any) { this.sent.push({ clientId, message }); }
     async sendToChannel() { /* noop */ }
     async subscribeToChannel() { /* noop */ }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.11 — 2026-11-09
+
+### Changed
+- **realtime-modules 0.147.0** (replaces 0.146.3 in the root, `src/` and `frontend/` pins, the two vendored tarballs and their READMEs). 0.147 makes every authorization hook required at construction.
+- **`NotificationService` gets real hooks.** New `src/realtime-fanout/notification/access.ts`: `authorize(clientId, action)` admits only the three inbox actions for a connection with an authenticated user; `admit(userId, record)` is asked fresh for every record and withholds one that names a channel owned by another organisation (or, with real auth in force, one owned by any organisation for an org-less user), using the same `deriveChannelOrg` rule as `checkChannelPermission`. A recipient with no connection on this replica cannot be judged for an org-owned record, so it is withheld from that delivery and stays stored.
+- Every other service the gateway builds already passed its hook or a router that enforces: the router's `checkChannel` (and `hasChannelAuthorize`) cover rooms, presence, uploads and documents; `CallService` has `config.authorize`; cursor and reactions have `authorizeChannel`; documents have `authz`; chat takes the sender from `identityResolver`.
+
+### Tests
+- Fake routers and harnesses that are not about authorization now pass `checkChannel`, `identityResolver`, or `insecureAllowAll: true` (tests only, never `src/`). The router-check test now asserts `RoomService` throws over a router without `checkChannel`. New `test/realtime-fanout/notification/access.test.ts` covers both hooks and a `NotificationService` built with them.
+
 ## 0.2.10 — 2026-11-08
 
 ### Changed

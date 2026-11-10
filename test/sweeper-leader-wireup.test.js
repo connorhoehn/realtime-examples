@@ -99,7 +99,7 @@ describe('wire-up: CallService.onSweepSkipped → metrics.recordCleanupSkipped(c
             // sweeperIsLeader closure returns false (non-leader),
             // onSweepSkipped routes through the same try/catch wrapper
             // used in server.ts.
-            service = new CallService({
+            service = new CallService({ insecureAllowAll: true,
                 messageRouter,
                 logger: makeNoopLogger(),
                 sweeperIsLeader: () => false,
@@ -138,7 +138,7 @@ describe('wire-up: CallService.onSweepSkipped → metrics.recordCleanupSkipped(c
                 localClients: new Map(),
             };
 
-            service = new CallService({
+            service = new CallService({ insecureAllowAll: true,
                 messageRouter,
                 logger: makeNoopLogger(),
                 sweeperIsLeader: () => true,

@@ -3,9 +3,9 @@
 `src/package.json` (the gateway image) and the root `package.json` install
 this archive with `file:` pins.
 
-- `connorhoehn-realtime-modules-0.146.3.tgz` — `@connorhoehn/realtime-modules`
-  0.146.3, `npm pack` of realtime-modules `6caf17e` (main). SHA-256
-  `0ca3de42562a78eb3b57135ebb89e557c4837a22be91f888e4af539d60f8252c`.
+- `connorhoehn-realtime-modules-0.147.0.tgz` — `@connorhoehn/realtime-modules`
+  0.147.0, `npm pack` of realtime-modules `8a9f51c` (tag v0.147.0). SHA-256
+  `2380873479d9dd9d37ac4881785f1cafa9c084ce1b9bccfaa54c3bf19f16d611`.
   `frontend/vendor` holds a byte-identical copy for the frontend.
 
 To upgrade: `npm pack` in realtime-modules, copy the tarball here and to

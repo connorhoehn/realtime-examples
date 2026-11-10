@@ -197,7 +197,7 @@ import {
 // membership-ingress hook called from CallService for `room:*` lobbies
 // (see comment at the wiring site below for the bridge contract).
 import { RoomService, RedisRoomStateStore } from './realtime-fanout/room';
-import { NotificationService, isNotifyRoute, handleNotifyRoute } from './realtime-fanout/notification';
+import { NotificationService, isNotifyRoute, handleNotifyRoute, createNotificationAuthorize, createNotificationAdmit } from './realtime-fanout/notification';
 import { SubscribeService } from './realtime-fanout/subscribe-service';
 import { DocWorkService } from './realtime-fanout/doc-work-service';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -2145,6 +2145,11 @@ class DistributedWebSocketServer {
             messageRouter: this.messageRouter,
             logger: this.logger,
             redisClient: this.redisPublisher,
+            // realtime-modules 0.147: both hooks are required. See
+            // realtime-fanout/notification/access.ts for the principal and
+            // tenant rules (own inbox only; another org's records withheld).
+            authorize: createNotificationAuthorize(this.messageRouter as any),
+            admit: createNotificationAdmit(this.messageRouter as any),
         });
         this.services.set('notification', notificationService);
         this.logger.info('✅ Notification service initialized');

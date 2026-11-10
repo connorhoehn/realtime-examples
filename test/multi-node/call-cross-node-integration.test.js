@@ -206,14 +206,14 @@ describe('call cross-node integration (two-node harness + real RedisCallStateSto
     // fan-out this test exists to verify; grace behavior has its own suite in
     // realtime-modules. Without it the caller-disconnect step just waits out
     // its timeout.
-    serviceA = new CallService({
+    serviceA = new CallService({ insecureAllowAll: true,
       rejoinGraceMs: 0,
       messageRouter: harness.nodeA.messageRouter,
       logger: silentLogger,
       stateStore: storeA,
       crossNodePubSub: pubsubA,
     });
-    serviceB = new CallService({
+    serviceB = new CallService({ insecureAllowAll: true,
       rejoinGraceMs: 0,
       messageRouter: harness.nodeB.messageRouter,
       logger: silentLogger,

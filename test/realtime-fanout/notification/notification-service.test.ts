@@ -156,7 +156,7 @@ describe('NotificationService.notifyUser — delivery', () => {
         router.register('tab-b', 'u-alice');
         router.register('tab-other', 'u-bob'); // different user — must NOT receive
 
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
 
         const { record, delivered } = await svc.notifyUser('u-alice', {
             type: 'mention',
@@ -195,7 +195,7 @@ describe('NotificationService.notifyUser — delivery', () => {
     test('generates id + timestamp when the producer omits them', async () => {
         const router = makeFakeRouter();
         router.register('t1', 'u1');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
         const { record } = await svc.notifyUser('u1', { type: 'system', title: 'Hello' });
         expect(typeof record.id).toBe('string');
         expect(record.id.length).toBeGreaterThan(0);
@@ -207,7 +207,7 @@ describe('NotificationService.notifyUser — delivery', () => {
         router.register('live', 'u1');
         router.register('zombie', 'u1');
         router.dead.add('zombie');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
         const { delivered } = await svc.notifyUser('u1', { type: 'system', title: 'Hi' });
         expect(delivered).toBe(1);
         expect(router.framesFor('live')).toHaveLength(1);
@@ -218,7 +218,7 @@ describe('NotificationService.notifyUser — delivery', () => {
         const redis = makeFakeRedis();
         const router = makeFakeRouter();
         router.register('t', 'u-pers');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
         await svc.notifyUser('u-pers', { type: 'system', title: 'one' });
         await svc.notifyUser('u-pers', { type: 'system', title: 'two' });
         expect(redis.zsets['notif:list:u-pers']).toHaveLength(2);
@@ -234,7 +234,7 @@ describe('NotificationService.replayUnreadForUser — replay-on-connect', () => 
         const redis = makeFakeRedis();
         const router = makeFakeRouter();
         router.register('old-tab', 'u-r');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
 
         // Seed three; mark one read. Explicit timestamps: same-millisecond
         // records tie-break lexically by member string (= random uuid) in
@@ -266,7 +266,7 @@ describe('NotificationService.replayUnreadForUser — replay-on-connect', () => 
     test('no-op when the user has no unread notifications', async () => {
         const router = makeFakeRouter();
         router.register('fresh', 'u-empty');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
         await svc.replayUnreadForUser('fresh', 'u-empty');
         expect(router.framesFor('fresh')).toHaveLength(0);
     });
@@ -282,7 +282,7 @@ describe('NotificationService.handleAction — markRead / markAllRead', () => {
         const router = makeFakeRouter();
         router.register('tab-1', 'u-m');
         router.register('tab-2', 'u-m');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
 
         const { record } = await svc.notifyUser('u-m', { type: 'system', title: 'x' });
         // clear the notify:new frames so we only assert on the echo
@@ -304,7 +304,7 @@ describe('NotificationService.handleAction — markRead / markAllRead', () => {
         const redis = makeFakeRedis();
         const router = makeFakeRouter();
         router.register('only-tab', 'u-all');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
 
         const r1 = await svc.notifyUser('u-all', { type: 'system', title: '1' });
         const r2 = await svc.notifyUser('u-all', { type: 'system', title: '2' });
@@ -322,7 +322,7 @@ describe('NotificationService.handleAction — markRead / markAllRead', () => {
 
     test('rejects actions when no userId can be resolved (spoof-safe)', async () => {
         const router = makeFakeRouter(); // 'ghost' not registered → getUserIdForClient returns null
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: makeFakeRedis() as any });
         // Even if the client SUPPLIES a userId, the unregistered client can't act.
         await svc.handleAction('ghost', 'markRead', { id: 'n1', userId: 'u-victim' });
         const frames = router.framesFor('ghost');
@@ -336,7 +336,7 @@ describe('NotificationService.handleAction — markRead / markAllRead', () => {
         const router = makeFakeRouter();
         router.register('attacker-tab', 'u-attacker');
         router.register('victim-tab', 'u-victim');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: redis as any });
         const victimNote = await svc.notifyUser('u-victim', { type: 'system', title: 'secret' });
         router.sent.clear();
 
@@ -405,7 +405,7 @@ describe('RedisNotificationStore — cap + TTL', () => {
     test('service still delivers to live tabs when Redis is absent', async () => {
         const router = makeFakeRouter();
         router.register('t', 'u-nostore');
-        const svc = new NotificationService({ messageRouter: router as any, logger: noopLogger, redisClient: null });
+        const svc = new NotificationService({ authorize: () => true, admit: () => true, messageRouter: router as any, logger: noopLogger, redisClient: null });
         const { delivered } = await svc.notifyUser('u-nostore', { type: 'system', title: 'live-only' });
         expect(delivered).toBe(1);
         expect(router.framesFor('t')[0].type).toBe('notification:new');

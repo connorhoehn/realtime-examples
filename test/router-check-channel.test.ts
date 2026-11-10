@@ -133,7 +133,7 @@ describe('MessageRouter.checkChannel', () => {
     });
 });
 
-describe('library services no longer warn about a router without checkChannel', () => {
+describe('library services accept the gateway router and refuse one without checkChannel', () => {
     const NO_CHECK = /has no checkChannel/;
     const warnings = (logger: { warn: jest.Mock }) => logger.warn.mock.calls.map((c) => String(c[0]));
 
@@ -141,12 +141,11 @@ describe('library services no longer warn about a router without checkChannel', 
         const logger = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
         new RoomService({ messageRouter: makeRouter(), logger } as any);
         expect(warnings(logger).filter((w) => NO_CHECK.test(w))).toEqual([]);
-        // Control: the same construction over a router lacking it does warn.
+        // Control: since realtime-modules 0.147 the same construction over a
+        // router lacking it throws instead of warning.
         const bare = makeRouter();
         bare.checkChannel = undefined;
-        const control = { debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() };
-        new RoomService({ messageRouter: bare, logger: control } as any);
-        expect(warnings(control).some((w) => NO_CHECK.test(w))).toBe(true);
+        expect(() => new RoomService({ messageRouter: bare, logger } as any)).toThrow(/checkChannel/);
     });
 
     test('CRDTService', async () => {

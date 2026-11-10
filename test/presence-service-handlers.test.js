@@ -42,6 +42,7 @@ class MockRouter {
         this._data = this._data || { userContext: { userId: 'reader', isAdmin: true, channels: [] }, channels: ['presence:room-a', 'presence:room-shared'] };
         return this._data;
     }
+    checkChannel() { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId, msg) { this.sent.push({ clientId, message: msg }); }
     async sendToChannel(ch, msg, excludeClientId) { this.channelSent.push({ channel: ch, message: msg }); }
     async subscribeToChannel(clientId, ch) { this.subscribed.push({ clientId, channel: ch }); }

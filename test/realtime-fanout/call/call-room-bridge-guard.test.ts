@@ -55,7 +55,7 @@ describe('CallService → roomBridge participantId guard', () => {
     });
 
     test('participant-state on room:<slug> WITH participantId calls handleMemberJoined', async () => {
-        const svc = new CallService({ messageRouter: makeRouter(), logger: new CapturingLogger() });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: makeRouter(), logger: new CapturingLogger() });
         services.push(svc);
         const { joined, left, bridge } = makeBridge();
         svc.setRoomBridge(bridge);
@@ -76,7 +76,7 @@ describe('CallService → roomBridge participantId guard', () => {
 
     test('participant-state on room:<slug> WITHOUT participantId skips handleMemberJoined + logs warn', async () => {
         const logger = new CapturingLogger();
-        const svc = new CallService({ messageRouter: makeRouter(), logger });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: makeRouter(), logger });
         services.push(svc);
         const { joined, bridge } = makeBridge();
         svc.setRoomBridge(bridge);
@@ -95,7 +95,7 @@ describe('CallService → roomBridge participantId guard', () => {
     });
 
     test('participant-state on non-room lobby (global-hangout) does not call bridge', async () => {
-        const svc = new CallService({ messageRouter: makeRouter(), logger: new CapturingLogger() });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: makeRouter(), logger: new CapturingLogger() });
         services.push(svc);
         const { joined, left, bridge } = makeBridge();
         svc.setRoomBridge(bridge);
@@ -113,7 +113,7 @@ describe('CallService → roomBridge participantId guard', () => {
     });
 
     test('user-status status="left" on room:<slug> calls handleMemberLeft after prior join', async () => {
-        const svc = new CallService({ messageRouter: makeRouter(), logger: new CapturingLogger() });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: makeRouter(), logger: new CapturingLogger() });
         services.push(svc);
         const { joined, left, bridge } = makeBridge();
         svc.setRoomBridge(bridge);
@@ -142,7 +142,7 @@ describe('CallService → roomBridge participantId guard', () => {
     });
 
     test('repeat participant-state for the same (slug|clientId) is deduped — bridge called once', async () => {
-        const svc = new CallService({ messageRouter: makeRouter(), logger: new CapturingLogger() });
+        const svc = new CallService({ insecureAllowAll: true, messageRouter: makeRouter(), logger: new CapturingLogger() });
         services.push(svc);
         const { joined, bridge } = makeBridge();
         svc.setRoomBridge(bridge);

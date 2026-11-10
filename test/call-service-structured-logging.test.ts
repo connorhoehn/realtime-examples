@@ -79,7 +79,7 @@ describe('CallService — structured logging on under-logged paths', () => {
         // the underlying broadcast throws.
         (router as any).broadcastToAll = () => { throw new Error('boom-internal'); };
 
-        const svc = track(new CallService({
+        const svc = track(new CallService({ insecureAllowAll: true,
             messageRouter: router,
             logger,
             // Default authorize allows all; we want to reach handleCallEvent
@@ -114,7 +114,7 @@ describe('CallService — structured logging on under-logged paths', () => {
         const logger = makeLogger();
         const router = makeRouter();
         const pubsub = makePubSub('ok');
-        const svc = track(new CallService({
+        const svc = track(new CallService({ insecureAllowAll: true,
             messageRouter: router,
             logger,
             crossNodePubSub: pubsub,
@@ -152,7 +152,7 @@ describe('CallService — structured logging on under-logged paths', () => {
         const logger = makeLogger();
         const router = makeRouter();
         const pubsub = makePubSub('fail');
-        const svc = track(new CallService({
+        const svc = track(new CallService({ insecureAllowAll: true,
             messageRouter: router,
             logger,
             crossNodePubSub: pubsub,

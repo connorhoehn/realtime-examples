@@ -107,7 +107,7 @@ describe('Call ghost-session eviction', () => {
                 isClientLive: (cid: string) => liveness[cid] ?? null,
             };
 
-            const svc = new CallService({ messageRouter: router, logger: new NoopLogger() });
+            const svc = new CallService({ insecureAllowAll: true, messageRouter: router, logger: new NoopLogger() });
             services.push(svc);
 
             const result = await svc.findClientsForUsers(['dev-hank'], 'client-bob');
@@ -124,7 +124,7 @@ describe('Call ghost-session eviction', () => {
                 isClientLive: () => null, // not local — can't tell sync
             };
 
-            const svc = new CallService({ messageRouter: router, logger: new NoopLogger() });
+            const svc = new CallService({ insecureAllowAll: true, messageRouter: router, logger: new NoopLogger() });
             services.push(svc);
 
             const result = await svc.findClientsForUsers(['dev-hank'], 'client-bob');
@@ -176,7 +176,7 @@ describe('Call ghost-session eviction', () => {
                 error: () => { /* noop */ },
             };
 
-            const svc = new CallService({ messageRouter: router, logger: captureLogger });
+            const svc = new CallService({ insecureAllowAll: true, messageRouter: router, logger: captureLogger });
             services.push(svc);
 
             await svc.handleCallEvent('client-bob', 'invite', {
@@ -224,7 +224,7 @@ describe('Call ghost-session eviction', () => {
                 error: () => { /* noop */ },
             };
 
-            const svc = new CallService({ messageRouter: router, logger: captureLogger });
+            const svc = new CallService({ insecureAllowAll: true, messageRouter: router, logger: captureLogger });
             services.push(svc);
 
             await svc.handleCallEvent('client-bob', 'invite', {

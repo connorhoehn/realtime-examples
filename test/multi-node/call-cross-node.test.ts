@@ -171,7 +171,7 @@ function buildFixture(): TwoNodeFixture {
     routerA = makeNodeRouter(ctxA);
     routerB = makeNodeRouter(ctxB);
 
-    const serviceA = new CallService({
+    const serviceA = new CallService({ insecureAllowAll: true,
         rejoinGraceMs: 0, // terminal fan-out under test; grace has its own rm suite
 
         messageRouter: routerA,
@@ -179,7 +179,7 @@ function buildFixture(): TwoNodeFixture {
         stateStore,
         crossNodePubSub: pubsub,
     });
-    const serviceB = new CallService({
+    const serviceB = new CallService({ insecureAllowAll: true,
         rejoinGraceMs: 0, // terminal fan-out under test; grace has its own rm suite
 
         messageRouter: routerB,

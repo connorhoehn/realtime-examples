@@ -141,7 +141,7 @@ describe('offline invitee → notification', () => {
     it('rings the online target and leaves the offline one an inbox entry with the invite link', async () => {
         const router = makeRouter({ 'u-connor': ['c-connor'], 'u-alice': ['c-alice'] });
         const notifyUser = jest.fn(async () => ({ delivered: 0 }));
-        svc = new CallService({
+        svc = new CallService({ insecureAllowAll: true,
             messageRouter: router as any, logger: quiet as any,
             metaStore: new InMemoryDocumentCallMetaStore(),
             onOfflineInvite: makeOfflineInviteNotifier({ getNotificationService: () => ({ notifyUser }) }),
@@ -179,7 +179,7 @@ describe('dead-node roster prune (sweep leader)', () => {
         const redis = fakeNodeRedisV4();
         // Connor is on this replica; Alice's socket lived on node-b, which died.
         redis.strings.set('websocket:client:c-alice:node', 'node-b');
-        svc = new CallService({
+        svc = new CallService({ insecureAllowAll: true,
             messageRouter: router as any, logger: quiet as any,
             metaStore: new InMemoryDocumentCallMetaStore(),
             isClientAlive: makeIsClientAlive({ redis, nodeId: 'node-a', isLocalClient: (c) => c === 'c-connor' }),

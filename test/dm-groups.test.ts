@@ -225,7 +225,7 @@ describe('CallService on a hashed group DM lobby', () => {
             getClientsByUserId: () => [],
             getClientData: (clientId: string) => ({ userContext: { userId: users[clientId] } }),
         };
-        const svc = new CallService({
+        const svc = new CallService({ insecureAllowAll: true,
             messageRouter: router,
             logger: quiet,
             config: { resolveDmGroupMembers: (l: string) => dir.resolve(l) },

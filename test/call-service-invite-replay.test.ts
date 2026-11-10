@@ -70,7 +70,7 @@ describe('CallService — invite replay smoke', () => {
 
     test('replay fires after invite with replayed:true + originalTimestamp', async () => {
         const router = makeRouter({ clientsByUser: { 'u-carol': [{ clientId: 'client-carol-tab1', userId: 'u-carol' }] } });
-        const svc = track(new CallService({ messageRouter: router, logger: new NoopLogger() }));
+        const svc = track(new CallService({ insecureAllowAll: true, messageRouter: router, logger: new NoopLogger() }));
 
         // Caller sends invite (clientId is sender of invite).
         await svc.handleCallEvent('client-hank-tab1', 'invite', {
@@ -106,7 +106,7 @@ describe('CallService — invite replay smoke', () => {
                 'u-hank':  [{ clientId: 'client-hank-tab1',  userId: 'u-hank'  }],
             },
         });
-        const svc = track(new CallService({ messageRouter: router, logger: new NoopLogger() }));
+        const svc = track(new CallService({ insecureAllowAll: true, messageRouter: router, logger: new NoopLogger() }));
 
         // 1) invite from Hank to Carol
         await svc.handleCallEvent('client-hank-tab1', 'invite', {

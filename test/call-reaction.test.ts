@@ -18,6 +18,7 @@ function harness(contexts: Record<string, any>) {
     sendToChannel: (channel: string, message: any) => { broadcasts.push({ channel, message }); return Promise.resolve(); },
     subscribeToChannel: () => Promise.resolve(),
     unsubscribeFromChannel: () => Promise.resolve(),
+    checkChannel: () => true, // this harness is not about channel authorization
     getClientData: (clientId: string) => (contexts[clientId] ? { userContext: contexts[clientId] } : null),
   };
   const svc: any = new ReactionService({

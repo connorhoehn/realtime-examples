@@ -74,7 +74,7 @@ function makeBus() {
 
 function makeNode(nodeId, store, bus) {
     const router = makeRouter();
-    const svc = new RoomService({
+    const svc = new RoomService({ insecureAllowAll: true,
         messageRouter: router,
         logger: new NoopLogger(),
         stateStore: store,
@@ -176,7 +176,7 @@ describe('RoomService — cluster-wide occupancy (audit #8)', () => {
         // getRoomOccupancyCount fall back to the local Map and continue
         // to work exactly as they did before the fix.
         const router = makeRouter();
-        const svc = new RoomService({
+        const svc = new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             // no stateStore, no crossNodePubSub
@@ -211,7 +211,7 @@ describe('RoomService — cluster-wide occupancy (audit #8)', () => {
             },
         };
         const router = makeRouter();
-        const svc = new RoomService({
+        const svc = new RoomService({ insecureAllowAll: true,
             messageRouter: router,
             logger: new NoopLogger(),
             stateStore: countingStore,

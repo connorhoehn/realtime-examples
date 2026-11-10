@@ -4,6 +4,8 @@
 
 export { NotificationService } from './NotificationService';
 export type { NotificationServiceOpts } from './NotificationService';
+export { createNotificationAuthorize, createNotificationAdmit, NOTIFICATION_ACTIONS } from './access';
+export type { NotificationAccessRouter } from './access';
 export { RedisNotificationStore } from './RedisNotificationStore';
 export type { NotificationRedisClient } from './RedisNotificationStore';
 export {

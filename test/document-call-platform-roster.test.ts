@@ -53,7 +53,7 @@ describe('document call → platform-api roster', () => {
     it('a person whose tab closed leaves PA after the grace; the last one out ends the call there', async () => {
         const c = cluster({ 'c-connor': { node: 'a', user: 'u-connor' }, 'c-alice': { node: 'a', user: 'u-alice' } });
         const rep = reporter();
-        const svc: any = new CallService({ messageRouter: c.router('a') as any, logger: quiet as any, metaStore: new InMemoryDocumentCallMetaStore(), rejoinGraceMs: 30, platformReporter: rep });
+        const svc: any = new CallService({ insecureAllowAll: true, messageRouter: c.router('a') as any, logger: quiet as any, metaStore: new InMemoryDocumentCallMetaStore(), rejoinGraceMs: 30, platformReporter: rep });
         services.push(svc);
         await svc.handleCallEvent('c-connor', 'invite', invite);
         await svc.handleCallEvent('c-alice', 'accepted', { callId: 'sess-1', lobbyName: 'doc-auth', callerId: 'u-alice', targetUserIds: ['u-connor'] });
@@ -75,7 +75,7 @@ describe('document call → platform-api roster', () => {
     it('a person who comes back inside the grace is not reported', async () => {
         const c = cluster({ 'c-connor': { node: 'a', user: 'u-connor' }, 'c-alice': { node: 'a', user: 'u-alice' }, 'c-alice-2': { node: 'a', user: 'u-alice' } });
         const rep = reporter();
-        const svc: any = new CallService({ messageRouter: c.router('a') as any, logger: quiet as any, metaStore: new InMemoryDocumentCallMetaStore(), rejoinGraceMs: 40, platformReporter: rep });
+        const svc: any = new CallService({ insecureAllowAll: true, messageRouter: c.router('a') as any, logger: quiet as any, metaStore: new InMemoryDocumentCallMetaStore(), rejoinGraceMs: 40, platformReporter: rep });
         services.push(svc);
         await svc.handleCallEvent('c-connor', 'invite', invite);
         await svc.handleCallEvent('c-alice', 'accepted', { callId: 'sess-1', lobbyName: 'doc-auth', callerId: 'u-alice', targetUserIds: ['u-connor'] });
@@ -90,8 +90,8 @@ describe('document call → platform-api roster', () => {
         const c = cluster({ 'c-connor': { node: 'a', user: 'u-connor' }, 'c-alice': { node: 'b', user: 'u-alice' } });
         const meta = new InMemoryDocumentCallMetaStore();
         const repA = reporter(); const repB = reporter();
-        const a: any = new CallService({ messageRouter: c.router('a') as any, logger: quiet as any, metaStore: meta, rejoinGraceMs: 30, platformReporter: repA });
-        const b: any = new CallService({ messageRouter: c.router('b') as any, logger: quiet as any, metaStore: meta, rejoinGraceMs: 30, platformReporter: repB });
+        const a: any = new CallService({ insecureAllowAll: true, messageRouter: c.router('a') as any, logger: quiet as any, metaStore: meta, rejoinGraceMs: 30, platformReporter: repA });
+        const b: any = new CallService({ insecureAllowAll: true, messageRouter: c.router('b') as any, logger: quiet as any, metaStore: meta, rejoinGraceMs: 30, platformReporter: repB });
         services.push(a, b);
         await a.handleCallEvent('c-connor', 'invite', invite);
         await b.handleCallEvent('c-alice', 'accepted', { callId: 'sess-1', lobbyName: 'doc-auth', callerId: 'u-alice', targetUserIds: ['u-connor'] });

@@ -31,6 +31,7 @@ class MockMessageRouter {
     }
     async subscribeToChannel() {}
     async unsubscribeFromChannel() {}
+    checkChannel() { return true; } // these harnesses are not about channel authorization
     sendToClient(clientId, message) {
         this.sentMessages.push({ clientId, message });
     }
