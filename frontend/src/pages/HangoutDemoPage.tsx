@@ -23,6 +23,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
+import { useStageTokenProvider } from '../hooks/useStageTokenProvider';
 import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import { StreamVideo } from '@connorhoehn/ui-components/video';
 import {
@@ -48,6 +49,8 @@ const DEMO_LOBBY = 'hangout-demo';
 interface ActiveHangoutProps {
   stageToken: string;
   participantId: string;
+  sessionId: string | null;
+  idToken: string | null;
   userId: string;
   displayName: string;
   onLeave: () => void;
@@ -62,10 +65,17 @@ function formatDuration(s: number): string {
 function ActiveHangout({
   stageToken,
   participantId,
+  sessionId,
+  idToken,
   userId,
   displayName,
   onLeave,
 }: ActiveHangoutProps) {
+  // The join token, refreshed through platform-api before it expires, so a
+  // demo call outlives the 1-hour stage-token TTL.
+  const { getAuthToken } = useStageTokenProvider({
+    stageToken, sessionId, lobbyName: DEMO_LOBBY, participantId, idToken,
+  });
   // We keep a thin useLVSHangout subscription here for the control
   // affordances + screen-share extraction. The tile grid below uses its
   // own subscription via WrappedLVSHangoutLayout.
@@ -78,7 +88,7 @@ function ActiveHangout({
     startScreenShare,
     stopScreenShare,
     leave,
-  } = useLVSHangout({ stageToken, userId, participantId });
+  } = useLVSHangout({ stageToken, userId, participantId, getAuthToken });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
@@ -217,6 +227,7 @@ export function HangoutDemoPage() {
 
   const {
     callState,
+    sessionId,
     stageToken,
     participantId,
     userId,
@@ -249,6 +260,8 @@ export function HangoutDemoPage() {
         <ActiveHangout
           stageToken={stageToken}
           participantId={participantId}
+          sessionId={sessionId}
+          idToken={idToken}
           userId={userId}
           displayName={displayName}
           onLeave={handleLeave}

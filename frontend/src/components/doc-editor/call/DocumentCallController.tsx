@@ -357,6 +357,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
           participantId={lvs.participantId}
           userId={userId}
           sessionId={lvs.sessionId}
+          lobbyName={call.call ? (call.call.lobbyName || call.call.documentId) : null}
           desired={desiredMedia}
           onReport={setMedia}
         />

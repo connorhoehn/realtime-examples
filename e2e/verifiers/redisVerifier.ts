@@ -7,7 +7,12 @@
 // in one namespace.
 //
 // Key conventions (cross-referenced from source):
-//   quota:streams:<account>                 (INT)  LVS QuotaEnforcer
+//   quota:stream-slots:<account>            (ZSET) LVS QuotaEnforcer — one member per live
+//                                                  publisher slot, score = expiry (ms epoch);
+//                                                  members at or past their expiry are not live
+//   quota:stream-slot-owners:<account>      (HASH) LVS QuotaEnforcer — slot member → owning session
+//   quota:streams:<account>                 (INT)  LVS QuotaEnforcer legacy counter, still
+//                                                  charged by publishes that name no slot
 //   quota:viewers:<arn>                     (INT)  LVS QuotaEnforcer
 //   room:members:<slug>                     (ZSET) RoomStateStore — member=clientId, score=joinedAtMs
 //   room:client:<clientId>                  (STR)  RoomStateStore reverse-index
@@ -65,10 +70,19 @@ export class RedisVerifier {
 
   // ── Quota counters ──────────────────────────────────────────────────
 
+  /**
+   * Live streams LVS counts against the account's concurrent-stream limit:
+   * the unexpired members of the slot set plus the legacy counter, the same
+   * sum QuotaEnforcer.checkConcurrentStreams takes. An expired slot member is
+   * one LVS prunes on its next read, so it is not counted here either.
+   */
   async getStreamCounter(account = 'default'): Promise<number> {
     const c = await this.getClient();
-    const v = await c.get(`quota:streams:${account}`);
-    return v === null ? 0 : Number(v) || 0;
+    const [slots, legacy] = await Promise.all([
+      c.zCount(`quota:stream-slots:${account}`, `(${Date.now()}`, '+inf'),
+      c.get(`quota:streams:${account}`),
+    ]);
+    return (Number(slots) || 0) + (legacy === null ? 0 : Number(legacy) || 0);
   }
 
   async getViewerCounter(arn: string): Promise<number> {
@@ -146,8 +160,9 @@ export class RedisVerifier {
 
   async resetQuotas(): Promise<void> {
     const c = await this.getClient();
-    // Delete every quota:streams:* and quota:viewers:* key.
-    const patterns = ['quota:streams:*', 'quota:viewers:*'];
+    // Delete every stream slot set and its owner hash, the legacy stream
+    // counters, and the viewer counters.
+    const patterns = ['quota:stream-slots:*', 'quota:stream-slot-owners:*', 'quota:streams:*', 'quota:viewers:*'];
     for (const pattern of patterns) {
       const batch: string[] = [];
       for await (const key of c.scanIterator({ MATCH: pattern, COUNT: 200 })) {

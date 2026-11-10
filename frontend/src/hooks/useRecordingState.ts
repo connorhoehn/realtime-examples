@@ -221,7 +221,8 @@ export function useRecordingState(opts: UseRecordingStateOptions): RecordingStat
       }
     });
 
-    void discovery.start();
+    // A failed first connect is retried by the discovery client itself.
+    discovery.start().catch(() => {});
 
     return () => {
       cancelled = true;

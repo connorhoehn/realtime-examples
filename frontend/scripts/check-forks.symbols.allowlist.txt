@@ -42,7 +42,6 @@ DEBT useLVSHlsPlayer  # duplicated video API: rm src/client/video/index.ts vs lv
 DEBT useLVSPublisher  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
 DEBT useLVSRecordings  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
 DEBT useLVSSubscriber  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
-DEBT useLiveCaptions  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
 DEBT useSafeLVSContext  # duplicated video API: rm src/client/video/LVSProvider.tsx vs lvs-react src/LVSProvider.js; app runs not imported by name in the app
 DEBT waitForIceGather  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app
 DEBT whepPublish  # duplicated video API: rm src/client/video/index.ts vs lvs-react src/index.js; app runs not imported by name in the app

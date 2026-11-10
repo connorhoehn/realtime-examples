@@ -43,10 +43,13 @@ import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsCo
 import { usePreJoinCamera } from '../../../hooks/usePreJoinCamera';
 import { applySpeaker, useDevicePreferences } from '../../../hooks/useDevicePreferences';
 import { channelReady, joinHangout, listChannels } from './gatewayApi';
+import { useStageTokenProvider } from '../../../hooks/useStageTokenProvider';
 
 interface SessionTicket {
   stageToken: string;
   participantId: string;
+  /** platform-api's session id, for token refreshes. */
+  sessionId: string | null;
 }
 
 function mapPhase(state: HangoutConnectionState): ComposeHangoutPhase {
@@ -213,7 +216,7 @@ export function HangoutRoom() {
         },
         identity.idToken,
       );
-      setTicket({ stageToken: r.token, participantId: r.participantId });
+      setTicket({ stageToken: r.token, participantId: r.participantId, sessionId: r.sessionId ?? null });
       setPendingIntent(intent);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -289,22 +292,18 @@ interface InCallProps {
  * and controls all share one stage-WS subscription + camera stream.
  */
 function InCall(props: InCallProps) {
-  const { arn, ticket, identityUserId, identityDisplayName, identityIdToken } = props;
-  // Stable getAuthToken identity — without useCallback, each render
-  // builds a fresh closure which would churn any effect in useLVSHangout
-  // that took getAuthToken as a dep (matches the HangoutOverlay pattern
-  // hub#1287 settled on).
-  const getAuthToken = useCallback(async () => {
-    // Mid-call token refresh — re-mint a participant token for the
-    // same arn+identity. participantId is stable so subscribers don't
-    // see a phantom rejoin.
-    const r = await joinHangout(
-      arn,
-      { userId: identityUserId, displayName: identityDisplayName, role: 'publisher' },
-      identityIdToken,
-    );
-    return r.token;
-  }, [arn, identityUserId, identityDisplayName, identityIdToken]);
+  const { arn, ticket, identityUserId, identityIdToken } = props;
+  // Stable getAuthToken (hub#1287): the join token, refreshed through
+  // platform-api's refresh-token for this same participant before it expires
+  // and after a publish grant. A refresh, unlike a re-join, keeps the
+  // participantId, so subscribers never see a phantom rejoin.
+  const { getAuthToken } = useStageTokenProvider({
+    stageToken: ticket.stageToken,
+    sessionId: ticket.sessionId,
+    lobbyName: arn,
+    participantId: ticket.participantId,
+    idToken: identityIdToken,
+  });
 
   // Camera effects: publish through the shared engine (identity when no
   // effect is active). Ref-read so the transform's identity is stable.

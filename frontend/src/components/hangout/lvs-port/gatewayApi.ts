@@ -18,10 +18,11 @@
 // object so ported LVS components can import from here instead of ../../lib/api
 // without touching their own call sites.
 //
-// Token refresh: LVS's HangoutRoom passes this function as useLVSHangout's
-// getAuthToken callback. When the SDK calls it mid-call we POST to
-// platform-api's /refresh-token (not the SFU directly) so the gateway's
-// auth stack stays in the loop.
+// Token refresh: `refreshToken` below rotates the stage token for the
+// participant join minted (platform-api POST /refresh-token, never the SFU
+// directly). The token provider handed to the SDK (hooks/useStageTokenProvider)
+// calls it before the token expires and, after a publish grant, on lvs-client's
+// `{ forceRefresh: true }` ask.
 
 import { PLATFORM_API_URL } from '../../../utils/platformApi';
 
@@ -36,6 +37,8 @@ export interface JoinHangoutBody {
 export interface JoinHangoutResult {
   token: string;
   participantId: string;
+  /** platform-api's session id: what refresh-token and the publish routes key on. */
+  sessionId?: string;
   websocketUrl?: string;
   expiresAt?: number;
   role?: string;
@@ -73,7 +76,8 @@ function authHeaders(idToken: string | null): Record<string, string> {
 // the same SFU room, exactly as the LVS UI intends.
 //
 // platform-api response: { sessionId, token, participantId, userId }
-// We return { token, participantId } — the only fields HangoutRoom consumes.
+// We return { token, participantId, sessionId } — the token pair HangoutRoom
+// joins with, and the session id its token refreshes name.
 
 export async function joinHangout(
   arn: string,
@@ -113,42 +117,231 @@ export async function joinHangout(
     throw new Error((err as { error: string }).error || `HTTP ${joinRes.status}`);
   }
   const data = (await joinRes.json()) as { token: string; participantId: string; userId: string };
-  return { token: data.token, participantId: data.participantId };
+  return { token: data.token, participantId: data.participantId, sessionId };
+}
+
+// ── Errors ────────────────────────────────────────────────────────────────────
+//
+// What a refused video-session call means to a caller:
+//   not-host         403 on grant/revoke: only the call's host may change it
+//   publish-revoked  403 `publish_revoked`: publishing is revoked for this
+//                    participant until the host grants it back
+//   role-locked      409 on refresh: the participant's recorded role is fixed;
+//                    only the host's grant changes it
+//   call-ended       409 on grant/revoke (the call is not active), 410 anywhere
+//   not-found        404: the session or participant is not (or no longer) there
+//   invalid          400: the request itself was wrong
+//   unauthorized     401: the sign-in was refused (a newer id token may pass)
+//   unavailable      5xx: platform-api or the video service is down
+// `final` is true when repeating the same request cannot succeed.
+
+export type VideoSessionErrorCode =
+  | 'not-host'
+  | 'publish-revoked'
+  | 'role-locked'
+  | 'call-ended'
+  | 'not-found'
+  | 'invalid'
+  | 'unauthorized'
+  | 'forbidden'
+  | 'unavailable';
+
+export class VideoSessionApiError extends Error {
+  readonly status: number;
+  readonly code: VideoSessionErrorCode;
+  /** platform-api's `reason`, when it sent one (`publish_revoked`). */
+  readonly reason?: string;
+  /** The participant's recorded role, on a 409 from refresh-token. */
+  readonly role?: 'publisher' | 'subscriber';
+  readonly final: boolean;
+
+  constructor(opts: {
+    status: number;
+    code: VideoSessionErrorCode;
+    message: string;
+    reason?: string;
+    role?: 'publisher' | 'subscriber';
+  }) {
+    super(opts.message);
+    this.name = 'VideoSessionApiError';
+    this.status = opts.status;
+    this.code = opts.code;
+    this.reason = opts.reason;
+    this.role = opts.role;
+    this.final = opts.code !== 'unavailable' && opts.code !== 'unauthorized';
+  }
+}
+
+type SessionOp = 'refresh' | 'publish-control' | 'read';
+
+const DEFAULT_MESSAGES: Record<VideoSessionErrorCode, string> = {
+  'not-host': 'Only the host can change who may publish',
+  'publish-revoked': 'The host has turned off your camera and microphone',
+  'role-locked': 'Your role in this call is fixed; only the host can change it',
+  'call-ended': 'This call has ended',
+  'not-found': 'That person is no longer in this call',
+  invalid: 'The request was not valid',
+  unauthorized: 'Your sign-in was refused; sign in again',
+  forbidden: 'You do not have access to this call',
+  unavailable: 'The call service is unavailable; try again',
+};
+
+function codeFor(op: SessionOp, status: number, reason: string | undefined): VideoSessionErrorCode {
+  if (status === 403) {
+    if (reason === 'publish_revoked') return 'publish-revoked';
+    return op === 'publish-control' ? 'not-host' : 'forbidden';
+  }
+  if (status === 409) return op === 'refresh' ? 'role-locked' : 'call-ended';
+  if (status === 410) return 'call-ended';
+  if (status === 404) return 'not-found';
+  if (status === 400) return 'invalid';
+  if (status === 401) return 'unauthorized';
+  return 'unavailable';
+}
+
+async function sessionError(res: Response, op: SessionOp): Promise<VideoSessionApiError> {
+  const body = (await res.json().catch(() => ({}))) as { error?: unknown; reason?: unknown; role?: unknown };
+  const reason = typeof body.reason === 'string' ? body.reason : undefined;
+  const role = body.role === 'publisher' || body.role === 'subscriber' ? body.role : undefined;
+  const code = codeFor(op, res.status, reason);
+  const message = typeof body.error === 'string' && body.error ? body.error : DEFAULT_MESSAGES[code];
+  return new VideoSessionApiError({ status: res.status, code, message, reason, role });
+}
+
+function sessionPath(sessionId: string): string {
+  return `${PLATFORM_API_URL}/api/video/sessions/${encodeURIComponent(sessionId)}`;
 }
 
 // ── refreshToken ──────────────────────────────────────────────────────────────
 //
-// Called mid-call when the SFU SDK needs a fresh stage JWT (TTL ~1h by
-// default). LVS HangoutRoom passes api.joinHangout as useLVSHangout's
-// getAuthToken; in the gateway we map that to this lighter endpoint so we
-// don't re-create the session — only mint a new participant token for an
-// existing session.
+// Rotate the stage JWT (TTL ~1h) for the participant join minted, mid-call,
+// without re-creating the session. platform-api checks the participant is the
+// caller's own and LVS mints the role it recorded for it: the joined role, or
+// the one a host's grant / revoke set since. No `role` is sent — the browser
+// cannot choose it, and a 409 says the recorded one stands.
 //
-// Falls back to joinHangout if the session has already ended (404/410).
+// A refusal rejects with VideoSessionApiError; there is no fallback to a fresh
+// join, which would mint a different participant than the one the SDK is
+// publishing as.
+
+export interface RefreshedStageToken {
+  token: string;
+  expiresAt?: string;
+  participantId?: string;
+  role?: 'publisher' | 'subscriber';
+}
 
 export async function refreshToken(
   sessionId: string,
-  arn: string,
-  body: JoinHangoutBody,
+  body: { lobbyName: string; participantId: string },
   idToken: string | null,
-): Promise<string> {
+): Promise<RefreshedStageToken> {
+  const res = await fetch(`${sessionPath(sessionId)}/refresh-token`, {
+    method: 'POST',
+    headers: authHeaders(idToken),
+    body: JSON.stringify({ lobbyName: body.lobbyName, participantId: body.participantId }),
+  });
+  if (!res.ok) throw await sessionError(res, 'refresh');
+  const data = (await res.json()) as RefreshedStageToken;
+  return {
+    token: data.token,
+    ...(data.expiresAt !== undefined ? { expiresAt: data.expiresAt } : {}),
+    ...(data.participantId !== undefined ? { participantId: data.participantId } : {}),
+    ...(data.role !== undefined ? { role: data.role } : {}),
+  };
+}
+
+// ── grantPublish / revokePublish ──────────────────────────────────────────────
+//
+// The call's host lets a participant publish again (grant) or makes them a
+// viewer (revoke): LVS closes their camera and screen at once and refuses any
+// later publish until a grant; they stay in the call. Their own client learns
+// of it from the stage socket; after a grant it refreshes its token before
+// publishing again, and publishes only when that person chooses to.
+//
+// Refusals: 403 not-host, 404 not-found, 409 call-ended (see above).
+
+export interface PublishPermission {
+  state: string;
+  reason: string | null;
+  by: string;
+  at: string;
+}
+
+export interface PublishControlResult {
+  sessionId: string;
+  participantId: string;
+  userId?: string;
+  role: 'publisher' | 'subscriber';
+  /** False when the participant was already in that state. */
+  changed: boolean;
+  publishPermission: PublishPermission | null;
+}
+
+export interface PublishControlBody {
+  lobbyName: string;
+  /** Shown to the participant; at most 256 characters. */
+  reason?: string;
+}
+
+async function publishControl(
+  action: 'grant-publish' | 'revoke-publish',
+  sessionId: string,
+  participantId: string,
+  body: PublishControlBody,
+  idToken: string | null,
+): Promise<PublishControlResult> {
+  const reason = body.reason?.trim();
   const res = await fetch(
-    `${PLATFORM_API_URL}/api/video/sessions/${sessionId}/refresh-token`,
+    `${sessionPath(sessionId)}/participants/${encodeURIComponent(participantId)}/${action}`,
     {
       method: 'POST',
       headers: authHeaders(idToken),
-      body: JSON.stringify({ lobbyName: arn, userId: body.userId, role: body.role ?? 'publisher' }),
+      body: JSON.stringify({ lobbyName: body.lobbyName, ...(reason ? { reason } : {}) }),
     },
   );
-  if (res.status === 404 || res.status === 410) {
-    // Session ended; fall back to a full rejoin (this re-creates the SFU
-    // room and returns a fresh token — same recovery path useVideoCall uses).
-    const joined = await joinHangout(arn, body, idToken);
-    return joined.token;
-  }
-  if (!res.ok) throw new Error(`refresh-token: HTTP ${res.status}`);
-  const data = (await res.json()) as { token: string };
-  return data.token;
+  if (!res.ok) throw await sessionError(res, 'publish-control');
+  return (await res.json()) as PublishControlResult;
+}
+
+export function grantPublish(
+  sessionId: string,
+  participantId: string,
+  body: PublishControlBody,
+  idToken: string | null,
+): Promise<PublishControlResult> {
+  return publishControl('grant-publish', sessionId, participantId, body, idToken);
+}
+
+export function revokePublish(
+  sessionId: string,
+  participantId: string,
+  body: PublishControlBody,
+  idToken: string | null,
+): Promise<PublishControlResult> {
+  return publishControl('revoke-publish', sessionId, participantId, body, idToken);
+}
+
+// ── fetchCallHost ─────────────────────────────────────────────────────────────
+//
+// The call's host as platform-api decides it for grant / revoke (`hostOf`):
+// the document-review host when the session has one, else whoever started it.
+// Read from GET /api/video/sessions/:id (the session record). Null when the
+// record names neither.
+
+export async function fetchCallHost(
+  sessionId: string,
+  lobbyName: string,
+  idToken: string | null,
+): Promise<string | null> {
+  const res = await fetch(`${sessionPath(sessionId)}?lobbyName=${encodeURIComponent(lobbyName)}`, {
+    headers: authHeaders(idToken),
+  });
+  if (!res.ok) throw await sessionError(res, 'read');
+  const data = (await res.json()) as { hostUserId?: unknown; startedBy?: unknown };
+  if (typeof data.hostUserId === 'string' && data.hostUserId) return data.hostUserId;
+  if (typeof data.startedBy === 'string' && data.startedBy) return data.startedBy;
+  return null;
 }
 
 // ── channelReady ──────────────────────────────────────────────────────────────

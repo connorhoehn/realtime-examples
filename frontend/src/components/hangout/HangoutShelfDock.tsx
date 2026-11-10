@@ -64,6 +64,8 @@ export interface HangoutShelfDockProps {
   onToggleMute: () => void;
   onToggleCamera: () => void;
   onToggleScreenShare: () => void;
+  /** Set while we may not publish (the host made us view-only): mic, camera and share are off, with this as why. */
+  publishDisabledReason?: string;
   devicePreferences: DevicePreferences;
   onDeviceChange: (next: DevicePreferences) => void;
   /** Which call side-panel tab is open (Chat / People / Effects / Devices / Captions). */
@@ -101,6 +103,7 @@ export const HangoutShelfDock = memo(function HangoutShelfDock({
   onToggleMute,
   onToggleCamera,
   onToggleScreenShare,
+  publishDisabledReason,
   devicePreferences,
   onDeviceChange,
   sideTab,
@@ -164,6 +167,7 @@ export const HangoutShelfDock = memo(function HangoutShelfDock({
         // from the overlay (see the Devices tab note in HangoutOverlay).
         onSelectDevice: (id) => onDeviceChange({ ...devicePreferences, microphoneId: id }),
         permission: devices.permission.microphone,
+        ...(publishDisabledReason ? { disabledReason: publishDisabledReason } : {}),
       }}
       camera={{
         on: isCameraOn,
@@ -173,10 +177,13 @@ export const HangoutShelfDock = memo(function HangoutShelfDock({
         onSelectDevice: (id) => onDeviceChange({ ...devicePreferences, cameraId: id }),
         permission: devices.permission.camera,
         ...(effectsAvailable ? { extraItems: [{ label: 'Blur background…', onSelect: () => onSideTabChange('effects') }] } : {}),
+        ...(publishDisabledReason ? { disabledReason: publishDisabledReason } : {}),
       }}
       screenShare={{
         on: isScreenSharing,
-        ...(screenSharer && !isScreenSharing ? { disabledReason: `${screenSharer.name} is sharing` } : {}),
+        ...(publishDisabledReason
+          ? { disabledReason: publishDisabledReason }
+          : screenSharer && !isScreenSharing ? { disabledReason: `${screenSharer.name} is sharing` } : {}),
         onToggle: onToggleScreenShare,
       }}
       onOpenPeople={() => toggleTab('people')}

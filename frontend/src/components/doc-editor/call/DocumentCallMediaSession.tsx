@@ -13,6 +13,11 @@ import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
 import type { DocumentCallMediaBinding } from '@connorhoehn/realtime-modules/client/video';
 import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { usePublishCallIdentity } from '../../../hooks/useCallIdentity';
+import { useStageTokenProvider } from '../../../hooks/useStageTokenProvider';
+import { useOptionalIdentity } from '../../../contexts/IdentityContext';
+import { getPlatformIdToken } from '../../../api/platformAuth';
+import { useToastOptional } from '@connorhoehn/ui-components/shared';
+import { useLocalPublishState } from '../../hangout/usePublishControl';
 
 /** What the dock needs beyond RM's binding: the tracks, and the effects swap. */
 export interface DocumentCallMediaReport extends DocumentCallMediaBinding {
@@ -27,16 +32,18 @@ export interface DocumentCallMediaSessionProps {
   participantId: string;
   userId: string;
   sessionId: string | null;
+  /** The call's lobby (platform-api `lobbyName`): token refreshes name it. */
+  lobbyName: string | null;
   /** The call's own mic/camera state (RM `self`): the LVS session is made to match it. */
   desired: { audioOn: boolean; cameraOn: boolean };
   onReport: (report: DocumentCallMediaReport | null) => void;
 }
 
-export function DocumentCallMediaSession({ stageToken, participantId, userId, sessionId, desired, onReport }: DocumentCallMediaSessionProps) {
-  // Stable getAuthToken reading the freshest token (hub#1287 pattern — see VideoCallPanel).
-  const tokenRef = useRef(stageToken);
-  useEffect(() => { tokenRef.current = stageToken; }, [stageToken]);
-  const getAuthToken = useCallback(() => tokenRef.current, []);
+export function DocumentCallMediaSession({ stageToken, participantId, userId, sessionId, lobbyName, desired, onReport }: DocumentCallMediaSessionProps) {
+  // Stable getAuthToken (hub#1287): the join token, refreshed through
+  // platform-api before it expires and after a publish grant.
+  const idToken = useOptionalIdentity()?.idToken ?? getPlatformIdToken();
+  const { getAuthToken } = useStageTokenProvider({ stageToken, sessionId, lobbyName, participantId, idToken });
   // The shared effects engine processes the outgoing camera, as in the overlay.
   const effects = useMediaEffectsContextOptional();
   const effectsRef = useRef(effects);
@@ -55,6 +62,16 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
   const { activeSpeakerId } = useActiveSpeaker({ participants: lvs.members });
   const speakerUserId = lvs.members.find((m) => m.participantId === activeSpeakerId)?.userId ?? null;
   const { toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack, leave } = lvs;
+  // The host made us view-only, or let us publish again: lvs-react has
+  // already stopped (or not yet restarted) the camera and mic; the toasts say
+  // so, and the grant's toast is the one way to start publishing again.
+  const toast = useToastOptional()?.toast ?? null;
+  useLocalPublishState({
+    publishRevoked: lvs.publishRevoked ?? false,
+    publishRevokedReason: lvs.publishRevokedReason ?? null,
+    startPublishing: lvs.startPublishing ?? null,
+    toast,
+  });
 
   useEffect(() => {
     onReport({

@@ -93,6 +93,10 @@ import { ContextComposer, type ComposerReply } from '@connorhoehn/ui-components/
 import { useConversationComposer, type UseConversationComposerOptions } from '../social/useConversationComposer';
 import { HangoutShelfDock } from './HangoutShelfDock';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
+import { useStageTokenProvider } from '../../hooks/useStageTokenProvider';
+import type { StageTokenRefusal } from '../../lib/stageTokenProvider';
+import { usePublishControl } from './usePublishControl';
+import { LocalPublishNotice, PublishChangeConfirm, PublishPermissionMenu } from './CallPublishControls';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -307,25 +311,23 @@ function composeRingingLabel(names: string[]): string {
  * participant/token change cleanly re-mounts the session.
  */
 function HangoutSession(props: HangoutSessionProps) {
-  const { audioOnly = false, stageToken, participantId, userId } = props;
-  // Stable getAuthToken for lvs-react (hub#1287): the default fallback at
-  // lvs-react useLVSHangout.js is `() => stageToken ?? ''`. Empty
-  // string makes lvs-client's StageDiscovery._resolveToken throw with
-  // "StageDiscovery: getAuthToken returned an empty token", which is
-  // exactly the symptom hit on 2026-06-02 even when stageToken was
-  // briefly populated — a closure/race during StrictMode's double-effect
-  // can have the lambda hold a render where stageToken was still falsy.
-  // Funnel through a ref so the function identity is stable and always
-  // reads the FRESHEST stageToken value at call time.
-  const stageTokenRef = useRef(stageToken);
-  useEffect(() => { stageTokenRef.current = stageToken; }, [stageToken]);
-  const getAuthToken = useCallback(() => {
-    const tok = stageTokenRef.current;
-    if (!tok) {
-      throw new Error('stage token not yet available; useLVSHangout should have bailed');
-    }
-    return tok;
-  }, []);
+  const { audioOnly = false, stageToken, participantId, userId, sessionId, lobbyName } = props;
+  // Stable getAuthToken for lvs-react (hub#1287). lvs-react's own fallback is
+  // LVSProvider's `() => ''` (App.tsx), and an empty token makes lvs-client's
+  // StageDiscovery throw, so every surface passes its own. This one serves
+  // the join token, refreshes it through platform-api before it expires, and
+  // refreshes on lvs-client's `{ forceRefresh: true }` after a publish grant
+  // (the grant only takes effect in a freshly minted token). A refusal it
+  // cannot retry (409 role-locked, 403 publish_revoked) comes back as
+  // `tokenRefusal` for the body to show.
+  const { idToken } = useIdentityContext();
+  const { getAuthToken, refusal: tokenRefusal } = useStageTokenProvider({
+    stageToken,
+    sessionId,
+    lobbyName,
+    participantId,
+    idToken,
+  });
   // Camera media effects (filters / background blur / face FX). The shared
   // engine attaches to the raw camera track at publish time; when no effect
   // is active attach() is identity — the publish path is byte-identical to
@@ -355,7 +357,7 @@ function HangoutSession(props: HangoutSessionProps) {
         media: constraintsFor(readDevicePreferences(), { video: !audioOnly }),
       }}
     >
-      <HangoutSessionBody {...props} />
+      <HangoutSessionBody {...props} tokenRefusal={tokenRefusal} />
     </LVSHangoutSessionProvider>
   );
 }
@@ -381,6 +383,16 @@ function CallChatComposer({ reply, ...options }: UseConversationComposerOptions 
     />
   );
 }
+
+/** A remote member's name for lists: never a raw id. */
+function memberName(m: SessionMember): string {
+  return m.displayName || safeDisplayName(undefined, m.userId);
+}
+
+type HangoutSessionBodyProps = HangoutSessionProps & {
+  /** platform-api refused to renew this participant's stage token (see useStageTokenProvider). */
+  tokenRefusal: StageTokenRefusal | null;
+};
 
 function HangoutSessionBody({
   isJoiner = false,
@@ -418,7 +430,9 @@ function HangoutSessionBody({
   dockTitle,
   dockSidePanel,
   onDockDragStateChange,
-}: HangoutSessionProps) {
+  userId: selfUserId,
+  tokenRefusal,
+}: HangoutSessionBodyProps) {
   const isRoom = mode === 'room';
   const roomSlug = isRoom ? lobbyName.replace(/^room:/, '') : '';
   const isTargeted = targetUserIds.length > 0;
@@ -470,6 +484,13 @@ function HangoutSessionBody({
   // lvs-react >= 0.6.0 — hot-swap the outgoing camera track (media effects).
   const replaceLocalVideoTrack = hangoutResult?.replaceLocalVideoTrack
     ?? (async () => false);
+  // lvs-react >= 0.7: LVS revoked our publishing (the host made us view-only).
+  // The hook has already stopped the camera and mic; we stay in the call.
+  const publishRevoked = hangoutResult?.publishRevoked ?? false;
+  const publishRevokedReason = hangoutResult?.publishRevokedReason ?? null;
+  const startPublishing = hangoutResult?.startPublishing ?? null;
+  // A subscriber token (canPublish false) cannot publish either.
+  const publishBlocked = publishRevoked || hangoutResult?.canPublish === false;
 
   // ── Media-effects mid-call hot-swap ──────────────────────────────────
   // The engine's outputTrack changes identity exactly when effects turn
@@ -1842,6 +1863,28 @@ function HangoutSessionBody({
     [remoteMembers],
   );
 
+  // Who may publish: the host's per-participant control (People tab) and our
+  // own revoked / granted state. See usePublishControl.
+  const { idToken: publishControlIdToken } = useIdentityContext();
+  const publishControl = usePublishControl({
+    sessionId,
+    lobbyName,
+    selfUserId,
+    idToken: publishControlIdToken,
+    remoteMembers,
+    nameOf: memberName,
+    publishRevoked,
+    publishRevokedReason,
+    startPublishing,
+    toast: toastCtx?.toast ?? null,
+    onRevoked: () => { setIsMuted(true); setIsCameraOn(false); },
+    onPublishingStarted: () => { setIsMuted(false); setIsCameraOn(!audioOnly); },
+  });
+  // Granted back but not publishing yet: the mic and camera buttons are the
+  // natural place to press, so they start publishing (both, as one WHIP).
+  const publishStartPending = publishControl.grantReady;
+  const startPublishingFromControls = publishControl.start;
+
   const handleEnd = useCallback(() => {
     // Idempotency: handleEnd is fan-in from several paths (user click,
     // remote-ended, ring timeout, fatal error). Without leftRef, each
@@ -1857,12 +1900,14 @@ function HangoutSessionBody({
   }, [leave, onEnd]);
 
   const handleToggleMute = useCallback(() => {
+    if (publishBlocked) return;
+    if (publishStartPending) { startPublishingFromControls(); return; }
     setIsMuted(m => {
       const next = !m;
       toggleMute(next);
       return next;
     });
-  }, [toggleMute]);
+  }, [toggleMute, publishBlocked, publishStartPending, startPublishingFromControls]);
 
   const handleToggleCamera = useCallback(() => {
     // Prefer the recovery-aware `setCameraEnabled` from useLVSHangout
@@ -1870,6 +1915,8 @@ function HangoutSessionBody({
     // existing sender, so a previously-stopped track still surfaces
     // video). Fall back to the legacy enableCamera/toggleCamera pair
     // only if the hook hasn't been updated yet (defensive).
+    if (publishBlocked) return;
+    if (publishStartPending) { startPublishingFromControls(); return; }
     const next = !isCameraOn;
     setIsCameraOn(next);
     if (typeof setCameraEnabled === 'function') {
@@ -1881,7 +1928,7 @@ function HangoutSessionBody({
       return;
     }
     toggleCamera(next);
-  }, [isCameraOn, setCameraEnabled, isCameraEnabled, enableCamera, toggleCamera]);
+  }, [isCameraOn, setCameraEnabled, isCameraEnabled, enableCamera, toggleCamera, publishBlocked, publishStartPending, startPublishingFromControls]);
 
   // W9 — mute-while-talking nag. Fires when user is muted AND mic
   // detects sustained voice for >1.5s. Auto-dismisses after 3s.
@@ -2013,8 +2060,8 @@ function HangoutSessionBody({
 
   const handleToggleScreenShare = useCallback(() => {
     if (isScreenSharing) stopScreenShare();
-    else void startScreenShare();
-  }, [isScreenSharing, startScreenShare, stopScreenShare]);
+    else if (!publishBlocked) void startScreenShare();
+  }, [isScreenSharing, startScreenShare, stopScreenShare, publishBlocked]);
 
   // Single source of truth — drives every chrome decision below.
   // Was: error ? 'ended' : !isJoined ? 'connecting' : 'active'
@@ -2074,6 +2121,20 @@ function HangoutSessionBody({
     ? { id: layoutLocal.id, displayName: layoutLocal.displayName, isMuted, isSpeaking: false }
     : undefined;
 
+  // Our own publish state over the stage: revoked (view-only), or granted
+  // back with the button that starts publishing. Rendered in BOTH layout
+  // trees (innerLayout and the docked widget's layoutComponent).
+  const publishNotice = (
+    <LocalPublishNotice
+      revoked={publishControl.revoked}
+      revokedReason={publishControl.revokedReason}
+      grantReady={publishControl.grantReady}
+      starting={publishControl.starting}
+      onStart={publishControl.start}
+      refusal={tokenRefusal}
+    />
+  );
+
   // Shared inner layout — rendered identically by both CallWidget and
   // ExpandableCallWidget so swapping modes doesn't change the visual
   // composition of the participant tiles.
@@ -2119,6 +2180,7 @@ function HangoutSessionBody({
             </div>
           )}
           <ReactionOverlay reactions={callReactions} className="z-30" />
+          {publishNotice}
         </div>
       </div>
     </ErrorBoundary>
@@ -2270,7 +2332,31 @@ function HangoutSessionBody({
         icon: <UserPlusIcon size={16} />,
         content: (
           <div className="flex flex-col gap-3 p-2">
-            <RosterPanel tone="dark" participants={rosterRows} activeSpeakerId={activeSpeakerId} />
+            <RosterPanel
+              tone="dark"
+              participants={rosterRows}
+              activeSpeakerId={activeSpeakerId}
+              footer={publishControl.isHost ? (
+                // The dark side panel scopes the library's tokens with
+                // data-theme (see the Devices tab below); DropdownMenu has
+                // no tone prop of its own.
+                <div data-theme="dark">
+                  <PublishPermissionMenu
+                    participants={publishControl.participants}
+                    onSelect={publishControl.requestChange}
+                    disabled={publishControl.busy}
+                  />
+                </div>
+              ) : undefined}
+            />
+            {publishControl.isHost && (
+              <PublishChangeConfirm
+                pending={publishControl.pending}
+                busy={publishControl.busy}
+                onConfirm={publishControl.confirm}
+                onCancel={publishControl.cancel}
+              />
+            )}
             <InviteCandidateList
               candidates={inviteCandidates}
               onInvite={handleInvite}
@@ -2360,7 +2446,9 @@ function HangoutSessionBody({
     [callChat.messages, callChat.send, callChat.typingUsers, callChat.setTyping, callChat.editMessage, callChat.deleteMessage, identityUserId, rosterRows, activeSpeakerId, captionLines,
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly,
      handleCallChatSend, callChatAttachmentSrc, callChatReplyTo, callChatChannel, callMemberIds, isJoined,
-     handleCallChatLoadMore, callChatHasMore, callChatLoadingMore],
+     handleCallChatLoadMore, callChatHasMore, callChatLoadingMore,
+     publishControl.isHost, publishControl.participants, publishControl.requestChange, publishControl.busy,
+     publishControl.pending, publishControl.confirm, publishControl.cancel],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -2596,6 +2684,9 @@ function HangoutSessionBody({
         onToggleAudio={handleToggleMute}
         onToggleVideo={handleToggleCamera}
         onToggleScreenShare={handleToggleScreenShare}
+        audioDisabled={publishBlocked}
+        videoDisabled={publishBlocked}
+        screenShareDisabled={publishBlocked}
         onLeave={handleEnd}
         extras={
           <>
@@ -2662,6 +2753,7 @@ function HangoutSessionBody({
           onToggleMute={shelfToggleMute}
           onToggleCamera={shelfToggleCamera}
           onToggleScreenShare={shelfToggleScreenShare}
+          publishDisabledReason={publishBlocked ? 'The host turned off your camera and microphone' : undefined}
           devicePreferences={devicePreferences}
           onDeviceChange={shelfDeviceChange}
           sideTab={activeSidePanelTab}
@@ -2711,6 +2803,9 @@ function HangoutSessionBody({
               onToggleAudio={handleToggleMute}
               onToggleVideo={handleToggleCamera}
               onToggleScreenShare={handleToggleScreenShare}
+              audioDisabled={publishBlocked}
+              videoDisabled={publishBlocked}
+              screenShareDisabled={publishBlocked}
               onLeave={handleEnd}
               // Same destinations the floating widget's dock gives you (Chat,
               // People, Effects, Devices, Captions) — a docked call used to
@@ -2794,6 +2889,9 @@ function HangoutSessionBody({
             onToggleAudio={handleToggleMute}
             onToggleVideo={handleToggleCamera}
             onToggleScreenShare={handleToggleScreenShare}
+            audioDisabled={publishBlocked}
+            videoDisabled={publishBlocked}
+            screenShareDisabled={publishBlocked}
             onLeave={handleEnd}
             // The dock supplies People/Effects/Chat/Captions toggles itself;
             // only reactions is ours, or the expanded chrome shows two of each.
@@ -2952,6 +3050,7 @@ function HangoutSessionBody({
                 </Button>
               }
             />
+            {publishNotice}
             {/* Terminal failure banner — `connectionState === 'failed'` means
                 the publisher retry budget is exhausted. Before this banner,
                 a permanently-failed call sat in silence with no affordance:
