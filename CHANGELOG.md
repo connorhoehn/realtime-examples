@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.12 — 2026-11-09
+
+### Fixed
+- **realtime-modules 0.147.1** (replaces 0.147.0 in the root, `src/` and `frontend/` pins, the two vendored tarballs and their READMEs). 0.147.0's `./proxy-client` required the Node-only service-runtime package at load time, which blanks any browser app that imports it; 0.147.1 loads it only when a signing secret is configured and adds a browser-bundle guard over every client-facing subpath. The frontend production build carries no `async_hooks` or service-runtime code. No code change here.
+
 ## 0.2.11 — 2026-11-09
 
 ### Changed
