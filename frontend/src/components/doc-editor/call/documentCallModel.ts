@@ -25,6 +25,13 @@ export interface CallParticipantLike {
   presenting: boolean;
   isHost: boolean;
   location?: { documentId: string; sectionId: string | null; sectionTitle: string | null } | undefined;
+  /** View only: the host stopped this person publishing; they stay in the call. */
+  publishRevoked?: boolean | undefined;
+}
+
+/** A participant's `access` for the library's rows and tiles: only set when less than full. */
+export function participantAccess(p: Pick<CallParticipantLike, 'publishRevoked'>): { access?: 'view-only' } {
+  return p.publishRevoked ? { access: 'view-only' } : {};
 }
 
 export interface CallMetaLike {
@@ -315,6 +322,7 @@ export interface CallPersonModel {
   cameraOn: boolean;
   screenSharing: boolean;
   presenting: boolean;
+  access?: 'view-only';
 }
 
 /**
@@ -341,6 +349,7 @@ export function callPeople(participants: readonly (CallParticipantLike & { isSel
       cameraOn: p.cameraOn,
       screenSharing: p.screenSharing,
       presenting: p.presenting,
+      ...participantAccess(p),
     }));
 }
 

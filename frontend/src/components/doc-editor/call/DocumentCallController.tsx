@@ -49,6 +49,7 @@ import {
 import DocumentCallMediaSession, { type DocumentCallMediaReport } from './DocumentCallMediaSession';
 import IncomingDocumentCallPopover from '../../call/IncomingDocumentCallPopover';
 import { useHangoutDomainOptional } from '../../../providers/HangoutDomainProvider';
+import { useLocalPublishState, usePublishChange, type PendingPublishChange } from '../../hangout/usePublishControl';
 
 export interface DocumentCallControllerProps {
   children: ReactNode;
@@ -210,6 +211,30 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moderationAt]);
 
+  // Who may publish (RM `useDocumentCall`, fed by the media session). Ours:
+  // told when the host makes us view-only or lets us publish again; a grant
+  // never starts anything, the dock and the toast offer "Turn on camera and
+  // mic". The host's: a confirmed revoke / grant per person, keyed by user id;
+  // a 403 means we are not the host after all, and the row action goes away.
+  const publish = useLocalPublishState({
+    publishRevoked: call.publishRevoked ?? false,
+    publishRevokedReason: call.publishRevokedReason ?? null,
+    startPublishing: call.startPublishing ?? null,
+    toast: toast ?? null,
+  });
+  const revokePublishFor = call.revokePublish;
+  const grantPublishFor = call.grantPublish;
+  const applyPublishChange = useCallback(async (change: PendingPublishChange) => {
+    const run = change.action === 'revoke' ? revokePublishFor : grantPublishFor;
+    if (!run) throw new Error('This call cannot change who may publish');
+    await run(change.id);
+  }, [revokePublishFor, grantPublishFor]);
+  const publishChange = usePublishChange({
+    apply: applyPublishChange,
+    isNotHost: (err) => (err as { status?: unknown } | null)?.status === 403,
+    toast: toast ?? null,
+  });
+
   // Resume after a reload (SPEC §4.3, PLAN §6): the tab remembers the call it
   // is in (sessionStorage, per tab) and rejoins it once on load; leaving
   // forgets it. The gateway keeps the seat for the rejoin grace.
@@ -323,6 +348,8 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     devices,
     incoming,
     media,
+    publish,
+    publishChange,
     directory,
     reportPage,
     page,
@@ -342,7 +369,7 @@ function ControllerCore({ children, inOtherCall, pathname, search, navigate }: C
     onToolbarAction,
     setToolbarAnchor,
     toolbarAnchor,
-  }), [routeDocumentId, userId, call, av, devices, incoming, media, directory, reportPage, page, popOut, poppedOut, hadJoined, everInCall, dismissDock, inDocumentCall, othersCount, joinSeq, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
+  }), [routeDocumentId, userId, call, av, devices, incoming, media, publish, publishChange, directory, reportPage, page, popOut, poppedOut, hadJoined, everInCall, dismissDock, inDocumentCall, othersCount, joinSeq, header, toolbarLabel, surface, onHeaderAction, onToolbarAction, toolbarAnchor]);
 
   const lvs = call.lvs;
   const desiredMedia = useMemo(() => ({ audioOn: call.self.audioOn, cameraOn: call.self.cameraOn }), [call.self.audioOn, call.self.cameraOn]);

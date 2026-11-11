@@ -4,20 +4,20 @@
 // `LVSHangoutSessionProvider`, SPEC §0 — unchanged transport), mounted by the
 // controller beside the app while the call is joined. It renders nothing. It
 // reports the session back up as RM's `DocumentCallMediaBinding` (members with
-// their streams passed through, speaker, mic/camera/share controls), which is
-// what `useDocumentCall` merges into its participants and what the dock draws.
+// their streams passed through, speaker, mic/camera/share controls, and who
+// may publish), which is what `useDocumentCall` merges into its participants
+// and what the dock draws. Telling the user about a revoke or a grant is the
+// controller's, from `useDocumentCall`'s own publish state.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LVSHangoutSessionProvider, useLVSHangoutShared, type SessionMember } from '@connorhoehn/lvs-react';
 import { useActiveSpeaker } from '@connorhoehn/ui-components/video';
-import type { DocumentCallMediaBinding } from '@connorhoehn/realtime-modules/client/video';
+import { tokenAttributes, type DocumentCallMediaBinding } from '@connorhoehn/realtime-modules/client/video';
 import { useMediaEffectsContextOptional } from '../../../contexts/MediaEffectsContext';
 import { usePublishCallIdentity } from '../../../hooks/useCallIdentity';
 import { useStageTokenProvider } from '../../../hooks/useStageTokenProvider';
 import { useOptionalIdentity } from '../../../contexts/IdentityContext';
 import { getPlatformIdToken } from '../../../api/platformAuth';
-import { useToastOptional } from '@connorhoehn/ui-components/shared';
-import { useLocalPublishState } from '../../hangout/usePublishControl';
 
 /** What the dock needs beyond RM's binding: the tracks, and the effects swap. */
 export interface DocumentCallMediaReport extends DocumentCallMediaBinding {
@@ -57,21 +57,26 @@ export function DocumentCallMediaSession({ stageToken, participantId, userId, se
   );
 }
 
+function withAttributes(value: unknown): { attributes?: Record<string, string> } {
+  const attributes = tokenAttributes(value);
+  return attributes ? { attributes } : {};
+}
+
 function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSessionProps['onReport']; desired: DocumentCallMediaSessionProps['desired'] }) {
   const lvs = useLVSHangoutShared();
   const { activeSpeakerId } = useActiveSpeaker({ participants: lvs.members });
   const speakerUserId = lvs.members.find((m) => m.participantId === activeSpeakerId)?.userId ?? null;
   const { toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack, leave } = lvs;
-  // The host made us view-only, or let us publish again: lvs-react has
-  // already stopped (or not yet restarted) the camera and mic; the toasts say
-  // so, and the grant's toast is the one way to start publishing again.
-  const toast = useToastOptional()?.toast ?? null;
-  useLocalPublishState({
-    publishRevoked: lvs.publishRevoked ?? false,
-    publishRevokedReason: lvs.publishRevokedReason ?? null,
-    startPublishing: lvs.startPublishing ?? null,
-    toast,
-  });
+  // Who may publish: lvs-react has already stopped the camera and mic when
+  // LVS revoked us, and starts them again only through startPublishing().
+  const publishRevoked = lvs.publishRevoked ?? false;
+  const publishRevokedReason = lvs.publishRevokedReason ?? null;
+  const canPublish = lvs.canPublish ?? !publishRevoked;
+  const lvsStartPublishing = lvs.startPublishing;
+  const startPublishing = useCallback(
+    () => (lvsStartPublishing ? lvsStartPublishing() : Promise.resolve(false)),
+    [lvsStartPublishing],
+  );
 
   useEffect(() => {
     onReport({
@@ -88,6 +93,9 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
           audioOn: m.streams.some((s) => s.getAudioTracks().some((t) => t.enabled && t.readyState === 'live')),
         } : {}),
         screenSharing: !!m.screenStream,
+        publishRevoked: m.publishRevoked === true,
+        // String-valued token attributes only (RM's member shape); none, no field.
+        ...withAttributes(m.attributes),
         lvs: m,
       })),
       lvsMembers: lvs.members,
@@ -97,9 +105,13 @@ function MediaBridge({ onReport, desired }: { onReport: DocumentCallMediaSession
       startScreenShare: () => startScreenShare(),
       stopScreenShare,
       replaceLocalVideoTrack,
+      canPublish,
+      publishRevoked,
+      publishRevokedReason,
+      startPublishing,
       error: lvs.error,
     });
-  }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack]);
+  }, [onReport, lvs.connectionState, lvs.members, lvs.error, speakerUserId, toggleMute, setCameraEnabled, startScreenShare, stopScreenShare, replaceLocalVideoTrack, canPublish, publishRevoked, publishRevokedReason, startPublishing]);
 
   // ONE owner of the camera track. The join publishes mic and camera (through
   // transformVideoTrack, so the published track is already the effects

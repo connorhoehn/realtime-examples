@@ -95,8 +95,8 @@ import { HangoutShelfDock } from './HangoutShelfDock';
 import { useAuthedAttachmentSrc } from '../../hooks/useAuthedAttachmentSrc';
 import { useStageTokenProvider } from '../../hooks/useStageTokenProvider';
 import type { StageTokenRefusal } from '../../lib/stageTokenProvider';
-import { usePublishControl } from './usePublishControl';
-import { LocalPublishNotice, PublishChangeConfirm, PublishPermissionMenu } from './CallPublishControls';
+import { publishDisabledReason, publishRowMenu, usePublishControl } from './usePublishControl';
+import { LocalPublishNotice, PublishChangeConfirm } from './CallPublishControls';
 
 /** True when the URL has `?debug=1` — gates the dev panel render. */
 function isDebugEnabled(): boolean {
@@ -1511,6 +1511,53 @@ function HangoutSessionBody({
   }, [speakerSig]); // eslint-disable-line react-hooks/exhaustive-deps
   const { activeSpeakerId } = useActiveSpeaker({ participants: speakerParticipants });
 
+  // Who may publish: the host's per-row control (People tab) and our own
+  // revoked / granted state. See usePublishControl. Declared before the tiles
+  // because every surface marks a view-only participant.
+  // Optional: the overlay also mounts without a ToastProvider (doc-editor
+  // panel, component tests), where skipping the notification is fine.
+  const toastCtx = useToastOptional();
+  const { idToken: publishControlIdToken } = useIdentityContext();
+  const publishControl = usePublishControl({
+    sessionId,
+    lobbyName,
+    selfUserId,
+    idToken: publishControlIdToken,
+    remoteMembers,
+    nameOf: memberName,
+    publishRevoked,
+    publishRevokedReason,
+    startPublishing,
+    toast: toastCtx?.toast ?? null,
+    onRevoked: () => { setIsMuted(true); setIsCameraOn(false); },
+    onPublishingStarted: () => { setIsMuted(false); setIsCameraOn(!audioOnly); },
+  });
+  // participantId → the host's view of that person (what LVS says, or what
+  // the host just set until LVS agrees).
+  const publishTargetById = useMemo(
+    () => new Map(publishControl.participants.map((t) => [t.id, t])),
+    [publishControl.participants],
+  );
+  const accessOf = useCallback(
+    (id: string): { access?: 'view-only' } => (publishTargetById.get(id)?.viewOnly ? { access: 'view-only' } : {}),
+    [publishTargetById],
+  );
+  // Our own mic, camera and share say why they are off while we may not publish.
+  const ownPublishReason = publishBlocked
+    ? publishDisabledReason({ publishRevoked, canPublish: false })
+    : undefined;
+  const localAccess: { access?: 'view-only' } = publishBlocked ? { access: 'view-only' } : {};
+  // The host's ⋯ on another person's roster row; nobody else gets one.
+  const publishRequest = publishControl.request;
+  const publishBusy = publishControl.busy;
+  const isPublishHost = publishControl.isHost;
+  const rosterRowMenu = useCallback(
+    (row: RosterParticipant) => (isPublishHost && !row.isLocal
+      ? publishRowMenu(publishTargetById.get(row.id), publishRequest, publishBusy)
+      : null),
+    [isPublishHost, publishTargetById, publishRequest, publishBusy],
+  );
+
   // Build layout participants. ParticipantTile is purely presentational —
   // we pre-render <video> elements with srcObject attached.
   //
@@ -1547,8 +1594,9 @@ function HangoutSessionBody({
       isMuted,
       isLocal: true,
       videoElement,
+      ...(publishBlocked ? { access: 'view-only' as const } : {}),
     };
-  }, [localMember, displayName, isMuted, isCameraOn]);
+  }, [localMember, displayName, isMuted, isCameraOn, publishBlocked]);
 
   const layoutRemotes = useMemo<HangoutLayoutParticipant[]>(
     () => {
@@ -1644,10 +1692,11 @@ function HangoutSessionBody({
           displayName: name,
           isMuted: audioTrack ? audioTrack.muted : true,
           videoElement,
+          ...accessOf(m.participantId),
         };
       });
     },
-    [remoteMembers, participantId, identityUserId],
+    [remoteMembers, participantId, identityUserId, accessOf],
   );
 
   // Spotlight video ref for the PiPButton — points at the same element
@@ -1744,10 +1793,8 @@ function HangoutSessionBody({
   // The signaling already supports it — `call.invite` carrying this
   // call's callId + lobbyName rings the target, and their existing
   // toast/Join path drops them into this same lobby (findOrCreate keys
-  // on lobbyName, so they land in our SFU channel).
-  // Optional: the overlay also mounts without a ToastProvider (doc-editor
-  // panel, component tests), where skipping the notification is fine.
-  const toastCtx = useToastOptional();
+  // on lobbyName, so they land in our SFU channel). Toasts go through
+  // `toastCtx` (declared with the publish control above).
   const presenceCtx = usePresenceContextOptional();
   const presenceUsers = presenceCtx?.presenceUsers ?? [];
 
@@ -1826,7 +1873,8 @@ function HangoutSessionBody({
     id: localMember?.participantId ?? participantId,
     displayName,
     videoStream: localMember?.streams[0] ?? null,
-  }), [localMember, participantId, displayName]);
+    ...(publishBlocked ? { access: 'view-only' as const } : {}),
+  }), [localMember, participantId, displayName, publishBlocked]);
 
   const widgetRemote = useMemo<CallWidgetParticipant[]>(
     () => {
@@ -1856,30 +1904,14 @@ function HangoutSessionBody({
           // tile pattern). Audio-off surfaces as the muted-mic glyph.
           videoStream: cameraOn ? (m.streams[0] ?? null) : null,
           isMuted: audioTrack ? audioTrack.muted : true,
+          ...accessOf(m.participantId),
         });
       }
       return out;
     },
-    [remoteMembers],
+    [remoteMembers, accessOf],
   );
 
-  // Who may publish: the host's per-participant control (People tab) and our
-  // own revoked / granted state. See usePublishControl.
-  const { idToken: publishControlIdToken } = useIdentityContext();
-  const publishControl = usePublishControl({
-    sessionId,
-    lobbyName,
-    selfUserId,
-    idToken: publishControlIdToken,
-    remoteMembers,
-    nameOf: memberName,
-    publishRevoked,
-    publishRevokedReason,
-    startPublishing,
-    toast: toastCtx?.toast ?? null,
-    onRevoked: () => { setIsMuted(true); setIsCameraOn(false); },
-    onPublishingStarted: () => { setIsMuted(false); setIsCameraOn(!audioOnly); },
-  });
   // Granted back but not publishing yet: the mic and camera buttons are the
   // natural place to press, so they start publishing (both, as one WHIP).
   const publishStartPending = publishControl.grantReady;
@@ -1949,6 +1981,7 @@ function HangoutSessionBody({
         isLocal: true,
         isMuted,
         isScreenSharing,
+        ...(publishBlocked ? { access: 'view-only' as const } : {}),
       });
     }
     for (const m of remoteMembers) {
@@ -1956,10 +1989,11 @@ function HangoutSessionBody({
         id: m.participantId,
         displayName: m.displayName || safeDisplayName(undefined, m.userId),
         isScreenSharing: Boolean(m.screenStream),
+        ...accessOf(m.participantId),
       });
     }
     return rows;
-  }, [localMember, displayName, isMuted, isScreenSharing, remoteMembers]);
+  }, [localMember, displayName, isMuted, isScreenSharing, remoteMembers, publishBlocked, accessOf]);
 
   // Show roster only when 5+ in call (you + 4 remotes). Below that
   // the grid is self-documenting and the panel just steals canvas.
@@ -2116,9 +2150,10 @@ function HangoutSessionBody({
     displayName: r.displayName,
     isMuted: r.isMuted,
     isSpeaking: r.id === activeSpeakerId,
+    ...(r.access ? { access: r.access } : {}),
   }));
   const stripLocal = layoutLocal
-    ? { id: layoutLocal.id, displayName: layoutLocal.displayName, isMuted, isSpeaking: false }
+    ? { id: layoutLocal.id, displayName: layoutLocal.displayName, isMuted, isSpeaking: false, ...localAccess }
     : undefined;
 
   // Our own publish state over the stage: revoked (view-only), or granted
@@ -2332,27 +2367,20 @@ function HangoutSessionBody({
         icon: <UserPlusIcon size={16} />,
         content: (
           <div className="flex flex-col gap-3 p-2">
+            {/* The host's "Make view only" / "Allow to publish" is each
+                other person's row ⋯ (rowMenu); view-only people carry the
+                "View only" chip. */}
             <RosterPanel
               tone="dark"
               participants={rosterRows}
               activeSpeakerId={activeSpeakerId}
-              footer={publishControl.isHost ? (
-                // The dark side panel scopes the library's tokens with
-                // data-theme (see the Devices tab below); DropdownMenu has
-                // no tone prop of its own.
-                <div data-theme="dark">
-                  <PublishPermissionMenu
-                    participants={publishControl.participants}
-                    onSelect={publishControl.requestChange}
-                    disabled={publishControl.busy}
-                  />
-                </div>
-              ) : undefined}
+              rowMenu={rosterRowMenu}
+              rowMenuLabel={(row) => `Publishing for ${row.displayName}`}
             />
-            {publishControl.isHost && (
+            {isPublishHost && (
               <PublishChangeConfirm
                 pending={publishControl.pending}
-                busy={publishControl.busy}
+                busy={publishBusy}
                 onConfirm={publishControl.confirm}
                 onCancel={publishControl.cancel}
               />
@@ -2447,8 +2475,7 @@ function HangoutSessionBody({
      inviteCandidates, handleInvite, isRoom, roomSlug, effectsForSwap, isCameraOn, activeSidePanelTab, devicePreferences, handleDeviceChange, audioOnly,
      handleCallChatSend, callChatAttachmentSrc, callChatReplyTo, callChatChannel, callMemberIds, isJoined,
      handleCallChatLoadMore, callChatHasMore, callChatLoadingMore,
-     publishControl.isHost, publishControl.participants, publishControl.requestChange, publishControl.busy,
-     publishControl.pending, publishControl.confirm, publishControl.cancel],
+     rosterRowMenu, isPublishHost, publishControl.pending, publishBusy, publishControl.confirm, publishControl.cancel],
   );
 
   // Opening "Captions" must actually arm the audio tap — otherwise the tab
@@ -2687,6 +2714,9 @@ function HangoutSessionBody({
         audioDisabled={publishBlocked}
         videoDisabled={publishBlocked}
         screenShareDisabled={publishBlocked}
+        audioDisabledReason={ownPublishReason}
+        videoDisabledReason={ownPublishReason}
+        screenShareDisabledReason={ownPublishReason}
         onLeave={handleEnd}
         extras={
           <>
@@ -2753,7 +2783,7 @@ function HangoutSessionBody({
           onToggleMute={shelfToggleMute}
           onToggleCamera={shelfToggleCamera}
           onToggleScreenShare={shelfToggleScreenShare}
-          publishDisabledReason={publishBlocked ? 'The host turned off your camera and microphone' : undefined}
+          publishDisabledReason={ownPublishReason}
           devicePreferences={devicePreferences}
           onDeviceChange={shelfDeviceChange}
           sideTab={activeSidePanelTab}
@@ -2806,6 +2836,9 @@ function HangoutSessionBody({
               audioDisabled={publishBlocked}
               videoDisabled={publishBlocked}
               screenShareDisabled={publishBlocked}
+              audioDisabledReason={ownPublishReason}
+              videoDisabledReason={ownPublishReason}
+              screenShareDisabledReason={ownPublishReason}
               onLeave={handleEnd}
               // Same destinations the floating widget's dock gives you (Chat,
               // People, Effects, Devices, Captions) — a docked call used to
@@ -2892,6 +2925,9 @@ function HangoutSessionBody({
             audioDisabled={publishBlocked}
             videoDisabled={publishBlocked}
             screenShareDisabled={publishBlocked}
+            audioDisabledReason={ownPublishReason}
+            videoDisabledReason={ownPublishReason}
+            screenShareDisabledReason={ownPublishReason}
             onLeave={handleEnd}
             // The dock supplies People/Effects/Chat/Captions toggles itself;
             // only reactions is ours, or the expanded chrome shows two of each.
@@ -2934,6 +2970,15 @@ function HangoutSessionBody({
       onEndCall={handleEnd}
       onToggleMute={handleToggleMute}
       onToggleCamera={handleToggleCamera}
+      // While we may not publish the mic and camera (and the minimized
+      // pill's mute) are disabled with the reason as their tooltip, rather
+      // than silent no-ops.
+      audioDisabled={publishBlocked}
+      videoDisabled={publishBlocked}
+      screenShareDisabled={publishBlocked}
+      audioDisabledReason={ownPublishReason}
+      videoDisabledReason={ownPublishReason}
+      screenShareDisabledReason={ownPublishReason}
       // Docked = 320px: keep mic/cam/people/end + chat/captions (sm).
       // Screen share + effects live in the expanded chrome / settings
       // dialog (shrink-ladder audit: 8 mixed-size controls were 392px
@@ -3195,6 +3240,8 @@ function HangoutSessionBody({
               tone="dark"
               participants={rosterRows}
               activeSpeakerId={activeSpeakerId}
+              rowMenu={rosterRowMenu}
+              rowMenuLabel={(row) => `Publishing for ${row.displayName}`}
               className="!w-48"
             />
           )}

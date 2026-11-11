@@ -17,6 +17,12 @@
 // the tile grid — two subscriptions but the SDK dedups producers via
 // _producerIndex so it's functionally one source of truth.
 //
+// Publish control: when the host makes this participant view-only, the
+// hook keeps the call up as a viewer (`publishRevoked`); the controls are
+// disabled with the reason, a notice says so, and after a grant "Turn on
+// camera and mic" calls `startPublishing()` (never automatic). A final stage
+// close (`terminated`: kicked or refused) replaces the stage with why.
+//
 // Two-browser test:
 //   Open /hangout-demo in two tabs → click "Start hangout" in each →
 //   both see the other's video tile after WHIP/WHEP completes.
@@ -24,7 +30,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
 import { useStageTokenProvider } from '../hooks/useStageTokenProvider';
-import { useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+import { terminationMessage, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import { StreamVideo } from '@connorhoehn/ui-components/video';
 import {
   HangoutRoomHeader,
@@ -35,7 +41,10 @@ import {
   WrappedLVSHangoutLayout,
   type WrappedHangoutState,
 } from '@connorhoehn/ui-components/integrations/realtime-modules';
-import { Banner, Button, EmptyState } from '@connorhoehn/ui-components/shared';
+import { Banner, Button, EmptyState, useToastOptional } from '@connorhoehn/ui-components/shared';
+import type { ParticipantAccess } from '@connorhoehn/ui-components/video';
+import { LocalPublishNotice } from '../components/hangout/CallPublishControls';
+import { publishDisabledReason, useLocalPublishState } from '../components/hangout/usePublishControl';
 import { useIdentityContext } from '../contexts/IdentityContext';
 import { useWebSocketContext } from '../contexts/WebSocketContext';
 
@@ -73,7 +82,7 @@ function ActiveHangout({
 }: ActiveHangoutProps) {
   // The join token, refreshed through platform-api before it expires, so a
   // demo call outlives the 1-hour stage-token TTL.
-  const { getAuthToken } = useStageTokenProvider({
+  const { getAuthToken, refusal } = useStageTokenProvider({
     stageToken, sessionId, lobbyName: DEMO_LOBBY, participantId, idToken,
   });
   // We keep a thin useLVSHangout subscription here for the control
@@ -88,10 +97,41 @@ function ActiveHangout({
     startScreenShare,
     stopScreenShare,
     leave,
+    canPublish,
+    publishRevoked = false,
+    publishRevokedReason = null,
+    startPublishing,
+    terminated,
   } = useLVSHangout({ stageToken, userId, participantId, getAuthToken });
 
   const [isMuted, setIsMuted] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(true);
+
+  // Our own publishing: revoked (told, controls off with the reason) or
+  // granted back (offered, started only when asked).
+  const toast = useToastOptional()?.toast ?? null;
+  const publish = useLocalPublishState({
+    publishRevoked,
+    publishRevokedReason,
+    startPublishing: startPublishing ?? null,
+    toast,
+    onRevoked: () => { setIsMuted(true); setIsCameraOn(false); },
+    onPublishingStarted: () => { setIsMuted(false); setIsCameraOn(true); },
+  });
+  const ownReason = publishDisabledReason({ publishRevoked, canPublish });
+  const { grantReady, start: startPublishingNow } = publish;
+
+  // Who is view-only, keyed the way WrappedLVSHangoutLayout asks (the app
+  // user id when the SFU carries one, else the SFU user id); both
+  // subscriptions are opened with the same token and user id.
+  const viewOnlyKeys = useMemo(
+    () => new Set(participants.filter((p) => p.publishRevoked).map((p) => p.appUserId ?? p.userId)),
+    [participants],
+  );
+  const accessFor = useCallback(
+    (key: string): ParticipantAccess | undefined => (viewOnlyKeys.has(key) ? 'view-only' : undefined),
+    [viewOnlyKeys],
+  );
   const [duration, setDuration] = useState(0);
 
   useEffect(() => {
@@ -104,21 +144,25 @@ function ActiveHangout({
     return () => clearInterval(t);
   }, [isJoined]);
 
+  // Granted back and not publishing yet: the mic and camera buttons start
+  // publishing (both, as one publish) instead of toggling nothing.
   const handleToggleMute = useCallback(() => {
+    if (grantReady) { startPublishingNow(); return; }
     setIsMuted((m) => {
       const next = !m;
       toggleMute(next);
       return next;
     });
-  }, [toggleMute]);
+  }, [toggleMute, grantReady, startPublishingNow]);
 
   const handleToggleCamera = useCallback(() => {
+    if (grantReady) { startPublishingNow(); return; }
     setIsCameraOn((c) => {
       const next = !c;
       toggleCamera(next);
       return next;
     });
-  }, [toggleCamera]);
+  }, [toggleCamera, grantReady, startPublishingNow]);
 
   const handleToggleScreenShare = useCallback(() => {
     if (isScreenSharing) stopScreenShare();
@@ -177,10 +221,36 @@ function ActiveHangout({
             Open /hangout-demo in another tab and click Start hangout to join.
           </div>
         ) : null}
+        <LocalPublishNotice
+          revoked={publish.revoked}
+          revokedReason={publish.revokedReason}
+          grantReady={publish.grantReady}
+          starting={publish.starting}
+          onStart={publish.start}
+          refusal={refusal}
+        />
       </>
     ),
-    [isJoined],
+    [isJoined, publish.revoked, publish.revokedReason, publish.grantReady, publish.starting, publish.start, refusal],
   );
+
+  // LVS ended the stage for us (kicked or refused): final, nothing reconnects.
+  if (terminated) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <HangoutRoomHeader channelName="Hangout Demo" subtitle="Call ended" phase="ended" />
+        <div className="flex flex-1 items-center justify-center px-6">
+          <EmptyState
+            title={terminated.outcome === 'kicked' ? 'You were removed from the call' : 'The call refused you'}
+            body={terminationMessage(terminated)}
+            actionLabel="Back to the demo"
+            onAction={handleLeave}
+            testId="hangout-demo-terminated"
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -197,6 +267,7 @@ function ActiveHangout({
           participantId={participantId}
           userId={userId}
           localTileLabel={displayName}
+          accessFor={accessFor}
           overlay={renderOverlay}
           spotlightContent={spotlightContent}
         />
@@ -210,6 +281,9 @@ function ActiveHangout({
           onToggleAudio={handleToggleMute}
           onToggleVideo={handleToggleCamera}
           onToggleScreenShare={handleToggleScreenShare}
+          audioDisabledReason={ownReason}
+          videoDisabledReason={ownReason}
+          screenShareDisabledReason={ownReason}
           onLeave={handleLeave}
         />
       </div>

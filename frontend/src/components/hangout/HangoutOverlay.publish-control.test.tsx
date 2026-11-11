@@ -7,15 +7,17 @@
 //   - after a grant they are offered "Turn on camera and mic", and nothing
 //     starts until they press it;
 //   - the host (platform-api's `hostOf`, read from the session record) gets a
-//     "Who can publish" menu in the People tab, confirms, and the revoke goes
-//     to platform-api's participant route; anyone else gets no menu.
+//     ⋯ on each other person's People row ("Make view only" / "Allow to
+//     publish"), confirms, and the change goes to platform-api's participant
+//     route; the row then reads "View only". Anyone else gets no row action,
+//     and a 403 (not the host) takes it away.
 //
-// Library composites that carry the behaviour under test (DropdownMenu,
-// ConfirmDialog, Button) are the real ones; the video chrome is stubbed to
-// its contract, as in the overlay's other suites.
+// Library composites that carry the behaviour under test (RosterPanel,
+// DropdownMenu, ConfirmDialog, Button) are the real ones; the rest of the
+// video chrome is stubbed to its contract, as in the overlay's other suites.
 
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
 vi.mock('../../hooks/useChat', () => ({
@@ -24,8 +26,10 @@ vi.mock('../../hooks/useChat', () => ({
 
 type Tab = { id: string; content?: React.ReactNode };
 const widgetHandlers: { onToggleMute?: () => void; onToggleCamera?: () => void } = {};
+const widgetProps: { audioDisabledReason?: string; videoDisabledReason?: string; screenShareDisabledReason?: string } = {};
 
-vi.mock('@connorhoehn/ui-components/video', () => ({
+vi.mock('@connorhoehn/ui-components/video', async (importOriginal) => ({
+  RosterPanel: (await importOriginal<Record<string, unknown>>()).RosterPanel,
   CallNoticePill: ({ show, message, actions, 'data-testid': testId }: { show: boolean; message?: React.ReactNode; actions?: React.ReactNode; 'data-testid'?: string }) =>
     (show ? <div data-testid={testId}>{message}{actions}</div> : null),
   CallInterruptedNotice: () => null,
@@ -40,20 +44,23 @@ vi.mock('@connorhoehn/ui-components/video', () => ({
   ChatBubbleIcon: () => null,
   UserPlusIcon: () => null,
   // The widget: renders the stage, the People tab's body (so the roster and
-  // its footer are reachable) and keeps its mic/camera handlers to press.
-  CallWidget: ({ layoutComponent, dataAttrs, sidePanelTabs, onToggleMute, onToggleCamera }: {
+  // its row menus are reachable) and keeps its mic/camera handlers to press.
+  CallWidget: ({ layoutComponent, dataAttrs, sidePanelTabs, onToggleMute, onToggleCamera, audioDisabledReason, videoDisabledReason, screenShareDisabledReason }: {
     layoutComponent?: React.ReactNode;
     dataAttrs?: Record<string, string>;
     sidePanelTabs?: Tab[];
     onToggleMute?: () => void;
     onToggleCamera?: () => void;
+    audioDisabledReason?: string;
+    videoDisabledReason?: string;
+    screenShareDisabledReason?: string;
   }) => {
     widgetHandlers.onToggleMute = onToggleMute;
     widgetHandlers.onToggleCamera = onToggleCamera;
+    Object.assign(widgetProps, { audioDisabledReason, videoDisabledReason, screenShareDisabledReason });
     return React.createElement('div', dataAttrs, layoutComponent, sidePanelTabs?.find((t) => t.id === 'people')?.content);
   },
   HangoutLayout: () => React.createElement('div', { 'data-testid': 'hangout-layout' }),
-  RosterPanel: ({ footer }: { footer?: React.ReactNode }) => <div data-testid="roster">{footer}</div>,
   useActiveSpeaker: () => ({ activeSpeakerId: null }),
   useMuteWhileTalking: () => false,
   StreamVideo: () => null,
@@ -163,13 +170,14 @@ function hookReturn(over: Record<string, unknown> = {}) {
 const overlay = () => <HangoutOverlay open onClose={vi.fn()} sendMessage={vi.fn()} onMessage={() => () => {}} />;
 
 let fetchFn: ReturnType<typeof vi.fn>;
-function routeFetch(host: { startedBy?: string; hostUserId?: string }) {
+function routeFetch(host: { startedBy?: string; hostUserId?: string; refuse?: boolean }) {
   fetchFn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (url.includes('/api/video/sessions/sess-1?lobbyName=')) {
-      return new Response(JSON.stringify({ sessionId: 'sess-1', ...host }), { status: 200 });
+      return new Response(JSON.stringify({ sessionId: 'sess-1', startedBy: host.startedBy, hostUserId: host.hostUserId }), { status: 200 });
     }
     if (url.endsWith('/participants/bob-pid/revoke-publish') && init?.method === 'POST') {
+      if (host.refuse) return new Response('{}', { status: 403 });
       return new Response(JSON.stringify({
         sessionId: 'sess-1', participantId: 'bob-pid', userId: 'bob', role: 'subscriber', changed: true,
         publishPermission: { state: 'revoked', reason: null, by: 'svc', at: 'now' },
@@ -201,6 +209,14 @@ describe('HangoutOverlay — a participant whose publishing was revoked', () => 
     expect(hook.setCameraEnabled).not.toHaveBeenCalled();
     expect(hook.leave).not.toHaveBeenCalled();
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/You can still watch and listen/), { type: 'warning' });
+    // The widget's mic, camera and share say why they are off.
+    expect(widgetProps).toEqual({
+      audioDisabledReason: 'The host made you view-only',
+      videoDisabledReason: 'The host made you view-only',
+      screenShareDisabledReason: 'The host made you view-only',
+    });
+    // Your own People row says it too.
+    expect(within(screen.getByRole('complementary', { name: 'Call participants' })).getByText('View only')).toBeInTheDocument();
   });
 
   it('after a grant is offered the start button, and nothing starts until it is pressed', async () => {
@@ -255,23 +271,59 @@ describe('HangoutOverlay — a participant whose publishing was revoked', () => 
 });
 
 describe('HangoutOverlay — the host’s publish control', () => {
-  it('the host revokes a participant after confirming, through platform-api', async () => {
+  const bobMenu = () => screen.findByRole('button', { name: 'Publishing for Bob' });
+
+  it('the host makes a participant view only from their row, after confirming, through platform-api', async () => {
     routeFetch({ startedBy: 'me' });
     mockUseLVSHangout.mockReturnValue(hookReturn());
     render(overlay());
-    const trigger = await screen.findByTestId('call-publish-menu-trigger');
-    fireEvent.click(trigger);
-    const row = await screen.findByTestId('call-publish-row-bob-pid');
-    expect(row.textContent).toMatch(/Bob/);
-    expect(row.textContent).toMatch(/Can publish/);
-    fireEvent.click(row);
-    fireEvent.click(await screen.findByRole('button', { name: 'Make view-only' }));
+    // No action on your own row.
+    await bobMenu();
+    expect(screen.queryByRole('button', { name: 'Publishing for Me' })).not.toBeInTheDocument();
+    fireEvent.click(await bobMenu());
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Make view only/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Make Bob view only?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Make view only' }));
     await waitFor(() => expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith('/participants/bob-pid/revoke-publish'))).toBe(true));
     const [, init] = fetchFn.mock.calls.find(([u]) => String(u).endsWith('/revoke-publish'))!;
     expect(JSON.parse(String((init as RequestInit).body))).toEqual({ lobbyName: 'global-hangout' });
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Bob is now view-only', { type: 'success' }));
-    fireEvent.click(screen.getByTestId('call-publish-menu-trigger'));
-    expect((await screen.findByTestId('call-publish-row-bob-pid')).textContent).toMatch(/View only/);
+    // Bob's row now reads View only, and its action is the way back.
+    expect(within(screen.getByRole('complementary', { name: 'Call participants' })).getByText('View only')).toBeInTheDocument();
+    fireEvent.click(await bobMenu());
+    expect(await screen.findByRole('menuitem', { name: /Allow to publish/ })).toBeInTheDocument();
+  });
+
+  it('cancelling the confirm changes nothing', async () => {
+    routeFetch({ startedBy: 'me' });
+    mockUseLVSHangout.mockReturnValue(hookReturn());
+    render(overlay());
+    fireEvent.click(await bobMenu());
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Make view only/ }));
+    const dialog = await screen.findByRole('dialog', { name: 'Make Bob view only?' });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(fetchFn.mock.calls.some(([u]) => String(u).endsWith('/revoke-publish'))).toBe(false);
+    expect(within(screen.getByRole('complementary', { name: 'Call participants' })).queryByText('View only')).not.toBeInTheDocument();
+  });
+
+  it('a 403 (not the host) is shown and the row action goes away', async () => {
+    routeFetch({ startedBy: 'me', refuse: true });
+    mockUseLVSHangout.mockReturnValue(hookReturn());
+    render(overlay());
+    fireEvent.click(await bobMenu());
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Make view only/ }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Make view only' }));
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Only the host can change who may publish', { type: 'error' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Publishing for Bob' })).not.toBeInTheDocument());
+  });
+
+  it('a participant LVS reports view-only reads View only and offers Allow to publish', async () => {
+    routeFetch({ startedBy: 'me' });
+    mockUseLVSHangout.mockReturnValue(hookReturn({ members: [self, { ...bob, publishRevoked: true }] }));
+    render(overlay());
+    expect(within(screen.getByRole('complementary', { name: 'Call participants' })).getByText('View only')).toBeInTheDocument();
+    fireEvent.click(await bobMenu());
+    expect(await screen.findByRole('menuitem', { name: /Allow to publish/ })).toBeInTheDocument();
   });
 
   it('the document-review host wins over whoever started the session', async () => {
@@ -281,16 +333,16 @@ describe('HangoutOverlay — the host’s publish control', () => {
     await waitFor(() => expect(fetchFn).toHaveBeenCalled());
     // Let the session read settle (fetch, then json, then the state update).
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(screen.queryByTestId('call-publish-menu-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Publishing for Bob' })).not.toBeInTheDocument();
   });
 
-  it('anyone else gets no control', async () => {
+  it('anyone else gets no row action', async () => {
     routeFetch({ startedBy: 'someone-else' });
     mockUseLVSHangout.mockReturnValue(hookReturn());
     render(overlay());
     await waitFor(() => expect(fetchFn).toHaveBeenCalled());
     // Let the session read settle (fetch, then json, then the state update).
     await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-    expect(screen.queryByTestId('call-publish-menu-trigger')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Publishing for Bob' })).not.toBeInTheDocument();
   });
 });

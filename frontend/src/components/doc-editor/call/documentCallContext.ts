@@ -21,6 +21,7 @@ import type {
 } from '@connorhoehn/realtime-modules/client/video';
 import type { PersonEntry } from '../../../hooks/usePeopleDirectory';
 import type { DocumentCallMediaReport } from './DocumentCallMediaSession';
+import type { LocalPublishState, PublishChangeControl } from '../../hangout/usePublishControl';
 import type {
   CallSurfaceAction,
   CallSurfaceState,
@@ -53,6 +54,10 @@ export interface DocumentCallContextValue {
   incoming: UseIncomingDocumentCallsResult;
   /** The LVS session while joined (tiles' streams). */
   media: DocumentCallMediaReport | null;
+  /** Our own publishing: view-only since the host revoked it, or granted back and not started yet. */
+  publish: LocalPublishState;
+  /** The host's confirmed "Make view only" / "Allow to publish" (`useDocumentCall` revokePublish / grantPublish). */
+  publishChange: PublishChangeControl;
   /** Everyone the app knows, self included, with presence. */
   directory: PersonEntry[];
   reportPage: (report: DocumentCallPageReport | null) => void;

@@ -5,13 +5,20 @@
 // (each person's LVS stream), mic / camera device menus, share, People,
 // Documents, settings, pop-out and Leave. Mounted in `EditorShell`'s footer
 // ABOVE the composer, so the composer keeps the window's bottom edge.
+//
+// While the host has us view-only, mic, camera and share are disabled with
+// the reason; a view-only person's tile carries the eye. Granted back, the
+// dock offers "Turn on camera and mic" and the mic and camera buttons start
+// publishing (nothing starts on its own).
 
 import { useEffect, useMemo, useRef } from 'react';
 import { CallDock, StreamVideo, type CallDockParticipant, type CallDockPhase } from '@connorhoehn/ui-components/video';
+import { Button } from '@connorhoehn/ui-components/shared';
+import { publishDisabledReason } from '../../hangout/usePublishControl';
 import { useCompactCallDock } from '../../../hooks/useCompactCallDock';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
+import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, participantAccess, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
 
 /** A tile's stream, played at the chosen volume through the chosen speaker. */
 function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream; muted: boolean; volume: number; sinkId?: string | undefined }) {
@@ -60,6 +67,7 @@ export function CallDockBinding() {
         screenSharing: p.screenSharing,
         presenting: p.presenting,
         connection: p.state === 'reconnecting' ? 'reconnecting' : 'connected',
+        ...participantAccess(p),
       };
     });
   }, [call, lvsMembers, selfUserId, volume, sinkId, joinSeq]);
@@ -77,7 +85,12 @@ export function CallDockBinding() {
   const titleOf = (id: string) => ctx.page?.titleOf(id) ?? (id === meta.documentId ? meta.title : 'Document');
   const panelOpen = ctx.surface.surface === 'panel';
   const openPanel = () => ctx.dispatchSurface({ type: 'toggle', surface: 'panel' });
-  const shareReason = screenShareDisabledReason(call.participants, selfUserId);
+  const ownReason = publishDisabledReason({ publishRevoked: call.publishRevoked, canPublish: call.canPublish });
+  const shareReason = ownReason ?? screenShareDisabledReason(call.participants, selfUserId);
+  // Granted back and not publishing yet: either device button starts both.
+  const { grantReady, starting, start } = ctx.publish;
+  const toggleMic = grantReady ? start : call.toggleMic;
+  const toggleCamera = grantReady ? start : call.toggleCamera;
   const otherSpeaker = call.activeSpeakerId && call.activeSpeakerId !== selfUserId ? call.activeSpeakerId : null;
   const ended = call.ended;
 
@@ -96,22 +109,24 @@ export function CallDockBinding() {
       followingUserId={call.following?.userId ?? presenter?.userId ?? otherSpeaker ?? null}
       mic={{
         on: call.self.audioOn,
-        onToggle: call.toggleMic,
+        onToggle: toggleMic,
         devices: ctx.devices.microphones,
         ...(ctx.av.settings.microphoneId ? { selectedDeviceId: ctx.av.settings.microphoneId } : {}),
         onSelectDevice: (id) => ctx.av.update({ microphoneId: id }),
         permission: ctx.devices.permission.microphone,
         level: meterLevel(ctx.av.micLevel),
+        ...(ownReason ? { disabledReason: ownReason } : {}),
         'data-testid': 'call-dock-mic',
       }}
       camera={{
         on: call.self.cameraOn,
-        onToggle: call.toggleCamera,
+        onToggle: toggleCamera,
         devices: ctx.devices.cameras,
         ...(ctx.av.settings.cameraId ? { selectedDeviceId: ctx.av.settings.cameraId } : {}),
         onSelectDevice: (id) => ctx.av.update({ cameraId: id }),
         permission: ctx.devices.permission.camera,
         extraItems: [{ label: 'Blur background…', onSelect: () => ctx.dispatchSurface({ type: 'settings', tab: 'effects' }) }],
+        ...(ownReason ? { disabledReason: ownReason } : {}),
         'data-testid': 'call-dock-camera',
       }}
       screenShare={{
@@ -124,6 +139,13 @@ export function CallDockBinding() {
       peopleOpen={panelOpen}
       documentsOpen={panelOpen}
       onOpenSettings={() => ctx.dispatchSurface({ type: 'settings', tab: 'audio-video' })}
+      {...(grantReady ? {
+        extras: (
+          <Button variant="primary" size="sm" onClick={start} disabled={starting} data-testid="call-dock-start-publishing">
+            {starting ? 'Starting…' : 'Turn on camera and mic'}
+          </Button>
+        ),
+      } : {})}
       onPopOut={ctx.popOut}
       onLeave={() => { void call.leave(); }}
       canEndForEveryone={call.isHost && call.inCallCount > 1}

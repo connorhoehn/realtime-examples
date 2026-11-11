@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.13 — 2026-11-10
+
+### Changed
+- **ui-components 2.521.0** (replaces 2.509.0 in `frontend/`, the vendored tarball and its README) and **realtime-modules 0.148.0** (replaces 0.147.1 in the root, `src/` and `frontend/` pins, the two vendored tarballs and their READMEs). The twelve ui-components versions between needed no code change here: typecheck, lint and the frontend suite were green on the bump alone. realtime-modules 0.148 changes only `./client/video`, which the gateway does not import.
+- **Publish control on the library's surfaces.** The hangout host's "Who can publish" footer menu is gone: each other person's People row has a ⋯ (`RosterPanel rowMenu`) with "Make view only" / "Allow to publish", confirmed and toasted as before. A view-only participant reads "View only" on roster rows and carries the eye on every tile (`HangoutLayout`, `CallTileRow`, the shelf's `CallDock`, the audio strip and `CallWidget`). While you may not publish, mic, camera and share are disabled with the reason ("The host made you view-only" / "You joined as a viewer") on `MediaControlsBar`, the shelf `CallDock` and the floating `CallWidget` (which used to ignore the press silently).
+- **Document calls** use realtime-modules' publish control: the media session reports `canPublish`, `publishRevoked`, `publishRevokedReason`, `startPublishing` and each member's `publishRevoked` / `attributes`; the controller tells you when the host revokes or grants and offers "Turn on camera and mic" in the dock (never automatic; the mic and camera buttons start publishing after a grant); the dock's controls are disabled with the reason; people rows and tiles show View only; the host's row ⋯ calls `useDocumentCall` `revokePublish` / `grantPublish`, and a 403 removes it.
+- **Hangout demo** (`/hangout-demo`, realtime-modules `useLVSHangout`): view-only controls with the reason, the revoke / grant notice with "Turn on camera and mic", view-only tiles through `WrappedLVSHangoutLayout accessFor`, and a kicked or refused stage (`terminated`) replaces the stage with why.
+
+### Tests
+- `HangoutOverlay.view-only.test.tsx` (real CallWidget, MediaControlsBar, CallTileRow, CallDock), the host row menu in `HangoutOverlay.publish-control.test.tsx` (real RosterPanel; confirm, cancel, 403), `documentCallPublishControl.test.tsx` (the real controller, dock and side panel over a stand-in `useDocumentCall`), `HangoutDemoPage.publish-control.test.tsx`, and view-only people rows in `documentCallModel.test.ts`.
+
 ## 0.2.12 — 2026-11-09
 
 ### Fixed

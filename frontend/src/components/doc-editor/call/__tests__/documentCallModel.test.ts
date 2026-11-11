@@ -205,6 +205,12 @@ describe('people', () => {
     expect(inCallCountOf(rows)).toBe(1);
   });
 
+  it('marks a person the host made view-only, and nobody else', () => {
+    const rows = callPeople([person({ userId: 'connor', isHost: true }), person({ userId: 'bob', publishRevoked: true })]);
+    expect(rows.map((r) => [r.userId, r.access])).toEqual([['connor', undefined], ['bob', 'view-only']]);
+    expect('access' in rows[0]).toBe(false);
+  });
+
   it('orders people rows host, in call, invitees, left', () => {
     const rows = callPeople([
       person({ userId: 'carol', state: 'ringing' }),

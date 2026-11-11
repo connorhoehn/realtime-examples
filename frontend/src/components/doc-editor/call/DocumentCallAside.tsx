@@ -5,6 +5,10 @@
 // (present, open, add), copy link, manage access — and `InviteToCallDialog`
 // for `Invite...`. It lives in the app-wide controller's surface state, so it
 // stays open across document navigation while the call lasts.
+//
+// A view-only person's row reads "View only"; the host's ⋯ on another
+// in-call person's row adds "Make view only" / "Allow to publish", confirmed
+// first (the controller's `publishChange`, RM revokePublish / grantPublish).
 
 import { useMemo, useState } from 'react';
 import { InviteToCallDialog } from '@connorhoehn/ui-components/shared';
@@ -12,7 +16,9 @@ import { PickerDialog, useToastOptional } from '@connorhoehn/ui-components/share
 import { DocumentCallPanel } from '@connorhoehn/ui-components/video';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { callPeople, presentControl, presenterOf, reviewDocumentItems } from './documentCallModel';
+import { callPeople, presentControl, presenterOf, reviewDocumentItems, type CallPersonModel } from './documentCallModel';
+import { PublishChangeConfirm } from '../../hangout/CallPublishControls';
+import { publishRowMenu } from '../../hangout/usePublishControl';
 
 export interface DocumentCallAsideProps {
   /** Documents the reader can add to the review. */
@@ -50,6 +56,13 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
     .filter((p) => p.userId !== ctx.selfUserId)
     .map((p) => ({ userId: p.userId, name: p.displayName, ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}), alreadyInCall: inCallIds.has(p.userId) }));
   const pickable = documents.filter((d) => !meta.documentIds.includes(d.id));
+  const { publishChange } = ctx;
+  const canChangePublish = call.isHost && !publishChange.refused && !!call.revokePublish && !!call.grantPublish;
+  const publishMenu = (person: CallPersonModel) => (
+    canChangePublish && !person.isLocal && (person.state === 'in-call' || person.state === 'reconnecting')
+      ? publishRowMenu({ id: person.userId, name: person.name, viewOnly: person.access === 'view-only' }, publishChange.request, publishChange.busy)
+      : null
+  );
 
   return (
     <>
@@ -74,6 +87,7 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
             onRemove: call.removeParticipant,
             onMakeHost: call.transferHost,
           } : {}),
+          ...(canChangePublish ? { rowMenu: publishMenu } : {}),
         }}
         documents={{
           items,
@@ -98,6 +112,14 @@ export function DocumentCallAside({ documents, onManageAccess, onClose }: Docume
         loading={call.phase === 'connecting' && participants.length === 0}
         data-testid="document-call-panel"
       />
+      {canChangePublish && (
+        <PublishChangeConfirm
+          pending={publishChange.pending}
+          busy={publishChange.busy}
+          onConfirm={publishChange.confirm}
+          onCancel={publishChange.cancel}
+        />
+      )}
       <InviteToCallDialog
         open={inviteOpen}
         onClose={() => setInviteOpen(false)}
