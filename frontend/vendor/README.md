@@ -2,9 +2,9 @@
 
 `frontend/package.json` installs these checked-in archives with `file:` pins.
 
-- `connorhoehn-ui-components-2.521.0.tgz` — `@connorhoehn/ui-components`
-  2.521.0, `npm pack` of ui-components `99ac869b7`, installed under its real name.
-  SHA-256 `5719631254a2ea22e3f15b44b2de4ac4bb66a64cbf2524741b4da96230f23ce8`.
+- `connorhoehn-ui-components-2.522.0.tgz` — `@connorhoehn/ui-components`
+  2.522.0, `npm pack` of ui-components `0879a6ccd` (branch `fix/call-controls-a11y`), installed under its real name.
+  SHA-256 `0dbad80b17d0f612e9dcb88993aa46184a3751cafaf523ab29b8abcf12858cc1`.
 
 - `connorhoehn-realtime-modules-0.148.0.tgz` — `@connorhoehn/realtime-modules`
   0.148.0, `npm pack` of realtime-modules `2ac91c8`, byte-identical to

@@ -166,9 +166,9 @@ function docked(layout: 'shelf' | 'panel' | 'row') {
   return { dockElement, rerender: () => view.rerender(<HangoutOverlay {...props} />) };
 }
 
-/** Every control that names the reason, and whether each is disabled (natively or aria-disabled). */
+/** Every control whose accessible description is the reason, and whether each is disabled (natively or aria-disabled). */
 function reasonedControls(root: HTMLElement) {
-  return within(root).queryAllByTitle(REASON).map((el) => ({
+  return within(root).queryAllByRole('button', { description: REASON }).map((el) => ({
     el,
     disabled: el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true',
   }));

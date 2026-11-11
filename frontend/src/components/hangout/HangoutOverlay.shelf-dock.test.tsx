@@ -244,7 +244,8 @@ describe('HangoutOverlay — the conversation shelf', () => {
     const sink = tile.querySelector('[aria-hidden="true"] video') as unknown as { srcObject: MediaStream } | null;
     expect(sink?.srcObject.id).toBe('alice-stream');
     // Share is hers until she stops.
-    expect(within(dockElement).getByTestId('call-dock-share').hasAttribute('disabled')).toBe(true);
+    // Held by the reason: focusable (aria-disabled), not the native attribute.
+    expect(within(dockElement).getByTestId('call-dock-share')).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('Leave ends the call; pop-out undocks', () => {

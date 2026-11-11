@@ -124,9 +124,9 @@ const tree = () => (
   </DocumentCallController>
 );
 
-/** Every control that names the reason, and whether it is disabled. */
+/** Every control whose accessible description is the reason, and whether it is disabled. */
 function reasoned(root: HTMLElement) {
-  return within(root).queryAllByTitle(REASON).map((el) => el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true');
+  return within(root).queryAllByRole('button', { description: REASON }).map((el) => el.hasAttribute('disabled') || el.getAttribute('aria-disabled') === 'true');
 }
 
 afterEach(() => {

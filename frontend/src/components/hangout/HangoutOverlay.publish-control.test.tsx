@@ -202,7 +202,7 @@ describe('HangoutOverlay — a participant whose publishing was revoked', () => 
     const hook = hookReturn({ publishRevoked: true, canPublish: false, publishRevokedReason: 'off topic' });
     mockUseLVSHangout.mockReturnValue(hook);
     render(overlay());
-    expect(screen.getByTestId('call-publish-revoked-notice').textContent).toBe('The host made you view-only: off topic');
+    expect(screen.getByTestId('call-publish-revoked-notice').textContent).toBe('The host made you view-only: off topic. You can still watch and listen.');
     expect(screen.getByTestId('hangout-overlay')).toBeInTheDocument();
     act(() => { widgetHandlers.onToggleMute?.(); widgetHandlers.onToggleCamera?.(); });
     expect(hook.toggleMute).not.toHaveBeenCalledWith(false);

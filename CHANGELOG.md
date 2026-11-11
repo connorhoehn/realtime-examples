@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.14 — 2026-11-11
+
+### Changed
+- **ui-components 2.522.0** (replaces 2.521.0 in `frontend/`, the vendored tarball and its README): call-control accessibility. A control disabled with a reason (your mic, camera and share while view-only, on the floating widget, the docked `MediaControlsBar` and the shelf `CallDock`) stays in the tab order, draws a focus ring, and shows the reason in the library tooltip on hover and keyboard focus. The camera-off dock tile is dark in dark mode with a readable name; `CallNoticePill` wraps; roster rows keep the name and "(you)" by folding the View only chip to its eye; the side panel's tabs fold into "More" instead of being cut at the ✕.
+- The hangout roster beside the tiles no longer forces `!w-48`; the library's row layout fits the default width.
+- The view-only notice carries the host's reason as written plus "You can still watch and listen." (it was shortened because the pill could only show one line).
+
+### Tests
+- Held controls are found by their accessible description (the reason), not a native `title`, which the library no longer sets; the shelf dock's held Share is `aria-disabled` rather than natively disabled.
+
 ## 0.2.13 — 2026-11-10
 
 ### Changed

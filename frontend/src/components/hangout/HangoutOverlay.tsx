@@ -3246,7 +3246,6 @@ function HangoutSessionBody({
               activeSpeakerId={activeSpeakerId}
               rowMenu={rosterRowMenu}
               rowMenuLabel={(row) => `Publishing for ${row.displayName}`}
-              className="!w-48"
             />
           )}
         </div>

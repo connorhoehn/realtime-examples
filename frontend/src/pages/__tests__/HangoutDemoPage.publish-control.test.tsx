@@ -118,7 +118,7 @@ describe('HangoutDemoPage — publish control', () => {
     const h = hook({ selfRevoked: true });
     mockUseLVSHangout.mockReturnValue(h);
     render(<HangoutDemoPage />);
-    const controls = screen.getAllByTitle(REASON);
+    const controls = screen.getAllByRole('button', { description: REASON });
     expect(controls).toHaveLength(3);
     for (const c of controls) {
       expect(c).toHaveAttribute('aria-disabled', 'true');
@@ -126,7 +126,7 @@ describe('HangoutDemoPage — publish control', () => {
     }
     expect(h.toggleMute).not.toHaveBeenCalled();
     expect(h.startScreenShare).not.toHaveBeenCalled();
-    expect(screen.getByText('The host made you view-only: quiet please')).toBeInTheDocument();
+    expect(screen.getByText('The host made you view-only: quiet please. You can still watch and listen.')).toBeInTheDocument();
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/You can still watch and listen/), { type: 'warning' });
     expect(h.leave).not.toHaveBeenCalled();
   });
@@ -137,7 +137,7 @@ describe('HangoutDemoPage — publish control', () => {
     const granted = hook();
     mockUseLVSHangout.mockReturnValue(granted);
     rerender(<HangoutDemoPage />);
-    expect(screen.queryAllByTitle(REASON)).toHaveLength(0);
+    expect(screen.queryAllByRole('button', { description: REASON })).toHaveLength(0);
     expect(screen.getByRole('button', { name: 'Turn on camera and mic' })).toBeInTheDocument();
     expect(granted.startPublishing).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Unmute microphone' })); });
