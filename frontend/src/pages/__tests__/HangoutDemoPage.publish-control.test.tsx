@@ -34,10 +34,18 @@ vi.mock('@connorhoehn/ui-components/integrations/realtime-modules', () => ({
 }));
 
 const mockUseLVSHangout = vi.fn();
-vi.mock('@connorhoehn/realtime-modules/client/video', async (importOriginal) => ({
-  ...(await importOriginal<Record<string, unknown>>()),
-  useLVSHangout: () => mockUseLVSHangout(),
-}));
+/** The LVS config the hook found in context (the real `useLVSContext`, which throws outside an LVSProvider). */
+let lvsConfigSeen: { baseUrl: string; getAuthToken: () => unknown } | null = null;
+vi.mock('@connorhoehn/realtime-modules/client/video', async (importOriginal) => {
+  const actual = await importOriginal<Record<string, unknown> & { useLVSContext: () => { baseUrl: string; getAuthToken: () => unknown } }>();
+  return {
+    ...actual,
+    useLVSHangout: () => {
+      lvsConfigSeen = actual.useLVSContext();
+      return mockUseLVSHangout();
+    },
+  };
+});
 
 const endCall = vi.fn();
 vi.mock('../../hooks/useVideoCall', () => ({
@@ -88,8 +96,21 @@ function hook(over: { selfRevoked?: boolean; bobRevoked?: boolean; terminated?: 
 afterEach(() => {
   cleanup();
   mockUseLVSHangout.mockReset();
+  lvsConfigSeen = null;
   toast.mockReset();
   endCall.mockReset();
+});
+
+describe('HangoutDemoPage — LVS configuration', () => {
+  // realtime-modules' hooks read realtime-modules' LVSProvider; the app root
+  // mounts lvs-react's. Without the page's own provider the publisher threw
+  // "useLVSPublisher requires <LVSProvider>" and nothing connected.
+  it('gives the hangout hooks the SFU base URL and the stage-token provider', () => {
+    mockUseLVSHangout.mockReturnValue(hook());
+    render(<HangoutDemoPage />);
+    expect(lvsConfigSeen?.baseUrl).toMatch(/^https?:\/\//);
+    expect(lvsConfigSeen?.getAuthToken()).toBe('tok');
+  });
 });
 
 describe('HangoutDemoPage — publish control', () => {
@@ -105,7 +126,7 @@ describe('HangoutDemoPage — publish control', () => {
     }
     expect(h.toggleMute).not.toHaveBeenCalled();
     expect(h.startScreenShare).not.toHaveBeenCalled();
-    expect(screen.getByText(/turned off your camera and microphone \(quiet please\)/)).toBeInTheDocument();
+    expect(screen.getByText('The host made you view-only: quiet please')).toBeInTheDocument();
     expect(toast).toHaveBeenCalledWith(expect.stringMatching(/You can still watch and listen/), { type: 'warning' });
     expect(h.leave).not.toHaveBeenCalled();
   });

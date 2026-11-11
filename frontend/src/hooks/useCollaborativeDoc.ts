@@ -11,7 +11,7 @@
 // (`UseCollaborativeDocReturn`) so consumers like DocumentEditorPage
 // don't have to change.
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import * as Y from 'yjs';
 import { GatewayProvider, useYjsDoc } from '@connorhoehn/realtime-modules/client';
 import { useDocumentMetadata } from '@connorhoehn/ui-components/hooks';
@@ -118,6 +118,30 @@ function yMapToObject<T>(ymap: Y.Map<unknown>): T {
   return obj as T;
 }
 
+/**
+ * The Y.Doc's meta map holds only the keys someone has written. When the first
+ * write is call bookkeeping (`activeCallSessionId`, set when a call starts on
+ * a document whose own meta has not arrived or was never seeded), the map is
+ * non-empty but has no title, and the document header's `title.trim()` threw
+ * — the whole editor fell into its error boundary the moment the call began.
+ * Required fields missing from the map read as their empty defaults; keys that
+ * are present are kept as they are.
+ */
+export function completeDocumentMeta(documentId: string, meta: DocumentMeta | null): DocumentMeta | null {
+  if (!meta) return null;
+  return {
+    ...meta,
+    id: meta.id ?? documentId,
+    title: meta.title ?? '',
+    sourceType: meta.sourceType ?? 'notes',
+    sourceId: meta.sourceId ?? '',
+    createdBy: meta.createdBy ?? '',
+    createdAt: meta.createdAt ?? '',
+    aiModel: meta.aiModel ?? '',
+    status: meta.status ?? 'draft',
+  };
+}
+
 export function useCollaborativeDoc(
   options: UseCollaborativeDocOptions,
 ): UseCollaborativeDocReturn {
@@ -132,7 +156,8 @@ export function useCollaborativeDoc(
   });
 
   // Sub-hooks observing the shared Y.Doc / provider.
-  const { meta, updateMeta } = useDocumentMetadata(ydoc);
+  const { meta: rawMeta, updateMeta } = useDocumentMetadata(ydoc);
+  const meta = useMemo(() => completeDocumentMeta(documentId, rawMeta), [documentId, rawMeta]);
   const sectionApi = useSectionList(ydoc);
   const { awareness, participants } = useAwareness(provider, {
     userId,

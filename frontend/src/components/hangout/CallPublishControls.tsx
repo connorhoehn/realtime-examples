@@ -13,7 +13,7 @@
 import { Button, ConfirmDialog } from '@connorhoehn/ui-components/shared';
 import { CallNoticePill } from '@connorhoehn/ui-components/video';
 import type { StageTokenRefusal } from '../../lib/stageTokenProvider';
-import { revokedNotice, type PendingPublishChange } from './usePublishControl';
+import { revokedPillMessage, type PendingPublishChange } from './usePublishControl';
 
 export function PublishChangeConfirm({
   pending,
@@ -63,7 +63,7 @@ export function LocalPublishNotice({
       <CallNoticePill
         show
         tone="warning"
-        message={revokedNotice(revokedReason)}
+        message={revokedPillMessage(revokedReason)}
         data-testid="call-publish-revoked-notice"
       />
     );

@@ -2376,6 +2376,10 @@ function HangoutSessionBody({
               activeSpeakerId={activeSpeakerId}
               rowMenu={rosterRowMenu}
               rowMenuLabel={(row) => `Publishing for ${row.displayName}`}
+              // The panel's own width is a fixed side column (w-64); here it
+              // sits inside the tab, so it takes the tab's width. At w-64 a
+              // "View only" chip left room for "Bob …" and hid "(you)".
+              className="w-full"
             />
             {isPublishHost && (
               <PublishChangeConfirm

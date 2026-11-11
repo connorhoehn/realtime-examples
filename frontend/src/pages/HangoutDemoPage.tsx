@@ -29,8 +29,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useVideoCall } from '../hooks/useVideoCall';
-import { useStageTokenProvider } from '../hooks/useStageTokenProvider';
-import { terminationMessage, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
+import { useStageTokenProvider, type UseStageTokenProviderResult } from '../hooks/useStageTokenProvider';
+import { LVSProvider, terminationMessage, useLVSHangout } from '@connorhoehn/realtime-modules/client/video';
 import { StreamVideo } from '@connorhoehn/ui-components/video';
 import {
   HangoutRoomHeader,
@@ -50,6 +50,13 @@ import { useWebSocketContext } from '../contexts/WebSocketContext';
 
 // Stable lobby name — all tabs that click "Start hangout" land here.
 const DEMO_LOBBY = 'hangout-demo';
+
+// Where LVS answers. This page's hooks are realtime-modules' (useLVSHangout
+// here and inside WrappedLVSHangoutLayout), whose config comes from
+// realtime-modules' own LVSProvider. The app root mounts lvs-react's provider,
+// which those hooks cannot see: without the provider below the publisher threw
+// "useLVSPublisher requires <LVSProvider>" and the stage socket never opened.
+const LVS_BASE_URL = import.meta.env.VITE_VIDEO_ENDPOINT || 'http://localhost:3901';
 
 // ---------------------------------------------------------------------------
 // Active session view — rendered once stageToken is available
@@ -71,20 +78,30 @@ function formatDuration(s: number): string {
   return `${m}:${String(sec).padStart(2, '0')}`;
 }
 
-function ActiveHangout({
-  stageToken,
-  participantId,
-  sessionId,
-  idToken,
-  userId,
-  displayName,
-  onLeave,
-}: ActiveHangoutProps) {
+function ActiveHangout(props: ActiveHangoutProps) {
+  const { stageToken, sessionId, participantId, idToken } = props;
   // The join token, refreshed through platform-api before it expires, so a
-  // demo call outlives the 1-hour stage-token TTL.
+  // demo call outlives the 1-hour stage-token TTL. Both hangout subscriptions
+  // (ours and the tile grid's) read it, and the SFU base URL, from here.
   const { getAuthToken, refusal } = useStageTokenProvider({
     stageToken, sessionId, lobbyName: DEMO_LOBBY, participantId, idToken,
   });
+  return (
+    <LVSProvider baseUrl={LVS_BASE_URL} getAuthToken={getAuthToken}>
+      <ActiveHangoutStage {...props} getAuthToken={getAuthToken} refusal={refusal} />
+    </LVSProvider>
+  );
+}
+
+function ActiveHangoutStage({
+  stageToken,
+  participantId,
+  userId,
+  displayName,
+  onLeave,
+  getAuthToken,
+  refusal,
+}: ActiveHangoutProps & Pick<UseStageTokenProviderResult, 'getAuthToken' | 'refusal'>) {
   // We keep a thin useLVSHangout subscription here for the control
   // affordances + screen-share extraction. The tile grid below uses its
   // own subscription via WrappedLVSHangoutLayout.

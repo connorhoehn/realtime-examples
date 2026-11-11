@@ -371,10 +371,6 @@ function byHostThenJoin<T extends CallParticipantLike>(list: readonly T[], joinS
     .map(({ p }) => p);
 }
 
-/** The tile label: "You" for yourself, the display name otherwise. */
-export function tileName(p: Pick<CallParticipantLike, 'userId' | 'displayName'>, selfUserId: string): string {
-  return p.userId === selfUserId ? 'You' : p.displayName;
-}
 
 /** Screen share is one at a time: another sharer disables yours with their name. */
 export function screenShareDisabledReason(participants: readonly CallParticipantLike[], selfUserId: string): string | undefined {

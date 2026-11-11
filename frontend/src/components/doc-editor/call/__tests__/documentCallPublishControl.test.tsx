@@ -143,7 +143,12 @@ describe('document call — while you are view-only', () => {
     render(tree());
     const dock = screen.getByTestId('call-dock');
     expect(reasoned(dock)).toEqual([true, true, true]);
-    expect(within(within(dock).getByTestId('call-tile-connor')).getByRole('img', { name: 'View only' })).toBeInTheDocument();
+    const ownTile = within(dock).getByTestId('call-tile-connor');
+    expect(within(ownTile).getByRole('img', { name: 'View only' })).toBeInTheDocument();
+    // Labelled "You" by the dock, but its camera-off avatar is drawn from the
+    // person's own name — "You" there showed "YO".
+    expect(ownTile.getAttribute('data-dock-name')).toBe('Connor');
+    expect(within(ownTile).getByText('You')).toBeInTheDocument();
     expect(within(screen.getByTestId('call-person-status-connor')).getByText('View only')).toBeInTheDocument();
     fireEvent.click(within(dock).getByTestId('call-dock-mic'));
     expect(call.toggleMic).not.toHaveBeenCalled();

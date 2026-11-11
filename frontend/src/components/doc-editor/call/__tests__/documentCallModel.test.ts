@@ -33,7 +33,6 @@ import {
   reviewDocumentItems,
   screenShareDisabledReason,
   startDisabledReason,
-  tileName,
   tileOrder,
   toolbarCallLabel,
   type CallMetaLike,
@@ -230,7 +229,6 @@ describe('people', () => {
     const seq = new Map([['connor', 0], ['alice', 1], ['frank', 2], ['bob', 3]]);
     expect(tileOrder(hosted, 'connor', seq).map((p) => p.userId)).toEqual(['connor', 'alice', 'frank', 'bob']);
     expect(callPeople(hosted, seq).map((p) => p.userId)).toEqual(['connor', 'alice', 'frank', 'bob']);
-    expect(tileName({ userId: 'connor', displayName: 'Connor Hoehn' }, 'connor')).toBe('You');
   });
 
   it('disables share while someone else shares', () => {

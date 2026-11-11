@@ -47,6 +47,15 @@ export function publishDisabledReason(state: { publishRevoked?: boolean | undefi
   return undefined;
 }
 
+/**
+ * The one line over the stage while we are view-only. CallNoticePill is a
+ * single truncating line, so this stays short; the full sentence is the toast
+ * (`revokedNotice`).
+ */
+export function revokedPillMessage(reason: string | null): string {
+  return reason ? `The host made you view-only: ${reason}` : 'The host made you view-only. You can still watch and listen.';
+}
+
 export function revokedNotice(reason: string | null): string {
   return reason
     ? `The host turned off your camera and microphone (${reason}). You can still watch and listen.`

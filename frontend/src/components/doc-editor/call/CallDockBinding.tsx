@@ -18,7 +18,7 @@ import { publishDisabledReason } from '../../hangout/usePublishControl';
 import { useCompactCallDock } from '../../../hooks/useCompactCallDock';
 import { useNavigateOptional } from '../../../hooks/useNavigateOptional';
 import { useDocumentCallOptional } from './documentCallContext';
-import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, participantAccess, presenterOf, screenShareDisabledReason, tileName, tileOrder } from './documentCallModel';
+import { callErrorBanner, describeCallError, dockShown, formatElapsed, meterLevel, participantAccess, presenterOf, screenShareDisabledReason, tileOrder } from './documentCallModel';
 
 /** A tile's stream, played at the chosen volume through the chosen speaker. */
 function DockTileVideo({ stream, muted, volume, sinkId }: { stream: MediaStream; muted: boolean; volume: number; sinkId?: string | undefined }) {
@@ -58,7 +58,10 @@ export function CallDockBinding() {
       return {
         id: p.userId,
         userId: p.userId,
-        displayName: tileName(p, selfUserId),
+        // The person's own name, also on our tile: the dock labels the local
+        // tile "You" itself and draws the camera-off avatar's initials from
+        // this name ("You" here made them "YO").
+        displayName: p.displayName,
         isLocal,
         ...(p.avatarUrl ? { avatarUrl: p.avatarUrl } : {}),
         ...(stream ? { videoElement: <DockTileVideo stream={stream} muted={isLocal || p.mutedForMe} volume={volume} sinkId={sinkId} /> } : {}),

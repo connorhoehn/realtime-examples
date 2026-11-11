@@ -39,11 +39,54 @@ const dc = require('distributed-core');
 
 const Cluster: any = dc.Cluster;
 
-// A free-ish localhost port pair. Picked high to dodge the gateway's 8080 and
-// the conventional 7946 the prod default uses, so a stray local process can't
-// collide. The OS may still reject; the test tolerates a single retry band.
-const NODE_A_PORT = 17946;
-const NODE_B_PORT = 17947;
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const os = require('os');
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const net = require('net');
+
+// Gossip ports for the two nodes. They sit below every OS's ephemeral range
+// (macOS/BSD 49152+, Linux 32768+) so the kernel never hands them to another
+// socket mid-run — an OS-assigned port, by contrast, can be reused by a
+// parallel jest worker between probing it and the node binding it. Each port
+// is checked on both hosts the tests bind before use, and the band is walked
+// if a stray local process already holds one.
+const PORT_BAND_START = 17946;
+const PORT_BAND_SIZE = 50;
+
+function canListen(port: number, host: string): Promise<boolean> {
+  return new Promise((resolve) => {
+    const server = net.createServer();
+    server.once('error', () => resolve(false));
+    server.listen({ port, host, exclusive: true }, () => server.close(() => resolve(true)));
+  });
+}
+
+async function gossipPortPair(): Promise<[number, number]> {
+  const free: number[] = [];
+  for (let port = PORT_BAND_START; port < PORT_BAND_START + PORT_BAND_SIZE && free.length < 2; port++) {
+    if ((await canListen(port, '0.0.0.0')) && (await canListen(port, '127.0.0.1'))) free.push(port);
+  }
+  const [a, b] = free;
+  if (a === undefined || b === undefined) {
+    throw new Error(`no two free ports in ${PORT_BAND_START}-${PORT_BAND_START + PORT_BAND_SIZE - 1} on this host`);
+  }
+  return [a, b];
+}
+
+/**
+ * The interfaces of a k8s pod: loopback plus one address on the private pod
+ * network. distributed-core (0.51.1+) refuses every unsigned cluster message
+ * on a node whose wildcard bind could be reached on a public address, and it
+ * decides that from os.networkInterfaces(). The bootstrap's shape-2 path binds
+ * 0.0.0.0 with no cluster keys, which is only valid on a private network — so
+ * the wildcard-bind test runs under the pod's interfaces rather than whatever
+ * the host machine has (a laptop with a global IPv6 address counts as public
+ * even though an IPv4 wildcard bind is not reachable through it).
+ */
+const POD_INTERFACES = {
+  lo: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', mac: '00:00:00:00:00:00', internal: true, cidr: '127.0.0.1/8' }],
+  eth0: [{ address: '10.0.12.34', netmask: '255.255.0.0', family: 'IPv4', mac: '02:00:0a:00:0c:22', internal: false, cidr: '10.0.12.34/16' }],
+};
 
 const HAVE_TCP_CLUSTER =
   typeof Cluster === 'function' && typeof Cluster.create === 'function';
@@ -116,6 +159,12 @@ async function waitForMembers(cluster: any, expected: number, timeoutMs = 8000):
 
     let nodeA: any = null;
     let nodeB: any = null;
+    let NODE_A_PORT = 0;
+    let NODE_B_PORT = 0;
+
+    beforeEach(async () => {
+      [NODE_A_PORT, NODE_B_PORT] = await gossipPortPair();
+    });
 
     afterEach(async () => {
       for (const n of [nodeB, nodeA]) {
@@ -125,6 +174,7 @@ async function waitForMembers(cluster: any, expected: number, timeoutMs = 8000):
       }
       nodeA = null;
       nodeB = null;
+      jest.restoreAllMocks();
     });
 
     it('converges over TCP gossip and round-trips a PeerMessaging message', async () => {
@@ -170,8 +220,8 @@ async function waitForMembers(cluster: any, expected: number, timeoutMs = 8000):
       ]);
 
       expect(received).toHaveLength(1);
-      expect(received[0].from).toBe('node-a');
-      expect(received[0].payload).toEqual({ hello: 'from-a', n: 42 });
+      expect(received[0]?.from).toBe('node-a');
+      expect(received[0]?.payload).toEqual({ hello: 'from-a', n: 42 });
     });
 
     // -------------------------------------------------------------------------
@@ -194,6 +244,8 @@ async function waitForMembers(cluster: any, expected: number, timeoutMs = 8000):
     // convergence AND that every membership record carries the announce
     // address — never the wildcard bind host.
     it('binds 0.0.0.0 + announces a distinct addr (k8s shape) — converges, records carry announce addr', async () => {
+      jest.spyOn(os, 'networkInterfaces').mockReturnValue(POD_INTERFACES);
+
       nodeA = await makeNode({
         nodeId: 'node-a',
         port: NODE_A_PORT,

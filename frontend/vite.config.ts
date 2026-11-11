@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { loadEnv } from 'vite'
 import { buildCsp } from './scripts/csp'
+import { distributedCoreNodeModuleStub, distributedCoreNodeModuleStubEsbuild } from './scripts/nodeModuleStub'
 
 // The `@connorhoehn/realtime-modules/client/video` import path resolves
 // straight to the realtime-modules package. The previous bifurcation
@@ -32,30 +33,10 @@ export default defineConfig(({ mode }) => {
   plugins: [
     react(),
     tailwindcss(),
-    {
-      // realtime-modules' browser client (useCanvasDocument and the tiptap
-      // canvas adapter) requires `distributed-core/applications/document`.
-      // distributed-core 0.50.1's ESM build shares a chunk whose first line is
-      // `import { createRequire } from 'node:module'` (a Node-only CJS bridge),
-      // which Rollup cannot resolve for the browser. The document model never
-      // calls it: the chunk's `__require` only fires when a CJS `require` is
-      // missing, and the document entry never takes that path. Stub the
-      // import for distributed-core importers only, so a real use of
-      // `node:module` anywhere else still fails the build.
-      name: 'distributed-core-node-module-stub',
-      apply: 'build',
-      enforce: 'pre',
-      resolveId(source: string, importer?: string) {
-        if (source === 'node:module' && importer && /[\\/]distributed-core[\\/]/.test(importer)) {
-          return '\0distributed-core-node-module-stub'
-        }
-        return null
-      },
-      load(id: string) {
-        if (id !== '\0distributed-core-node-module-stub') return null
-        return 'export function createRequire() { return function browserRequire(id) { throw new Error("require(" + JSON.stringify(id) + ") is not available in the browser"); }; }'
-      },
-    },
+    // Stubs distributed-core's `node:module` import for the browser. The same
+    // stub is registered for the dev dependency optimizer below; see
+    // scripts/nodeModuleStub.ts for why both are needed.
+    distributedCoreNodeModuleStub(),
     {
       // Production builds only: swaps the <!--csp--> marker in index.html for
       // the policy meta (dev needs inline scripts for HMR).
@@ -75,6 +56,11 @@ export default defineConfig(({ mode }) => {
   // ui-components stays excluded — still uses same-React-instance semantics.
   // @local-ivs is excluded to avoid re-bundling its WebRTC native bindings.
   optimizeDeps: {
+    // esbuild pre-bundling does not run Vite plugins, so distributed-core's
+    // `node:module` stub must be given to it separately.
+    esbuildOptions: {
+      plugins: [distributedCoreNodeModuleStubEsbuild()],
+    },
     include: [
       // Load runtime singletons before serving the first page. The library is
       // excluded below, so its lazy imports are invisible to the cold scan.
