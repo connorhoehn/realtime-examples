@@ -6,6 +6,7 @@ import { scopedPipelineChannelDenial } from '../pipeline-bridge/run-access';
 import { documentPresenceChannelDenial } from '../realtime-fanout/doc-presence-access';
 import { workNodePresenceChannelDenial } from '../realtime-fanout/work-node-presence-access';
 import { skipAuthEnabled, insecureDevMode } from './skip-auth-guard';
+import { isGuestContext, GUEST_REFUSAL_MESSAGE } from './interview-guest';
 
 /**
  * Custom error class for authorization failures
@@ -143,6 +144,14 @@ function checkChannelPermissionUnbound(
     logger: any,
     metricsCollector: any,
 ): boolean {
+    // An interview's guest is refused every channel, before the org gate and
+    // the public:/admin: shortcuts: the portal's own gateway seats guests,
+    // this one seats none (interview-guest.ts).
+    if (isGuestContext(userContext)) {
+        if (metricsCollector) metricsCollector.recordMetric('AuthorizationDenials', 1);
+        throw new AuthzError(ErrorCodes.AUTHZ_CHANNEL_DENIED, 403, GUEST_REFUSAL_MESSAGE);
+    }
+
     // Org-boundary gate (GAP B.1 + F23), BEFORE the public:/admin: shortcuts
     // so neither can be used to step around an org boundary.
     //

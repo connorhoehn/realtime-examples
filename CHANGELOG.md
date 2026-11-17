@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Security
+- **The gateway seats no interview guest.** A candidate joining an interview has no account; the portal's own gateway seats them in one interview after the lead admits them and filters its call chat. This gateway knows neither, so it refuses a guest everywhere instead of filtering. A guest is any one of: a `sub` (or `?userId=` on the dev path) starting with `guest:`, `role: "interview-guest"`, or a `guest` claim that is an object (`src/middleware/interview-guest.ts`). Both auth paths, and the document-grant path, mark such a context `guest: true` with no admin, no channels and no `?roles=`; `validateToken` then refuses it with the ordinary 401 `AUTH_FAILED` ("This gateway does not seat interview guests"), which covers the WebSocket upgrade and every bearer HTTP route (chat conversations, history, pins, DM groups, presence snapshot, active calls, uploads, capability reads). `routerChannelDenial` and `checkChannelPermission` also refuse a guest context every channel, ahead of the presence, activity-feed, `public:` and admin shortcuts. Staff tokens are unchanged.
+
+### Tests
+- `test/interview-guest-refusal.test.js`: the three guest signs, the dev path (guest token, `?userId=guest:x` with `?roles=`/`?org=`), a verified guest token, the browser-route request shape, a guest context against huddle, presence, its own activity feed and wrapped channels, and staff behaviour pinned on each.
+
 ## 0.2.14 — 2026-11-11
 
 ### Changed

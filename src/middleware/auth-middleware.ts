@@ -9,6 +9,7 @@ import { readOrgClaim } from '../utils/org-claim';
 import { assertSkipAuthAllowed } from './skip-auth-guard';
 import * as http from 'http';
 import { skipAuthEnabled } from './skip-auth-guard';
+import { isInterviewGuest, GUEST_REFUSAL_MESSAGE } from './interview-guest';
 
 /**
  * Custom error class for authentication failures
@@ -44,6 +45,11 @@ interface UserContext {
     roles?: string[];
     /** The token's `exp` claim (epoch seconds); the socket is closed after it (core/token-expiry.ts). */
     exp?: number;
+    /**
+     * An interview's guest (interview-guest.ts). Such a context never carries
+     * `isAdmin`, `channels` or `roles`, and validateToken refuses it.
+     */
+    guest?: true;
 }
 
 /** Dev-only `?roles=` validation (SKIP_AUTH path): each role 1-32 chars of [a-z0-9_-], case-insensitive. */
@@ -115,11 +121,27 @@ class AuthMiddleware {
     }
 
     /**
-     * Validate JWT token from WebSocket connection request
+     * Validate JWT token from WebSocket connection request. Every WebSocket
+     * upgrade and every bearer-authenticated HTTP route comes through here,
+     * so this is where an interview's guest is refused: the portal's own
+     * gateway seats guests, this one seats none (interview-guest.ts).
      * @param req - HTTP upgrade request
      * @returns User context extracted from token
      */
     async validateToken(req: http.IncomingMessage): Promise<UserContext> {
+        const userContext = await this.resolveUserContext(req);
+        if (userContext.guest) {
+            this.logger.warn('Refused an interview guest');
+            throw new AuthError(ErrorCodes.AUTH_FAILED, 401, GUEST_REFUSAL_MESSAGE);
+        }
+        return userContext;
+    }
+
+    /**
+     * The user context a request's credentials name, guest mark included;
+     * nothing is refused here for being a guest (validateToken does that).
+     */
+    async resolveUserContext(req: http.IncomingMessage): Promise<UserContext> {
         // The explicit marker is checked before dev bypass: a scoped grant can never become a dev admin.
         const protocols = String(req.headers?.['sec-websocket-protocol'] ?? '').split(',').map(p => p.trim());
         let grantIndex = protocols.indexOf('document-grant-v1');
@@ -136,6 +158,9 @@ class AuthMiddleware {
                 if (!verify || !token) throw new Error('Document grant unavailable');
                 const grant = await verify(token);
                 if (!process.env.DOCUMENT_TENANT_ID || grant.tenantId !== process.env.DOCUMENT_TENANT_ID) throw new Error('Tenant denied');
+                if (isInterviewGuest(grant as unknown as Record<string, unknown>) || isInterviewGuest(grant.sub)) {
+                    return { userId: grant.sub, email: null, displayName: null, channels: [], isAdmin: false, orgId: grant.tenantId, guest: true };
+                }
                 return { userId: grant.sub, email: null, displayName: null, channels: [`doc:${grant.documentId}`], isAdmin: false, orgId: grant.tenantId, documentGrantToken: token, seedOwnerSub: grant.seedOwnerSub, ...(typeof grant.exp === 'number' ? { exp: grant.exp } : {}) };
             } catch { throw new AuthError(ErrorCodes.AUTH_FAILED, 401, 'Document authentication failed'); }
         }
@@ -150,6 +175,8 @@ class AuthMiddleware {
             let email: string | null = null;
             let displayName: string | null = null;
             let orgId: string | null = null;
+            // Any one guest sign (token claims or a `?userId=guest:...`) is enough.
+            let guest = false;
 
             const protocolHeader = req.headers['sec-websocket-protocol'];
             if (protocolHeader) {
@@ -161,6 +188,7 @@ class AuthMiddleware {
                         // Decode the JWT body without signature verification
                         // (dev bypass — trust the FE-minted token).
                         const decoded = jwt.decode(tok) as Record<string, unknown> | null;
+                        if (isInterviewGuest(decoded)) guest = true;
                         if (decoded && typeof decoded.sub === 'string') {
                             userId = decoded.sub;
                             if (typeof decoded.email === 'string') email = decoded.email;
@@ -214,6 +242,11 @@ class AuthMiddleware {
                 } else {
                     roles = parsed;
                 }
+            }
+
+            if (guest || isInterviewGuest(userId)) {
+                // No admin, no channels, no `?roles=`: a guest gets nothing.
+                return { userId, email: null, displayName: null, channels: [], isAdmin: false, orgId, guest: true };
             }
 
             this.logger.info(`[SKIP_AUTH] Accepting connection for user: ${userId}`);
@@ -306,6 +339,18 @@ class AuthMiddleware {
                 }
 
                 throw new AuthError(ErrorCodes.AUTH_FAILED, 401, 'Authentication failed');
+            }
+
+            if (isInterviewGuest(verified)) {
+                return {
+                    userId: verified.sub,
+                    email: null,
+                    displayName: null,
+                    channels: [],
+                    isAdmin: false,
+                    orgId: readOrgClaim(verified as Record<string, unknown>) ?? null,
+                    guest: true,
+                };
             }
 
             // Extract user context from claims
