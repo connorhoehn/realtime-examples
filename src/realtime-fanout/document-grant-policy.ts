@@ -1,6 +1,7 @@
 import { createDocumentGrantVerifierFromEnv, documentGrantAllows, type CRDTDocumentAction, type DocumentGrantClaims, type DocumentGrantOperation } from '@connorhoehn/realtime-modules/server';
 import { enforceChannelPermission } from './authz-interceptor';
 import { insecureDevMode } from '../middleware/skip-auth-guard';
+import { isInterviewGuest } from '../middleware/interview-guest';
 
 let verifier: ReturnType<typeof createDocumentGrantVerifierFromEnv> | undefined;
 export function documentGrantVerifier() {
@@ -27,6 +28,9 @@ export async function authorizeDocumentTokenOperation(token: string, channel: st
     const verify = documentGrantVerifier();
     if (!verify || !process.env.DOCUMENT_TENANT_ID || !channel.startsWith('doc:')) return false;
     const claims = await verify(token);
+    // A grant naming an interview guest is refused here as at the upgrade
+    // (auth-middleware.ts): a seated socket can present one in a frame.
+    if (isInterviewGuest(claims) || isInterviewGuest(claims.sub)) return false;
     if (!documentGrantAllows(claims, { tenantId: process.env.DOCUMENT_TENANT_ID, documentId: channel.slice(4), operation })) return false;
     if (operation !== 'edit' && operation !== 'manage') return true;
     const configured = process.env.PLATFORM_API_URL;
