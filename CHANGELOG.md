@@ -9,6 +9,9 @@
 ### Tests
 - `test/interview-guest-refusal.test.js`: the three guest signs, the dev path (guest token, `?userId=guest:x` with `?roles=`/`?org=`), a verified guest token, the browser-route request shape, a guest context against huddle, presence, its own activity feed and wrapped channels, and staff behaviour pinned on each.
 - `test/interview-guest-document-grant.test.js`: a guest grant (a `guest:` subject, or a staff-looking subject with the guest role, roles list or claim object) is refused at the upgrade on `document-grant-v1` and as an EdDSA bearer, and refused read and edit in a frame; a staff grant is unchanged.
+- `test/interview-guest-isolation.test.js`: two sockets at a real upgrade (the real `validateToken` behind a `ws` server on an ephemeral port): the guest gets 401 before any frame and staff are seated and allowed an `orgiq:huddle:` channel, on the SKIP_AUTH and the verified path; a signed token with a staff-looking subject and the guest role, roles entry or claim object is refused; the HMAC chat history route answers 401 to a guest bearer and to no credential when a secret is set, 503 with neither secret nor opt-in, and is open to anyone only under `SERVICE_AUTH_DEV_OPEN` with `INSECURE_DEV_MODE` (refused in production and at boot).
+- `test/bearer-routes-validate-token.test.js`: a judge over `server.ts` and `api-routes.ts`. Every handler the HTTP dispatcher calls must be listed as bearer, open or webhook; every bearer handler, and every method that reads an Authorization header, authenticates through `validateToken` and answers its status; the upgrade calls it before seating; the `/api/` family's one bearer read goes to `_authBrowserRoute`.
+- `test/integration/interview-guest-social-profile.test.js`: the same two-socket and HTTP checks against a running gateway on the portal's `social` profile; skipped unless `H6_SOCIAL_GATEWAY_URL` names a loopback URL.
 
 ## 0.2.14 — 2026-11-11
 
