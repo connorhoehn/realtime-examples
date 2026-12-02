@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.16 — 2026-12-01
+
+### Changed
+- Pins move in the root, `src/` and `cell-router/`: event-catalog 0.10.7 to 0.10.9 (2b7bcc30), service-runtime 0.7.3 to 0.8.1 (b4dcec13), distributed-core 0.51.2 to 0.52.0 (db7d7299). The vendored realtime-modules 0.148.0 archive is unchanged. No code change.
+
 ## 0.2.15 — 2026-12-01
 
 ### Security
