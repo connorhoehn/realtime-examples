@@ -24,7 +24,7 @@ REPOS=(
   service-runtime
   message-queue
   managed-nosql-store
-  aws-agentcore
+  agent-portal
   live-video-streaming
 )
 

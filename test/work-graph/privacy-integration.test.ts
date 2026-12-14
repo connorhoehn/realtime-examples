@@ -52,7 +52,7 @@ realDescribe('Active now real HTTP/WS privacy integration', () => {
 
     const computeApp = express();
     computeApp.use(express.json());
-    const computeRoute = await import('/Users/dev/Projects/aws-agentcore/middleware/dist/routes/internal-work-graph-compute.js');
+    const computeRoute = await import('/Users/dev/Projects/agent-portal/middleware/dist/routes/internal-work-graph-compute.js');
     computeApp.use('/internal/work-graph/compute-capabilities', computeRoute.internalWorkGraphComputeRouter);
     computeServer = await new Promise<Server>((resolve) => {
       const listening = computeApp.listen(0, '127.0.0.1', () => resolve(listening));
@@ -114,13 +114,13 @@ realDescribe('Active now real HTTP/WS privacy integration', () => {
     // process. No producer credential is configured here, so lifecycle
     // publication remains under the explicit signed-ingest assertions below,
     // while terminal source transitions still revoke open sessions.
-    const computeEmitter = await import('/Users/dev/Projects/aws-agentcore/middleware/dist/work-graph/compute-emitter.js');
+    const computeEmitter = await import('/Users/dev/Projects/agent-portal/middleware/dist/work-graph/compute-emitter.js');
     stopComputeProducer = computeEmitter.startComputeWorkGraphProducer();
   });
 
   afterAll(async () => {
     stopComputeProducer?.();
-    const reaper = await import('/Users/dev/Projects/aws-agentcore/middleware/dist/lib/devbox-reaper.js');
+    const reaper = await import('/Users/dev/Projects/agent-portal/middleware/dist/lib/devbox-reaper.js');
     reaper.stopReaper();
     if (server.listening) {
       await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -141,10 +141,10 @@ realDescribe('Active now real HTTP/WS privacy integration', () => {
     const day = new Date().toISOString().slice(0, 10);
     const graphPath = `/api/work-graph/people/${owner.sub}/graph?day=${day}&timezone=UTC`;
 
-    const fleet = await import('/Users/dev/Projects/aws-agentcore/middleware/dist/lib/devbox-fleet.js');
+    const fleet = await import('/Users/dev/Projects/agent-portal/middleware/dist/lib/devbox-fleet.js');
     const sourceSessionId = `devbox-${suffix.slice(0, 28)}`;
     fleet.registerBox({ id: `box-${suffix}`, sessionId: sourceSessionId, ownerId: owner.sub });
-    const jobs = await import('/Users/dev/Projects/aws-agentcore/middleware/dist/providers/agent-jobs.js');
+    const jobs = await import('/Users/dev/Projects/agent-portal/middleware/dist/providers/agent-jobs.js');
     const computeJob = await jobs.enqueueJob({ kind: 'devbox:task', title: 'Integration work', createdBy: owner.sub });
     expect(computeJob).not.toBeNull();
     await jobs.claimJob(computeJob!.id, `box-${suffix}`, sourceSessionId);

@@ -1046,7 +1046,7 @@ local_resource(
 local_resource(
     'agentcore-middleware',
     serve_cmd=' '.join([
-        'cd ' + os.getenv('HOME', '/root') + '/Projects/aws-agentcore/middleware',
+        'cd ' + os.getenv('HOME', '/root') + '/Projects/agent-portal/middleware',
         '&&', '(lsof -ti tcp:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE) + ' | xargs kill -9 2>/dev/null || true)',
         '&&',
         'PORT=' + str(HOST_PORT_AGENTCORE_MIDDLEWARE),
@@ -1069,7 +1069,7 @@ local_resource(
         'SERVICE_AUTH_SECRET=local-dev-service-auth-secret-0123456789',
         'npx tsx src/index.ts',
     ]),
-    deps=[os.getenv('HOME', '/root') + '/Projects/aws-agentcore/middleware/src'],
+    deps=[os.getenv('HOME', '/root') + '/Projects/agent-portal/middleware/src'],
     labels=['app'],
     links=['http://localhost:' + str(HOST_PORT_AGENTCORE_MIDDLEWARE) + '/health'],
     auto_init=True,
