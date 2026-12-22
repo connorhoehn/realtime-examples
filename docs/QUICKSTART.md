@@ -24,7 +24,6 @@ cd ~/Projects
 git clone https://github.com/connorhoehn/distributed-core.git
 git clone https://github.com/connorhoehn/event-catalog.git
 git clone https://github.com/connorhoehn/message-queue.git
-git clone https://github.com/connorhoehn/managed-nosql-store.git
 git clone https://github.com/connorhoehn/platform-api.git
 git clone https://github.com/connorhoehn/realtime-modules.git
 git clone https://github.com/connorhoehn/service-runtime.git
@@ -182,11 +181,11 @@ curl http://localhost:3003/api/health
 
 ### Compose build fails with "build context not found"
 
-All 10 repos must be siblings under the same parent directory. Re-check
+All 9 repos must be siblings under the same parent directory. Re-check
 that every `git clone` succeeded and the directories exist:
 
 ```bash
-ls ~/Projects | grep -E "distributed-core|event-catalog|message-queue|managed-nosql-store|platform-api|realtime-modules|service-runtime|ui-components|live-video-streaming|realtime-examples"
+ls ~/Projects | grep -E "distributed-core|event-catalog|message-queue|platform-api|realtime-modules|service-runtime|ui-components|live-video-streaming|realtime-examples"
 ```
 
 ## Shutting down

@@ -148,8 +148,12 @@ spec:
           ports:
             - containerPort: 8000
           env:
+            # Without these two the store refuses to listen beyond loopback
+            # unless it has MNS_DATA_TOKEN and MNS_ENCRYPTION_KEY.
             - name: NODE_ENV
-              value: production
+              value: development
+            - name: INSECURE_DEV_MODE
+              value: "true"
             - name: DATA_DIR
               value: /var/lib/ddb/raft
             - name: BACKUP_DIR

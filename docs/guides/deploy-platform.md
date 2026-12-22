@@ -36,14 +36,13 @@ Projects/
   dc-k8s-operator/      # operator + CRDs
   realtime-examples/    # gateway runtime (this repo)
   platform-api/         # HTTP pipeline/presence API
-  managed-nosql-store/  # local DynamoDB stand-in, built by docker compose
 ```
 
-All five are public. The commands below assume `~/Projects`; use your own folder.
+All four are public. The commands below assume `~/Projects`; use your own folder.
 
 ```bash
 mkdir -p ~/Projects && cd ~/Projects
-for repo in distributed-core dc-k8s-operator realtime-examples platform-api managed-nosql-store; do
+for repo in distributed-core dc-k8s-operator realtime-examples platform-api; do
   git clone "https://github.com/connorhoehn/$repo.git"
 done
 ```
@@ -75,7 +74,7 @@ ls ~/Projects/dc-k8s-operator/dist/controlplane/operator/cmd/operator.js
 ## Phase 1 — Start backing services (5 min)
 
 The gateway's `docker-compose.local.yml` starts Redis and a DynamoDB stand-in
-built from `managed-nosql-store`.
+built from the public `managed-nosql-store` repository.
 
 ```bash
 cd ~/Projects/realtime-examples

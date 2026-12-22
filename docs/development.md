@@ -8,8 +8,7 @@ to its gateway cell (`cell-router/`), and the Helm charts and manifests (`helm/`
 ## Run the pieces directly
 
 `npm run dev` needs Redis on 6379 and DynamoDB Local on 8000. `docker compose -f
-docker-compose.local.yml up --build redis dynamodb -d` starts both and needs
-`managed-nosql-store` cloned next to this repository.
+docker-compose.local.yml up --build redis dynamodb -d` starts both.
 
 ```bash
 npm ci                    # gateway dependencies

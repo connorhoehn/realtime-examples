@@ -4,6 +4,9 @@ services:
   dynamodb:
     image: ${MNS_IMAGE:?Set MNS_IMAGE to the tested managed-nosql-store image}
     environment:
+      # The store refuses to listen beyond loopback without keys unless both are set.
+      NODE_ENV: development
+      INSECURE_DEV_MODE: "true"
       NODE_ID: foundation-store
       CLUSTER_NODES: ""
       ANNOUNCE_ADDRESS: dynamodb

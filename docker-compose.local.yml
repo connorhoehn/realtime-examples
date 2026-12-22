@@ -39,14 +39,18 @@ services:
       start_period: 5s
 
   dynamodb:
-    # Built from the sibling checkout: the published image needs a GitHub login.
-    build:
-      context: ../managed-nosql-store
+    # Built from the public repository at a pinned commit; no checkout needed.
+    build: https://github.com/connorhoehn/managed-nosql-store.git#373d73db3821c9e55a7c42a569c630c8922fd4fa
     image: managed-nosql-store:local
     container_name: dynamodb
     ports:
-      - "8000:8000"
+      # Loopback only: the store has no authentication in this mode.
+      - "127.0.0.1:8000:8000"
     environment:
+      # In a container the store listens on every interface, and refuses to start
+      # there without MNS_DATA_TOKEN and MNS_ENCRYPTION_KEY unless both are set.
+      - NODE_ENV=development
+      - INSECURE_DEV_MODE=true
       - DATA_DIR=/var/lib/ddb/raft
       - BACKUP_DIR=/var/lib/ddb/backups
     networks:
