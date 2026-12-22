@@ -5,7 +5,7 @@
 // files only; new files get the recommended errors. Counts are a record, not
 // a ratchet ESLint enforces: re-run the script and review the diff.
 //
-// Totals: 34 files; button-explicit-variant 12, no-arbitrary-token-values 75, no-hand-rolled-separators 14, no-inline-style 21, no-raw-controls 1.
+// Totals: 33 files; button-explicit-variant 12, no-arbitrary-token-values 60, no-hand-rolled-separators 13, no-inline-style 21, no-raw-controls 1.
 export const UI_BASELINE = {
   "src/components/BigBrotherPanel.tsx": { "ui-components/no-arbitrary-token-values": 1, "ui-components/no-inline-style": 1 },
   "src/components/CanvasCursorBoard.tsx": { "ui-components/no-inline-style": 4 },
@@ -37,7 +37,6 @@ export const UI_BASELINE = {
   "src/pages/PipelineDemoPage.tsx": { "ui-components/no-hand-rolled-separators": 1 },
   "src/pages/RecordingsPage.tsx": { "ui-components/no-arbitrary-token-values": 15, "ui-components/no-hand-rolled-separators": 1 },
   "src/pages/RoomAdminPage.tsx": { "ui-components/no-arbitrary-token-values": 10, "ui-components/no-hand-rolled-separators": 1 },
-  "src/pages/RoomsPage.tsx": { "ui-components/no-arbitrary-token-values": 15, "ui-components/no-hand-rolled-separators": 1 },
   "src/pages/SharedRecordingPage.tsx": { "ui-components/no-arbitrary-token-values": 10 },
   "src/work-graph/ComputeCapabilitySessionPage.tsx": { "ui-components/button-explicit-variant": 1 },
   "src/work-graph/OwnerWorkGraphControls.tsx": { "ui-components/button-explicit-variant": 1 },

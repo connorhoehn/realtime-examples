@@ -1,13 +1,11 @@
 // frontend/src/pages/RoomsPage.tsx
 //
 // "Browse all rooms" surface. Lists every persistent hangout room the
-// caller can see (active by default; toggle to archived). Each card
-// surfaces name + slug + description + active-member count + createdBy
-// + lastActiveAt and a "Join" button that punts back into the main
-// app with a `?joinRoom=<slug>` query param — AppLayout reads that on
-// mount and opens the hangout overlay.
+// caller can see (active by default; toggle to archived). Each row shows
+// the name, slug, description, creator and last activity, with a "Join"
+// button that joins the room through HangoutDomainProvider.
 //
-// All chrome is from @connorhoehn/ui-components — no inline styles.
+// The page is the library's CollectionPage template with its DataTable body.
 // Data via @connorhoehn/realtime-modules/client/hangout-rooms.
 
 import {
@@ -19,13 +17,12 @@ import {
 import { useNavigateWithIdentity } from '../utils/devIdentityLink';
 import {
   Button,
-  Card,
-  EmptyState,
-  PageHeader,
-  SearchInput,
+  CollectionPage,
+  SegmentedControl,
   Select,
+  T,
+  type DataTableColumn,
 } from '@connorhoehn/ui-components/shared';
-import { HangoutRoomRow } from '@connorhoehn/ui-components/integrations/realtime-modules';
 import {
   useHangoutRooms,
   type ListRoomsQuery,
@@ -46,6 +43,16 @@ type SortMode = 'recent' | 'alpha';
 
 const SEARCH_DEBOUNCE_MS = 300;
 
+const STATE_OPTIONS: Array<{ value: RoomState; label: string }> = [
+  { value: 'active', label: 'Active' },
+  { value: 'archived', label: 'Archived' },
+];
+
+const SORT_OPTIONS: Array<{ value: SortMode; label: string }> = [
+  { value: 'recent', label: 'Last active' },
+  { value: 'alpha', label: 'Alphabetical' },
+];
+
 function relativeTime(iso: string | undefined): string {
   if (!iso) return '—';
   const then = new Date(iso).getTime();
@@ -63,6 +70,43 @@ function relativeTime(iso: string | undefined): string {
   const yr = Math.floor(day / 365);
   return `${yr}y ago`;
 }
+
+const ROOM_COLUMNS: DataTableColumn<Room>[] = [
+  {
+    key: 'name',
+    header: 'Room',
+    render: (room) => <T weight="medium">{room.name}</T>,
+    getFilterText: (room) => room.name,
+    truncate: true,
+  },
+  {
+    key: 'slug',
+    header: 'Address',
+    render: (room) => <T tone="secondary">/r/{room.slug}</T>,
+    getFilterText: (room) => `/r/${room.slug}`,
+    truncate: true,
+  },
+  {
+    key: 'description',
+    header: 'Description',
+    render: (room) => <T tone="secondary">{room.description || 'No description'}</T>,
+    getFilterText: (room) => room.description ?? '',
+    truncate: true,
+    width: '35%',
+  },
+  {
+    key: 'createdBy',
+    header: 'Created by',
+    render: (room) => room.createdBy || '—',
+    getFilterText: (room) => room.createdBy ?? '',
+    truncate: true,
+  },
+  {
+    key: 'lastActiveAt',
+    header: 'Last active',
+    render: (room) => relativeTime(room.lastActiveAt),
+  },
+];
 
 export function RoomsPage() {
   // Optional: this page also renders in a chat-only embed with no call stack,
@@ -157,231 +201,87 @@ export function RoomsPage() {
     navigate('/?createRoom=1');
   }, [navigate]);
 
+  const clearSearch = useCallback(() => setSearchInput(''), []);
+
   return (
-    <div className="flex flex-col h-full bg-[var(--color-surface)] text-[var(--color-text-primary)] overflow-y-auto">
-      <div className="px-6 py-5 border-b border-[var(--color-border)]">
-        <PageHeader
-          title="Rooms"
-          description="Persistent hangout rooms. Join one to drop into an ongoing call."
-          actions={
-            <Button variant="primary" size="sm" onClick={onCreateClick}>
-              + New room
-            </Button>
-          }
-        />
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex-1 min-w-60 max-w-md">
-            <SearchInput
-              value={searchInput}
-              onChange={setSearchInput}
-              onClear={() => setSearchInput('')}
-              placeholder="Search rooms..."
-              aria-label="Search rooms"
+    <CollectionPage<Room>
+      gutter="page"
+      className="h-full overflow-y-auto"
+      title="Rooms"
+      description="Persistent hangout rooms. Join one to drop into an ongoing call."
+      headerActions={
+        <Button variant="primary" size="sm" onClick={onCreateClick}>
+          + New room
+        </Button>
+      }
+      toolbarPlacement="band"
+      toolbar={{
+        label: 'Room filters',
+        search: {
+          value: searchInput,
+          onChange: setSearchInput,
+          placeholder: 'Search rooms...',
+          'aria-label': 'Search rooms',
+          collapsible: false,
+        },
+        children: (
+          <>
+            <SegmentedControl
+              aria-label="Room state"
+              size="sm"
+              value={stateTab}
+              onChange={(value) => setStateTab(value as RoomState)}
+              options={STATE_OPTIONS}
             />
-          </div>
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="rooms-sort"
-              className="text-xs text-[var(--color-text-secondary)]"
-            >
-              Sort
-            </label>
             <Select
               id="rooms-sort"
               size="sm"
               value={sortMode}
               onChange={(e) => setSortMode(e.target.value as SortMode)}
               aria-label="Sort rooms"
-              options={[
-                { value: 'recent', label: 'Last active' },
-                { value: 'alpha', label: 'Alphabetical' },
-              ]}
+              options={SORT_OPTIONS}
             />
-          </div>
-        </div>
-        <div
-          role="tablist"
-          aria-label="Room state"
-          className="mt-4 inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] p-0.5 bg-surface-inset"
-        >
-          {(['active', 'archived'] as RoomState[]).map((s) => {
-            const selected = s === stateTab;
-            return (
-              <Button
-                key={s}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setStateTab(s)}
-                variant={selected ? 'primary' : 'ghost'}
-                size="sm"
-                className="capitalize"
-              >
-                {s}
-              </Button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="flex-1 px-6 py-6">
-        {error && !isLoading && (
-          <div
-            role="alert"
-            className="mb-4 px-3 py-2 text-sm text-danger-fg bg-danger-bg border border-danger-border rounded-md flex items-center justify-between gap-3"
-          >
-            <span className="truncate">
-              Couldn&apos;t load rooms: {error.message}
-            </span>
-            <Button
-              type="button"
-              variant="link"
-              size="sm"
-              onClick={() => void refetch()}
-              className="text-danger"
-            >
-              Retry
-            </Button>
-          </div>
-        )}
-
-        {isLoading && (
-          <div
-            aria-busy="true"
-            aria-live="polite"
-            className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-          >
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-              <div
-                key={i}
-                aria-hidden="true"
-                className="h-45 rounded-lg border border-[var(--color-border)] bg-surface-inset animate-pulse"
-              />
-            ))}
-          </div>
-        )}
-
-        {!isLoading && !error && sortedRooms.length === 0 && (
-          <EmptyState
-            title={searchTerm ? 'No rooms match your search' : `No ${stateTab} rooms`}
-            body={
-              searchTerm
-                ? 'Try a different query or clear the search.'
-                : stateTab === 'active'
-                  ? 'Create one from the main app to get started.'
-                  : 'Archived rooms will show up here after you archive an active one.'
-            }
-            actionLabel={searchTerm ? 'Clear search' : undefined}
-            onAction={searchTerm ? () => setSearchInput('') : undefined}
-          />
-        )}
-
-        {!isLoading && !error && sortedRooms.length > 0 && (
-          <ul
-            role="list"
-            data-testid="rooms-grid"
-            className="grid gap-4 grid-cols-1 md:grid-cols-2 lg:grid-cols-3"
-          >
-            {sortedRooms.map((room) => (
-              <li key={room.slug}>
-                <RoomCard room={room} onJoin={() => onJoinClick(room.slug)} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-    </div>
-  );
-}
-
-interface RoomCardProps {
-  room: Room;
-  onJoin: () => void;
-}
-
-function RoomCard({ room, onJoin }: RoomCardProps) {
-  // Tab+Enter on the card should fall through to the Join button.
-  const onCardKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      // Only handle when the focus is on the card itself, not on the
-      // inner button (which fires its own click on Enter/Space).
-      if (e.target === e.currentTarget) {
-        e.preventDefault();
-        onJoin();
-      }
-    }
-  };
-
-  return (
-    <Card padding="md" className="h-full flex flex-col">
-      <div
-        role="group"
-        aria-label={`Room ${room.name}`}
-        tabIndex={0}
-        onKeyDown={onCardKeyDown}
-        className="flex-1 flex flex-col gap-3 focus:outline-none focus:ring-2 focus:ring-primary rounded-md"
-      >
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <span aria-hidden="true" className="text-[var(--color-text-tertiary)] font-semibold">
-                #
-              </span>
-              <h2 className="text-base font-semibold truncate">{room.name}</h2>
-            </div>
-            <p className="text-xs text-[var(--color-text-tertiary)] mt-0.5 truncate font-mono">
-              /r/{room.slug}
-            </p>
-          </div>
-          {room.state === 'archived' && (
-            <span className="text-[10px] uppercase tracking-wide font-semibold text-[var(--color-text-tertiary)] border border-[var(--color-border)] rounded px-1.5 py-0.5">
-              archived
-            </span>
-          )}
-        </div>
-
-        {room.description ? (
-          <p className="text-sm text-[var(--color-text-secondary)] line-clamp-2">
-            {room.description}
-          </p>
-        ) : (
-          <p className="text-sm text-[var(--color-text-tertiary)] italic">
-            No description
-          </p>
-        )}
-
-        <div className="mt-auto">
-          <HangoutRoomRow
-            slug={room.slug}
-            name={room.name}
-            occupancy={null}
-            className="!cursor-default pointer-events-none"
-          />
-        </div>
-
-        <dl className="grid grid-cols-2 gap-2 text-xs text-[var(--color-text-secondary)]">
-          <div className="min-w-0">
-            <dt className="text-[var(--color-text-tertiary)]">Created by</dt>
-            <dd className="truncate">{room.createdBy || '—'}</dd>
-          </div>
-          <div className="min-w-0 text-right">
-            <dt className="text-[var(--color-text-tertiary)]">Last active</dt>
-            <dd className="truncate">{relativeTime(room.lastActiveAt)}</dd>
-          </div>
-        </dl>
-
-        <div className="pt-2 flex justify-end">
+          </>
+        ),
+      }}
+      loading={isLoading}
+      error={error && !isLoading ? `Couldn't load rooms: ${error.message}` : undefined}
+      onRetry={() => void refetch()}
+      empty={{
+        title: searchTerm ? 'No rooms match your search' : `No ${stateTab} rooms`,
+        description: searchTerm
+          ? 'Try a different query or clear the search.'
+          : stateTab === 'active'
+            ? 'Create one from the main app to get started.'
+            : 'Archived rooms will show up here after you archive an active one.',
+        action: searchTerm ? (
+          <Button variant="secondary" size="sm" onClick={clearSearch}>
+            Clear search
+          </Button>
+        ) : undefined,
+      }}
+      table={{
+        'aria-label': 'Rooms',
+        data: sortedRooms,
+        columns: ROOM_COLUMNS,
+        keyField: (room) => room.slug,
+        staticRows: 'A room opens with its Join button',
+        narrow: true,
+        rowActionsHeader: 'Join',
+        rowActionsHeaderHidden: true,
+        rowActions: (room) => (
           <Button
             variant="primary"
             size="sm"
-            onClick={onJoin}
+            onClick={() => onJoinClick(room.slug)}
             disabled={room.state === 'archived'}
+            aria-label={room.state === 'archived' ? `${room.name} is archived` : `Join ${room.name}`}
           >
             {room.state === 'archived' ? 'Archived' : 'Join'}
           </Button>
-        </div>
-      </div>
-    </Card>
+        ),
+      }}
+    />
   );
 }
 
