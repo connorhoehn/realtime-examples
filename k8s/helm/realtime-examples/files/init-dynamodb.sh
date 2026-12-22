@@ -99,6 +99,63 @@ create_table crdt-snapshots \
     AttributeName=documentId,KeyType=HASH \
     AttributeName=timestamp,KeyType=RANGE
 
+# Chat: without chat-messages the gateway refuses every message ("could not be
+# stored"). Shapes match infra/dynamodb-schemas.json.
+create_table chat-messages \
+  --attribute-definitions \
+    AttributeName=channelId,AttributeType=S \
+    AttributeName=messageId,AttributeType=S \
+  --key-schema \
+    AttributeName=channelId,KeyType=HASH \
+    AttributeName=messageId,KeyType=RANGE
+
+create_table chat-members \
+  --attribute-definitions \
+    AttributeName=channel,AttributeType=S \
+    AttributeName=userId,AttributeType=S \
+  --key-schema \
+    AttributeName=channel,KeyType=HASH \
+    AttributeName=userId,KeyType=RANGE
+
+create_table chat-reads \
+  --attribute-definitions \
+    AttributeName=channel,AttributeType=S \
+    AttributeName=userId,AttributeType=S \
+  --key-schema \
+    AttributeName=channel,KeyType=HASH \
+    AttributeName=userId,KeyType=RANGE
+
+create_table chat-conversations \
+  --attribute-definitions \
+    AttributeName=userId,AttributeType=S \
+    AttributeName=channel,AttributeType=S \
+  --key-schema \
+    AttributeName=userId,KeyType=HASH \
+    AttributeName=channel,KeyType=RANGE \
+  --global-secondary-indexes '[
+    {
+      "IndexName":"channel-index",
+      "KeySchema":[{"AttributeName":"channel","KeyType":"HASH"}],
+      "Projection":{"ProjectionType":"ALL"}
+    }
+  ]'
+
+create_table chat-reactions \
+  --attribute-definitions \
+    AttributeName=channelId,AttributeType=S \
+    AttributeName=reactionKey,AttributeType=S \
+  --key-schema \
+    AttributeName=channelId,KeyType=HASH \
+    AttributeName=reactionKey,KeyType=RANGE
+
+create_table chat-pins \
+  --attribute-definitions \
+    AttributeName=channelId,AttributeType=S \
+    AttributeName=messageId,AttributeType=S \
+  --key-schema \
+    AttributeName=channelId,KeyType=HASH \
+    AttributeName=messageId,KeyType=RANGE
+
 create_table crdt-documents \
   --attribute-definitions \
     AttributeName=documentId,AttributeType=S \

@@ -72,6 +72,8 @@ WORKDIR /build
 #   - schemas/                ← `@schemas` Vite alias (../schemas)
 COPY lib/web-broadcast-shim/ ./lib/web-broadcast-shim/
 COPY schemas/ ./schemas/
+# `npm run build` fetches the camera-effects models through this script.
+COPY scripts/fetch-media-effects-assets.mjs ./scripts/
 # Frontend source. .dockerignore keeps node_modules/dist/test-results out.
 COPY frontend/ ./frontend/
 WORKDIR /build/frontend
