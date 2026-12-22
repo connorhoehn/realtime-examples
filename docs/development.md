@@ -27,7 +27,6 @@ next to this one before `npm ci` in `frontend/`.
 npm run build             # compile the server
 npm test                  # unit tests
 npm run test:integration  # integration tests
-npm run lint
 npm run check:types-sync  # pipeline types against the schema and, when they are
                           # checked out next to this repo, the sibling libraries
 
