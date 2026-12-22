@@ -82,7 +82,8 @@ WORKDIR /build/frontend
 # install script; esbuild/vite ship platform binaries as optionalDependencies,
 # and a native lz4 rebuild has no toolchain in this image.
 RUN npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
-RUN npm run build && test -f dist/index.html
+# Vite needs more than Node's default 2 GB heap here.
+RUN NODE_OPTIONS=--max-old-space-size=4096 npm run build && test -f dist/index.html
 
 # Stage 1b: Placeholder frontend (DEFAULT source for /public).
 #
