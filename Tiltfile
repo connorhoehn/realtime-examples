@@ -857,10 +857,10 @@ local_resource(
         'ADMIN_TOKEN=admin',
         # Cognito JWT validation — SFU's /api/sessions auth middleware
         # rejects with 500 auth_config_error when COGNITO_USER_POOL_ID is
-        # unset. Mirror the pool the frontend uses (see frontend/.env) so
-        # the same JWT that authenticates platform-api also authenticates
-        # the LVS proxy hop. Region defaults to us-east-1 in the middleware.
-        'COGNITO_USER_POOL_ID=us-east-1_1cBzDswEa',
+        # unset. To test with real tokens, start Tilt with
+        # COGNITO_USER_POOL_ID set to the pool the frontend uses (see
+        # frontend/.env); the local dev tokens below need no real pool.
+        'COGNITO_USER_POOL_ID=' + (os.getenv('COGNITO_USER_POOL_ID') or 'us-east-1_localdev000'),
         'COGNITO_REGION=us-east-1',
         # Local-dev auth bypass — the frontend's `useAuth` mints dev tokens
         # with `alg: 'none'` (see frontend/src/hooks/useAuth.ts:mintDevIdentity)
