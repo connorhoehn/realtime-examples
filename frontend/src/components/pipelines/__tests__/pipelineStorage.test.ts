@@ -354,4 +354,43 @@ describe('pipelineStorage', () => {
     });
     expect(() => importPipelineJSON(bogusNode)).toThrow(/Invalid pipeline/);
   });
+
+  describe('importPipelineJSON with the agent-loop steps', () => {
+    const importNodes = (nodes: Array<Record<string, unknown> & { type: string }>) =>
+      importPipelineJSON(JSON.stringify({
+        ...makeDef({ id: 'p-agent-loop' }),
+        nodes: nodes.map((data, i) => ({ id: `n${i}`, type: data.type, position: { x: i * 200, y: 0 }, data })),
+        edges: [],
+      }));
+
+    test('accepts deck, meeting and agenda steps', () => {
+      const imported = importNodes([
+        { type: 'trigger', triggerType: 'manual' },
+        { type: 'deck', specFrom: '$.steps.draft.text', retryPolicy: { maxAttempts: 2, backoffMs: 500, backoffMultiplier: 2 } },
+        { type: 'deck', spec: { title: 'Inline deck', slides: [] } },
+        { type: 'meeting:create', team: 'platform', proposeInMinutes: 60, durationMinutes: 45 },
+        { type: 'agenda:write', agendaFrom: '{{ context.agenda }}' },
+        { type: 'agenda:write', agenda: { title: 'Sync', items: [{ text: 'Status', owner: 'ana', minutes: 5 }], owners: ['ana'] } },
+        { type: 'agenda:write', agenda: '- Status' },
+      ]);
+      expect(imported.nodes.map(n => n.type)).toEqual([
+        'trigger', 'deck', 'deck', 'meeting:create', 'agenda:write', 'agenda:write', 'agenda:write',
+      ]);
+    });
+
+    test.each([
+      ['a deck spec path that is not a string', { type: 'deck', specFrom: 7 }],
+      ['a deck retry policy without its delays', { type: 'deck', retryPolicy: { maxAttempts: 2 } }],
+      ['a meeting length that is not a number', { type: 'meeting:create', durationMinutes: 'thirty' }],
+      ['an agenda whose items have no text', { type: 'agenda:write', agenda: { title: 'Sync', items: [{ owner: 'ana' }], owners: [] } }],
+      ['the short planner name of a meeting step', { type: 'meeting' }],
+    ])('rejects %s', (_name, data) => {
+      expect(() => importNodes([data])).toThrow(/Invalid pipeline/);
+    });
+
+    test('rejects an agent step with an unknown runtime', () => {
+      expect(() => importNodes([{ type: 'agent', prompt: 'x', runtime: 'devbox' }])).not.toThrow();
+      expect(() => importNodes([{ type: 'agent', prompt: 'x', runtime: 'moon' }])).toThrow(/Invalid pipeline/);
+    });
+  });
 });

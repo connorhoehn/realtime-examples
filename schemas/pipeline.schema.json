@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/hoehn/realtime-examples/schemas/pipeline.schema.json",
+  "$id": "https://github.com/connorhoehn/realtime-examples/schemas/pipeline.schema.json",
   "title": "PipelineDefinition",
   "description": "Standalone JSON Schema (Draft 2020-12) for a pipeline definition. Authoritative source of shape is frontend/src/types/pipeline.ts — keep in sync per TYPES_SYNC.md. Usable outside an OpenAPI context (e.g. for importPipelineJSON input validation).",
   "type": "object",
@@ -61,7 +61,11 @@
       "properties": {
         "maxAttempts": { "type": "integer", "minimum": 1, "maximum": 10 },
         "backoffMs": { "type": "integer", "minimum": 100, "maximum": 60000 },
-        "backoffMultiplier": { "type": "number", "minimum": 1, "maximum": 5 }
+        "backoffMultiplier": { "type": "number", "minimum": 1, "maximum": 5 },
+        "retryUnknown": {
+          "type": "boolean",
+          "description": "Whether a failure the executor cannot classify is retried. Absent means true."
+        }
       }
     },
 
@@ -103,7 +107,10 @@
         "image:vision-describe",
         "image:vision-tag",
         "image:vision-extract-text",
-        "image-source"
+        "image-source",
+        "deck",
+        "meeting:create",
+        "agenda:write"
       ]
     },
 
@@ -233,6 +240,7 @@
         "actionType": { "$ref": "#/$defs/ActionType" },
         "config": { "type": "object", "additionalProperties": true },
         "idempotent": { "type": "boolean" },
+        "idempotencyMode": { "type": "string", "enum": ["per-attempt", "per-step"] },
         "onError": { "type": "string", "enum": ["route-error", "fail-run"] },
         "retryPolicy": { "$ref": "#/$defs/RetryPolicy" }
       }
@@ -311,6 +319,16 @@
           "type": "integer",
           "minimum": 0,
           "description": "Wall-clock ceiling for the whole step. Defaults to AGENT_DEFAULT_TIMEOUT_MS (120000)."
+        },
+        "runtime": {
+          "type": "string",
+          "enum": ["local", "devbox"],
+          "description": "Which runtime executes the step. Absent means 'local'."
+        },
+        "contextBudgetTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Devbox only: the loop stops with `stopReason: 'budget'` at this many context tokens."
         }
       }
     },
@@ -339,13 +357,13 @@
 
     "AgentStopReason": {
       "type": "string",
-      "enum": ["complete", "max_turns", "timeout", "error", "cancelled"]
+      "enum": ["complete", "max_turns", "timeout", "error", "cancelled", "budget"]
     },
 
     "AgentStepOutput": {
       "description": "`step.output` shape for an `agent` node; also persisted on `StepExecution.agent`, which is written on FAILED steps too (timeout / max_turns / error) where `output` is not.",
       "type": "object",
-      "required": ["text", "turns", "toolCalls", "model", "tokensIn", "tokensOut", "stopReason", "toolless"],
+      "required": ["text", "turns", "toolCalls", "model", "tokensIn", "tokensOut", "stopReason", "toolless", "runtime"],
       "properties": {
         "text": {
           "type": "string",
@@ -363,6 +381,12 @@
         "toolless": {
           "type": "boolean",
           "description": "True when the step ran with no tools allowed (see `allowedTools`)."
+        },
+        "runtime": { "type": "string", "enum": ["local", "devbox"], "description": "Which runtime ran the step." },
+        "contextBudgetTokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The context ceiling the devbox loop ran under, when there was one."
         }
       }
     },
@@ -711,6 +735,337 @@
       }
     },
 
+    "DeckSlideSummary": {
+      "type": "object",
+      "required": ["id", "index", "title"],
+      "properties": {
+        "id": { "type": "string" },
+        "index": { "type": "integer", "minimum": 1, "description": "1-based position within the revision." },
+        "title": { "type": "string" },
+        "previewHandle": { "type": "string", "description": "`<documentId>.<revisionId>.<slideId>`." }
+      }
+    },
+    "DeckRevisionSource": {
+      "type": "object",
+      "required": ["documentId", "title"],
+      "properties": {
+        "documentId": { "type": "string" },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "enum": ["document", "transcript"] }
+      }
+    },
+    "DeckNodeData": {
+      "description": "Renders a DeckSpec into a presentation revision.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "deck" },
+        "specFrom": {
+          "type": "string",
+          "description": "Where the DeckSpec is: a context path or a `{{ context.x }}` template."
+        },
+        "spec": {
+          "description": "The DeckSpec inline. Its shape is owned by ui-components, so it is not described here."
+        },
+        "documentId": {
+          "type": "string",
+          "description": "The presentation to add a revision to. Absent: a new presentation is created."
+        },
+        "title": { "type": "string", "description": "Overrides the title in the spec." },
+        "label": { "type": "string" },
+        "retryPolicy": { "$ref": "#/$defs/RetryPolicy" }
+      }
+    },
+    "DeckStepOutput": {
+      "description": "`step.output` of a `deck` node.",
+      "type": "object",
+      "required": [
+        "documentId",
+        "revisionId",
+        "slideCount",
+        "previewHandles",
+        "title",
+        "pptxSizeBytes",
+        "slides",
+        "artifacts",
+        "result"
+      ],
+      "properties": {
+        "documentId": { "type": "string" },
+        "revisionId": { "type": "string" },
+        "slideCount": { "type": "integer", "minimum": 0 },
+        "previewHandles": { "type": "array", "items": { "type": "string" } },
+        "title": { "type": "string" },
+        "notices": { "type": "array", "items": { "type": "string" } },
+        "displacedDocument": {
+          "description": "The document the deck was asked to revise but could not (wrong type).",
+          "type": "object",
+          "required": ["documentId", "title", "type"],
+          "properties": {
+            "documentId": { "type": "string" },
+            "title": { "type": "string" },
+            "type": { "type": "string" }
+          }
+        },
+        "citesDisplacedDocument": { "type": "boolean" },
+        "pptxSizeBytes": { "type": "integer", "minimum": 0 },
+        "slides": { "type": "array", "items": { "$ref": "#/$defs/DeckSlideSummary" } },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["artifactId", "kind", "revisionId", "slideCount", "title", "sources"],
+            "properties": {
+              "artifactId": { "type": "string" },
+              "kind": { "const": "presentation" },
+              "revisionId": { "type": "string" },
+              "slideCount": { "type": "integer", "minimum": 0 },
+              "title": { "type": "string" },
+              "sources": { "type": "array", "items": { "$ref": "#/$defs/DeckRevisionSource" } }
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["kind", "documentId"],
+          "properties": { "kind": { "const": "document" }, "documentId": { "type": "string" } }
+        }
+      }
+    },
+    "DeckRevisionStepOutput": {
+      "type": "object",
+      "required": ["documentId", "written", "revisionId", "baseRevisionId", "changedSlideIds"],
+      "properties": {
+        "documentId": { "type": "string" },
+        "written": {
+          "type": "boolean",
+          "description": "False when the answer changed nothing; `revisionId` is then null."
+        },
+        "revisionId": { "type": ["string", "null"] },
+        "baseRevisionId": { "type": ["string", "null"] },
+        "changedSlideIds": { "type": "array", "items": { "type": "string" } },
+        "summary": { "type": "string" },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "rebasedOnto": { "type": "string" },
+        "facts": { "type": "array", "items": { "type": "string" } },
+        "changes": { "type": "array", "items": { "type": "string" } },
+        "retried": { "type": "boolean" },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["artifactId", "kind", "revisionId", "slideCount", "title"],
+            "properties": {
+              "artifactId": { "type": "string" },
+              "kind": { "const": "presentation" },
+              "revisionId": { "type": "string" },
+              "slideCount": { "type": "integer", "minimum": 0 },
+              "title": { "type": "string" }
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["kind", "documentId"],
+          "properties": { "kind": { "const": "document" }, "documentId": { "type": "string" } }
+        }
+      }
+    },
+    "DeckCheckStepOutput": {
+      "type": "object",
+      "required": ["documentId", "facts", "constraints", "retried"],
+      "properties": {
+        "documentId": { "type": "string" },
+        "facts": { "type": "array", "items": { "type": "string" } },
+        "changes": { "type": "array", "items": { "type": "string" } },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "subject", "metric", "phrase"],
+            "properties": {
+              "kind": { "type": "string" },
+              "subject": { "type": "string" },
+              "metric": { "type": "string" },
+              "n": { "type": "number" },
+              "phrase": { "type": "string" }
+            }
+          }
+        },
+        "retried": { "type": "boolean" },
+        "summary": { "type": "string" },
+        "changedSlideIds": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "changed": { "type": "boolean" }
+      }
+    },
+    "MeetingNodeData": {
+      "description": "Creates a meeting room and proposes a time.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "meeting:create" },
+        "team": { "type": "string" },
+        "title": { "type": "string" },
+        "proposeInMinutes": {
+          "type": "number",
+          "description": "Minutes ahead of now for the proposed time. Default 1440."
+        },
+        "startsAt": { "type": "string", "description": "An explicit ISO start. Beats `proposeInMinutes`." },
+        "durationMinutes": { "type": "number", "description": "Default 30." },
+        "label": { "type": "string" },
+        "retryPolicy": { "$ref": "#/$defs/RetryPolicy" }
+      }
+    },
+    "MeetingStepOutput": {
+      "description": "`step.output` of a `meeting:create` node.",
+      "type": "object",
+      "required": [
+        "meetingId",
+        "slug",
+        "title",
+        "attendees",
+        "attendeeCount",
+        "startsAt",
+        "durationMinutes",
+        "timeSource",
+        "calendar",
+        "createdByRunId",
+        "artifacts",
+        "result"
+      ],
+      "properties": {
+        "meetingId": { "type": "string" },
+        "slug": { "type": "string" },
+        "title": { "type": "string" },
+        "attendees": { "type": "array", "items": { "type": "string" }, "description": "User ids, not objects." },
+        "attendeeCount": { "type": "integer", "minimum": 0 },
+        "startsAt": { "type": "string", "format": "date-time" },
+        "durationMinutes": { "type": "number" },
+        "timeSource": { "type": "string", "enum": ["given", "proposed"] },
+        "calendar": {
+          "const": "none",
+          "description": "No calendar is wired: the time is a proposal and nobody was invited."
+        },
+        "team": {
+          "type": "object",
+          "required": ["teamId", "name"],
+          "properties": { "teamId": { "type": "string" }, "name": { "type": "string" } }
+        },
+        "notices": { "type": "array", "items": { "type": "string" } },
+        "createdByRunId": { "type": "string" },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["artifactId", "kind", "title", "startsAt", "durationMinutes"],
+            "properties": {
+              "artifactId": { "type": "string" },
+              "kind": { "const": "meeting" },
+              "title": { "type": "string" },
+              "startsAt": { "type": "string", "format": "date-time" },
+              "durationMinutes": { "type": "number" }
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["kind", "roomId", "slug"],
+          "properties": {
+            "kind": { "const": "room" },
+            "roomId": { "type": "string" },
+            "slug": { "type": "string" }
+          }
+        }
+      }
+    },
+    "AgendaItem": {
+      "type": "object",
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string" },
+        "owner": { "type": "string" },
+        "minutes": { "type": "number" }
+      }
+    },
+    "Agenda": {
+      "type": "object",
+      "required": ["title", "items", "owners"],
+      "properties": {
+        "title": { "type": "string" },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/AgendaItem" } },
+        "owners": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "AgendaNodeData": {
+      "description": "Writes a drafted agenda to a document.",
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "agenda:write" },
+        "agendaFrom": {
+          "type": "string",
+          "description": "A context path or a `{{ context.x }}` template."
+        },
+        "agenda": {
+          "description": "The agenda inline, as an object or text.",
+          "oneOf": [{ "$ref": "#/$defs/Agenda" }, { "type": "string" }]
+        },
+        "title": { "type": "string" },
+        "label": { "type": "string" },
+        "retryPolicy": { "$ref": "#/$defs/RetryPolicy" }
+      }
+    },
+    "AgendaStepOutput": {
+      "description": "`step.output` of an `agenda:write` node.",
+      "type": "object",
+      "required": [
+        "documentId",
+        "title",
+        "itemCount",
+        "owners",
+        "written",
+        "applied",
+        "agendaDocument",
+        "artifacts",
+        "result"
+      ],
+      "properties": {
+        "documentId": { "type": "string" },
+        "title": { "type": "string" },
+        "itemCount": { "type": "integer", "minimum": 0 },
+        "owners": { "type": "array", "items": { "type": "string" } },
+        "written": {
+          "type": "string",
+          "enum": ["document", "row-only"],
+          "description": "`row-only`: the document row exists but writing its body failed."
+        },
+        "applied": { "type": "integer", "minimum": 0 },
+        "notices": { "type": "array", "items": { "type": "string" } },
+        "agendaDocument": {
+          "type": "object",
+          "required": ["documentId", "title"],
+          "properties": { "documentId": { "type": "string" }, "title": { "type": "string" } }
+        },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["artifactId", "kind", "title"],
+            "properties": {
+              "artifactId": { "type": "string" },
+              "kind": { "const": "page" },
+              "title": { "type": "string" }
+            }
+          }
+        },
+        "result": {
+          "type": "object",
+          "required": ["kind", "documentId"],
+          "properties": { "kind": { "const": "document" }, "documentId": { "type": "string" } }
+        }
+      }
+    },
     "NodeData": {
       "oneOf": [
         { "$ref": "#/$defs/TriggerNodeData" },
@@ -742,7 +1097,10 @@
         { "$ref": "#/$defs/ImageVisionDescribeNodeData" },
         { "$ref": "#/$defs/ImageVisionTagNodeData" },
         { "$ref": "#/$defs/ImageVisionExtractTextNodeData" },
-        { "$ref": "#/$defs/ImageSourceNodeData" }
+        { "$ref": "#/$defs/ImageSourceNodeData" },
+        { "$ref": "#/$defs/DeckNodeData" },
+        { "$ref": "#/$defs/MeetingNodeData" },
+        { "$ref": "#/$defs/AgendaNodeData" }
       ],
       "discriminator": {
         "propertyName": "type",
@@ -776,7 +1134,10 @@
           "image:vision-describe": "#/$defs/ImageVisionDescribeNodeData",
           "image:vision-tag": "#/$defs/ImageVisionTagNodeData",
           "image:vision-extract-text": "#/$defs/ImageVisionExtractTextNodeData",
-          "image-source": "#/$defs/ImageSourceNodeData"
+          "image-source": "#/$defs/ImageSourceNodeData",
+          "deck": "#/$defs/DeckNodeData",
+          "meeting:create": "#/$defs/MeetingNodeData",
+          "agenda:write": "#/$defs/AgendaNodeData"
         }
       }
     },
@@ -864,6 +1225,91 @@
       }
     },
 
+    "PipelineRunRollupItem": {
+      "type": "object",
+      "required": ["runId", "status", "startedAt", "at"],
+      "properties": {
+        "runId": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "awaiting_approval",
+            "paused_at_breakpoint",
+            "completed",
+            "failed",
+            "cancelled",
+            "rejected",
+            "interrupted",
+            "stuck"
+          ]
+        },
+        "startedAt": { "type": "string" },
+        "completedAt": { "type": "string" },
+        "at": { "type": "string" }
+      }
+    },
+    "PipelineRunRollup": {
+      "description": "The newest runs of a pipeline. Shape owned by realtime-modules.",
+      "type": "object",
+      "required": [
+        "pipelineId",
+        "lastRunId",
+        "lastRunAt",
+        "lastRunStatus",
+        "recent",
+        "failedOfRecent",
+        "runningCount",
+        "runCount",
+        "updatedAt"
+      ],
+      "properties": {
+        "pipelineId": { "type": "string" },
+        "lastRunId": { "type": "string", "description": "Empty for a pipeline that has never run." },
+        "lastRunAt": {
+          "type": "string",
+          "description": "ISO time of the newest run, empty for a pipeline that has never run."
+        },
+        "lastRunStatus": {
+          "enum": [
+            "pending",
+            "running",
+            "awaiting_approval",
+            "paused_at_breakpoint",
+            "completed",
+            "failed",
+            "cancelled",
+            "rejected",
+            "interrupted",
+            "stuck",
+            null
+          ]
+        },
+        "recent": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PipelineRunRollupItem" },
+          "description": "Newest first, at most 5."
+        },
+        "failedOfRecent": { "type": "integer", "minimum": 0 },
+        "runningCount": { "type": "integer", "minimum": 0 },
+        "runCount": { "type": "integer", "minimum": 0 },
+        "updatedAt": { "type": "string" }
+      }
+    },
+    "PipelineCatalogListEntry": {
+      "description": "One entry of `GET /api/pipelines/defs?include=rollup`: the definition plus its last-run rollup.",
+      "allOf": [
+        { "$ref": "#" },
+        {
+          "type": "object",
+          "properties": {
+            "rollup": { "oneOf": [{ "$ref": "#/$defs/PipelineRunRollup" }, { "type": "null" }] },
+            "readOnly": { "type": "boolean", "description": "A system pipeline the reader cannot edit." }
+          }
+        }
+      ]
+    },
     "RunStatus": {
       "type": "string",
       "description": "Run lifecycle vocabulary. Mirrors distributed-core's RunStatus. `stuck` is non-terminal: StuckRunDetector emits pipeline:run:stuck when a running/awaiting_approval run goes quiet past the heartbeat threshold, but the run is still open and may still complete, fail or be cancelled.",
@@ -904,6 +1350,7 @@
       }
     },
 
+    "ErrorRetryability": { "type": "string", "enum": ["retryable", "terminal", "unknown"] },
     "ErrorCategory": {
       "type": "string",
       "enum": [
@@ -912,6 +1359,8 @@
         "ValidationError",
         "LLMError",
         "RegistryConflict",
+        "Refused",
+        "ModelAuth",
         "UnknownError"
       ]
     },
@@ -1051,7 +1500,8 @@
         "nodeId": { "type": "string" },
         "message": { "type": "string" },
         "stack": { "type": "string" },
-        "errorCategory": { "$ref": "#/$defs/ErrorCategory" }
+        "errorCategory": { "$ref": "#/$defs/ErrorCategory" },
+        "retryability": { "$ref": "#/$defs/ErrorRetryability" }
       }
     },
 
@@ -1167,7 +1617,8 @@
         "emittedAt": {
           "type": "integer",
           "description": "Wall-clock emission time (ms). Re-stamped on replay; NEVER use for dedupe."
-        }
+        },
+        "eventId": { "type": "string", "description": "The BusEvent id, when the gateway forwards one." }
       }
     },
 
