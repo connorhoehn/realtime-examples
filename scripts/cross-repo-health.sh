@@ -41,7 +41,8 @@ LIB_ENTRIES=(
   "pipeline-runtime:pipeline-runtime"
 )
 
-BASE=/Users/dev/Projects
+# The repositories are checked out side by side.
+BASE="${PROJECTS_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 
 PIN_ONLY=false
 UNCOMMITTED_ONLY=false

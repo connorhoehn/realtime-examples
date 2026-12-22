@@ -20,7 +20,7 @@ client then connects its WebSocket DIRECTLY to the cell (the router is off the
 data path).
 
 0) Build + push the router image (see cell-router/Dockerfile for full notes):
-     docker buildx build --platform linux/amd64 --ssh default \
+     docker buildx build --platform linux/amd64 \
        -t <ecr-repo>/cell-router:<tag> --push cell-router/
 
 1) Deploy cell-a (shape-2 gateway release, namespace cell-a):

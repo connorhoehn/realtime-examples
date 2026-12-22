@@ -24,9 +24,6 @@ without them), `NODE_ENV=development`. The port is published on loopback only.
 ## 1. Prerequisites
 
 - **Docker** with Compose v2 (`docker compose version` ≥ 2.x). That's it.
-- An **SSH key loaded in your agent** (`ssh-add -l` shows a key) — the gateway
-  image is built from this repo and pulls `github:` pinned deps over SSH.
-  Skip this if you supply a pre-built image via `GATEWAY_IMAGE` (see below).
 
 ## 2. Bring it up
 
@@ -63,13 +60,10 @@ client. Vite apps read it from `VITE_WS_URL`:
 VITE_WS_URL=ws://localhost:8080
 ```
 
-First, authorize the GitHub Packages registry (one-liner — needs a PAT with
-`read:packages`):
+Install the client from its public GitHub repository:
 
 ```bash
-echo "@connorhoehn:registry=https://npm.pkg.github.com" >> .npmrc
-npm config set //npm.pkg.github.com/:_authToken "$GITHUB_TOKEN"
-npm i @connorhoehn/realtime-modules
+npm install github:connorhoehn/realtime-modules
 ```
 
 Then wire the provider + `useChat` (this is the whole integration):

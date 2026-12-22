@@ -236,7 +236,7 @@ Cognito validation.
 > **Not yet available.** This section describes the planned
 > `platform.connorhoehn.dev/v1alpha1` feature-CRD subsystem.
 > The design document lives at
-> `dc-k8s-operator/docs/feature-crds-design.md`. Until CRDs ship, wire
+> [feature-crds-design.md](https://github.com/connorhoehn/dc-k8s-operator/blob/main/docs/feature-crds-design.md). Until CRDs ship, wire
 > features manually in `realtime-examples/src/server.ts` (see Section 4.1
 > below).
 
@@ -410,7 +410,7 @@ service container to the `websocket-network` the gateway uses.
 
 ### Production: dc-k8s-operator
 
-The `dc-k8s-operator` deploys platform workloads via Kubernetes CRDs. The
+The [dc-k8s-operator](https://github.com/connorhoehn/dc-k8s-operator) deploys platform workloads via Kubernetes CRDs. The
 existing workload CRDs (`Workload`, `Application`, `ScalingPolicy`) handle
 Deployments, Services, and HPA rules. The feature CRD subsystem
 (`platform.connorhoehn.dev/v1alpha1`) described in Section 4 is a planned
@@ -426,7 +426,7 @@ For now, the recommended production path is:
 
 | Resource | Location |
 |---|---|
-| Feature CRD design | `dc-k8s-operator/docs/feature-crds-design.md` |
+| Feature CRD design | [feature-crds-design.md](https://github.com/connorhoehn/dc-k8s-operator/blob/main/docs/feature-crds-design.md) |
 | FeatureBundle design | `event-catalog/docs/feature-bundles-design.md` |
 | `realtime-modules` adoption guide | `realtime-modules/docs/ADOPTION-GUIDE.md` |
 | `ui-components` demo app | `ui-components/` repo root — run `npm run storybook` |

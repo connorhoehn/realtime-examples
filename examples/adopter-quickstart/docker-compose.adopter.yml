@@ -26,7 +26,7 @@
 # IMAGE SOURCE — the gateway image is BUILT LOCALLY from this repo's Dockerfile
 # using the fast backend-only `server-runtime` target (no Vite/tiptap/yjs
 # stage). The default `FRONTEND_STAGE=frontend-none` keeps the heavy frontend
-# build out of the graph. Building over SSH needs your agent forwarded:
+# build out of the graph. No SSH key or token is needed:
 #
 #   DOCKER_BUILDKIT=1 COMPOSE_DOCKER_CLI_BUILD=1 \
 #     docker compose -f docker-compose.adopter.yml build
@@ -107,8 +107,6 @@ services:
       target: server-runtime
       args:
         FRONTEND_STAGE: frontend-none
-      ssh:
-        - default
     container_name: adopter-realtime-examples
     ports:
       # Loopback only: this container runs without auth.

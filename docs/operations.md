@@ -32,4 +32,4 @@ match the SHA of the library's latest tag. Common causes:
 
 The 11 platform repos: `realtime-examples`, `distributed-core`, `event-catalog`,
 `platform-api`, `dc-k8s-operator`, `realtime-modules`, `ui-components`,
-`service-runtime`, `message-queue`, `managed-nosql-store`, `aws-agentcore`.
+`service-runtime`, `message-queue`, `managed-nosql-store`, `agent-portal`.

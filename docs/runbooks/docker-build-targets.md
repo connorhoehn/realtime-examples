@@ -49,18 +49,17 @@ the frozen frontend stage.
 
 ### Backend-only (cell / server) — DEFAULT
 
-No `--secret id=npmrc` needed (the @connorhoehn registry token is only used by
-the frontend stage). SSH agent forwarding is still required for the server
-stages' private github: pins (`distributed-core`).
+Neither mode needs an SSH key, token or build secret: the github: pins are
+public repositories, cloned over https.
 
 **Local validation (colima / arm64):**
 
 ```bash
 DOCKER_BUILDKIT=1 docker build --target server-runtime \
-  --ssh default -t wsg-server-test .
+  -t wsg-server-test .
 # or via buildx:
 docker buildx build --builder colima --platform linux/arm64 \
-  --target server-runtime --ssh default -t wsg-server-test --load .
+  --target server-runtime -t wsg-server-test --load .
 ```
 
 **In-cluster (orchestrator, amd64 → ECR):**
@@ -68,26 +67,27 @@ docker buildx build --builder colima --platform linux/arm64 \
 ```bash
 # cellbuilder (cell deployments):
 docker buildx build --builder cellbuilder --platform linux/amd64 \
-  --target server-runtime --ssh default -t <ecr-repo>:<tag> --push .
+  --target server-runtime -t <ecr-repo>:<tag> --push .
 
 # eks-builder:
 docker buildx build --builder eks-builder --platform linux/amd64 \
-  --target server-runtime --ssh default -t <ecr-repo>:<tag> --push .
+  --target server-runtime -t <ecr-repo>:<tag> --push .
 ```
 
 ### Full SPA image (only when an SPA-serving image is wanted)
+
+The stage clones `live-video-streaming` for the two `lvs-*` packages; add
+`--build-arg LVS_REF=<branch or tag>` to pick a version other than `main`.
 
 ```bash
 # local (colima / arm64):
 docker buildx build --builder colima --platform linux/arm64 \
   --build-arg FRONTEND_STAGE=frontend-build \
-  --secret id=npmrc,src=$HOME/.npmrc --ssh default \
   -t wsg-frontend-test --load .
 
 # in-cluster (amd64 → ECR):
 docker buildx build --builder eks-builder --platform linux/amd64 \
   --build-arg FRONTEND_STAGE=frontend-build \
-  --secret id=npmrc,src=$HOME/.npmrc --ssh default \
   -t <ecr-repo>:<tag> --push .
 ```
 
@@ -99,7 +99,7 @@ steps and **no** tiptap/yjs/vite `npm install` lines — only `frontend-none`,
 
 ```bash
 docker buildx build --builder colima --platform linux/arm64 \
-  --target server-runtime --ssh default --progress=plain \
+  --target server-runtime --progress=plain \
   -t wsg-server-test --load . 2>&1 | grep -E '^\#[0-9]+ \[' | grep -oE '\[[a-z-]+'
 # expect: [frontend-none, [server-build, [server-runtime  (NO [frontend-build)
 ```

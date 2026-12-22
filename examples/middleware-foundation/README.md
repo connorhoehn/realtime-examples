@@ -21,9 +21,9 @@ Use sibling checkouts containing the documented fixes:
   `63495a4` / `0.7.1` (required production registry authentication)
 
 ```bash
-# From realtime-examples; private Git dependencies require a loaded SSH agent.
-docker build --ssh default -t managed-nosql-store:foundation ../managed-nosql-store
-docker build --ssh default -t message-queue:foundation ../message-queue
+# From realtime-examples.
+docker build -t managed-nosql-store:foundation ../managed-nosql-store
+docker build -t message-queue:foundation ../message-queue
 docker pull redis:7-alpine
 
 export MNS_IMAGE=managed-nosql-store:foundation
@@ -69,9 +69,9 @@ wait for the init job to complete successfully. Re-running it is part of the gat
 MQ's adapter separately creates its own table in this local endpoint profile.
 
 ```bash
-docker build --ssh default -f ../platform-api/Dockerfile -t platform-api:foundation ..
-docker build --target server-runtime --ssh default -t realtime-examples:foundation .
-docker build --ssh default -f ../event-catalog/Dockerfile -t event-catalog:foundation ..
+docker build -f ../platform-api/Dockerfile -t platform-api:foundation ..
+docker build --target server-runtime -t realtime-examples:foundation .
+docker build -f ../event-catalog/Dockerfile -t event-catalog:foundation ..
 export CATALOG_IMAGE=event-catalog:foundation
 export PLATFORM_API_IMAGE=platform-api:foundation
 export GATEWAY_IMAGE=realtime-examples:foundation
@@ -298,7 +298,6 @@ export DDB_LOCAL_IMAGE=amazon/dynamodb-local@sha256:ff89bd48ff32cd8d9be5fee8873b
 python3 examples/middleware-foundation/acceptance.py --durable-result
 ```
 
-Build the three images from committed sources with BuildKit SSH forwarding
-(`--ssh default` or `--ssh default=<key>`); the output records each image's
+Build the three images from committed sources; the output records each image's
 `org.opencontainers.image.revision`. managed-nosql-store as the store,
 browser rendering and AWS are not covered by this mode.

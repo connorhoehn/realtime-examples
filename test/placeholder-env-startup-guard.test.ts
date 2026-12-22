@@ -2,7 +2,7 @@
 //
 // The gateway refuses to start while any environment value still contains a
 // Helm overlay's REPLACE_ME placeholder, and names the variable
-// (aws-agentcore next-steps section 9, decision 10).
+// (agent-portal next-steps section 9, decision 10).
 
 import {
     ENV_PLACEHOLDER,

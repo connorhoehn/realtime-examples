@@ -7,7 +7,7 @@ declared, reconciled, and verified end-to-end over a live WebSocket connection.
 
 1. A kind cluster with all 7 feature CRDs installed
 2. Redis + DynamoDB Local running via docker-compose
-3. The dc-k8s-operator running out-of-cluster in dry-run mode
+3. The [dc-k8s-operator](https://github.com/connorhoehn/dc-k8s-operator) running out-of-cluster in dry-run mode
 4. The gateway (WS + HTTP on port 8080) and platform-api (HTTP on port 3001) running
 5. A `ChatRoom` CR at phase `Ready` with a child `RealtimeChannel`
 6. Two browser windows exchanging messages over `ws://localhost:8080`
@@ -36,6 +36,16 @@ Projects/
   dc-k8s-operator/      # operator + CRDs
   realtime-examples/    # gateway runtime (this repo)
   platform-api/         # HTTP pipeline/presence API
+  managed-nosql-store/  # local DynamoDB stand-in, built by docker compose
+```
+
+All five are public. The commands below assume `~/Projects`; use your own folder.
+
+```bash
+mkdir -p ~/Projects && cd ~/Projects
+for repo in distributed-core dc-k8s-operator realtime-examples platform-api managed-nosql-store; do
+  git clone "https://github.com/connorhoehn/$repo.git"
+done
 ```
 
 ---
@@ -46,17 +56,17 @@ The operator imports `distributed-core` directly, so it must be built before
 the operator build.
 
 ```bash
-cd /Users/dev/Projects/distributed-core
+cd ~/Projects/distributed-core
 npm install && npm run build
 
-cd /Users/dev/Projects/dc-k8s-operator
+cd ~/Projects/dc-k8s-operator
 npm install && npm run build
 ```
 
 Verify:
 
 ```bash
-ls /Users/dev/Projects/dc-k8s-operator/dist/controlplane/operator/cmd/operator.js
+ls ~/Projects/dc-k8s-operator/dist/controlplane/operator/cmd/operator.js
 # should exist — no errors from tsc
 ```
 
@@ -64,12 +74,12 @@ ls /Users/dev/Projects/dc-k8s-operator/dist/controlplane/operator/cmd/operator.j
 
 ## Phase 1 — Start backing services (5 min)
 
-The gateway's `docker-compose.local.yml` starts a self-contained Redis +
-DynamoDB Local pair with no external dependencies.
+The gateway's `docker-compose.local.yml` starts Redis and a DynamoDB stand-in
+built from `managed-nosql-store`.
 
 ```bash
-cd /Users/dev/Projects/realtime-examples
-docker compose -f docker-compose.local.yml up redis dynamodb -d
+cd ~/Projects/realtime-examples
+docker compose -f docker-compose.local.yml up --build redis dynamodb -d
 ```
 
 Verify both containers are running:
@@ -125,7 +135,7 @@ capability-platform-control-plane   Ready    control-plane   30s   v1.31+
 ### 2b. Install the operator chart (includes operator + system CRDs)
 
 ```bash
-cd /Users/dev/Projects/dc-k8s-operator
+cd ~/Projects/dc-k8s-operator
 
 helm install dcore-operator ./helm/distributed-core-operator \
   --namespace dcore-system --create-namespace \
@@ -184,7 +194,7 @@ Run the operator locally against the kind cluster. It will use your current
 `KUBECONFIG` and connect to the local Redis.
 
 ```bash
-cd /Users/dev/Projects/dc-k8s-operator
+cd ~/Projects/dc-k8s-operator
 
 OPERATOR_NAMESPACE=default \
 LEADER_ELECTION=false \
@@ -221,7 +231,7 @@ Leave this terminal running. Open a new terminal for Phase 4.
 In a new terminal:
 
 ```bash
-cd /Users/dev/Projects/realtime-examples
+cd ~/Projects/realtime-examples
 npm install
 npm run dev:gw
 ```
@@ -258,7 +268,7 @@ feeds. It is optional for the basic chat-demo verification in Phase 7.
 In a new terminal:
 
 ```bash
-cd /Users/dev/Projects/platform-api
+cd ~/Projects/platform-api
 npm install
 REDIS_ENDPOINT=localhost \
 LOCALSTACK_ENDPOINT=http://localhost:8000 \
@@ -346,7 +356,7 @@ kubectl get chatroom,realtimechannel -n default
 Start the frontend dev server in a new terminal:
 
 ```bash
-cd /Users/dev/Projects/realtime-examples/frontend
+cd ~/Projects/realtime-examples/frontend
 npm install
 npm run dev
 ```
@@ -493,7 +503,7 @@ The operator calls `EVENT_CATALOG_URL` to resolve `spec.eventBundle`. If
 event-catalog is not running, every reconcile fails at bundle resolution.
 
 Options:
-1. Start event-catalog locally (`cd /Users/dev/Projects/event-catalog && npm run dev`).
+1. Start event-catalog locally (`cd ~/Projects/event-catalog && npm run dev`).
    It listens on port 3010 by default.
 2. Accept the `Failed` phase — the gateway still routes chat messages through Redis
    pub/sub regardless of CR phase. The CR is declarative metadata only.
@@ -554,7 +564,7 @@ Helm releases are cluster-scoped. After cluster recreation you must re-run
 both Helm installs from Phase 2:
 
 ```bash
-cd /Users/dev/Projects/dc-k8s-operator
+cd ~/Projects/dc-k8s-operator
 helm install dcore-operator ./helm/distributed-core-operator \
   --namespace dcore-system --create-namespace --set crds.install=true
 helm install platform-feature-crds ./helm/platform-feature-crds \
@@ -567,7 +577,7 @@ helm install platform-feature-crds ./helm/platform-feature-crds \
 
 ```bash
 lsof -ti:15174 | xargs kill -9
-cd /Users/dev/Projects/realtime-examples/frontend && npm run dev
+cd ~/Projects/realtime-examples/frontend && npm run dev
 ```
 
 ### `npm run dev:gw` exits immediately with TS errors
@@ -576,9 +586,9 @@ The gateway TypeScript imports `distributed-core`. If `distributed-core` was
 updated in the sibling repo, rebuild it first:
 
 ```bash
-cd /Users/dev/Projects/distributed-core
+cd ~/Projects/distributed-core
 npm run build
-cd /Users/dev/Projects/realtime-examples
+cd ~/Projects/realtime-examples
 npm install   # picks up rebuilt dist
 npm run dev:gw
 ```
@@ -627,7 +637,7 @@ helm uninstall dcore-operator -n dcore-system
 kind delete cluster --name capability-platform
 
 # Stop backing services
-cd /Users/dev/Projects/realtime-examples
+cd ~/Projects/realtime-examples
 docker compose -f docker-compose.local.yml down
 ```
 
@@ -635,11 +645,11 @@ docker compose -f docker-compose.local.yml down
 
 ## What's Next
 
-- [Tutorial 01: Your First ChatRoom (dc-k8s-operator)](../../../dc-k8s-operator/docs/tutorials/01-first-chatroom.md)
+- [Tutorial 01: Your First ChatRoom (dc-k8s-operator)](https://github.com/connorhoehn/dc-k8s-operator/blob/main/docs/tutorials/01-first-chatroom.md)
   — deeper walkthrough with DDB persistence enabled and owner-reference verification.
-- [Tutorial 02: PresenceGroup + CollaborativeDocument](../../../dc-k8s-operator/docs/tutorials/02-presence-and-collab-doc.md)
+- [Tutorial 02: PresenceGroup + CollaborativeDocument](https://github.com/connorhoehn/dc-k8s-operator/blob/main/docs/tutorials/02-presence-and-collab-doc.md)
   — add live presence roster and Y.js collaborative editing.
 - [Build a new app in a day](./build-an-app.md)
   — end-to-end guide for wiring a new consumer app against the platform libraries.
 - **Enable durable pipeline events** — set `MESSAGE_QUEUE_URL=http://localhost:3000`
-  in the gateway env and start message-queue (`cd /Users/dev/Projects/message-queue && npm run dev`).
+  in the gateway env and start message-queue (`cd ~/Projects/message-queue && npm run dev`).

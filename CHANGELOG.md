@@ -67,7 +67,7 @@
 ## 0.2.8 — 2026-11-07
 
 ### Changed
-- **Body-only envelopes refused; callers sign request-bound.** The service-auth guard (`src/middleware/service-auth-guard.ts`) now passes `legacyBodyOnly: false` to service-runtime's `requireServiceAuthRawHttp`, so `/internal/postmortem`, `POST /api/notify` and every HMAC route under `/api/*` (channel publish, presence, chat/activity history, activity DLQ, capability and feature-flag reads) accept only the 0.7 request-bound envelope: `createServiceRequestHeaders` / `signServiceRequest` with audience `realtime-gateway`, bound to the method, the exact path-and-query and the body. A `signEnvelope(body, …)` header now answers 401 `SERVICE_AUTH_INVALID`. The dev-open posture still maps to `disabled`. No caller in platform-api, aws-agentcore or this repo signs into these routes today; the default allow-lists (`orchestrator`, `orgiq-middleware`, `platform-api`) are unchanged.
+- **Body-only envelopes refused; callers sign request-bound.** The service-auth guard (`src/middleware/service-auth-guard.ts`) now passes `legacyBodyOnly: false` to service-runtime's `requireServiceAuthRawHttp`, so `/internal/postmortem`, `POST /api/notify` and every HMAC route under `/api/*` (channel publish, presence, chat/activity history, activity DLQ, capability and feature-flag reads) accept only the 0.7 request-bound envelope: `createServiceRequestHeaders` / `signServiceRequest` with audience `realtime-gateway`, bound to the method, the exact path-and-query and the body. A `signEnvelope(body, …)` header now answers 401 `SERVICE_AUTH_INVALID`. The dev-open posture still maps to `disabled`. No caller in platform-api, agent-portal or this repo signs into these routes today; the default allow-lists (`orchestrator`, `orgiq-middleware`, `platform-api`) are unchanged.
 - **The local service-auth secret is 40 bytes.** `local-dev-service-auth-secret` (29 bytes) was below service-runtime 0.7's 32-byte minimum, so the guard threw on every guarded route under Tilt/Helm. The literal is now `local-dev-service-auth-secret-0123456789` in `k8s/helm/realtime-examples/values.yaml` (gateway and platform-api), the Tiltfile's middleware launch, and the three seed scripts' defaults.
 
 ### Tests
@@ -107,7 +107,7 @@
 
 ## 0.2.3 — 2026-11-07
 
-Gateway follow-ups to realtime-modules 0.146.0 (aws-agentcore `docs/next-steps.md`, section 9, decisions 2 and 10).
+Gateway follow-ups to realtime-modules 0.146.0 (agent-portal `docs/next-steps.md`, section 9, decisions 2 and 10).
 
 ### Changed
 - **Hashed group DMs work again.** `POST /api/chat/dm-groups` `{ members }` (bearer JWT; the caller is always a member) answers the canonical channel and, for a group named by a hash (`chat:dmg:<hash>`), records the member list as chat-conversations rows (`peers`). The chat service's and call service's `resolveDmGroupMembers` answer from that list (`src/realtime-fanout/chat/dm-groups.ts`); a list only counts when it hashes to the channel, so a pin/mute row cannot widen a group, and a group created before this has no list and stays refused. Replicas learn a group from the create announcement, from a connecting member's conversations, or by reading the rows after a refused miss. The DM hooks now receive a hashed group's members, so its messages reach the conversations index and the members' notifications; chat history and pins over HTTP check hashed-group membership too. The frontend still refuses to open a hashed group (`MessagesPage.tsx` `handlePick`) until it calls the new route.

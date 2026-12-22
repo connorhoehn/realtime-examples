@@ -2,7 +2,7 @@
 # Covers: chat · collab doc editing · pipelines · LVS hangouts
 #
 # Usage:
-#   Load a GitHub SSH key with ssh-add; LVS also needs GH_TOKEN for its build secret.
+#   Needs the sibling repositories cloned next to this one; no SSH key or token.
 #   docker compose -f docker-compose.local.yml up --build
 #
 # Known remaining gaps: application table initialization and durable backing-store
@@ -39,7 +39,10 @@ services:
       start_period: 5s
 
   dynamodb:
-    image: ghcr.io/connorhoehn/managed-nosql-store:latest
+    # Built from the sibling checkout: the published image needs a GitHub login.
+    build:
+      context: ../managed-nosql-store
+    image: managed-nosql-store:local
     container_name: dynamodb
     ports:
       - "8000:8000"
@@ -62,8 +65,6 @@ services:
       # Dockerfile copies ui-components/ from sibling dir → context must be parent
       context: ..
       dockerfile: event-catalog/Dockerfile
-      ssh:
-        - default
     container_name: event-catalog-local
     ports:
       - "3010:3010"
@@ -96,8 +97,6 @@ services:
     build:
       context: ../message-queue
       dockerfile: Dockerfile
-      ssh:
-        - default
     container_name: message-queue-local
     ports:
       - "3002:3002"
@@ -130,8 +129,6 @@ services:
     build:
       context: ../live-video-streaming
       dockerfile: Dockerfile
-      secrets:
-        - gh-token
     container_name: lvs-local
     ports:
       - "3003:3001"   # host:3003 → container:3001 (avoids collision with platform-api)
@@ -165,8 +162,6 @@ services:
       # Dockerfile references platform-api/ paths → context must be parent dir
       context: ..
       dockerfile: platform-api/Dockerfile
-      ssh:
-        - default
     container_name: platform-api-local
     ports:
       # Loopback only: this container runs without auth.
@@ -215,8 +210,6 @@ services:
       context: .
       dockerfile: Dockerfile
       target: server-runtime
-      ssh:
-        - default
     container_name: realtime-examples-local
     ports:
       # Loopback only: this container runs without auth.
@@ -279,7 +272,3 @@ networks:
 
 volumes:
   dynamodb-data:
-
-secrets:
-  gh-token:
-    environment: GH_TOKEN

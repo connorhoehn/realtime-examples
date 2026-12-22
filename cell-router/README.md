@@ -259,10 +259,10 @@ Flags `--router` / `--token` override the env vars.
 The router ships with its own image + sibling helm chart:
 
 - **`cell-router/Dockerfile`** — multi-stage build (tsc → prod runtime). Only
-  non-stdlib deps are `distributed-core` (private github: pin → needs SSH agent
-  forwarding) + `jsonwebtoken`. Build/push (do NOT auto-build):
+  non-stdlib deps are `distributed-core` (a public github: pin, no key needed)
+  and `jsonwebtoken`. Build/push (do NOT auto-build):
   ```
-  docker buildx build --platform linux/amd64 --ssh default \
+  docker buildx build --platform linux/amd64 \
     -t <ecr-repo>/cell-router:<tag> --push cell-router/
   ```
 - **`k8s/helm/cell-router/`** — Deployment (stateless, 2 replicas), Service,

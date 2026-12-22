@@ -4,7 +4,7 @@
 // once (jwt.verify refuses one already expired); after that only a heartbeat
 // followed, so a socket opened a minute before expiry stayed authenticated
 // for as long as it stayed open, and token lifetime is the only revocation a
-// live socket has (aws-agentcore next-steps section 8, decision 2d).
+// live socket has (agent-portal next-steps section 8, decision 2d).
 //
 // The gateway's ws handler closes the socket with 4001 once the token's
 // `exp` plus a grace (default 30 s, WS_TOKEN_EXPIRY_GRACE_MS) has passed,

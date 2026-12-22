@@ -21,7 +21,7 @@
 //     --key-schema AttributeName=channelId,KeyType=HASH \
 //       AttributeName=messageId,KeyType=RANGE \
 //     --billing-mode PAY_PER_REQUEST --region us-east-1
-const WebSocket = require('/Users/dev/Projects/realtime-examples/node_modules/ws');
+const WebSocket = require('ws');
 
 const URL = 'ws://localhost:8080';
 const CHANNEL = 'verify-' + Date.now();

@@ -70,7 +70,7 @@ HOST_PORT_MNS = 18001
 # Host-facing forward of the in-cluster message-queue. Needed by the
 # transcription-worker-host local_resource (host process → MQ long-poll).
 HOST_PORT_MQ = 13910
-# aws-agentcore/middleware running as a host process (Active now's cloud-
+# agent-portal/middleware running as a host process (Active now's cloud-
 # compute authority — see the agentcore-middleware local_resource below).
 # Confirmed free via `lsof -i tcp:14030` before picking it.
 HOST_PORT_AGENTCORE_MIDDLEWARE = 14030
@@ -393,15 +393,11 @@ else:
 # decomposition pass.
 
 # --- Build gateway Docker image ---
-# `ssh=['default']` forwards the host ssh-agent into the build so `npm install`
-# can clone the private github: pins (ui-components, distributed-core). The
-# Dockerfile uses RUN --mount=type=ssh on each install step. Make sure
-# ssh-add -l shows your github key before running tilt up.
+# The github: pins are public, so no build needs an SSH key or token.
 docker_build(
     'realtime-examples',
     '.',
     dockerfile='Dockerfile',
-    ssh=['default'],
     # No live_update: runtime stage no longer carries the TypeScript toolchain
     # (compile happens in a builder stage). On src/ changes Tilt does a full
     # image rebuild — slower (~30s) but guarantees the deployed pod reflects
@@ -450,7 +446,6 @@ docker_build(
     '..',
     dockerfile='../platform-api/Dockerfile',
     only=['platform-api'],
-    ssh=['default'],
     live_update=[
         sync('../platform-api/src', '/app/src'),
         run(
@@ -498,7 +493,6 @@ docker_build(
     'message-queue',
     '../message-queue',
     dockerfile='../message-queue/Dockerfile',
-    ssh=['default'],
     # node_modules is NOT ignored: ../message-queue/Dockerfile is a
     # prebuilt-artifacts image (`COPY dist` + `COPY node_modules`), so
     # excluding it from the context fails the build with
@@ -680,7 +674,7 @@ k8s_yaml(helm(
         # (e.g. "Coverage checks"). platform-api asks this URL before
         # disclosing a `terminal` node and fails closed without it — see
         # DynamoSourceAclAdapter.authorizeRef in platform-api's
-        # src/work-graph/runtime.ts. The authority is aws-agentcore's
+        # src/work-graph/runtime.ts. The authority is agent-portal's
         # middleware (the `agentcore-middleware` local_resource below), which
         # platform-api (running inside colima k8s) reaches via
         # host.docker.internal, same pattern as VIDEO_API_URL/UPSCALE_ENDPOINT_URL
@@ -1026,7 +1020,7 @@ local_resource(
     auto_init=False,
 )
 
-# --- aws-agentcore middleware as a host process (Active now compute authority) ---
+# --- agent-portal middleware as a host process (Active now compute authority) ---
 # Provides platform-api's WORK_GRAPH_COMPUTE_SOURCE_URL: the compute-source
 # ACL platform-api asks before disclosing a `terminal` (cloud-compute) node in
 # an Active now effort, e.g. the "Coverage checks" effort's cloud terminal

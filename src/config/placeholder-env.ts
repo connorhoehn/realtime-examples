@@ -7,7 +7,7 @@
 // fail quietly later (every token refused for the wrong audience, every
 // browser origin refused), so the gateway refuses to start while any
 // environment value still contains one, and says which variable.
-// (aws-agentcore next-steps section 9, decision 10.)
+// (agent-portal next-steps section 9, decision 10.)
 
 export const ENV_PLACEHOLDER = 'REPLACE_ME';
 

@@ -16,17 +16,16 @@
 #
 #         # local (colima/arm64) validation:
 #         DOCKER_BUILDKIT=1 docker build --target server-runtime \
-#           --ssh default -t wsg-server-test .
+#           -t wsg-server-test .
 #         # or via buildx:
 #         docker buildx build --builder colima --platform linux/arm64 \
-#           --target server-runtime --ssh default -t wsg-server-test --load .
+#           --target server-runtime -t wsg-server-test --load .
 #         # in-cluster (cellbuilder/eks-builder, amd64) — orchestrator pushes:
 #         docker buildx build --builder cellbuilder --platform linux/amd64 \
-#           --target server-runtime --ssh default -t <ecr-repo>:<tag> --push .
+#           --target server-runtime -t <ecr-repo>:<tag> --push .
 #
-#       Note: NO --secret id=npmrc needed for backend-only — the @connorhoehn
-#       registry token is only consumed by the frontend stage. Server stages
-#       use github: pins over SSH agent forwarding (--ssh default).
+#       No SSH key, token or build secret is needed: every github: pin is a
+#       public repository, cloned over https.
 #
 #   (B) FULL SPA IMAGE (separate frontend/all-in-one image) — builds the real
 #       Vite bundle into /public. Slower; only use when an SPA-serving image is
@@ -34,12 +33,10 @@
 #
 #         docker buildx build --builder colima --platform linux/arm64 \
 #           --build-arg FRONTEND_STAGE=frontend-build \
-#           --secret id=npmrc,src=$HOME/.npmrc --ssh default \
 #           -t wsg-frontend-test --load .
 #         # in-cluster amd64:
 #         docker buildx build --builder eks-builder --platform linux/amd64 \
 #           --build-arg FRONTEND_STAGE=frontend-build \
-#           --secret id=npmrc,src=$HOME/.npmrc --ssh default \
 #           -t <ecr-repo>:<tag> --push .
 #
 # Mechanism: an ARG-parameterized `FROM ${FRONTEND_STAGE} AS frontend-dist`
@@ -58,44 +55,17 @@ ARG FRONTEND_STAGE=frontend-none
 #   1. `@connorhoehn/ui-components` + `@connorhoehn/realtime-modules` are the
 #      tarballs in frontend/vendor/, compiled dist/ included.
 #   2. `frontend/package-lock.json` carries `file:../../live-video-streaming/
-#      packages/lvs-{client,react}` refs to sibling repos that sit ABOVE the
-#      Docker build context. Those pins MUST stay in the working tree for the
-#      Tilt dev loop (npm link), so we don't touch package.json on disk.
-#      Instead, INSIDE this stage we rewrite the two lvs `file:` pins to
-#      their published registry versions (`npm pkg set`) — lvs-client@0.4.2
-#      and lvs-react@0.5.0 are on npm.pkg.github.com now — then regenerate
-#      the lockfile with `npm install` (NOT `npm ci`: the committed lockfile
-#      still encodes the file: refs, so it won't match the rewritten
-#      package.json). The `@local-ivs/web-broadcast` shim and the
-#      `@schemas/*` JSON live inside the gateway repo (lib/, schemas/) and
-#      are COPYed into the context at the relative paths the file:/alias
-#      refs expect.
-#
-# AUTH / SECRET REQUIREMENT (BuildKit only):
-#   The @connorhoehn scoped registry needs a token. Pass the user-level
-#   npmrc as a build secret — NEVER bake it into a layer:
-#       --secret id=npmrc,src=$HOME/.npmrc
-#   and SSH agent forwarding for the ui-components github: pin:
-#       --ssh default
-#   Full local (colima/arm64) validation build — select the local docker
-#   builder explicitly if the default is the in-cluster eks-builder:
-#       docker buildx build --builder colima --platform linux/arm64 \
-#         --secret id=npmrc,src=$HOME/.npmrc --ssh default \
-#         -t wsg-frontend-test --load .
-#   In-cluster amd64 (eks-builder, the default builder) — orchestrator
-#   pushes to ECR:
-#       docker buildx build --platform linux/amd64 \
-#         --secret id=npmrc,src=$HOME/.npmrc --ssh default \
-#         -t <ecr-repo>:<tag> --push .
+#      packages/lvs-{client,react}` refs to a sibling repo that sits ABOVE the
+#      Docker build context. This stage clones that public repo to the same
+#      relative place, as CI does, so the committed lockfile installs as is.
+#      Pick another branch or tag with `--build-arg LVS_REF=<ref>`.
 FROM node:20-alpine AS frontend-build
-RUN apk add --no-cache git openssh-client \
-    && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts
-# SSH connection multiplexing — see the long note in the server-build stage.
-# Fewer github: pins reach this stage (most frontend deps come from the
-# registry), so it is less exposed than the server stages — but the
-# ui-components pin still resolves over SSH, so keep it consistent.
-ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
+ARG LVS_REF=main
+# npm writes github: pins as git+ssh:// urls in the lockfile; the repos are public.
+RUN apk add --no-cache git \
+    && git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/" \
+    && git config --global --add url."https://github.com/".insteadOf "git@github.com:" \
+    && git clone --depth 1 --branch "$LVS_REF" https://github.com/connorhoehn/live-video-streaming.git /live-video-streaming
 WORKDIR /build
 # In-repo deps that sit ABOVE frontend/ but inside the build context:
 #   - lib/web-broadcast-shim  ← `file:../lib/web-broadcast-shim` pin
@@ -105,48 +75,11 @@ COPY schemas/ ./schemas/
 # Frontend source. .dockerignore keeps node_modules/dist/test-results out.
 COPY frontend/ ./frontend/
 WORKDIR /build/frontend
-# Scope mapping: route the @connorhoehn/* registry deps (the rewritten lvs-*
-# pins) to GitHub Packages. The auth token is injected from
-# the secret-mounted npmrc into a build-only npmrc at install time (below)
-# — it is never written to a persisted layer.
-RUN printf '%s\n' '@connorhoehn:registry=https://npm.pkg.github.com' > .npmrc
-# Rewrite the two lvs file: pins (above-context sibling repos) to their
-# published registry versions. Leaves the working tree's package.json
-# untouched; only mutates the copy inside this image layer. Then DELETE the
-# lockfile: the committed package-lock.json still resolves both lvs deps to
-# `file:` symlinks (it wins over the package.json version specs on install),
-# which point at sibling paths that don't exist in-image — npm would link a
-# dangling symlink and tsc fails with "Cannot find module
-# '@connorhoehn/lvs-react'". Removing it forces a clean re-resolution of the
-# rewritten pins against the registry (`npm install`, not `npm ci`).
-RUN npm pkg set \
-      'dependencies.@connorhoehn/lvs-client'=0.4.2 \
-      'dependencies.@connorhoehn/lvs-react'=0.5.0 \
-    && rm -f package-lock.json
-# The committed lockfile still encodes the file: lvs refs, so it no longer
-# matches the rewritten package.json — `npm ci` would fail. Regenerate with
-# a fresh install. --legacy-peer-deps matches the project's resolution mode
-# (pre-existing @tiptap/extension-mention peer skew). --ignore-scripts is
-# REQUIRED: the ui-components github: pin commits a built dist/, so npm must
-# NOT run its `prepare` script (that walks the whole dep tree and triggers a
-# node-gyp rebuild of native `lz4` via amazon-ivs — Python/C-toolchain that
-# isn't here, the original Stage-1 breakage). esbuild/vite ship their
-# platform binaries via optionalDependencies (no postinstall build), so the
-# bundler still works. Token via secret npmrc; SSH for the github: pin.
-# Auth handling: BuildKit mounts the user npmrc as a read-only secret. Both
-# the scope→registry mapping (cwd .npmrc) and the `_authToken` line must live
-# in ONE npmrc that npm reads for THIS scope — splitting them across cwd +
-# userconfig left scoped *metadata* requests unauthenticated (401). So we
-# concatenate the secret token into a build-only userconfig under /tmp,
-# combine it with the scope line, and point npm at it. The merged file is
-# written inside the RUN's ephemeral layer and deleted before the layer is
-# committed, so the token never persists in the image.
-RUN --mount=type=secret,id=npmrc,target=/run/secrets/npmrc \
-    --mount=type=ssh \
-    cat /run/secrets/npmrc .npmrc > /tmp/build.npmrc \
-    && { npm_config_userconfig=/tmp/build.npmrc \
-         npm install --legacy-peer-deps --ignore-scripts; \
-         status=$?; rm -f /tmp/build.npmrc; exit $status; }
+# --legacy-peer-deps matches the project's resolution mode (pre-existing
+# @tiptap/extension-mention peer skew). --ignore-scripts: nothing here needs an
+# install script; esbuild/vite ship platform binaries as optionalDependencies,
+# and a native lz4 rebuild has no toolchain in this image.
+RUN npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 RUN npm run build && test -f dist/index.html
 
 # Stage 1b: Placeholder frontend (DEFAULT source for /public).
@@ -180,42 +113,19 @@ FROM ${FRONTEND_STAGE} AS frontend-dist
 # Stage 2: Compile gateway TypeScript → JS. Strict tsc with @types installed
 # (devDeps that aren't in src/package.json). Real type errors fail the build.
 FROM node:20-alpine AS server-deps
-RUN apk add --no-cache git openssh-client python3 make g++ \
-    && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts \
+RUN apk add --no-cache git python3 make g++ \
     && npm install -g npm@10
-# Share ONE authenticated SSH connection across every git call npm makes.
-#
-# Load-bearing, not tidiness. npm resolves each github: pin with its own
-# `git ls-remote`, and because the installs below run --no-package-lock it
-# re-resolves from scratch every time — then git-dep *preparation* spawns a
-# nested `npm install` per dep that resolves the whole graph AGAIN. That is
-# hundreds of separate SSH handshakes to github.com in one RUN layer, and
-# GitHub's SSH rate limit cuts them off partway through with
-#   npm error An unknown git error occurred
-#   npm error command git --no-replace-objects ls-remote ssh://git@github.com/...
-#   npm error Connection closed by 140.82.112.3 port 22
-# The named repo VARIES between runs (distributed-core one build,
-# event-catalog the next), which is the tell that it is a connection budget
-# and not an access problem — the misleading "Please make sure you have the
-# correct access rights" in npm's output sends you hunting a key/permission
-# bug that isn't there. `ssh -T git@github.com` and even 10 parallel
-# ls-remotes succeed from inside the build; only the full install trips it.
-#
-# ControlMaster=auto makes the first connection a master that the rest
-# multiplex over, so the whole install authenticates once. Measured cold:
-# fails at 49s without this, installs 401 packages in 2m with it.
-#
-# ControlPersist must outlive the longest install in the stage. Keep the
-# ControlPath in /tmp — $HOME is not writable in every stage.
-ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
+# npm writes github: pins as git+ssh:// urls in the lockfile. The repositories
+# are public, so git fetches them over https: no SSH key, and none of GitHub's
+# SSH connection limit, which used to cut large installs off partway.
+RUN git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/" \
+    && git config --global --add url."https://github.com/".insteadOf "git@github.com:"
 WORKDIR /app
 COPY src/package*.json ./
 # realtime-modules is a vendored tarball (src/vendor), pinned with a file: path.
 COPY src/vendor/ ./vendor/
 # Server sibling deps (distributed-core, event-catalog, service-runtime)
-# install from github: pins in src/package.json. distributed-core is a
-# private repo, so SSH agent forwarding (--mount=type=ssh) is required.
+# install from github: pins in src/package.json.
 #
 # READ THIS BEFORE REPINNING A SIBLING. The gateway image is built from
 # src/package.json, NOT the root package.json — they carry independent pins
@@ -229,7 +139,7 @@ COPY src/vendor/ ./vendor/
 # said b6f38f57. Repin BOTH, or confirm the image digest actually changed.
 # The committed server lockfile includes compile-only dev dependencies.
 # Install one exact graph; production uses the same lock with dev omitted.
-RUN --mount=type=ssh --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
 
 # Production node_modules come from THIS install, pruned — not from a second
 # `npm ci --omit=dev` in the runtime stage (NFR #99). BuildKit runs
@@ -255,14 +165,8 @@ RUN npx tsc --project tsconfig.server.json && test -f dist/server.js
 # final/default stage, so a plain `docker build .` (no --target) produces the
 # same backend-only image when FRONTEND_STAGE is left at its default.
 FROM node:20-alpine AS server-runtime
-RUN apk add --no-cache curl git openssh-client python3 make g++ \
-    && mkdir -p -m 0700 /root/.ssh \
-    && ssh-keyscan github.com >> /root/.ssh/known_hosts \
+RUN apk add --no-cache curl git python3 make g++ \
     && npm install -g npm@10
-# SSH connection multiplexing — see the long note in the server-build stage.
-# This stage installs the SAME github: pins, so it hits the same GitHub SSH
-# rate limit without it. Each stage needs its own ENV; they don't inherit.
-ENV GIT_SSH_COMMAND="ssh -o ControlMaster=auto -o ControlPath=/tmp/gh-%r@%h:%p -o ControlPersist=600"
 RUN npm install -g @anthropic-ai/claude-code
 RUN addgroup -g 1001 -S nodejs && adduser -S websocket -u 1001 -G nodejs
 WORKDIR /app

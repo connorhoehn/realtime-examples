@@ -6,7 +6,7 @@
 // before acting on a channel; a router without `checkChannel` is trusted
 // blindly (and RoomService / CRDTService log a warning saying so).
 //
-// The rule (aws-agentcore next-steps section 9, decision 2c):
+// The rule (agent-portal next-steps section 9, decision 2c):
 //   - no authenticated user on the socket   refused
 //   - an interview's guest                  refused, every channel
 //   - `presence:*`                          open to any authenticated socket
