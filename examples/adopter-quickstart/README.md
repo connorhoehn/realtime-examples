@@ -77,7 +77,7 @@ function ChatBox() {
   const { messages, sendMessage } = useChat('general');
   return (
     <>
-      {messages.map((m) => <div key={m.id}>{m.text}</div>)}
+      {messages.map((m) => <div key={m.id}>{m.message}</div>)}
       <button onClick={() => sendMessage('hello from my new app')}>Send</button>
     </>
   );

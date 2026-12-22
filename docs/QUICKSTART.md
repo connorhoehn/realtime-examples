@@ -87,8 +87,15 @@ npm run dev
 
 Frontend lives at **http://localhost:15174** (Vite dev server).
 
-Copy `frontend/.env.example` to `frontend/.env` before the first run
-and fill in the gateway URL (`VITE_GATEWAY_URL=ws://localhost:8080`).
+Before the first run, create `frontend/.env.local` (this skips the login form,
+in development only):
+
+```bash
+VITE_WS_URL=ws://localhost:8080
+VITE_PLATFORM_API_URL=http://localhost:3001
+VITE_DEV_BYPASS_AUTH=true
+VITE_DEV_ORGANIZATION_ID=dev-org
+```
 
 ## Step 5 — Try each feature (3 min)
 

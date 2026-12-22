@@ -1,131 +1,85 @@
 # realtime-examples
 
-A reference application for a realtime stack. It pairs a React frontend built on
-`ui-components` and `realtime-modules` with a WebSocket gateway and its supporting
-services, and it ships the AWS CDK constructs used to deploy them. The gateway
-terminates WebSocket sessions, fans out events through Redis, and keeps durable
-state in DynamoDB.
+A WebSocket gateway and a React client that show a realtime stack working together:
+chat, presence, shared documents, pipelines and calls. The gateway holds the socket
+sessions, fans events out through Redis and keeps durable state in DynamoDB.
 
-## What's in the repo
+Use it as a starting point for an app that needs those features, or run it as the
+gateway behind your own frontend. It is not a library: the client hooks and server
+modules it uses live in `realtime-modules`.
 
-- `src/` - the WebSocket gateway: realtime fan-out, CRDT document sync, the pipeline bridge and call support.
-- `frontend/` - the React + Vite web client.
-- `cdk/` - the `@connorhoehn/realtime-examples-cdk` package of reusable CDK constructs.
-- `lib/`, `bin/` - CDK stacks and the CDK app entry point for deploying the gateway to AWS.
-- `cell-router/` - a thin router that maps an organization to the gateway cell that owns it.
-- `k8s/`, `helm/` - Helm charts and manifests for local Kubernetes and cluster deployments.
-- `docker/`, `config/` - Dockerfiles for the media and signaling services, plus environment presets.
-- `lambdas/` - Lambda functions for activity logging, CRDT snapshots and outbox relay.
-- `infra/`, `schemas/`, `contracts/` - the DynamoDB table manifest, the pipeline JSON Schema, and the produced-event snapshot.
-- `monitoring/` - Prometheus alert rules and Grafana dashboards.
-- `examples/` - an adopter quickstart, a durable middleware stack, and sample custom resources.
-- `test/`, `e2e/` - Jest tests for the gateway, and Playwright end-to-end tests that run against the local cluster.
-- `scripts/` - seed data, development helpers and consistency checks.
-- `docs/` - guides, runbooks and reference notes (see Documentation below).
+## Paste this into Claude or Codex
 
-## Getting started
+```text
+Set up the realtime gateway from https://github.com/connorhoehn/realtime-examples on
+this machine.
 
-Prerequisites: Node.js 20 or later, Docker with Compose, and an SSH key with
-GitHub access (several dependencies are installed from GitHub repositories).
+1. Check that Docker with Compose v2 and Node 20 or newer are installed, and that
+   ports 8080, 6379 and 8000 are free. Tell me what is missing before you install
+   anything.
+2. git clone https://github.com/connorhoehn/realtime-examples.git. Everything it
+   builds from is public: no GitHub account, SSH key or token is needed.
+3. In examples/adopter-quickstart run
+   "docker compose -f docker-compose.adopter.yml up -d --build". It starts the
+   gateway, Redis and DynamoDB Local. The first build takes several minutes.
+4. Verify: http://localhost:8080/health returns "status": "healthy".
+5. Prove a message arrives: from the repository root run "npm ci", then a short Node
+   script using the "ws" package that opens two sockets to ws://localhost:8080, has
+   both send {"service":"chat","action":"join","channel":"general"} and wait for the
+   "joined" reply, sends {"service":"chat","action":"send","channel":"general",
+   "message":"hello"} from the first, and prints what the second receives.
 
-Fastest path, the whole stack in containers:
-
-```bash
-make dev-local            # gateway, Redis, DynamoDB Local and the sibling services; no AWS account needed
-make dev-local-stop       # stop it
+Report the health result, the message the second socket received, and how to stop the
+stack. Login is off in this setup, so keep it on this machine. Don't deploy anything
+or create cloud resources.
 ```
 
-The full walk-through, including the sibling repositories the compose stack
-builds, is in [docs/QUICKSTART.md](docs/QUICKSTART.md).
-
-Running the pieces directly:
+## By hand
 
 ```bash
-npm install               # gateway dependencies
-npm run dev               # gateway and frontend together (needs Redis and DynamoDB Local running)
-npm run dev:gw            # gateway only
-
-cd frontend
-npm install
-npm run dev               # Vite dev server on http://localhost:15174
+git clone https://github.com/connorhoehn/realtime-examples.git
+cd realtime-examples/examples/adopter-quickstart
+docker compose -f docker-compose.adopter.yml up -d --build
+curl http://localhost:8080/health
+docker compose -f docker-compose.adopter.yml down    # stop it
 ```
 
-Build, test and lint:
+For the React client with documents, pipelines and calls, follow
+[docs/QUICKSTART.md](docs/QUICKSTART.md); it clones and builds the sibling services.
+Commands for working on the code are in [docs/development.md](docs/development.md).
 
-```bash
-# gateway (repo root)
-npm run build             # compile the server
-npm test                  # unit tests
-npm run test:integration  # integration tests
-npm run lint              # lint (npm run lint:fix to fix)
-npm run check:types-sync  # confirm shared types match the sibling libraries
+## Example
 
-# frontend
-cd frontend
-npm run typecheck         # use this rather than a bare tsc --noEmit
-npm run lint
-npm test                  # Vitest
-npm run build
-npm run test:e2e          # Playwright tests
+Connect a React app to the running gateway, after
+`npm install github:connorhoehn/realtime-modules`:
+
+```tsx
+import { GatewaySocketProvider, useChat } from '@connorhoehn/realtime-modules/client';
+
+const URL = import.meta.env.VITE_WS_URL;       // ws://localhost:8080
+
+function ChatBox() {
+  const { messages, sendMessage } = useChat('general');
+  return (
+    <>
+      {messages.map((m) => <div key={m.id}>{m.message}</div>)}
+      <button onClick={() => sendMessage('hello from my new app')}>Send</button>
+    </>
+  );
+}
+
+export default function App() {
+  return (
+    <GatewaySocketProvider url={URL} channel="general" features={['chat']}>
+      <ChatBox />
+    </GatewaySocketProvider>
+  );
+}
 ```
 
-Local Kubernetes with Tilt, which is what the end-to-end tests expect (see [k8s/README.md](k8s/README.md) and [e2e/README.md](e2e/README.md)):
+Messages sent here reach every client on the `general` channel. To add slash commands
+see [docs/chat-command-plugins.md](docs/chat-command-plugins.md), and to build a whole
+app see [docs/guides/build-an-app.md](docs/guides/build-an-app.md).
 
-```bash
-colima start --kubernetes
-tilt up --port=11350
-```
-
-## The cdk package
-
-`cdk/` publishes `@connorhoehn/realtime-examples-cdk`. It exports the constructs
-`ApplicationTables`, `DocumentWorkspaceServices`, `RedisService` and
-`MessageQueueTask`, plus `dynamodb-schemas.json`, the manifest that
-`ApplicationTables` reads. It has no runtime dependencies and expects
-`aws-cdk-lib` and `constructs` as peers.
-
-Other projects consume it as a packed tarball rather than from npm:
-
-```bash
-npm --prefix cdk run build                           # after editing lib/*.ts or infra/dynamodb-schemas.json
-npm --prefix cdk pack --pack-destination <consumer>/vendor
-```
-
-The consumer then points a `file:vendor/...tgz` dependency at the tarball.
-
-Deploying the gateway stack itself (`bin/realtime-examples.ts`) needs
-`ACM_CERTIFICATE_ARN` (the public load balancer refuses plain HTTP) and, for
-its built-in Redis, which has no AUTH or TLS, an explicit dev acknowledgement:
-
-```bash
-ACM_CERTIFICATE_ARN=arn:aws:acm:... npx cdk deploy WebsockerGatewayStack -c insecureDevRedis=true
-```
-
-Other stacks in the app synthesize without them under `-c deployTarget=none`. The
-built output in `cdk/dist` is committed alongside the source. Details are in
-[cdk/README.md](cdk/README.md).
-
-## Related repositories
-
-- [connorhoehn/realtime-modules](https://github.com/connorhoehn/realtime-modules) - server and client modules for chat, presence, CRDT documents, reactions and more.
-- [connorhoehn/service-runtime](https://github.com/connorhoehn/service-runtime) - shared service runtime: auth, observability and request signing.
-- [connorhoehn/event-catalog](https://github.com/connorhoehn/event-catalog) - the event schema registry library.
-- [connorhoehn/ui-components](https://github.com/connorhoehn/ui-components) - the React component library the frontend is built on.
-- [connorhoehn/live-video-streaming](https://github.com/connorhoehn/live-video-streaming) - the video streaming service used for calls and hangouts.
-- [connorhoehn/distributed-core](https://github.com/connorhoehn/distributed-core) - clustering and coordination primitives used by the gateway.
-
-The full local stack also builds `platform-api` and `message-queue` from sibling
-checkouts; [docs/QUICKSTART.md](docs/QUICKSTART.md) lists them. The `cdk/`
-package is vendored by [connorhoehn/aws-agentcore](https://github.com/connorhoehn/aws-agentcore).
-
-## Documentation
-
-- [docs/QUICKSTART.md](docs/QUICKSTART.md) - boot the whole stack locally and try each feature.
-- [docs/guides/build-an-app.md](docs/guides/build-an-app.md) - build a new app on the platform libraries.
-- [docs/guides/deploy-platform.md](docs/guides/deploy-platform.md) - deploy the platform to a local cluster.
-- [docs/operations.md](docs/operations.md) - cross-repository health checks.
-- [docs/chat-command-plugins.md](docs/chat-command-plugins.md) - add slash commands on the client and server.
-- [docs/DOCUMENT-GRANTS.md](docs/DOCUMENT-GRANTS.md) - scoped, short-lived access to a single document.
-- [docs/runbooks/](docs/runbooks/) - Docker build targets, Tilt recovery, working against a sibling checkout, and cluster credentials for pipeline steps.
-- [cell-router/README.md](cell-router/README.md), [examples/adopter-quickstart/README.md](examples/adopter-quickstart/README.md), [examples/middleware-foundation/README.md](examples/middleware-foundation/README.md) - package and example READMEs.
-- [CHANGELOG.md](CHANGELOG.md) - release history.
+It works with `realtime-modules`, `ui-components`, `platform-api` and
+`live-video-streaming`.
